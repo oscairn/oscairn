@@ -184,7 +184,8 @@ worker in `workers/<pid>`; the UI moves into `shell/` and puts each app in `apps
 `OSCAIRN_RELIABILITY`, at which the engine and workers lock their memory and set their
 out-of-memory scores. `oscairn-session` sets `RLIMIT_MEMLOCK` to unlimited before it starts the
 app, so the engine and its workers inherit it, and reports it on the console, which the boot
-test checks. zram is not set up.
+test checks. It turns on zram at half the RAM's size, once the engine, its workers, the UI and the
+session's own processes are kept out of swap.
 
 ## Power loss
 

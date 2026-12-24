@@ -86,6 +86,11 @@ impl App {
     pub(super) fn surfaces(&mut self, params: &Value) {
         self.compositor.front = params["front"].as_u64().and_then(|n| u32::try_from(n).ok()).unwrap_or(0);
         self.compositor.windows = crate::compositor::windows(params);
+        // Its process, for the out-of-memory order (0: this UI, or not known).
+        let shown = params["apps"].as_array().into_iter().flatten().find(|a| a["id"].as_u64() == Some(self.compositor.front.into()));
+        if let Some(host) = &self.apps_host {
+            host.front(shown.and_then(|a| u32::try_from(a["pid"].as_u64()?).ok()).unwrap_or(0));
+        }
         self.home.set_open(crate::compositor::apps(params));
         self.tell_bar();
         self.show_home();

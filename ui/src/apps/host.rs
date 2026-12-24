@@ -26,11 +26,13 @@
 //!   every 100 ms; over the manifest's `memory.max` for 3 s it is killed and reported. A process that leaves the group
 //!   (`setsid`, `setpgid`) is neither counted nor killed with it. On Linux the kernel also holds it, under a delegated
 //!   cgroup v2 subtree (`OSCAIRN_CGROUP`): the cgroup `apps/<id>` at `memory.min` its reservation and `memory.max` its
-//!   maximum, which counts every process in it. Without one, `RLIMIT_AS` at ADDRESS_SPACE is only a backstop against an
+//!   maximum, which counts every process in it. Its cold pages may go to compressed swap, which counts as its memory
+//!   here. Its first growth past its reservation is counted there (`memory.high`), for the engine to make room. Without one, `RLIMIT_AS` at ADDRESS_SPACE is only a backstop against an
 //!   address space grown without end: address space is not memory used (Node 22 maps about 480 MB to use 40, a
 //!   WebAssembly runtime reserves gigabytes per memory, V8's sandbox a terabyte), so any limit near `memory.max` stops
 //!   apps that are well within it. macOS has no kernel limit to set. An app that names no maximum has DEFAULT_MAXIMUM.
-//!   When the machine runs out of memory the kernel ends an app before a plugin's worker or this shell (OOM_SCORE).
+//!   When the machine runs out of memory the kernel ends an app before a plugin's worker or this shell (OOM_SCORE), the
+//!   one in front (as the device's compositor says) after the others (OOM_SCORE_FRONT).
 //! - **Processes:** an app whose group has more than MOST_PROCESSES is killed and reported; its cgroup's `pids.max` holds
 //!   it to as many (threads too).
 //! - **What it is given:** of this process's environment only what ENVIRONMENT names, and no descriptor but its connection
@@ -48,7 +50,7 @@
 //! Nothing here runs on the UI thread: requests are queued to a thread of the host's own, and answers come back
 //! through `post`. Quitting the shell stops its apps.
 //!
-//! shortcut: no app process is shown yet, so none is in front: the front app's 5 s "not responding" with Wait and
+//! shortcut: the hang rule does not know which app is in front: the front app's 5 s "not responding" with Wait and
 //! Close, its restart at once, Open again and the report's Details come with the apps' display path (steps 6 and 7).
 //! An app's own request that several apps could answer with no choice made, or that only the shell's own apps answer,
 //! is canceled rather than shown as a chooser over the asker.
@@ -122,9 +124,11 @@ const ENVIRONMENT: [&str; 25] = [
     "FONTCONFIG_PATH", "SLINT_BACKEND", "SLINT_SCALE_FACTOR",
 ];
 /// An app's oom_score_adj (RFC 0025): after workers of opportunistic plugins (1000), before a committed plugin's (300), the
-/// shell (0) and the engine (-999). shortcut: every app's is a background app's; the one in front goes lower once one is shown.
+/// shell (0) and the engine (-999). The app in front has OOM_SCORE_FRONT, after the other apps.
 #[cfg(target_os = "linux")]
 const OOM_SCORE: &str = "800";
+#[cfg(target_os = "linux")]
+const OOM_SCORE_FRONT: &str = "600";
 /// Apps' requests passed on to one app at a time, unanswered: past this one is canceled. What an app answers is relayed
 /// on this host's connection, so one app asked many times at once cannot crowd it (the engine refuses past each app's
 /// share of it too).
@@ -152,6 +156,8 @@ enum Msg {
     Closed(u64),
     /// The person's answer to an `Offer`.
     LetNextGo(String, bool),
+    /// The process whose surface is in front, 0: none.
+    Front(u32),
     Stop,
 }
 
@@ -237,6 +243,11 @@ impl Host {
     pub fn let_next_go(&self, app: &str, yes: bool) {
         let _ = self.tx.send(Msg::LetNextGo(app.into(), yes));
     }
+
+    /// The app that process `pid` belongs to is in front (0, or no app's: none is).
+    pub fn front(&self, pid: u32) {
+        let _ = self.tx.send(Msg::Front(pid));
+    }
 }
 
 impl Drop for Host {
@@ -306,6 +317,8 @@ struct Proc {
     tail: Arc<Mutex<Vec<u8>>>,
     read_all: Receiver<()>,
     cgroup: Option<PathBuf>,
+    /// It grew past its reservation, counted by the kernel (see `tripped`).
+    past: bool,
     /// An update on trial: its version, and when it started.
     trial: Option<(String, Instant)>,
     /// Its folder: when the folder goes (its package removed while it held no connection), the app is stopped.
@@ -330,6 +343,7 @@ impl Worker {
                 Msg::Stop => break,
                 Msg::Ask { app, action, argument, token } => self.ask(*app, action, argument, To::Shell(token)),
                 Msg::LetNextGo(app, yes) => self.let_next_go(&app, yes),
+                Msg::Front(pid) => self.front(pid),
                 Msg::Line(g, doc) if g == self.generation => self.line(doc),
                 Msg::Fd(g, fd) if g == self.generation => self.fds.push_back(fd),
                 Msg::Closed(g) if g == self.generation => self.lost("the engine's connection closed"),
@@ -571,6 +585,23 @@ impl Worker {
         }
     }
 
+    /// RFC 0025's out-of-memory order among apps: the group `pid` is in goes after the others.
+    fn front(&mut self, pid: u32) {
+        #[cfg(target_os = "linux")]
+        {
+            // SAFETY: only asks a process's group. Of pid 0 it is this process's own, no app's.
+            let front = unsafe { libc::getpgid(pid as libc::pid_t) };
+            for p in self.children.values().filter(|p| !exited(&p.child)) {
+                let score = if p.child.id() as libc::pid_t == front { OOM_SCORE_FRONT } else { OOM_SCORE };
+                for member in group(p.child.id()) {
+                    let _ = std::fs::write(format!("/proc/{member}/oom_score_adj"), score); // one that ended meanwhile
+                }
+            }
+        }
+        #[cfg(not(target_os = "linux"))]
+        let _ = pid;
+    }
+
     /// Stops `app` with `signal` for the engine's `request`, answered when it has ended (`ended`), now if it is not running.
     fn let_go(&mut self, request: u64, app: &str, signal: libc::c_int) {
         self.reap();
@@ -686,7 +717,7 @@ impl Worker {
             })
             .map_err(|e| e.to_string())?;
         let trial = app.trial.then(|| (app.version.clone(), Instant::now()));
-        Ok(Proc { child, name: app.name.clone(), reserve, connection: None, maximum: maximum(app), readings: VecDeque::new(), why: None, letting_go: None, tail, read_all, cgroup, trial, folder: app.folder.clone() })
+        Ok(Proc { child, name: app.name.clone(), reserve, connection: None, maximum: maximum(app), readings: VecDeque::new(), why: None, letting_go: None, tail, read_all, cgroup, past: false, trial, folder: app.folder.clone() })
     }
 
     /// The watcher, started with the first app (see WATCHER): no app may run without it.
@@ -728,6 +759,9 @@ impl Worker {
         for (id, p) in &mut self.children {
             if p.why.is_some() {
                 continue;
+            }
+            if let Some(c) = p.cgroup.as_deref().filter(|_| !p.past) {
+                p.past = tripped(c);
             }
             let processes = group(p.child.id());
             if processes.len() > MOST_PROCESSES {
@@ -901,8 +935,8 @@ fn exited(child: &Child) -> bool {
     }
 }
 
-/// What the process uses of the machine's memory now, in bytes (its footprint on macOS, its resident set on Linux), 0
-/// when it cannot be read.
+/// What the process uses of the machine's memory now, in bytes (its footprint on macOS; its resident set and what of it is
+/// in swap on Linux), 0 when it cannot be read.
 pub(crate) fn footprint(pid: u32) -> u64 {
     #[cfg(target_os = "macos")]
     {
@@ -917,11 +951,15 @@ pub(crate) fn footprint(pid: u32) -> u64 {
     }
     #[cfg(not(target_os = "macos"))]
     {
-        let statm = std::fs::read_to_string(format!("/proc/{pid}/statm")).unwrap_or_default();
-        // SAFETY: sysconf reads a constant of the system's.
-        let page = unsafe { libc::sysconf(libc::_SC_PAGESIZE) }.max(0) as u64;
-        statm.split_whitespace().nth(1).and_then(|r| r.parse::<u64>().ok()).map_or(0, |r| r * page)
+        resident_and_swapped(&std::fs::read_to_string(format!("/proc/{pid}/status")).unwrap_or_default())
     }
+}
+
+/// The bytes in memory and in swap by a process's /proc status (its VmRSS and VmSwap, in kB).
+#[cfg(any(test, not(target_os = "macos")))]
+fn resident_and_swapped(status: &str) -> u64 {
+    let kb = |l: &str| l.strip_prefix("VmRSS:").or_else(|| l.strip_prefix("VmSwap:"))?.trim().strip_suffix(" kB")?.parse::<u64>().ok();
+    status.lines().filter_map(kb).sum::<u64>() << 10
 }
 
 /// The processes of the group `pgid` (an app and what it started), as many as MOST_PROCESSES and one more.
@@ -983,8 +1021,8 @@ fn measured(data: &Path) -> BTreeMap<String, u64> {
 }
 
 /// RFC 0025, Linux: the app's cgroup `apps/<app>` under the delegated subtree `root`, holding `memory.min` at its
-/// reservation and `memory.max` at its maximum (bytes), no swap, and `pids.max`, made before the app starts (join_cgroup
-/// puts it in). None where it cannot be made.
+/// reservation, `memory.high` there too (see `tripped`), `memory.max` and `memory.swap.max` at its maximum (bytes; 0:
+/// none), and `pids.max`, made before the app starts (join_cgroup puts it in). None where it cannot be made.
 fn cgroup(root: &Path, app: &str, reserve: u64, maximum: u64) -> Option<PathBuf> {
     let put = |file: PathBuf, text: &str| std::fs::write(file, text).is_ok();
     let apps = root.join("apps");
@@ -999,10 +1037,22 @@ fn cgroup(root: &Path, app: &str, reserve: u64, maximum: u64) -> Option<PathBuf>
     }
     put(apps.join("memory.min"), "max"); // an app's own counts only as far as its parents' (the subtree's is its maker's)
     put(cgroup.join("memory.min"), &reserve.to_string());
-    put(cgroup.join("memory.max"), &maximum.to_string());
+    let or_none = |bytes: u64| if bytes != 0 { bytes.to_string() } else { "max".into() };
+    put(cgroup.join("memory.high"), &or_none(reserve));
+    put(cgroup.join("memory.max"), &or_none(maximum));
     put(cgroup.join("pids.max"), &MOST_PROCESSES.to_string());
-    put(cgroup.join("memory.swap.max"), "0"); // absent without swap accounting
+    put(cgroup.join("memory.swap.max"), &or_none(maximum)); // absent without swap accounting; the host counts both together
     Some(cgroup)
+}
+
+/// Whether the app in `cgroup` grew past its `memory.high`, its reservation. The kernel counted it (`high` in
+/// `memory.events`, which the engine polls in the subtree); the limit is then lifted, or the kernel would stall the app
+/// for as long as it used what it may, up to its maximum, and those stalls would read as the system short of memory.
+/// shortcut: counted once a run; what it grows after that, the engine hears of by memory pressure alone.
+fn tripped(cgroup: &Path) -> bool {
+    let events = std::fs::read_to_string(cgroup.join("memory.events")).unwrap_or_default();
+    let past = events.lines().any(|l| l.strip_prefix("high ").is_some_and(|n| n.trim() != "0"));
+    past && std::fs::write(cgroup.join("memory.high"), "max").is_ok()
 }
 
 /// Puts the app `pid` into its cgroup; None (and the cgroup gone) where it cannot: it runs held by the host alone.
@@ -1153,11 +1203,24 @@ mod tests {
         let read = |f: &str| std::fs::read_to_string(made.join(f)).unwrap();
         assert_eq!(read("memory.min"), (40u64 << 20).to_string());
         assert_eq!(read("memory.max"), (120u64 << 20).to_string());
-        assert_eq!(read("memory.swap.max"), "0");
+        assert_eq!(read("memory.high"), (40u64 << 20).to_string());
+        assert_eq!(read("memory.swap.max"), (120u64 << 20).to_string(), "swap to zram, up to its maximum");
         assert_eq!(read("pids.max"), "256");
         assert_eq!(read("cgroup.procs"), "4321");
         assert_eq!(std::fs::read_to_string(root.join("apps/cgroup.subtree_control")).unwrap(), "+memory");
         assert_eq!(std::fs::read_to_string(root.join("apps/memory.min")).unwrap(), "max", "or the kernel protects no app's");
+        // The kernel counts it past its reservation: the limit there is lifted, or the app would be stalled from then on.
+        assert!(!tripped(&made), "no count yet");
+        std::fs::write(made.join("memory.events"), "low 3\nhigh 0\nmax 2\noom 0\n").unwrap();
+        assert!(!tripped(&made) && read("memory.high") != "max", "within its reservation");
+        std::fs::write(made.join("memory.events"), "low 0\nhigh 5\nmax 0\noom 0\n").unwrap();
+        assert!(tripped(&made));
+        assert_eq!(read("memory.high"), "max");
+        // No reservation or maximum declared: none set.
+        let free = cgroup(&root, "com.example.free", 0, 0).unwrap();
+        for f in ["memory.high", "memory.max", "memory.swap.max"] {
+            assert_eq!(std::fs::read_to_string(free.join(f)).unwrap(), "max", "{f}");
+        }
         let _ = std::fs::remove_dir_all(&root);
     }
 
@@ -1169,5 +1232,11 @@ mod tests {
         assert_eq!(of(900, 0), 900 << 20, "never less than it reserves");
         assert_eq!(of(0, (1 << 44) + 1), u64::MAX, "not 1 MiB");
         assert_eq!(of(u64::MAX, 0), u64::MAX);
+    }
+
+    #[test]
+    fn an_apps_swapped_memory_is_its_memory() {
+        assert_eq!(resident_and_swapped("Name:\tVmRSS: x\nVmHWM:\t  900 kB\nVmRSS:\t   100 kB\nRssAnon:\t 60 kB\nVmSwap:\t    28 kB\n"), 128 << 10);
+        assert_eq!(resident_and_swapped(""), 0, "ended");
     }
 }

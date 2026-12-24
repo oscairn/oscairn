@@ -1158,7 +1158,7 @@ by the same option as the UI.
   (`OSCAIRN_COMPOSITOR_FD`, JSON, `ui/compositor/src/control.rs`): the top bar's height, the frame rate,
   which window is in front, a key; and back, the open windows, each with the process that opened it (as the kernel
   says, not the app). By that, in the process group the UI started an app in, an installed app's own tile brings its
-  window to the front. No app has the socket.
+  window to the front, and the app in front is ended after the others when memory runs out. No app has the socket.
 - **Clients are not trusted.** At most 32 windows and 32 clients; a client that breaks the protocol or cuts
   its shared memory short is ended, and the rest run on. Of a hidden window's requests for a next frame the
   latest 32 wait for it to be shown; older ones are answered at once, so none pile up.

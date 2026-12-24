@@ -38,6 +38,20 @@ if echo +memory > $cg/cgroup.subtree_control; then
 	echo max > $ui_cgroup/memory.min
 	echo max > $ui_cgroup/memory.low
 	say "memory cgroups: $engine_cgroup $ui_cgroup"
+	# Compressed swap in RAM (zram), half the RAM's size, for the apps' cold pages. Only once nothing else started here can
+	# swap: the engine and its workers, the UI, and in a cgroup of their own this script and the rest (the compositor, the log
+	# readers). A session started again finds it on.
+	compressed_swap() {
+		mkdir -p $cg/oscairn-session
+		for group in $engine_cgroup $ui_cgroup/shell $cg/oscairn-session; do
+			echo 0 > $group/memory.swap.max || return 1
+		done
+		echo $$ > $cg/oscairn-session/cgroup.procs || return 1
+		grep -q "^/dev/zram0 " /proc/swaps && return 0
+		read -r _ kb _ < /proc/meminfo # its first line, MemTotal
+		echo $((kb * 512)) > /sys/block/zram0/disksize && mkswap /dev/zram0 > /dev/null && swapon /dev/zram0
+	}
+	if compressed_swap; then say "compressed swap for apps: on"; else say "compressed swap for apps: none"; fi
 else
 	say "no memory cgroups: the engine, its workers and apps run without them"
 fi
@@ -125,7 +139,7 @@ keep_engine() {
 	while true; do
 		rm -f /run/oscairn/engine.sock
 		sink oscairn-engine engine
-		OSCAIRN_CGROUP=$engine_cgroup /usr/bin/oscairn-engine --socket /run/oscairn/engine.sock --plugins /usr/lib/clap "$@" >> "$sink" 2>&1 &
+		OSCAIRN_CGROUP=$engine_cgroup OSCAIRN_APPS_CGROUP=$ui_cgroup /usr/bin/oscairn-engine --socket /run/oscairn/engine.sock --plugins /usr/lib/clap "$@" >> "$sink" 2>&1 &
 		pid=$!
 		read_log oscairn-engine engine $pid
 		sleep 5

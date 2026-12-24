@@ -354,7 +354,9 @@ like is in `build-os/test/audio-cores.txt`.
 **Memory cgroups** ([RFC 0025](../docs/rfcs/0025-resource-budgets.md#linux)): on every image, with audio
 cores or not, the session enables the memory controller and makes two subtrees: `oscairn-audio`
 (the partition above, where there is one) for `engine/` and `workers/<pid>`, and `oscairn` for `shell/`
-(the UI) and `apps/<app>`. `os/build.sh test` checks who is in them and what they are promised;
+(the UI) and `apps/<app>`. It then turns on compressed swap (zram, half the RAM's size) for the apps alone:
+the engine, its workers, the UI and, in `oscairn-session`, the session's own processes may not swap.
+`os/build.sh test` checks who is in them, what they are promised and that only a stand-in app's memory is swapped;
 `os/scripts/memory-floor-qemu.py` runs `hosts/engine/tests/memory_floor.py` in the image at 4 GiB:
 memory filled, apps launched up to the floor, no process killed.
 

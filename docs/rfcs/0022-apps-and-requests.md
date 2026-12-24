@@ -25,7 +25,7 @@ Library's Add to setlist with a second setlist app). The JUCE supervisor went wi
 is built again in the Rust host (2026-12-13, #632): a crash reported with the end of the app's output and started again
 when next asked, past 3 crashes a minute not until they leave the minute; one behind silent 10 s killed (its own
 connection's silence, by the number `apps.connect` answered); memory over `memory.max` for 3 s killed (footprint on
-macOS, resident set on Linux, of the app's whole process group, read every 100 ms; on Linux also the cgroup `apps/<id>`
+macOS, resident set and swap on Linux, of the app's whole process group, read every 100 ms; on Linux also the cgroup `apps/<id>`
 under `OSCAIRN_CGROUP`, and without one only a 4 TiB `RLIMIT_AS` backstop: address space is not memory, and a limit
 near `memory.max` stopped Node 22 and would stop WebAssembly runtimes); stdout and stderr through a pipe into its log,
 moved aside at 1 MB while it runs; each app its own process group, killed by a watcher (in a group of its own) when

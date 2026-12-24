@@ -14,6 +14,11 @@ CONFIG_MEMCG=y
 CONFIG_CGROUP_PIDS=y
 # Memory pressure (/proc/pressure/memory), which the engine lets opportunistic data go on (RFC 0025).
 CONFIG_PSI=y
+# Compressed swap in RAM, which the session gives the apps alone (RFC 0025).
+CONFIG_SWAP=y
+CONFIG_ZRAM=y
+CONFIG_ZRAM_BACKEND_LZ4=y
+CONFIG_ZRAM_DEF_COMP_LZ4=y
 
 # Modules, loaded by eudev from the device tree.
 CONFIG_MODULES=y

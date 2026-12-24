@@ -1192,6 +1192,50 @@ fn a_program_that_became_a_link_does_not_start() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
+/// The out-of-memory order among apps (RFC 0025): the one whose surface the compositor says is in front, by its process, goes
+/// after the others with all it started, and is one of the others again behind.
+#[cfg(target_os = "linux")]
+#[test]
+fn the_app_in_front_is_ended_after_the_others() {
+    reap_orphans();
+    let screen = Screen::new();
+    let (tx, _events) = mpsc::channel();
+    shell::start(0, &screen.ui, "/nonexistent/engine.sock".into(), &crate::profile::Profile::load(Some("fantom-07")).unwrap(), move |e| drop(tx.send(e))).unwrap();
+    let (root, gig) = supervised("front", PARENT);
+    let (host, _engine, _answers, _reports) = supervising(&root);
+    host.ask(gig, SEND_PERFORMANCE, "p", 1);
+    crate::shell::set_apps_host(host);
+    let (pid, child) = (app_pid(&root), child_pid(&root));
+    let say = |front: u32, shown: libc::pid_t| {
+        let apps = json!([{"id": 2, "title": "Other", "pid": 1}, {"id": 3, "title": "Gig", "pid": shown}]);
+        shell::dispatch(Event::Notification { method: "oscairn.app.surfaces".into(), params: json!({"front": front, "apps": apps}) });
+    };
+    let scored = |expected: &str| {
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        loop {
+            let scores = [pid, child].map(|p| std::fs::read_to_string(format!("/proc/{p}/oom_score_adj")).unwrap().trim().to_string());
+            if scores.iter().all(|s| s == expected) || std::time::Instant::now() > until {
+                assert_eq!(scores, [expected, expected]);
+                return;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+    };
+    scored("800");
+    say(3, child); // its window may be a process's that it started
+    scored("600");
+    say(2, child);
+    scored("800");
+    say(3, pid);
+    scored("600");
+    say(0, pid);
+    scored("800");
+    crate::shell::drop_apps_host();
+    // SAFETY: the process this test's app started, ended so a failure leaves nothing behind.
+    unsafe { libc::kill(child, libc::SIGKILL) };
+    let _ = std::fs::remove_dir_all(&root);
+}
+
 /// Output: stdout and stderr go to the app's log, moved aside at 1 MB while it runs (so at most 2 MB on disk), and its
 /// last 64 KiB are in its report.
 #[test]

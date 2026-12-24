@@ -506,7 +506,9 @@ impl Node {
                 }
             }
             let lent = Lent(state::temporary_folder(&std::env::temp_dir()).ok_or("Cannot create state working directory")?);
-            state::copy_bundle(path_of(directory), &lent.0, None).map_err(state_error)?;
+            // A recovery record is in the worker's own folder: only its own files, no link of root's that it put there.
+            let owner = path_of(directory).starts_with(&self.process().records).then_some(self.process().user);
+            state::copy_bundle(path_of(directory), &lent.0, owner).map_err(state_error)?;
             let shared =
                 chown(&lent.0, None, Some(self.process().user)).and_then(|()| std::fs::set_permissions(&lent.0, std::fs::Permissions::from_mode(0o750)));
             shared.map_err(|e| format!("Cannot hand a plugin worker its state: {e}"))?;

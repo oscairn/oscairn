@@ -29,6 +29,7 @@ use oscairn_clap_sys::oscairn_memory_t;
 use std::cell::{Cell, UnsafeCell};
 use std::collections::BTreeMap;
 use std::ffi::c_void;
+use std::hash::{BuildHasher, Hasher};
 #[cfg(target_os = "linux")]
 use std::path::Path;
 use std::path::PathBuf;
@@ -450,6 +451,10 @@ fn say(line: &str) {
         let _ = std::io::Write::write_all(&mut std::io::stderr(), format!("{line}\n").as_bytes());
     }
 }
+/// What goes with a worker's folder: root's around it, where it has one (os::worker_user).
+fn outer(user: u32, records: &std::path::Path) -> &std::path::Path {
+    if user != 0 { records.parent().unwrap_or(records) } else { records }
+}
 /// A worker's folder goes with a start that fails after it was made (Linux as root makes one): only a Process, which
 /// there is none of yet, removes it (issue 876).
 fn home_or_none<T, E>(folder: &std::path::Path, made: Result<T, E>) -> Result<T, E> {
@@ -471,8 +476,11 @@ impl Process {
         // Read here, on the creating thread: OSCAIRN_WORKER_REPLY_SECONDS shortens it for tests; a day at most, so the
         // deadlines' nanoseconds cannot overflow.
         let reply_seconds = std::env::var("OSCAIRN_WORKER_REPLY_SECONDS").ok().map_or(30, |s| atol(&s).clamp(1, 86_400));
-        let (user, records) = os::worker_user(std::env::temp_dir().join(format!("oscairn-worker-{}-{}", os::pid(), COUNTER.fetch_add(1, SeqCst))))?;
-        let (bell_fd, memory, bell_event) = home_or_none(&records, os::doorbell(&format!("/osc-{}-bell-{}", os::pid(), COUNTER.fetch_add(1, SeqCst)), size_of::<Doorbell>()))?;
+        // A name no plugin and no other user can guess and take first.
+        let unguessed = std::collections::hash_map::RandomState::new().build_hasher().finish();
+        let folder = format!("oscairn-worker-{}-{}-{unguessed}", os::pid(), COUNTER.fetch_add(1, SeqCst));
+        let (user, records) = os::worker_user(std::env::temp_dir().join(folder))?;
+        let (bell_fd, memory, bell_event) = home_or_none(outer(user, &records), os::doorbell(&format!("/osc-{}-bell-{}", os::pid(), COUNTER.fetch_add(1, SeqCst)), size_of::<Doorbell>()))?;
         crate::worker::dirty_pages(memory, size_of::<Doorbell>()); // no first write faults on the audio thread (Worker.h)
         let bell = memory.cast::<Doorbell>();
         // SAFETY: our new mapping, a doorbell's size: zeroed, the three indexes none.
@@ -1508,7 +1516,7 @@ impl Drop for Process {
         }
         self.leave_cgroup();
         free_slot(&mut lock(&SLOTS), self.slot.load(SeqCst)); // its audio thread is gone with it
-        let _ = std::fs::remove_dir_all(&self.records);
+        let _ = std::fs::remove_dir_all(outer(self.user, &self.records));
         os::undoorbell(self.bell_fd, self.bell.cast(), size_of::<Doorbell>(), self.bell_event);
     }
 }
@@ -1979,6 +1987,17 @@ mod tests {
             assert_eq!(worker_allowance(128, 48000.0, Some(bad)), 1_333_333, "{bad} leaves the derived allowance");
         }
     }
+    /// Another user cannot make a worker's folder first: its name is not told by the process and a count alone.
+    #[test]
+    fn a_worker_s_folder_has_a_name_no_one_can_guess() {
+        let last = || {
+            let p = Process::new("none", 48000.0, 64, false, 0).unwrap();
+            let name = p.records.file_name().unwrap().to_string_lossy().into_owned();
+            name.rsplit('-').next().unwrap().parse::<u64>().unwrap()
+        };
+        let (a, b) = (last(), last());
+        assert!(a > 1 << 32 && b > 1 << 32 && a.abs_diff(b) > 1 << 32, "{a} {b}"); // each fails once in 2^32
+    }
     #[test]
     fn spin_window_is_held_to_half_the_allowance() {
         let allowed = 1_333_333;
@@ -1997,7 +2016,8 @@ mod tests {
         assert_eq!(home_or_none(&folder, Ok::<_, String>(1)), Ok(1));
         assert!(folder.is_dir(), "kept by a start that goes on");
         // The doorbell refused, as with no descriptor left: here a name no mapping can have.
-        let refused = home_or_none(&folder, os::doorbell("/osc\0bell", 64));
+        assert_eq!(outer(0, &folder), folder);
+        let refused = home_or_none(outer(1, &folder.join("inner")), os::doorbell("/osc\0bell", 64)); // 1: a user of its own
         assert_eq!(refused.err().as_deref(), Some("Cannot create a worker's doorbell"));
         assert!(!folder.exists(), "and gone with one that fails");
     }

@@ -175,15 +175,14 @@ pub fn spawn(program: &str, limit: &str, slot: &str, user: u32, folder: &std::pa
     Ok((pair[0], pid, from))
 }
 /// The user the next worker runs as and the folder that is its own: a root engine's (Linux) a user apart from the engine's
-/// and from the other workers', its folder made here, no one else's to open; else 0, the engine's own, and `folder` as
-/// named, which the first record makes.
+/// and from the other workers', its folder made here, no one else's to open, and in one of root's, so that the worker cannot
+/// put a link to another folder in its place; else 0, the engine's own, and `folder` as named, which the first record makes.
 /// shortcut: a user is given again after 378 workers, so two alive that far apart share one; count those in use if a device
 /// ever runs that many.
 pub fn worker_user(folder: std::path::PathBuf) -> Result<(u32, std::path::PathBuf), String> {
     #[cfg(target_os = "linux")]
     {
-        use std::hash::{BuildHasher, Hasher};
-        use std::os::unix::fs::{chown, DirBuilderExt};
+        use std::os::unix::fs::{chown, DirBuilderExt, PermissionsExt};
         extern "C" {
             fn geteuid() -> u32;
         }
@@ -192,12 +191,13 @@ pub fn worker_user(folder: std::path::PathBuf) -> Result<(u32, std::path::PathBu
         if unsafe { geteuid() } == 0 {
             let users = oscairn_clap_host::isolated::PLUGIN_USERS;
             let user = users.start + WORKERS.fetch_add(1, std::sync::atomic::Ordering::Relaxed) % users.len() as u32;
-            // A name no plugin can guess and take first; one taken is refused, never used.
-            let mut folder = folder.into_os_string();
-            folder.push(format!("-{:016x}", std::collections::hash_map::RandomState::new().build_hasher().finish()));
-            let folder = std::path::PathBuf::from(folder);
-            let made = std::fs::DirBuilder::new().mode(0o700).create(&folder).and_then(|()| chown(&folder, Some(user), Some(user)));
-            return made.map(|()| (user, folder)).map_err(|e| format!("Cannot make a plugin worker's folder: {e}"));
+            let own = folder.join("own");
+            let make = |f: &std::path::Path| std::fs::DirBuilder::new().mode(0o700).create(f); // one taken is refused, never used
+            let made = make(&folder)
+                .and_then(|()| std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(0o711))) // the worker passes through
+                .and_then(|()| make(&own))
+                .and_then(|()| chown(&own, Some(user), Some(user)));
+            return made.map(|()| (user, own)).map_err(|e| format!("Cannot make a plugin worker's folder: {e}"));
         }
     }
     Ok((0, folder))

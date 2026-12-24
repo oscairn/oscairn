@@ -414,6 +414,7 @@ if(NOT CMAKE_CROSSCOMPILING)
             OSCAIRN_TEST_SPLITTERS=$<TARGET_FILE:oscairn_splitters> OSCAIRN_TEST_TRANSPOSE=$<TARGET_FILE:oscairn_transpose> OSCAIRN_TEST_AUDIO=$<TARGET_FILE:oscairn-audio-fixture>
             OSCAIRN_TEST_SEQUENCER=$<TARGET_FILE:oscairn_step_sequencer> OSCAIRN_TEST_LFO=$<TARGET_FILE:oscairn_lfo> OSCAIRN_TEST_NOTE_CRASH=$<TARGET_FILE:kick-clap-fixture-note_crash>
             OSCAIRN_TEST_MIDI_DELAY=$<TARGET_FILE:oscairn_midi_delay> OSCAIRN_TEST_SIZE_HOSTILE=$<TARGET_FILE:oscairn-size-hostile-worker>) # the last two for worker_host.rs
+        list(APPEND control_rust_env OSCAIRN_TEST_SCAN_HANG=$<$<TARGET_EXISTS:kick-clap-fixture-hang>:$<TARGET_FILE:kick-clap-fixture-hang>>) # for worker_unprivileged.rs
     endif()
     # Every test program, past one that fails: one CI run shows them all.
     add_test(NAME control-rust COMMAND ${control_rust_env} ${control_cargo} --offline --no-fail-fast WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/rust")
@@ -437,6 +438,12 @@ if(NOT CMAKE_CROSSCOMPILING)
         add_test(NAME control-rust-cost-budget COMMAND ${control_rust_env} ${control_cargo} --offline --features cost-counters --test cost_budget
             WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/rust")
         set_tests_properties(control-rust-cost-budget PROPERTIES TIMEOUT 2400 RUN_SERIAL TRUE)
+        # A root engine's plugins as users of their own (#648): the test does nothing unless root, so CI runs it again under sudo (Linux).
+        if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+            add_test(NAME control-rust-unprivileged COMMAND ${control_rust_env} ${control_cargo} --offline --test worker_unprivileged
+                WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/rust")
+            set_tests_properties(control-rust-unprivileged PROPERTIES TIMEOUT 600 RUN_SERIAL TRUE)
+        endif()
     endif()
     if(OSCAIRN_CONTROL STREQUAL "rust")
         set(control_replay_driver "${oscairn_replay_rust}")

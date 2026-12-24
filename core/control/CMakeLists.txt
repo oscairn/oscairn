@@ -436,6 +436,18 @@ if(NOT CMAKE_CROSSCOMPILING)
         add_test(NAME control-rust-timing COMMAND ${control_timing_env} ${control_cargo} --offline --test worker_timing --test worker_deadline --test graph_guard --test graph_load_guard --test graph_voices --test graph_scenario --test worker_service --test worker_failures --test worker_wake --test extra_block_paced --test plugin_hosts --test plugin_groups_graph --test worker_host --test voice_budget --test worker_logs -- --include-ignored
             WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/rust")
         set_tests_properties(control-rust-timing PROPERTIES TIMEOUT 2400 RUN_SERIAL TRUE)
+        # The engine Graph's own tests again, with every CLAP plugin in a worker of its own, then in three plugin hosts: native sound and
+        # effect contexts, sound assets and tails across the boundary included (RFC 0010 step 5, RFC 0045). As they render faster than
+        # real time on ordinary threads, a worker's block may take 50 ms before it counts as missed.
+        foreach(hosts 0 3)
+            string(REPLACE 0 workers name ${hosts})
+            string(REPLACE 3 hosts name ${name})
+            add_test(NAME control-rust-graph-${name} COMMAND ${control_rust_env} OSCAIRN_PLUGIN_WORKER=${control_versions_worker} OSCAIRN_PLUGIN_SCAN=$<TARGET_FILE:oscairn-plugin-scan>
+                OSCAIRN_WORKER_BUDGET_US=50000 OSCAIRN_PLUGIN_HOSTS=${hosts} ${control_cargo} --offline --no-fail-fast --test graph_basics --test graph_synth --test graph_sound_contexts
+                --test graph_effect_contexts --test clap_presets --test graph_audio_routing --test graph_lifecycle --test graph_routes --test prepared_instances --test graph_midi_effects
+                --test graph_live_gain --test graph_notes --test graph_splitters --test graph_zones WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/rust")
+            set_tests_properties(control-rust-graph-${name} PROPERTIES TIMEOUT 1200)
+        endforeach()
         # The engine side's per-block cost counters (the engine crate's cost-counters feature) are built into this test's engine alone.
         add_test(NAME control-rust-cost-budget COMMAND ${control_rust_env} ${control_cargo} --offline --features cost-counters --test cost_budget
             WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/rust")

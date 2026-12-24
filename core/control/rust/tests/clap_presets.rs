@@ -27,7 +27,14 @@ fn a_plugins_presets_and_preset_files_list_load_and_prepare_a_sound() -> Res {
     s.connect_notes(GRAPH_INPUT, n)?;
     s.connect_audio(n, GRAPH_OUTPUT)?;
     s.commit()?;
-    let listed = s.presets(n).map_err(|f| f.message)?;
+    // A plugin in a worker has its folders listed by a process of its own, on a thread: asked for until they are.
+    let start = std::time::Instant::now();
+    let listed = loop {
+        match s.presets(n) {
+            Err(f) if f.message == "Presets are being listed; ask again" && start.elapsed() < std::time::Duration::from_secs(30) => std::thread::sleep(std::time::Duration::from_millis(20)),
+            listed => break listed.map_err(|f| f.message)?,
+        }
+    };
     let mut names: Vec<&str> = listed.iter().map(|(_, name)| name.as_str()).collect();
     names.sort();
     assert_eq!(names, ["Bright", "Quiet", "Soft", "Warm"], "the plugin's presets and preset files, only this plugin's");

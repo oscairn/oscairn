@@ -74,9 +74,13 @@ pub fn in_json(path: &str) -> String {
     path.replace('\\', "\\\\")
 }
 
-/// Plugins in the engine (an empty worker), in workers of their own, or in `hosts` plugin hosts.
+/// Plugins in the engine (an empty worker), in workers of their own, or in `hosts` plugin hosts. A run with OSCAIRN_PLUGIN_WORKER
+/// set (CTest's control-rust-graph-workers and -hosts) has them where that says instead of in the engine.
 pub fn place(worker: &str, hosts: u32) {
     let mut policy = oscairn_engine_core::placement_policy();
+    if worker.is_empty() && std::env::var_os("OSCAIRN_PLUGIN_WORKER").is_some() {
+        return oscairn_engine_core::set_placement_policy(oscairn_engine_core::PlacementPolicy::from_env());
+    }
     policy.worker = worker.into();
     policy.scan = if worker.is_empty() { String::new() } else { std::env::var("OSCAIRN_TEST_SCAN").unwrap_or_default() };
     policy.hosts = hosts;

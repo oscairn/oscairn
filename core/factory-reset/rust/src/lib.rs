@@ -203,7 +203,7 @@ mod tests {
     use std::collections::BTreeMap;
 
     /// What the user made, installed or was given: a settings reset keeps each.
-    const KEPT: [&str; 22] = [
+    const KEPT: [&str; 23] = [
         "Performances/Gig.operf/performance.json",
         "Sounds/Pad.osound/sound.json",
         "Setlists/Friday.osetlist/setlist.json",
@@ -223,6 +223,7 @@ mod tests {
         "packages.json",
         "preinstalled.json",
         "repositories.json",
+        "restored-packages.json",
         "trust.json",
         "Keys/stage.key",
         "themes/mine/theme.json",

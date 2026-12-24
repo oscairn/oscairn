@@ -618,18 +618,28 @@ fn invoke(session: &mut Session, client: &mut JsonRpc, relay: Option<&mut (dyn A
             fields(p, &["job"])?;
             backup(method, format!(r#""job":{}"#, integer(p.member("job"), u32::MAX)?))
         }
+        // The packages a restored backup names that are not here, for Settings to install (RFC 0038, "Restoring").
+        "system.restorePackages" => {
+            fields(p, &["forget"])?;
+            backup(method, if p.member("forget").is_some() { format!(r#""forget":{}"#, boolean(p.member("forget"))?) } else { String::new() })
+        }
         "system.backup" | "system.restoreRead" | "system.restore" => {
             fields(
                 p,
                 match method {
-                    "system.backup" => &["folder", "profile", "passphrase"],
-                    "system.restore" => &["folder", "profile", "settings", "passphrase"],
-                    _ => &["folder", "profile"],
+                    "system.backup" => &["folder", "profile", "passphrase", "encrypt"],
+                    "system.restore" => &["folder", "profile", "settings", "passphrase", "keys"],
+                    _ => &["folder", "profile", "passphrase"],
                 },
             )?;
             let mut params = format!(r#""folder":{},"profile":{}"#, json::quote(string(p.member("folder"))?), json::quote(string(p.member("profile"))?));
             if method == "system.restore" {
                 params += &format!(r#","settings":{}"#, boolean(p.member("settings"))?);
+            }
+            for flag in ["encrypt", "keys"] {
+                if p.member(flag).is_some() {
+                    params += &format!(r#","{flag}":{}"#, boolean(p.member(flag))?);
+                }
             }
             if p.member("passphrase").is_some() {
                 params += &format!(r#","passphrase":{}"#, json::quote(string(p.member("passphrase"))?));

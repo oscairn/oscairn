@@ -16,19 +16,21 @@ struct File {
 }
 
 struct Backup {
+    folder: PathBuf,
     container: Container,
+    /// What opens the blobs of an encrypted one.
+    key: Option<Key>,
     manifest: Value,
     files: Vec<File>,
 }
 
-/// A blob the manifest names, of at most `most` bytes.
-fn blob(container: &Container, named: &Value, most: u64) -> Result<Vec<u8>> {
-    let size =
-        named.get("size").and_then(Value::as_u64).filter(|n| *n <= most).ok_or_else(|| Error::refused("a listing or its secrets are missing or too large"))?;
-    Ok(container.blob_bytes(&text(named, "sha256"), size)?)
+/// The size of a blob the manifest names, at most `most`.
+fn size_of(named: &Value, most: u64) -> Result<u64> {
+    named.get("size").and_then(Value::as_u64).filter(|n| *n <= most).ok_or_else(|| Error::refused("a listing or its secrets are missing or too large"))
 }
 
-fn open(folder: &Path) -> Result<Backup> {
+/// The container and its manifest, checked to be a backup's.
+fn manifest_of(folder: &Path) -> Result<(Container, Value)> {
     let container = Container::open(folder)?;
     if container.manifest().len() > MAX_MANIFEST {
         return Err(Error::refused("its manifest is too large"));
@@ -40,8 +42,39 @@ fn open(folder: &Path) -> Result<Backup> {
     if manifest.get("version") != Some(&1.into()) {
         return Err(Error::Failed("this backup was made by a newer Oscairn; update this one first".into()));
     }
-    let listing = String::from_utf8(blob(&container, manifest.get("files").unwrap_or(&Value::Null), MAX_LISTING)?)
-        .map_err(|_| Error::refused("its listing is not text"))?;
+    Ok((container, manifest))
+}
+
+/// The key and manifest an encrypted backup holds, still sealed; None: it is not encrypted.
+fn sealed_of(container: &Container, manifest: &Value) -> Result<Option<Vec<u8>>> {
+    let Some(named) = manifest.get("sealed") else { return Ok(None) };
+    Ok(Some(container.blob_bytes(&text(named, "sha256"), size_of(named, secrets::MAX)?)?))
+}
+
+pub(super) fn sealed_in(folder: &Path) -> Result<Option<Vec<u8>>> {
+    let (container, manifest) = manifest_of(folder)?;
+    sealed_of(&container, &manifest)
+}
+
+/// The key of an encrypted backup and its manifest.
+pub(super) fn unseal(passphrase: &str, sealed: &[u8]) -> Result<(Key, Value)> {
+    let damaged = || Error::refused("its manifest is damaged");
+    let opened: Value = serde_json::from_slice(&secrets::open(passphrase, sealed)?).map_err(|_| damaged())?;
+    let key = Key::from_hex(&text(&opened, "key")).ok_or_else(damaged)?;
+    Ok((key, opened.get("manifest").cloned().ok_or_else(damaged)?))
+}
+
+fn open(folder: &Path, passphrase: Option<&str>) -> Result<Backup> {
+    let (container, manifest) = manifest_of(folder)?;
+    let (key, manifest) = match sealed_of(&container, &manifest)? {
+        None => (None, manifest),
+        Some(sealed) => {
+            let (key, manifest) = unseal(passphrase.ok_or(Error::Encrypted)?, &sealed)?;
+            (Some(key), manifest)
+        }
+    };
+    let mut b = Backup { folder: folder.to_owned(), container, key, manifest, files: Vec::new() };
+    let listing = String::from_utf8(b.named("files", MAX_LISTING)?).map_err(|_| Error::refused("its listing is not text"))?;
     let (mut files, mut seen) = (Vec::new(), HashSet::new());
     for line in listing.lines() {
         let mut fields = line.splitn(3, ' ');
@@ -58,15 +91,39 @@ fn open(folder: &Path) -> Result<Backup> {
         }
         files.push(File { path: path.to_owned(), sha256: sha.to_owned(), size, kind });
     }
-    Ok(Backup { container, manifest, files })
+    b.files = files;
+    Ok(b)
 }
 
 impl Backup {
+    /// `Container::blob`, of what an encrypted backup holds too.
+    fn blob(&self, sha256: &str, size: u64, sink: impl FnMut(&[u8]) -> crate::Result<()>) -> crate::Result<()> {
+        match &self.key {
+            None => self.container.blob(sha256, size, sink),
+            Some(key) => key.open(&blob_path(&self.folder, &key.name(sha256)), sha256, size, sink),
+        }
+    }
+
+    fn bytes(&self, sha256: &str, size: u64) -> Result<Vec<u8>> {
+        let mut out = Vec::new();
+        self.blob(sha256, size, |d| {
+            out.extend_from_slice(d);
+            Ok(())
+        })?;
+        Ok(out)
+    }
+
+    /// The blob the manifest names in `field`, of at most `most` bytes.
+    fn named(&self, field: &str, most: u64) -> Result<Vec<u8>> {
+        let named = self.manifest.get(field).unwrap_or(&Value::Null);
+        self.bytes(&text(named, "sha256"), size_of(named, most)?)
+    }
+
     /// A settings file of the backup, read.
     fn setting(&self, name: &str) -> Result<Value> {
         let path = format!("Settings/{name}");
         let Some(f) = self.files.iter().find(|f| f.path == path) else { return Ok(Value::Null) };
-        serde_json::from_slice(&self.container.blob_bytes(&f.sha256, f.size)?).map_err(|_| Error::refused(&format!("its {name} is damaged")))
+        serde_json::from_slice(&self.bytes(&f.sha256, f.size)?).map_err(|_| Error::refused(&format!("its {name} is damaged")))
     }
 
     /// Settings of another model's, which stay in the backup.
@@ -80,8 +137,8 @@ fn model_setting(f: &File) -> bool {
 }
 
 /// What a backup holds, for its review before a restore. Its files' hashes are checked by `stage`, before anything changes.
-pub fn describe(home: &Path, folder: &Path, profile: &str) -> Result<Value> {
-    let b = open(folder)?;
+pub fn describe(home: &Path, folder: &Path, profile: &str, passphrase: Option<&str>) -> Result<Value> {
+    let b = open(folder, passphrase)?;
     let units = |wanted: Kind| {
         let mut out: Vec<&str> = b.files.iter().filter(|f| f.kind == wanted).filter_map(|f| kind(&f.path).map(|(_, n)| unit(&f.path, n))).collect();
         out.dedup(); // the listing is written in path order
@@ -117,16 +174,18 @@ pub struct Restore<'a> {
     pub profile: &'a str,
     /// Settings and app data here are replaced by the backup's; else only what is missing here is added.
     pub settings: bool,
-    /// With one, the signing keys are restored too; a wrong one restores nothing.
+    /// Opens an encrypted backup, and the signing keys; a wrong one restores nothing.
     pub passphrase: Option<&'a str>,
+    /// The signing keys are restored too, when there is a passphrase.
+    pub keys: bool,
 }
 
 /// Checks the whole backup and stages it for the next start: `{files,keys,restart}`. Nothing outside `.restore` changes, and
 /// nothing is left there on a failure.
 pub fn stage(r: &Restore, progress: &Progress) -> Result<Value> {
-    let b = open(r.folder)?;
-    let keys = match r.passphrase {
-        Some(passphrase) => keys_of(&secrets::open(passphrase, &blob(&b.container, b.manifest.get("secrets").unwrap_or(&Value::Null), secrets::MAX)?)?)?,
+    let b = open(r.folder, r.passphrase)?;
+    let keys = match r.passphrase.filter(|_| r.keys) {
+        Some(passphrase) => keys_of(&secrets::open(passphrase, &b.named("secrets", secrets::MAX)?)?)?,
         None => Vec::new(),
     };
     let other = b.other_model(r.profile);
@@ -146,7 +205,11 @@ pub fn stage(r: &Restore, progress: &Progress) -> Result<Value> {
     }
     let stage = r.home.join(STAGE);
     discard(&stage)?;
-    let staged = fill(&b.container, &files, &keys, &stage, progress).and_then(|()| {
+    let wanted = missing(r.home, &b.manifest);
+    let staged = fill(&b, &files, &keys, &stage, progress).and_then(|()| {
+        if !wanted.is_empty() {
+            write_atomically(&stage.join(WANTED), json!({"packages": wanted}).to_string().as_bytes())?;
+        }
         sync_all();
         write_atomically(&stage.join("ready.json"), json!({"settings": r.settings}).to_string().as_bytes())
     });
@@ -188,7 +251,7 @@ pub(super) fn discard(stage: &Path) -> Result<()> {
     Ok(())
 }
 
-fn fill(container: &Container, files: &[&File], keys: &[(String, String)], stage: &Path, progress: &Progress) -> Result<()> {
+fn fill(b: &Backup, files: &[&File], keys: &[(String, String)], stage: &Path, progress: &Progress) -> Result<()> {
     let root = stage.join("files");
     fs::create_dir_all(&root).map_err(io(&root))?;
     for f in files {
@@ -197,12 +260,11 @@ fn fill(container: &Container, files: &[&File], keys: &[(String, String)], stage
             fs::create_dir_all(parent).map_err(io(parent))?;
         }
         let mut out = fs::OpenOptions::new().write(true).create_new(true).open(&to).map_err(io(&to))?;
-        container
-            .blob(&f.sha256, f.size, |bytes| {
-                progress.step(bytes.len()).map_err(|_| crate::Error::Other(String::new()))?;
-                out.write_all(bytes).map_err(|e| crate::Error::io(e, &to))
-            })
-            .map_err(|e| if progress.cancel.load(Ordering::Relaxed) { Error::Canceled } else { e.into() })?;
+        b.blob(&f.sha256, f.size, |bytes| {
+            progress.step(bytes.len()).map_err(|_| crate::Error::Other(String::new()))?;
+            out.write_all(bytes).map_err(|e| crate::Error::io(e, &to))
+        })
+        .map_err(|e| if progress.cancel.load(Ordering::Relaxed) { Error::Canceled } else { e.into() })?;
         sync_file(&out).map_err(io(&to))?;
     }
     for (name, contents) in keys {

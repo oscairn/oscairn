@@ -25,8 +25,21 @@
 < {"jsonrpc":"2.0","id":1,"error":{"code":-32602,"message":"Unknown or duplicate parameter field","data":null}}
 > {"jsonrpc":"2.0","id":1,"method":"system.restore","params":{"folder":"<data>","profile":"desktop"}}
 < {"jsonrpc":"2.0","id":1,"error":{"code":-32602,"message":"Expected a boolean","data":null}}
-> {"jsonrpc":"2.0","id":1,"method":"system.restoreRead","params":{"folder":"<data>","profile":"desktop","passphrase":"long enough"}}
+> {"jsonrpc":"2.0","id":1,"method":"system.restoreRead","params":{"folder":"<data>","profile":"desktop","settings":true}}
 < {"jsonrpc":"2.0","id":1,"error":{"code":-32602,"message":"Unknown or duplicate parameter field","data":null}}
+# The whole backup encrypted needs a passphrase; what a restored one names is asked for apart (restorePackages).
+> {"jsonrpc":"2.0","id":1,"method":"system.backup","params":{"folder":"<data>","profile":"desktop","encrypt":true}}
+< {"jsonrpc":"2.0","id":1,"error":{"code":-32602,"message":"an encrypted backup needs a passphrase","data":null}}
+> {"jsonrpc":"2.0","id":1,"method":"system.backup","params":{"folder":"<data>","profile":"desktop","encrypt":1,"passphrase":"long enough"}}
+< {"jsonrpc":"2.0","id":1,"error":{"code":-32602,"message":"Expected a boolean","data":null}}
+> {"jsonrpc":"2.0","id":1,"method":"system.restore","params":{"folder":"<data>","profile":"desktop","settings":false,"keys":"no"}}
+< {"jsonrpc":"2.0","id":1,"error":{"code":-32602,"message":"Expected a boolean","data":null}}
+> {"jsonrpc":"2.0","id":1,"method":"system.restorePackages","params":{}}
+< {"jsonrpc":"2.0","id":1,"result":{"packages":[]}}
+> {"jsonrpc":"2.0","id":1,"method":"system.restorePackages","params":{"forget":true}}
+< {"jsonrpc":"2.0","id":1,"result":{"packages":[]}}
+> {"jsonrpc":"2.0","id":1,"method":"system.restorePackages","params":{"forget":1}}
+< {"jsonrpc":"2.0","id":1,"error":{"code":-32602,"message":"Expected a boolean","data":null}}
 # Not while the transport plays: a take or the sequencer must not wait for the drive. A backup may be read then.
 > {"jsonrpc":"2.0","id":1,"method":"transport.set","params":{"playing":true}}
 < {"jsonrpc":"2.0","id":1,"result":{"accepted":true}}
@@ -40,6 +53,8 @@
 < {"jsonrpc":"2.0","id":1,"result":{"job":1}}
 # An app has none of them, whatever it was granted.
 2! restrict 15
+2> {"jsonrpc":"2.0","id":1,"method":"system.restorePackages","params":{}}
+2< {"jsonrpc":"2.0","id":1,"error":{"code":-32008,"message":"system.restorePackages is not open to apps","data":{"permissions":[]}}}
 2> {"jsonrpc":"2.0","id":1,"method":"system.backup","params":{"folder":"<data>","profile":"desktop"}}
 2< {"jsonrpc":"2.0","id":1,"error":{"code":-32008,"message":"system.backup is not open to apps","data":{"permissions":[]}}}
 2> {"jsonrpc":"2.0","id":1,"method":"system.backupJob","params":{"job":1}}

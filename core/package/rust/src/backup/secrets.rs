@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! A backup's secrets (RFC 0038, "Secrets"): one blob, a header with the Argon2id parameters, the salt and the nonce, then
-//! the contents sealed with XChaCha20-Poly1305 (Monocypher's `crypto_aead_lock`). The header is authenticated with them, so
-//! neither the contents nor the parameters can be changed without the passphrase.
+//! What a passphrase seals in a backup (RFC 0038, "Secrets"), its signing keys or an encrypted one's key and manifest: one
+//! blob, a header with the Argon2id parameters, the salt and the nonce, then the contents sealed with XChaCha20-Poly1305
+//! (Monocypher's `crypto_aead_lock`). The header is authenticated with them, so neither the contents nor the parameters can
+//! be changed without the passphrase.
 use super::Error;
 use argon2::{Algorithm, Argon2, Params, Version};
 use chacha20poly1305::aead::{Aead, KeyInit, Payload};
@@ -13,11 +14,11 @@ const HEADER: usize = MAGIC.len() + 12 + 16 + 24;
 const COST: [u32; 3] = [64 << 10, 3, 4];
 /// The most a backup may ask for: its header is read before the passphrase proves anything.
 const MOST: [u32; 3] = [256 << 10, 10, 16];
-/// The most bytes sealed: signing keys, of about 80 bytes each.
+/// The most bytes sealed: signing keys, of about 80 bytes each, or a manifest.
 pub const MAX: u64 = 4 << 20;
 pub const SHORTEST: usize = 8;
 
-fn wipe(bytes: &mut [u8]) {
+pub fn wipe(bytes: &mut [u8]) {
     bytes.fill(0);
     std::hint::black_box(bytes);
 }

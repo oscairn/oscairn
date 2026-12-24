@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Backup and restore over the engine's socket (RFC 0038): one engine backs its data folder up to a drive, another restores
 it onto a fresh one, and its next start has the same library, byte for byte, with the settings and the signing key; a wrong
-passphrase, an unreadable backup and a damaged sample pack change nothing else.
+passphrase, an unreadable backup and a damaged sample pack change nothing else. An encrypted backup shows nothing without its
+passphrase and brings the same, and the packages it names that are not there are asked for until they are forgotten.
 
     backup_restore.py ENGINE
 """
@@ -112,6 +113,13 @@ with tempfile.TemporaryDirectory() as root:
         made = e.job('system.backup', folder=drive, passphrase=PASS)
         assert made['state'] == 'done' and made['result']['keys'] == 1 and made['done'] == made['total'] > 0, made
         folder = made['result']['folder']
+        with open(os.path.join(e.data, 'packages.json'), 'w') as f:
+            json.dump({'format': 'oscairn.packages', 'version': 2, 'packages': [{'id': 'org.example.piano', 'name': 'Piano', 'version': '1.2', 'repository': 'https://example.org/r'}]}, f)
+        sealed = e.job('system.backup', folder=root, passphrase=PASS, encrypt=True)
+        assert sealed['state'] == 'done', sealed
+        sealed = sealed['result']['folder']
+        shown = b''.join(files(sealed).values())
+        assert b'Mine' not in shown and b'Piano' not in shown and b'keep-tempo' not in shown, 'an encrypted backup shows nothing'
         saved = files(os.path.join(e.data, 'Performances'))
     assert saved and folder == os.path.join(drive, 'Oscairn Backup')
 
@@ -137,4 +145,20 @@ with tempfile.TemporaryDirectory() as root:
         assert not os.path.exists(os.path.join(e.data, 'assets', 'samples', 'pack-000001.osp')), 'a damaged pack stops no other sample'
         assert 'restore: the sample pack pack-000001.osp is refused' in e.said(), e.said()
         assert not os.path.exists(os.path.join(e.data, '.restore'))
-print('ok: a backup restored onto a fresh data folder is the same library, settings, app data and key')
+    third = os.path.join(root, 'third')
+    with Engine(third) as e:
+        for passphrase, reason in ({}, 'encrypted'), ({'passphrase': 'not the passphrase'}, 'passphrase'):
+            for method, more in ('system.restoreRead', {}), ('system.restore', {'settings': True}):
+                refused = e.job(method, folder=sealed, **passphrase, **more)
+                assert (refused['state'], refused['reason']) == ('failed', reason), (method, refused)
+        assert e.job('system.restoreRead', folder=sealed, passphrase=PASS)['result']['performances'] == 1
+        assert e.job('system.restore', folder=sealed, settings=True, passphrase=PASS, keys=False)['state'] == 'done'
+        assert e.rpc('system.restorePackages')['packages'] == [], 'nothing before the restore is in place'
+
+    with Engine(third) as e:
+        assert files(os.path.join(e.data, 'Performances')) == saved
+        assert e.rpc('keys.list')['keys'] == [], 'the signing key was left out'
+        piano = {'id': 'org.example.piano', 'name': 'Piano', 'version': '1.2', 'repository': 'https://example.org/r'}
+        assert e.rpc('system.restorePackages')['packages'] == [piano]
+        assert e.rpc('system.restorePackages', {'forget': True})['packages'] == [] == e.rpc('system.restorePackages')['packages']
+print('ok: a backup restored onto a fresh data folder is the same library, settings, app data and key, encrypted or not')

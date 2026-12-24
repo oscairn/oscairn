@@ -2793,6 +2793,14 @@ fn session_status_json(session: &Session) -> String {
         format!("[{}]", items.join(","))
     };
     let notices: Vec<String> = s.notices.iter().map(|n| json::quote(n)).collect();
+    let mixed: Vec<String> = s
+        .mixed_versions
+        .iter()
+        .map(|m| {
+            let versions: Vec<String> = m.versions.iter().map(|v| json::quote(v)).collect();
+            format!(r#"{{"format":{},"id":{},"versions":[{}]}}"#, json::quote(&m.format), json::quote(&m.id), versions.join(","))
+        })
+        .collect();
     let failures: Vec<String> =
         s.failures.iter().map(|f| format!(r#"{{"node":{},"name":{},"reason":{}}}"#, f.node, json::quote(&f.name), json::quote(&f.reason))).collect();
     let workers: Vec<String> = s
@@ -2812,11 +2820,6 @@ fn session_status_json(session: &Session) -> String {
                 w.silent
             )
         })
-        .collect();
-    let mixed: Vec<String> = s
-        .mixed_versions
-        .iter()
-        .map(|m| format!(r#"{{"format":{},"id":{},"versions":[{}]}}"#, json::quote(&m.format), json::quote(&m.id), m.versions.iter().map(|v| json::quote(v)).collect::<Vec<_>>().join(",")))
         .collect();
     let held: Vec<String> = s
         .held_notes

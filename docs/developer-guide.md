@@ -148,6 +148,20 @@ Other tests with a `timing` flag (`guard-*` apart from `deadline`, `worker-timin
 `control-worker-deadline` checks the slow case's upper bounds only when its near case is quiet, a measured premise.
 `worker-wake`, `control-performance-switch` and the local-socket test use `relaxed()` to repeat a timed scenario.
 
+#### Sanitizers
+
+On Linux, `-DOSCAIRN_RUST_SANITIZER=thread` (or `address`) builds the Rust control layer's and engine core's tests, the
+replay driver and the plugin worker those tests start with that sanitizer, the standard library too. It uses the pinned
+Rust release and needs its source once: `rustup component add rust-src --toolchain 1.95.0`. The plugins and the C++ stay a
+normal build, so a fault inside them is not seen. CI's `rust sanitizer` jobs run:
+
+```sh
+ctest --test-dir build-dev --output-on-failure -R '^(engine-core-cargo|control-rust(-socket)?|control-replay-(rust|socket)|control-envelope-fuzz)$'
+```
+
+`core/tsan.supp` and `core/lsan.supp` say why each report they hide is left. A test that a sanitizer's own memory or
+slowness would fail checks the crate's `sanitized` feature.
+
 #### The engine core's vectors
 
 `engine-core-diff`, `engine-audio-diff` and `engine-run-diff` drive the Rust engine core with random plans and event

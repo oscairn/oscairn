@@ -111,7 +111,7 @@ pub use recording::{Overrun, RecordError, RecordFrom, RecordTap, RecordUntil, Re
 pub use repositories::RepoError;
 pub use scenes::{LaneState, Launch, PartState, Scene, SceneCurve, WireMix, WireRef, SCENE_CURVES, SCENE_KINDS, SCENE_LAUNCHES};
 pub use trust::{SigningKey, TrustError, TrustedKey};
-pub use versions::{VersionChange, VersionError, VersionItem, VersionJob, VersionModel, VersionMove, VersionScope, VersionUndone, VersionUsed};
+pub use versions::{MixedVersions, VersionChange, VersionError, VersionItem, VersionJob, VersionModel, VersionMove, VersionScope, VersionUndone, VersionUsed};
 
 
 /// RFC 0052 slice 8: a saved Performance or Sound named by a removal warning.
@@ -143,6 +143,7 @@ pub struct SessionStatus {
     pub refused_loads: u64,
     pub ring_out: performance::RingOut,
     pub refusal: String,
+    pub mixed_versions: Vec<MixedVersions>,
     pub graph_event_drops: u64,
     pub midi_event_drops: u64,
     pub notices: Vec<String>,
@@ -152,16 +153,6 @@ pub struct SessionStatus {
     pub failures: Vec<WorkerFailure>,
     /// Each plugin in a worker, by its node.
     pub workers: Vec<WorkerStatus>,
-    /// RFC 0043: a plugin played at two or more versions at once, each a library of its own (a stand-in plays nothing).
-    pub mixed_versions: Vec<MixedVersions>,
-}
-
-/// A plugin played at more than one version (Control::MixedVersions): its format and ID, the versions oldest first.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct MixedVersions {
-    pub format: String,
-    pub id: String,
-    pub versions: Vec<String>,
 }
 
 /// A device channel the host's channel map selects (Control::DeviceChannel).
@@ -233,13 +224,13 @@ impl Session {
             refused_loads: self.performance.refused_loads,
             ring_out: self.performance.ring_out,
             refusal: self.performance.refusal.clone(),
+            mixed_versions: self.mixed_versions(),
             graph_event_drops: self.graph.event_drops(),
             midi_event_drops: h.midi_drops + self.midi_event_drops(),
             notices,
             held_notes: self.held_notes(),
             failures: Vec::new(),
             workers: Vec::new(),
-            mixed_versions: Vec::new(),
         }
         .with_plugins(self)
     }

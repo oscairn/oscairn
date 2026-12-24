@@ -5,7 +5,8 @@
 //! The host's own policy (its stacks, the libraries it unlocks) is hosts/engine's, still C++, and stays with the C++ test:
 //! here this process locks its memory itself, as that policy would. Linux only, where memory can be locked.
 //! Its own test binary: the environment, the placement policy and the lock are the process's.
-#![cfg(target_os = "linux")]
+//! Not sanitized: a sanitizer's shadow memory faults in as it is used.
+#![cfg(all(target_os = "linux", not(feature = "sanitized")))]
 #![allow(clippy::unwrap_used, unsafe_code)] // unsafe: the C calls that lock memory and count faults
 
 use oscairn_control::session::{ChainPlace, PartInput, Session};

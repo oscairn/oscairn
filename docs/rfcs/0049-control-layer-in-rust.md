@@ -17,15 +17,18 @@ Checked when built and tested; the sections below say how.
   every format and `control-replay` are on the Rust `Session`. `cpp` stays as a way back until step 5, and is still the
   default in a sanitizer build, whose fixtures the Rust cannot load. The box is ticked when the flip's conditions below hold everywhere. Left:
   - the FANTOM: the timing below, on the unit, and the owner playing it;
-  - the corpus and tests on Linux aarch64 and Windows with the Rust `Session` in the engine;
-  - `session.status`: `mixedVersions` is always empty, and under the C++ shell no device channels are named (`audioInputs`,
-    `audioOutputs`). The budget and import gaps of #819 are closed;
+  - the corpus and tests on Windows with the Rust `Session` in the engine;
+  - `graph.get`'s `audioInputs`, always empty, and an input's own name on its recording (#830);
   - the DAW plugin: LV2 plugins, which its Rust build leaves out.
 
+  The C++-only tests are moved (2026-12-23): what they alone checked is a Rust test in the crate it is about, run by CTest (`control-rust`,
+  `control-rust-timing`, `engine-core-cargo`, `audio-rust`, `engine-shell-rust`, `clap-host-*-rust`, `devices-*-rust`). The Rust has a
+  ThreadSanitizer run of its own (`tools/rust-tsan.sh`), in CI beside the C++'s.
+
   What step 5 waits for besides: the C++'s outputs recorded on Windows too (they are on macOS and Linux:
-  `core/test-support/recorded.rs`, `core/control/tests/vectors`), the C++-only tests moved, a sanitizer build of the Rust, and
-  the engine shell's own uses of the C++ (`hosts/audio`, `hosts/common`): the Rust shell has none, and is the default but on
-  Windows, whose stop event and transport it lacks.
+  `core/test-support/recorded.rs`, `core/control/tests/vectors`); the engine shell's own uses of the C++ (`hosts/audio`,
+  `hosts/common`): the Rust shell has none, and is the default but on Windows, whose stop event and transport it lacks; and the scan
+  helper, `oscairn-plugin-scan`, still a C++ program over the Rust library.
 
   The slices, one PR each, each with its transcripts 0-diff:
   1. A C seam over the Rust `Session` and `LocalServer` (the calls above), and `oscairn-engine` built with

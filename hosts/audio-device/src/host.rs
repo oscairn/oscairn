@@ -59,7 +59,7 @@ pub struct Stream {
     _output: cpal::Stream,
     _input: Option<cpal::Stream>,
     stats: Arc<Stats>,
-    error: Arc<Mutex<String>>,
+    error: Arc<Mutex<Option<Error>>>,
 }
 
 impl Stream {
@@ -85,7 +85,7 @@ impl Stream {
 
     /// The last error the device reported other than an xrun, or "".
     pub fn last_error(&self) -> String {
-        self.error.lock().map(|e| e.clone()).unwrap_or_default()
+        self.error.lock().ok().and_then(|e| e.as_ref().map(Error::to_string)).unwrap_or_default()
     }
 }
 
@@ -337,7 +337,9 @@ fn choose(device: &Device, input: bool, want: u32, exact: bool, rate: u32, frame
     Ok((StreamConfig { channels: channels as u16, sample_rate: rate, buffer_size: size }, best.sample_format()))
 }
 
-fn on_error(stats: &Stats, error: &Mutex<String>, e: Error) {
+/// May run on the audio thread (ALSA's loop reports there): the error is kept as it came, its text made by who reads it, and
+/// not kept while one is being read.
+fn on_error(stats: &Stats, error: &Mutex<Option<Error>>, e: Error) {
     match e.kind() {
         ErrorKind::Xrun => {
             stats.xruns.fetch_add(1, Relaxed);
@@ -348,14 +350,14 @@ fn on_error(stats: &Stats, error: &Mutex<String>, e: Error) {
                 stats.lost.store(1, Relaxed);
             }
             stats.errors.fetch_add(1, Relaxed);
-            if let Ok(mut last) = error.lock() {
-                *last = e.to_string();
+            if let Ok(mut last) = error.try_lock() {
+                *last = Some(e);
             }
         }
     }
 }
 
-fn build_output<T: Sample + cpal::SizedSample>(device: &Device, config: StreamConfig, mut core: Core, stats: Arc<Stats>, error: Arc<Mutex<String>>) -> Result<cpal::Stream, Error> {
+fn build_output<T: Sample + cpal::SizedSample>(device: &Device, config: StreamConfig, mut core: Core, stats: Arc<Stats>, error: Arc<Mutex<Option<Error>>>) -> Result<cpal::Stream, Error> {
     let (s, e) = (stats.clone(), error);
     device.build_output_stream::<T, _, _>(
         config,
@@ -369,7 +371,7 @@ fn build_output<T: Sample + cpal::SizedSample>(device: &Device, config: StreamCo
     )
 }
 
-fn build_input<T: Sample + cpal::SizedSample>(device: &Device, config: StreamConfig, ring: Arc<Ring>, stats: Arc<Stats>, error: Arc<Mutex<String>>) -> Result<cpal::Stream, Error> {
+fn build_input<T: Sample + cpal::SizedSample>(device: &Device, config: StreamConfig, ring: Arc<Ring>, stats: Arc<Stats>, error: Arc<Mutex<Option<Error>>>) -> Result<cpal::Stream, Error> {
     let s = stats.clone();
     device.build_input_stream::<T, _, _>(config, move |data: &[T], _: &InputCallbackInfo| input_block(&ring, &s, data), move |err| on_error(&stats, &error, err), None::<Duration>)
 }
@@ -403,7 +405,7 @@ pub fn open(r: &Request, process: Process) -> Result<(Stream, Info), String> {
     let in_channels = in_side.as_ref().map_or(0, |s| usize::from(s.1.channels));
     let stats = Arc::new(Stats::default());
     stats.reports_xruns.store(i64::from(cfg!(target_os = "linux")), Relaxed);
-    let error = Arc::new(Mutex::new(String::new()));
+    let error = Arc::new(Mutex::new(None));
     let max_frames = block_frames(frames);
     let ring = (in_channels > 0).then(|| {
         let ring = Arc::new(Ring::new(in_channels * max_frames * 4));
@@ -510,7 +512,31 @@ pub fn generation() -> u64 {
 
 #[cfg(test)]
 mod tests {
-    use super::{address_of, canon, check_channels, pick};
+    use super::{address_of, canon, check_channels, on_error, pick};
+    use crate::core::Stats;
+    use cpal::{Error, ErrorKind};
+    use std::sync::{atomic::Ordering::Relaxed, Mutex};
+
+    // The callback neither waits for a reader of the last error nor loses count of the one it could not keep.
+    #[test]
+    fn an_error_is_kept_without_waiting() {
+        let (stats, last) = (Stats::default(), Mutex::new(None));
+        on_error(&stats, &last, Error::with_message(ErrorKind::BackendError, "first"));
+        let reading = last.lock().unwrap();
+        std::thread::scope(|s| {
+            let (done, ended) = std::sync::mpsc::channel();
+            let (stats, last) = (&stats, &last);
+            s.spawn(move || {
+                on_error(stats, last, Error::new(ErrorKind::DeviceNotAvailable));
+                let _ = done.send(());
+            });
+            let ended = ended.recv_timeout(std::time::Duration::from_secs(5));
+            assert_eq!(reading.as_ref().map(Error::to_string).as_deref(), Some("first"));
+            drop(reading);
+            assert!(ended.is_ok(), "the audio thread waited for a reader");
+        });
+        assert_eq!((stats.errors.load(Relaxed), stats.lost.load(Relaxed)), (2, 1));
+    }
 
     // A saved name in the old listing's form (a space before the semicolon) still names the new listing's device.
     #[test]

@@ -13,6 +13,9 @@ workspace = "../../../core"
 oscairn-control = { path = "../../../core/control/rust" }
 oscairn-engine-core = { path = "../../../core/engine/rust" }
 
+[features]
+lv2 = ["oscairn-control/lv2"]
+
 # The test host, an example so that it is built at a path of its own (release/examples/plugin_core) and ctest runs it without cargo.
 [[example]]
 name = "plugin_core"

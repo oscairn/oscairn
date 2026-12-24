@@ -5,6 +5,7 @@
 //! Delay, what a DAW counts on to end notes: blocks with more events than the core takes at once, and a reset (#813).
 //!
 //!   clap_transport Oscairn.clap's-binary basic-synth.clap step-sequencer.clap delay.clap
+//!   clap_transport Oscairn.clap's-binary test-fixture.lv2    LV2 plugins in a Performance (#23), in a build with them
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::indexing_slicing)] // a test: a panic is its failure
 
 use clap_sys::{entry::*, events::*, factory::plugin_factory::*, fixedpoint::*, host::clap_host, plugin::clap_plugin, process::*, version::CLAP_VERSION};
@@ -135,9 +136,82 @@ impl Plugin {
     }
 }
 
+fn host() -> clap_host {
+    clap_host {
+        clap_version: CLAP_VERSION,
+        host_data: null_mut(),
+        name: c"clap_transport".as_ptr(),
+        vendor: c"Oscairn".as_ptr(),
+        url: c"".as_ptr(),
+        version: c"1".as_ptr(),
+        get_extension: Some(no_extension),
+        request_restart: Some(no_request),
+        request_process: Some(no_request),
+        request_callback: Some(no_request),
+    }
+}
+/// The factory of the module at `clap`.
+fn factory(clap: &str) -> *const clap_plugin_factory {
+    let path = CString::new(clap).unwrap();
+    // SAFETY: the plugin's own entry and factory.
+    unsafe {
+        let library = dlopen(path.as_ptr(), 2); // RTLD_NOW
+        assert!(!library.is_null(), "{clap} loads");
+        let entry = dlsym(library, c"clap_entry".as_ptr()).cast::<clap_plugin_entry>().as_ref().unwrap();
+        assert!(entry.init.unwrap()(path.as_ptr()));
+        entry.get_factory.unwrap()(CLAP_PLUGIN_FACTORY_ID.as_ptr()).cast::<clap_plugin_factory>()
+    }
+}
+
+/// LV2 plugins in a Performance (#23): the test bundle's synth with LV2 state, a held note's level times its gain, into its
+/// effect, which takes its input times its own. The synth's gain is its saved state's, the effect's the default, 0.5.
+fn lv2(clap: &str, bundle: &str) {
+    let home = std::env::temp_dir().join(format!("oscairn-clap-lv2-test-{}", std::process::id()));
+    let copy = home.join("bundled/test.lv2");
+    std::fs::create_dir_all(&copy).unwrap();
+    std::env::set_var("OSCAIRN_DATA_HOME", home.join("data")); // not around the bundle: no plugin loads from the data folder
+    std::env::set_var("OSCAIRN_BUNDLED_PLUGINS", home.join("bundled"));
+    for file in std::fs::read_dir(bundle).unwrap().map(Result::unwrap).filter(|f| f.file_type().unwrap().is_file()) {
+        std::fs::copy(file.path(), copy.join(file.file_name())).unwrap();
+    }
+    let mut s = Session::new(48000.0, 512).unwrap();
+    let part = s.add_part("LV2", PartInput::default(), None).unwrap();
+    for (at, id) in [(0, "urn:oscairn:test:state"), (1, "urn:oscairn:test:effect")] {
+        let node = s.add(id, copy.to_str().unwrap(), id).unwrap();
+        s.insert_into_part(part, at, node, ChainPlace::default()).unwrap();
+        if at == 0 {
+            assert!(s.set_parameter(node, 0, 0.25).unwrap());
+        }
+    }
+    s.commit().unwrap();
+    std::env::set_var("OSCAIRN_CLAP_PERFORMANCE", s.save_performance_to_library("LV2", true).unwrap());
+    drop(s);
+
+    let host = host();
+    let p = Plugin::new(factory(clap), &host);
+    let until = Instant::now() + Duration::from_secs(60);
+    while p.midi(FRAMES, &[midi(0, [0x90, 60, 100])]).iter().all(|&x| x == 0.0) {
+        assert!(Instant::now() < until, "the Performance loads, and its LV2 plugins play");
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    p.midi(FRAMES, &[midi(0, [0x80, 60, 0])]);
+    assert!(p.midi(FRAMES, &[]).iter().all(|&x| x == 0.0), "the note let go is silent");
+    // Past the core's first block of 512, and over several of them.
+    let heard = p.midi(FRAMES, &[midi(700, [0x90, 60, 100]), midi(3000, [0x80, 60, 0])]);
+    for (at, &x) in heard.iter().enumerate() {
+        assert_eq!(x, if (700..3000).contains(&at) { 0.125 } else { 0.0 }, "at frame {at}");
+    }
+    p.destroy();
+    std::fs::remove_dir_all(&home).unwrap();
+    println!("Oscairn.clap plays LV2 plugins");
+}
+
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    let [clap, synth, sequencer, delay] = args.as_slice() else { panic!("usage: clap_transport Oscairn.clap's-binary basic-synth.clap step-sequencer.clap delay.clap") };
+    if let [clap, bundle] = args.as_slice() {
+        return lv2(clap, bundle);
+    }
+    let [clap, synth, sequencer, delay] = args.as_slice() else { panic!("usage: clap_transport Oscairn.clap's-binary basic-synth.clap step-sequencer.clap delay.clap, or Oscairn.clap's-binary test-fixture.lv2") };
     let home = std::env::temp_dir().join(format!("oscairn-clap-transport-test-{}", std::process::id()));
     let bundle = home.join("bundled");
     std::fs::create_dir_all(&bundle).unwrap();
@@ -170,27 +244,7 @@ fn main() {
     let notes_performance = s.save_performance_to_library("Notes", true).unwrap();
     drop(s);
 
-    let host = clap_host {
-        clap_version: CLAP_VERSION,
-        host_data: null_mut(),
-        name: c"clap_transport".as_ptr(),
-        vendor: c"Oscairn".as_ptr(),
-        url: c"".as_ptr(),
-        version: c"1".as_ptr(),
-        get_extension: Some(no_extension),
-        request_restart: Some(no_request),
-        request_process: Some(no_request),
-        request_callback: Some(no_request),
-    };
-    let path = CString::new(clap.as_str()).unwrap();
-    // SAFETY: the plugin's own entry and factory.
-    let factory = unsafe {
-        let library = dlopen(path.as_ptr(), 2); // RTLD_NOW
-        assert!(!library.is_null(), "{clap} loads");
-        let entry = dlsym(library, c"clap_entry".as_ptr()).cast::<clap_plugin_entry>().as_ref().unwrap();
-        assert!(entry.init.unwrap()(path.as_ptr()));
-        entry.get_factory.unwrap()(CLAP_PLUGIN_FACTORY_ID.as_ptr()).cast::<clap_plugin_factory>()
-    };
+    let (host, factory) = (host(), factory(clap));
     let p = Plugin::new(factory, &host);
     let until = Instant::now() + Duration::from_secs(60);
     while p.block(Some(playing(0, 0.0, 120.0)), vec![]).iter().all(|x| x.abs() < 0.05) {

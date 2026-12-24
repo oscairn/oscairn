@@ -24,11 +24,15 @@ if(CMAKE_CROSSCOMPILING OR CMAKE_CXX_FLAGS MATCHES "-fsanitize")
     return()
 endif()
 set(plugin_cargo "${CMAKE_BINARY_DIR}/plugin-cargo")
+set(plugin_features "")
+if(OSCAIRN_LV2) # the Rust LV2 host, whichever the C++ graph has (OSCAIRN_LV2_HOST)
+    set(plugin_features --features lv2)
+endif()
 set(cmds "")
 set(libs "")
 foreach(triple IN LISTS _sp_triples)
     list(APPEND cmds COMMAND ${CMAKE_COMMAND} -E env ${OSCAIRN_CORE_CARGO_ENV} OSCAIRN_VERSION=${PROJECT_VERSION} CARGO_PROFILE_RELEASE_PANIC=unwind
-        ${SAMPLEPACK_CARGO} build --release --locked ${OSCAIRN_CORE_CARGO_SOURCE} -p oscairn-plugin-core -p oscairn-plugin-clap --lib --examples
+        ${SAMPLEPACK_CARGO} build --release --locked ${OSCAIRN_CORE_CARGO_SOURCE} -p oscairn-plugin-core -p oscairn-plugin-clap --lib --examples ${plugin_features}
         --target ${triple} --target-dir "${plugin_cargo}")
     list(APPEND libs "${plugin_cargo}/${triple}/release/liboscairn_plugin_clap.a")
 endforeach()
@@ -47,6 +51,9 @@ add_library(oscairn_plugin_rust STATIC IMPORTED GLOBAL)
 set_target_properties(oscairn_plugin_rust PROPERTIES IMPORTED_LOCATION "${lib}")
 if(APPLE) # the engine core's windows (core/CMakeLists.txt)
     set_target_properties(oscairn_plugin_rust PROPERTIES INTERFACE_LINK_LIBRARIES "-framework AppKit;-framework Foundation;-framework CoreFoundation;-lobjc")
+endif()
+if(OSCAIRN_LV2) # a static library does not carry what the LV2 host's crate links
+    set_property(TARGET oscairn_plugin_rust APPEND PROPERTY INTERFACE_LINK_LIBRARIES PkgConfig::LILV)
 endif()
 add_dependencies(oscairn_plugin_rust oscairn_plugin_rust_build)
 

@@ -463,9 +463,13 @@ Add `-DOSCAIRN_LV2=ON` when configuring either the renderer or the desktop/helpe
 use the same graph adapter. `oscairn-render` accepts `bundle.lv2#plugin-uri` alongside
 CLAP paths; `graph.add` accepts a bundle path plus the URI in `pluginId`. See
 [LV2 hosting](../core/lv2-host/README.md). The desktop layout and default CLAP demo are
-unchanged; the sound picker works with the loaded instrument. LV2-enabled macOS builds
+unchanged; the sound picker works with the loaded instrument. LV2-enabled builds
 currently link to the installed Lilv libraries; packaging those dependencies for another
-Mac is separate from the existing helper/plugin copying step.
+computer is separate from the existing helper/plugin copying step.
+
+The DAW plugin built from the Rust layer plays a Performance's LV2 plugins too, in every format
+(`plugin-clap-lv2`). It links to the installed Lilv in the same way, so it does not load on a computer without
+that. The release builds leave LV2 off.
 
 ## Plugin browser and appearance
 

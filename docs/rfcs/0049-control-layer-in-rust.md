@@ -18,8 +18,7 @@ Checked when built and tested; the sections below say how.
   default in a C++ sanitizer build (`-fsanitize`), whose fixtures the Rust cannot load. The box is ticked when the flip's conditions below hold everywhere. Left:
   - the FANTOM: the timing below, on the unit, and the owner playing it;
   - the corpus and tests on Windows with the Rust `Session` in the engine;
-  - `graph.get`'s `audioInputs`, always empty, and an input's own name on its recording (#830);
-  - the DAW plugin: LV2 plugins, which its Rust build leaves out.
+  - `graph.get`'s `audioInputs`, always empty, and an input's own name on its recording (#830).
 
   The C++-only tests are moved (2026-12-23): what they alone checked is a Rust test in the crate it is about, run by CTest (`control-rust`,
   `control-rust-timing`, `control-rust-in-workers`, `-hosts` and `-chain`, `engine-core-cargo`, `audio-rust`, `engine-shell-rust`, `clap-host-*-rust`, `devices-*-rust`). The Rust has

@@ -451,7 +451,7 @@ impl Screen {
             self.listed(list);
             self.out.clear();
             self.entry = entry.min(self.entries.len().saturating_sub(1));
-            self.relayout();
+            self.keep_cursor(Screen::relayout);
         }
         self.texts = texts;
         let mut watched = false;
@@ -461,7 +461,7 @@ impl Screen {
             }
         }
         if watched {
-            self.relayout();
+            self.keep_cursor(Screen::relayout);
         }
         self.show();
     }
@@ -844,6 +844,7 @@ impl Screen {
         self.edit = match self.edit {
             Edit::Value(e, part) if Some(e) == old => held.map_or(Edit::None, |c| Edit::Value(c, part)),
             Edit::List(e) if Some(e) == old => held.map_or(Edit::None, Edit::List),
+            Edit::Learn(e) if Some(e) == old => held.map_or(Edit::None, Edit::Learn),
             edit => edit,
         };
         if at.is_some() && held.is_none() {
@@ -1531,7 +1532,7 @@ impl Screen {
                     self.texts.insert((p, bits), t.to_string());
                     // Off and On told apart from two buttons only once the texts are in.
                     if self.params.iter().any(|q| q.id == p && q.values() == 2) {
-                        self.relayout();
+                        self.keep_cursor(Screen::relayout);
                     }
                     // A text nothing shows (a value no tile stands at) costs no update.
                     let shown = self.values.get(&p).is_some_and(|v| v.to_bits() == bits) || self.params.iter().any(|q| q.id == p && q.values() <= BUTTONS_MOST) || matches!(self.edit, Edit::List(k) if self.laid.tiles.get(k).is_some_and(|t| self.params[t.param].id == p));
@@ -1577,7 +1578,7 @@ impl Screen {
         self.ask_text(param, value);
         // A layout's visibility rule on it: the page shows what it now says.
         if self.picked.is_some_and(|k| self.params.iter().position(|p| p.id == param).is_some_and(|i| self.layouts[k].watches(i))) {
-            self.relayout();
+            self.keep_cursor(Screen::relayout);
         }
         // A filter value arriving from params.get is just as important as params.changed: an open picker may have been
         // waiting for this value instead of issuing an unfiltered list.
@@ -2341,7 +2342,7 @@ impl Screen {
     /// The page keys' step: to the entry `by` away, a page or a tab, at once (a key pressed for it, not a
     /// cursor moved). A page chosen while searching ends the search, as the reference's showPage does.
     fn turn_page(&mut self, by: i32) -> bool {
-        let to = (self.entry as i32 + by).clamp(0, self.entries.len() as i32 - 1) as usize;
+        let to = (self.entry as i32 + by).clamp(0, (self.entries.len() as i32 - 1).max(0)) as usize; // none before the list came
         let searching = !std::mem::take(&mut self.search).is_empty();
         if self.entries.is_empty() || (to == self.entry && !searching) {
             return false;

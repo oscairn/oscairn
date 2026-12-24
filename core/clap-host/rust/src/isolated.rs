@@ -295,7 +295,8 @@ const SHARED: [&str; 6] = ["Plugins", "AssetLibraries", "assets", "Assets", "Ite
 
 /// Root's data folder as a plugin's user finds it: the way to it open (search only), what SHARED names as it is, the rest
 /// (Performances, Sounds, keys, settings) closed to all but root, in each of its Libraries too. Folders another user owns
-/// are left alone, and hidden entries (installs under way).
+/// are left alone, and hidden entries (installs under way) and workers' folders (worker_host's os::worker_user), which their
+/// users pass through when the temporary folder is here.
 /// shortcut: an entry first made while a plugin runs is closed when the next plugin process starts; close it where it is
 /// made if a plugin must never see one.
 #[cfg(target_os = "linux")]
@@ -313,7 +314,8 @@ fn guard_data_home(home: &Path) {
     let close = |folder: &Path| {
         for entry in std::fs::read_dir(folder).into_iter().flatten().flatten() {
             let name = entry.file_name();
-            if !SHARED.iter().any(|s| name == *s) && !name.as_encoded_bytes().starts_with(b".") {
+            let passed = [&b"."[..], b"oscairn-worker-"].iter().any(|start| name.as_encoded_bytes().starts_with(start));
+            if !SHARED.iter().any(|s| name == *s) && !passed {
                 change(&entry.path(), &|mode| mode & !0o077);
             }
         }
@@ -420,7 +422,7 @@ mod tests {
         use std::os::unix::fs::{MetadataExt, PermissionsExt};
         let top = std::env::temp_dir().join(format!("oscairn-guard-{}", std::process::id()));
         let home = top.join("private/oscairn");
-        for d in ["Performances", "Keys", "Plugins/clap", "Libraries/one/Performances", "Libraries/one/Items", ".install-1"] {
+        for d in ["Performances", "Keys", "Plugins/clap", "Libraries/one/Performances", "Libraries/one/Items", ".install-1", "oscairn-worker-1"] {
             std::fs::create_dir_all(home.join(d)).unwrap();
         }
         std::fs::write(home.join("settings.json"), "{}").unwrap();
@@ -436,11 +438,12 @@ mod tests {
             "private/oscairn/Plugins",
             "private/oscairn/Libraries/one/Items",
             "private/oscairn/.install-1",
+            "private/oscairn/oscairn-worker-1",
         ];
-        let before = [0o700, 0o755, 0o755, 0o750, 0o644, 0o755, 0o755, 0o755, 0o755];
+        let before = [0o700, 0o755, 0o755, 0o750, 0o644, 0o755, 0o755, 0o755, 0o755, 0o711];
         paths.iter().zip(before).for_each(|(p, m)| set(p, m));
         guard_data_home(&home);
-        let after = if std::fs::metadata(&home).unwrap().uid() == 0 { [0o701, 0o755, 0o700, 0o700, 0o600, 0o700, 0o755, 0o755, 0o755] } else { before };
+        let after = if std::fs::metadata(&home).unwrap().uid() == 0 { [0o701, 0o755, 0o700, 0o700, 0o600, 0o700, 0o755, 0o755, 0o755, 0o711] } else { before };
         assert_eq!(paths.map(mode), after);
         std::fs::remove_dir_all(&top).unwrap();
     }

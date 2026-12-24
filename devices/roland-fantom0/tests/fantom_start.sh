@@ -94,6 +94,15 @@ eval "$(sed -n '/^splash()/,/^}/p' "$scripts/oscairn-fantom-start")"
 say() { :; }; dry= root=$bundle sys=$bundle/sys fb=$bundle/fb; splash test
 check "written: the file's pixels in the frame buffer, the cursor's blink off" "[ \"\$(cat \"$bundle/fb\")\" = splash ] && [ \"\$(cat \"$bundle/sys/class/graphics/fbcon/cursor_blink\")\" = 0 ]"
 rm -rf "$bundle/usr" "$bundle/sys" "$bundle/fb"
+# Without the log reader the engine's and the UI's output files are cut to their last 1 MiB at a start.
+eval "$(sed -n '/^sink()/,/^}/p' "$scripts/oscairn-fantom-start")"
+state=$bundle/cut logger=; mkdir -p "$state/log"
+{ echo first; head -c 1048576 /dev/zero | tr '\0' x; echo; echo last; } > "$state/log/oscairn-engine.log"; echo short > "$state/log/oscairn-ui.log"
+sink oscairn-engine engine
+check "no reader: a long output file keeps its last 1 MiB" "[ \"\$sink\" = '$state/log/oscairn-engine.log' ] && [ \"\$(wc -c < \"\$sink\" | tr -d ' ')\" = 1048576 ] && [ \"\$(tail -n 1 \"\$sink\")\" = last ] && ! grep -q first \"\$sink\" && [ ! -e \"\$sink.cut\" ]"
+sink oscairn-ui shell
+check "no reader: a short one is left as it is" "[ \"\$(cat \"\$sink\")\" = short ]"
+rm -rf "$state"
 # The touch rule written for the Rust UI.
 eval "$(sed -n '/^touch_rule()/,/^}/p' "$scripts/oscairn-fantom-start")"
 say() { :; }; rules=$bundle/rules2; matrix="0 1 0 -1 0 1"

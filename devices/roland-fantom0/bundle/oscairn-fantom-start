@@ -338,7 +338,14 @@ logger="" logs=""
 if [ -x "$root/usr/bin/oscairn-log" ]; then logger=1 logs="OSCAIRN_LOG_DIR=/run/oscairn/log "; fi
 sink() {
 	sink=$state/log/$1.log
-	[ -n "$logger" ] || return 0
+	if [ -z "$logger" ]; then
+		# No reader: the file is appended to as before, so each start keeps only its last 1 MiB (issue 876).
+		# shortcut: bounds what starts add up to, not one long run's output; the reader bounds that, and the bundle ships with it.
+		if [ -f "$sink" ] && [ ! -L "$sink" ] && [ "$(wc -c < "$sink")" -gt 1048576 ]; then
+			tail -c 1048576 "$sink" > "$sink.cut" && mv "$sink.cut" "$sink"
+		fi
+		return 0
+	fi
 	mkdir -m 700 -p "$root/run/oscairn"
 	ln -sf "../../../run/oscairn/log/$2.log" "$sink"
 	rm -f "$root/run/oscairn/$1.out"

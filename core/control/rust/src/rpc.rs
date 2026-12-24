@@ -489,7 +489,7 @@ fn invoke(session: &mut Session, client: &mut JsonRpc, relay: Option<&mut (dyn A
             Ok(transport(session))
         }
         "transport.set" => transport_set(session, p),
-        "notes.send" => notes_send(session, p),
+        "notes.send" => notes_send(session, client, p),
         "notes.panic" => {
             fields(p, &[])?;
             session.all_notes_off();
@@ -2336,7 +2336,7 @@ fn panel_lamps(session: &mut Session, p: &Value) -> Result<String> {
     Ok(format!(r#"{{"supported":{},"sent":{},"unknown":{}}}"#, r.supported, r.sent, join(&unknown)))
 }
 
-fn notes_send(session: &mut Session, p: &Value) -> Result<String> {
+fn notes_send(session: &mut Session, client: &mut JsonRpc, p: &Value) -> Result<String> {
     fields(p, &["on", "key", "velocity", "channel", "input"])?;
     let on = boolean(p.member("on"))?;
     let key = integer(p.member("key"), 127)?;
@@ -2362,6 +2362,11 @@ fn notes_send(session: &mut Session, p: &Value) -> Result<String> {
     };
     if !session.note_from(on, key as i32, velocity, channel as i32, input).map_err(|e| invalid(&e))? {
         return Err(Failure::new(-32005, "UI note queue full; emergency release scheduled"));
+    }
+    let note = (key as u8, channel as u8, input.to_owned());
+    client.notes.retain(|held| *held != note);
+    if on && velocity > 0.0 {
+        client.notes.push(note);
     }
     Ok(r#"{"accepted":true}"#.to_owned())
 }
@@ -2495,9 +2500,19 @@ pub struct JsonRpc {
     last_record: Option<u64>,
     last_record_value: String,
     record_states: BTreeMap<u32, String>,
+    /// The notes it holds (`notes.send`), by key, channel and input: let go when its connection ends.
+    notes: Vec<(u8, u8, String)>,
 }
 
 impl JsonRpc {
+    /// Its connection ended (a UI that crashed with a key of its piano held): the notes it holds are let go, as no
+    /// one else can say which they were.
+    pub fn release_notes(&mut self, session: &mut Session) {
+        for (key, channel, input) in self.notes.drain(..) {
+            let _ = session.note_from(false, i32::from(key), 0.0, i32::from(channel), &input);
+        }
+    }
+
     pub fn new() -> Self {
         Self::default()
     }

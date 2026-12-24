@@ -93,7 +93,7 @@ normal audio routes. This preserves serial dependency ordering even when sibling
 an engine. `effects.resources` reports memory/capacity and whether history remains.
 See [RFC 0007](../docs/rfcs/0007-effect-contexts.md) for retirement and measurements.
 
-## Step Sequencer 0.2.0
+## Step Sequencer 0.2.1
 
 Two tracks and A/B patterns share transport; each pattern has a 1–16-step length per track.
 Tracks have separate MIDI channels and mutes. Track 2 defaults muted, channels default to

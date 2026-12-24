@@ -5,7 +5,7 @@ entry 1.2.10 descriptor 1.2.10
   "https://github.com/oscairn/oscairn"
   ""
   ""
-  "0.2.0"
+  "0.2.1"
   "Two tracks and two patterns following the host transport"
   feature "note-effect"
 extension "clap.note-ports" true

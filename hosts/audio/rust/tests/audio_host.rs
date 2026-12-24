@@ -6,7 +6,7 @@
 use oscairn_audio_host::audio_host::{AudioEngine, Backend};
 use oscairn_audio_host::channel_map::AudioConfiguration;
 use oscairn_audio_host::null_backend::{Device, MidiPortInfo, NullBackend, PlayingStream};
-use oscairn_control::session::{AudioDevices, AudioSetting, HostError, SessionStatus};
+use oscairn_control::session::{AudioDevices, AudioSetting, HostError, Lamp, Lamps, SessionStatus};
 use oscairn_control::{JsonRpc, Session};
 use oscairn_engine_core::graph::Port;
 use std::path::PathBuf;
@@ -565,5 +565,23 @@ fn controller_choices_are_refused_by_the_rules_and_the_groups_they_join_are_play
     settings.restrict(8);
     let listed = e.with_session(|s| settings.dispatch(s, br#"{"jsonrpc":"2.0","id":1,"method":"controllers.inputs","params":{}}"#)).unwrap_or_default();
     assert_eq!(listed.matches("\"profiles\"").count(), 4, "an app granted system lists them: {listed}");
+    Ok(())
+}
+
+// The panel's lamps the link lost are sent again by a call that names none, which no client makes: the tick does.
+#[test]
+fn the_tick_gives_the_lamps_the_link_lost_their_chance() -> Result<(), String> {
+    let _home = Home::new();
+    let backend = fakes(&["Studio"]);
+    let mut e = engine(config(&[]), Some(&backend))?;
+    let calls = Arc::new(AtomicU32::new(0));
+    let seen = calls.clone();
+    e.with_session(|s| {
+        s.set_lamp_host(Some(Box::new(move |lamps: &[Lamp]| {
+            seen.fetch_add(u32::from(lamps.is_empty()), SeqCst);
+            Ok(Lamps { supported: true, ..Lamps::default() })
+        })))
+    });
+    assert!(wait(&mut e, 5, |_| calls.load(SeqCst) > 1), "asked again on each tick");
     Ok(())
 }

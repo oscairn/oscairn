@@ -97,14 +97,21 @@ fn cold_value(text: &OsStr) -> Option<u32> {
 pub type LampsSet = Result<(u32, Vec<String>), String>;
 
 /// The panel's button lamps, set through `keyboard` (`open_keyboard`'s: the lamps go over the same
-/// link), each by its control's name in the panel map file `map` or by number. For the control
-/// thread only: it writes to the device.
+/// link), each by its control's name in the panel map file `map` or by number. The lamps not written,
+/// and all of them once the link has been opened again, are sent again by the calls that follow, so a
+/// host calls it with none on its tick. For the control thread only: it writes to the device.
 pub fn panel_lamps(map: &Path, keyboard: Arc<LinkReader>) -> Result<impl FnMut(&[LampSet]) -> LampsSet + Send + 'static, String> {
     let map = PanelMap::load(map)?;
     let start = Instant::now();
-    let mut lamps = Lamps::new(move |frame: &[u8; 12]| keyboard.send(frame), 200.0);
+    let link = Arc::clone(&keyboard);
+    let mut lamps = Lamps::new(move |frame: &[u8; 12]| link.send(frame), 200.0);
+    let mut opened = 0;
     Ok(move |set: &[LampSet]| {
-        let (numbers, unknown) = resolve_lamps(&map, set);
+        let now = keyboard.stats().opened;
+        if std::mem::replace(&mut opened, now) != now {
+            lamps.forget();
+        }
+        let (numbers, unknown) = if set.is_empty() { Default::default() } else { resolve_lamps(&map, set) };
         match u32::try_from(lamps.set(&numbers, start.elapsed().as_secs_f64())) {
             Ok(sent) => Ok((sent, unknown)),
             Err(_) => Err("Too many lamp changes at once; none set".into()),

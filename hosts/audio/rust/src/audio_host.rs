@@ -179,6 +179,7 @@ impl AudioEngine {
         self.moves.play(&mut self.session);
         let worked = self.session.service();
         self.contained(worked);
+        let _ = self.session.set_lamps(&[]); // none asked for: those the panel's link lost are sent again
         if self.midi_ports {
             let generation = lock(&self.devices).backend.midi_generation();
             if std::mem::replace(&mut self.midi_generation, generation) != generation || self.midi.raw_changed() {

@@ -1267,8 +1267,10 @@ process is gone with it.
 attaches to the holder and reads its stream on a thread of its own, polling with a 100 ms
 timeout, so it never blocks the audio or message thread and stops within that. It never opens
 the device. Where no holder answers, it says so once and tries again each second; when the
-holder ends, it lets go of the switches held (a pad, a button: their release may never come;
-the analog controls keep their last value) and attaches again a second later. A byte with bit 7 set starts a message; bytes
+holder ends, it lets go of what is held, as its release may never come: a switch pressed (a pad, a
+button) is released and a sprung analog control (the map's `rest`: the HOLD pedal, WHEEL1, the lever) goes back
+to its rest, while the others (sliders, knobs, WHEEL2, the CTRL jacks) keep their last value; and it
+attaches again a second later. A byte with bit 7 set starts a message; bytes
 before one are skipped and a message cut short by the next one's first byte is dropped, so it
 finds its place again after garbage or a lost byte, and messages split across reads join up.
 Each message is decoded through the **panel map** and handed to the engine, which plays the
@@ -1348,7 +1350,10 @@ on a switch that moves, `steps` a press moves by. An encoder's `navigate` is a m
 panel's own steps are not used) (a negative `step` turns it round); an analog control cannot navigate (an absolute
 position has no steps; not yet). An analog or switch control may have `"invert": true`, for a
 normally-closed pedal: its position reads 1 minus itself and a press reads as off (the map refuses
-it on an encoder, which has a negative `step`, and with a `navigate`). A device with no entry for a role does not have that control.
+it on an encoder, which has a negative `step`, and with a `navigate`). A sprung analog control has a `rest`, 0 to 1 as it
+plays: where the reader puts it when the panel holder goes. The CTRL jacks have none, as an expression pedal
+stays where it is left and one put to 0 would silence what it plays; a switch pedal there keeps its
+last value until it moves. A device with no entry for a role does not have that control.
 
 The shipped map's layout and IDs are Roland's, and on the unit every
 control the owner touched decoded to its name
@@ -1577,8 +1582,9 @@ engine's two start messages after them ([The cold start's audio](#the-cold-start
 (`cold start: ...`), all before any lamp frame, then the panel's start word alone again 1, 3 and 6 s
 after the open; and the lamp frames `panel.lamps` asks for
 (Lamps), each whole, from the engine's control thread under a lock the reader holds
-while it opens or closes the device (a lamp asked for while the device is not open is not sent,
-and is sent at the next request that names it). A failed write is
+while it opens or closes the device (a lamp asked for while the device is not open is not sent). The engine keeps each lamp's wanted
+level, and its 5 ms tick sends again those not written and, once the device has been opened again, every one it
+was asked for, leaving half of the 200 a second to new requests. A failed write is
 logged (`Local Switch off not sent: ...`, or `Local Switch off sent` when it went) and reading
 goes on. The frames are the stock BMC firmware's, as Roland's app sends them; the setting holds
 until a power cycle, and nothing turns it back on. Once

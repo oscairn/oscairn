@@ -137,7 +137,7 @@ fn parse_map(text: &str) -> PanelMap {
             } else {
                 (None, rest.to_string())
             };
-            map.controls.push(Control { kind, id, control, max, step, invert, navigate, lamp: None, lamps: std::collections::BTreeMap::new(), mapped });
+            map.controls.push(Control { kind, id, control, max, step, invert, rest: None, navigate, lamp: None, lamps: std::collections::BTreeMap::new(), mapped });
         } else {
             panic!("unknown map line {line}");
         }

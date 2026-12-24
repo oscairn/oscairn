@@ -390,3 +390,17 @@ fn the_shipped_map_reaches_the_top_bar() {
     assert_eq!(navigate("cursorLeft"), Some(Navigation { action: Action::Move, pane: 2, steps: -1 }));
     assert_eq!(navigate("cursorRight"), Some(Navigation { action: Action::Move, pane: 2, steps: 1 }));
 }
+
+/// Where a sprung control rests (#860), which the C++ never read: the shipped map's, and what is refused.
+#[test]
+fn a_sprung_control_says_where_it_rests() {
+    let text = include_str!("../../panels/fantom-07.json").to_owned();
+    let rests = |text: &str| PanelMap::parse(text).map(|m| m.controls.into_iter().filter_map(|c| Some((c.control, c.rest?))).collect::<Vec<_>>());
+    let shipped = [("wheel:1", 0.5), ("lever:1", 0.5), ("lever:2", 0.0), ("footswitch:1", 0.0)].map(|(c, r)| (c.to_string(), r));
+    assert_eq!(rests(&text).unwrap(), shipped);
+    let refused = |rest: &str| rests(&text.replacen("\"rest\": 0.5", rest, 1)).unwrap_err();
+    assert!(refused("\"rest\": 1.5").contains("a control's rest"), "{}", refused("\"rest\": 1.5"));
+    assert!(refused("\"rest\": \"up\"").contains("a control's rest"));
+    let switch = String::from_utf8(with_controls(&text, r#"{ "kind": "switch", "id": 200, "control": "b:1", "rest": 0 }"#)).unwrap();
+    assert!(rests(&switch).unwrap_err().contains("only an analog control has a rest"));
+}

@@ -7,7 +7,7 @@
 
 #![cfg(unix)]
 
-use oscairn_fantom_link::{lamp, linux_up, open_keyboard, panel_lamps, LampSet, LampsSet, LinkReader, LOCAL_OFF, PANEL_START, PANEL_START_WAITS, SELECTOR3};
+use oscairn_fantom_link::{lamp, linux_up, open_keyboard, panel_lamps, LampSet, Lamps, LampsSet, LinkReader, LOCAL_OFF, PANEL_START, PANEL_START_WAITS, SELECTOR3};
 use std::ffi::CStr;
 use std::fs::File;
 use std::io::{Read, Write};
@@ -703,4 +703,75 @@ fn the_panels_lamps_go_over_the_opened_keyboard() {
         assert_eq!(hex(&pty.drain()), hex(&frames), "{:?}", lamps.first());
     }
     assert!(panel_lamps(&PathBuf::from("/no/such/map"), keyboard).is_err());
+}
+
+/// The link drops with a lamp lit and another changed while it is down: once it is open again, a call that names none (the
+/// host's tick) sends both as they are wanted now, and the next sends nothing.
+#[test]
+fn the_lamps_are_sent_again_when_the_link_reopens() {
+    let mut first = Pty::open();
+    first.make_raw();
+    let mut second = Pty::open();
+    second.make_raw();
+    let path = temp_path("lamps-link"); // the device's name, which stays while the pty behind it changes
+    let _ = std::fs::remove_file(&path);
+    std::os::unix::fs::symlink(&first.path, &path).expect("links the first pty");
+    let keyboard = Arc::new(open_keyboard(path.to_str().expect("UTF-8"), |_, _| {}, false));
+    wait_open(&keyboard);
+    let map = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../panels/fantom-07.json");
+    let mut set = panel_lamps(&map, Arc::clone(&keyboard)).expect("the shipped map");
+    let number = |number, level| LampSet { number: Some(number), level: Some(level), ..Default::default() };
+    assert_eq!(set(&[number(82, 150), number(84, 10)]), Ok((2, vec![])));
+    assert_eq!(hex(&first.drain()), hex(&[lamp(82, 150), lamp(84, 10)].concat()));
+
+    std::fs::remove_file(&path).expect("unlinks the first pty");
+    first.close();
+    let until = Instant::now() + Duration::from_secs(5);
+    while keyboard.send(&[]) && Instant::now() < until {
+        sleep_ms(5); // the reader has not yet seen the end
+    }
+    assert_eq!(set(&[number(82, 0)]), Ok((0, vec![])), "nothing is written while the link is down");
+    assert_eq!(set(&[]), Ok((0, vec![])));
+
+    std::os::unix::fs::symlink(&second.path, &path).expect("links the second pty");
+    while keyboard.stats().opened < 2 && Instant::now() < until {
+        sleep_ms(5);
+    }
+    assert_eq!(set(&[]), Ok((0, vec![])), "those sent again are not the call's");
+    assert_eq!(hex(&second.drain()), hex(&[lamp(82, 0), lamp(84, 10)].concat()));
+    assert_eq!(set(&[]), Ok((0, vec![])));
+    assert_eq!(hex(&second.drain()), "", "sent once");
+    drop(set);
+    drop(keyboard);
+    let _ = std::fs::remove_file(&path);
+}
+
+/// Every lamp sent again leaves room for what a screen asks at that moment, and the rest follow as the seconds allow.
+#[test]
+fn lamps_sent_again_leave_room_for_a_call() {
+    let sent = std::cell::RefCell::new(Vec::new());
+    let mut lamps = Lamps::new(
+        |frame: &[u8; 12]| {
+            sent.borrow_mut().push(*frame);
+            true
+        },
+        200.0,
+    );
+    let all: Vec<(u16, u8)> = (0..150).map(|n| (n, 90)).collect();
+    assert_eq!(lamps.set(&all, 0.0), 150);
+    lamps.forget();
+    sent.borrow_mut().clear();
+    assert_eq!(lamps.set(&[], 1.0), 0);
+    let first = sent.borrow().len();
+    assert!((100..=101).contains(&first), "half the bucket: {first}");
+    let screen: Vec<(u16, u8)> = (200..290).map(|n| (n, 90)).collect();
+    assert_eq!(lamps.set(&screen, 1.0), 90, "a screen's call is not refused");
+    for tick in 1..=200 {
+        lamps.set(&[], 1.0 + f64::from(tick) * 0.005);
+    }
+    let sent = sent.borrow();
+    let mut again: Vec<_> = sent.iter().collect();
+    again.sort();
+    again.dedup();
+    assert_eq!((sent.len(), again.len()), (240, 240), "each once, within a second");
 }

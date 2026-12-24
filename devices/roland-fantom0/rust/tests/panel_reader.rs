@@ -586,3 +586,33 @@ fn a_switch_held_when_the_holder_goes_is_let_go() {
         [("pad:1".to_string(), Kind::SwitchOn, 1.0), ("button:1".to_string(), Kind::SwitchOn, 1.0), ("button:1".to_string(), Kind::SwitchOff, 0.0), ("pad:1".to_string(), Kind::SwitchOff, 0.0)]
     );
 }
+
+// The holder went with the sustain pedal down and the lever pushed: both are put back where the map says they rest, once,
+// and a control that stays where it is left is not touched. A pedal still down is heard again when it says so.
+#[test]
+fn a_pedal_and_the_lever_come_to_rest_when_the_holder_goes() {
+    let path = recorded::folder("panel-reader-rest");
+    let path_text = path.to_str().expect("the temporary path is UTF-8").to_string();
+    let _ = std::fs::remove_file(&path);
+    let map = PanelMap::parse(&std::fs::read_to_string(map_path()).expect("reads the shipped map")).expect("parses the shipped map");
+    let at = |id, value| message(&map, Kind::Analog, id, value);
+    // The pedal down, the lever aside, its push away and back, WHEEL1 a step off its middle, a fader, WHEEL2.
+    let moves = [at(2, 127), at(7, 1023), at(8, 700), at(8, 0), at(5, 512), at(9, 90), at(6, 300)];
+    let pedal = at(2, 127);
+    let events = Arc::new(Mutex::new(Vec::<PanelEvent>::new()));
+    let sink_events = Arc::clone(&events);
+    let listener = UnixListener::bind(&path).expect("binds the stand-in holder");
+    let reader = PanelReader::from_socket(path_text, map, move |e| sink_events.lock().unwrap().push(e), |_| {}, None);
+    let (mut holder, _) = listener.accept().expect("accepts the reader");
+    holder.write_all(&moves.concat()).expect("writes the moves");
+    assert!(wait_events(&events, moves.len()), "the moves arrive");
+    drop(holder);
+    assert!(wait_events(&events, moves.len() + 2), "the pedal and the lever are let go when the holder goes");
+    let (mut again, _) = listener.accept().expect("accepts the reader's reattach");
+    again.write_all(&pedal).expect("writes the pedal, still down");
+    assert!(wait_events(&events, moves.len() + 3), "the pedal is heard again");
+    drop(reader);
+    let _ = std::fs::remove_file(&path);
+    let said: Vec<_> = events.lock().unwrap()[moves.len()..].iter().map(|e| (e.control.clone(), e.value, e.input.value, e.chatter)).collect();
+    assert_eq!(said, [("footswitch:1".to_string(), 0, 0.0, false), ("lever:1".to_string(), 512, 0.5, false), ("footswitch:1".to_string(), 127, 1.0, false)]);
+}

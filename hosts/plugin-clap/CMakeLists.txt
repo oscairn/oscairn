@@ -47,6 +47,9 @@ endif()
 # clap-wrapper, the VST3 SDK (MIT since 3.8) and, on macOS, Apple's AudioUnitSDK (Apache-2.0), at pinned commits.
 option(OSCAIRN_DAW_FORMATS "Build the DAW plugin as VST3 and, on macOS, AU through clap-wrapper (downloads clap-wrapper and the SDKs)" OFF)
 if(OSCAIRN_DAW_FORMATS)
+    if(APPLE)
+        enable_language(OBJCXX) # the SDKs' and the test host's; clap-wrapper enables it for its own folder alone
+    endif()
     FetchContent_Declare(vst3sdk GIT_REPOSITORY https://github.com/steinbergmedia/vst3sdk.git
         GIT_TAG 9fad9770f2ae8542ab1a548a68c1ad1ac690abe0 # v3.8.0_build_66, the release clap-wrapper 0.18.0 builds with
         GIT_SUBMODULES base cmake pluginterfaces public.sdk

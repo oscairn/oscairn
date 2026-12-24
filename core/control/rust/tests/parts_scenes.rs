@@ -300,7 +300,7 @@ fn scene_transitions_heard() -> Res {
     // A control morphing between two scenes: levels in between, A's plugin switching halfway.
     let morph = s.add_macro("Morph", 0)?;
     let t = MacroTarget { kind: TargetKind::Morph, scene_from: verse, scene_to: other, ..MacroTarget::default() };
-    s.set_macro_targets(morph, &[t.clone()])?;
+    s.set_macro_targets(morph, std::slice::from_ref(&t))?;
     s.set_macro(morph, 0.0)?;
     s.commit()?;
     let x = run_for(&mut s, 0.01)?;

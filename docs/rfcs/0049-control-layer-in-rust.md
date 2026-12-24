@@ -18,8 +18,7 @@ Checked when built and tested; the sections below say how.
   default in a sanitizer build, whose fixtures the Rust cannot load. The box is ticked when the flip's conditions below hold everywhere. Left:
   - the FANTOM: the timing below, on the unit, and the owner playing it;
   - the corpus and tests on Linux aarch64 and Windows with the Rust `Session` in the engine;
-  - `session.status`: `mixedVersions` is always empty, and under the C++ shell no device channels are named (`audioInputs`,
-    `audioOutputs`). The budget and import gaps of #819 are closed;
+  - `session.status`: under the C++ shell no device channels are named (`audioInputs`, `audioOutputs`). The budget and import gaps of #819 are closed;
   - the DAW plugin: LV2 plugins, which its Rust build leaves out.
 
   What step 5 waits for besides: the C++'s outputs recorded on Windows too (they are on macOS and Linux:

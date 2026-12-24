@@ -595,6 +595,52 @@ fn version_moves_report_named_models() -> Result<(), String> {
     Ok(())
 }
 
+// version_moves.cpp's open Performance: one of two nodes moved is a mix, the versions in order; both moved is none.
+#[test]
+fn session_status_says_which_plugins_play_at_mixed_versions() -> Result<(), String> {
+    let var = |name: &str| std::env::var(name).ok().filter(|p| !p.is_empty());
+    let (Some(v1), Some(v2), Some(sign)) = (var("OSCAIRN_TEST_FIXTURE_V1"), var("OSCAIRN_TEST_FIXTURE_V2"), var("OSCAIRN_TEST_SIGN")) else {
+        eprintln!("version-move fixtures or signer not set: skipped");
+        return Ok(());
+    };
+    let home = TempHome::new("mixed");
+    make_key(&home.path.join("author.key")).map_err(|e| e.to_string())?;
+    let layouts = home.path.join("model-layouts");
+    let library = home.path.join("model-library");
+    write_file(&layouts.join("main.json"), MODEL_LAYOUT)?;
+    write_file(&library.join("Types/org.kick.test/model.json"), MODEL_MANIFEST)?;
+    let mut session = Session::new(48_000.0, 512)?;
+    install_model_plugin(&mut session, &home, &sign, &v1, "1", false, &layouts, &library)?;
+    install_model_plugin(&mut session, &home, &sign, &v2, "2", true, &layouts, &library)?;
+    let build = home.path.join("Plugins/clap").join(plugin_folder_name(MODEL_PLUGIN, "1")).join(platform()).join("Synth.clap");
+    let mut add = |name: &str| -> Result<u32, String> {
+        let node = session.add(name, &build.to_string_lossy(), MODEL_PLUGIN)?;
+        let part = session.add_part(name, PartInput::default(), None)?;
+        session.insert_into_part(part, 0, node, ChainPlace::default())?;
+        Ok(node)
+    };
+    let first = add("one")?;
+    add("two")?;
+    session.commit()?;
+    let mut rpc = JsonRpc::new();
+    let mixed = |session: &mut Session, rpc: &mut JsonRpc| {
+        let reply = rpc.dispatch(session, br#"{"jsonrpc":"2.0","id":1,"method":"session.status"}"#).unwrap();
+        let (_, rest) = reply.split_once(r#""mixedVersions":"#).unwrap();
+        rest.split_once(r#","ringOut""#).unwrap().0.to_owned()
+    };
+    let use_version = |session: &mut Session, rpc: &mut JsonRpc, nodes: &str| {
+        let params = format!(r#"{{"plugin":{{"format":"clap","id":"{MODEL_PLUGIN}","version":"1"}},"to":"2"{nodes}}}"#);
+        result(&call(session, rpc, "parts.useVersion", &params));
+    };
+    assert_eq!(mixed(&mut session, &mut rpc), "[]", "one version");
+    use_version(&mut session, &mut rpc, &format!(r#","nodes":[{first}]"#));
+    let both = format!(r#"[{{"format":"clap","id":"{MODEL_PLUGIN}","versions":["1","2"]}}]"#);
+    assert_eq!(mixed(&mut session, &mut rpc), both, "one node moved");
+    use_version(&mut session, &mut rpc, "");
+    assert_eq!(mixed(&mut session, &mut rpc), "[]", "both moved");
+    Ok(())
+}
+
 // A picker only one build's layout has, with nothing chosen, changes no model: no {before: null, after: null} entry.
 #[test]
 fn version_moves_skip_unselected_added_and_removed_pickers() -> Result<(), String> {

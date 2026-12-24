@@ -110,7 +110,7 @@ pub use recording::{Overrun, RecordError, RecordFrom, RecordTap, RecordUntil, Re
 pub use repositories::RepoError;
 pub use scenes::{LaneState, Launch, PartState, Scene, SceneCurve, WireMix, WireRef, SCENE_CURVES, SCENE_KINDS, SCENE_LAUNCHES};
 pub use trust::{SigningKey, TrustError, TrustedKey};
-pub use versions::{VersionChange, VersionError, VersionItem, VersionJob, VersionModel, VersionMove, VersionScope, VersionUndone, VersionUsed};
+pub use versions::{MixedVersions, VersionChange, VersionError, VersionItem, VersionJob, VersionModel, VersionMove, VersionScope, VersionUndone, VersionUsed};
 
 
 /// RFC 0052 slice 8: a saved Performance or Sound named by a removal warning.
@@ -142,6 +142,7 @@ pub struct SessionStatus {
     pub refused_loads: u64,
     pub ring_out: performance::RingOut,
     pub refusal: String,
+    pub mixed_versions: Vec<MixedVersions>,
     pub graph_event_drops: u64,
     pub midi_event_drops: u64,
     pub notices: Vec<String>,
@@ -222,6 +223,7 @@ impl Session {
             refused_loads: self.performance.refused_loads,
             ring_out: self.performance.ring_out,
             refusal: self.performance.refusal.clone(),
+            mixed_versions: self.mixed_versions(),
             graph_event_drops: self.graph.event_drops(),
             midi_event_drops: h.midi_drops + self.midi_event_drops(),
             notices,

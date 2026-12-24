@@ -19,6 +19,7 @@ use crate::files::versions::{
 };
 use crate::files::{data_home, write_atomically};
 use crate::json::{quote, Value};
+use oscairn_engine_core::graph::Host;
 use oscairn_package::rules::platform;
 use oscairn_package::write::bundle_digest;
 use std::collections::{BTreeMap, BTreeSet};
@@ -742,7 +743,39 @@ fn find_item_mut<'a>(items: &'a mut [VersionItem], id: &str) -> Option<&'a mut V
     items.iter_mut().find(|i| i.id == id)
 }
 
+/// The plugin a node plays and its version; None for a stand-in or a failed one, which play nothing.
+fn played(host: &Host) -> Option<PluginVersion> {
+    host.failure().is_empty().then(|| {
+        host.descriptor(|d| PluginVersion {
+            format: if Path::new(&*d.path.to_string_lossy()).extension().is_some_and(|e| e == "lv2") { "lv2" } else { "clap" }.to_owned(),
+            id: d.id.to_string_lossy().into_owned(),
+            version: d.version.to_string_lossy().into_owned(),
+        })
+    })
+}
+
+/// A plugin the open Performance plays at two or more versions at once (`SessionStatus::MixedVersions`), the versions in order.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MixedVersions {
+    pub format: String,
+    pub id: String,
+    pub versions: Vec<String>,
+}
+
 impl Session {
+    /// `Session::sessionStatus`'s mixedVersions (RFC 0043): the versions compared as `older` does, so 1 and 1.0 are one.
+    pub(super) fn mixed_versions(&self) -> Vec<MixedVersions> {
+        let mut plugins: BTreeMap<(String, String), Vec<String>> = BTreeMap::new();
+        for p in self.nodes.keys().filter_map(|&n| played(&self.graph.node(n)?.host)) {
+            let versions = plugins.entry((p.format, p.id)).or_default();
+            let at = versions.partition_point(|v| older(v, &p.version));
+            if versions.get(at).is_none_or(|v| older(&p.version, v)) {
+                versions.insert(at, p.version);
+            }
+        }
+        plugins.into_iter().filter(|(_, v)| v.len() > 1).map(|((format, id), versions)| MixedVersions { format, id, versions }).collect()
+    }
+
     /// `Session::useVersion`: move the open Performance's nodes to a newer installed plugin version.
     pub fn use_version(
         &mut self,
@@ -782,13 +815,7 @@ impl Session {
             }
         }
         let playing = |node: u32| {
-            let Some(hosted) = self.graph.node(node) else { return false };
-            let (format, id, version) = hosted.host.descriptor(|d| {
-                let path = d.path.to_string_lossy().into_owned();
-                let format = if Path::new(&path).extension().is_some_and(|e| e == "lv2") { "lv2" } else { "clap" }.to_owned();
-                (format, d.id.to_string_lossy().into_owned(), d.version.to_string_lossy().into_owned())
-            });
-            format == plugin.format && id == plugin.id && version == plugin.version && hosted.host.failure().is_empty()
+            self.graph.node(node).is_some_and(|n| played(&n.host).as_ref() == Some(&plugin))
         };
         let mut nodes = Vec::new();
         for &node in &asked {

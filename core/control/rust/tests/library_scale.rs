@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! RFC 0023 step 5's gate, ported from core/control/tests/library_scale.cpp (control-library-scale): 50,000 items indexed
 //! in place. A rescan with nothing changed reads no file (every file is unreadable, and all stay listed); a search answers
-//! within 50 ms; an index damaged or out of date is made again from the files, not trusted. A debug build lists 5,000 and
-//! checks no time. The type is put in the data folder as an install leaves it; installing is packages_install.rs's.
+//! within 50 ms; an index damaged or out of date is made again from the files, not trusted. A debug or sanitizer build lists
+//! 5,000 and checks no time. The type is put in the data folder as an install leaves it; installing is packages_install.rs's.
 #![cfg(unix)] // file modes
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
@@ -14,7 +14,8 @@ use std::time::{Duration, Instant};
 
 const TYPE: &str = r#"{"format":"oscairn.type","version":1,"id":"com.example.scale.track","name":"Track","plural":"Tracks","recognize":{"extensions":[".wav"]},"storage":"in-place","folder":"Items/com.example.scale.track","identity":"content"}"#;
 const PER_FOLDER: usize = 100;
-const FOLDERS: usize = if cfg!(debug_assertions) { 50 } else { 500 };
+const SLOW: bool = cfg!(any(debug_assertions, feature = "sanitized"));
+const FOLDERS: usize = if SLOW { 50 } else { 500 };
 const TOTAL: usize = FOLDERS * PER_FOLDER;
 
 fn write(path: &Path, bytes: &[u8]) {
@@ -78,7 +79,7 @@ fn fifty_thousand_items_in_place() {
         assert_eq!(total(&library, "track 4242"), expected, "a search finds what it should");
         let slowest = ["", "track 4242", "no such thing"].map(|text| best(|| drop(tracks(&library, text, 200))));
         println!("measured: {TOTAL} items: all, text, no match: {slowest:?}");
-        assert!(cfg!(debug_assertions) || slowest.iter().all(|t| *t < Duration::from_millis(50)), "a search answers within 50 ms: {slowest:?}");
+        assert!(SLOW || slowest.iter().all(|t| *t < Duration::from_millis(50)), "a search answers within 50 ms: {slowest:?}");
     }
     for file in std::fs::read_dir(home.join("library")).unwrap() {
         let path = file.unwrap().path();

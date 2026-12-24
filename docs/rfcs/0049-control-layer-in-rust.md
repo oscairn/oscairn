@@ -15,16 +15,18 @@ Checked when built and tested; the sections below say how.
 
   `OSCAIRN_CONTROL` defaults to `rust` (2026-12-23): `oscairn-engine` (still the C++ shell; #23 stage 7's Rust one is installed with `OSCAIRN_ENGINE_SHELL=rust`), the DAW plugin in
   every format and `control-replay` are on the Rust `Session`. `cpp` stays as a way back until step 5, and is still the
-  default in a sanitizer build, whose fixtures the Rust cannot load. The box is ticked when the flip's conditions below hold everywhere. Left:
+  default in a C++ sanitizer build (`-fsanitize`), whose fixtures the Rust cannot load. The box is ticked when the flip's conditions below hold everywhere. Left:
   - the FANTOM: the timing below, on the unit, and the owner playing it;
   - the corpus and tests on Linux aarch64 and Windows with the Rust `Session` in the engine;
   - `session.status`: under the C++ shell no device channels are named (`audioInputs`, `audioOutputs`). The budget and import gaps of #819 are closed;
   - the DAW plugin: LV2 plugins, which its Rust build leaves out.
 
   What step 5 waits for besides: the C++'s outputs recorded on Windows too (they are on macOS and Linux:
-  `core/test-support/recorded.rs`, `core/control/tests/vectors`), the C++-only tests moved, a sanitizer build of the Rust, and
+  `core/test-support/recorded.rs`, `core/control/tests/vectors`), the C++-only tests moved, and
   the engine shell's own uses of the C++ (`hosts/audio`, `hosts/common`): the Rust shell has none, but is not the default yet
-  and lacks Windows' stop event and transport.
+  and lacks Windows' stop event and transport. The Rust has sanitizer builds of its own (`OSCAIRN_RUST_SANITIZER`, CI's
+  `rust sanitizer` jobs); the C++ ThreadSanitizer shards go once the tests they alone run have moved (live Performance
+  switching and its stress test, recording).
 
   The slices, one PR each, each with its transcripts 0-diff:
   1. A C seam over the Rust `Session` and `LocalServer` (the calls above), and `oscairn-engine` built with
@@ -369,7 +371,8 @@ These are the C++ rules (README "Threads and failures"), written down for the Ru
 - **The load window**: a request may lend the control lock to the transport's helper so safe
   requests are served during a load. Kept as is, as an explicit type in the transport; its cases
   become two-client transcripts.
-- CI's ThreadSanitizer job keeps covering the mixed C++ and Rust build while one exists.
+- CI's ThreadSanitizer job keeps covering the mixed C++ and Rust build while one exists; the `rust sanitizer` jobs run the
+  Rust tests and replays with the Rust instrumented, under ThreadSanitizer and AddressSanitizer.
 
 ## Builds
 

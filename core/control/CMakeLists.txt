@@ -372,14 +372,24 @@ if(NOT CMAKE_CROSSCOMPILING)
     set(control_cargo_dir "${CMAKE_BINARY_DIR}/control-cargo")
     # With the layout reader it shares with the UI (core/layout/rust), and the JSON reader in it.
     set(control_versions_worker "$<$<TARGET_EXISTS:oscairn-plugin-worker>:$<TARGET_FILE:oscairn-plugin-worker>>")
-    set(control_cargo ${CMAKE_COMMAND} -E env RUSTUP_TOOLCHAIN=${OSCAIRN_RUST_VERSION} OSCAIRN_RELEASE=${OSCAIRN_RELEASE} OSCAIRN_VERSION=${PROJECT_VERSION}
-        OSCAIRN_VERSIONS_WORKER=${control_versions_worker} ${control_lv2_env} ${SAMPLEPACK_CARGO} test --release --locked
-        -p oscairn-control -p oscairn-layout -p oscairn-private-file ${control_lv2_features} --target-dir "${control_cargo_dir}")
-    set(oscairn_replay_rust "${control_cargo_dir}/release/oscairn-replay-rust${CMAKE_EXECUTABLE_SUFFIX}")
+    set(control_sanitized)
+    set(control_sanitized_worker)
+    set(control_cargo_env RUSTUP_TOOLCHAIN=${OSCAIRN_RUST_VERSION} OSCAIRN_RELEASE=${OSCAIRN_RELEASE} OSCAIRN_VERSION=${PROJECT_VERSION} ${control_lv2_env} ${rust_sanitizer_env})
+    if(OSCAIRN_RUST_SANITIZER) # core/CMakeLists.txt: with the worker built so too, for the tests that start one
+        set(control_sanitized --features oscairn-control/sanitized)
+        set(control_versions_worker "${control_cargo_dir}/${rust_sanitizer_dir}release/examples/oscairn-plugin-worker")
+        set(control_sanitized_worker COMMAND ${CMAKE_COMMAND} -E env ${control_cargo_env} ${SAMPLEPACK_CARGO} build --release --locked ${rust_sanitizer_build}
+            -p oscairn-engine-core --example oscairn-plugin-worker --target-dir "${control_cargo_dir}" ${core_cargo_source})
+    endif()
+    set(control_cargo ${CMAKE_COMMAND} -E env ${control_cargo_env}
+        OSCAIRN_VERSIONS_WORKER=${control_versions_worker} ${SAMPLEPACK_CARGO} test --release --locked ${rust_sanitizer_build} ${rust_sanitizer_tests}
+        -p oscairn-control -p oscairn-layout -p oscairn-private-file ${control_lv2_features} ${control_sanitized} --target-dir "${control_cargo_dir}")
+    set(oscairn_replay_rust "${control_cargo_dir}/${rust_sanitizer_dir}release/oscairn-replay-rust${CMAKE_EXECUTABLE_SUFFIX}")
     add_custom_target(oscairn_control_rust ALL COMMAND ${control_cargo} ${core_cargo_source} --no-run
-        COMMAND ${CMAKE_COMMAND} -E env RUSTUP_TOOLCHAIN=${OSCAIRN_RUST_VERSION} OSCAIRN_RELEASE=${OSCAIRN_RELEASE} OSCAIRN_VERSION=${PROJECT_VERSION}
-            OSCAIRN_VERSIONS_WORKER=${control_versions_worker} ${control_lv2_env} ${SAMPLEPACK_CARGO} build --release --locked
-            -p oscairn-control --bins ${control_lv2_features} --target-dir "${control_cargo_dir}" ${core_cargo_source}
+        COMMAND ${CMAKE_COMMAND} -E env ${control_cargo_env}
+            OSCAIRN_VERSIONS_WORKER=${control_versions_worker} ${SAMPLEPACK_CARGO} build --release --locked ${rust_sanitizer_build}
+            -p oscairn-control --bins ${control_lv2_features} ${control_sanitized} --target-dir "${control_cargo_dir}" ${core_cargo_source}
+        ${control_sanitized_worker}
         BYPRODUCTS "${oscairn_replay_rust}" WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/rust"
         COMMENT "cargo build the Rust control layer and its tests" VERBATIM)
     # A fixture plugin for tests/held_removed.rs; not under ThreadSanitizer, where the Rust cannot load it (above).
@@ -401,7 +411,14 @@ if(NOT CMAKE_CROSSCOMPILING)
             OSCAIRN_TEST_SCAN=$<$<TARGET_EXISTS:oscairn-plugin-scan>:$<TARGET_FILE:oscairn-plugin-scan>> OSCAIRN_TEST_SEQUENCER=$<TARGET_FILE:oscairn_step_sequencer> OSCAIRN_TEST_LFO=$<TARGET_FILE:oscairn_lfo>)
     endif()
     # Every test program, past one that fails: one CI run shows them all.
-    add_test(NAME control-rust COMMAND ${control_rust_env} ${control_cargo} --offline --no-fail-fast WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/rust")
+    set(control_rust_only)
+    if(OSCAIRN_RUST_SANITIZER)
+        # The socket tests in a process of their own: they expect a closed client gone at the next poll, and a child forked by
+        # another test, or by ThreadSanitizer to name a report's functions, holds a copy of the client's socket until its exec.
+        set(control_rust_only -- --skip local_socket::tests::)
+        add_test(NAME control-rust-socket COMMAND ${control_rust_env} ${control_cargo} --offline --no-fail-fast -- local_socket::tests:: WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/rust")
+    endif()
+    add_test(NAME control-rust COMMAND ${control_rust_env} ${control_cargo} --offline --no-fail-fast ${control_rust_only} WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/rust")
     # When tree-handoff unpacks build/control-cargo on a test shard after actions/checkout, Cargo recompiles the
     # 8 workspace crates (now including oscairn-hardware-timeline) + integration tests with release LTO (codegen-units=1)
     # — ~1453s on macos-15.
@@ -410,7 +427,7 @@ if(NOT CMAKE_CROSSCOMPILING)
     add_test(NAME control-samplepack-vendor COMMAND ${CMAKE_COMMAND} "-DA=${samplepack_SOURCE_DIR}/crates/samplepack/src"
         "-DB=${CMAKE_CURRENT_SOURCE_DIR}/rust/vendor/samplepack/src" -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/same_folder.cmake")
     # RFC 0045's timed blocks alone on the machine, which control-rust leaves out; not timed under a sanitizer (worker_timing).
-    if(control_rust_env)
+    if(control_rust_env AND NOT OSCAIRN_RUST_SANITIZER)
         set(control_timing_env ${control_rust_env})
         if(worker_timing)
             list(APPEND control_timing_env CI=1)
@@ -472,6 +489,10 @@ if(Python3_Interpreter_FOUND)
                 set_tests_properties(control-replay-${over} PROPERTIES TIMEOUT 120)
             endforeach()
         endif()
+    endif()
+    if(OSCAIRN_RUST_SANITIZER)
+        set_tests_properties(control-rust control-rust-socket control-replay-rust control-replay-socket control-envelope-fuzz PROPERTIES TIMEOUT 2400
+            ENVIRONMENT "${rust_sanitizer_options}" FAIL_REGULAR_EXPRESSION "${rust_sanitizer_report}")
     endif()
     add_test(NAME control-replay-self-test COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/replay.py" self-test)
     set_tests_properties(control-replay PROPERTIES TIMEOUT 900) # every transcript in one run: past 360 s under TSan on main (#33), and growing with them

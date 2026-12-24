@@ -112,6 +112,29 @@ set(core_cargo_source "")
 if(OSCAIRN_UI_VENDOR)
     set(core_cargo_source --offline --config "source.crates-io.replace-with='oscairn-vendor'" --config "source.oscairn-vendor.directory='${OSCAIRN_UI_VENDOR}'")
 endif()
+# The Rust tests, the replay driver and the plugin worker they start, built with a sanitizer, std too (rustc's own runtime, so
+# the plugins and every C++ program stay as they are): CI's rust-sanitizer jobs run engine-core-cargo, control-rust and the
+# replays of the recorded answers. The pinned release takes -Z by RUSTC_BOOTSTRAP; it needs rustup's rust-src. Tests unwind
+# whatever the profile says, and -Zbuild-std cannot build std both ways.
+set(OSCAIRN_RUST_SANITIZER "" CACHE STRING "Build the Rust tests with a sanitizer: thread, address or empty (Linux)")
+set_property(CACHE OSCAIRN_RUST_SANITIZER PROPERTY STRINGS "" thread address)
+set(rust_sanitizer_env)
+set(rust_sanitizer_build)
+set(rust_sanitizer_tests)
+set(rust_sanitizer_dir "") # cargo's folder for the target, in a target folder
+if(OSCAIRN_RUST_SANITIZER)
+    if(NOT OSCAIRN_RUST_SANITIZER MATCHES "^(thread|address)$" OR NOT CMAKE_SYSTEM_NAME STREQUAL "Linux" OR CMAKE_CROSSCOMPILING OR CMAKE_CXX_FLAGS MATCHES "-fsanitize")
+        message(FATAL_ERROR "OSCAIRN_RUST_SANITIZER is thread or address, on Linux, in a build without -fsanitize")
+    endif()
+    list(GET _sp_triples 0 rust_sanitizer_triple)
+    set(rust_sanitizer_env RUSTC_BOOTSTRAP=1 "RUSTFLAGS=-Zsanitizer=${OSCAIRN_RUST_SANITIZER} -Cforce-frame-pointers=yes" CARGO_PROFILE_RELEASE_PANIC=unwind
+        CARGO_PROFILE_RELEASE_LTO=off CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16)
+    set(rust_sanitizer_build -Zbuild-std --target ${rust_sanitizer_triple})
+    set(rust_sanitizer_tests --lib --bins --tests) # rustdoc's tests do not take RUSTFLAGS
+    set(rust_sanitizer_dir "${rust_sanitizer_triple}/")
+    set(rust_sanitizer_report "SUMMARY: (Thread|Address)Sanitizer") # fails the tests: the engine does not mind how a worker with one exits
+    set(rust_sanitizer_options "TSAN_OPTIONS=suppressions=${CMAKE_CURRENT_SOURCE_DIR}/tsan.supp;ASAN_OPTIONS=allow_addr2line=1;LSAN_OPTIONS=suppressions=${CMAKE_CURRENT_SOURCE_DIR}/lsan.supp:print_suppressions=0") # the tests' ENVIRONMENT
+endif()
 # For the Rust programs on the engine core (hosts/CMakeLists.txt's oscairn_core_program) and the engine host's staticlib (hosts/engine).
 set(OSCAIRN_CORE_CARGO_ENV ${engine_core_env} PARENT_SCOPE)
 set(OSCAIRN_CORE_CARGO_FEATURES ${engine_core_features} PARENT_SCOPE)
@@ -458,9 +481,16 @@ add_test(NAME engine-core-importance COMMAND oscairn-core-importance-test)
 add_executable(oscairn-core-pool-test engine/tests/core_pool.cpp)
 target_link_libraries(oscairn-core-pool-test PRIVATE oscairn_engine)
 add_test(NAME engine-core-pool COMMAND oscairn-core-pool-test)
-add_test(NAME engine-core-cargo COMMAND ${CMAKE_COMMAND} -E env RUSTUP_TOOLCHAIN=${OSCAIRN_RUST_VERSION}
-    ${SAMPLEPACK_CARGO} test --release --locked --offline --workspace --exclude oscairn-package --exclude oscairn-control --exclude oscairn-plugin-core --exclude oscairn-plugin-clap --exclude oscairn-hosts-common --exclude oscairn-render --exclude oscairn-engine-host --exclude oscairn-engine-timing --exclude oscairn-lv2-host --target-dir "${CMAKE_BINARY_DIR}/engine-core-cargo" WORKING_DIRECTORY "${engine_core_crate}")
+set(engine_core_tests_dir "${CMAKE_BINARY_DIR}/engine-core-cargo")
+if(OSCAIRN_RUST_SANITIZER)
+    set(engine_core_tests_dir "${CMAKE_BINARY_DIR}/control-cargo") # which has std and the crates built with it
+endif()
+add_test(NAME engine-core-cargo COMMAND ${CMAKE_COMMAND} -E env RUSTUP_TOOLCHAIN=${OSCAIRN_RUST_VERSION} ${rust_sanitizer_env}
+    ${SAMPLEPACK_CARGO} test --release --locked --offline ${rust_sanitizer_build} ${rust_sanitizer_tests} --workspace --exclude oscairn-package --exclude oscairn-control --exclude oscairn-plugin-core --exclude oscairn-plugin-clap --exclude oscairn-hosts-common --exclude oscairn-render --exclude oscairn-engine-host --exclude oscairn-engine-timing --exclude oscairn-lv2-host --target-dir "${engine_core_tests_dir}" WORKING_DIRECTORY "${engine_core_crate}")
 set_tests_properties(engine-core-cargo PROPERTIES TIMEOUT 300) # oscairn-lv2-host, which links lilv, has its own (lv2-host/tests)
+if(OSCAIRN_RUST_SANITIZER)
+    set_tests_properties(engine-core-cargo PROPERTIES TIMEOUT 1200 ENVIRONMENT "${rust_sanitizer_options}" FAIL_REGULAR_EXPRESSION "${rust_sanitizer_report}")
+endif()
 # The package reader (package/rust, RFC 0050), apart from the engine core: its tests are compiled with the build (fetching
 # its crates), so that ctest only runs them, offline, and compiling its crates never competes with timing-sensitive tests.
 if(NOT CMAKE_CROSSCOMPILING)

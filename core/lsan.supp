@@ -1,0 +1,3 @@
+# LeakSanitizer's suppressions for the Rust tests (OSCAIRN_RUST_SANITIZER in core/CMakeLists.txt).
+# One per Session on purpose: a plugin's thread may still ask for the item list after the Session is gone.
+leak:Box<oscairn_control::files::library::ItemListing>

@@ -185,6 +185,7 @@ fn a_worker_is_held_to_its_declared_memory() -> Res {
 /// A plugin that restarts itself into a mode holding far more is not killed for its old declaration, however long it
 /// allocates; nor, moved back by a state load, for the memory it just let go.
 #[test]
+#[cfg_attr(feature = "sanitized", ignore = "a sanitizer's own memory counts against the worker's limit")]
 fn a_mode_change_refits_the_limit() -> Res {
     let Some([normal, worker]) = fixtures(["OSCAIRN_TEST_FIXTURE_V1", "OSCAIRN_VERSIONS_WORKER"]) else { return Ok(()) };
     let home = Home::new("failures-mode")?;
@@ -206,6 +207,7 @@ fn a_mode_change_refits_the_limit() -> Res {
 /// An engine's shared bytes count toward its worker's limit while any node of it lives; and a state load refused leaves its
 /// node's declaration known, so a sibling's own restart into a bigger mode still refits the limit.
 #[test]
+#[cfg_attr(feature = "sanitized", ignore = "a sanitizer's own memory counts against the worker's limit")]
 fn contexts_keep_their_engines_memory() -> Res {
     let Some([normal, worker]) = fixtures(["OSCAIRN_TEST_FIXTURE_V1", "OSCAIRN_VERSIONS_WORKER"]) else { return Ok(()) };
     let home = Home::new("failures-contexts")?;

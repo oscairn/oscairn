@@ -7,7 +7,11 @@
 
 use crate::nav::{Action, Cursor};
 use crate::{NoticeState, Shell};
-use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
+use slint::{ComponentHandle, ModelRc, SharedString, Timer, TimerMode, VecModel};
+use std::time::Duration;
+
+/// How long a choice that must be held is held (RFC 0038, erasing everything).
+pub const HOLD: Duration = Duration::from_secs(3);
 
 #[derive(Debug, PartialEq)]
 pub enum Outcome {
@@ -29,6 +33,10 @@ pub struct Notice {
     lead: usize,
     /// Whether the view follows the cursor's choice: a move does, a touch's scroll does not.
     follow: bool,
+    /// The choice a press does not choose: it is held for `HOLD`, by touch, a key or the panel's button.
+    hold: Option<usize>,
+    /// Runs while it is held; gone with the notice.
+    held: Timer,
 }
 
 impl Notice {
@@ -42,8 +50,46 @@ impl Notice {
         state.set_first(0);
         state.set_shift(0);
         state.set_cursor(-1);
+        state.set_hold(-1);
+        state.set_holding(false);
         state.set_open(true);
-        Notice { ui: ui.as_weak(), choices: choices.len(), scroll: Cursor::new(choices.len(), 1), at: None, lead: 0, follow: true }
+        Notice { ui: ui.as_weak(), choices: choices.len(), scroll: Cursor::new(choices.len(), 1), at: None, lead: 0, follow: true, hold: None, held: Timer::default() }
+    }
+
+    /// Choice `i` is held, not pressed: set after `open`.
+    pub fn hold(&mut self, i: usize) {
+        self.hold = Some(i);
+        if let Some(ui) = self.ui.upgrade() {
+            let state = ui.global::<NoticeState>();
+            state.set_hold(i as i32);
+            state.set_hold_time(HOLD.as_millis() as i64);
+        }
+    }
+
+    fn holding(&self, on: bool) {
+        if let Some(ui) = self.ui.upgrade() {
+            ui.global::<NoticeState>().set_holding(on);
+        }
+    }
+
+    /// The held choice is down. A key repeats while it is: the first counts.
+    pub fn press(&mut self) {
+        if self.hold.is_some() && !self.held.running() {
+            self.held.start(TimerMode::SingleShot, HOLD, crate::shell::later(|a| a.notice_held()));
+            self.holding(true);
+        }
+    }
+
+    /// Let go, or moved away from, before its time: nothing is chosen.
+    pub fn release(&mut self) {
+        self.held.stop();
+        self.holding(false);
+    }
+
+    /// Held for its time.
+    pub fn held(&mut self) -> Outcome {
+        self.close();
+        self.hold.map_or(Outcome::Close, Outcome::Choose)
     }
 
     /// A warning said apart from the message, marked (an unknown publisher, #710): set after `open`, which clears it.
@@ -111,12 +157,19 @@ impl Notice {
 
     pub fn act(&mut self, action: Action) -> Outcome {
         self.sync_lead();
+        if !matches!(action, Action::Confirm(_)) {
+            self.release();
+        }
         match action {
             Action::Move { by, .. } => self.step(i64::from(by)),
             Action::Arrow { dx, dy } => self.step(i64::from(if dy != 0 { dy } else { dx })),
             Action::Page(by) | Action::End(by) => self.step(i64::from(by) * 100_000),
             Action::Confirm(_) => {
                 if let Some(c) = self.chosen() {
+                    if self.hold == Some(c) {
+                        self.press();
+                        return Outcome::Stay;
+                    }
                     self.close();
                     return Outcome::Choose(c);
                 }
@@ -151,7 +204,7 @@ impl Notice {
 
     /// A tap on choice `i`.
     pub fn tap(&mut self, i: usize) -> Outcome {
-        if i < self.choices {
+        if i < self.choices && self.hold != Some(i) {
             self.close();
             return Outcome::Choose(i);
         }
@@ -167,7 +220,7 @@ mod tests {
     /// A notice with no window: `show` and `close` upgrade an unset weak and are no-ops, so the
     /// cursor and the decisions are what is tested.
     fn notice(choices: usize) -> Notice {
-        Notice { ui: slint::Weak::default(), choices, scroll: Cursor::new(choices, 1), at: None, lead: 0, follow: true }
+        Notice { ui: slint::Weak::default(), choices, scroll: Cursor::new(choices, 1), at: None, lead: 0, follow: true, hold: None, held: Timer::default() }
     }
 
     #[test]

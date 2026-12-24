@@ -939,6 +939,8 @@ whole and **Home's tile opens it** (the JUCE Library app and the `OSCAIRN_UI_LIB
   answering the dial. A Performance chosen meanwhile waits and replaces any waiting.
 - **A question over the screen** (`notice.rs`, `slint/notice.slint`): the JUCE app's alert window as a title, a wrapping
   message and buttons down a panel; the border cursor starts nowhere, a press chooses, Cancel closes with no choice.
+  A choice that must not be made by a press (`Notice::hold`, erasing everything) is held for three seconds instead, by a finger, Enter or the panel's
+  confirm button, and fills as it is; let go early or moved away from, it chooses nothing.
 - **Home's Library line** is the reference's ("5 instruments and effects · 24 Performances · 3 Sounds"): the shell asks
   `packages.installed` on connecting.
 - Tests: `src/tests/library*.rs` against `library_fake.rs`, a fake engine that answers as the real handlers do

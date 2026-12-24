@@ -176,6 +176,30 @@ impl App {
         self.notice_outcome(outcome);
     }
 
+    /// Choice `i` of the open notice is held, not pressed.
+    pub(super) fn notice_hold(&mut self, i: usize) {
+        if let Some((_, n)) = self.question.as_mut() {
+            n.hold(i);
+        }
+    }
+
+    pub(super) fn notice_press(&mut self) {
+        if let Some((_, n)) = self.question.as_mut() {
+            n.press();
+        }
+    }
+
+    pub(super) fn notice_release(&mut self) {
+        if let Some((_, n)) = self.question.as_mut() {
+            n.release();
+        }
+    }
+
+    pub(crate) fn notice_held(&mut self) {
+        let outcome = self.question.as_mut().map(|(_, n)| n.held());
+        self.notice_outcome(outcome);
+    }
+
     /// The notice's scroll bar or a finger drag asked for the window starting at choice `first`.
     pub(super) fn notice_scroll_to(&mut self, first: i32) {
         if let Some((_, n)) = self.question.as_mut() {

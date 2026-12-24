@@ -1335,7 +1335,8 @@ fn the_install_prompt_marks_an_unknown_publisher_on_the_shell() {
 }
 
 // Factory reset on the device by the dial and a press alone (#205; the page itself is reached by moves in the tests above):
-// two presses in place choose the milder reset, and everything needs the cursor moved to it at both questions.
+// two presses in place choose the milder reset, and everything needs the cursor moved to it at both questions and the
+// button held for three seconds at the second; a finger and a key hold it too.
 #[test]
 fn a_factory_reset_by_the_dial_alone() {
     let mut e = Fake::new();
@@ -1382,8 +1383,41 @@ fn a_factory_reset_by_the_dial_alone() {
     nav(&mut s, "confirm", 1);
     nav(&mut s, "move", 1);
     nav(&mut s, "move", 1);
+    let wait = |s: &mut Shelf, ms: u64| {
+        std::thread::sleep(Duration::from_millis(ms));
+        s.serve();
+    };
+    let held = || ui.global::<NoticeState>().get_holding();
+    let whole = crate::notice::HOLD.as_millis() as u64 + 100;
+    // Let go early, by the button, a finger and a key, or moved away from: nothing, however long after.
     nav(&mut s, "confirm", 1);
+    assert!(held(), "it says it is held");
+    wait(&mut s, 1500);
+    nav(&mut s, "release", 1);
+    assert!(!held());
+    ui.global::<NoticeState>().invoke_pressed();
+    assert!(held());
+    ui.global::<NoticeState>().invoke_released();
+    ui.global::<NoticeState>().invoke_tapped(1);
+    let enter: slint::SharedString = slint::platform::Key::Return.into();
+    ui.invoke_key(enter.clone());
+    assert!(held());
+    ui.invoke_key_released(enter.clone());
+    assert!(!held());
+    nav(&mut s, "confirm", 1);
+    nav(&mut s, "move", 1);
+    assert!(!held());
+    nav(&mut s, "release", 1);
+    wait(&mut s, whole);
+    assert!(question().0 && sent(&s).is_empty(), "nothing is erased by a press: {:?}", sent(&s));
+    // Held for its time, the key repeating.
+    nav(&mut s, "confirm", 1);
+    wait(&mut s, 1500);
+    ui.invoke_key(enter);
+    wait(&mut s, whole - 1500);
+    assert!(!question().0);
     assert_eq!(sent(&s), [json!({"set": "everything"})]);
+    nav(&mut s, "release", 1);
     assert_eq!(value_of(&ui, "Factory reset"), "Next start ›");
     // A press takes it back; the first choice is the settings alone.
     nav(&mut s, "confirm", 1);

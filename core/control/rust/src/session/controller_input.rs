@@ -890,6 +890,8 @@ pub(super) struct ControllerInput {
     navigation: BTreeMap<String, i64>,
     shift: bool, // the panel's SHIFT is held
     born: std::time::Instant, // what the TEMPO button's presses are timed from
+    /// The controls whose press confirmed and that are still down: each one let go counts a `release`.
+    confirming: BTreeSet<String>,
     // What the snapshot was compiled from (none: compile it at the next service()).
     compiled: Option<(u64, u64)>,
     inputs: Vec<MidiEndpoint>,
@@ -941,6 +943,7 @@ impl Default for ControllerInput {
             navigation: BTreeMap::new(),
             shift: false,
             born: std::time::Instant::now(),
+            confirming: BTreeSet::new(),
             compiled: None,
             inputs: Vec::new(),
             live_seen: None,
@@ -1489,6 +1492,9 @@ impl Session {
             return press;
         }
         let c = &mut self.controller;
+        if input.kind == InputKind::Switch && input.value < 0.5 && c.confirming.remove(control) {
+            *c.navigation.entry("release".into()).or_insert(0) += 1;
+        }
         let own = c.links.get(control).cloned();
         let declared = own.is_some(); // it follows a control or has a rest position: a lever or wheel
         let linked = own.as_ref().is_some_and(|(follows, _)| !follows.is_empty()) && !c.unlinked.contains(control);
@@ -1564,6 +1570,9 @@ impl Session {
                 NavigationAction::Move | NavigationAction::Step => i64::from(navigation.steps),
                 NavigationAction::Confirm | NavigationAction::Cancel | NavigationAction::Apps | NavigationAction::Number | NavigationAction::Bank => 1,
             };
+            if navigation.action == NavigationAction::Confirm {
+                self.controller.confirming.insert(control.to_owned());
+            }
             *self.controller.navigation.entry(navigation_key(navigation.action, navigation.pane)).or_insert(0) += delta;
         }
         played

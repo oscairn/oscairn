@@ -61,13 +61,14 @@ pub fn from_key(text: &str) -> Option<Action> {
 }
 
 /// The panel's navigation as the engine counts it (`controllers.get`'s `navigation`): totals since
-/// the engine started, by key (`move`, `move:N`, `step`, `confirm[:N]`, `cancel[:N]`, `apps`, `bank`, `number:N`).
+/// the engine started, by key (`move`, `move:N`, `step`, `confirm[:N]`, `cancel[:N]`, `apps`, `bank`, `number:N`,
+/// `release`).
 /// The first read sets the baseline; each later one gives the actions since the last, and apart the steps (DEC and INC),
 /// for `take_steps`, the presses of a button that opens the app switcher, for `take_apps`, the numbered buttons, for
 /// `take_recalls`, TEMPO's (`tempo`, and `tempoAt`, when the last was), for `take_tempo`, and SHIFT with WRITE (`reload`),
-/// for `take_reload`.
+/// for `take_reload`; and whether a control that confirmed was let go, for `take_release`.
 #[derive(Default)]
-pub struct Totals(Option<HashMap<String, i64>>, i32, bool, Vec<Recall>, Option<(i64, f64)>, bool);
+pub struct Totals(Option<HashMap<String, i64>>, i32, bool, Vec<Recall>, Option<(i64, f64)>, bool, bool);
 
 /// The device's buttons that call up a Performance (#21): BANK, and a numbered button from 1.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -91,6 +92,7 @@ impl Totals {
             match what {
                 "move" => actions.push(Action::Move { pane, by: delta.clamp(-1000, 1000) as i32 }),
                 "step" => self.1 = (i64::from(self.1) + delta).clamp(-1000, 1000) as i32,
+                "release" => self.6 = true,
                 "apps" if delta > 0 => self.2 ^= delta % 2 == 1, // each press opens it or puts it away
                 "tempo" if delta > 0 => self.4 = Some((delta, navigation["tempoAt"].as_f64().unwrap_or(0.))),
                 "reload" if delta > 0 => self.5 = true,
@@ -121,6 +123,11 @@ impl Totals {
     /// The app switcher is to be opened, or put away, by the presses read since the last time, taken.
     pub fn take_apps(&mut self) -> bool {
         std::mem::take(&mut self.2)
+    }
+
+    /// Whether a control that confirmed was let go since the last time, taken.
+    pub fn take_release(&mut self) -> bool {
+        std::mem::take(&mut self.6)
     }
 
     /// BANK and the numbered buttons read since the last time, taken: BANK first, as nothing tells their order within a read.
@@ -269,6 +276,7 @@ mod tests {
         let mut t = Totals::default();
         assert!(t.read(&json!({"move": 40, "confirm": 3})).is_empty(), "the first read: a baseline");
         let mut a = t.read(&json!({"move": 42, "move:1": -3, "confirm": 4, "cancel:0": 1}));
+        assert!(!t.take_release());
         a.sort_by_key(|x| format!("{x:?}"));
         assert_eq!(a, [Action::Cancel(Some(0)), Action::Confirm(None), Action::Move { pane: None, by: 2 }, Action::Move { pane: Some(1), by: -3 }]);
         assert!(t.read(&json!({"move": 42, "move:1": -3, "confirm": 4, "cancel:0": 1})).is_empty(), "nothing new");

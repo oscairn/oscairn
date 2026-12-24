@@ -539,6 +539,9 @@ pub fn start(id: usize, ui: &Shell, socket: PathBuf, profile: &Profile, post: im
     ui.on_key_released(move |text| {
         with_app(id, |a| {
             let _ = a.on_piano(|p| p.typed(&text, false));
+            if matches!(nav::from_key(&text), Some(Action::Confirm(_))) {
+                a.notice_release();
+            }
         })
     });
     let keys = ui.global::<PianoState>();
@@ -690,6 +693,8 @@ pub fn start(id: usize, ui: &Shell, socket: PathBuf, profile: &Profile, post: im
     ui.global::<crate::SettingsState>().on_show_page(move |i| with_app(id, |a| a.on_settings(|s| s.tap_page(i.max(0) as usize))));
     let notice = ui.global::<crate::NoticeState>();
     notice.on_tapped(move |i| with_app(id, |a| a.notice_tap(i.max(0) as usize)));
+    notice.on_pressed(move || with_app(id, |a| a.notice_press()));
+    notice.on_released(move || with_app(id, |a| a.notice_release()));
     notice.on_close(move || with_app(id, |a| a.notice_act(Action::Cancel(None))));
     notice.on_scrolled(move |first| with_app(id, |a| a.notice_scroll_to(first)));
     notice.on_resized(move || with_app(id, |a| a.notice_reshown()));
@@ -1136,6 +1141,7 @@ impl App {
                 self.last_other = None;
                 self.pending_status = None;
                 self.totals.forget();
+                self.notice_release(); // its button's release would not be heard
                 // A new connection has no subscription; controls.changed joins the first one when it is followed
                 // (a live screen, or the control popup on, issue #513), and its first message is not shown.
                 self.subscribed_controls = follows(self.screen, self.popup_on);
@@ -1292,6 +1298,9 @@ impl App {
                     }
                     for action in actions {
                         self.act(action);
+                    }
+                    if self.totals.take_release() {
+                        self.notice_release();
                     }
                     for button in self.totals.take_recalls() {
                         self.recall(button);

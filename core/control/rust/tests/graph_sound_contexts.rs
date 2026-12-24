@@ -126,7 +126,9 @@ fn a_held_sound_survives_a_switch_and_a_release_reaches_the_context_that_owns_th
     b.run(&[]);
     assert!(mixed.left == a.left, "first context matches standalone sound");
     assert!(mixed.select(y), "switch while held");
-    (mixed.run(&[]), a.run(&[]), b.run(&[]));
+    for side in [&mut mixed, &mut a, &mut b] {
+        side.run(&[]);
+    }
     assert!(mixed.left == a.left, "switch leaves held sound byte-identical");
     mixed.run_n(&[second], 37);
     a.run_n(&[], 37);
@@ -142,7 +144,9 @@ fn a_held_sound_survives_a_switch_and_a_release_reaches_the_context_that_owns_th
     near_sum(&mixed.left, &a.left, &b.left, 512, "expression follows the old note ID across switching");
     mixed.host().set_parameter(1, 0.4);
     b.host().set_parameter(1, 0.4);
-    (mixed.run(&[]), a.run(&[]), b.run(&[]));
+    for side in [&mut mixed, &mut a, &mut b] {
+        side.run(&[]);
+    }
     near_sum(&mixed.left, &a.left, &b.left, 512, "parameter edits affect selected sound while outgoing patch stays frozen");
     assert!(!mixed.host().discard_sound(x, false).map_err(|f| f.message).unwrap(), "sounding old context cannot be discarded");
     let off = note(false, 60, 0.0, 13, 0, 101);
@@ -270,7 +274,9 @@ fn switching_is_byte_identical_across_block_sizes_and_channel_parts_equal_indepe
     part_b.one(notes[1]);
     for _ in 0..20 {
         near_sum(&parts.left, &part_a.left, &part_b.left, 512, "channel parts equal independently rendered engines");
-        (parts.run(&[]), part_a.run(&[]), part_b.run(&[]));
+        for side in [&mut parts, &mut part_a, &mut part_b] {
+            side.run(&[]);
+        }
     }
     Ok(())
 }

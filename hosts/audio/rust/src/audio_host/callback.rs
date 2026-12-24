@@ -299,6 +299,12 @@ impl AudioSink for Player {
                 session.fail_block(to, frames);
                 false
             });
+            // The last check before the device: a device input or a played recording passes no plugin's output guard.
+            for channel in outs.iter_mut() {
+                for x in channel.iter_mut().filter(|x| !x.is_finite()) {
+                    *x = 0.0;
+                }
+            }
             for m in session.midi_output() {
                 let due = start.saturating_add(((f64::from(offset) + f64::from(m.time)) * 1e9 / rate + latency) as i64);
                 if !shared.outgoing.push([due as u64, m.ports, pack(&m.bytes[..usize::from(m.size.min(3))], 0)]) {
@@ -353,6 +359,22 @@ mod tests {
         let far = |a: &[f32], b: &[f32]| a.iter().zip(b).map(|(a, b)| (a - b).abs()).fold(0.0, f32::max);
         assert!(far(&outputs[2], &inputs[1]) < 1e-6 && far(&outputs[0], &inputs[0]) < 1e-6, "{} {}", far(&outputs[2], &inputs[1]), far(&outputs[0], &inputs[0]));
         assert!(outputs[1].iter().all(|&x| x == 0.0), "an output no channel maps to is silent");
+        Ok(())
+    }
+
+    #[test]
+    fn a_sample_not_finite_never_reaches_the_device() -> Result<(), String> {
+        let (_session, player) = through()?;
+        player.shared.started.store(true, Relaxed);
+        let mut inputs = [vec![0.25f32; 512], vec![0.25f32; 512]];
+        let mut outputs = [vec![9.0; 512], vec![9.0; 512], vec![9.0; 512]];
+        for _ in 0..20 {
+            player.process(&inputs, &mut outputs, 512); // the part's level has risen by the last
+        }
+        (inputs[0][7], inputs[0][8], inputs[1][9]) = (f32::NAN, f32::INFINITY, f32::NEG_INFINITY);
+        player.process(&inputs, &mut outputs, 512);
+        assert!(outputs.iter().flatten().all(|x| x.is_finite()), "the input's NaN and infinities are silence at the device");
+        assert!((outputs[0][6] - 0.25).abs() < 1e-6 && outputs[0][7] == 0.0 && outputs[0][8] == 0.0 && outputs[2][9] == 0.0, "only those samples");
         Ok(())
     }
 

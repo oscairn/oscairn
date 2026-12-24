@@ -235,6 +235,31 @@ fn settings(ui: &Shell, cpu: Show, ram: Show) {
     shell::show_settings(ui, MeterSettings { cpu, ram });
 }
 
+// A text that stood still while others changed still follows its property (issue #829): Slint's store of shaped texts let go of
+// the ones not drawn lately past 1024 reshapes, and with them of what tells the renderer the text changed. The message line
+// under a list then kept its old words until the window was resized (ui/vendor/README.md, the software renderer's patch).
+#[test]
+fn a_text_that_stood_still_repaints_after_many_others_changed() {
+    let mut s = Screen::new();
+    let ui = s.ui.clone_strong();
+    ui.set_screen(4);
+    let part = ui.global::<crate::PartState>();
+    part.set_message("Before".into());
+    s.frame();
+    s.frame();
+    let bar = ui.global::<Bar>();
+    bar.set_cpu_known(true);
+    for i in 0..2500 {
+        bar.set_cpu(i % 90 + 10); // the percent's text, a frame each
+        s.frame();
+    }
+    assert_eq!(s.frame(), None, "at rest");
+    let before = s.pixels.clone();
+    part.set_message("Stored".into());
+    let drawn = s.frame().expect("the new message is drawn");
+    assert!(s.pixels != before && drawn.1 > s.h as i32 / 2, "the line under the list changed: {drawn:?}");
+}
+
 // For each of the four values the profile's topBar can carry, the top bar shows or hides the
 // bar and the percent exactly as it says (both, only the bar, only the percent, or neither).
 #[test]

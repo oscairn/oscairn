@@ -79,7 +79,7 @@ endif
 # libxkbcommon, libwayland-client and fontconfig. Installed as /usr/bin/oscairn-ui, with the device's
 # Wayland compositor (ui/compositor) as /usr/bin/oscairn-compositor.
 ifeq ($(BR2_PACKAGE_OSCAIRN_UI),y)
-OSCAIRN_LICENSE += , GPL-3.0 (Slint and its vendored KMS backend), ISC (Lucide icons)
+OSCAIRN_LICENSE += , GPL-3.0 (Slint and its vendored KMS backend and software renderer), ISC (Lucide icons)
 OSCAIRN_LICENSE_FILES += ui/vendor/i-slint-backend-linuxkms-1.18.1/LICENSES/GPL-3.0-only.txt hosts/standalone/icons/LICENSE
 OSCAIRN_DEPENDENCIES += udev libinput libxkbcommon wayland fontconfig
 OSCAIRN_CONF_OPTS += -DOSCAIRN_UI=ON

@@ -71,9 +71,11 @@ fontique = { version = "0.11.1", default-features = false, features = ["fontconf
 [build-dependencies]
 slint-build = "=1.18.1"
 
-# The KMS backend with a frame cap and frame statistics (vendor/README.md).
+# The KMS backend with a frame cap and frame statistics, and the software renderer repainting a text whose shaping was let go
+# (vendor/README.md).
 [patch.crates-io]
 i-slint-backend-linuxkms = { path = "vendor/i-slint-backend-linuxkms-1.18.1" }
+i-slint-renderer-software = { path = "vendor/i-slint-renderer-software-1.18.1" }
 
 [profile.release]
 opt-level = 3

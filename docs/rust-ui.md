@@ -51,7 +51,8 @@ How (a) works:
   not a workspace: one program. Screens are modules of it.
 - `ui/vendor/i-slint-backend-linuxkms-1.18.1`: Slint's KMS backend, vendored with a frame cap,
   frame statistics and two display buffers in place of three (with three every frame was painted
-  whole on a device), through `[patch.crates-io]`; its README says where it came from and what
+  whole on a device), through `[patch.crates-io]`; `ui/vendor/i-slint-renderer-software-1.18.1`: its software renderer, with a
+  fix for texts that stopped repainting (#829). `ui/vendor/README.md` says where they came from and what
   changed.
 - Backends: Slint's ordinary windowed backend (winit) on macOS and Linux desktops, so the same
   screens run on a computer; for a device, the cargo feature `kms`: winit on Wayland, as the client

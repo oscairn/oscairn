@@ -407,7 +407,7 @@ if(NOT CMAKE_CROSSCOMPILING)
         # The workers that lie, stall or hold back voices and the SysEx echo, for worker_hostile.rs, graph_miss.rs and graph_voices.rs.
         list(APPEND control_rust_env OSCAIRN_TEST_HOSTILE_WORKER=$<TARGET_FILE:oscairn-protocol-hostile-worker> OSCAIRN_TEST_SYSEX=$<TARGET_FILE:oscairn-sysex-fixture>
             OSCAIRN_TEST_STALLING_WORKER=$<TARGET_FILE:oscairn-stalling-worker> OSCAIRN_TEST_VOICE_HOSTILE_WORKER=$<TARGET_FILE:oscairn-hostile-worker>)
-        list(APPEND control_rust_env OSCAIRN_TEST_HANG=$<TARGET_FILE:kick-clap-fixture-process_hang> OSCAIRN_TEST_SLOW=$<TARGET_FILE:kick-clap-fixture-slow>
+        list(APPEND control_rust_env OSCAIRN_TEST_HANG=$<TARGET_FILE:kick-clap-fixture-process_hang> OSCAIRN_TEST_SLOW=$<TARGET_FILE:kick-clap-fixture-slow> OSCAIRN_TEST_NOISY=$<TARGET_FILE:kick-clap-fixture-noisy>
             OSCAIRN_TEST_LEAK=$<TARGET_FILE:kick-clap-fixture-leak> OSCAIRN_TEST_FOLLOWER=$<TARGET_FILE:oscairn-follower-fixture>
             OSCAIRN_TEST_SNAPSHOTS=$<TARGET_FILE:oscairn-sound-snapshots-fixture> OSCAIRN_TEST_RECORDER=$<TARGET_FILE:oscairn-recording-fixture>) # for worker_failures.rs, worker_timing_events.rs and worker_sleep*.rs
         list(APPEND control_rust_env OSCAIRN_TEST_CRASH=$<TARGET_FILE:kick-clap-fixture-process_crash> OSCAIRN_TEST_CONTROL=$<TARGET_FILE:oscairn-control-fixture> OSCAIRN_TEST_SCAN=$<$<TARGET_EXISTS:oscairn-plugin-scan>:$<TARGET_FILE:oscairn-plugin-scan>>
@@ -433,7 +433,7 @@ if(NOT CMAKE_CROSSCOMPILING)
         if(worker_timing)
             list(APPEND control_timing_env CI=1)
         endif()
-        add_test(NAME control-rust-timing COMMAND ${control_timing_env} ${control_cargo} --offline --test worker_timing --test worker_deadline --test graph_guard --test graph_load_guard --test graph_voices --test graph_scenario --test worker_service --test worker_failures --test worker_wake --test extra_block_paced --test plugin_hosts --test plugin_groups_graph --test worker_host --test voice_budget -- --include-ignored
+        add_test(NAME control-rust-timing COMMAND ${control_timing_env} ${control_cargo} --offline --test worker_timing --test worker_deadline --test graph_guard --test graph_load_guard --test graph_voices --test graph_scenario --test worker_service --test worker_failures --test worker_wake --test extra_block_paced --test plugin_hosts --test plugin_groups_graph --test worker_host --test voice_budget --test worker_logs -- --include-ignored
             WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/rust")
         set_tests_properties(control-rust-timing PROPERTIES TIMEOUT 2400 RUN_SERIAL TRUE)
         # The engine side's per-block cost counters (the engine crate's cost-counters feature) are built into this test's engine alone.

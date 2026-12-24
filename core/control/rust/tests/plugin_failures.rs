@@ -301,7 +301,8 @@ mod linux {
         let (_s, _, _h) = memory(&normal)?;
         let ours = workers().into_iter().find(|dir| std::fs::read_to_string(dir.join("oom_score_adj")).is_ok_and(|t| t.trim() == "300"));
         let dir = ours.ok_or("a worker at instrument level is at 300 in the out-of-memory order")?;
-        if memlock_unlimited() {
+        if memlock_unlimited() && !cfg!(feature = "sanitized") {
+            // a sanitizer makes mlockall do nothing
             let (locked, resident) = (status(&dir, "VmLck").unwrap_or(0), status(&dir, "VmRSS").unwrap_or(0));
             assert!(locked > 0 && locked + 64 >= resident, "and has its memory locked ({locked} of {resident} kB)");
         }

@@ -45,8 +45,9 @@ struct Fx {
     instrument: String,
 }
 fn fx(name: &str) -> Res<Option<Fx>> {
-    let Some([synth, delay, instrument]) = fixtures(["OSCAIRN_TEST_PLUGIN", "OSCAIRN_TEST_EFFECT", "OSCAIRN_TEST_FIXTURE_V1"]) else { return Ok(None) };
+    let Some(plugins) = fixtures(["OSCAIRN_TEST_PLUGIN", "OSCAIRN_TEST_EFFECT", "OSCAIRN_TEST_FIXTURE_V1"]) else { return Ok(None) };
     let home = Home::new(name)?; // a budget's measurements, not the user's
+    let [synth, delay, instrument] = bundle(&home, plugins)?; // a worker killed as its plugin loads has the bundled ones looked through
     std::env::set_var("OSCAIRN_SHARING", "memory");
     std::env::remove_var("OSCAIRN_WORKER_REPLY_SECONDS");
     Ok(Some(Fx { home, synth, delay, instrument }))

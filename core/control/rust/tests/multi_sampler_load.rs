@@ -125,6 +125,7 @@ fn record(file: &Path) -> Res<(f64, f64, f64)> {
 }
 
 #[test]
+#[cfg_attr(feature = "sanitized", ignore = "a sanitizer's own memory counts as the workers'")]
 fn several_samplers_on_one_pack_load_and_their_estimate_holds() -> Res {
     let Some([holder, synth, effect, worker, cli]) =
         fixtures(["OSCAIRN_TEST_HOLDER", "OSCAIRN_TEST_PLUGIN", "OSCAIRN_TEST_FIXTURE_V1", "OSCAIRN_VERSIONS_WORKER", "OSCAIRN_TEST_SAMPLEPACK"])

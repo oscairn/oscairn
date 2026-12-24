@@ -175,13 +175,21 @@ impl App {
         self.home_done();
     }
 
+    /// Whether this installed app has nowhere to be shown: on a device, other programs draw only through its compositor.
+    pub(super) fn unshown(&self, app: &home::App) -> bool {
+        #[cfg(unix)]
+        let composed = self.compositor.running();
+        #[cfg(not(unix))]
+        let composed = false;
+        self.installed.on_device && !composed && self.installed.apps.iter().any(|m| m.id == app.id)
+    }
+
     /// An installed app's tile chosen: its program started, or its window asked forward if it runs.
     pub(super) fn open_installed(&mut self, app: home::App) {
         if !app.fault.is_empty() {
             return self.open_notice(Screen::Home, &format!("{} cannot be opened", app.name), &app.fault, &["OK"]);
         }
-        // shortcut: a device's screen shows only the shell's own apps until another program can draw on it (#158).
-        if self.installed.on_device {
+        if self.unshown(&app) {
             return self.open_notice(Screen::Home, &app.name, "This app opens on a computer. It cannot be shown on this instrument yet.", &["OK"]);
         }
         if self.installed.opening.values().any(|id| *id == app.id) {

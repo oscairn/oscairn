@@ -879,6 +879,7 @@ pub fn attach_compositor(socket: std::os::unix::net::UnixDatagram, frame_rate: u
             a.compositor = c;
             a.compositor.frame_rate(frame_rate);
             a.tell_bar();
+            a.show_home(); // the installed apps can be shown now
         });
     });
     done
@@ -1852,6 +1853,7 @@ impl App {
         let s = &self.shown;
         match app.id.as_str() {
             _ if !self.home_fault(app).is_empty() => self.home_fault(app).into(),
+            _ if self.unshown(app) => "Cannot be shown on this instrument yet".into(),
             "oscairn.performance" if !s.performance.is_empty() => format!("{}: play or edit it", s.performance),
             "oscairn.library" => match (s.performances, s.sounds) {
                 (Some(p), Some(n)) => library::library_line(s.plugins, p, n),

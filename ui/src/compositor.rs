@@ -49,6 +49,11 @@ impl Compositor {
         Ok(Compositor { socket: Some(socket), ..Compositor::default() })
     }
 
+    /// Whether there is a compositor, so that other programs can be shown.
+    pub fn running(&self) -> bool {
+        self.socket.is_some()
+    }
+
     fn say(&self, message: Value) {
         if let Some(s) = &self.socket {
             if let Err(e) = s.send(message.to_string().as_bytes()) {

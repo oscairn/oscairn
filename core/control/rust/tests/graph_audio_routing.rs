@@ -51,7 +51,10 @@ struct Played {
     out: [Vec<f32>; 5],
 }
 fn render(g: &mut GraphRig, frames: usize) -> Played {
-    let input: Vec<Vec<f32>> = VALUES.iter().map(|&v| vec![v; frames]).collect();
+    render_of(g, frames, VALUES)
+}
+fn render_of(g: &mut GraphRig, frames: usize, values: [f32; 5]) -> Played {
+    let input: Vec<Vec<f32>> = values.iter().map(|&v| vec![v; frames]).collect();
     let ins: Vec<*const f32> = input.iter().map(|c| c.as_ptr()).collect();
     let mut out: [Vec<f32>; 5] = std::array::from_fn(|_| vec![-1.0; frames]);
     let outs: Vec<*mut f32> = out.iter_mut().map(|c| c.as_mut_ptr()).collect();
@@ -109,6 +112,27 @@ fn independent_buses_and_a_sidechain_route_exactly_and_a_failed_commit_keeps_the
     connect(&mut g, route((GRAPH_INPUT, DECK_B, 1), (GRAPH_OUTPUT, CUE, 0), 1, 0.5))?;
     commit(&mut g, false)?;
     play(&mut g, [31.0, 62.0, 12.0, 0.0, 3.0]);
+    Ok(())
+}
+
+// A tail too quiet for a normal number is silence (#852), and the thread, a DAW's, has its own setting back after the block.
+#[test]
+fn a_block_flushes_subnormal_numbers_and_leaves_the_threads_setting() -> Res {
+    let Some([fixture]) = fixtures(["OSCAIRN_TEST_AUDIO"]) else { return Ok(()) };
+    let _home = Home::new("graph-audio-routing-subnormal")?;
+    place("", 0);
+    let mut g = layout()?;
+    let n = g.graph.add(&fixture, "org.oscairn.test.audio-ports")?;
+    connect(&mut g, route((GRAPH_INPUT, DECK_A, 0), (n, 10, 0), 2, 1.0))?;
+    connect(&mut g, route((n, 30, 0), (GRAPH_OUTPUT, MASTER, 0), 2, 1.0))?;
+    connect(&mut g, route((GRAPH_INPUT, DECK_B, 0), (GRAPH_OUTPUT, CUE, 0), 2, 0.5))?;
+    commit(&mut g, false)?;
+    let quiet = || std::hint::black_box(f32::MIN_POSITIVE) * std::hint::black_box(0.5);
+    assert!(quiet() > 0.0, "not flushed before");
+    let p = render_of(&mut g, 64, [f32::MIN_POSITIVE / 4.0; 5]);
+    assert!(p.ok, "renders");
+    expect(&p, [0.0; 5]); // through the plugin's sum, and through a route's gain
+    assert!(quiet() > 0.0, "nor after");
     Ok(())
 }
 

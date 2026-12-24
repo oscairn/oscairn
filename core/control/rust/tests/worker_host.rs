@@ -231,6 +231,25 @@ fn a_worker_writing_huge_sizes_into_the_shared_block_is_ignored() -> Res {
     Ok(())
 }
 
+/// A worker's audio thread flushes subnormal numbers to zero, as the graph's block does in the engine (#852).
+#[test]
+fn a_worker_flushes_subnormal_numbers() -> Res {
+    let Some([worker, fixture]) = fixtures(["OSCAIRN_VERSIONS_WORKER", "OSCAIRN_TEST_AUDIO"]) else { return Ok(()) };
+    let _home = Home::new("worker-host-subnormal")?;
+    place("", 0);
+    const FRAMES: u32 = 64;
+    let input = vec![vec![f32::MIN_POSITIVE / 4.0; FRAMES as usize]; 3];
+    let play = |p: &Plugin| {
+        let mut out = vec![vec![-1f32; FRAMES as usize]; 3];
+        assert!(run(p, &input, &mut out, FRAMES, &[], None), "renders");
+        out[0][0] // the main input and ten times the side's
+    };
+    let id = "org.oscairn.test.audio-ports";
+    assert!(play(&local(&fixture, id, 48000.0, FRAMES, true)?) > 0.0, "the plugin alone, on this thread, keeps them");
+    assert_eq!(play(&remote(&worker, &fixture, id, 48000.0, FRAMES, true)?), 0.0, "in a worker they are flushed");
+    Ok(())
+}
+
 /// engine.timing's round trips: every block handed to the worker is timed once, the first WARMUP_BLOCKS as startup; a reset starts a new
 /// window at the next block.
 #[test]

@@ -437,6 +437,9 @@ An `oscairn.ui` extension without `param_hint` is ignored, not refused.
   block, while other plugins render on the others; thread-check's `is_audio_thread` is true on
   each. One instance is never processed on two threads at once, and neither are effect contexts
   made from one instance. Keep nothing per process in globals shared between instances.
+- **Subnormal numbers:** the engine and its workers flush them to zero (AArch64's FZ, x86-64's FTZ and
+  DAZ) around every `process`, so a tail does not get slower as it goes quiet. A plugin need not set
+  this itself; one that is also for other hosts puts back what it found.
 - **Host extensions:** thread-check, timer support, POSIX file descriptors, tail, log,
   latency, event registry, params, state, audio ports, note ports, preset-load,
   `oscairn.assets` and `oscairn.harmony`.

@@ -585,6 +585,7 @@ unsafe fn mix(node: &Node, live: &[AtomicPtr<Node>], count: u32) {
 /// # Safety
 /// The audio thread's; node live and its block mapped.
 unsafe fn render<const H: u8>(node: &Node, index: u32, bell: &Doorbell, live: &[AtomicPtr<Node>], nodes: u32) {
+    let _flush = crate::flush::Flush::new(); // each block: a plugin may leave its own setting behind
     let s = node.shared;
     let host = &node.host;
     // SAFETY: the caller's; the block's fields are the worker's to write after the request, the engine's before.

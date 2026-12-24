@@ -1997,7 +1997,8 @@ mod tests {
     fn a_worker_s_folder_has_a_name_no_one_can_guess() {
         let last = || {
             let p = Process::new("none", 48000.0, 64, false, 0).unwrap();
-            let name = p.records.file_name().unwrap().to_string_lossy().into_owned();
+            let path = p.records.to_string_lossy().into_owned(); // as root, a folder in the named one
+            let name = path.split(['/', '\\']).find(|n| n.starts_with("oscairn-worker-")).unwrap();
             name.rsplit('-').next().unwrap().parse::<u64>().unwrap()
         };
         let (a, b) = (last(), last());

@@ -386,7 +386,7 @@ jobs:
           build-dir: build-standalone
 
       - name: Test
-        run: ctest --test-dir build-standalone -R "^(desktop-rust-ui|plugin-clap|common-rust-differential)$" --output-on-failure  # plugin-clap: the DAW plugin's bundle opened as a host does; the others click a real window or time real audio, which a shared runner cannot do
+        run: ctest --test-dir build-standalone -R "^(desktop-rust-ui|plugin-clap-shell-rust|common-rust-differential)$" --output-on-failure  # plugin-clap-shell-rust: the DAW plugin's bundle opened as a host does; the others click a real window or time real audio, which a shared runner cannot do
       - name: The apps' host against the real engine, and its supervision on macOS (ui/src/tests/apps_host.rs)
         working-directory: ui
         run: |
@@ -505,7 +505,7 @@ jobs:
       - name: Build
         run: cmake --build build -- -k 0 # every file that does not compile yet, not only the first
       - name: Build the Rust libraries
-        run: cmake --build build --target samplepack_build oscairn_engine_core_build
+        run: cmake --build build --target oscairn_engine_core_build
       - name: Package the desktop app (unsigned)
         shell: bash
         run: |

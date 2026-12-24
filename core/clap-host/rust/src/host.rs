@@ -190,7 +190,7 @@ pub struct H(NonNull<Host>);
 impl H {
     /// # Safety
     /// host is a live Host (Host::create's, not yet freed), and this thread keeps to the groups on Host for as long as it
-    /// uses this H and its copies: clap_host.h names the thread of each C call, CLAP the thread of each callback.
+    /// uses this H and its copies: each call's own comment names its thread, CLAP the thread of each callback.
     pub unsafe fn new(host: *mut Host) -> H {
         // SAFETY: the caller's: live, so not null.
         H(unsafe { NonNull::new_unchecked(host) })
@@ -616,7 +616,7 @@ fn no_buffer() -> clap_audio_buffer {
 
 pub type R<T> = Result<T, String>;
 
-/// A failure as clap_host.h passes it: the kind of C++ exception the reference throws, and its message.
+/// A failure as a caller gets it: the kind of C++ exception the reference throws, and its message.
 pub struct Failure {
     pub kind: u32,
     pub message: String,
@@ -996,7 +996,7 @@ pub fn resolve_store_asset_hashed(
     }
     let Some(resolve) = assets.resolve else { return Err("this host has no sound asset store".into()) };
     let (mut out, mut message) = (vec![0 as c_char; 4096], vec![0 as c_char; 1024]);
-    // SAFETY: the store's table (clap_host.h) with buffers of the sizes given.
+    // SAFETY: the store's table, with buffers of the sizes given.
     let ok = unsafe { resolve(assets.context, &mut r, out.as_mut_ptr(), out.len() as u32, message.as_mut_ptr(), message.len() as u32) };
     let text = |b: &[c_char]| {
         // SAFETY: NUL-terminated by the store, or still all zero.
@@ -1005,7 +1005,7 @@ pub fn resolve_store_asset_hashed(
     if ok { Ok((text(&out), field(&r.sha256).to_string_lossy().into_owned())) } else { Err(text(&message)) }
 }
 
-// oscairn.assets: the thread and the plugin's arguments checked here, the rest the resolver's (clap_host.h's table).
+// oscairn.assets: the thread and the plugin's arguments checked here, the rest the resolver's (oscairn_clap_assets).
 unsafe extern "C" fn resolve_asset(
     h: *const clap_host,
     r: *mut oscairn_asset_ref_t,
@@ -1017,7 +1017,7 @@ unsafe extern "C" fn resolve_asset(
     // SAFETY: as is_main.
     let s = unsafe { me(h) };
     if !is_main_of(&s) {
-        // SAFETY: the plugin's buffers, of the sizes it gives (and so below); the resolver's table is complete (clap_host.h).
+        // SAFETY: the plugin's buffers, of the sizes it gives (and so below); the resolver's table is complete.
         return unsafe { report(message, size, "assets resolve on the main thread only") };
     }
     if r.is_null() || path.is_null() || capacity == 0 {
@@ -1131,7 +1131,7 @@ unsafe extern "C" fn item_count(h: *const clap_host, type_: *const c_char, max_v
         // SAFETY: the plugin's string, read at most 129 bytes: one longer than an ID may be is refused.
         Some(crate::bindings::oscairn_clap_assets { items: Some(items), items_context, .. }) if !type_.is_null() && (1..=128).contains(&unsafe { strnlen(type_, 129) }) => {
             let mut out = vec![oscairn_item_t::default(); OSCAIRN_ITEMS_MAX as usize];
-            // SAFETY: the embedder's table (clap_host.h), the buffer of the capacity given.
+            // SAFETY: the embedder's table, the buffer of the capacity given.
             let n = unsafe { items(items_context, type_, max_version, out.as_mut_ptr(), OSCAIRN_ITEMS_MAX) }.min(OSCAIRN_ITEMS_MAX);
             out.truncate(n as usize);
             out.shrink_to_fit();

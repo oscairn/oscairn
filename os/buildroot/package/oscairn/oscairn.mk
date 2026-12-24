@@ -29,7 +29,7 @@ OSCAIRN_CONF_OPTS += -DFETCHCONTENT_FULLY_DISCONNECTED=ON
 OSCAIRN_CARGO ?= /opt/rust/cargo/bin/cargo
 OSCAIRN_CONF_OPTS += -DFETCHCONTENT_SOURCE_DIR_SAMPLEPACK=$(OSCAIRN_SAMPLEPACK_SRCDIR) -DSAMPLEPACK_CARGO=$(OSCAIRN_CARGO)
 # The Rust crates (samplepack, the engine core in core/engine/rust) for the target's CPU, as the C and C++
-# are built for it; release builds always (their own opt-level, whatever OSCAIRN_AUDIO_O3 says).
+# are built for it; release builds always.
 # A big.LITTLE target (cortex-a76.cortex-a55) is named by its big core: rustc does not know the pair, falls back
 # to a CPU with no floating point, and passes a double in an integer register where the C++ puts it in d0.
 ifneq ($(call qstrip,$(BR2_GCC_TARGET_CPU)),)
@@ -65,11 +65,8 @@ OSCAIRN_CONF_OPTS += -DOSCAIRN_ROLAND_FANTOM0=OFF
 endif
 
 ifeq ($(BR2_PACKAGE_OSCAIRN_ENGINE),y)
-OSCAIRN_DEPENDENCIES += alsa-lib libcurl # the audio device library (cpal, midir) links libasound
-OSCAIRN_CONF_OPTS += \
-	-DOSCAIRN_ENGINE=ON \
-	-DOSCAIRN_AUDIO_BUFFER_FRAMES=128 \
-	-DOSCAIRN_AUDIO_O3=ON
+OSCAIRN_DEPENDENCIES += alsa-lib libcurl # the engine's audio devices (cpal, midir) link libasound
+OSCAIRN_CONF_OPTS += -DOSCAIRN_ENGINE=ON
 endif
 
 ifeq ($(BR2_PACKAGE_OSCAIRN_STANDALONE),y)
@@ -104,7 +101,7 @@ OSCAIRN_CONF_OPTS += -DOSCAIRN_UI=OFF
 endif
 
 # The repository snapshot os/scripts/container-build.sh put here, if there is one, where the engine looks: beside
-# the programs (hosts/audio/PreinstalledFolder.h). Replaced whole, so none of an earlier build's is left.
+# the programs (hosts/audio/rust/src/preinstalled_folder.rs). Replaced whole, so none of an earlier build's is left.
 define OSCAIRN_INSTALL_PREINSTALLED
 	rm -rf $(TARGET_DIR)/usr/bin/Preinstalled
 	[ ! -d $(@D)/os/Preinstalled ] || cp -R $(@D)/os/Preinstalled $(TARGET_DIR)/usr/bin/Preinstalled

@@ -1,8 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! RFC 0049 step 1: the graph's staged audio routes and the checks of its edits (graph_edit.h's
-//! table), in Rust. engine-graph-edit-diff replays against it the answers of the C++ it
-//! replaced (graph_edit_cpp.cpp, recorded before its deletion). Control thread; what the edits ask of the plugins comes through the
-//! graph's facts callbacks.
+//! RFC 0049 step 1: the graph's staged audio routes and the checks of its edits. edit_diff.rs replays against it the answers
+//! of the C++ it replaced (recorded before its deletion). Control thread; what the edits ask of the plugins comes through
+//! the graph's facts callbacks.
 
 use crate::route::Zone;
 use std::collections::BTreeSet;
@@ -15,7 +14,7 @@ const RING_OUT_CHANNELS: u32 = 4;
 const MAX_AUDIO_CONNECTIONS: usize = 4096; // Graph::maxAudioConnections
 const ZONE_CAPACITY: u32 = 8; // NoteZones::capacity
 
-// graph_edit.h's error codes.
+// The errors an edit gives: 0 none.
 const NO_SOURCE: i32 = 1;
 const SOURCE_NO_AUDIO: i32 = 2;
 const SOURCE_NO_NOTES: i32 = 3;
@@ -82,7 +81,7 @@ pub struct Harmony {
 // The graph's answers; each callback is the graph's own, safe to call with any node.
 impl Facts {
     fn exists(&self, node: u32) -> bool {
-        // SAFETY: graph_edit.h's contract for the facts.
+        // SAFETY: slice's contract for the facts.
         unsafe { (self.exists)(self.context, node) }
     }
     fn rings_out(&self, node: u32) -> bool {
@@ -353,7 +352,7 @@ fn code(result: Result<()>) -> i32 {
 }
 
 /// # Safety
-/// Every pointer argument below as graph_edit.h says: arrays of the counts given, live gains of 256, routes made by create.
+/// Every pointer argument below (and in edit_notes.rs): arrays of the counts given, live gains of 256, routes made by create.
 pub(crate) unsafe fn slice<'a, T>(data: *const T, count: u32) -> &'a [T] {
     if count == 0 || data.is_null() {
         &[]
@@ -364,7 +363,7 @@ pub(crate) unsafe fn slice<'a, T>(data: *const T, count: u32) -> &'a [T] {
 }
 
 pub(crate) unsafe extern "C" fn create(inputs: *const Port, ni: u32, outputs: *const Port, no: u32) -> *mut Routes {
-    // SAFETY: graph_edit.h's contract.
+    // SAFETY: slice's contract.
     let (inputs, outputs) = unsafe { (slice(inputs, ni).to_vec(), slice(outputs, no).to_vec()) };
     let sum = |p: &[Port]| p.iter().fold(0u32, |a, p| a.wrapping_add(p.channels));
     let (input_channels, output_channels) = (sum(&inputs), sum(&outputs));
@@ -375,34 +374,35 @@ pub(crate) unsafe extern "C" fn destroy(routes: *mut Routes) {
     drop(unsafe { Box::from_raw(routes) });
 }
 pub(crate) unsafe extern "C" fn get(routes: *const Routes, data: *mut *const Route) -> u32 {
-    // SAFETY: graph_edit.h's contract.
+    // SAFETY: slice's contract.
     unsafe {
         *data = (*routes).routes.as_ptr();
         (*routes).routes.len() as u32
     }
 }
+#[cfg(test)]
 unsafe extern "C" fn set(routes: *mut Routes, data: *const Route, count: u32) {
-    // SAFETY: graph_edit.h's contract.
+    // SAFETY: slice's contract.
     unsafe { (*routes).routes = slice(data, count).to_vec() };
 }
 pub(crate) unsafe extern "C" fn connect(routes: *mut Routes, facts: *const Facts, data: *const Route, count: u32) -> i32 {
-    // SAFETY: graph_edit.h's contract.
+    // SAFETY: slice's contract.
     unsafe { code((*routes).connect(&*facts, slice(data, count))) }
 }
 pub(crate) unsafe extern "C" fn connect_nodes(routes: *mut Routes, facts: *const Facts, from: u32, to: u32) -> i32 {
-    // SAFETY: graph_edit.h's contract.
+    // SAFETY: slice's contract.
     unsafe { code((*routes).connect_nodes(&*facts, from, to)) }
 }
 pub(crate) unsafe extern "C" fn disconnect(routes: *mut Routes, facts: *const Facts, route: *const Route, same_live: bool) -> i32 {
-    // SAFETY: graph_edit.h's contract.
+    // SAFETY: slice's contract.
     unsafe { code((*routes).disconnect(&*facts, &*route, same_live)) }
 }
 pub(crate) unsafe extern "C" fn disconnect_nodes(routes: *mut Routes, from: u32, to: u32) {
-    // SAFETY: graph_edit.h's contract.
+    // SAFETY: slice's contract.
     unsafe { (*routes).routes.retain(|c| !(c.from.node == from && c.to.node == to)) };
 }
 pub(crate) unsafe extern "C" fn erase_node(routes: *mut Routes, node: u32) {
-    // SAFETY: graph_edit.h's contract.
+    // SAFETY: slice's contract.
     unsafe {
         let t = &mut *routes;
         let other = |e: &Route| e.from.node != node && e.to.node != node;
@@ -427,7 +427,7 @@ fn carries(r: &Route, e: &Route) -> bool {
 /// (`ramped`), each channel the last plan carried and the routes no longer do ends at `until`, and the nodes a route
 /// new, changed or ending goes into ramp until then (`ramping`). Whether any is ending.
 pub(crate) unsafe extern "C" fn end_routes(routes: *mut Routes, ramped: bool, now: u64, until: u64) -> bool {
-    // SAFETY: graph_edit.h's contract.
+    // SAFETY: slice's contract.
     let t = unsafe { &mut *routes };
     let staged = &t.routes;
     t.ending.retain(|(e, at)| *at > now && !staged.iter().any(|r| carries(r, e)));
@@ -457,7 +457,7 @@ pub(crate) unsafe extern "C" fn end_routes(routes: *mut Routes, ramped: bool, no
 }
 /// What a plan is compiled from: the routes, then those ending at gain 0 (valid until the next change).
 pub(crate) unsafe extern "C" fn planned(routes: *mut Routes, data: *mut *const Route) -> u32 {
-    // SAFETY: graph_edit.h's contract.
+    // SAFETY: slice's contract.
     unsafe {
         let t = &mut *routes;
         t.planned.clear();
@@ -469,16 +469,16 @@ pub(crate) unsafe extern "C" fn planned(routes: *mut Routes, data: *mut *const R
 }
 /// Whether a played change's ramp reaches `node` (end_routes): the engine mixes into it, not a plugin group.
 pub(crate) unsafe extern "C" fn ramping(routes: *const Routes, node: u32) -> bool {
-    // SAFETY: graph_edit.h's contract.
+    // SAFETY: slice's contract.
     unsafe { (*routes).ramping.iter().any(|(n, _)| *n == node) }
 }
 /// A plan compiled from the routes: the next played change ends what they carry and its routes do not.
 pub(crate) unsafe extern "C" fn committed(routes: *mut Routes) {
-    // SAFETY: graph_edit.h's contract.
+    // SAFETY: slice's contract.
     unsafe { (*routes).last = (*routes).routes.clone() };
 }
 pub(crate) unsafe extern "C" fn share(routes: *mut Routes, facts: *const Facts, id: u32) {
-    // SAFETY: graph_edit.h's contract.
+    // SAFETY: slice's contract.
     unsafe {
         let ports = (*facts).ports(id, true);
         (*routes).routes.retain(|r| !((r.from.node == id && !ports.iter().any(|p| p.id == r.from.port)) || r.to.node == id));
@@ -493,7 +493,7 @@ pub(crate) unsafe extern "C" fn ring_out(
     node: u32,
     lost: *mut u64,
 ) -> i32 {
-    // SAFETY: graph_edit.h's contract.
+    // SAFETY: slice's contract.
     unsafe {
         *lost = 0;
         match (*routes).ring_out(&*facts, &*current, &*current_live.cast::<[f32; 256]>(), from, node) {
@@ -506,14 +506,14 @@ pub(crate) unsafe extern "C" fn ring_out(
     }
 }
 pub(crate) unsafe extern "C" fn carry_over(routes: *mut Routes, current: *const Routes, current_live: *const f32, ids: *const u32, count: u32) {
-    // SAFETY: graph_edit.h's contract.
+    // SAFETY: slice's contract.
     unsafe {
         let ids: BTreeSet<u32> = slice(ids, count).iter().copied().collect();
         (*routes).carry_over(&*current, &*current_live.cast::<[f32; 256]>(), &ids);
     }
 }
 pub(crate) unsafe extern "C" fn fade_routes(routes: *mut Routes, nodes: *const u32, nn: u32, ringing: *const u32, nr: u32, slot: u8) {
-    // SAFETY: graph_edit.h's contract.
+    // SAFETY: slice's contract.
     unsafe {
         let (nodes, ringing) = (slice(nodes, nn), slice(ringing, nr));
         for r in &mut (*routes).routes {
@@ -524,14 +524,14 @@ pub(crate) unsafe extern "C" fn fade_routes(routes: *mut Routes, nodes: *const u
     }
 }
 pub(crate) unsafe extern "C" fn fade_from(routes: *mut Routes, nodes: *const u32, count: u32, slot: u8, live: *const f32) {
-    // SAFETY: graph_edit.h's contract.
+    // SAFETY: slice's contract.
     unsafe {
         let nodes: BTreeSet<u32> = slice(nodes, count).iter().copied().collect();
         (*routes).fade_from(&nodes, slot, &*live.cast::<[f32; 256]>());
     }
 }
 pub(crate) unsafe extern "C" fn unfade(routes: *mut Routes, slot: u8) {
-    // SAFETY: graph_edit.h's contract.
+    // SAFETY: slice's contract.
     for x in unsafe { (*routes).routes.iter_mut() }.flat_map(|r| r.live.iter_mut()) {
         if *x == slot {
             *x = 0;
@@ -539,18 +539,18 @@ pub(crate) unsafe extern "C" fn unfade(routes: *mut Routes, slot: u8) {
     }
 }
 pub(crate) unsafe extern "C" fn drop_ring_out(routes: *mut Routes, node: u32, older: bool) {
-    // SAFETY: graph_edit.h's contract.
+    // SAFETY: slice's contract.
     unsafe { (*routes).routes.retain(|r| !(r.from.node == node && r.from.port == RING_OUT_PORT && (!older || r.from.channel >= 2))) };
 }
 pub(crate) unsafe extern "C" fn ring_out_routes(routes: *const Routes, node: u32) -> u64 {
-    // SAFETY: graph_edit.h's contract.
+    // SAFETY: slice's contract.
     unsafe { (*routes).routes.iter().filter(|r| r.from.node == node && r.from.port == RING_OUT_PORT).count() as u64 }
 }
 fn no_routes() -> Routes {
     Routes::default()
 }
 pub(crate) unsafe extern "C" fn check_notes(facts: *const Facts, from: u32, to: u32, zones: *const Zone, count: u32) -> i32 {
-    // SAFETY: graph_edit.h's contract.
+    // SAFETY: slice's contract.
     let (f, zones) = unsafe { (&*facts, slice(zones, count)) };
     let none = no_routes();
     code(none.check_source(f, from, false).and_then(|()| none.check_destination(f, to, false)).and_then(|()| {
@@ -562,7 +562,7 @@ pub(crate) unsafe extern "C" fn check_notes(facts: *const Facts, from: u32, to: 
     }))
 }
 pub(crate) unsafe extern "C" fn check_tap(facts: *const Facts, from: u32, zones: *const Zone, count: u32, channel: u8) -> i32 {
-    // SAFETY: graph_edit.h's contract.
+    // SAFETY: slice's contract.
     let (f, zones) = unsafe { (&*facts, slice(zones, count)) };
     let none = no_routes();
     code(none.check_source(f, from, false).and_then(|()| match () {
@@ -572,7 +572,7 @@ pub(crate) unsafe extern "C" fn check_tap(facts: *const Facts, from: u32, zones:
     }))
 }
 pub(crate) unsafe extern "C" fn check_harmony(zones: *const Zone, count: u32, root: u8, scale: u16) -> i32 {
-    // SAFETY: graph_edit.h's contract.
+    // SAFETY: slice's contract.
     let zones = unsafe { slice(zones, count) };
     if !Zone::all_valid(zones) || root > 11 || scale >= 4096 || scale & 1 == 0 {
         HARMONY
@@ -581,7 +581,7 @@ pub(crate) unsafe extern "C" fn check_harmony(zones: *const Zone, count: u32, ro
     }
 }
 pub(crate) unsafe extern "C" fn keep_taps(old: *const Tap, no: u32, next: *const Tap, nn: u32, kept: *mut i32) {
-    // SAFETY: graph_edit.h's contract.
+    // SAFETY: slice's contract.
     let (old, next, kept) = unsafe { (slice(old, no), slice(next, nn), std::slice::from_raw_parts_mut(kept, nn as usize)) };
     // A tap whose chosen destination changed is a different tap: its held notes get their offs with the old settings.
     for (i, t) in next.iter().enumerate() {
@@ -593,7 +593,7 @@ pub(crate) unsafe extern "C" fn keep_taps(old: *const Tap, no: u32, next: *const
     }
 }
 pub(crate) unsafe extern "C" fn keep_harmonies(old: *const Harmony, no: u32, next: *const Harmony, nn: u32, kept: *mut i32) {
-    // SAFETY: graph_edit.h's contract, the zones included.
+    // SAFETY: slice's contract, the zones included.
     let (old, next, kept) = unsafe { (slice(old, no), slice(next, nn), std::slice::from_raw_parts_mut(kept, nn as usize)) };
     // SAFETY: as above.
     let zones = |h: &Harmony| unsafe { slice(h.zones, h.zone_count) };
@@ -605,67 +605,6 @@ pub(crate) unsafe extern "C" fn keep_harmonies(old: *const Harmony, no: u32, nex
         };
     }
 }
-
-/// graph_edit.h's table of operations.
-#[repr(C)]
-pub struct Edits {
-    create: unsafe extern "C" fn(*const Port, u32, *const Port, u32) -> *mut Routes,
-    destroy: unsafe extern "C" fn(*mut Routes),
-    get: unsafe extern "C" fn(*const Routes, *mut *const Route) -> u32,
-    set: unsafe extern "C" fn(*mut Routes, *const Route, u32),
-    connect: unsafe extern "C" fn(*mut Routes, *const Facts, *const Route, u32) -> i32,
-    connect_nodes: unsafe extern "C" fn(*mut Routes, *const Facts, u32, u32) -> i32,
-    disconnect: unsafe extern "C" fn(*mut Routes, *const Facts, *const Route, bool) -> i32,
-    disconnect_nodes: unsafe extern "C" fn(*mut Routes, u32, u32),
-    erase_node: unsafe extern "C" fn(*mut Routes, u32),
-    share: unsafe extern "C" fn(*mut Routes, *const Facts, u32),
-    ring_out: unsafe extern "C" fn(*mut Routes, *const Facts, *const Routes, *const f32, u32, u32, *mut u64) -> i32,
-    carry_over: unsafe extern "C" fn(*mut Routes, *const Routes, *const f32, *const u32, u32),
-    fade_routes: unsafe extern "C" fn(*mut Routes, *const u32, u32, *const u32, u32, u8),
-    fade_from: unsafe extern "C" fn(*mut Routes, *const u32, u32, u8, *const f32),
-    unfade: unsafe extern "C" fn(*mut Routes, u8),
-    drop_ring_out: unsafe extern "C" fn(*mut Routes, u32, bool),
-    ring_out_routes: unsafe extern "C" fn(*const Routes, u32) -> u64,
-    check_notes: unsafe extern "C" fn(*const Facts, u32, u32, *const Zone, u32) -> i32,
-    check_tap: unsafe extern "C" fn(*const Facts, u32, *const Zone, u32, u8) -> i32,
-    check_harmony: unsafe extern "C" fn(*const Zone, u32, u8, u16) -> i32,
-    keep_taps: unsafe extern "C" fn(*const Tap, u32, *const Tap, u32, *mut i32),
-    keep_harmonies: unsafe extern "C" fn(*const Harmony, u32, *const Harmony, u32, *mut i32),
-    end_routes: unsafe extern "C" fn(*mut Routes, bool, u64, u64) -> bool,
-    planned: unsafe extern "C" fn(*mut Routes, *mut *const Route) -> u32,
-    committed: unsafe extern "C" fn(*mut Routes),
-    ramping: unsafe extern "C" fn(*const Routes, u32) -> bool,
-}
-
-#[no_mangle]
-pub static rust_graph_edits: Edits = Edits {
-    create,
-    destroy,
-    get,
-    set,
-    connect,
-    connect_nodes,
-    disconnect,
-    disconnect_nodes,
-    erase_node,
-    share,
-    ring_out,
-    carry_over,
-    fade_routes,
-    fade_from,
-    unfade,
-    drop_ring_out,
-    ring_out_routes,
-    check_notes,
-    check_tap,
-    check_harmony,
-    keep_taps,
-    keep_harmonies,
-    end_routes,
-    planned,
-    committed,
-    ramping,
-};
 
 #[cfg(test)]
 #[path = "edit_diff.rs"]

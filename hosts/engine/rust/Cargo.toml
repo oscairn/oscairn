@@ -3,14 +3,10 @@ name = "oscairn-engine-host"
 version = "0.1.0"
 edition = "2021"
 license = "AGPL-3.0-or-later"
-description = "The engine in Rust (RFC 0049): its shell on the Rust AudioEngine and Session, and what of it the C++ shell links"
+description = "The engine (RFC 0049): its shell on the audio host and the Session"
 publish = false
 # In the core's workspace: its lock, its profiles and the crates the device build vendors for it.
 workspace = "../../../core"
-
-# The C++ engine host's staticlib (src/lib.rs), and the Rust shell (src/main.rs).
-[lib]
-crate-type = ["staticlib", "rlib"]
 
 [[bin]]
 name = "oscairn-engine-host"
@@ -36,15 +32,11 @@ oscairn-audio-host = { path = "../../audio/rust", default-features = false, feat
 oscairn-hosts-common = { path = "../../common/rust" }
 libc = "0.2" # signals, Windows' C runtime's too; the lease
 
-# The engine core's features, as core/CMakeLists.txt builds its staticlib (engine_core_features): with OSCAIRN_CONTROL=rust the
-# engine host links this crate's staticlib first and the engine core's after it, so this one must hold every engine core symbol the
-# other does; the linker then takes the engine core from here alone, and never an object of the other's (hosts/engine).
 [features]
-package = ["oscairn-control/package"]
 sanitized = ["oscairn-control/sanitized"]
 lv2 = ["oscairn-control/lv2"]
 transcript = ["oscairn-control/transcript"]
-# The Rust shell, with the devices it plays: the staticlib leaves them to the C++ host.
+# The shell, with the devices it plays.
 shell = ["oscairn-audio-host/host"]
 web-rpc = []
 # CMake's OSCAIRN_ROLAND_FANTOM0: the shell reads a FANTOM-0's panel and keys.

@@ -4,8 +4,8 @@
 // engine's status and Roland's zone notes are dropped, a key or a source's MIDI is delivered, and
 // anything else is counted unknown and logged at most ten a second (BmcLink.cpp's
 // `BmcLinkReader::frame`). The notes and pedal passed on are ended when the device ends
-// (`BmcLinkReader::release`). The C++ stays in the engine (DeviceReaders.cpp calls it);
-// rust/tests/router.rs feeds the same frames to both (tests/bmc_link_oracle.cpp's `reader` mode).
+// (`BmcLinkReader::release`). The C++ is deleted; tests/router.rs holds this to its
+// recorded answers.
 // Nothing here touches a device: the clock is the caller's.
 
 use std::time::Duration;

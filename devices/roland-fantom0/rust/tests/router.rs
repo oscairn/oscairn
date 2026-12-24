@@ -1,63 +1,21 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //
-// The message link reader's routing (BmcLink.cpp's `BmcLinkReader::frame`, `deliver` and `release`)
-// against the C++: the same frames through the real C++ reader on a pty (tests/bmc_link_oracle.cpp's
-// `reader` mode) and through the Rust `Parser` and `LinkRouter`, compared line by line. The C++ side is
-// built here once with the system C++ compiler, the same build as tests/differential.rs; nothing here
-// touches a device: the pty is the device, and the clock is the caller's.
+// The message link reader's routing (BmcLink.cpp's `BmcLinkReader::frame`, `deliver` and `release`) against the
+// C++: the same frames through the real C++ reader on a pty , recorded (tests/recorded/router.txt), and through
+// the Rust `Parser` and `LinkRouter`, compared line by line. Nothing here touches a device: the pty is the device,
+// and the clock is the caller's.
 
 use oscairn_fantom_link::{key, Frame, LinkRouter, Parser, SOURCES};
-use std::io::Write;
-use std::path::PathBuf;
-use std::process::{Command, Stdio};
-use std::sync::LazyLock;
 use std::time::Duration;
 
 #[path = "../../../../core/test-support/recorded.rs"]
 mod recorded;
-/// What the C++ answered (tests/recorded/router.txt, core/test-support/recorded.rs); it is built and asked only with OSCAIRN_ORACLE set.
+/// What the C++ answered (tests/recorded/router.txt, core/test-support/recorded.rs).
 static CPP: recorded::Recorded = recorded::Recorded::new(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/recorded/router.txt"));
-
-/// The oracle, built once: the C++ reader and the link as a program reading records from stdin.
-static ORACLE: LazyLock<PathBuf> = LazyLock::new(|| {
-    let manifest = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
-    let source = manifest.join("../tests/bmc_link_oracle.cpp");
-    let link = manifest.join("../src/BmcLink.cpp"); // bmcInputName
-    let include = manifest.join("../src");
-    let target = std::env::var_os("CARGO_TARGET_DIR").map_or_else(|| manifest.join("target"), PathBuf::from);
-    std::fs::create_dir_all(&target).expect("the target directory");
-    let out = target.join("bmc-link-oracle");
-    let cxx = std::env::var("CXX").unwrap_or_else(|_| "c++".into());
-    let built = Command::new(cxx)
-        .args(["-std=c++20", "-O0", "-pthread", "-I"])
-        .arg(&include)
-        .arg(&source)
-        .arg(&link)
-        .arg("-o")
-        .arg(&out)
-        .output()
-        .expect("runs the C++ compiler");
-    assert!(built.status.success(), "the oracle does not build:\n{}{}", String::from_utf8_lossy(&built.stdout), String::from_utf8_lossy(&built.stderr));
-    out
-});
 
 /// The oracle's output for `input` on stdin in its `reader` mode.
 fn run(input: &[u8]) -> String {
-    CPP.text(input, || ask_cpp(input))
-}
-
-/// What the C++ answers: the oracle, run.
-fn ask_cpp(input: &[u8]) -> String {
-    let mut child = Command::new(&*ORACLE).arg("reader").stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().expect("runs the oracle");
-    // Written on its own thread: the oracle writes to the pty as it reads, and its output pipe is not
-    // read until it ends.
-    let mut stdin = child.stdin.take().expect("the oracle's stdin");
-    let input = input.to_vec();
-    let writer = std::thread::spawn(move || stdin.write_all(&input));
-    let out = child.wait_with_output().expect("waits for the oracle");
-    writer.join().expect("writes the oracle's stdin").expect("writes the oracle's stdin");
-    assert!(out.status.success(), "the oracle fails: {}", String::from_utf8_lossy(&out.stderr));
-    String::from_utf8(out.stdout).expect("the oracle's output is UTF-8")
+    CPP.text(input)
 }
 
 fn hex(bytes: &[u8]) -> String {

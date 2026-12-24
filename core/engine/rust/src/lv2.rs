@@ -59,7 +59,7 @@ impl AssetResolver for StoreAssets {
         // SAFETY: plain C chars; all zero is every field empty.
         let mut r: oscairn_asset_ref_t = unsafe { std::mem::zeroed() };
         let mut why = vec![0 as c_char; 1024];
-        // SAFETY: the store's table (clap_host.h), a NUL-terminated file and a buffer of the size given.
+        // SAFETY: the store's table, a NUL-terminated file and a buffer of the size given.
         let ok = unsafe { create(self.0.context, file.as_ptr(), &mut r, why.as_mut_ptr(), why.len() as u32) };
         // A field's bytes up to its NUL, or all of it.
         let text = |b: &[c_char]| b.iter().take_while(|&&x| x != 0).map(|&x| x as u8).collect::<Vec<u8>>();

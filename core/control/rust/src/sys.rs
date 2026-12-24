@@ -90,15 +90,6 @@ mod unix {
         socket.as_raw_fd()
     }
 
-    /// The stream of a socket made elsewhere, which it then closes.
-    ///
-    /// # Safety
-    /// `socket` is an open stream socket nothing else uses or closes.
-    pub unsafe fn from_raw(socket: Raw) -> UnixStream {
-        // SAFETY: the caller's.
-        unsafe { std::os::fd::FromRawFd::from_raw_fd(socket) }
-    }
-
     pub fn poll(fds: &mut [PollFd], timeout_ms: i32) -> io::Result<usize> {
         // SAFETY: PollFd is laid out as pollfd (checked above) and the slice holds fds.len() of them.
         let n = unsafe { libc::poll(fds.as_mut_ptr().cast(), fds.len() as libc::nfds_t, timeout_ms) };
@@ -492,15 +483,6 @@ mod windows {
 
     pub fn raw(socket: &impl std::os::windows::io::AsRawSocket) -> Raw {
         socket.as_raw_socket() as Raw
-    }
-
-    /// The stream of a socket made elsewhere, which it then closes.
-    ///
-    /// # Safety
-    /// `socket` is an open stream socket nothing else uses or closes.
-    pub unsafe fn from_raw(socket: Raw) -> UnixStream {
-        // SAFETY: the caller's.
-        unsafe { std::os::windows::io::FromRawSocket::from_raw_socket(socket as std::os::windows::io::RawSocket) }
     }
 
     pub fn poll(fds: &mut [PollFd], timeout_ms: i32) -> io::Result<usize> {

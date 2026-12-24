@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-// `CpalBackend`'s live streams: cpal's own ALSA thread opened, started, played, closed and opened again on ALSA's `file` and
-// `null` plugins, so nothing reaches a sound card, and every answer compared with CpalBackend.cpp's on the same devices.
+// `CpalBackend`'s live streams: cpal's own ALSA thread opened, started, played, closed and opened again on ALSA's
+// `file` and `null` plugins, so nothing reaches a sound card, and every answer compared with the C++ backend's,
+// recorded on the same devices.
 #![cfg(all(target_os = "linux", feature = "host"))]
 
 use oscairn_audio_host::cpal_backend::{CpalBackend, CpalStream};
@@ -17,7 +18,7 @@ use std::time::{Duration, Instant};
 
 #[path = "../../../../core/test-support/recorded.rs"]
 mod recorded;
-/// What the C++ answered; it is built and asked only with OSCAIRN_ORACLE set.
+/// What the C++ answered.
 static CPP: recorded::Recorded = recorded::Recorded::new(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/recorded/cpal_live.txt"));
 
 struct Counting;
@@ -122,25 +123,6 @@ fn of_the_test(answer: &str) -> String {
     }
 }
 
-/// CpalBackend.cpp's answers to `commands`, a line each, from the library cargo built beside this test.
-fn oracle(folder: &Path, commands: &str) -> Vec<String> {
-    let manifest = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
-    let program = folder.join("cpal-backend-oracle");
-    let mut build = Command::new(std::env::var("CXX").unwrap_or_else(|_| "c++".into()));
-    build.args(["-std=c++20", "-O0", "-pthread"]);
-    for include in ["..", "../../audio-device/include"] {
-        build.arg("-I").arg(manifest.join(include));
-    }
-    let built = build.arg(manifest.join("../cpal_backend_oracle.cpp")).arg(manifest.join("../CpalBackend.cpp")).arg("-o").arg(&program).arg("-ldl").output().unwrap();
-    assert!(built.status.success(), "the oracle does not build:\n{}", String::from_utf8_lossy(&built.stderr));
-    let library = std::env::current_exe().unwrap().with_file_name("liboscairn_audio_device.so");
-    let mut child = Command::new(program).env("OSCAIRN_AUDIO_DEVICE_LIB", library).stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();
-    child.stdin.take().unwrap().write_all(commands.as_bytes()).unwrap();
-    let out = child.wait_with_output().unwrap();
-    assert!(out.status.success(), "the oracle failed");
-    String::from_utf8(out.stdout).unwrap().lines().map(str::to_string).collect()
-}
-
 fn request(output: &str, input: &str, channels: (u32, u32), exact: bool, rate: f64, frames: u32) -> StreamRequest {
     StreamRequest { output: output.into(), input: input.into(), output_channels: channels.0, input_channels: channels.1, exact_channels: exact, rate, frames }
 }
@@ -157,7 +139,7 @@ fn live_streams_match_the_cpp_and_play_what_the_sink_wrote() {
     devices(&folder);
     let backend = CpalBackend;
 
-    // Every answer but the audio, against CpalBackend.cpp's.
+    // Every answer but the audio, against the C++'s.
     let mut commands = String::new();
     let mut rust = Vec::new();
     for input in [false, true] {
@@ -208,7 +190,7 @@ fn live_streams_match_the_cpp_and_play_what_the_sink_wrote() {
             }
         });
     }
-    let cpp = CPP.text(&commands, || oracle(&folder, &commands).iter().map(|line| of_the_test(line)).collect::<Vec<_>>().join("\n"));
+    let cpp = CPP.text(&commands);
     let cpp: Vec<_> = cpp.lines().collect();
     for ((command, cpp), rust) in commands.lines().zip(&cpp).zip(&rust) {
         assert_eq!(*cpp, of_the_test(rust), "{command}");

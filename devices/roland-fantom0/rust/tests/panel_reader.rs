@@ -1,9 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //
-// The panel reader's Rust port against the C++ (devices/roland-fantom0/src/panel_reader.cpp):
-// the same messages, map changes, malformed streams and socket lifecycle through both, every
-// event field, log line and count compared. The C++ side is tests/panel_reader_oracle.cpp, built
-// here once with the system C++ compiler; nothing touches a device.
+// The panel reader's Rust port against the C++ (devices/roland-fantom0/src/panel_reader.cpp): the same messages,
+// map changes, malformed streams and socket lifecycle through both, every event field, log line and count
+// compared. The C++'s answers are recorded (tests/recorded/panel_reader.txt); nothing touches a device.
 //
 // The shipped map (panels/fantom-07.json) is the map both read. The reader differential keeps
 // at most ten unknown messages so every one is logged without the rate limit's suffix, and its
@@ -16,42 +15,13 @@ use std::io::Write;
 use std::os::unix::io::AsRawFd;
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::PathBuf;
-use std::process::{Command, Stdio};
-use std::sync::{Arc, LazyLock, Mutex};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 #[path = "../../../../core/test-support/recorded.rs"]
 mod recorded;
-/// What the C++ answered (tests/recorded/panel_reader.txt, core/test-support/recorded.rs); it is built and asked only with OSCAIRN_ORACLE set.
+/// What the C++ answered (tests/recorded/panel_reader.txt, core/test-support/recorded.rs).
 static CPP: recorded::Recorded = recorded::Recorded::new(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/recorded/panel_reader.txt"));
-
-/// The oracle, built once: the C++ PanelReader reading a pipe or serving a stand-in holder.
-static ORACLE: LazyLock<PathBuf> = LazyLock::new(|| {
-    let manifest = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
-    let source = manifest.join("../tests/panel_reader_oracle.cpp");
-    let reader = manifest.join("../src/panel_reader.cpp");
-    let target = std::env::var_os("CARGO_TARGET_DIR").map_or_else(|| manifest.join("target"), PathBuf::from);
-    std::fs::create_dir_all(&target).expect("the target directory");
-    let out = target.join("panel-reader-oracle");
-    let cxx = std::env::var("CXX").unwrap_or_else(|_| "c++".into());
-    let mut build = Command::new(cxx);
-    build.args(["-std=c++20", "-O0", "-pthread"]);
-    for include in [
-        "../include",
-        "../../../core/control/include",
-        "../../../core/engine/include",
-        "../../../core/plugin-host/include",
-        "../../../core/clap-host/third_party/clap/include",
-        "../../../core/clap-ext/include",
-        "../../../core/control/src",
-    ] {
-        build.arg("-I").arg(manifest.join(include));
-    }
-    build.arg("-isystem").arg(manifest.join("../../../core/control/third_party"));
-    let built = build.arg(&source).arg(&reader).arg("-o").arg(&out).output().expect("runs the C++ compiler");
-    assert!(built.status.success(), "the oracle does not build:\n{}{}", String::from_utf8_lossy(&built.stdout), String::from_utf8_lossy(&built.stderr));
-    out
-});
 
 fn map_path() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../panels/fantom-07.json")
@@ -225,24 +195,7 @@ fn oracle_records(steps: &[Step]) -> (Vec<u8>, Vec<Option<(u64, u64)>>) {
 }
 
 fn run_oracle(mode: &str, records: &[u8], extra: Option<&str>) -> String {
-    CPP.text([mode.as_bytes(), b"\0", map_path().to_string_lossy().as_bytes(), b"\0", extra.unwrap_or("-").as_bytes(), b"\0", records].concat(), || ask_cpp(mode, records, extra))
-}
-
-/// What the C++ answers: the oracle, run.
-fn ask_cpp(mode: &str, records: &[u8], extra: Option<&str>) -> String {
-    let mut command = Command::new(&*ORACLE);
-    command.arg(mode).arg(map_path());
-    if let Some(extra) = extra {
-        command.arg(extra);
-    }
-    let mut child = command.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().expect("runs the oracle");
-    let mut stdin = child.stdin.take().expect("the oracle's stdin");
-    let input = records.to_vec();
-    let writer = std::thread::spawn(move || stdin.write_all(&input));
-    let out = child.wait_with_output().expect("waits for the oracle");
-    writer.join().expect("writes the oracle's stdin").expect("writes the oracle's stdin");
-    assert!(out.status.success(), "the oracle fails: {}", String::from_utf8_lossy(&out.stderr));
-    String::from_utf8(out.stdout).expect("the oracle's output is UTF-8")
+    CPP.text([mode.as_bytes(), b"\0", map_path().to_string_lossy().as_bytes(), b"\0", extra.unwrap_or("-").as_bytes(), b"\0", records].concat())
 }
 
 fn wait_stats(reader: &PanelReader, messages: u64, skipped: u64) -> bool {

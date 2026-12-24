@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! engine-audio-diff: a plan's audio (the rust_core_audio_* interface of engine_core.h), driven by random plans and blocks, and compared
+//! engine-audio-diff: a plan's audio (the rust_core_audio_* functions), driven by random plans and blocks, and compared
 //! bit for bit after every call with the recorded outputs (core/engine/tests/vectors/engine-audio.vec; samples with every NaN alike):
 //! each step's input buffers after its mix, its output buffers after the guard, its and its buses' meters and activity counters, and the
 //! graph's outputs. Plans change under it with their gains carried over (a played change); live gains move and jump. The plugins are

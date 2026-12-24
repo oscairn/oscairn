@@ -1,9 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //
-// The panel decoder's Rust port against the C++ (devices/roland-fantom0/src/panel_reader.cpp): the same
-// map and messages through both, every PanelEvent field compared, and TurnAcceleration's steps against
-// the C++'s on the same times. The C++ side is tests/panel_oracle.cpp, built here once with the system
-// C++ compiler; nothing touches a device.
+// The panel decoder's Rust port against the C++ (devices/roland-fantom0/src/panel_reader.cpp): the same map and
+// messages through both, every PanelEvent field compared, and TurnAcceleration's steps against the C++'s on the
+// same times. The C++'s answers are recorded (tests/recorded/panel.txt); nothing touches a device.
 //
 // The map is the shipped one (panels/fantom-07.json), read by the C++ PanelMap::parse and printed to the
 // Rust test, so the Rust decodes with the parser's real output and not a hand-written map.
@@ -11,45 +10,12 @@
 use oscairn_fantom_link::{decode, Action, Control, Field, InputKind, Kind, Navigation, PanelEvent, PanelMap, Part, TurnAcceleration, TURN_FAST_STEPS};
 use std::collections::BTreeMap;
 use std::path::PathBuf;
-use std::process::{Command, Stdio};
-use std::sync::LazyLock;
 use std::time::Duration;
 
 #[path = "../../../../core/test-support/recorded.rs"]
 mod recorded;
-/// What the C++ answered (tests/recorded/panel.txt, core/test-support/recorded.rs); it is built and asked only with OSCAIRN_ORACLE set.
+/// What the C++ answered (tests/recorded/panel.txt, core/test-support/recorded.rs).
 static CPP: recorded::Recorded = recorded::Recorded::new(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/recorded/panel.txt"));
-
-/// The oracle, built once: the C++ decoder and the C++ map parser as a program reading the map from a
-/// file and messages from stdin.
-static ORACLE: LazyLock<PathBuf> = LazyLock::new(|| {
-    let manifest = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
-    let source = manifest.join("../tests/panel_oracle.cpp");
-    let reader = manifest.join("../src/panel_reader.cpp"); // PanelMap::parse, decode, TurnAcceleration
-    let target = std::env::var_os("CARGO_TARGET_DIR").map_or_else(|| manifest.join("target"), PathBuf::from);
-    std::fs::create_dir_all(&target).expect("the target directory");
-    let out = target.join("panel-oracle");
-    let cxx = std::env::var("CXX").unwrap_or_else(|_| "c++".into());
-    let mut build = Command::new(cxx);
-    build.args(["-std=c++20", "-O0", "-pthread"]);
-    // panel_reader.h's own include, then the control, engine and clap headers it reaches (the same set
-    // the build gives panel_reader.cpp), and JsonInput.h's own directory and its json.h.
-    for include in [
-        "../include",
-        "../../../core/control/include",
-        "../../../core/engine/include",
-        "../../../core/plugin-host/include",
-        "../../../core/clap-host/third_party/clap/include",
-        "../../../core/clap-ext/include",
-        "../../../core/control/src",
-    ] {
-        build.arg("-I").arg(manifest.join(include));
-    }
-    build.arg("-isystem").arg(manifest.join("../../../core/control/third_party"));
-    let built = build.arg(&source).arg(&reader).arg("-o").arg(&out).output().expect("runs the C++ compiler");
-    assert!(built.status.success(), "the oracle does not build:\n{}{}", String::from_utf8_lossy(&built.stdout), String::from_utf8_lossy(&built.stderr));
-    out
-});
 
 /// The shipped map, which the oracle reads with the C++ parser.
 fn map_path() -> PathBuf {
@@ -58,24 +24,7 @@ fn map_path() -> PathBuf {
 
 /// The oracle's output for `input` on stdin, in `mode`.
 fn run(mode: &str, input: &[u8]) -> String {
-    CPP.text([mode.as_bytes(), b"\0", map_path().to_string_lossy().as_bytes(), b"\0", input].concat(), || ask_cpp(mode, input))
-}
-
-/// What the C++ answers: the oracle, run.
-fn ask_cpp(mode: &str, input: &[u8]) -> String {
-    let mut child =
-        Command::new(&*ORACLE).arg(mode).arg(map_path()).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().expect("runs the oracle");
-    // Written on its own thread: a large input fills the oracle's output pipe while it is still being written.
-    let mut stdin = child.stdin.take().expect("the oracle's stdin");
-    let input = input.to_vec();
-    let writer = std::thread::spawn(move || {
-        use std::io::Write;
-        stdin.write_all(&input)
-    });
-    let out = child.wait_with_output().expect("waits for the oracle");
-    writer.join().expect("writes the oracle's stdin").expect("writes the oracle's stdin");
-    assert!(out.status.success(), "the oracle fails: {}", String::from_utf8_lossy(&out.stderr));
-    String::from_utf8(out.stdout).expect("the oracle's output is UTF-8")
+    CPP.text([mode.as_bytes(), b"\0", map_path().to_string_lossy().as_bytes(), b"\0", input].concat())
 }
 
 /// One field as the oracle prints it: `bytes ...` or `parts ...`, then `sign`.

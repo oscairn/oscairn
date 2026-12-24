@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""The engine built with OSCAIRN_CONTROL=rust (RFC 0049 step 4) runs the Rust Session: oscairn-engine on the null device in
+"""The engine runs the Session: oscairn-engine on the null device in
 fresh data and home folders saves its startup Performance, loads it, and plays a note into a take; the take's Device outputs.wav holds
 the note and Notes.mid its events, and engine.timing the synth's worker's load guard.
 

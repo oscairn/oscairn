@@ -408,7 +408,7 @@ impl Node {
     }
     #[allow(clippy::mut_from_ref)]
     fn s(&self) -> &mut Shared {
-        // SAFETY: our mapping; the engine writes the fields before request, the worker after done, as worker_shared.h says.
+        // SAFETY: our mapping; the engine writes the fields before request, the worker after done, as bindings.rs says.
         unsafe { &mut *self.shared }
     }
     // The pools' places are the engine's own, kept at attach: the worker may write anything over the block's inputPool and

@@ -1216,7 +1216,7 @@ left unheld ([With Roland's app stopped](#with-rolands-app-stopped)).
   0) and the holder closes the device and ends. A signal that comes just before the wait begins
   is only seen at the next message; SIGKILL is as clean for the driver.
 
-Tested off the unit, through a seam that stands in for the driver (`devices-panel-reader-rust`, and
+Tested off the unit, through a seam that stands in for the driver (`devices-bmc-link-rust`, and
 `control-panel-reader` on the C++ holder it was ported from): the wait and the reads until nothing is left, the second holder refusing, the guard refusing while
 another process has the file open (on Linux), SIGTERM ending a waiting holder within half a
 second, a reader attaching after another went while the device stays open, a reader that goes

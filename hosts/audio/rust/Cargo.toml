@@ -28,7 +28,7 @@ alsa-sys = { version = "0.4", optional = true } # raw MIDI; cpal's and midir's o
 [features]
 default = ["host"]
 # AudioEngine and the device under it; without it, the utilities alone, and no cpal or ALSA to build
-# (tools/midi-monitor, hosts/common/rust, the C++ engine's staticlib).
+# (tools/midi-monitor, hosts/common/rust).
 host = ["session", "dep:oscairn-audio-device", "dep:oscairn-engine-core", "dep:libc", "dep:alsa-sys"]
 session = ["dep:oscairn-control"] # Mackie surfaces on the Rust Session
 # CMake's OSCAIRN_ROLAND_FANTOM0: the engine reads a FANTOM-0's panel and keys.

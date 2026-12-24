@@ -343,7 +343,7 @@ fn run(setup: &Setup) -> Seen {
             z
         })
         .collect();
-    // SAFETY: the calls below follow engine_core.h: one at a time, every pointer live for the notes' life.
+    // SAFETY: the calls below are made one at a time, every pointer live for the notes' life.
     unsafe {
         let routes = [rust_core_route_new(1, 1, 256), rust_core_route_new(1, 1, 256)];
         let sources: Vec<oscairn_source> = (0..2)

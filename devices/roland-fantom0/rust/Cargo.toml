@@ -1,7 +1,7 @@
-# The FANTOM-0's message link (devices/roland-fantom0/src/BmcLink.h) in Rust: its framing, parsing and
+# The FANTOM-0's message link: its framing, parsing and
 # encoding, its panel's reader and holder, its keys' reader, and the two panel tools (src/bin), with no
-# crates, so it builds offline. The C++ readers stay in the engine (DeviceReaders.cpp calls them);
-# tests/differential.rs runs the same bytes through both (tests/bmc_link_oracle.cpp).
+# crates, so it builds offline.
+# tests/differential.rs holds it to the answers recorded from the C++ it replaced.
 [package]
 name = "oscairn-fantom-link"
 version = "0.1.0"

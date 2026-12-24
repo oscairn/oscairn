@@ -1,72 +1,20 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-// #23 stage 9's differential for the capabilities reader: the C++ `fromProfile`
-// (core/hardware/src/capabilities.cpp) as a program reading one profile from stdin
-// (tests/capabilities_oracle.cpp, built here with the system C++ compiler and the include folders
-// capabilities.cpp needs, json.h from core/control/third_party where it includes it), and the Rust
-// port (src/capabilities.rs) printing the same result in the same format. Every field is compared,
-// floats as %.17g, so a difference in a check, a limit, a refusal text or a value fails here.
+// #23 stage 9's differential for the capabilities reader: what the C++ `fromProfile` answered to each profile
+// (tests/recorded/capabilities.txt), and the Rust port (src/capabilities.rs) printing the same result in the same
+// format. Every field is compared, floats as %.17g, so a difference in a check, a limit, a refusal text or a value
+// fails here.
 
 use oscairn_hardware_timeline::capabilities::{from_profile_bytes, Capabilities};
 use std::path::PathBuf;
-use std::process::{Command, Stdio};
-use std::sync::LazyLock;
 
 #[path = "../../../test-support/recorded.rs"]
 mod recorded;
-/// What the C++ answered; it is built and asked only with OSCAIRN_ORACLE set.
+/// What the C++ answered.
 static CPP: recorded::Recorded = recorded::Recorded::new(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/recorded/capabilities.txt"));
-
-/// The oracle, built once: the C++ reader as a program reading a profile from stdin.
-static ORACLE: LazyLock<PathBuf> = LazyLock::new(|| {
-    let manifest = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
-    let source = manifest.join("tests/capabilities_oracle.cpp");
-    let target = std::env::var_os("CARGO_TARGET_DIR").map_or_else(|| manifest.join("target"), PathBuf::from);
-    std::fs::create_dir_all(&target).expect("the target directory");
-    let out = target.join("capabilities-oracle");
-    let cxx = std::env::var("CXX").unwrap_or_else(|_| "c++".into());
-    // capabilities.cpp includes <oscairn/hardware.h> (which includes kick_clap/Host.h and the clap
-    // headers) and "sheredom/json.h"; these are the include folders core/CMakeLists.txt gives the
-    // oscairn_hardware target.
-    let core = manifest.join("../..");
-    let built = Command::new(cxx)
-        .args(["-std=c++17", "-O0", "-pthread"])
-        .arg("-I")
-        .arg(core.join("hardware/include"))
-        .arg("-I")
-        .arg(core.join("control/third_party"))
-        .arg("-I")
-        .arg(core.join("plugin-host/include"))
-        .arg("-I")
-        .arg(core.join("clap-host/third_party/clap/include"))
-        .arg("-I")
-        .arg(core.join("clap-ext/include"))
-        .arg(&source)
-        .arg(core.join("hardware/src/capabilities.cpp"))
-        .arg("-o")
-        .arg(&out)
-        .output()
-        .expect("runs the C++ compiler");
-    assert!(built.status.success(), "the oracle does not build:\n{}{}", String::from_utf8_lossy(&built.stdout), String::from_utf8_lossy(&built.stderr));
-    out
-});
 
 /// The oracle's output for `profile` on stdin.
 fn oracle(profile: &[u8]) -> String {
-    CPP.text(profile, || ask_cpp(profile))
-}
-
-fn ask_cpp(profile: &[u8]) -> String {
-    let mut child = Command::new(&*ORACLE).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().expect("runs the oracle");
-    let mut stdin = child.stdin.take().expect("the oracle's stdin");
-    let profile = profile.to_vec();
-    let writer = std::thread::spawn(move || {
-        use std::io::Write;
-        stdin.write_all(&profile)
-    });
-    let out = child.wait_with_output().expect("waits for the oracle");
-    writer.join().expect("writes the oracle's stdin").expect("writes the oracle's stdin");
-    assert!(out.status.success(), "the oracle fails: {}", String::from_utf8_lossy(&out.stderr));
-    String::from_utf8(out.stdout).expect("the oracle's output is UTF-8")
+    CPP.text(profile)
 }
 
 /// C's %.17g: 17 significant digits, %f when the exponent is -4 or more and less than 17, else %e,

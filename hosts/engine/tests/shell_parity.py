@@ -6,7 +6,7 @@ socket that cannot be served; and the end on SIGINT and SIGTERM.
 
     shell_parity.py ENGINE PROFILE.json [--record]
 
---record writes this build's answers instead (from oscairn-engine-cpp, while it is there): the refusals of a build with the
+--record writes this build's answers instead, for a reviewed change of behavior: the refusals of a build with the
 FANTOM's readers and one without are apart, and the keyboard and panel are each system's.
 """
 import json

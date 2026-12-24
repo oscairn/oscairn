@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! engine-core-diff: the engine core (the rust_core_* interface of engine_core.h), driven by random plans and event streams, and
+//! engine-core-diff: the engine core (lib.rs's rust_core_* functions), driven by random plans and event streams, and
 //! every result compared bit for bit with the recorded outputs (core/engine/tests/vectors/engine-core.vec): the events each step
 //! is sent, its overflow, each route's notes, pedals and held keys, every activity counter, the voice limits, what taps and
 //! harmonies route, what a plan change's retired routes send, and the pedals each part takes by its receive setting. The

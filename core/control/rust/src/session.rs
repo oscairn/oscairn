@@ -274,9 +274,9 @@ const MAX_SOURCES: usize = 64; // note_zone.h's maxSources
 pub const MAX_INPUT_EVENTS: usize = 256; // Session::maxInputEvents
 pub const MAX_CLOCK_EVENTS: usize = 1024; // Session::maxClockEvents
 const MAX_MIDI_OUT: usize = 1024 + 8; // Graph::maxMidiOut and the clock's
-/// The next block panics once past its argument checks (capi.rs's test of the seam's guard).
+// This thread's next block panics once past its argument checks (a_failed_block_is_silent, below).
 #[cfg(test)]
-pub(crate) static PANIC_IN_BLOCK: AtomicBool = AtomicBool::new(false);
+thread_local!(static PANIC_IN_BLOCK: std::cell::Cell<bool> = const { std::cell::Cell::new(false) });
 const MASTER_SLOTS: [u32; 2] = [1, 2]; // Session::masterSlots
 pub const COMMAND_CAPACITY: usize = 4096; // Session::commandCapacity
 const HISTORY_CAPACITY: usize = 4096; // Session::historyCapacity
@@ -2603,8 +2603,8 @@ impl SessionAudio {
         }
         #[cfg(test)]
         #[allow(clippy::panic)]
-        if PANIC_IN_BLOCK.swap(false, Relaxed) {
-            panic!("a block's panic, for the seam's test");
+        if PANIC_IN_BLOCK.replace(false) {
+            panic!("a block's panic, for a_failed_block_is_silent");
         }
         // A new Performance: the transport starts again, and the clock messages of the last block were the last one's.
         let mut clocks = clocks;
@@ -3072,5 +3072,19 @@ mod tests {
         assert!(rendered);
         assert_eq!(audio.transport.current().song_pos_beats, beat, "a paused block advanced the transport");
         assert_eq!(session.shared.frames_processed.load(Relaxed), frames, "a paused block advanced the frame counter");
+    }
+
+    /// A block that panics part-way leaves its outputs silent and sends no MIDI, not what was there before (as the hosts call it).
+    #[test]
+    fn a_failed_block_is_silent() {
+        let mut session = Session::new(48_000.0, 256).unwrap();
+        let mut audio = session.take_audio().unwrap();
+        let (mut left, mut right) = ([0.5f32; 256], [0.5f32; 256]);
+        let outs = [left.as_mut_ptr(), right.as_mut_ptr()];
+        PANIC_IN_BLOCK.set(true);
+        std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| audio.process(&outs, 256))).unwrap_err();
+        audio.fail_block(&outs, 256);
+        assert!(left.iter().chain(&right).all(|&x| x == 0.0), "its outputs are silent");
+        assert!(audio.midi_output().is_empty(), "with no MIDI out");
     }
 }

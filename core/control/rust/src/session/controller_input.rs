@@ -2216,6 +2216,10 @@ mod tests {
         session.take_controller_midi();
         assert!(midi.push(1, &[0xB0, 1, 66]));
         assert_eq!(wakes.load(Relaxed), 2, "next push after drain wakes again");
+        session.take_controller_midi();
+        session.clear_controller_wake(); // the host may free what the wake reaches
+        assert!(midi.push(1, &[0xB0, 1, 67]));
+        assert_eq!(wakes.load(Relaxed), 2, "no wake once cleared");
         Ok(())
     }
 }

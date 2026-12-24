@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! engine-run-diff: a plan's block (the rust_core_run_* interface of engine_core.h) over its notes, audio and routes, driven by
+//! engine-run-diff: a plan's block (the rust_core_run_* functions) over its notes, audio and routes, driven by
 //! random plans and modeled plugins, and compared after every block with the recorded outputs (core/engine/tests/vectors/
 //! engine-run.vec): every call the run makes on the plugins (in order, with what it hands them: the merged events, voice limits,
 //! listener events, deadlines), the graph's audio out, MIDI out, event drops, note IDs, every route's state, every activity and the

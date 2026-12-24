@@ -350,7 +350,7 @@ fn asset_table(t: &Target) -> Option<oscairn_clap_host::oscairn_clap_assets> {
     });
     if let Some(listing) = t.item_listing {
         table.items_context = std::ptr::from_ref(listing).cast_mut().cast();
-        table.items = Some(crate::capi::list_items);
+        table.items = Some(crate::asset_store::list_items);
     }
     Some(table)
 }

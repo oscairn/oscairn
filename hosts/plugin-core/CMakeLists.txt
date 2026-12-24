@@ -1,31 +1,11 @@
-# The DAW plugin's core (RFC 0047 step 1): one Performance per instance, under every plugin format.
-add_library(oscairn_plugin_core STATIC plugin_core.cpp)
-target_include_directories(oscairn_plugin_core PUBLIC include)
-target_link_libraries(oscairn_plugin_core PRIVATE oscairn_control)
-target_compile_options(oscairn_plugin_core PRIVATE -Wall -Wextra)
-
-add_executable(oscairn-plugin-core-test tests/plugin_core.cpp)
-target_include_directories(oscairn-plugin-core-test PRIVATE ${PROJECT_SOURCE_DIR}/core/clap-host/tests) # AllocationGuard.h
-target_link_libraries(oscairn-plugin-core-test PRIVATE oscairn_plugin_core oscairn_control)
-target_compile_options(oscairn-plugin-core-test PRIVATE -Wall -Wextra)
-add_test(NAME plugin-core COMMAND oscairn-plugin-core-test $<TARGET_FILE:oscairn_basic_synth> $<TARGET_FILE:oscairn-test-delay>)
-# Every plugin in a worker process, as on the device, through the core's own setting.
-add_test(NAME plugin-core-workers COMMAND oscairn-plugin-core-test $<TARGET_FILE:oscairn_basic_synth> $<TARGET_FILE:oscairn-test-delay> $<TARGET_FILE:oscairn-plugin-worker>)
-set_tests_properties(plugin-core plugin-core-workers PROPERTIES TIMEOUT 120)
-set_tests_properties(plugin-core-workers PROPERTIES ENVIRONMENT "OSCAIRN_PLUGIN_SCAN=$<TARGET_FILE:oscairn-plugin-scan>;OSCAIRN_WORKER_BUDGET_US=50000")
-
-# RFC 0049: the core and its CLAP shell in Rust (rust/, ../plugin-clap/rust), built by cargo beside the C++ until
-# RFC 0049's step 5 deletes that. Not in a cross build, which runs no tests and ships no DAW plugin, nor with a
-# sanitizer, which the Rust is not built with. Panics unwind, so that one in the engine ends a call, not the DAW.
-if(CMAKE_CROSSCOMPILING OR CMAKE_CXX_FLAGS MATCHES "-fsanitize")
-    if(OSCAIRN_CONTROL STREQUAL "rust")
-        message(STATUS "The DAW plugin is the C++ one: its Rust is not built in a cross or sanitizer build")
-    endif()
+# The DAW plugin's core and its CLAP shell in Rust (rust/, ../plugin-clap/rust), built by cargo. Not in a cross build, which runs
+# no tests and ships no DAW plugin. Panics unwind, so that one in the engine ends a call, not the DAW.
+if(CMAKE_CROSSCOMPILING)
     return()
 endif()
 set(plugin_cargo "${CMAKE_BINARY_DIR}/plugin-cargo")
 set(plugin_features "")
-if(OSCAIRN_LV2) # the Rust LV2 host, whichever the C++ graph has (OSCAIRN_LV2_HOST)
+if(OSCAIRN_LV2)
     set(plugin_features --features lv2)
 endif()
 set(cmds "")

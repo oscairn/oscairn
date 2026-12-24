@@ -1,13 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! What the C++ answered, kept in a file beside the test (tests/recorded/), so that a differential against the C++ needs
-//! no C++ to run (RFC 0049 step 5). A test program includes this file as a module, one record for each program.
+//! What the C++ answered before its deletion (RFC 0049 step 5), kept in a file beside the test (tests/recorded/): the
+//! Rust is held to it. A test program includes this file as a module, one record for each program. A question the record
+//! does not hold fails; the records are never written again, so a new case gets a test of its own.
 //!
-//! OSCAIRN_ORACLE says where an answer comes from:
-//! - unset: the record. A question it does not hold fails.
-//! - `live`: the C++, built and asked; it must still answer what the record holds.
-//! - `record`: the C++, and the record is written anew. Run the whole test program, not one test of it.
-//!
-//! Windows replays what macOS and Linux recorded: the C++ is not asked there. A path in an answer goes through `slashes`.
+//! Every system replays what macOS and Linux recorded; a path in an answer goes through `slashes`.
 #![allow(dead_code, clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing, clippy::panic)]
 
 use std::collections::BTreeMap;
@@ -19,21 +15,6 @@ const HEADER: &str = "# What the C++ answered (core/test-support/recorded.rs): `
 pub struct Recorded {
     file: &'static str,
     answers: Mutex<Option<BTreeMap<u64, Vec<u8>>>>,
-}
-
-/// Whether the C++ is built and asked in this run.
-pub fn live() -> bool {
-    !mode().is_empty()
-}
-
-fn mode() -> &'static str {
-    match std::env::var("OSCAIRN_ORACLE").as_deref() {
-        Err(_) | Ok("") => "",
-        Ok(_) if cfg!(windows) => panic!("OSCAIRN_ORACLE: the C++ is asked on macOS and Linux only"),
-        Ok("live") => "live",
-        Ok("record") => "record",
-        Ok(other) => panic!("OSCAIRN_ORACLE is live, record or unset, not {other}"),
-    }
 }
 
 /// A folder's path for one test, not made. It has no link in it and the same length in every process on every system (but
@@ -85,12 +66,7 @@ fn moved(bytes: &[u8], from: &str, to: &str) -> Vec<u8> {
     replaced(&replaced(bytes, from.as_bytes(), to.as_bytes()), hex(from).as_bytes(), hex(to).as_bytes())
 }
 
-/// `answer` with what is this computer's own (the first of each pair) as it is recorded (the second).
-pub fn marked(answer: &str, marks: &[(String, &str)]) -> String {
-    marks.iter().fold(answer.to_string(), |answer, (own, mark)| answer.replace(own.as_str(), mark))
-}
-
-/// `marked`, undone.
+/// A recorded `answer` with each mark (the second of a pair) made what is this computer's own (the first).
 pub fn unmarked(answer: &str, marks: &[(String, &str)]) -> String {
     marks.iter().fold(answer.to_string(), |answer, (own, mark)| answer.replace(mark, own))
 }
@@ -120,64 +96,17 @@ impl Recorded {
         Recorded { file, answers: Mutex::new(None) }
     }
 
-    /// The C++'s answer to `question`, which is all the answer depends on; `ask` gets it from the C++.
-    pub fn answer(&self, question: impl AsRef<[u8]>, ask: impl FnOnce() -> Vec<u8>) -> Vec<u8> {
-        let mode = mode();
+    /// The C++'s answer to `question`, which is all the answer depends on.
+    pub fn answer(&self, question: impl AsRef<[u8]>) -> Vec<u8> {
         let key = hash(&kept(question.as_ref()));
-        let asked = (!mode.is_empty()).then(|| kept(&ask()));
         let mut answers = self.answers.lock().unwrap_or_else(PoisonError::into_inner);
-        let answers = answers.get_or_insert_with(|| if mode == "record" { BTreeMap::new() } else { self.read() });
-        let answer = if mode == "record" {
-            let asked = asked.expect("an answer");
-            let before = answers.insert(key, asked.clone());
-            assert!(before.as_ref().is_none_or(|before| *before == asked), "the C++ answered one question in two ways");
-            if before.is_none() {
-                self.write(answers);
-            }
-            asked
-        } else {
-            let recorded = answers
-                .get(&key)
-                .unwrap_or_else(|| panic!("{} holds no answer to this question: record it (core/test-support/recorded.rs)", self.file))
-                .clone();
-            if let Some(asked) = asked {
-                assert!(
-                    asked == recorded,
-                    "the C++ no longer answers what {} holds:\n--- recorded\n{}\n--- now\n{}",
-                    self.file,
-                    String::from_utf8_lossy(&recorded),
-                    String::from_utf8_lossy(&asked)
-                );
-            }
-            recorded
-        };
-        given(&answer)
-    }
-
-    /// `text`, for a C++ that answers one question in more than one right way: `live` gives its answer of this run, for the
-    /// Rust to match, and does not hold it to the record.
-    pub fn changing(&self, question: impl AsRef<[u8]>, ask: impl FnOnce() -> String) -> String {
-        if mode() == "live" {
-            ask()
-        } else {
-            self.text(question, ask)
-        }
+        let answer = answers.get_or_insert_with(|| self.read()).get(&key);
+        given(answer.unwrap_or_else(|| panic!("{} holds no answer to this question (core/test-support/recorded.rs)", self.file)))
     }
 
     /// `answer`, for text.
-    pub fn text(&self, question: impl AsRef<[u8]>, ask: impl FnOnce() -> String) -> String {
-        String::from_utf8(self.answer(question, || ask().into_bytes())).expect("a recorded answer in UTF-8")
-    }
-
-    fn write(&self, answers: &BTreeMap<u64, Vec<u8>>) {
-        let mut out = HEADER.as_bytes().to_vec();
-        for (key, answer) in answers {
-            out.extend_from_slice(format!("> {key:016x} {}\n", answer.len()).as_bytes());
-            out.extend_from_slice(answer);
-            out.push(b'\n');
-        }
-        std::fs::create_dir_all(std::path::Path::new(self.file).parent().expect("the record's folder")).expect("the record's folder");
-        std::fs::write(self.file, out).expect("writes the record");
+    pub fn text(&self, question: impl AsRef<[u8]>) -> String {
+        String::from_utf8(self.answer(question)).expect("a recorded answer in UTF-8")
     }
 
     fn read(&self) -> BTreeMap<u64, Vec<u8>> {

@@ -1,8 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-// Differential tests for the pure C++ helpers in CpalBackend.h,
-// DeviceSelection.h, and NullBackend.h. No real device is opened.
-// Fixture values come from device_selection_test.cpp:44-55 and
-// device_channels_test.cpp:44-67.
+// Device selection against the pure helpers of the C++ it replaced, their answers recorded
+// (tests/recorded/device_selection.txt). No real device is opened.
 #![cfg(feature = "host")]
 
 use oscairn_audio_host::cpal_backend::{parse_device_list, CpalCaps};
@@ -12,48 +10,14 @@ use oscairn_audio_host::device_selection::{
     DeviceSettings, NullDevice, StreamRequest,
 };
 use std::fmt::Write as _;
-use std::path::PathBuf;
-use std::process::Command;
-use std::sync::LazyLock;
 
 #[path = "../../../../core/test-support/recorded.rs"]
 mod recorded;
-/// What the C++ answered; it is built and asked only with OSCAIRN_ORACLE set.
+/// What the C++ answered.
 static CPP: recorded::Recorded = recorded::Recorded::new(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/recorded/device_selection.txt"));
 
-static ORACLE: LazyLock<PathBuf> = LazyLock::new(|| {
-    let manifest = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
-    let source = manifest.join("../device_selection_oracle.cpp");
-    let target = std::env::var_os("CARGO_TARGET_DIR").map_or_else(|| manifest.join("target"), PathBuf::from);
-    std::fs::create_dir_all(&target).expect("the target directory");
-    let out = target.join("device-selection-oracle");
-    let cxx = std::env::var("CXX").unwrap_or_else(|_| "c++".into());
-    let mut build = Command::new(cxx);
-    build.args(["-std=c++20", "-O0", "-pthread"]);
-    for include in [
-        "../",
-        "../../audio-device/include",
-        "../../../core/engine/include",
-        "../../../core/control/include",
-        "../../../core/plugin-host/include",
-        "../../../core/clap-host/third_party/clap/include",
-        "../../../core/clap-ext/include",
-    ] {
-        build.arg("-I").arg(manifest.join(include));
-    }
-    let built = build.arg(&source).arg("-o").arg(&out).output().expect("runs the C++ compiler");
-    assert!(built.status.success(), "the oracle does not build:\n{}{}", String::from_utf8_lossy(&built.stdout), String::from_utf8_lossy(&built.stderr));
-    out
-});
-
 fn run_oracle(args: &[String]) -> String {
-    CPP.text(args.join("\n"), || ask_cpp(args))
-}
-
-fn ask_cpp(args: &[String]) -> String {
-    let out = Command::new(&*ORACLE).args(args).output().expect("runs the oracle");
-    assert!(out.status.success(), "the oracle fails: {}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
-    String::from_utf8(out.stdout).expect("the oracle's output is UTF-8")
+    CPP.text(args.join("\n"))
 }
 
 fn hex(bytes: &[u8]) -> String {

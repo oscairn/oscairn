@@ -59,7 +59,7 @@ struct Run {
 /// blocks: how long; overloaded: whether block b is in the overload; over: the voices that fit in it; every: one block in this
 /// many loses then (1: each; more: sparse losses, as a chain near the callback's deadline loses them).
 fn run(blocks: u32, overloaded: impl Fn(u32) -> bool, over: u32, every: u32) -> Run {
-    // SAFETY: the calls below follow engine_core.h: one at a time, every pointer live for the notes' life.
+    // SAFETY: the calls below are made one at a time, every pointer live for the notes' life.
     unsafe {
         let route = rust_core_route_new(1, 1, 256);
         let activity = Activity::default();
@@ -222,7 +222,7 @@ fn pool(blocks: u32, one_worker: bool, effect: f32) -> Pool {
     act[0].seed_note.set(40.0);
     (0..EFFECTS as usize).for_each(|e| act[1 + e].seed_rest.set(effect));
     let ptr = |i: usize| std::ptr::from_ref(&act[i]).cast_mut();
-    // SAFETY: the calls below follow engine_core.h: one at a time, every pointer live for the notes' life.
+    // SAFETY: the calls below are made one at a time, every pointer live for the notes' life.
     unsafe {
         let zones = Zones::default();
         let routes: Vec<_> = (0..CONTEXTS).map(|_| rust_core_route_new(1, 1, 256)).collect();
@@ -332,7 +332,7 @@ fn chain(blocks: u32, effects: impl Fn(u32) -> f32) -> Chain {
     act[0].seed_note.set(30.0);
     act[1].seed_rest.set(300.0);
     let ptr = |i: usize| std::ptr::from_ref(&act[i]).cast_mut();
-    // SAFETY: the calls below follow engine_core.h: one at a time, every pointer live for the notes' life.
+    // SAFETY: the calls below are made one at a time, every pointer live for the notes' life.
     unsafe {
         let zones = Zones::default();
         let routes: Vec<_> = (0..3).map(|_| rust_core_route_new(1, 1, 256)).collect();

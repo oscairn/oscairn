@@ -1,65 +1,22 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-// #23 stage 9's differential for the hardware service: the C++ service (core/hardware/src/service.cpp)
-// and capabilities reader, with the simulated accelerator, driven through one fixed script by
-// tests/service_oracle.cpp; this test drives the same script through the Rust port and compares the
-// transcript byte for byte. Every status, lease, info field, failure, JSON document and output byte
-// (hex, floats exact) must match.
+// #23 stage 9's differential for the hardware service: the C++ service and capabilities reader, with the simulated
+// accelerator, driven through one fixed script and recorded (tests/recorded/service.txt); this test drives the
+// same script through the Rust port and compares the transcript byte for byte. Every status, lease, info field,
+// failure, JSON document and output byte (hex, floats exact) must match.
 
 use oscairn_hardware_timeline::capabilities::{from_profile, Accelerator, Capabilities, ClockDomain};
 use oscairn_hardware_timeline::service::*;
 use std::path::PathBuf;
-use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicI64, AtomicU64, Ordering};
-use std::sync::{Arc, LazyLock, OnceLock};
+use std::sync::{Arc, OnceLock};
 
 #[path = "../../../test-support/recorded.rs"]
 mod recorded;
-/// What the C++ answered; it is built and asked only with OSCAIRN_ORACLE set.
+/// What the C++ answered.
 static CPP: recorded::Recorded = recorded::Recorded::new(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/recorded/service.txt"));
 
-static ORACLE: LazyLock<PathBuf> = LazyLock::new(|| {
-    let manifest = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
-    let source = manifest.join("tests/service_oracle.cpp");
-    let target = std::env::var_os("CARGO_TARGET_DIR").map_or_else(|| manifest.join("target"), PathBuf::from);
-    std::fs::create_dir_all(&target).expect("the target directory");
-    let out = target.join("service-oracle");
-    let cxx = std::env::var("CXX").unwrap_or_else(|_| "c++".into());
-    let core = manifest.join("../..");
-    let built = Command::new(cxx)
-        .args(["-std=c++17", "-O0", "-pthread"])
-        .arg("-I")
-        .arg(core.join("hardware/include"))
-        .arg("-I")
-        .arg(core.join("hardware/tests"))
-        .arg("-I")
-        .arg(core.join("control/third_party"))
-        .arg("-I")
-        .arg(core.join("plugin-host/include"))
-        .arg("-I")
-        .arg(core.join("clap-host/third_party/clap/include"))
-        .arg("-I")
-        .arg(core.join("clap-ext/include"))
-        .arg(&source)
-        .arg(core.join("hardware/src/service.cpp"))
-        .arg(core.join("hardware/src/capabilities.cpp"))
-        .arg(core.join("hardware/tests/simulated.cpp"))
-        .arg("-o")
-        .arg(&out)
-        .output()
-        .expect("runs the C++ compiler");
-    assert!(built.status.success(), "the oracle does not build:\n{}{}", String::from_utf8_lossy(&built.stdout), String::from_utf8_lossy(&built.stderr));
-    out
-});
-
 fn oracle() -> String {
-    CPP.text(std::fs::read(profile_path()).expect("the simulated profile"), ask_cpp)
-}
-
-fn ask_cpp() -> String {
-    let child = Command::new(&*ORACLE).arg(profile_path()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().expect("runs the oracle");
-    let out = child.wait_with_output().expect("waits for the oracle");
-    assert!(out.status.success(), "the oracle fails: {}", String::from_utf8_lossy(&out.stderr));
-    String::from_utf8(out.stdout).expect("the oracle's output is UTF-8")
+    CPP.text(std::fs::read(profile_path()).expect("the simulated profile"))
 }
 
 fn profile_path() -> PathBuf {

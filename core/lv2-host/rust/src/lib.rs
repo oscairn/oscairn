@@ -13,7 +13,6 @@
 pub mod clap;
 pub mod discovery;
 pub mod events;
-pub mod ffi;
 pub mod host;
 pub mod lilv;
 pub mod load;

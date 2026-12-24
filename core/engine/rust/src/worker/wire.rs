@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! The control socket's messages (Worker.h): length-prefixed, each field little-endian as the machine lays it out, and
-//! the request and reply codes worker_shared.h defines.
+//! the request and reply codes the engine and the worker share.
 use super::sys::{self, Socket};
 
-// Requests (worker_shared.h's enum oscairn_worker_op).
+// Requests.
 pub const INIT: u8 = crate::bindings::oscairn_worker_op_OSCAIRN_WORKER_INIT as u8;
 pub const SERVICE: u8 = crate::bindings::oscairn_worker_op_OSCAIRN_WORKER_SERVICE as u8;
 pub const SET_PARAMETER: u8 = crate::bindings::oscairn_worker_op_OSCAIRN_WORKER_SET_PARAMETER as u8;

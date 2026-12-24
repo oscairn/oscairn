@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! A CLAP plugin loaded in this process, for Rust callers (the plugin worker, core/engine/rust/src/worker): what
-//! plugin_host.cpp's ClapHost does over clap_host.h's rust_clap_* calls, as direct calls into the host, its C++
-//! exceptions as Failures of the same kind and message.
+//! the deleted plugin_host.cpp's ClapHost did, its C++ exceptions as Failures of the same kind and message.
 use crate::bindings::oscairn_clap_assets;
 use crate::discovery;
 use crate::event::Event;
@@ -28,10 +27,10 @@ pub fn note_plugin_load() {
 /// One plugin instance and its host, freed when dropped (rust_clap_free); or a stand-in for one that is not here.
 pub struct Instance(H, Option<Box<StandIn>>);
 
-// SAFETY: the host's threads are its own to keep (clap_host.h): its main thread is the first to make a control call, the
+// SAFETY: the host's threads are its own to keep: its main thread is the first to make a control call, the
 // audio thread the one calling process; an Instance moves to the thread that keeps it, as ClapHost's pointer does.
 unsafe impl Send for Instance {}
-// SAFETY: as above; each method is the rust_clap_* call it names, on the thread clap_host.h names for it.
+// SAFETY: as above; each method is the rust_clap_* call it names, on that call's thread.
 unsafe impl Sync for Instance {}
 
 /// A plugin that is not here (unavailable_plugin.h, RFC 0006): not installed, another version, or one that refused its

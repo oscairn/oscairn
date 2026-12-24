@@ -653,7 +653,7 @@ impl NoteRoute {
 
 /// NoteRoute::route for route `me`: zones decide which notes pass and how they change; each zone that
 /// accepts a note plays its own copy.
-/// Events through a route's zones alone, no peers, no budget (engine_core.h's route_events): those in
+/// Events through a route's zones alone, no peers, no budget (rust_core_route_events): those in
 /// the core space, NOTE_END too unless skip_ends; `held`, where long enough, gets the keys held after each.
 #[allow(clippy::too_many_arguments)]
 pub fn route_events(

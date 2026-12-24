@@ -1,52 +1,19 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //
-// The panel map's JSON reader against the C++ (devices/roland-fantom0/src/panel_reader.cpp's
-// PanelMap::parse): the same input through both, the whole output compared. The C++ side is
-// tests/panel_oracle.cpp's `parse` mode, built here once with the system C++ compiler; nothing touches
-// a device.
+// The panel map's JSON reader against the C++ (devices/roland-fantom0/src/panel_reader.cpp's PanelMap::parse): the
+// same input through both, the whole output compared. The C++'s answers are recorded (tests/recorded/map.txt);
+// nothing touches a device.
 //
 // The shipped map (panels/fantom-07.json) and the hostile variants below are fed to both. `parse` takes
 // `&str`, so the invalid UTF-8 cases are refused at that boundary with the C++'s own text.
 
 use oscairn_fantom_link::{Field, Kind, PanelMap};
 use std::path::PathBuf;
-use std::process::{Command, Stdio};
-use std::sync::LazyLock;
 
 #[path = "../../../../core/test-support/recorded.rs"]
 mod recorded;
-/// What the C++ answered (tests/recorded/map.txt, core/test-support/recorded.rs); it is built and asked only with OSCAIRN_ORACLE set.
+/// What the C++ answered (tests/recorded/map.txt, core/test-support/recorded.rs).
 static CPP: recorded::Recorded = recorded::Recorded::new(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/recorded/map.txt"));
-
-/// The oracle, built once: the C++ map reader as a program reading one map from stdin.
-static ORACLE: LazyLock<PathBuf> = LazyLock::new(|| {
-    let manifest = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
-    let source = manifest.join("../tests/panel_oracle.cpp");
-    let reader = manifest.join("../src/panel_reader.cpp"); // PanelMap::parse, decode, TurnAcceleration
-    let target = std::env::var_os("CARGO_TARGET_DIR").map_or_else(|| manifest.join("target"), PathBuf::from);
-    std::fs::create_dir_all(&target).expect("the target directory");
-    let out = target.join("map-oracle");
-    let cxx = std::env::var("CXX").unwrap_or_else(|_| "c++".into());
-    let mut build = Command::new(cxx);
-    build.args(["-std=c++20", "-O0", "-pthread"]);
-    // panel_reader.h's own include, then the control, engine and clap headers it reaches (the same set
-    // the build gives panel_reader.cpp), and JsonInput.h's own directory and its json.h.
-    for include in [
-        "../include",
-        "../../../core/control/include",
-        "../../../core/engine/include",
-        "../../../core/plugin-host/include",
-        "../../../core/clap-host/third_party/clap/include",
-        "../../../core/clap-ext/include",
-        "../../../core/control/src",
-    ] {
-        build.arg("-I").arg(manifest.join(include));
-    }
-    build.arg("-isystem").arg(manifest.join("../../../core/control/third_party"));
-    let built = build.arg(&source).arg(&reader).arg("-o").arg(&out).output().expect("runs the C++ compiler");
-    assert!(built.status.success(), "the oracle does not build:\n{}{}", String::from_utf8_lossy(&built.stdout), String::from_utf8_lossy(&built.stderr));
-    out
-});
 
 /// The shipped map, which both parsers read.
 fn map_path() -> PathBuf {
@@ -55,23 +22,7 @@ fn map_path() -> PathBuf {
 
 /// The oracle's output for `input` on stdin (its `parse` mode).
 fn run(input: &[u8]) -> String {
-    CPP.text(input, || ask_cpp(input))
-}
-
-/// What the C++ answers: the oracle, run.
-fn ask_cpp(input: &[u8]) -> String {
-    let mut child = Command::new(&*ORACLE).arg("parse").stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().expect("runs the oracle");
-    // Written on its own thread: a large input fills the oracle's output pipe while it is still being written.
-    let mut stdin = child.stdin.take().expect("the oracle's stdin");
-    let input = input.to_vec();
-    let writer = std::thread::spawn(move || {
-        use std::io::Write;
-        stdin.write_all(&input)
-    });
-    let out = child.wait_with_output().expect("waits for the oracle");
-    writer.join().expect("writes the oracle's stdin").expect("writes the oracle's stdin");
-    assert!(out.status.success(), "the oracle fails: {}", String::from_utf8_lossy(&out.stderr));
-    String::from_utf8(out.stdout).expect("the oracle's output is UTF-8")
+    CPP.text(input)
 }
 
 /// `printf("%.17g", v)`: 17 significant digits, the exponent form only past the %f range, trailing

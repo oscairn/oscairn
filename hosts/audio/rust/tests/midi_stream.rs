@@ -1,48 +1,19 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //
-// MidiStream against the C++ (hosts/audio/MidiStream.h): the same byte streams, fed in the same chunks,
-// every message compared byte for byte. The C++ side is ../midi_stream_oracle.cpp, built here once with
-// the system C++ compiler; nothing touches a device.
+// MidiStream against the C++ (hosts/audio/MidiStream.h): the same byte streams, fed in the same chunks, every
+// message compared byte for byte. The C++'s answers are recorded (tests/recorded/midi_stream.txt); nothing touches
+// a device.
 
 use oscairn_audio_host::midi_stream::{MidiStream, MAX_SYSEX};
 use std::fmt::Write;
-use std::io::Write as _;
-use std::path::PathBuf;
-use std::process::{Command, Stdio};
-use std::sync::LazyLock;
 
 #[path = "../../../../core/test-support/recorded.rs"]
 mod recorded;
-/// What the C++ answered; it is built and asked only with OSCAIRN_ORACLE set.
+/// What the C++ answered.
 static CPP: recorded::Recorded = recorded::Recorded::new(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/recorded/midi_stream.txt"));
 
-static ORACLE: LazyLock<PathBuf> = LazyLock::new(|| {
-    let manifest = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
-    let source = manifest.join("../midi_stream_oracle.cpp");
-    let target = std::env::var_os("CARGO_TARGET_DIR").map_or_else(|| manifest.join("target"), PathBuf::from);
-    std::fs::create_dir_all(&target).expect("the target directory");
-    let out = target.join("midi-stream-oracle");
-    let cxx = std::env::var("CXX").unwrap_or_else(|_| "c++".into());
-    let built =
-        Command::new(cxx).args(["-std=c++20", "-O0", "-I"]).arg(manifest.join("../")).arg(&source).arg("-o").arg(&out).output().expect("runs the C++ compiler");
-    assert!(built.status.success(), "the oracle does not build:\n{}{}", String::from_utf8_lossy(&built.stdout), String::from_utf8_lossy(&built.stderr));
-    out
-});
-
 fn run_oracle(input: &[u8], chunk: usize) -> String {
-    CPP.text([chunk.to_string().as_bytes(), b"\n", input].concat(), || ask_cpp(input, chunk))
-}
-
-fn ask_cpp(input: &[u8], chunk: usize) -> String {
-    let mut child =
-        Command::new(&*ORACLE).arg(chunk.to_string()).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().expect("runs the oracle");
-    let mut stdin = child.stdin.take().expect("the oracle's stdin");
-    let input = input.to_vec();
-    let writer = std::thread::spawn(move || stdin.write_all(&input));
-    let out = child.wait_with_output().expect("waits for the oracle");
-    writer.join().expect("writes the oracle's stdin").expect("writes the oracle's stdin");
-    assert!(out.status.success(), "the oracle fails: {}", String::from_utf8_lossy(&out.stderr));
-    String::from_utf8(out.stdout).expect("the oracle's output is UTF-8")
+    CPP.text([chunk.to_string().as_bytes(), b"\n", input].concat())
 }
 
 fn record(stream: &[u8]) -> Vec<u8> {

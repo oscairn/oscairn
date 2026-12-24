@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //
-// The message link's Rust port against the C++ (devices/roland-fantom0/src/BmcLink.h): the same bytes
-// through both, every decoded frame, key and MIDI message and every encoded byte compared. The C++ side
-// is tests/bmc_link_oracle.cpp, built here once with the system C++ compiler; nothing touches a device.
+// The message link's Rust port against the C++ (devices/roland-fantom0/src/BmcLink.h): the same bytes through
+// both, every decoded frame, key and MIDI message and every encoded byte compared. The C++'s answers are recorded
+// (tests/recorded/differential.txt); nothing touches a device.
 //
 // The link has no checksum (docs/fantom-0.md, "The message link": "a stream with no delimiter and no
 // checksum"), so the "bad checksum" cases are its header plausibility and its code-index agreement.
@@ -12,62 +12,15 @@ use oscairn_fantom_link::{
 };
 use std::cell::RefCell;
 use std::collections::VecDeque;
-use std::io::Write;
-use std::path::PathBuf;
-use std::process::{Command, Stdio};
-use std::sync::LazyLock;
 
 #[path = "../../../../core/test-support/recorded.rs"]
 mod recorded;
-/// What the C++ answered (tests/recorded/differential.txt, core/test-support/recorded.rs); it is built and asked only with OSCAIRN_ORACLE set.
+/// What the C++ answered (tests/recorded/differential.txt, core/test-support/recorded.rs).
 static CPP: recorded::Recorded = recorded::Recorded::new(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/recorded/differential.txt"));
-
-/// The oracle, built once: the C++ parser and encoders as a program reading records from stdin.
-static ORACLE: LazyLock<PathBuf> = LazyLock::new(|| {
-    let manifest = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
-    let source = manifest.join("../tests/bmc_link_oracle.cpp");
-    let link = manifest.join("../src/BmcLink.cpp"); // bmcInputName
-    let include = manifest.join("../src");
-    let target = std::env::var_os("CARGO_TARGET_DIR").map_or_else(|| manifest.join("target"), PathBuf::from);
-    std::fs::create_dir_all(&target).expect("the target directory");
-    let out = target.join("bmc-link-oracle");
-    let cxx = std::env::var("CXX").unwrap_or_else(|_| "c++".into());
-    let built = Command::new(cxx)
-        .args(["-std=c++20", "-O0", "-pthread", "-I"])
-        .arg(&include)
-        .arg(&source)
-        .arg(&link)
-        .arg("-o")
-        .arg(&out)
-        .output()
-        .expect("runs the C++ compiler");
-    assert!(built.status.success(), "the oracle does not build:\n{}{}", String::from_utf8_lossy(&built.stdout), String::from_utf8_lossy(&built.stderr));
-    out
-});
 
 /// The oracle's output for `input` on stdin, in `mode` with `chunk` as its second argument.
 fn run(mode: &str, input: &[u8], chunk: usize) -> String {
-    CPP.text([mode.as_bytes(), b"\0", chunk.to_string().as_bytes(), b"\0", input].concat(), || ask_cpp(mode, input, chunk))
-}
-
-/// What the C++ answers: the oracle, run.
-fn ask_cpp(mode: &str, input: &[u8], chunk: usize) -> String {
-    let mut child = Command::new(&*ORACLE)
-        .arg(mode)
-        .arg(chunk.to_string())
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .expect("runs the oracle");
-    // Written on its own thread: a large input's records fill the oracle's output pipe while it is still being written.
-    let mut stdin = child.stdin.take().expect("the oracle's stdin");
-    let input = input.to_vec();
-    let writer = std::thread::spawn(move || stdin.write_all(&input));
-    let out = child.wait_with_output().expect("waits for the oracle");
-    writer.join().expect("writes the oracle's stdin").expect("writes the oracle's stdin");
-    assert!(out.status.success(), "the oracle fails: {}", String::from_utf8_lossy(&out.stderr));
-    String::from_utf8(out.stdout).expect("the oracle's output is UTF-8")
+    CPP.text([mode.as_bytes(), b"\0", chunk.to_string().as_bytes(), b"\0", input].concat())
 }
 
 fn hex(bytes: &[u8]) -> String {

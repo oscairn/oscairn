@@ -1,4 +1,4 @@
-//! A plan's block (engine_core.h's oscairn_run; Graph::process and beginBlock): the steps wave by
+//! A plan's block (bindings.rs's oscairn_run_block; Graph::process and beginBlock): the steps wave by
 //! wave, each step's events merged and routed through the notes, its plugin called (through
 //! oscairn_plugins), what it sent passed on as parameter-target lanes, MIDI taps and to the listener,
 //! the parts' harmonies. Events stay the plugins' 64-byte CLAP events from end to end: what a plugin

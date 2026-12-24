@@ -1,9 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //!
 //! The FANTOM-0's panel reader and holder (panel_reader.h), ported from
-//! devices/roland-fantom0/src/panel_reader.cpp. The tools (src/bin) run this one; the C++ stays in
-//! the engine (DeviceReaders.cpp calls it); tests/panel_reader.rs feeds the same messages and lifecycle events to both
-//! (tests/panel_reader_oracle.cpp) and compares every output.
+//! devices/roland-fantom0/src/panel_reader.cpp, since deleted; the engine and the tools (src/bin) run this
+//! one, and tests/panel_reader.rs holds every output to the C++'s recorded answers.
 //!
 //! The panel map, decoder, turn acceleration and byte stream are the Rust ports already in this
 //! crate (lib.rs and panel_stream.rs); this module is the rest of panel_reader.cpp: the holder's

@@ -1,64 +1,20 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //
-// The URID map's Rust port (core/lv2-host/rust/src/lib.rs) against the C++ class
-// (core/lv2-host/Urids.h): the same script through both, every result compared. The C++ side is
-// tests/urid_oracle.cpp, built once here with the system C++ compiler and the LV2 headers in
-// OSCAIRN_LV2_INCLUDE (lilv's include directories, separated by |; ctest sets it), else the system's;
-// nothing opens a device.
+// The URID map's Rust port (core/lv2-host/rust/src/lib.rs) against the C++ class it replaced: the same script's
+// results, recorded from the C++ (tests/recorded/urids.txt), every one compared.
 
 use oscairn_lv2_host::{map, unmap, Urids};
 use std::ffi::CStr;
 use std::os::raw::c_void;
-use std::path::PathBuf;
-use std::process::{Command, Stdio};
-use std::sync::LazyLock;
 
 #[path = "../../../test-support/recorded.rs"]
 mod recorded;
-/// What the C++ answered; it is built and asked only with OSCAIRN_ORACLE set.
+/// What the C++ answered.
 static CPP: recorded::Recorded = recorded::Recorded::new(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/recorded/urids.txt"));
-
-/// The oracle, built once: the C++ map as a program reading a script from stdin.
-static ORACLE: LazyLock<PathBuf> = LazyLock::new(|| {
-    let manifest = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
-    let source = manifest.join("tests/urid_oracle.cpp");
-    let urids = manifest.join(".."); // Urids.h
-    let target = std::env::var_os("CARGO_TARGET_DIR").map_or_else(|| manifest.join("target"), PathBuf::from);
-    std::fs::create_dir_all(&target).expect("the target directory");
-    let out = target.join("urid-oracle");
-    let cxx = std::env::var("CXX").unwrap_or_else(|_| "c++".into());
-    let include = std::env::var("OSCAIRN_LV2_INCLUDE").unwrap_or_default();
-    let built = Command::new(cxx)
-        .args(["-std=c++20", "-O0", "-pthread"])
-        .args(include.split('|').filter(|dir| !dir.is_empty()).map(|dir| format!("-I{dir}")))
-        .arg("-I")
-        .arg(&urids)
-        .arg(&source)
-        .arg("-o")
-        .arg(&out)
-        .output()
-        .expect("runs the C++ compiler");
-    assert!(built.status.success(), "the oracle does not build:\n{}{}", String::from_utf8_lossy(&built.stdout), String::from_utf8_lossy(&built.stderr));
-    out
-});
 
 /// The oracle's output for `script` on stdin.
 fn run(script: &str) -> String {
-    CPP.text(script, || ask_cpp(script))
-}
-
-fn ask_cpp(script: &str) -> String {
-    let mut child = Command::new(&*ORACLE).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().expect("runs the oracle");
-    let mut stdin = child.stdin.take().expect("the oracle's stdin");
-    let script = script.to_string();
-    let writer = std::thread::spawn(move || {
-        use std::io::Write;
-        stdin.write_all(script.as_bytes())
-    });
-    let out = child.wait_with_output().expect("waits for the oracle");
-    writer.join().expect("writes the oracle's stdin").expect("writes the oracle's stdin");
-    assert!(out.status.success(), "the oracle fails: {}", String::from_utf8_lossy(&out.stderr));
-    String::from_utf8(out.stdout).expect("the oracle's output is UTF-8")
+    CPP.text(script)
 }
 
 /// What the Rust map prints for `script`, in the oracle's format: one result per line.

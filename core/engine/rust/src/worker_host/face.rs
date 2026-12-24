@@ -1,9 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! The worker host's face for Rust callers (plugin-host/src/rust_worker_host.cpp, and plugin_host.cpp's placement, in Rust):
+//! The worker host's face for its callers:
 //! a node as a plugin the graph plays, with the description the worker gave kept in the CLAP host's types and its
 //! WorkerTiming; the placement policy and this thread's placement group; and the module's free functions the Session calls
-//! (loadPluginInWorker, prestartWorkers, checkWorkers, ReplyBound and the rest). The Rust Session's engine uses it; the C++
-//! one keeps rust_worker_host.cpp.
+//! (loadPluginInWorker, prestartWorkers, checkWorkers, ReplyBound and the rest).
 use super::audio::GroupRoute;
 use super::node::Node;
 use super::{Calls, Error, Placement, PlacementMode, PlacementPolicy, R};
@@ -28,7 +27,7 @@ fn failure(e: Error) -> Failure {
     }
 }
 
-// ---- What the Rust host is lent: the node's WorkerTiming (rust_worker_host.cpp's calls, over timing.rs's) ----
+// ---- What the Rust host is lent: the node's WorkerTiming (over timing.rs's) ----
 
 unsafe extern "C" fn record(t: *mut c_void, which: u32, ns: i64, at: i64, cpu: i64) {
     // SAFETY: null, or the WorkerTiming a WorkerPlugin bound to its node, alive as long as the node.
@@ -58,7 +57,7 @@ pub type Answer = unsafe extern "C" fn(
 );
 static ANSWER: OnceLock<Answer> = OnceLock::new();
 /// The call that answers a worker's asset requests from the resolver given with set_assets (the host's store's: the
-/// C++ AssetResolver's, rust_worker_host.cpp's answer). The process's first holds.
+/// C++ AssetResolver's). The process's first holds.
 pub fn set_answer(answer: Answer) {
     let _ = ANSWER.set(answer);
 }
@@ -89,8 +88,6 @@ unsafe extern "C" fn count(t: *mut c_void, which: u32, n: u64) {
         }
     }
 }
-// One process has one face: the C++ one (rust_worker_host.cpp) or this one, whichever loads first; the Rust Session's
-// engine loads only through this one.
 #[cfg(feature = "cost-counters")]
 const COUNT: Option<unsafe extern "C" fn(*mut c_void, u32, u64)> = Some(count);
 #[cfg(not(feature = "cost-counters"))]
@@ -676,13 +673,35 @@ impl WorkerPlugin {
     pub fn timing(&self) -> &WorkerTiming {
         &self.timing
     }
-    /// Every field kick::clap::Statistics has (oscairn_worker_host_statistics).
+    /// Every field of the plugin's counters, the worker's and the host's.
     pub fn worker_statistics(&self) -> oscairn_clap_statistics {
-        // SAFETY: plain old data, all zeros valid; filled by the call.
-        let mut s: oscairn_clap_statistics = unsafe { std::mem::zeroed() };
-        // SAFETY: this face's node, alive; `s` writable.
-        unsafe { super::ffi::oscairn_worker_host_statistics(&*self.node, &mut s) };
-        s
+        let n = &*self.node;
+        let s = n.shared();
+        let f = |a: &std::sync::atomic::AtomicU64| f64::from_bits(a.load(Relaxed));
+        let late = n.late.load(Relaxed);
+        let silent = n.silent.load(Relaxed);
+        oscairn_clap_statistics {
+            blocks: s.blocks.load(SeqCst),
+            droppedEvents: s.droppedEvents.load(SeqCst) + n.sysex_drops.load(Relaxed) + n.carry_drops.load(Relaxed),
+            processErrors: s.processErrors.load(SeqCst),
+            lastMicroseconds: f(&s.lastMicroseconds),
+            maximumMicroseconds: f(&s.maximumMicroseconds),
+            deadlineMisses: n.deadline_misses(),
+            controlSilences: s.controlSilences.load(SeqCst),
+            idleBlocks: s.idleBlocks.load(SeqCst),
+            restarts: n.process().restarted.load(Relaxed),
+            lateBlocks: late,
+            silentBlocks: silent,
+            allowanceMicroseconds: n.process().budget() as f64 / 1e3,
+            busyBlocks: n.busy_blocks.load(Relaxed),
+            missPanics: n.miss_panics.load(Relaxed),
+            minorFaults: s.minorFaults.load(Relaxed),
+            majorFaults: s.majorFaults.load(Relaxed),
+            involuntarySwitches: s.involuntarySwitches.load(Relaxed),
+            calledBlocks: n.called.load(Relaxed),
+            restedBlocks: n.rested.load(Relaxed),
+            cpuMicroseconds: f(&s.cpuMicroseconds),
+        }
     }
     pub fn statistics(&self) -> Statistics {
         let s = self.worker_statistics();

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! RFC 0049 step 1: the graph's staged note side (graph_edit.h's oscairn_graph_note_edits) in Rust: note
+//! RFC 0049 step 1: the graph's staged note side in Rust: note
 //! connections with their ledgers and zones, draining marks, MIDI taps and harmonies. engine-graph-notes-diff
 //! replays against it the answers of the C++ it replaced (graph_notes_cpp.cpp, recorded before its deletion). Control thread only; the audio
 //! thread reaches the ledgers through the plans that hold them.
@@ -43,7 +43,7 @@ unsafe impl Send for Held {}
 // SAFETY: as above.
 unsafe impl Sync for Held {}
 
-/// graph_edit.h's lists (the C++'s layouts).
+/// The lists the edits give.
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub struct Note {
@@ -113,7 +113,7 @@ unsafe fn copied<T: Copy>(data: *const T, count: u32) -> Vec<T> {
     v
 }
 fn listed<T>(list: &[T], data: *mut *const T) -> u32 {
-    // SAFETY: graph_edit.h's contract: `data` is writable.
+    // SAFETY: slice's contract: `data` is writable.
     unsafe { *data = list.as_ptr() };
     list.len() as u32
 }
@@ -159,7 +159,7 @@ pub(crate) unsafe extern "C" fn destroy(n: *mut Notes) {
     }
 }
 pub(crate) unsafe extern "C" fn connect(n: *mut Notes, from: u32, to: u32, zones: *const Zone, count: u32, ports: u32, clap: u16, fade_frames: u32) {
-    // SAFETY: graph_edit.h's contract.
+    // SAFETY: slice's contract.
     let (n, zones) = unsafe { (&mut *n, copied(zones, count)) };
     n.edges.entry((from, to)).or_insert_with(|| Arc::new(Ledger::new(ports, clap, fade_frames)));
     if zones.is_empty() {
@@ -170,7 +170,7 @@ pub(crate) unsafe extern "C" fn connect(n: *mut Notes, from: u32, to: u32, zones
     n.listed();
 }
 pub(crate) unsafe extern "C" fn disconnect(n: *mut Notes, from: u32, to: u32) {
-    // SAFETY: graph_edit.h's contract.
+    // SAFETY: slice's contract.
     let n = unsafe { &mut *n };
     n.edges.remove(&(from, to));
     n.zones.remove(&(from, to));
@@ -178,7 +178,7 @@ pub(crate) unsafe extern "C" fn disconnect(n: *mut Notes, from: u32, to: u32) {
     n.listed();
 }
 pub(crate) unsafe extern "C" fn set_draining(n: *mut Notes, from: u32, to: u32, draining: bool) {
-    // SAFETY: graph_edit.h's contract.
+    // SAFETY: slice's contract.
     let n = unsafe { &mut *n };
     if draining {
         n.draining.insert((from, to));
@@ -188,7 +188,7 @@ pub(crate) unsafe extern "C" fn set_draining(n: *mut Notes, from: u32, to: u32, 
     n.listed();
 }
 pub(crate) unsafe extern "C" fn erase_node(n: *mut Notes, node: u32, draining: bool) {
-    // SAFETY: graph_edit.h's contract.
+    // SAFETY: slice's contract.
     let n = unsafe { &mut *n };
     let keep = |&(from, to): &Edge| from != node && to != node;
     n.edges.retain(|e, _| keep(e));
@@ -198,22 +198,24 @@ pub(crate) unsafe extern "C" fn erase_node(n: *mut Notes, node: u32, draining: b
     }
     n.listed();
 }
+#[cfg(test)]
 unsafe extern "C" fn save(n: *const Notes) -> *mut Notes {
-    // SAFETY: graph_edit.h's contract.
+    // SAFETY: slice's contract.
     let n = unsafe { &*n };
     let mut s = Notes { edges: n.edges.clone(), zones: n.zones.clone(), ..Notes::default() };
     s.listed();
     Box::into_raw(Box::new(s))
 }
+#[cfg(test)]
 unsafe extern "C" fn restore(n: *mut Notes, saved: *const Notes) {
-    // SAFETY: graph_edit.h's contract.
+    // SAFETY: slice's contract.
     let (n, s) = unsafe { (&mut *n, &*saved) };
     n.edges = s.edges.clone();
     n.zones = s.zones.clone();
     n.listed();
 }
 pub(crate) unsafe extern "C" fn carry_over(n: *mut Notes, current: *const Notes, ids: *const u32, count: u32) {
-    // SAFETY: graph_edit.h's contract.
+    // SAFETY: slice's contract.
     let (n, current, ids) = unsafe { (&mut *n, &*current, copied(ids, count)) };
     for (&edge, ledger) in &current.edges {
         if ids.contains(&edge.1) && (ids.contains(&edge.0) || edge.0 == GRAPH_INPUT) {
@@ -227,7 +229,7 @@ pub(crate) unsafe extern "C" fn carry_over(n: *mut Notes, current: *const Notes,
     n.listed();
 }
 pub(crate) unsafe extern "C" fn take_notes(n: *mut Notes, facts: *const Facts, current: *const Notes, from: u32, node: u32) {
-    // SAFETY: graph_edit.h's contract.
+    // SAFETY: slice's contract.
     let (n, f, current) = unsafe { (&mut *n, &*facts, &*current) };
     for (&edge, ledger) in &current.edges {
         if edge.1 != from {
@@ -253,7 +255,7 @@ pub(crate) unsafe extern "C" fn take_notes(n: *mut Notes, facts: *const Facts, c
     n.listed();
 }
 pub(crate) unsafe extern "C" fn set_taps(n: *mut Notes, taps: *const Tap, count: u32, kept: *const i32) {
-    // SAFETY: graph_edit.h's contract, each tap's zones included.
+    // SAFETY: slice's contract, each tap's zones included.
     let (n, taps, kept) = unsafe { (&mut *n, copied(taps, count), copied(kept, count)) };
     let taken = taps
         .iter()
@@ -269,7 +271,7 @@ pub(crate) unsafe extern "C" fn set_taps(n: *mut Notes, taps: *const Tap, count:
     n.listed();
 }
 pub(crate) unsafe extern "C" fn set_harmonies(n: *mut Notes, harmonies: *const HarmonyStaged, count: u32, kept: *const i32) {
-    // SAFETY: graph_edit.h's contract, each harmony's zones and nodes included.
+    // SAFETY: slice's contract, each harmony's zones and nodes included.
     let (n, harmonies, kept) = unsafe { (&mut *n, copied(harmonies, count), copied(kept, count)) };
     let taken = harmonies
         .iter()
@@ -289,23 +291,23 @@ pub(crate) unsafe extern "C" fn set_harmonies(n: *mut Notes, harmonies: *const H
     n.listed();
 }
 pub(crate) unsafe extern "C" fn connections(n: *const Notes, data: *mut *const Note) -> u32 {
-    // SAFETY: graph_edit.h's contract.
+    // SAFETY: slice's contract.
     listed(unsafe { &(*n).list }, data)
 }
 pub(crate) unsafe extern "C" fn draining(n: *const Notes, pairs: *mut *const u32) -> u32 {
-    // SAFETY: graph_edit.h's contract.
+    // SAFETY: slice's contract.
     listed(unsafe { &(*n).draining_list }, pairs) / 2
 }
 pub(crate) unsafe extern "C" fn taps(n: *const Notes, data: *mut *const Tap) -> u32 {
-    // SAFETY: graph_edit.h's contract.
+    // SAFETY: slice's contract.
     listed(unsafe { &(*n).tap_list }, data)
 }
 pub(crate) unsafe extern "C" fn harmonies(n: *const Notes, data: *mut *const HarmonyStaged) -> u32 {
-    // SAFETY: graph_edit.h's contract.
+    // SAFETY: slice's contract.
     listed(unsafe { &(*n).harmony_list }, data)
 }
 pub(crate) unsafe extern "C" fn hold(n: *const Notes) -> *mut Hold {
-    // SAFETY: graph_edit.h's contract.
+    // SAFETY: slice's contract.
     let n = unsafe { &*n };
     let ledgers = n.edges.values().chain(n.taps.iter().map(|t| &t.2)).cloned().collect();
     Box::into_raw(Box::new(Hold { _ledgers: ledgers, _held: n.harmonies.iter().map(|h| h.3.clone()).collect() }))
@@ -316,51 +318,6 @@ pub(crate) unsafe extern "C" fn release(h: *mut Hold) {
         drop(unsafe { Box::from_raw(h) });
     }
 }
-
-/// graph_edit.h's oscairn_graph_note_edits.
-#[repr(C)]
-pub struct NoteEdits {
-    create: unsafe extern "C" fn() -> *mut Notes,
-    destroy: unsafe extern "C" fn(*mut Notes),
-    connect: unsafe extern "C" fn(*mut Notes, u32, u32, *const Zone, u32, u32, u16, u32),
-    disconnect: unsafe extern "C" fn(*mut Notes, u32, u32),
-    set_draining: unsafe extern "C" fn(*mut Notes, u32, u32, bool),
-    erase_node: unsafe extern "C" fn(*mut Notes, u32, bool),
-    save: unsafe extern "C" fn(*const Notes) -> *mut Notes,
-    restore: unsafe extern "C" fn(*mut Notes, *const Notes),
-    carry_over: unsafe extern "C" fn(*mut Notes, *const Notes, *const u32, u32),
-    take_notes: unsafe extern "C" fn(*mut Notes, *const Facts, *const Notes, u32, u32),
-    set_taps: unsafe extern "C" fn(*mut Notes, *const Tap, u32, *const i32),
-    set_harmonies: unsafe extern "C" fn(*mut Notes, *const HarmonyStaged, u32, *const i32),
-    connections: unsafe extern "C" fn(*const Notes, *mut *const Note) -> u32,
-    draining: unsafe extern "C" fn(*const Notes, *mut *const u32) -> u32,
-    taps: unsafe extern "C" fn(*const Notes, *mut *const Tap) -> u32,
-    harmonies: unsafe extern "C" fn(*const Notes, *mut *const HarmonyStaged) -> u32,
-    hold: unsafe extern "C" fn(*const Notes) -> *mut Hold,
-    release: unsafe extern "C" fn(*mut Hold),
-}
-
-#[no_mangle]
-pub static rust_graph_note_edits: NoteEdits = NoteEdits {
-    create,
-    destroy,
-    connect,
-    disconnect,
-    set_draining,
-    erase_node,
-    save,
-    restore,
-    carry_over,
-    take_notes,
-    set_taps,
-    set_harmonies,
-    connections,
-    draining,
-    taps,
-    harmonies,
-    hold,
-    release,
-};
 
 /// engine-graph-notes-diff: random edits on two note graphs (a current graph and its replacement) held to the digests
 /// recorded from the C++ they replaced: connections made, rezoned and taken apart, draining marks, nodes erased, saves put

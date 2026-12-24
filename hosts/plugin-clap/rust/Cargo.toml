@@ -27,7 +27,7 @@ oscairn-control = { path = "../../../core/control/rust" } # the Performance the 
 name = "clap_transport"
 path = "tests/clap_transport.rs"
 
-# What hosts/plugin-clap/tests/clap_shell.cpp asks of the C++ shell, asked of the built Oscairn.clap (ctest plugin-clap-shell-rust).
+# A host's calls on the built Oscairn.clap (ctest plugin-clap-shell-rust).
 [[example]]
 name = "clap_shell"
 path = "tests/clap_shell.rs"

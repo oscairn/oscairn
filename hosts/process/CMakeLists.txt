@@ -1,4 +1,0 @@
-add_library(oscairn_host_process STATIC EngineProcess.cpp)
-target_link_libraries(oscairn_host_process PUBLIC oscairn_control_socket)
-target_include_directories(oscairn_host_process PUBLIC .)
-target_compile_options(oscairn_host_process PRIVATE -Wall -Wextra)

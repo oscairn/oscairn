@@ -1,9 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! `hosts/audio/CpalBackend.cpp`: the system's audio devices through cpal. `CpalBackend` calls the Rust API of `hosts/audio-device`
-//! directly, so there is no library to load and no C table between them; a name or an error comes back whole, where the C
-//! table cuts it at 255 bytes. Its MIDI ports are the same library's (`oscairn_audio_device::midi`).
-//!
-//! `parse_device_list` and `CpalCaps` are the C++'s own conversions, kept beside their differential test.
+//! The system's audio devices and MIDI ports through cpal and midir (`hosts/audio-device`).
+//! `parse_device_list` and `CpalCaps` are the deleted C++'s conversions, held to its recorded answers.
 
 use crate::buffer_sizes::common_buffer_sizes;
 pub use crate::null_backend::AudioCaps;
@@ -12,7 +9,7 @@ use oscairn_audio_device as device;
 pub use oscairn_audio_device::midi::{Input as CpalMidiInput, Output as CpalMidiOutput};
 use std::sync::Arc;
 
-/// The system's audio devices (`CpalBackend.cpp`'s `CpalBackend`).
+/// The system's audio devices.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct CpalBackend;
 

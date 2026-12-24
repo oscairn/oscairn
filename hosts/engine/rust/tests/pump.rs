@@ -1,8 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! The engine's control socket as the shell serves it (src/main.rs: `AudioEngine::run`, `LocalServer::watch` waking its control loop,
 //! `LocalServer::poll` after every wake and tick), on a null audio device: a request is answered as soon as it arrives, not at the
-//! next 5 ms service tick; what one client changes reaches the others at once; and an idle engine does not spin. What pump.cpp
-//! asked of the C++ shell's Pump.
+//! next 5 ms service tick; what one client changes reaches the others at once; and an idle engine does not spin.
 #![cfg(unix)]
 
 use oscairn_audio_host::audio_host::{AudioEngine, Backend};

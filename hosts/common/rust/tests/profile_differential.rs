@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-// Differential for Profile.cpp, DesktopProfile.cpp and SessionSetup.cpp (profile_oracle.cpp): every field of every profile,
-// what the Session is told and what the engine is given.
+// Profiles and the Session's setup against what the C++ answered (tests/recorded/profile*.txt): every field of
+// every profile, what the Session is told and what the engine is given.
 
 use oscairn_audio_host::channel_map::AudioConfiguration;
 use oscairn_audio_host::json::{self, Value};
@@ -10,14 +10,12 @@ use oscairn_hosts_common::desktop_profile::load_profile;
 use oscairn_hosts_common::profile::{read_profile, Profile};
 use oscairn_hosts_common::session_setup::{apply_device_profile, read_capture_seconds, set_up_session, write_capture_seconds};
 use std::fmt::Write as _;
-use std::io::Write as _;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
-use std::sync::LazyLock;
+use std::process::Command;
 
 #[path = "../../../../core/test-support/recorded.rs"]
 mod recorded;
-/// What the C++ answered; it is built and asked only with OSCAIRN_ORACLE set.
+/// What the C++ answered.
 static CPP: recorded::Recorded = recorded::Recorded::new(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/recorded/profile.txt"));
 
 /// What applyDeviceProfile answered: which readers a build has is told in it (OSCAIRN_ROLAND_FANTOM0, the input keys on Linux alone).
@@ -28,52 +26,6 @@ static APPLIED: recorded::Recorded = recorded::Recorded::new(if !cfg!(feature = 
 } else {
     concat!(env!("CARGO_MANIFEST_DIR"), "/tests/recorded/apply-fantom0-other.txt")
 });
-
-static ORACLE: LazyLock<PathBuf> = LazyLock::new(|| {
-    let manifest = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
-    // A folder of its own beside the tests, for the Apps folder the C++ finds beside the program.
-    let target = std::env::current_exe().unwrap().parent().unwrap().join("hosts-common-profile-oracle");
-    std::fs::create_dir_all(&target).unwrap();
-    let mut data = String::from("#pragma once\n#include <string_view>\nnamespace ProfileData { struct Profile { const char* name; std::string_view json; }; inline constexpr Profile all[] = {\n");
-    for (id, json) in BUILT_INS {
-        writeln!(data, "{{\"{id}\", R\"oscairn_json({json})oscairn_json\"}},").unwrap();
-    }
-    std::fs::write(target.join("ProfileData.h"), data + "}; }\n").unwrap();
-    let out = target.join("oracle");
-    let mut build = Command::new(std::env::var("CXX").unwrap_or_else(|_| "c++".into()));
-    build.args(["-std=c++20", "-O0", "-pthread", "-ffunction-sections", "-fdata-sections"]);
-    if cfg!(feature = "roland-fantom0") {
-        build.arg("-DOSCAIRN_ROLAND_FANTOM0=1");
-    }
-    build.arg("-I").arg(manifest.join("tests/shim")).arg("-I").arg(&target);
-    let root = manifest.join("../../..");
-    for include in [
-        "control/include",
-        "control/third_party",
-        "engine/include",
-        "plugin-host/include",
-        "hardware/include",
-        "clap-ext/include",
-        "clap-host/third_party/clap/include",
-    ] {
-        build.arg("-I").arg(root.join("core").join(include));
-    }
-    build.arg(manifest.join("tests/profile_oracle.cpp")).arg(root.join("core/hardware/src/capabilities.cpp"));
-    for source in ["Profile.cpp", "DesktopProfile.cpp", "SessionSetup.cpp", "AppManifest.cpp"] {
-        build.arg(manifest.join("..").join(source));
-    }
-    build.arg(if cfg!(target_os = "macos") { "-Wl,-dead_strip" } else { "-Wl,--gc-sections" });
-    let built = build.arg("-o").arg(&out).output().expect("runs the C++ compiler");
-    assert!(built.status.success(), "the oracle does not build:\n{}", String::from_utf8_lossy(&built.stderr));
-    out
-});
-
-fn oracle(args: &[&str]) -> Command {
-    let mut command = Command::new(&*ORACLE);
-    command.args(args);
-    clear_environment(&mut command);
-    command
-}
 
 /// What apply_device_profile sets, so that this process's own environment does not win.
 fn clear_environment(command: &mut Command) {
@@ -91,7 +43,7 @@ fn answer(command: &mut Command) -> String {
 /// What the C++ answers to `arguments`, which it reads `files` for (one may be missing, or no file at all).
 fn cpp(arguments: &[&str], files: &[&Path]) -> String {
     let own = if arguments[1..].iter().any(|name| ["", "desktop"].contains(name)) { this_computer() } else { Vec::new() };
-    recorded::unmarked(&CPP.text(question(arguments, files), || recorded::marked(&answer(&mut oracle(arguments)), &own)), &own)
+    recorded::unmarked(&CPP.text(question(arguments, files)), &own)
 }
 
 /// What the C++ answers for the desktop profile that is this computer's own (desktop_differential.rs compares it), and the
@@ -129,7 +81,7 @@ impl Drop for TempDir {
     }
 }
 
-/// A value as profile_oracle.cpp's put prints it.
+/// A value as the C++'s answers hold it.
 trait Put {
     fn put(&self, out: &mut String);
 }
@@ -506,15 +458,7 @@ fn mistakes(document: &str) -> Vec<String> {
 
 fn compare(documents: &[String]) -> (usize, usize) {
     let input: String = documents.iter().map(|d| hex(d.as_bytes())[1..].to_string() + "\n").collect();
-    let expected = CPP.text(input.clone(), || {
-        let mut child = oracle(&["parse"]).stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();
-        let mut stdin = child.stdin.take().unwrap();
-        let writer = std::thread::spawn(move || stdin.write_all(input.as_bytes()).unwrap());
-        let output = child.wait_with_output().unwrap();
-        writer.join().unwrap();
-        assert!(output.status.success());
-        String::from_utf8(output.stdout).unwrap()
-    });
+    let expected = CPP.text(input.clone());
     let expected: Vec<_> = expected.split_inclusive("end\n").collect();
     assert_eq!(expected.len(), documents.len());
     let (mut refused, mut different) = (0, Vec::new());
@@ -677,17 +621,11 @@ fn the_session_is_set_up_as_in_cpp() {
     for name in ["OSCAIRN_DATA_HOME", "OSCAIRN_CONFIG_HOME"] {
         std::env::set_var(name, &folder.0);
     }
-    // An app that is a process, beside each program: its manifest's reservation counts, not the placeholder.
-    let beside = |program: &Path| program.parent().unwrap().join("Apps");
-    let mut apps = vec![beside(&std::env::current_exe().unwrap())];
-    if recorded::live() {
-        apps.push(beside(&ORACLE));
-    }
-    for apps in &apps {
-        std::fs::create_dir_all(apps.join("setlist")).unwrap();
-        let app = r#"{ "format": "oscairn.app", "version": 1, "id": "oscairn.setlist", "name": "Setlist", "memory": { "reserve": 77 } }"#;
-        std::fs::write(apps.join("setlist/app.json"), app).unwrap();
-    }
+    // An app that is a process, beside this program: its manifest's reservation counts, not the placeholder.
+    let apps = std::env::current_exe().unwrap().parent().unwrap().join("Apps");
+    std::fs::create_dir_all(apps.join("setlist")).unwrap();
+    let app = r#"{ "format": "oscairn.app", "version": 1, "id": "oscairn.setlist", "name": "Setlist", "memory": { "reserve": 77 } }"#;
+    std::fs::write(apps.join("setlist/app.json"), app).unwrap();
     let run = std::panic::catch_unwind(|| {
         for profile in variants(&folder.0) {
             for shell in [0, 50 << 20, 5_000_000_000_000] {
@@ -706,13 +644,11 @@ fn the_session_is_set_up_as_in_cpp() {
         let refused = set_up_session(&mut Session::new(48000.0, 64).unwrap(), &twice, 0);
         assert_eq!(refused, Err("https://packages.example is listed twice".into()));
     });
-    for apps in &apps {
-        std::fs::remove_dir_all(apps).unwrap();
-    }
+    std::fs::remove_dir_all(&apps).unwrap();
     run.unwrap_or_else(|e| std::panic::resume_unwind(e));
 }
 
-/// What a real Session holds now, as shim/oscairn/control.h prints what the C++ told it.
+/// What a real Session holds now, as the C++'s answers hold what it was told.
 fn told(session: &Session) -> String {
     let (b, m) = (session.budget(), session.memory_state());
     let mut out = format!("budget {:.20} {} {} {} {} {} {} {}\n", b.cpu, b.memory, b.device, b.system, b.floor, b.margin, b.available, b.app_cap);
@@ -768,7 +704,7 @@ fn the_engine_is_given_what_cpp_gives_it() {
                 clear_environment(&mut rust);
                 answer(rust.envs(mine.iter().copied()));
                 let question = [question(&arguments, &[Path::new(&profile)]), format!("{mine:?}").into_bytes()].concat();
-                let expected = APPLIED.text(question, || answer(oracle(&arguments).envs(mine.iter().copied())));
+                let expected = APPLIED.text(question);
                 assert_eq!(std::fs::read_to_string(&answer_file).unwrap(), expected, "{arguments:?} {set}");
                 std::fs::remove_file(&answer_file).unwrap();
             }
@@ -813,10 +749,7 @@ fn the_capture_length_is_kept_as_in_cpp() {
         write_capture_seconds(&configuration, seconds).unwrap();
         let ours = std::fs::read(configuration.join("capture")).unwrap();
         let keep = ["keep", at, &seconds.to_string()];
-        let theirs = CPP.answer(keep.join("\n"), || {
-            answer(&mut oracle(&keep));
-            std::fs::read(configuration.join("capture")).unwrap()
-        });
+        let theirs = CPP.answer(keep.join("\n"));
         assert_eq!(ours, theirs, "{seconds}");
         same(&seconds.to_string());
     }

@@ -1,33 +1,14 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! Differential and unit tests for `PreinstalledFolder.h`.
+//! The preinstalled packages' folder: against what the C++ answered (tests/recorded/preinstalled_folder.txt), and
+//! unit tests.
 
 use oscairn_audio_host::preinstalled_folder::preinstalled_folder;
-use std::path::{Path, PathBuf};
-use std::process::Command;
-use std::sync::LazyLock;
+use std::path::Path;
 
 #[path = "../../../../core/test-support/recorded.rs"]
 mod recorded;
-/// What the C++ answered; it is built and asked only with OSCAIRN_ORACLE set.
+/// What the C++ answered.
 static CPP: recorded::Recorded = recorded::Recorded::new(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/recorded/preinstalled_folder.txt"));
-
-static ORACLE: LazyLock<PathBuf> = LazyLock::new(|| {
-    let manifest = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
-    let target = std::env::var_os("CARGO_TARGET_DIR").map_or_else(|| manifest.join("target"), PathBuf::from);
-    std::fs::create_dir_all(&target).expect("the target directory");
-    let out = target.join("preinstalled-folder-oracle");
-    let cxx = std::env::var("CXX").unwrap_or_else(|_| "c++".into());
-    let built = Command::new(cxx)
-        .args(["-std=c++20", "-O0", "-I"])
-        .arg(manifest.join("../"))
-        .arg(manifest.join("../preinstalled_folder_oracle.cpp"))
-        .arg("-o")
-        .arg(&out)
-        .output()
-        .expect("runs the C++ compiler");
-    assert!(built.status.success(), "the oracle does not build:\n{}{}", String::from_utf8_lossy(&built.stdout), String::from_utf8_lossy(&built.stderr));
-    out
-});
 
 fn hex(bytes: &[u8]) -> String {
     use std::fmt::Write as _;
@@ -39,13 +20,7 @@ fn hex(bytes: &[u8]) -> String {
 }
 
 fn oracle(path: &Path) -> String {
-    CPP.text(recorded::slashes(path.to_str().unwrap()), || ask_cpp(path))
-}
-
-fn ask_cpp(path: &Path) -> String {
-    let output = Command::new(&*ORACLE).arg(path).output().expect("runs the oracle");
-    assert!(output.status.success(), "the oracle fails: {}", String::from_utf8_lossy(&output.stderr));
-    String::from_utf8(output.stdout).expect("UTF-8 oracle output").trim_end().to_string()
+    CPP.text(recorded::slashes(path.to_str().unwrap()))
 }
 
 fn check(path: &Path) {

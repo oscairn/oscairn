@@ -95,7 +95,6 @@ endif()
 if(UNIX)
     add_subdirectory(plugin-core)
     add_subdirectory(plugin-clap)
-    add_subdirectory(process)
 endif()
 
 if(OSCAIRN_STANDALONE OR OSCAIRN_ENGINE)

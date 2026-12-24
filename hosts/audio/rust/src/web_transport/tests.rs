@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! Against a server of this test's own on 127.0.0.1: the C++ transport and this one asked the same (what each answers
-//! and what the server was asked), then the limits, which the C++ mostly does not have.
+//! Against a server of this test's own on 127.0.0.1: this transport asked what the C++ one was, whose answers are
+//! recorded (what it answers and what the server was asked), then the limits, which the C++ mostly does not have.
 
 use super::*;
 use std::fmt::Write as _;
@@ -8,12 +8,12 @@ use std::io::{Read as _, Write as _};
 use std::net::{TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
-use std::sync::{LazyLock, Mutex};
+use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 #[path = "../../../../../core/test-support/recorded.rs"]
 mod recorded;
-/// What the C++ answered, over this system's own HTTP; it is built and asked only with OSCAIRN_ORACLE set.
+/// What the C++ answered, over this system's own HTTP.
 static CPP: recorded::Recorded = recorded::Recorded::new(if cfg!(target_os = "macos") {
     concat!(env!("CARGO_MANIFEST_DIR"), "/tests/recorded/web_transport-macos.txt")
 } else {
@@ -91,25 +91,7 @@ fn server() -> Server {
     Server { base, log }
 }
 
-static ORACLE: LazyLock<PathBuf> = LazyLock::new(|| {
-    let audio = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("..");
-    let target = std::env::var_os("CARGO_TARGET_DIR").map_or_else(|| audio.join("rust/target"), PathBuf::from);
-    std::fs::create_dir_all(&target).expect("the target directory");
-    let out = target.join("web-transport-oracle");
-    let mut build = Command::new(std::env::var("CXX").unwrap_or_else(|_| "c++".into()));
-    build.args(["-std=c++20", "-O0", "-pthread", "-I"]).arg(&audio).arg("-I").arg(audio.join("../../core/control/include"));
-    build.arg(audio.join("web_transport_oracle.cpp"));
-    if cfg!(target_os = "macos") {
-        build.arg("-fobjc-arc").arg(audio.join("WebTransport_mac.mm")).args(["-framework", "Foundation"]);
-    } else {
-        build.arg(audio.join("WebTransport.cpp")).arg("-lcurl");
-    }
-    let built = build.arg("-o").arg(&out).output().expect("runs the C++ compiler");
-    assert!(built.status.success(), "the oracle does not build:\n{}{}", String::from_utf8_lossy(&built.stdout), String::from_utf8_lossy(&built.stderr));
-    out
-});
-
-/// One GET, as web_transport_oracle.cpp prints it.
+/// One GET, as the C++'s answers were recorded.
 fn ours(url: &str, from: u64, stop: bool) -> String {
     let (mut seen, mut body) = (-1, String::new());
     let got = transport().expect("a transport")(url, from, &mut |status, data| {
@@ -124,12 +106,6 @@ fn ours(url: &str, from: u64, stop: bool) -> String {
         Ok(status) => format!("{status} seen {seen} body {body}"),
         Err(e) => format!("error {e}"),
     }
-}
-
-fn theirs(url: &str, from: u64, stop: bool) -> String {
-    let out = Command::new(&*ORACLE).args([url, &from.to_string()]).args(stop.then_some("stop")).output().expect("runs the oracle");
-    assert!(out.status.success(), "the oracle fails for {url}: {}", String::from_utf8_lossy(&out.stderr));
-    String::from_utf8(out.stdout).expect("the oracle's output is UTF-8")
 }
 
 /// An answer, a long body as its length and hash, and what the server was asked for it.
@@ -162,7 +138,7 @@ fn every_answer_matches_the_cpp() {
     ];
     for (path, from, stop, start) in cases {
         let url = format!("{}{path}", server.base);
-        let want = CPP.text(format!("{path} {from} {stop}"), || summary(&theirs(&url, from, stop), &server));
+        let want = CPP.text(format!("{path} {from} {stop}"));
         let got = ours(&url, from, stop);
         assert!(got.starts_with(start), "{path}: {got:.300}");
         assert_eq!(summary(&got, &server), want, "{path} from {from}, stop {stop}");
@@ -182,7 +158,7 @@ fn an_unreachable_server_and_a_bad_address_fail_as_the_cpp_does() {
         let got = ours(&url, 0, false);
         assert!(got.starts_with(&format!("error cannot reach {url}")), "{got}");
         let any_port = |text: &str| text.replace(&port, "PORT");
-        assert_eq!(any_port(&got), CPP.text(any_port(&url), || any_port(&theirs(&url, 0, false))));
+        assert_eq!(any_port(&got), CPP.text(any_port(&url)));
     }
 }
 
@@ -312,7 +288,6 @@ fn scratch(name: &str) -> PathBuf {
 fn not_reached(url: &str) {
     let got = limited(url, 0, &LIMITS);
     assert!(got.0.is_err() && got.1 == 0, "{url}: {got:?}");
-    assert_eq!(ours(url, 0, false), theirs(url, 0, false));
 }
 
 #[test]

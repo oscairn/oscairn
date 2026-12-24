@@ -5,9 +5,6 @@
 //! events. Control calls travel over the worker's socket. A failed worker is restarted, and each node gets back its state,
 //! prepared sounds and parameter values.
 //!
-//! While the engine and the Session are C++, the graph reaches a node through a thin C++ PluginHost face
-//! (plugin-host/src/rust_worker_host.cpp) over the calls in ffi.rs; the Rust Session will call it directly.
-//!
 //! Fields documented "under control" are read and written only while the process's control lock is held, as in the C++;
 //! "audio thread" ones only by the thread rendering the node. They sit in UnsafeCells, the lock they are under said where
 //! they are declared, so the code keeps the C++'s shape.
@@ -15,7 +12,6 @@
 mod audio;
 pub mod face;
 pub(crate) use audio::GroupRoute;
-pub mod ffi;
 mod node;
 #[cfg(unix)]
 pub(crate) mod os;
@@ -253,7 +249,7 @@ pub(crate) fn service_interval_ms() -> i64 {
     }
 }
 
-/// What the C++ face lends the Rust host (ffi.rs's oscairn_worker_host_calls): a node's WorkerTiming, its counters (only in
+/// What the face (face.rs) lends the host: a node's WorkerTiming, its counters (only in
 /// the engine-cost-budget build of the face), and the answer to a worker's asset request from an AssetResolver.
 #[repr(C)]
 #[derive(Clone, Copy)]
@@ -275,14 +271,14 @@ pub struct Calls {
 }
 pub(crate) static CALLS: Mutex<Option<Calls>> = Mutex::new(None);
 static CALLS_SET: AtomicPtr<Calls> = AtomicPtr::new(std::ptr::null_mut());
-/// The control layer's list of library items (clap_host.h's items and items_context), for a worker's item_count.
+/// The control layer's list of library items (oscairn_clap_assets' items and items_context), for a worker's item_count.
 #[derive(Clone, Copy)]
 pub struct Items(pub Option<unsafe extern "C" fn(*mut c_void, *const std::ffi::c_char, u32, *mut oscairn_clap_sys::oscairn_item_t, u32) -> u32>, pub *mut c_void);
-// SAFETY: the control layer's call answers from any thread (clap_host.h), its context alive while plugins are.
+// SAFETY: the control layer's call answers from any thread, its context alive while plugins are.
 unsafe impl Send for Items {}
 /// The face's calls, for the audio thread: set once, before the first node, never freed.
 pub(crate) fn calls() -> Option<&'static Calls> {
-    // SAFETY: a leaked Box, set once (ffi.rs's init) and never changed after.
+    // SAFETY: a leaked Box, set once and never changed after.
     unsafe { CALLS_SET.load(Acquire).as_ref() }
 }
 pub(crate) fn set_calls(c: Calls) {
@@ -875,7 +871,7 @@ impl Process {
         };
         let Items(items, context) = *lock(&self.items);
         let mut out = vec![oscairn_clap_sys::oscairn_item_t::default(); oscairn_clap_sys::OSCAIRN_ITEMS_MAX as usize];
-        // SAFETY: the control layer's call (clap_host.h), any thread, given the buffer of the capacity it is told.
+        // SAFETY: the control layer's call, any thread, given the buffer of the capacity it is told.
         let n = items.map_or(0, |f| unsafe { f(context, type_id.as_ptr(), max_version, out.as_mut_ptr(), oscairn_clap_sys::OSCAIRN_ITEMS_MAX) });
         let text = |b: &[std::ffi::c_char]| b.iter().map(|&c| c as u8).take_while(|&c| c != 0).collect::<Vec<u8>>();
         let mut w = Writer::default();

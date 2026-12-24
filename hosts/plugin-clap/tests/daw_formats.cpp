@@ -4,9 +4,7 @@
 // Performance: one plays, automation moves it, and the project's state brings it back. No audio device is opened, and
 // the Audio Unit is registered in this process alone, not installed.
 //
-//   oscairn-daw-formats-test Oscairn.vst3|Oscairn.component basic-synth.clap rust|cpp
-//
-// The shell inside: what the C++ one does not do, as it goes at RFC 0049's flip, is checked on the Rust one alone.
+//   oscairn-daw-formats-test Oscairn.vst3|Oscairn.component basic-synth.clap oscairn-json-rpc
 #include "AllocationGuard.h"
 
 #include <public.sdk/source/common/memorystream.h>
@@ -293,9 +291,8 @@ namespace
 
 int main(int argc, char** argv)
 {
-    if(argc < 5) { std::fprintf(stderr, "usage: oscairn-daw-formats-test Oscairn.vst3|Oscairn.component basic-synth.clap rust|cpp oscairn-json-rpc\n"); return 2; }
+    if(argc < 4) { std::fprintf(stderr, "usage: oscairn-daw-formats-test Oscairn.vst3|Oscairn.component basic-synth.clap oscairn-json-rpc\n"); return 2; }
     const std::string bundle = argv[1], synthPath = argv[2];
-    const bool rust = std::string(argv[3]) == "rust";
     const auto home = fs::temp_directory_path() / ("oscairn-daw-formats-test-" + std::to_string(getpid()));
     fs::remove_all(home);
     fs::create_directories(home);
@@ -310,7 +307,7 @@ int main(int argc, char** argv)
            R"({"jsonrpc":"2.0","id":4,"method":"graph.commit","params":{}})" "\n"
            R"({"jsonrpc":"2.0","id":5,"method":"library.save","params":{"name":"DAW Synth"}})" "\n";
     std::string performance, answers;
-    if(auto* const session = popen(("'" + std::string(argv[4]) + "' < '" + requests.string() + "'").c_str(), "r"))
+    if(auto* const session = popen(("'" + std::string(argv[3]) + "' < '" + requests.string() + "'").c_str(), "r"))
     {
         for(int c; (c = std::fgetc(session)) != EOF;) answers += char(c);
         pclose(session);
@@ -352,14 +349,13 @@ int main(int argc, char** argv)
 
     // Automation finds a parameter by the ID a project saved, so the wrapper must keep the core's.
     check(a->name(2) == "Knob 3" && a->name(8) == "Slider 1" && a->name(16) == "Pitch Wheel", "parameters at the core's IDs, automatable");
-    if(!rust) std::this_thread::sleep_for(std::chrono::milliseconds(50)); // it drops what moves before its first tick after a load
     a->move(8, 0);
     check(a->value(8) == 0 && a->play() < 0.001f, "slider 1 automated down silences part 1");
     a->move(8, 1);
     check(a->value(8) == 1 && a->play() > 0.01f, "and up brings it back");
     a->move(2, 0.25f);
     // The wrapper lets a note go once the plugin ends it; the notes kept would grow its list on the audio thread.
-    for(int i = 0; rust && i < 100; ++i) { a->note(true); a->block(); a->note(false); a->block(); }
+    for(int i = 0; i < 100; ++i) { a->note(true); a->block(); a->note(false); a->block(); }
 
     const auto state = a->save();
     check(!state.empty(), "the state saves");

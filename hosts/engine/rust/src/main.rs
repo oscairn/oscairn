@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! oscairn-engine in Rust (hosts/engine/main.cpp and its Pump.h, RFC 0049): the command line, the lease, the control socket
-//! and the main loop around `AudioEngine` on the Rust Session. OSCAIRN_ENGINE_SHELL chooses it or the C++ shell to install.
+//! oscairn-engine (RFC 0049): the command line, the lease, the control socket and the main loop around `AudioEngine` on the Session.
 // shortcut: the lease (--managed, flock) is POSIX's; the desktop app does not use it. Port it with LockFileEx when one does.
 
 #[macro_use(eprintln)]

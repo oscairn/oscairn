@@ -7,7 +7,7 @@
 //! status Lilv's API drops, and maps paths through the host's original map or, when a sound asset
 //! store is attached, through the store's abstract `oscairn-assets/<16 hex>/<file name>` names.
 //!
-//! The C++ stays in use until the host itself is ported (#23). The `extern "C"` callbacks never
+//! The `extern "C"` callbacks never
 //! unwind: a panic is caught and turned into the C++ failure value.
 #![allow(non_camel_case_types, non_snake_case)]
 

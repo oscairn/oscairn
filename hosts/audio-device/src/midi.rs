@@ -1,36 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! MIDI ports on midir (CoreMIDI on macOS, the ALSA sequencer on Linux), a Rust API with the C table's calls over it: listed by identifier and name, opened as a
+//! MIDI ports on midir (CoreMIDI on macOS, the ALSA sequencer on Linux): listed by identifier and name, opened as a
 //! receiving callback or a sending connection. A Linux kernel without the sequencer (the FANTOM-0's) lists none: the
 //! engine reads raw MIDI devices itself there.
 
 use midir::{Ignore, MidiInput, MidiInputConnection, MidiOutput, MidiOutputConnection};
-use std::ffi::c_void;
 use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
-use std::sync::{Mutex, OnceLock};
+use std::sync::OnceLock;
 use std::time::Duration;
 
-pub(crate) type Receive = unsafe extern "C" fn(user: *mut c_void, bytes: *const u8, size: u32, micros: u64);
-
-struct Callback {
-    receive: Receive,
-    user: *mut c_void,
-}
-
-// SAFETY: the engine's callback is made to be called from the device's thread, and its state outlives the port.
-unsafe impl Send for Callback {}
-
-impl Callback {
-    fn call(&self, micros: u64, bytes: &[u8]) {
-        // SAFETY: as above; `bytes` is the message, valid for the call.
-        unsafe { (self.receive)(self.user, bytes.as_ptr(), bytes.len() as u32, micros) }
-    }
-}
-
-pub(crate) enum Port {
-    #[allow(dead_code)] // held: dropping it closes the port
-    Input(Input),
-    Output(Mutex<Output>),
-}
 
 /// An open input; dropping it closes the port, once a message being received is done.
 pub struct Input(#[allow(dead_code)] MidiInputConnection<()>);
@@ -68,22 +45,6 @@ pub fn open_output(identifier: &str) -> Result<Output, String> {
     let midi = MidiOutput::new("oscairn").map_err(|e| e.to_string())?;
     let port = midi.find_port_by_id(identifier).ok_or("no such MIDI output")?;
     midi.connect(&port, "oscairn output").map(Output).map_err(|e| e.to_string())
-}
-
-pub(crate) fn open(input: bool, identifier: &str, receive: Receive, user: *mut c_void) -> Result<Port, String> {
-    if input {
-        let callback = Callback { receive, user };
-        open_input(identifier, move |micros, bytes| callback.call(micros, bytes)).map(Port::Input)
-    } else {
-        open_output(identifier).map(|output| Port::Output(Mutex::new(output)))
-    }
-}
-
-pub(crate) fn send(port: &Port, bytes: &[u8]) -> bool {
-    match port {
-        Port::Output(output) => output.lock().is_ok_and(|mut o| o.send(bytes)),
-        Port::Input(_) => false,
-    }
 }
 
 static GENERATION: AtomicU64 = AtomicU64::new(0);

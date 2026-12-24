@@ -1016,7 +1016,7 @@ impl Session {
         let none = oscairn_clap_host::oscairn_clap_assets { context: null, resolve: None, library_root: None, create: None, resolve_sample: None, items_context: null, items: None };
         let mut table = assets.unwrap_or(none); // no store: each of its calls fails as with none
         table.items_context = std::ptr::from_ref(self.item_listing).cast_mut().cast();
-        table.items = Some(crate::capi::list_items);
+        table.items = Some(crate::asset_store::list_items);
         self.graph.set_assets(Some(table));
     }
     /// The data folder's store in Rust (src/asset_store.rs) for the session's plugins, in this process and in workers, where

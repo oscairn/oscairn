@@ -2,11 +2,9 @@
 // The device thread's work apart from cpal: block conversion, a duplex stream's ring, and that a callback allocates nothing
 // (a counting allocator, as the audio spike used: every allocation made while a thread has COUNTING set is counted).
 
-use oscairn_audio_device::c_callback;
 use oscairn_audio_device::core::{block_frames, input_block, Core, Ring, Sample, Stats};
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
-use std::ffi::c_void;
 use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 use std::sync::Arc;
 
@@ -37,36 +35,24 @@ unsafe impl GlobalAlloc for Counting {
 #[global_allocator]
 static A: Counting = Counting;
 
-/// The engine's callback, as a test plays it: output channel c, frame f holds c / 4 + f / 1000, and input channel 0 replaces channel 1.
-unsafe extern "C" fn process(user: *mut c_void, inputs: *const *const f32, ni: u32, outputs: *const *mut f32, no: u32, frames: u32) {
-    // SAFETY: Core's own blocks, `frames` long.
-    unsafe {
-        let calls = &*(user as *const AtomicU64);
+/// A callback that puts c / 4 + f / 1000 into output channel c, frame f, and input channel 0 into channel 1; counted in `calls`.
+fn core(out: usize, input: usize, max: usize, ring: Option<Arc<Ring>>, calls: &Arc<AtomicU64>) -> (Core, Arc<Stats>) {
+    let (stats, calls) = (Arc::new(Stats::default()), calls.clone());
+    let process = move |inputs: &[Vec<f32>], outputs: &mut [Vec<f32>], _: u32| {
         calls.fetch_add(1, Relaxed);
-        for c in 0..no as usize {
-            let out = std::slice::from_raw_parts_mut(*outputs.add(c), frames as usize);
-            for (f, o) in out.iter_mut().enumerate() {
-                *o = c as f32 * 0.25 + f as f32 * 0.001;
-            }
+        for (c, out) in outputs.iter_mut().enumerate() {
+            out.iter_mut().enumerate().for_each(|(f, o)| *o = c as f32 * 0.25 + f as f32 * 0.001);
         }
-        if ni > 0 && no > 1 {
-            let input = std::slice::from_raw_parts(*inputs, frames as usize);
-            let out = std::slice::from_raw_parts_mut(*outputs.add(1), frames as usize);
+        if let (Some(input), Some(out)) = (inputs.first(), outputs.get_mut(1)) {
             out.copy_from_slice(input);
         }
-    }
-}
-
-fn core(out: usize, input: usize, max: usize, ring: Option<Arc<Ring>>, calls: &AtomicU64) -> (Core, Arc<Stats>) {
-    let stats = Arc::new(Stats::default());
-    // SAFETY: `calls` outlives the core in every test, and both stay on its thread.
-    let callback = unsafe { c_callback(process, calls as *const AtomicU64 as *mut c_void) };
-    (Core::new(out, input, max, callback, ring, stats.clone()), stats)
+    };
+    (Core::new(out, input, max, Box::new(process), ring, stats.clone()), stats)
 }
 
 #[test]
 fn blocks_are_interleaved_and_converted() {
-    let calls = AtomicU64::new(0);
+    let calls = Arc::new(AtomicU64::new(0));
     let (mut core, stats) = core(2, 0, 64, None, &calls);
     let mut f = [0f32; 8];
     core.output(&mut f);
@@ -87,7 +73,7 @@ fn blocks_are_interleaved_and_converted() {
 
 #[test]
 fn a_long_callback_is_cut_into_blocks() {
-    let calls = AtomicU64::new(0);
+    let calls = Arc::new(AtomicU64::new(0));
     let (mut core, _) = core(2, 0, 4, None, &calls);
     let mut data = [0f32; 20]; // ten frames: blocks of 4, 4 and 2
     core.output(&mut data);
@@ -97,7 +83,7 @@ fn a_long_callback_is_cut_into_blocks() {
 
 #[test]
 fn a_duplex_streams_input_reaches_the_output() {
-    let calls = AtomicU64::new(0);
+    let calls = Arc::new(AtomicU64::new(0));
     let ring = Arc::new(Ring::new(64));
     let (mut core, stats) = core(2, 1, 8, Some(ring.clone()), &calls);
     input_block(&ring, &stats, &[0.5f32, -0.5, 0.25, 0.0]);
@@ -118,7 +104,7 @@ fn a_duplex_streams_input_reaches_the_output() {
 
 #[test]
 fn the_callback_allocates_nothing() {
-    let calls = AtomicU64::new(0);
+    let calls = Arc::new(AtomicU64::new(0));
     let ring = Arc::new(Ring::new(1 << 12));
     let (mut core, stats) = core(6, 2, 256, Some(ring.clone()), &calls);
     let mut out32 = vec![0f32; 6 * 128];

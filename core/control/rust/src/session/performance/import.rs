@@ -164,7 +164,7 @@ impl Session {
                 "lock",
             ],
         )?;
-        merge_lock(&mut self.performance.lock, read_lock(d)?);
+        let lock = read_lock(d)?;
         if text(d.member("format"))? != "oscairn.performance" || integer(field(d, "version")?, u32::MAX)? != 14 {
             return Err(bad("unsupported format version"));
         }
@@ -288,6 +288,7 @@ impl Session {
             return Err(e);
         }
 
+        merge_lock(&mut self.performance.lock, lock); // only now: a refused import leaves none
         let mut result_parts = Vec::with_capacity(parts.len());
         for p in &parts {
             self.next_part = self.next_part.max(p.id.saturating_add(1));

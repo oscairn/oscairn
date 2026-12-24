@@ -72,6 +72,32 @@ fn a_sound_asset_is_there_or_may_be_missing() -> Res {
     node(&s, "synth").map(|_| ())
 }
 
+/// The lock entries of a Performance whose import is refused do not reach the one that is open, whose saved copy would carry
+/// them to other devices; those of one that comes in do.
+#[test]
+fn a_refused_import_leaves_no_lock_entry() -> Res {
+    let home = Home::new("import-lock")?;
+    let entry = format!(r#""lock":{{"plugins":[{{"format":"clap","id":"{SYNTH}","version":"1","platform":"elsewhere","sha256":"{}"}},"#, "0".repeat(64));
+    let gone = format!(r#""assets":[{{"library":"org.example.gone","path":"Samples/a.wav","sha256":"{}"}}],"pathGone":"#, "0".repeat(64));
+    let locked = |text: &str| text.replace(r#""lock":{"plugins":["#, &entry);
+    let refused = |text: &str| locked(text).replacen(r#""assets":"#, &gone, 1).replace(r#""pathGone":[],"#, "").replace(r#","pathGone":[]"#, "");
+    let Some(mine) = saved(&home, true, str::to_owned)? else { return Ok(()) };
+    let mut s = session(FRAMES)?;
+    s.load_performance(&mine, false)?;
+    let elsewhere = |s: &mut Rig, name: &str| -> Res<bool> {
+        let again = home.path(name);
+        s.save_performance(&again)?;
+        Ok(std::fs::read_to_string(Path::new(&again).join("performance.json")).map_err(|e| e.to_string())?.contains("elsewhere"))
+    };
+    let folder = saved(&home, true, refused)?.ok_or("no fixture")?;
+    s.import_performance(&folder, &[], &[]).err().ok_or("a missing sound asset is refused")?;
+    assert!(!elsewhere(&mut s, "without")?, "a refused import's entry was saved");
+    let folder = saved(&home, true, locked)?.ok_or("no fixture")?;
+    s.import_performance(&folder, &[], &[])?;
+    assert!(elsewhere(&mut s, "with")?, "an import's entry is kept");
+    Ok(())
+}
+
 /// One saved off has never sounded here: there is no tail of it to wait for, so it costs no CPU.
 #[test]
 fn a_plugin_saved_off_costs_nothing() -> Res {

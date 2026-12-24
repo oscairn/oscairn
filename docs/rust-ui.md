@@ -1145,7 +1145,8 @@ by the same option as the UI.
 - **An app** is any Wayland client of `$XDG_RUNTIME_DIR/wayland-0` (`/run/oscairn/wayland-0`, a folder only
   root can open) with an xdg-shell window; the apps the UI starts (`ui/src/apps/host.rs`) inherit its name
   as `WAYLAND_DISPLAY`. It gets the screen below the UI's top bar, and comes to the front with its first
-  picture. When it ends, the UI is there again.
+  picture, once: a window it opens later, or takes away and opens again, comes to the front by itself only over
+  its own, and otherwise waits as a tile on Home. When it ends, the UI is there again.
 - **The way back, without touch too.** EXIT on the panel (the Super key on a computer's keyboard), or a
   press on the top bar, brings the UI back; the app stays open as a tile at the end of Home, which
   brings it to the front again. A panel button mapped to `apps` brings the UI back with the
@@ -1154,7 +1155,8 @@ by the same option as the UI.
   (`OSCAIRN_COMPOSITOR_FD`, JSON, `ui/compositor/src/control.rs`): the top bar's height, the frame rate,
   which window is in front, a key; and back, the open windows. No app has it.
 - **Clients are not trusted.** At most 32 windows and 32 clients; a client that breaks the protocol or cuts
-  its shared memory short is ended, and the rest run on.
+  its shared memory short is ended, and the rest run on. Of a hidden window's requests for a next frame the
+  latest 32 wait for it to be shown; older ones are answered at once, so none pile up.
 - **Not there yet:** popups are dismissed as they open, subsurfaces and buffer scales are not drawn, a
   sheet over the asker (RFC 0022) and X11 programs have no place, and no installed app draws a window yet:
   #390 brings the first plugin interfaces and the measurements on the FANTOM.

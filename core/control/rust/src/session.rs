@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! The Session (RFC 0049 step 4), grown section by section and proven on the transcripts against the C++ `Session`
-//! (core/control/src/session.cpp). So far its skeleton: the graph (oscairn_engine_core::graph), its nodes, the user
+//! it replaced. This file holds the graph (oscairn_engine_core::graph), its nodes, the user
 //! wires an engine starts with, the musical transport, the note queue and `process()`.
 //!
 //! Split by thread as the C++ is by convention: `Session` is the control thread's (one owner: Send, not Sync),

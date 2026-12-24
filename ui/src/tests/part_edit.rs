@@ -478,7 +478,7 @@ fn part_edit_chooses_a_sidechain_by_the_dial_and_touch() {
     f.screen.frame();
     f.screen.frame();
     shell::act(Action::Move { pane: Some(2), by: 1 });
-    shell::act(Action::Move { pane: None, by: 1 });
+    shell::act(Action::Move { pane: None, by: 2 }); // past the open apps
     assert!(ui.global::<Bar>().get_more_cursor());
     shell::act(Action::Confirm(None));
     f.screen.frame();

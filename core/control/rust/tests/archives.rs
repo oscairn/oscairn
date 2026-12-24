@@ -1462,10 +1462,10 @@ fn a_setlist_installs_with_its_slots_remapped_or_kept() {
     assert_eq!(s.pages[1].slots, [slot("", "Piano Ballad (CP80)", "", ""), slot(&copy_bass, "Set", "", "Bass again")], "the placeholder and the label kept");
     let again = install(&mut b, &friday, false, true);
     assert_eq!((again.added, again.skipped), (0, 4), "installed again, nothing is copied twice");
-    // Chosen alone, a setlist brings its Performances.
+    // Chosen alone, a setlist brings its Performances, and they the Sound they are made with (#55).
     let mut b2 = t.device("b2");
     let chosen = b2.install_archive(&friday, false, std::slice::from_ref(&friday_id), true, None).unwrap();
-    assert_eq!((chosen.added, of_type(&mut b2, "oscairn.performance").len()), (3, 2), "a setlist chosen brings the Performances it names");
+    assert_eq!((chosen.added, of_type(&mut b2, "oscairn.performance").len()), (4, 2), "a setlist chosen brings the Performances it names, and their Sound");
 
     // As a library, every ID kept.
     let mut c = t.device("c");

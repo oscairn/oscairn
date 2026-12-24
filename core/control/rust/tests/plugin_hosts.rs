@@ -3,7 +3,7 @@
 //! measured cost; every node renders exactly as in the engine; killing a host while it plays leaves the other host playing without a
 //! missed block and brings the dead host's instances back; a plugin that crashes a shared host gets a worker of its own and the
 //! others come back in the host; loading and unloading instances in a running host leaves the instance playing there alone; a plugin
-//! too slow for its host is put down to and gets a worker of its own; a host failing again and again for no plugin known (memory)
+//! too slow for its host is silenced, and the host, making progress, never restarted; a host failing again and again for no plugin known (memory)
 //! splits into workers of their own rather than silencing them all.
 //! The cases share the process's pool of hosts and are written to follow one another, as in the C++ test, so they are one test.
 //! Timed: run alone by control-rust-timing; where CI says so, only the states are claimed.
@@ -26,6 +26,7 @@ struct Fixtures {
     note_crash: String,
     slow: String,
     leak: String,
+    voices: String,
     timing: bool,
 }
 
@@ -300,8 +301,8 @@ fn separated(f: &Fixtures, worker: &str) {
     set_plugin_cost("org.kick.test.effect", 0.0);
 }
 
-/// A plugin too slow in a shared host (the slow fixture, 2 ms a block) is put down to: the host's blocks are all late behind it,
-/// but it alone goes to a worker of its own (and gives up there), and the other comes back in the host once and plays on.
+/// A plugin too slow in a shared host (the slow fixture, 2 ms a block) is silenced, never restarted while it finishes its blocks
+/// (RFC 0045 step 5): the instrument beside it keeps its host and its voices.
 fn too_slow(f: &Fixtures, worker: &str) {
     place_in(worker, 1, 3 << 30); // a host apart from the earlier cases'
     let mut p = Player::new(Vec::new());
@@ -309,19 +310,62 @@ fn too_slow(f: &Fixtures, worker: &str) {
     let s = p.add(&f.slow, "org.kick.test.effect", 1, 2);
     p.graph.commit(true).map_err(|r| r.0).unwrap();
     let mut next = Instant::now();
-    // The load's and the first restart's first 2 s of late blocks are their start's, not too slow: given up in about 5 s.
-    for block in 0..4500u32 {
+    for block in 0..1500u32 {
+        // 4 s
         pace(&mut next);
         p.play_unbounded(&notes(block));
-        if p.host(s).failure().contains("not restarted") && p.host(a).failure().is_empty() && block % 40 == 39 {
-            break;
+    }
+    let (slow, beside) = (p.host(s).worker_statistics(), p.host(a).worker_statistics());
+    let failure = p.host(s).failure();
+    assert!(slow.silentBlocks > 94, "a plugin too slow for its host is silenced, more than a quarter second of blocks: {}", slow.silentBlocks);
+    let alive = slow.restarts == 0 && beside.restarts == 0 && failure.is_empty() && p.host(a).failure().is_empty();
+    assert!(alive, "and its host, which finishes its blocks, is never restarted: {} restarts, \"{failure}\"", slow.restarts);
+}
+
+/// Three plugins of 110 ms a block in one host: each waits longer than the 250 ms hang limit for the others' blocks, but the host
+/// finishes one after another, so it is not hung (RFC 0045 step 5).
+fn crawling(f: &Fixtures, worker: &str) {
+    fixture_env("OSCAIRN_FIXTURE_BLOCK_US", Some("110000")); // read in the host's process, started here
+    place_in(worker, 1, 6 << 30); // a host apart from the other cases'
+    let mut p = Player::new(Vec::new());
+    let nodes: Vec<u32> = (0..3).map(|_| p.add(&f.voices, "org.oscairn.test.voices", 0, 2)).collect();
+    p.graph.commit(true).map_err(|r| r.0).unwrap();
+    let mut next = Instant::now();
+    for _ in 0..1125 {
+        // 3 s
+        pace(&mut next);
+        p.play_unbounded(&[]);
+    }
+    fixture_env("OSCAIRN_FIXTURE_BLOCK_US", None);
+    for n in nodes {
+        let (st, failure) = (p.host(n).worker_statistics(), p.host(n).failure());
+        assert!(st.restarts == 0 && failure.is_empty(), "a host finishing blocks, each late past the hang limit, is not restarted: \"{failure}\"");
+        assert!(st.blocks >= 3, "its plugins go on: {} blocks", st.blocks);
+    }
+}
+
+/// One that stops (2 s in a block) is still a hang, whatever plays beside it: restarted, the plugin that hung in a worker of its own,
+/// and the instrument beside it plays on.
+fn stopped(f: &Fixtures, worker: &str) {
+    fixture_env("OSCAIRN_FIXTURE_BLOCK_US", Some("2000000"));
+    place_in(worker, 1, 7 << 30); // a host apart from the other cases'
+    let mut p = Player::new(Vec::new());
+    let a = p.add(&f.normal, "org.kick.test.midi", 0, 2);
+    let h = p.add(&f.voices, "org.oscairn.test.voices", 1, 2);
+    p.graph.commit(true).map_err(|r| r.0).unwrap();
+    let (mut next, mut why) = (Instant::now(), String::new());
+    for block in 0..750u32 {
+        // 2 s
+        pace(&mut next);
+        p.play_unbounded(&notes(block));
+        if why.is_empty() {
+            why = p.host(h).failure();
         }
     }
-    let (failure, restarts) = (p.host(a).failure(), p.host(a).worker_statistics().restarts);
-    assert!(failure.is_empty() && restarts == 1, "the instrument beside a plugin too slow comes back once and plays on: {restarts} restarts, \"{failure}\"");
-    assert!(p.host(s).failure().contains("too slow"), "the slow plugin is the one stopped: \"{}\"", p.host(s).failure());
-    let own = plugin_hosts().iter().any(|h| !h.pooled && h.plugins == ["org.kick.test.effect"]);
-    assert!(own, "the slow plugin is in a worker of its own");
+    fixture_env("OSCAIRN_FIXTURE_BLOCK_US", None);
+    assert!(why.contains("hung") && p.host(h).worker_statistics().restarts > 0, "a plugin that stopped is a hang, restarted: \"{why}\"");
+    let (restarts, failure) = (p.host(a).worker_statistics().restarts, p.host(a).failure());
+    assert!(restarts == 1 && failure.is_empty(), "the instrument beside it comes back once: {restarts} restarts, \"{failure}\"");
 }
 
 /// A host stopped again and again for memory, which no plugin is put down to (the leak fixture, 1 MiB a block past a 128 MiB limit), is
@@ -393,19 +437,21 @@ fn residency(f: &Fixtures, worker: &str) {
 #[test]
 #[ignore = "timed: CTest's control-rust-timing runs it alone"]
 fn plugin_hosts_share_a_pool_of_workers() -> Res {
-    let Some([worker, normal, note_crash, slow, leak]) =
-        fixtures(["OSCAIRN_VERSIONS_WORKER", "OSCAIRN_TEST_FIXTURE_V1", "OSCAIRN_TEST_NOTE_CRASH", "OSCAIRN_TEST_SLOW", "OSCAIRN_TEST_LEAK"])
+    let Some([worker, normal, note_crash, slow, leak, voices]) =
+        fixtures(["OSCAIRN_VERSIONS_WORKER", "OSCAIRN_TEST_FIXTURE_V1", "OSCAIRN_TEST_NOTE_CRASH", "OSCAIRN_TEST_SLOW", "OSCAIRN_TEST_LEAK", "OSCAIRN_TEST_VOICES"])
     else {
         return Ok(());
     };
     let _home = Home::new("plugin-hosts")?;
-    let f = Fixtures { normal, note_crash, slow, leak, timing: !relaxed() };
+    let f = Fixtures { normal, note_crash, slow, leak, voices, timing: !relaxed() };
     placement(&f, &worker);
     identical(&f, &worker);
     killed(&f, &worker);
     separated(&f, &worker);
     residency(&f, &worker);
     too_slow(&f, &worker);
+    crawling(&f, &worker);
+    stopped(&f, &worker);
     leaking(&f, &worker);
     place("", 0);
     Ok(())

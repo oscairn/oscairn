@@ -222,6 +222,11 @@ fn several_samplers_on_one_pack_load_and_their_estimate_holds() -> Res {
     assert!(samplers_apart >= 5 * DECODED, "five private copies count five: {} against {}", mib(samplers_apart), mib(5 * DECODED));
     assert!(f.memory >= held_apart, "the estimate is not below what the workers hold: {} against {}", mib(f.memory), mib(held_apart));
     assert!(f.memory > e.memory, "private copies cost more than a shared instance");
+    // Saved sharing and opened apart, it is split: the first instance holds all five sounds until the others have theirs.
+    let (split, samplers_split) = estimate(&shared, DECODED)?;
+    println!("split: estimate {}, its five samplers {}", mib(split.memory), mib(samplers_split));
+    assert!(samplers_split >= samplers_apart + 4 * DECODED, "a split engine's sounds count twice while it opens: {} against {}", mib(samplers_split), mib(samplers_apart));
+    assert!(open(&mut fresh_session()?, &shared, split.memory + 128 * MIB)?.is_empty(), "and it opens within its estimate");
     assert!(open(&mut fresh_session()?, &apart, f.memory + 128 * MIB)?.is_empty(), "and opens within its estimate");
     // An allowance between the two: apart it would not fit the memory, sharing it does, so it opens with its sampler parts on one
     // instance, said (a Performance must load), and its estimate is the shared one's.

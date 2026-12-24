@@ -10,7 +10,7 @@
   "alwaysAvailable": [
    {
     "app": "oscairn.performance",
-    "reserve": 157286400
+    "reserve": 0
    }
   ],
   "available": 209715200,

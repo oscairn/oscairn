@@ -4,6 +4,7 @@
 //! 16 bits, and every 64th block's and the plan's last block's whole digest. The running digest covers everything since the
 //! plan began, so the first block whose 16 bits differ is the first that differs. A file is a text header, a line "binary",
 //! then per plan its blocks' 16-bit digests and its checkpoints' 64-bit ones, little-endian.
+//! A reviewed change to the core's behavior records new ones: OSCAIRN_VECTORS_RECORD=COMMIT (docs/developer-guide.md).
 
 use crate::event::Event;
 
@@ -59,6 +60,7 @@ pub struct Tape {
     plan: u32,
     block: u32,
     running: u64,
+    record: Option<String>, // the new file's header: the outputs are written, not compared
 }
 
 impl Tape {
@@ -71,7 +73,10 @@ impl Tape {
         let number = |key: &str| header.lines().find_map(|l| l.strip_prefix(key)?.trim().parse::<u32>().ok()).unwrap_or(0);
         let (plans, blocks) = (number("plans:"), number("blocks:"));
         let data = all[at..].to_vec();
-        let tape = Tape { name: file.to_string(), plans, blocks, data, plan: 0, block: 0, running: 0 };
+        let record = std::env::var("OSCAIRN_VECTORS_RECORD").ok().map(|commit| {
+            format!("oscairn engine core vectors: {file}\nreference: core/engine/rust at {commit}, plan n from seed n, n from 0\nplans: {plans}\nblocks: {blocks}\nevery: {EVERY}\nbinary\n")
+        });
+        let tape = Tape { name: file.to_string(), plans, blocks, data, plan: 0, block: 0, running: 0, record };
         assert!(plans != 0 && blocks != 0 && tape.data.len() == plans as usize * tape.plan_bytes(), "{file}: {} bytes, not {plans} plans of {blocks} blocks", tape.data.len());
         tape
     }
@@ -104,9 +109,19 @@ impl Tape {
         let base = self.plan as usize * self.plan_bytes();
         let top = (d >> 48) as u16;
         let at = base + 2 * self.block as usize;
+        let checkpoint = (self.block + 1).is_multiple_of(EVERY) || self.block + 1 == self.blocks;
+        if self.record.is_some() {
+            self.data[at..at + 2].copy_from_slice(&top.to_le_bytes());
+            if checkpoint {
+                let at = base + 2 * self.blocks as usize + 8 * (self.block / EVERY) as usize;
+                self.data[at..at + 8].copy_from_slice(&d.to_le_bytes());
+            }
+            self.block += 1;
+            return;
+        }
         let want = u16::from_le_bytes([self.data[at], self.data[at + 1]]);
         assert_eq!(want, top, "MISMATCH against the recorded outputs ({}): plan {}, block {} differs first, by its 16-bit digest", self.name, self.plan, self.block);
-        if (self.block + 1).is_multiple_of(EVERY) || self.block + 1 == self.blocks {
+        if checkpoint {
             let at = base + 2 * self.blocks as usize + 8 * (self.block / EVERY) as usize;
             let want = u64::from_le_bytes(self.data[at..at + 8].try_into().expect("8 bytes"));
             assert_eq!(
@@ -116,6 +131,14 @@ impl Tape {
             );
         }
         self.block += 1;
+    }
+}
+
+impl Drop for Tape {
+    fn drop(&mut self) {
+        let Some(header) = self.record.take().filter(|_| !std::thread::panicking()) else { return };
+        let path = format!("{}/../tests/vectors/{}", env!("CARGO_MANIFEST_DIR"), self.name);
+        std::fs::write(&path, [header.as_bytes(), &self.data].concat()).unwrap_or_else(|e| panic!("{path}: {e}"));
     }
 }
 

@@ -1,8 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! The JSON-RPC adapter, as the C++ `JsonRpc` (core/control/src/json_rpc.cpp): limits, batches,
+//! The JSON-RPC adapter, as the C++ `JsonRpc` it replaced: limits, batches,
 //! requests and notifications, the error shape and codes, and an app's connection held to its
-//! grants. Methods answer here as their sections are ported (RFC 0049 step 4); until then a method
-//! answers "Method not found" (-32601) in the Rust control layer only.
+//! grants. An unknown method answers "Method not found" (-32601).
 
 use crate::json::{self, Value};
 use crate::session::{

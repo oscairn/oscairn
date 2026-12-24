@@ -1,2 +1,0 @@
-# The Rust test harness hands its results over in std::sync::mpmc, which is not instrumented: ThreadSanitizer cannot see the handover.
-race:mpmc

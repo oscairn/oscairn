@@ -9,10 +9,6 @@ edition = "2021"
 license = "AGPL-3.0-or-later"
 publish = false
 
-[features]
-# A sanitizer build: the scan helper sets no address-space limit, which the sanitizers' shadow memory would pass.
-sanitized = []
-
 [dependencies]
 oscairn-clap-host = { path = "../../../core/clap-host/rust" }
 clap-sys = { path = "../../../core/clap-host/rust/vendor/clap-sys-0.5.0" }

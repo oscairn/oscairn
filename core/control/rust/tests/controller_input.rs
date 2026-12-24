@@ -65,6 +65,11 @@ fn navigation_totals() -> Res {
     assert!(total(&s, "step") == -2 && total(&s, "move") == 6, "a step is its own total, its steps summed, apart from the moves");
     s.controller_control_with_navigation("menu", press, Navigation { action: NavigationAction::Apps, steps: 5, ..Navigation::default() });
     assert!(total(&s, "apps") == 1, "the app switcher's button counts its presses");
+    let five = Navigation { action: NavigationAction::Number, pane: 5, ..Navigation::default() };
+    s.controller_control_with_navigation("bank", press, Navigation { action: NavigationAction::Bank, ..Navigation::default() });
+    s.controller_control_with_navigation("tone5", press, five);
+    s.controller_control_with_navigation("tone5", press, five);
+    assert!(total(&s, "bank") == 1 && total(&s, "number:5") == 2 && total(&s, "cancel") == 0, "BANK and a numbered button count presses, by number");
     assert!(
         s.controller_control_with_navigation("button:101", press, mv) && total(&s, "move") == 6 && s.controller_state().touched == "button:101",
         "a control that plays what it is assigned plays it and does not navigate"

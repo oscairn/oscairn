@@ -684,7 +684,7 @@ fn check_item(item: &LibraryItem, t: &Target, copy: &Path, watch: &Watch) -> Res
                 if let Some(choices) = node.member("itemChoices").filter(|_| t.do_move) {
                     let mut kept = Vec::new();
                     for c in fv::elements(Some(choices)) {
-                        if keeps_choice(c, &pickers, &fresh) {
+                        if keeps_choice(c, &pickers, fresh) {
                             let mut text = String::new();
                             write_with(&mut text, c, &BTreeMap::new());
                             kept.push(text);

@@ -10,6 +10,7 @@
 use oscairn_clap_host::discovery::{decode, encode, index_presets_with_helper, inspect, scan, Plugin, Scan};
 use oscairn_clap_host::Instance;
 use oscairn_clap_sys::oscairn_field::*;
+use oscairn_clap_sys::oscairn_icon::*;
 use oscairn_clap_sys::oscairn_role::*;
 use oscairn_clap_sys::oscairn_widget::*;
 use std::path::{Path, PathBuf};
@@ -273,7 +274,33 @@ fn hints(stepped: &Plugin) {
     // Built against draft 5: seconds(), and no tabs or icons.
     std::env::set_var("KICK_FIXTURE_UI_DRAFT_5", "1");
     let five = load(stepped, 48000.0, 0).expect("loads the stepped fixture offering draft 5");
-    std::env::remove_var("KICK_FIXTURE_UI_DRAFT_5");
     let (eight, nine) = (hint(&five, 8), hint(&five, 9));
     assert!(eight.field == OSCAIRN_FIELD_TIME_1 && nine.algorithms.len() == 5 && eight.seconds == [0.25, 2.0], "draft 5: its views and its times from seconds()");
+    // The pages, tabs and icons it declares are draft 6's: a draft 5 plugin's members past seconds() are not read.
+    std::env::set_var("KICK_FIXTURE_UI_TABS", "1");
+    let prefix = load(stepped, 48000.0, 0).expect("loads the stepped fixture offering draft 5 and tabs");
+    assert!(prefix.descriptor(|d| d.editor.tabs.is_empty() && d.editor.params.is_empty()), "draft 5 has no tabs or icons to read");
+    std::env::remove_var("KICK_FIXTURE_UI_DRAFT_5");
+    let six = load(stepped, 48000.0, 0).expect("loads the stepped fixture declaring tabs and icons");
+    let tabs = || six.descriptor(|d| d.editor.tabs.iter().map(|(id, parent, name)| format!("{id}<{parent} {};", name.to_string_lossy())).collect::<String>());
+    assert_eq!(tabs(), "1<0 Tone;11<1 Switch;2<0 Drive;12<1 Modes;", "the pages and tabs in the plugin's order, without the entry it has none for");
+    let icons = [OSCAIRN_ICON_SINE, OSCAIRN_ICON_SAW, 0, OSCAIRN_ICON_NOISE, 0].map(|i| i as u8).to_vec();
+    assert_eq!(
+        six.descriptor(|d| d.editor.params.clone()),
+        [(7, 1, vec![]), (8, 11, vec![]), (9, 12, icons)],
+        "on a page, on a tab, and an icon per value (none for one unknown or not given); none asked for a continuous one, one placed nowhere left out"
+    );
+    // An info rescan, as a model load makes: the new default and tab name are taken in place, the value kept.
+    assert_eq!(hint(&six, 8).default_value, 0.0, "the Toggle's default at first");
+    let was = six.revision();
+    assert!(six.set_parameter(9, 3.0));
+    // SAFETY: as above.
+    assert!(unsafe { six.process(std::ptr::null(), 0, outputs.as_ptr(), 2, 64, std::ptr::null(), 0, std::ptr::null()) }, "chooses mode 3");
+    for _ in 0..4 {
+        six.service();
+        std::thread::sleep(ms(2));
+    }
+    assert!(six.revision() > was && hint(&six, 8).default_value == 1.0 && six.parameter_value(8) == 0.0, "an info rescan brings the mode's default and keeps the value");
+    assert_eq!(tabs(), "1<0 Tone;11<1 Switch;2<0 Drive;12<1 Mode 3;", "and the tabs are read again");
+    std::env::remove_var("KICK_FIXTURE_UI_TABS");
 }

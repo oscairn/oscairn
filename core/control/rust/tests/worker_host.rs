@@ -297,14 +297,25 @@ fn the_allowance_is_half_the_period_of_the_running_block_length() -> Res {
     Ok(())
 }
 /// The stepped fixture's mode 3 hides its Toggle with an info rescan, which the plugin's host takes in place; through the worker the
-/// engine's side sees the new info and a new revision.
-#[test]
-fn a_rescan_in_the_worker_reaches_the_engine() -> Res {
+/// engine's side sees the new info and a new revision. With `tabs` the fixture declares pages, tabs and icons, and its mode 3 has a
+/// default of its own (#175); its worker is killed at the end.
+fn rescan(tabs: bool) -> Res {
     let Some([worker, fixture]) = fixtures(["OSCAIRN_VERSIONS_WORKER", "OSCAIRN_TEST_FIXTURE_V1"]) else { return Ok(()) };
     let _home = Home::new("worker-host-rescan")?;
+    if tabs {
+        fixture_env("KICK_FIXTURE_UI_TABS", Some("1")); // the worker's too
+    }
     place("", 0);
     const FRAMES: u32 = 64;
     let remote = remote(&worker, &fixture, "org.kick.test.stepped", 48000.0, FRAMES, true)?;
+    let last_tab = || remote.descriptor(|d| d.editor.tabs.last().map(|(id, parent, name)| format!("{} {id}<{parent} {}", d.editor.tabs.len(), name.to_string_lossy())).unwrap_or_default());
+    if tabs {
+        use oscairn_clap_sys::oscairn_icon::*;
+        let placed = remote.descriptor(|d| d.editor.params.clone());
+        let icons = [OSCAIRN_ICON_SINE, OSCAIRN_ICON_SAW, 0, OSCAIRN_ICON_NOISE, 0].map(|i| i as u8);
+        let crossed = last_tab() == "4 12<1 Modes" && placed.len() == 3 && placed[0].1 == 1 && placed[2] == (9, 12, icons.to_vec());
+        assert!(crossed, "the declared pages, tabs and icons cross the worker: {} {placed:?}", last_tab());
+    }
     let parameter = |id: u32| remote.parameters(|ps| ps.iter().find(|p| p.id == id).cloned());
     let revision = remote.revision();
     let toggle = parameter(8).ok_or("no Toggle")?;
@@ -334,7 +345,32 @@ fn a_rescan_in_the_worker_reaches_the_engine() -> Res {
         remote.revision() != revision && toggle.flags & clap_sys::ext::params::CLAP_PARAM_IS_HIDDEN != 0 && toggle.group == 5 && remote.parameter_value(9) == 3.0,
         "the rescan in the worker hides the Toggle on the engine's side, with a new revision"
     );
+    if !tabs {
+        return Ok(());
+    }
+    assert!(toggle.default_value == 1.0 && remote.parameter_value(8) == 0.0 && last_tab() == "4 12<1 Mode 3", "with the mode's default and tabs: {}", last_tab());
+    // Its worker killed: the one started again describes the plugin as the first did, so it is the same plugin, declared tabs included.
+    let worker = remote.worker().ok_or("no worker")?;
+    oscairn_engine_core::kill_worker(worker.worker_pid());
+    for _ in 0..1500 {
+        if worker.worker_statistics().restarts != 0 {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    assert!(worker.worker_statistics().restarts == 1 && remote.failure().is_empty(), "a plugin that declares tabs is restarted: {}", remote.failure());
+    fixture_env("KICK_FIXTURE_UI_TABS", None);
     Ok(())
+}
+#[test]
+fn a_rescan_in_the_worker_reaches_the_engine() -> Res {
+    rescan(false)
+}
+/// Apart from the recorded transcripts (tools/worker-host-vectors.sh), which the C++ made before a plugin could declare tabs.
+#[test]
+#[ignore = "CTest's control-rust-timing runs it"]
+fn declared_tabs_and_icons_cross_the_worker_and_outlive_it() -> Res {
+    rescan(true)
 }
 
 /// The plugin's own window (RFC 0019), shown by the worker: the fixture's effect floats one, so nothing is drawn; the synth has none.

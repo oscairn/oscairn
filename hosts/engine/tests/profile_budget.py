@@ -19,7 +19,7 @@ with open(profile_file, encoding="utf-8") as source:
 profile["repositories"] = {"list": [{"address": "https://packages.example.org", "name": "Example", "key": "ab" * 32}], "hideOfficial": True}
 profile["alwaysAvailable"] = ["oscairn.performance"]
 profile["compute"].update(captureSeconds=15, captureBufferMax=60)
-# hosts/common/Profile.h:165: pass-through .6, instrument .75, desktop .9.
+# hosts/common/rust/src/profile.rs: pass-through .6, instrument .75, desktop .9.
 expected = {"pass-through": 0.6, "instrument": 0.75}.get(profile.get("reliability"), 0.9)
 
 

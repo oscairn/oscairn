@@ -534,6 +534,32 @@ mod tests {
         Ok(())
     }
 
+    // A whole pack from another store (a backup's) is moved in as the next pack; one with nothing new stays where it is, one that does
+    // not verify is refused, and neither stops the others being found.
+    #[test]
+    fn a_whole_pack_is_adopted_as_the_next_one() -> Result<(), String> {
+        let (root, other) = (TestDir::new()?, TestDir::new()?);
+        install_samples(&root.0, &[write(&root.0, &format!("in/{A}.osp"), &pack_file(PACK_PARTS))?])?;
+        install_samples(&other.0, &[write(&other.0, &format!("in/{B}.osp"), &pack_file(B_PARTS))?])?;
+        let theirs = other.0.join("samples/pack-000001.osp");
+        let bytes = fs::read(&theirs).map_err(|e| e.to_string())?;
+        let again = write(&other.0, "again.osp", &bytes)?;
+        let bad = write(&other.0, "bad.osp", &bytes.iter().enumerate().map(|(i, b)| if i == 8197 { b ^ 1 } else { *b }).collect::<Vec<_>>())?;
+        let refused = adopt_pack(&root.0, &bad);
+        assert!(refused.as_ref().is_err_and(|e| e.contains("bad.osp is refused: it does not pass verification")) && bad.exists(), "{refused:?}");
+        assert!(adopt_pack(&root.0, &theirs)? && !theirs.exists(), "moved in");
+        assert_eq!(packs(&root.0), ["pack-000001.osp", "pack-000002.osp"], "as the next one");
+        assert!(!adopt_pack(&root.0, &again)? && again.exists(), "one whose samples are all here is not");
+        assert!(locate(&root.0, B)?.is_some_and(|l| l.pack.ends_with("pack-000002.osp")), "found at once");
+        // And by a process that has not seen the folder.
+        let fresh = TestDir::new()?;
+        fs::rename(root.0.join("samples"), fresh.0.join("samples")).map_err(|e| e.to_string())?;
+        for (id, file) in [(A, "pack-000001.osp"), (B, "pack-000002.osp")] {
+            assert!(locate(&fresh.0, id)?.is_some_and(|l| l.pack.ends_with(file)), "every sample is found");
+        }
+        Ok(())
+    }
+
     #[test]
     fn a_waveform_is_checked_before_it_is_kept() -> Result<(), String> {
         let root = TestDir::new()?;

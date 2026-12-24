@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! worker_failures.cpp on the Rust engine's Graph (RFC 0010 steps 3-4 and 6): a plugin in a worker that crashes, hangs, is too slow or
-//! exceeds its memory limit (128 MB here) stops only its own node, is restarted, and is given up after repeated failures. A normal
+//! worker_failures.cpp on the Rust engine's Graph (RFC 0010 steps 3-4 and 6): a plugin in a worker that crashes, hangs or exceeds its
+//! memory limit (128 MB here) stops only its own node, is restarted, and is given up after repeated failures; one whose every block
+//! is late but finished is no failure (RFC 0045 step 5): silenced, never restarted. A normal
 //! instrument plays next to it in the same graph, paced in real time; its sound must be identical to the same instrument playing
 //! alone, every block must finish within the block's time, and the failure must be detected and named. The healthy instrument's
 //! worker reports the CPU time it used. Timed: run alone by control-rust-timing; where CI says so, only the states are claimed.
@@ -24,7 +25,8 @@ fn switched() -> i64 {
     u.ru_nivcsw as i64
 }
 
-fn run(normal: &str, failing: &str, expected: Option<&str>, timing: bool) -> Res {
+/// `slow`: `failing` finishes every block late, so it never fails: played for 4 s.
+fn run(normal: &str, failing: &str, expected: Option<&str>, slow: bool, timing: bool) -> Res {
     let period = FRAMES as f64 / RATE;
     let mut graph = GraphRig::new(RATE, FRAMES as u32)?;
     let mut alone = GraphRig::new(RATE, FRAMES as u32)?;
@@ -42,13 +44,14 @@ fn run(normal: &str, failing: &str, expected: Option<&str>, timing: bool) -> Res
     let (mut overruns, mut preempted, mut block, mut worst, mut energy, mut same) = (0u32, 0u32, 0u32, 0f64, 0f64, true);
     let start = Instant::now();
     let mut next = start;
-    // Real time until the failing plugin has failed through its restarts (each failure takes up to the 250 ms hang and slowness
-    // limits), at most 3 s; too slow, the load's and the first restart's first 2 s of late blocks are their start's, later
-    // restarts have no such grace: about 5 s, at most 8 s; the baseline plays for a second.
-    let length = Duration::from_secs(match expected {
-        None => 1,
-        Some("too slow") => 8,
-        Some(_) => 3,
+    // Real time until the failing plugin has failed through its restarts (each failure takes up to the 250 ms hang limit), at
+    // most 3 s; the baseline plays for a second.
+    let length = Duration::from_secs(if slow {
+        4
+    } else if expected.is_some() {
+        3
+    } else {
+        1
     });
     let mut given_up = false;
     while !given_up && start.elapsed() < length {
@@ -103,8 +106,12 @@ fn run(normal: &str, failing: &str, expected: Option<&str>, timing: bool) -> Res
         healthy.lateBlocks + healthy.silentBlocks <= healthy.deadlineMisses && failed.lateBlocks + failed.silentBlocks <= failed.deadlineMisses,
         "{name}: late and silent blocks are deadline misses"
     );
-    if expected == Some("too slow") {
-        assert!(failed.silentBlocks > 0, "{name}: a plugin taking 2 ms of a 2.67 ms block with a 1.33 ms allowance is silenced: {}", failed.silentBlocks);
+    if slow {
+        // Past the quarter second of late blocks, and past any grace at its start, that once ended a worker.
+        assert!(failed.silentBlocks > 94, "{name}: a plugin taking 2 ms of a 2.67 ms block with a 1.33 ms allowance is silenced: {}", failed.silentBlocks);
+        let failure = host(&graph, b).failure();
+        assert!(failed.restarts == 0 && failure.is_empty(), "{name}: a worker making progress is never restarted for being slow: {} restarts, \"{failure}\"", failed.restarts);
+        assert!(failed.blocks > u64::from(block / 4), "{name}: and goes on finishing blocks: {} of {block}", failed.blocks);
     }
     assert!(energy > 0.0, "{name}: the other instrument made sound");
     if let Some(expected) = expected {
@@ -125,15 +132,16 @@ fn run(normal: &str, failing: &str, expected: Option<&str>, timing: bool) -> Res
 }
 
 fn case(failing_env: &str, expected: Option<&str>) -> Res {
+    let slow = failing_env == "OSCAIRN_TEST_SLOW";
     let Some([worker, normal]) = fixtures(["OSCAIRN_VERSIONS_WORKER", "OSCAIRN_TEST_FIXTURE_V1"]) else { return Ok(()) };
-    let failing = if expected.is_none() { normal.clone() } else { std::env::var(failing_env).ok().filter(|p| !p.is_empty()).ok_or_else(|| format!("{failing_env} not set"))? };
+    let failing = if failing_env.is_empty() { normal.clone() } else { std::env::var(failing_env).ok().filter(|p| !p.is_empty()).ok_or_else(|| format!("{failing_env} not set"))? };
     let _home = Home::new("worker-failures")?;
     place(&worker, 0);
     let mut policy = oscairn_engine_core::placement_policy();
     policy.memory_limit = 128 << 20;
     oscairn_engine_core::set_placement_policy(policy);
     realtime(Duration::from_secs_f64(FRAMES as f64 / RATE));
-    run(&normal, &failing, expected, !relaxed())
+    run(&normal, &failing, expected, slow, !relaxed())
 }
 
 #[test]
@@ -153,8 +161,8 @@ fn a_hanging_plugin_stops_only_its_node() -> Res {
 }
 #[test]
 #[ignore = "timed: CTest's control-rust-timing runs it alone"]
-fn a_too_slow_plugin_stops_only_its_node() -> Res {
-    case("OSCAIRN_TEST_SLOW", Some("too slow"))
+fn a_too_slow_plugin_is_silenced_and_never_restarted() -> Res {
+    case("OSCAIRN_TEST_SLOW", None)
 }
 #[test]
 #[ignore = "timed: CTest's control-rust-timing runs it alone"]

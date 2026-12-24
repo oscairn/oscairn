@@ -26,7 +26,7 @@ set_tests_properties(lv2-host-rust PROPERTIES TIMEOUT 300)
 if(NOT CMAKE_CROSSCOMPILING)
     list(GET _sp_triples 0 triple)
     set(probe "${CMAKE_CURRENT_BINARY_DIR}/oscairn-lv2-production-probe")
-    add_custom_target(oscairn-lv2-production-probe ALL COMMAND ${CMAKE_COMMAND} -E env ${OSCAIRN_CORE_CARGO_ENV} ${SAMPLEPACK_CARGO} build --release --locked
+    add_custom_target(oscairn-lv2-production-probe-build ALL COMMAND ${CMAKE_COMMAND} -E env ${OSCAIRN_CORE_CARGO_ENV} ${SAMPLEPACK_CARGO} build --release --locked
             ${OSCAIRN_CORE_CARGO_SOURCE} -p oscairn-render --example production_probe --features lv2 --target ${triple} --target-dir "${CMAKE_BINARY_DIR}/hosts-cargo"
         COMMAND ${CMAKE_COMMAND} -E copy_if_different "${CMAKE_BINARY_DIR}/hosts-cargo/${triple}/release/examples/production_probe" "${probe}"
         BYPRODUCTS "${probe}" WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}/core/engine/rust" COMMENT "cargo build the LV2 production probe" VERBATIM)

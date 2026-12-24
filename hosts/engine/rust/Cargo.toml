@@ -33,7 +33,6 @@ oscairn-hosts-common = { path = "../../common/rust" }
 libc = "0.2" # signals, Windows' C runtime's too; the lease
 
 [features]
-sanitized = ["oscairn-control/sanitized"]
 lv2 = ["oscairn-control/lv2"]
 transcript = ["oscairn-control/transcript"]
 # The shell, with the devices it plays.

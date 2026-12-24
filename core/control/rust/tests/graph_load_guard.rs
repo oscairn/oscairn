@@ -2,7 +2,7 @@
 //! load_guard.cpp on the Rust engine's Graph alone: RFC 0045's load guard. With no budget set the graph still gives notes up
 //! before a worker's block is missed. Two parts, each a voice fixture in a worker of its own (a lane each), played paced on a
 //! real-time thread: part A holds more notes than its worker's allowance has time for, part B a few. Without the guard A's
-//! worker misses blocks or is restarted as too slow; with it A's notes give way (by the budget's order), its worker is not
+//! worker misses blocks; with it A's notes give way (by the budget's order), its worker is not
 //! restarted, it misses (almost) none once the first are given up, and B, on a lane of its own, loses nothing. The same with a
 //! CPU budget of 75% of a block (more than the allowance). The decision is robust to spikes (a block held up from outside,
 //! once or twice, gives nothing up; 0.4 ms more in every block does), a lane is never charged for another's, and a plugin is
@@ -97,7 +97,7 @@ fn notes_give_way_before_a_workers_block_is_missed() -> Res {
         eprintln!("{what}: A missed {} blocks after block {SETTLE}, restarted {} times, last block {:.0} us; A gave up {} notes ({} choked), B {}", r.misses, r.restarts, r.last, r.stolen, r.chokes, r.b_stolen);
     }
     if timing {
-        assert!(open.misses > 50 || open.restarts > 0, "without the guard A's worker misses blocks, or is restarted as too slow and its notes are lost");
+        assert!(open.misses > 50, "without the guard A's worker misses blocks: {}", open.misses);
     }
     for (r, with) in [(&guarded, "with the guard"), (&budgeted, "with a 75% budget")] {
         assert!(r.stolen + r.chokes > 0, "{with} A's notes give way");

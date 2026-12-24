@@ -3,7 +3,7 @@
 Status: proposed, 2026-12-19, from the owner's decisions of that day on #775 ([below](#decided-by-the-owner-2026-12-19));
 amended the same day for [the host's model picker](#the-hosts-model-picker), and again so the picker opens to
 any item type the plugin's package depends on ([decision 6](#decided-by-the-owner-2026-12-19)); built but for
-slices 12 and 16. Tracker: #775.
+slice 12. Tracker: #775.
 Builds on item types ([RFC 0023](0023-item-types.md)), sound assets and the `oscairn.assets` extension
 ([RFC 0009](0009-sound-assets-and-dependencies.md)), the library and its files
 ([RFC 0021](0021-sounds-performances-and-library.md)), moving sounds to newer plugin versions
@@ -110,9 +110,9 @@ a local model can take with this text as its brief; **judgment** marks one that 
       with the link when a trusted repository has the plugin's package; the install is never refused or
       extended for it. Both layers, `packages.cpp` and the Rust package code.
 - [x] 16. **Activation when the type arrives** (judgment: library index and read-only state). Dormant items
-      are listed greyed and read-only, absent from pickers, and work with no reinstall once the
+      are listed grayed and read-only, absent from pickers, and work with no reinstall once the
       declaring package is installed; removing that package makes them dormant again.
-      Built but for the greyed rows in the Library.
+      Built; the grayed rows are the Library's "Inactive items" tab (`ui/src/tests/library_list.rs`).
 - [x] 17. **Install order tests** (bounded). In `control-package` and the Rust package tests: model
       package first then the plugin's, the plugin's first, the model package alone, and the plugin's
       removed after both.
@@ -232,7 +232,7 @@ never fetches the plugin's package and is never refused for lacking it.
   or reserved name, depth), and the size of each file. An item whose document does not parse, or whose
   folder holds a file outside those limits, is refused as now. Input stays hostile: the unknown type
   buys no trust and no code runs for it.
-- **Dormant items in the UI.** Recommended: the Library lists them greyed, with the warning ("needs
+- **Dormant items in the UI.** Recommended: the Library lists them grayed, with the warning ("needs
   the plugin, not installed"), read-only, and deletable with their package, so a user sees what the
   install brought and why it is silent; pickers do not list them, since a picker is bound to a type
   and a dormant item has none yet. Hiding them from the Library too was considered and left out: an

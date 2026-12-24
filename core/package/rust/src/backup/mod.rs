@@ -28,7 +28,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 #[derive(Debug)]
 pub enum Error {
-    Cancelled,
+    Canceled,
     /// The passphrase does not open the backup's secrets.
     Passphrase,
     Failed(String),
@@ -52,7 +52,7 @@ impl From<crate::Error> for Error {
 impl std::fmt::Display for Error {
     fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
         match self {
-            Error::Cancelled => f.write_str("cancelled"),
+            Error::Canceled => f.write_str("canceled"),
             Error::Passphrase => f.write_str("the passphrase does not open this backup's signing keys"),
             Error::Failed(why) => f.write_str(why),
         }
@@ -77,7 +77,7 @@ impl Progress {
     fn step(&self, bytes: usize) -> Result<()> {
         self.done.fetch_add(bytes as u64, Ordering::Relaxed);
         if self.cancel.load(Ordering::Relaxed) {
-            return Err(Error::Cancelled);
+            return Err(Error::Canceled);
         }
         Ok(())
     }
@@ -431,7 +431,7 @@ fn put_file(folder: &Path, from: &Path, progress: &Progress, written: &mut u64) 
         let mut out = create_new(&partial).map_err(io(&partial))?;
         let copied = hashed(from, |bytes| {
             if progress.cancel.load(Ordering::Relaxed) {
-                return Err(Error::Cancelled);
+                return Err(Error::Canceled);
             }
             out.write_all(bytes).map_err(io(&partial))
         })?;

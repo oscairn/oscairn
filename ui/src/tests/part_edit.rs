@@ -387,7 +387,7 @@ fn part_edit_folded_bar_by_the_dial_and_touch() {
 // A plugin tile moves one place up or down its chain by the bar's Move up and Move down (#531), as the chain screen
 // moves it: `parts.move` then `graph.commit`, the moved tile still chosen. Confirm on a tile still opens its editor, so
 // the moves are on the bar (folded into More at the keyboard's size). The first plugin's Move up and the last one's
-// Move down are greyed, as both are on PART, a send and "+ Add". By the dial and buttons through More, then by touch.
+// Move down are grayed, as both are on PART, a send and "+ Add". By the dial and buttons through More, then by touch.
 #[test]
 fn part_edit_moves_a_plugin_by_the_dial_and_touch() {
     let graph = super::part::part_graph();
@@ -405,7 +405,7 @@ fn part_edit_moves_a_plugin_by_the_dial_and_touch() {
     ui.global::<crate::PlayState>().invoke_part_tapped(0);
     serve(&mut f, &graph, &mut saw);
     assert_eq!(moves_shown(&ui), [("Move up".to_string(), false), ("Move down".into(), false)], "PART never moves");
-    // Chorus, its chain's first: Move up greyed, Move down offered.
+    // Chorus, its chain's first: Move up grayed, Move down offered.
     shell::act(Action::Cancel(None));
     shell::act(Action::Move { pane: None, by: 1 });
     assert_eq!(at(&ui).2, "Chorus");
@@ -426,7 +426,7 @@ fn part_edit_moves_a_plugin_by_the_dial_and_touch() {
     f.screen.frame();
     png(&f.screen, "part-edit-move-fantom-more");
     saw.clear();
-    shell::act(Action::Move { pane: None, by: 2 }); // past Routing; Move up is greyed
+    shell::act(Action::Move { pane: None, by: 2 }); // past Routing; Move up is grayed
     shell::act(Action::Confirm(None));
     serve(&mut f, &graph, &mut saw);
     assert_eq!(sent(&saw), [("parts.move".to_string(), json!({"part": 10, "from": 0, "to": 1})), ("graph.commit".into(), json!({}))]);
@@ -456,7 +456,7 @@ fn part_edit_moves_a_plugin_by_the_dial_and_touch() {
     changed(&mut f, &back, &mut saw);
     assert_eq!(tiles(&ui), ["PART", "Chorus", "Rhodes", "Send to Reverb", "+ Add"]);
     assert_eq!(at(&ui).2, "Rhodes");
-    // A greyed Move sends nothing; the send never moves.
+    // A grayed Move sends nothing; the send never moves.
     saw.clear();
     tap_more(&ui, &mut f, "Move down");
     ui.global::<EditState>().invoke_tapped(3);

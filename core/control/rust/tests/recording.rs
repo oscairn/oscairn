@@ -771,9 +771,9 @@ fn the_record_protocol_start_status_notifications_takes_and_export() -> Res {
     assert!(call(&mut rpc, &mut r.s, "record.exportJob", &format!(r#"{{"job":{job}}}"#)).contains(r#""state":"running""#), "the copy is still running");
     assert!(call(&mut rpc, &mut r.s, "record.export", &format!(r#"{{"take":1,"folder":{}}}"#, folder_arg(&slow))).contains(r#""reason":"busy""#), "a second export of the take is refused while one runs");
     assert!(call(&mut rpc, &mut r.s, "record.exportCancel", &format!(r#"{{"job":{job}}}"#)).contains(r#""accepted":true"#), "record.exportCancel");
-    assert!(wait_for(&mut r, &mut rpc, job, "cancelled").contains(r#""state":"cancelled""#), "the job ends cancelled");
+    assert!(wait_for(&mut r, &mut rpc, job, "canceled").contains(r#""state":"canceled""#), "the job ends canceled");
     let empty = || fs::read_dir(&slow).is_ok_and(|mut d| d.next().is_none());
-    assert!(empty(), "a cancelled export leaves nothing on the drive");
+    assert!(empty(), "a canceled export leaves nothing on the drive");
     // The Session going cancels an export and waits for it.
     std::env::set_var("OSCAIRN_EXPORT_DELAY_MS", "300");
     let began = call(&mut rpc, &mut r.s, "record.export", &format!(r#"{{"take":1,"folder":{}}}"#, folder_arg(&slow)));

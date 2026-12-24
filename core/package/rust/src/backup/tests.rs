@@ -536,12 +536,12 @@ fn a_restore_cut_short_leaves_nothing_or_is_finished() {
     fs::create_dir_all(w.at("b")).unwrap();
     assert!(matches!(
         stage(&Restore { home: &w.at("b"), folder: &folder, profile: "desktop", settings: true, passphrase: None }, &progress),
-        Err(Error::Cancelled)
+        Err(Error::Canceled)
     ));
     assert_eq!(tree(&w.at("b")).len(), 0);
     let request = Request { home: &w.at("a"), config: None, folder: &w.at("drive"), profile: "desktop", passphrase: None };
-    assert!(matches!(write(&request, &progress), Err(Error::Cancelled)));
-    assert!(matches!(write(&Request { folder: &folder, ..request }, &progress), Err(Error::Cancelled)), "with nothing new to copy too");
+    assert!(matches!(write(&request, &progress), Err(Error::Canceled)));
+    assert!(matches!(write(&Request { folder: &folder, ..request }, &progress), Err(Error::Canceled)), "with nothing new to copy too");
     describe(&w.at("b"), &folder, "desktop").unwrap();
     assert_eq!(fs::read_dir(w.at("drive")).unwrap().count(), 1);
 }

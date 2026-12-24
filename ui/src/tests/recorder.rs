@@ -19,7 +19,7 @@ struct Fake {
     free: u64,
     next: u64,
     notes: Vec<(String, Value)>,
-    /// The exports: where each goes, how often it was asked after, whether it was cancelled.
+    /// The exports: where each goes, how often it was asked after, whether it was canceled.
     jobs: Vec<(String, u64, bool)>,
 }
 
@@ -112,7 +112,7 @@ impl Fake {
                 let at = p["job"].as_u64().unwrap_or(0) as usize;
                 let job = self.jobs.get_mut(at.wrapping_sub(1)).ok_or((-32602, "no such export".to_string()))?;
                 job.1 += 1;
-                let state = if job.2 { "cancelled" } else if job.1 < 3 { "running" } else { "done" };
+                let state = if job.2 { "canceled" } else if job.1 < 3 { "running" } else { "done" };
                 Ok(json!({"job": at, "state": state, "copied": job.1 * 50, "total": 200, "error": "", "folder": if state == "done" { job.0.clone() } else { String::new() }}))
             }
             "record.exportCancel" => {
@@ -404,12 +404,12 @@ fn export_a_take_to_a_folder() {
     r.down(3);
     assert!(r.enabled("Export"), "the Export action is back");
     assert_eq!(title(&ui), "Recordings");
-    // A second export, cancelled while it runs.
+    // A second export, canceled while it runs.
     r.bar("Export");
     export_chooser_to(&mut r, &drive.join("Stick"));
     r.bar("Cancel export");
     assert_eq!(r.e.calls("record.exportCancel"), [json!({"job": 2})]);
-    r.wait_note("Export of Open Road cancelled");
+    r.wait_note("Export of Open Road canceled");
     // A folder the engine does not have: its refusal is the line, the list is still there.
     r.e.drives.clear();
     r.down(3);

@@ -9,8 +9,8 @@ step 1).
 Checked when built and tested; the sections below say how.
 
 - [x] 1. Graph planning in Rust (#23 stage 3: the rest of `graph.cpp`)
-- [ ] 2. Files, readers and signing in Rust
-- [ ] 3. Transcript recorder, replay harness, and the C++ tests moved onto it (no port)
+- [x] 2. Files, readers and signing in Rust
+- [x] 3. Transcript recorder, replay harness, and the C++ tests moved onto it (no port)
 - [ ] 4. The Session core in Rust, made the default (2026-12-23). The box is ticked when the flip's conditions below hold
   everywhere. Left: the timing below on the FANTOM, and the owner playing it.
 

@@ -1299,10 +1299,11 @@ the engine's options for a profile with a panel, until an app sends its own. The
 start-up Performance has two parts, Synth (the Basic Synth, which the keys play)
 and Groovebox (the step sequencer, playing the same synth): it has parts, and slider 1 is the
 Synth part's level. A slider picks up: the Synth part starts at full level, so slider 1 does
-nothing until it has been brought up to the top, and then follows. `engine-panel-startup`
-checks it: the engine on the null device, slider 1's messages decoded through the shipped map
-by a reader on a pipe, nothing played without the profile, the Synth part's level following
-with it. No default Performance needs opening for this. The engine alone with the profile's
+nothing until it has been brought up to the top, and then follows. The engine's own test
+(`hosts/engine/rust/src/main.rs`, run by `engine-shell-rust`) checks it: the engine on the null
+device, no control groups and slider 1 playing nothing without the profile, its 18 groups and
+the Synth part's level following with it; `engine-shell-parity` (`hosts/engine/tests/shell_parity.py`)
+sends the panel's own bytes for slider 1 to the running engine over the holder's socket. No default Performance needs opening for this. The engine alone with the profile's
 groups is not yet run on the unit; with the app, which sends them, the sliders played the part
 levels on November 13. The instrument's normal start is the app, which `oscairn-fantom-start`
 now starts ([Starting Oscairn on the unit](#starting-oscairn-on-the-unit)); the engine alone
@@ -1627,7 +1628,7 @@ device to the engine it starts (`--keyboard-device`, which the app also takes on
 line). As with the panel, the engine reads it with `--audio null` too: it is a device named on
 purpose, not one found by listing. A build without `OSCAIRN_ROLAND_FANTOM0` leaves the reader out
 and says so when a profile has a keyboard. Tested on frames built in the test and on a pty in
-place of the device (`engine-bmc-link`: the Local Switch frames byte for byte, written once,
+place of the device (`devices/roland-fantom0/rust/tests/reader.rs`, run by `devices-bmc-link-rust`: the Local Switch frames byte for byte, written once,
 after the device is raw, nothing else written, and none to a device that cannot be made raw),
 and its parser on the owner's captures; it has not run on the unit.
 

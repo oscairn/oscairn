@@ -116,7 +116,7 @@ request members.
 | `system.backup` | `folder`, `profile`, `passphrase` (optional) | Backs up the user's own data ([Backups](library-archive.md#backups)) to `folder`, an absolute path: an earlier backup's is brought up to date, in any other a new `Oscairn Backup` is made. `profile`: the device profile's ID, whose model's settings are restored only onto the same. With a `passphrase` (at least 8 characters) the signing keys go in, sealed with it. `{"job":N}`: the work goes on beside the engine's, asked about with `system.backupJob`. `-32005` with `{"reason":"playing"}` while the transport plays; `-32007` with `{"reason":"busy"}` while another backup, read or restore runs. Closed to apps, as the four below |
 | `system.restoreRead` | `folder`, `profile` | Reads the backup in `folder`, for a review before it is restored; also while the transport plays. `{"job":N}`, whose `result` has how many `performances`, `sounds`, `setlists`, `items` (of other types), `takes`, `samples` (files), `apps` (with data) and `settings` (files) it holds, its `bytes`, `profile` and `platform`; `packages` (the first 300 installed where it was made: `id`, `name`, `version`, `repository`, and `here`, whether one of that ID is installed here); `secrets`, whether it has signing keys; `trusted` and `repositories`, the publishers' names and the addresses it would add; `otherModel`, the settings not restored onto this profile; and `leftOut`. The files' own hashes are checked by the restore |
 | `system.restore` | `folder`, `profile`, `settings`, `passphrase` (optional) | Checks the whole backup and makes it ready; nothing here changes until the engine's next start puts it in place. `settings`: whether the settings, themes and app data here are replaced by the backup's, or only missing ones added. Without a `passphrase` the signing keys are left out. `{"job":N}`, whose `result` is `{files,keys,restart:true}`; refused as `system.backup` is. A second restore before that start takes the first one's place |
-| `system.backupJob` | `job` | How a job is: `{job,state,error,reason,done,total,result}`: `state` `running`, `done`, `failed` (with `error`; `reason` is `passphrase` when it does not open the keys, and nothing was written) or `cancelled`; `done` and `total` in bytes, 0 until known; `result` once done, a backup's `{folder,files,bytes,written,keys,leftOut}`. The last 16 are kept. `-32602` for no such job |
+| `system.backupJob` | `job` | How a job is: `{job,state,error,reason,done,total,result}`: `state` `running`, `done`, `failed` (with `error`; `reason` is `passphrase` when it does not open the keys, and nothing was written) or `canceled`; `done` and `total` in bytes, 0 until known; `result` once done, a backup's `{folder,files,bytes,written,keys,leftOut}`. The last 16 are kept. `-32602` for no such job |
 | `system.backupCancel` | `job` | Asks a job to end; `system.backupJob` says when it has. A new backup is removed, one being brought up to date stays as it was, and a restore changed nothing |
 | `state.info` | `{"node":"synth"}` | `{"supported":true}` when opaque state export is available |
 | `state.save` | `{"node":"synth","directory":"/path/to/new-state"}` | `{"saved":true}` after publishing a new state directory |
@@ -631,7 +631,8 @@ uneven block sizes, parameter changes and note releases, with a render allocatio
 JSON, error codes but not messages: requests, replies, IDs, errors, notifications, batches,
 limits, queue refusal/recovery, app permissions, pads, assignments and budgets. Python is
 optional for the build; CI environments include it. `control-flow` additionally checks retained final
-values, ordered gestures, independent subscribers, explicit history gaps and staged graph edits without interrupting held notes.
+values, ordered gestures, independent subscribers, explicit history gaps and staged graph edits without interrupting held notes, and that controls sent as JSON render the
+same audio as the typed calls, sample for sample over uneven blocks, the audio half allocating nothing.
 These tests are included in the existing ThreadSanitizer job.
 
 ## Local transport and client
@@ -1360,7 +1361,7 @@ clock reading before 2026-11-01), by a take number the device never gives twice 
   take stays where it was. `-32602` for no such take or a `folder` that is not one, `-32007` `busy` while the take is
   written or while an export of it runs, `-32005` when a folder of that name is already there.
   `record.exportJob` (`{job}`) returns `{job,state,copied,total,error,folder}`: `state` is `running`, `done` (`folder` is
-  the copy), `failed` (`error` says why: the drive full, say) or `cancelled`; `copied` and `total` are bytes.
+  the copy), `failed` (`error` says why: the drive full, say) or `canceled`; `copied` and `total` are bytes.
   `record.exportCancel` (`{job}`) returns `{"accepted":true}` and ends a running copy; `-32602` for no such job. The last 16
   jobs are kept.
 - The `record` topic sends `record` with `{takes}`, at most 10 times a second: the takes being

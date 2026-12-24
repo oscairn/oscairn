@@ -738,7 +738,7 @@ and the dial in its settings; Back goes from the pane to the column (the dial th
 following, and Confirm goes back in), and from the column to where the part was opened from. The bar's Move up and
 Move down (in More where the bar folds) move the chosen plugin one place along its chain: `parts.move` (with the split
 and lane inside one) then `graph.commit`, the moved tile kept chosen; the first plugin's Move up and the last one's
-Move down are greyed, as both are on PART, the sends and "+ Add". A plugin with a side audio input (#830) has Sidechain
+Move down are grayed, as both are on PART, the sends and "+ Add". A plugin with a side audio input (#830) has Sidechain
 there too: a menu of what feeds that input (`edit::Column::sidechain_menu`), ticked at what does now: None, each audio
 input of the device (a pair, or one channel of it) and each other part or bus before its fader, those the plugin feeds
 left out. The choice is `wires.disconnect` of what fed it and `wires.connect`, then one `graph.commit`; a source made in

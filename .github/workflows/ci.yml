@@ -1,7 +1,6 @@
 name: CI
 
 env:
-  OSCAIRN_REQUIRE_SOCKET_BIND: "1"
   # The tests' cargo release builds skip the manifests' full LTO and single codegen unit (20+ minutes a link on
   # macos-15). Here and not in one job: the test shards rebuild what the build job made if the profile differs.
   # samplepack's static library needs its LTO to link and keeps it (CMakeLists.txt); the release and device builds

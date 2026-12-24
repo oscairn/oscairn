@@ -211,7 +211,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn terminate_is_cancelled_only_while_the_ui_can_ask() {
+    fn terminate_is_canceled_only_while_the_ui_can_ask() {
         assert_eq!(terminate_reply(true), 0, "NSTerminateCancel: the question is asked, the UI ends itself after it");
         assert_eq!(terminate_reply(false), 1, "NSTerminateNow: with no UI to ask, the process must not be kept alive");
     }

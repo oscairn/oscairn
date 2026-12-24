@@ -345,7 +345,7 @@ impl Column {
         self.tiles.get(self.at)
     }
 
-    /// The bar's own actions: Routing, then Move up and Move down for the chosen plugin (#531), greyed at the ends
+    /// The bar's own actions: Routing, then Move up and Move down for the chosen plugin (#531), grayed at the ends
     /// of its chain and on PART, a send and "+ Add"; and Sidechain for a plugin with a side input (#830). On the bar,
     /// so Confirm on a tile still opens its editor.
     pub fn bar_tools(&self) -> Vec<crate::topbar::Tool> {

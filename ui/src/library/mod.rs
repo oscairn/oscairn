@@ -1558,7 +1558,7 @@ impl Screen {
 
     pub fn not_entered(&mut self) {
         if self.asking.take() == Some(Asking::SaveName) {
-            self.save_cancelled();
+            self.save_canceled();
         }
         self.show();
     }

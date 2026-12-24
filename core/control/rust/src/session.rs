@@ -1984,7 +1984,7 @@ impl Session {
         if self.find_parameter(node, param)?.flags & CLAP_PARAM_IS_READONLY != 0 {
             return Err("parameter is read-only".into());
         }
-        Ok(self.queue(node, param, if begin { ChangeKind::GestureBegin } else { ChangeKind::GestureEnd }, 0.0, false))
+        Ok(self.queue(node, param, if begin { ChangeKind::GestureBegin } else { ChangeKind::GestureEnd }, 0.0, true))
     }
     /// Session::queue: a value replaces the one waiting last for its address; anything else waits after it.
     fn queue(&mut self, node: u32, param: u32, kind: ChangeKind, value: f64, bounded: bool) -> bool {

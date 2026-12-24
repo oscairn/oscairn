@@ -340,6 +340,7 @@ fn a_publisher_on_the_own_host_list_gets_a_worker_for_each_plugin() -> Res {
 fn a_killed_host_brings_its_group_back_grouped() -> Res {
     let Some([worker, normal]) = fixtures(["OSCAIRN_VERSIONS_WORKER", "OSCAIRN_TEST_FIXTURE_V1"]) else { return Ok(()) };
     let _home = Home::new("plugin-groups-crash")?;
+    fixture_env("OSCAIRN_WORKER_BUDGET_US", Some("200000")); // the pool keeps this host, with the allowance it was made with, for the tests that compare samples
     place_in(&worker, 1, &[]);
     fixture_env("OSCAIRN_WORKER_GROUPS", None);
     let mut p = Player::new(&normal);

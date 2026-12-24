@@ -100,7 +100,7 @@ group by area:
 | --- | --- | --- |
 | `clap-host-*`, `kick-clap-*`, `plugin-host-discovery-rust`, `oscairn-plugin-scan-cargo` | The CLAP host: loading, state, windows, the scanners, benchmarks | default |
 | `engine-core-cargo` | The engine core's unit tests, among them the replays of [the engine core's vectors](#the-engine-cores-vectors) and [the planner's](#the-graphs-planner-rfc-0049-step-1) | default |
-| `control-rust` | `core/control/rust/tests`: the graph and the Session, the library, Performances, archives, signing, plugin workers, physical controls and the reference plugins, one file a subject (`cargo test --test NAME` in `core/control/rust` runs one) | default |
+| `control-rust`, `control-rust-long` | `core/control/rust/tests`: the graph and the Session, the library, Performances, archives, signing, plugin workers, physical controls and the reference plugins, one file a subject (`cargo test --test NAME` in `core/control/rust` runs one) | default |
 | `control-rust-timing` | The timed ones of those, alone on the machine | default |
 | `control-rust-in-workers`, `-in-hosts`, `-in-chain` | Many of the same tests with every plugin in a worker of its own, in three plugin hosts, and placed as on the FANTOM-07 | default |
 | `control-replay*`, `control-envelope-fuzz`, `worker-vectors` | The control API and the plugin worker held to the recorded answers of the C++ they replaced | default |

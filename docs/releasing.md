@@ -168,9 +168,11 @@ commit touches.
 
 **CI test shards.** `ci.yml` builds its tree once an OS (`build`) and packs the build folder as an artifact (`.github/actions/tree-handoff`:
 a zstd tarball without the object files, kept a day; the folder holds absolute paths of the runner's workspace, which are the same on every
-runner of an OS). The test jobs unpack it into the same path and run one shard each: Linux 4, macOS 4. `tools/ci-ctest-shard.sh BUILD_DIR SHARDS SHARD EXCLUDE [COSTS [INCLUDE]]` deals the tests out
+runner of an OS). The test jobs unpack it into the same path and run one shard each: Linux 4, macOS 4. Unpacking dates the checkout's files
+before the build, or cargo would take them for changed and compile the control layer again in every shard (222 s in a Linux container; 0 so). `tools/ci-ctest-shard.sh BUILD_DIR SHARDS SHARD EXCLUDE [COSTS [INCLUDE]]` deals the tests out
 by cost, longest first to the shard with the least so far (`tools/ci-costs/*.txt`: seconds per test of 3 s or more, from
-CI logs; a test not named counts 1 s; the costs decide only the balance, never which tests run), and runs the shard's
+CI logs; a test not named counts 1 s; the costs decide only the balance, never which tests run; the control layer's Rust tests are two, `control-rust` and `control-rust-long`, since
+as one they took longer than a balanced shard), and runs the shard's
 tests by exact name. Before it runs, it lists every shard's tests with `ctest -N` and fails the job if a test of the
 full list is in no shard or in two, or if ctest selected more than a few fixture tests beyond a shard's own; a few
 cheap fixture setup tests (`test-home-*`) run in every shard. Shard 0 of an OS also runs the steps that need the build

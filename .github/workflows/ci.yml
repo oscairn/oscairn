@@ -232,11 +232,12 @@ jobs:
       - name: Test
         run: tools/ci-ctest-shard.sh build ${{ matrix.shards }} ${{ matrix.shard }} "" tools/ci-costs/release.txt
 
-      # A root engine's plugins as users of their own: skipped above, where the runner is not root.
+      # A root engine's plugins as users of their own: skipped above, where the runner is not root. With the profile above, else cargo
+      # builds the control layer again for this one test, with full LTO.
       - name: Test the plugin workers as root
         if: runner.os == 'Linux' && matrix.shard == 0
         run: |
-          sudo --preserve-env=PATH,HOME,CARGO_HOME,RUSTUP_HOME ctest --test-dir build -R '^control-rust-unprivileged$' --no-tests=error --output-on-failure
+          sudo --preserve-env=PATH,HOME,CARGO_HOME,RUSTUP_HOME,CARGO_PROFILE_RELEASE_LTO,CARGO_PROFILE_RELEASE_CODEGEN_UNITS ctest --test-dir build -R '^control-rust-unprivileged$' --no-tests=error --output-on-failure
           sudo chown -R "$(id -u):$(id -g)" build
 
       - name: Check core/clap-ext against its pinned oscairn-clap commit

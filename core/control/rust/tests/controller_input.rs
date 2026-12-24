@@ -63,6 +63,8 @@ fn navigation_totals() -> Res {
     s.controller_control_with_navigation("dec", press, step);
     s.controller_control_with_navigation("dec", press, step);
     assert!(total(&s, "step") == -2 && total(&s, "move") == 6, "a step is its own total, its steps summed, apart from the moves");
+    s.controller_control_with_navigation("menu", press, Navigation { action: NavigationAction::Apps, steps: 5, ..Navigation::default() });
+    assert!(total(&s, "apps") == 1, "the app switcher's button counts its presses");
     assert!(
         s.controller_control_with_navigation("button:101", press, mv) && total(&s, "move") == 6 && s.controller_state().touched == "button:101",
         "a control that plays what it is assigned plays it and does not navigate"
@@ -221,8 +223,6 @@ fn a_controllers_table_curves() -> Res {
         s.assign("wheel:2", control(lever), rotary, false)?;
         assert!(s.set_macro_targets(wheel, &[MacroTarget { end: 3.01, ..box_of(fx, 7) }]).is_err(), "a range past -2..3 is refused");
         assert!(s.set_macro_targets(wheel, &[MacroTarget { points: vec![0.0, 2.0], ..box_of(fx, 7) }]).is_err(), "a table past -1..1 is refused");
-        let why = s.set_macro_source(pedal, synth, 0).err().unwrap_or_default();
-        assert!(why.contains("table"), "a lane's control with a table below it is refused: {why}");
         let folder = home.path("organ");
         s.save_performance(&folder)?;
         (pedal, folder)

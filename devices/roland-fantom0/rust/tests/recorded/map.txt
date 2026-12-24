@@ -3047,6 +3047,9 @@ control 1 3 37 0 0 0 lamp -1 lamps ctrl1Ring
 control 1 3 38 0 0 0 lamp -1 lamps ctrl2Ring
 control 1 3 19 0 0 0 lamp 25 lamps hold
 
+> bd208a41b848a01b 63
+refused panel map: only a switch that moves or steps has steps
+
 > bf0d8eea20d6e7e7 78
 refused panel map: layout.analogDeadband must be from 0.000000 to 4095.000000
 
@@ -3873,11 +3876,162 @@ control 1 3 19 0 0 0 lamp 25 lamps hold
 > efcf80fa369a63d1 79
 refused panel map: layout.kind.mask must be from 1.000000 to 4294967295.000000
 
-> f164f81039bad8ea 72
-refused panel map: a navigate's action is move, confirm, cancel or step
+> f164f81039bad8ea 78
+refused panel map: a navigate's action is move, confirm, cancel, step or apps
 
 > f22e81d06b9837e4 55
 refused panel map: a control's invert is true or false
+
+> f500bbed81821349 6847
+map
+kind bytes 0 bits 8 shift 0 mask 31 sign 0
+kinds 3 4 2 1
+analog parts 2:0:2 1:0:7 sign 0
+id parts 2:0:3 1:0:7 sign 0
+value parts 2:2:5 3:0:7 sign 0
+delta parts 2:3:4 3:0:4 sign 1
+analogmax 1023
+encoderstep 0.0078740000000000008
+analogdeadband 1
+estimated 0
+control 1 3 200 0 0 0 nav 4 -1 1 lamp -1 lamps b:1
+control 1 2 5 1023 0 0 lamp -1 lamps wheel:1
+control 1 2 6 1023 0 1 lamp -1 lamps wheel:2
+control 1 2 7 1023 0 0 lamp -1 lamps lever:1
+control 1 2 8 1023 0 0 lamp -1 lamps lever:2
+control 1 2 17 127 0 0 lamp -1 lamps knob:1
+control 1 2 18 127 0 0 lamp -1 lamps knob:2
+control 1 2 19 127 0 0 lamp -1 lamps knob:3
+control 1 2 20 127 0 0 lamp -1 lamps knob:4
+control 1 2 21 127 0 0 lamp -1 lamps knob:5
+control 1 2 22 127 0 0 lamp -1 lamps knob:6
+control 1 2 23 127 0 0 lamp -1 lamps knob:7
+control 1 2 24 127 0 0 lamp -1 lamps knob:8
+control 1 2 9 127 0 0 lamp -1 lamps fader:1
+control 1 2 10 127 0 0 lamp -1 lamps fader:2
+control 1 2 11 127 0 0 lamp -1 lamps fader:3
+control 1 2 12 127 0 0 lamp -1 lamps fader:4
+control 1 2 13 127 0 0 lamp -1 lamps fader:5
+control 1 2 14 127 0 0 lamp -1 lamps fader:6
+control 1 2 15 127 0 0 lamp -1 lamps fader:7
+control 1 2 16 127 0 0 lamp -1 lamps fader:8
+control 1 2 0 1023 0 0 lamp -1 lamps knob:9
+control 1 2 1 1023 0 0 lamp -1 lamps knob:10
+control 1 2 3 0 0 0 lamp -1 lamps pedal:1
+control 1 2 4 0 0 0 lamp -1 lamps pedal:2
+control 1 2 2 127 0 0 lamp -1 lamps footswitch:1
+control 1 1 0 0 0 0 nav 0 0 1 lamp -1 lamps screen:1
+control 1 1 1 0 0 0 lamp -1 lamps screen:2
+control 1 1 2 0 0 0 lamp -1 lamps screen:3
+control 1 1 3 0 0 0 lamp -1 lamps screen:4
+control 1 1 4 0 0 0 lamp -1 lamps screen:5
+control 1 1 5 0 0 0 nav 0 1 1 lamp -1 lamps screen:6
+control 1 1 6 0 0 0 nav 0 -1 1 lamp -1 lamps data
+control 1 3 86 0 0 0 lamp 82 lamps button:1
+control 1 3 87 0 0 0 lamp 83 lamps button:2
+control 1 3 64 0 0 0 lamp 66 lamps green=66 red=74 button:101
+control 1 3 65 0 0 0 lamp 67 lamps green=67 red=75 button:102
+control 1 3 66 0 0 0 lamp 68 lamps green=68 red=76 button:103
+control 1 3 67 0 0 0 lamp 69 lamps green=69 red=77 button:104
+control 1 3 68 0 0 0 lamp 70 lamps green=70 red=78 button:105
+control 1 3 69 0 0 0 lamp 71 lamps green=71 red=79 button:106
+control 1 3 70 0 0 0 lamp 72 lamps green=72 red=80 button:107
+control 1 3 71 0 0 0 lamp 73 lamps green=73 red=81 button:108
+control 1 3 82 0 0 0 lamp 58 lamps zone9to16
+control 1 3 74 0 0 0 lamp 59 lamps zoneSelect
+control 1 3 80 0 0 0 lamp 53 lamps panLevel
+control 1 3 72 0 0 0 lamp 54 lamps ctrl
+control 1 3 73 0 0 0 lamp 56 lamps assign
+control 1 3 79 0 0 0 lamp 60 lamps split
+control 1 3 83 0 0 0 lamp 61 lamps chordMemory
+control 1 3 75 0 0 0 lamp 62 lamps arpeggio
+control 1 3 78 0 0 0 lamp 63 lamps transpose
+control 1 3 77 0 0 0 lamp 64 lamps octaveDown
+control 1 3 76 0 0 0 lamp 65 lamps octaveUp
+control 1 3 42 0 0 0 lamp 42 lamps masterFx
+control 1 3 50 0 0 0 lamp 43 lamps motionalPad
+control 1 3 43 0 0 0 lamp 44 lamps dawCtrl
+control 1 3 59 0 0 0 nav 3 -1 -1 lamp -1 lamps dec
+control 1 3 58 0 0 0 nav 3 -1 1 lamp -1 lamps inc
+control 1 3 46 0 0 0 nav 0 -1 -1 lamp -1 lamps cursorUp
+control 1 3 47 0 0 0 nav 0 -1 1 lamp -1 lamps cursorDown
+control 1 3 60 0 0 0 lamp -1 lamps cursorLeft
+control 1 3 61 0 0 0 lamp -1 lamps cursorRight
+control 1 3 54 0 0 0 lamp 50 lamps shift
+control 1 3 55 0 0 0 nav 2 -1 1 lamp 51 lamps exit
+control 1 3 62 0 0 0 nav 1 -1 1 lamp 52 lamps enter
+control 1 3 40 0 0 0 nav 1 0 1 lamp -1 lamps pushE1
+control 1 3 41 0 0 0 lamp -1 lamps pushE2
+control 1 3 48 0 0 0 lamp -1 lamps pushE3
+control 1 3 49 0 0 0 lamp -1 lamps pushE4
+control 1 3 56 0 0 0 lamp -1 lamps pushE5
+control 1 3 57 0 0 0 nav 1 1 1 lamp -1 lamps pushE6
+control 1 3 44 0 0 0 lamp 46 lamps sceneSelect
+control 1 3 52 0 0 0 lamp 47 lamps sceneChain
+control 1 3 45 0 0 0 lamp 48 lamps zoneView
+control 1 3 53 0 0 0 lamp 49 lamps singleTone
+control 1 3 34 0 0 0 lamp 26 lamps osc
+control 1 3 33 0 0 0 lamp 36 lamps filterType
+control 0 3 0 0 0 0 lamp 37 lamps lpf
+control 0 3 0 0 0 0 lamp 38 lamps hpf
+control 0 3 0 0 0 0 lamp 39 lamps bpf
+control 0 3 0 0 0 0 lamp 40 lamps pkg
+control 0 3 0 0 0 0 lamp -1 lamps green=1 red=2 tempo
+control 0 3 0 0 0 0 lamp 41 lamps write
+control 0 3 0 0 0 0 lamp 45 lamps menu
+control 1 3 32 0 0 0 lamp 35 lamps param
+control 1 3 26 0 0 0 lamp 27 lamps amp
+control 1 3 27 0 0 0 lamp 28 lamps fx
+control 1 3 28 0 0 0 lamp 29 lamps lfo
+control 1 3 25 0 0 0 lamp 30 lamps pattern
+control 1 3 31 0 0 0 lamp 31 lamps group
+control 1 3 29 0 0 0 lamp 32 lamps song
+control 1 3 24 0 0 0 lamp 33 lamps trRec
+control 1 3 30 0 0 0 lamp 34 lamps rhythmPattern
+control 1 3 16 0 0 0 lamp -1 lamps stop
+control 1 3 17 0 0 0 lamp 19 lamps play
+control 1 3 18 0 0 0 lamp 20 lamps record
+control 1 3 0 0 0 0 lamp 3 lamps tone1
+control 1 3 1 0 0 0 lamp 4 lamps tone2
+control 1 3 2 0 0 0 lamp 5 lamps tone3
+control 1 3 3 0 0 0 lamp 6 lamps tone4
+control 1 3 4 0 0 0 lamp 7 lamps tone5
+control 1 3 5 0 0 0 lamp 8 lamps tone6
+control 1 3 6 0 0 0 lamp 9 lamps tone7
+control 1 3 7 0 0 0 lamp 10 lamps tone8
+control 1 3 8 0 0 0 lamp 11 lamps tone9
+control 1 3 9 0 0 0 lamp 12 lamps tone10
+control 1 3 10 0 0 0 lamp 13 lamps tone11
+control 1 3 11 0 0 0 lamp 14 lamps tone12
+control 1 3 12 0 0 0 lamp 15 lamps tone13
+control 1 3 13 0 0 0 lamp 16 lamps tone14
+control 1 3 14 0 0 0 lamp 17 lamps tone15
+control 1 3 15 0 0 0 lamp 18 lamps tone16
+control 1 3 23 0 0 0 lamp 21 lamps sampling
+control 1 3 22 0 0 0 lamp 22 lamps padMode
+control 1 3 21 0 0 0 lamp 23 lamps clipBoard
+control 1 3 20 0 0 0 lamp 24 lamps bank
+control 1 3 101 0 0 0 lamp 84 lamps blue=116 green=100 red=84 pad:1
+control 1 3 103 0 0 0 lamp 85 lamps blue=117 green=101 red=85 pad:2
+control 1 3 102 0 0 0 lamp 86 lamps blue=118 green=102 red=86 pad:3
+control 1 3 100 0 0 0 lamp 87 lamps blue=119 green=103 red=87 pad:4
+control 1 3 98 0 0 0 lamp 88 lamps blue=120 green=104 red=88 pad:5
+control 1 3 97 0 0 0 lamp 89 lamps blue=121 green=105 red=89 pad:6
+control 1 3 96 0 0 0 lamp 90 lamps blue=122 green=106 red=90 pad:7
+control 1 3 99 0 0 0 lamp 91 lamps blue=123 green=107 red=91 pad:8
+control 1 3 92 0 0 0 lamp 92 lamps blue=124 green=108 red=92 pad:9
+control 1 3 94 0 0 0 lamp 93 lamps blue=125 green=109 red=93 pad:10
+control 1 3 95 0 0 0 lamp 94 lamps blue=126 green=110 red=94 pad:11
+control 1 3 93 0 0 0 lamp 95 lamps blue=127 green=111 red=95 pad:12
+control 1 3 91 0 0 0 lamp 96 lamps blue=128 green=112 red=96 pad:13
+control 1 3 88 0 0 0 lamp 97 lamps blue=129 green=113 red=97 pad:14
+control 1 3 89 0 0 0 lamp 98 lamps blue=130 green=114 red=98 pad:15
+control 1 3 90 0 0 0 lamp 99 lamps blue=131 green=115 red=99 pad:16
+control 1 3 35 0 0 0 lamp -1 lamps ctrl1Sense
+control 1 3 36 0 0 0 lamp -1 lamps ctrl2Sense
+control 1 3 37 0 0 0 lamp -1 lamps ctrl1Ring
+control 1 3 38 0 0 0 lamp -1 lamps ctrl2Ring
+control 1 3 19 0 0 0 lamp 25 lamps hold
 
 > f8b3a0fa2b533b91 34
 refused panel map: not valid JSON

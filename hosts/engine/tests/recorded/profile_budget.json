@@ -20,6 +20,7 @@
   "nextCommitted": false,
   "nextPrepared": false,
   "opportunistic": 0,
+  "recent": [],
   "reserved": 419430400,
   "running": [],
   "share": 568747623,

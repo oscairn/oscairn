@@ -233,7 +233,7 @@ pub(super) struct Devices {
     setup: Setup,         // what is open; empty for the stand-in
     opened: String,       // the output that plays; empty: none, or the stand-in
     silent: bool,         // the stand-in plays
-    stands_in: bool,      // it did at the start, so it does whenever nothing else opens
+    stands_in: bool,      // it did once, so it does whenever nothing else opens
     playable: bool,       // the open stream has the channels this engine plays
     unsettled: bool,      // a stream opened since the Session last heard (settle)
     session_rate: f64,    // 0: no Session yet
@@ -521,6 +521,7 @@ impl Devices {
             self.notice = format!("{gone} went away; the profile fixes the device, so nothing plays");
             self.opened = gone;
         } else {
+            let was = (Setup { output: gone.clone(), ..self.setup.clone() }, self.source.clone());
             let default = Setup { rate: self.setup.rate, frames: self.setup.frames, ..Setup::default() };
             self.notice = match self.reopen(&default, Open::Instead) {
                 Ok(()) => {
@@ -529,8 +530,11 @@ impl Devices {
                 }
                 Err(e) => {
                     eprintln!("oscairn: the default device did not open: {e}");
-                    self.opened.clear();
-                    format!("{gone} went away; no audio device is open")
+                    // The stand-in, as at a start without a device: it tries both until one opens.
+                    (self.candidates, self.stands_in) = (vec![was, (default, "default".into())], true);
+                    self.keep_silent_callbacks();
+                    self.device_notice = format!("{gone} went away; no audio device is open; trying again");
+                    self.device_notice.clone()
                 }
             };
         }

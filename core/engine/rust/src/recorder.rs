@@ -457,38 +457,58 @@ fn round_nonneg_u64(v: f64) -> u64 {
     }
 }
 
+/// The header `Wav` writes: RIFF, room for `ds64`, `fmt `, `fact`, and `data`'s own 8 bytes.
+const WAV_HEADER: usize = 94;
+
 struct Wav {
     file: Option<File>,
     channels: u32,
     frames: u64,
+    /// The largest size a RIFF header is given (u32::MAX; tests: less): past it the file is RF64.
+    riff_limit: u64,
 }
 
 impl Wav {
-    fn write_header(&mut self, sample_rate: f64) -> bool {
-        let Some(file) = self.file.as_mut() else { return false };
-        let bytes = self.frames.saturating_mul(u64::from(self.channels)).saturating_mul(4);
-        // shortcut: sizes saturate past 4 GiB; RF64 (RFC 0020 step 1) is not written yet.
-        let data = bytes.min(0xFFFF_FFFF - 50) as u32;
+    /// RIFF with a `JUNK` chunk; past what its 32-bit sizes hold, RF64 with the 64-bit ones in that chunk's place, as
+    /// `ds64` (EBU Tech 3306).
+    fn header(&self, sample_rate: f64) -> [u8; WAV_HEADER] {
+        let data = self.frames.saturating_mul(u64::from(self.channels)).saturating_mul(4);
+        let riff = data.saturating_add(WAV_HEADER as u64 - 8);
+        let large = riff > self.riff_limit;
+        let short = |size: u64| if large { u32::MAX } else { size as u32 }.to_le_bytes();
         let rate = if sample_rate.is_finite() && sample_rate > 0.0 { sample_rate as u32 } else { 48_000 };
         let byte_rate = rate.wrapping_mul(self.channels).wrapping_mul(4);
         let block_align = (self.channels.wrapping_mul(4)) as u16;
-        let mut h = [0_u8; 58];
-        h[0..4].copy_from_slice(b"RIFF");
-        h[4..8].copy_from_slice(&50_u32.wrapping_add(data).to_le_bytes());
-        h[8..16].copy_from_slice(b"WAVEfmt ");
-        h[16..20].copy_from_slice(&18_u32.to_le_bytes());
-        h[20..22].copy_from_slice(&3_u16.to_le_bytes());
-        h[22..24].copy_from_slice(&(self.channels as u16).to_le_bytes());
-        h[24..28].copy_from_slice(&rate.to_le_bytes());
-        h[28..32].copy_from_slice(&byte_rate.to_le_bytes());
-        h[32..34].copy_from_slice(&block_align.to_le_bytes());
-        h[34..36].copy_from_slice(&32_u16.to_le_bytes());
-        h[36..38].copy_from_slice(&0_u16.to_le_bytes());
-        h[38..42].copy_from_slice(b"fact");
-        h[42..46].copy_from_slice(&4_u32.to_le_bytes());
-        h[46..50].copy_from_slice(&(self.frames.min(0xFFFF_FFFF) as u32).to_le_bytes());
-        h[50..54].copy_from_slice(b"data");
-        h[54..58].copy_from_slice(&data.to_le_bytes());
+        let mut h = [0_u8; WAV_HEADER];
+        h[0..4].copy_from_slice(if large { b"RF64" } else { b"RIFF" });
+        h[4..8].copy_from_slice(&short(riff));
+        h[8..12].copy_from_slice(b"WAVE");
+        h[12..16].copy_from_slice(if large { b"ds64" } else { b"JUNK" });
+        h[16..20].copy_from_slice(&28_u32.to_le_bytes());
+        if large {
+            h[20..28].copy_from_slice(&riff.to_le_bytes());
+            h[28..36].copy_from_slice(&data.to_le_bytes());
+            h[36..44].copy_from_slice(&self.frames.to_le_bytes());
+        } // and no table of other large chunks
+        h[48..52].copy_from_slice(b"fmt ");
+        h[52..56].copy_from_slice(&18_u32.to_le_bytes());
+        h[56..58].copy_from_slice(&3_u16.to_le_bytes());
+        h[58..60].copy_from_slice(&(self.channels as u16).to_le_bytes());
+        h[60..64].copy_from_slice(&rate.to_le_bytes());
+        h[64..68].copy_from_slice(&byte_rate.to_le_bytes());
+        h[68..70].copy_from_slice(&block_align.to_le_bytes());
+        h[70..72].copy_from_slice(&32_u16.to_le_bytes());
+        h[74..78].copy_from_slice(b"fact");
+        h[78..82].copy_from_slice(&4_u32.to_le_bytes());
+        h[82..86].copy_from_slice(&short(self.frames));
+        h[86..90].copy_from_slice(b"data");
+        h[90..94].copy_from_slice(&short(data));
+        h
+    }
+
+    fn write_header(&mut self, sample_rate: f64) -> bool {
+        let h = self.header(sample_rate);
+        let Some(file) = self.file.as_mut() else { return false };
         file.seek(SeekFrom::Start(0)).is_ok() && file.write_all(&h).is_ok() && file.seek(SeekFrom::End(0)).is_ok()
     }
 }
@@ -633,6 +653,7 @@ struct WriterContext {
     sample_rate: f64,
     max_frames: u32,
     reserve: u64,
+    riff_limit: u64,
     disk_space: Option<fn(&Path) -> Option<u64>>,
     shared: Arc<Shared>,
 }
@@ -641,7 +662,7 @@ fn writer_main(a: &Active, x: &WriterContext) {
     let sample_rate = x.sample_rate;
     let max_frames = u64::from(x.max_frames);
     let mut status = lock_unpoisoned(&a.status).clone();
-    let mut files: Vec<Wav> = a.rings.iter().map(|r| Wav { file: None, channels: r.channels, frames: 0 }).collect();
+    let mut files: Vec<Wav> = a.rings.iter().map(|r| Wav { file: None, channels: r.channels, frames: 0, riff_limit: x.riff_limit }).collect();
     let mut error = String::new();
     for (i, w) in files.iter_mut().enumerate() {
         if !error.is_empty() {
@@ -918,20 +939,22 @@ fn writer_main(a: &Active, x: &WriterContext) {
     *lock_unpoisoned(&a.status) = status;
 }
 
-/// Read a 32-bit float WAV file (any chunk order) safely without panicking on hostile input.
+/// Read a 32-bit float WAV or RF64 file (any chunk order) safely without panicking on hostile input.
 fn read_wav(path: &Path) -> Result<(Box<[f32]>, u32, f64), Error> {
     let fname = path.file_name().map_or_else(String::new, |n| n.to_string_lossy().into_owned());
     let not_wav = || Error::Invalid(format!("not a WAV file: {fname}"));
     let mut file = File::open(path).map_err(|_| not_wav())?;
     let mut riff = [0_u8; 12];
     file.read_exact(&mut riff).map_err(|_| not_wav())?;
-    if &riff[0..4] != b"RIFF" || &riff[8..12] != b"WAVE" {
+    let large = &riff[0..4] == b"RF64";
+    if !(large || &riff[0..4] == b"RIFF") || &riff[8..12] != b"WAVE" {
         return Err(not_wav());
     }
     let mut format = 0_u16;
     let mut bits = 0_u16;
     let mut channels = 0_u32;
     let mut rate = 0.0_f64;
+    let mut data_size = None; // RF64: ds64's, for a data chunk whose own size is u32::MAX
     let mut head = [0_u8; 8];
     while file.read_exact(&mut head).is_ok() {
         let size = u32::from_le_bytes([head[4], head[5], head[6], head[7]]);
@@ -952,13 +975,20 @@ fn read_wav(path: &Path) -> Result<(Box<[f32]>, u32, f64), Error> {
             if file.seek(SeekFrom::Current(skip as i64)).is_err() {
                 break;
             }
+        } else if large && &head[0..4] == b"ds64" && size >= 28 {
+            let mut d = [0_u8; 16];
+            if file.read_exact(&mut d).is_err() || file.seek(SeekFrom::Current(i64::from(size - 16).saturating_add(pad as i64))).is_err() {
+                break;
+            }
+            data_size = Some(u64::from_le_bytes([d[8], d[9], d[10], d[11], d[12], d[13], d[14], d[15]]));
         } else if &head[0..4] == b"data" {
             if format != 3 || bits != 32 || channels == 0 {
                 return Err(Error::Invalid(format!("not a 32-bit float WAV: {fname}")));
             }
             let at = file.stream_position().map_err(|_| not_wav())?;
             let end = file.seek(SeekFrom::End(0)).map_err(|_| not_wav())?;
-            let bytes = u64::from(size).min(end.saturating_sub(at));
+            let size = data_size.filter(|_| size == u32::MAX).unwrap_or(u64::from(size));
+            let bytes = size.min(end.saturating_sub(at));
             if bytes > (1_u64 << 30) {
                 return Err(Error::Invalid(format!("too long to play back here: {fname}")));
             }
@@ -999,6 +1029,7 @@ pub struct Recorder {
     ring_seconds: f64,
     retro_seconds: f64,
     reserve: u64,
+    riff_limit: u64,
     disk_space: Option<fn(&Path) -> Option<u64>>,
     committed: AtomicU64,
     next_take: u32,
@@ -1068,6 +1099,7 @@ impl Recorder {
             ring_seconds: 10.0,
             retro_seconds: 0.0,
             reserve: 64_u64 << 20,
+            riff_limit: u64::from(u32::MAX),
             disk_space: None,
             committed: AtomicU64::new(0),
             next_take: 1,
@@ -1341,6 +1373,7 @@ impl Recorder {
             sample_rate: self.sample_rate,
             max_frames: self.max_frames,
             reserve: self.reserve,
+            riff_limit: self.riff_limit,
             disk_space: self.disk_space,
             shared: Arc::clone(&self.shared),
         };
@@ -1490,6 +1523,11 @@ impl Recorder {
     #[cfg(test)]
     fn set_disk_reserve(&mut self, bytes: u64) {
         self.reserve = bytes;
+    }
+
+    /// For tests: the size past which a take's file is RF64, 4 GiB otherwise.
+    pub fn set_riff_limit(&mut self, bytes: u64) {
+        self.riff_limit = bytes;
     }
 
     /// Sets the function used by the writer thread to query available bytes on a directory's drive.
@@ -2031,7 +2069,7 @@ mod tests {
         assert!(matches!(rec.play(1, Some(&huge)), Err(Error::Invalid(_))));
         // Wrong sample rate
         let wrong_rate = dir.join("44100.wav");
-        let mut w = Wav { file: Some(File::create(&wrong_rate).unwrap()), channels: 1, frames: 0 };
+        let mut w = Wav { file: Some(File::create(&wrong_rate).unwrap()), channels: 1, frames: 0, riff_limit: u64::from(u32::MAX) };
         assert!(w.write_header(44_100.0));
         drop(w);
         assert!(matches!(rec.play(1, Some(&wrong_rate)), Err(Error::Invalid(m)) if m.contains("44100")));
@@ -2084,6 +2122,63 @@ mod tests {
         assert!((l[0] - 0.75).abs() < 1e-6);
         assert!((r[0] - (-0.75)).abs() < 1e-6);
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// #875: past what a RIFF header holds (lowered here), the file goes on as RF64 and every frame is read back.
+    #[test]
+    fn a_take_past_the_riff_limit_is_rf64_and_reads_back_whole() {
+        let dir = temp_dir("rf64");
+        let (_graph, ga) = Graph::new(48_000.0, 128).unwrap();
+        let (mut rec, mut ra) = Recorder::new(48_000.0, 128);
+        let frames_at_limit = 1024_u64;
+        rec.set_riff_limit(WAV_HEADER as u64 - 8 + frames_at_limit * 8);
+        let tr = transport(120.0, 0.0, false);
+        let signal = |frame: u64| (frame + 1) as f32 / 65_536.0;
+        let mut t = 0_u64;
+        for (blocks, magic) in [(8_u64, b"RIFF"), (9, b"RF64"), (100, b"RF64")] {
+            let folder = dir.join(blocks.to_string());
+            let id = rec.start(&folder, &stereo_output_taps(), "", Start::default()).unwrap();
+            for b in 0..blocks {
+                let mut l: [f32; 128] = std::array::from_fn(|i| signal(b * 128 + i as u64));
+                let mut r = l.map(|v| -v);
+                ra.begin(t, &tr);
+                ra.end(&ga, &[], &[l.as_mut_ptr(), r.as_mut_ptr()], 128);
+                t += 128;
+            }
+            rec.stop();
+            let done = wait_done(&mut rec, id);
+            assert_eq!((done.state.as_str(), done.frames), ("done", blocks * 128), "{}", done.error);
+            let file = folder.join("Main.wav");
+            let bytes = fs::read(&file).unwrap();
+            assert_eq!(&bytes[..4], magic, "{blocks} blocks");
+            assert_eq!(bytes.len(), WAV_HEADER + blocks as usize * 128 * 8);
+            // What follows the audio is not audio: the header alone says where it ends.
+            fs::OpenOptions::new().append(true).open(&file).and_then(|mut f| f.write_all(b"LIST\x08\0\0\0INFOmore")).unwrap();
+            let (samples, channels, _) = read_wav(&file).unwrap();
+            assert_eq!((samples.len() as u64, channels), (blocks * 128 * 2, 2));
+            assert!((0..blocks * 128).all(|i| samples[i as usize * 2] == signal(i) && samples[i as usize * 2 + 1] == -signal(i)), "every frame");
+        }
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// The header at the true limit and past it, with no 4 GiB written: a RIFF's sizes to the last frame they hold, then
+    /// ds64's (EBU Tech 3306: RIFF size, data size, sample count).
+    #[test]
+    fn the_header_past_4_gib_has_the_64_bit_sizes() {
+        let last = (u64::from(u32::MAX) - (WAV_HEADER as u64 - 8)) / 8;
+        for (frames, large) in [(last, false), (last + 1, true), (48_000 * 3600 * 12, true)] {
+            let h = Wav { file: None, channels: 2, frames, riff_limit: u64::from(u32::MAX) }.header(48_000.0);
+            let short = |at: usize| u64::from(u32::from_le_bytes(h[at..at + 4].try_into().unwrap()));
+            let long = |at: usize| u64::from_le_bytes(h[at..at + 8].try_into().unwrap());
+            let sizes = [frames * 8 + 86, frames * 8, frames];
+            assert_eq!((&h[..4], &h[12..16]), if large { (&b"RF64"[..], &b"ds64"[..]) } else { (&b"RIFF"[..], &b"JUNK"[..]) });
+            if large {
+                assert_eq!([long(20), long(28), long(36)], sizes);
+                assert_eq!([short(4), short(90), short(82)], [u64::from(u32::MAX); 3]);
+            } else {
+                assert_eq!([short(4), short(90), short(82)], sizes);
+            }
+        }
     }
 
     #[test]

@@ -199,15 +199,23 @@ fn wav(f: &mut File_) -> Result<Audio, String> {
     let mut align = 0u32;
     let mut data: Option<(u64, u64)> = None;
     let mut format = false;
+    let large = f.read(0, 4)? == b"RF64";
+    let mut data_size = None; // RF64 (past 4 GiB): the ds64 chunk's, for a data chunk whose own size is u32::MAX
     let mut at = 12u64;
     let mut n = 0;
     while at + 8 <= f.size && n < 4096 {
         let c = f.read(at, 8)?;
         let id = &c[0..4];
-        let size = u64::from(le(&c, 4, 4)?);
+        let mut size = u64::from(le(&c, 4, 4)?);
         let body = at + 8;
         if id == b"data" {
+            if size == u64::from(u32::MAX) {
+                size = data_size.unwrap_or(size).min(f.size - body);
+            }
             data = Some((body, std::cmp::min(size, f.size - body)));
+        } else if large && id == b"ds64" && size >= 28 {
+            let b = f.read(body, 16)?;
+            data_size = Some(u64::from(le(&b, 8, 4)?) | (u64::from(le(&b, 12, 4)?) << 32));
         } else if id == b"fmt " && size >= 16 {
             let b = f.read(body, 16)?;
             a.channels = le(&b, 2, 2)?;
@@ -474,7 +482,7 @@ fn audio(path: &Path) -> Result<Vec<u8>, String> {
     }
     let head = f.read(0, 12)?;
     let a;
-    if &head[0..4] == b"RIFF" && &head[8..12] == b"WAVE" {
+    if (&head[0..4] == b"RIFF" || &head[0..4] == b"RF64") && &head[8..12] == b"WAVE" {
         a = wav(&mut f)?;
     } else if &head[0..4] == b"FORM" && (&head[8..12] == b"AIFF" || &head[8..12] == b"AIFC") {
         a = aiff(&mut f)?;

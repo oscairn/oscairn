@@ -286,3 +286,25 @@ fn the_extractor_answers_what_the_cpp_did() {
     // An extractor it does not have.
     assert!(extract("nope", &scratch.file("one.wav", &wav("One", &[0; 4]))).is_err());
 }
+
+/// #875: a take past 4 GiB is RF64, its sizes in the ds64 chunk. The same audio has the same identity and length.
+#[test]
+fn an_rf64_file_is_read_by_its_64_bit_sizes() {
+    let scratch = Scratch::new();
+    let audio = [7u8; 400];
+    let plain = wav("One", &audio);
+    let mut large = b"RF64\xff\xff\xff\xffWAVEds64".to_vec();
+    large.extend(le(28, 4));
+    for size in [plain.len() as u32 + 28, audio.len() as u32, 100] {
+        large.extend(u64::from(size).to_le_bytes());
+    }
+    large.extend(le(0, 4));
+    let sized = [b"data".to_vec(), le(400, 4)].concat();
+    let at = plain.windows(8).position(|w| w == sized).unwrap();
+    large.extend(&plain[12..at + 4]);
+    large.extend([0xff; 4]);
+    large.extend(audio);
+    large.extend(b"LIST\x04\0\0\0more"); // after the audio, and not of it
+    let answer = |name: &str, bytes: &[u8]| extract("audio", &scratch.file(name, bytes)).unwrap();
+    assert_eq!(answer("large.wav", &large).escape_ascii().to_string(), answer("plain.wav", &plain).escape_ascii().to_string());
+}

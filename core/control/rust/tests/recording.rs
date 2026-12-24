@@ -401,13 +401,14 @@ fn read_wav(path: &Path) -> Wav {
     let b = fs::read(path).unwrap_or_default();
     let u32_at = |at: usize| b.get(at..at + 4).map_or(0, |v| u32::from_le_bytes([v[0], v[1], v[2], v[3]]));
     let u16_at = |at: usize| b.get(at..at + 2).map_or(0, |v| u16::from_le_bytes([v[0], v[1]]));
-    if b.len() < 58 || &b[0..4] != b"RIFF" || &b[8..12] != b"WAVE" || &b[50..54] != b"data" {
+    // RIFF, then room for RF64's ds64, fmt, fact and data.
+    if b.len() < 94 || &b[0..4] != b"RIFF" || &b[8..16] != b"WAVEJUNK" || &b[86..90] != b"data" {
         return Wav { channels: 0, rate: 0, samples: Vec::new(), valid: false };
     }
-    let (channels, bytes) = (u16_at(22), u32_at(54) as usize);
-    let valid = u16_at(20) == 3 && u16_at(34) == 32 && u32_at(4) as usize == 50 + bytes && b.len() == 58 + bytes && u32_at(46) as usize * usize::from(channels) * 4 == bytes;
-    let samples = b[58..].chunks_exact(4).map(|v| f32::from_le_bytes([v[0], v[1], v[2], v[3]])).collect();
-    Wav { channels, rate: u32_at(24), samples, valid }
+    let (channels, bytes) = (u16_at(58), u32_at(90) as usize);
+    let valid = u16_at(56) == 3 && u16_at(70) == 32 && u32_at(4) as usize == 86 + bytes && b.len() == 94 + bytes && u32_at(82) as usize * usize::from(channels) * 4 == bytes;
+    let samples = b[94..].chunks_exact(4).map(|v| f32::from_le_bytes([v[0], v[1], v[2], v[3]])).collect();
+    Wav { channels, rate: u32_at(60), samples, valid }
 }
 /// A Standard MIDI File's tracks: (tick, bytes) of each event, metas left out but the tempo.
 fn read_midi(path: &Path) -> Vec<Vec<(u32, Vec<u8>)>> {

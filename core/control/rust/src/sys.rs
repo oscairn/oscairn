@@ -447,7 +447,7 @@ mod unix {
 mod windows {
     use super::{Identity, PollFd};
     use oscairn_private_file::{descriptor, user_sddl};
-    pub use oscairn_private_file::{private_file, random, write_private_file};
+    pub use oscairn_private_file::{disk_space, private_file, random, write_private_file};
     use std::io;
     use std::io::Write;
     use std::os::windows::ffi::OsStrExt;
@@ -729,20 +729,6 @@ mod windows {
     /// As on macOS: 0 (plugin_host.cpp).
     pub fn worker_code_bytes(_program: &Path) -> u64 {
         0
-    }
-
-    /// Available bytes (for the caller) and total capacity of the filesystem holding `path`
-    /// (`std::filesystem::space`).
-    pub fn disk_space(path: &Path) -> io::Result<(u64, u64)> {
-        use windows_sys::Win32::Storage::FileSystem::GetDiskFreeSpaceExW;
-        let wide: Vec<u16> = path.as_os_str().encode_wide().chain(std::iter::once(0)).collect();
-        let mut available: u64 = 0;
-        let mut capacity: u64 = 0;
-        // SAFETY: `wide` is NUL-terminated UTF-16 and the out pointers are valid writable `u64`s.
-        if unsafe { GetDiskFreeSpaceExW(wide.as_ptr(), &mut available, &mut capacity, std::ptr::null_mut()) } == 0 {
-            return Err(io::Error::last_os_error());
-        }
-        Ok((available, capacity))
     }
 
     /// The plain file `asked`, for reading, if it is in the folder `base`: where the opened file is decides, not its name.

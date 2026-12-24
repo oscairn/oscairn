@@ -3,7 +3,7 @@ name = "oscairn-private-file"
 version = "0.1.0"
 edition = "2021"
 license = "AGPL-3.0-or-later"
-description = "Files only this user can read, on Windows: the calls the package tools (which forbid unsafe code) and the control layer share"
+description = "Files only this user can read and a drive's free space, on Windows: the calls the package tools (which forbid unsafe code) and the control layer share"
 publish = false
 
 [target.'cfg(windows)'.dependencies]

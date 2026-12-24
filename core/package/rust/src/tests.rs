@@ -842,7 +842,6 @@ fn a_package_is_refused_before_staging_when_there_is_not_room() {
     refused(&olib, &t.0, &Selection { room: Some(0), ..everything() }, "there is not room for it");
 }
 
-#[cfg(unix)]
 #[test]
 fn the_free_room_is_read_from_the_file_system() {
     let t = Temp::new();

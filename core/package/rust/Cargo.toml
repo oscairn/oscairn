@@ -35,7 +35,7 @@ sha2 = { version = "0.10", default-features = false, features = ["asm"] }
 [target.'cfg(unix)'.dependencies]
 rustix = { version = "1.1", default-features = false, features = ["fs", "std"] }
 
-# oscairn-sign's keys: a file only this user can read, and random bytes (std has neither there).
+# oscairn-sign's keys: a file only this user can read, and random bytes; and the free room (src/space.rs). std has none of them there.
 [target.'cfg(windows)'.dependencies]
 oscairn-private-file = { path = "../../private-file/rust" }
 

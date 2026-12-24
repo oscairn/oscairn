@@ -412,8 +412,7 @@ fn hostile_paths_are_refused_and_nothing_is_written() {
         (format!("{zero} 0 recordings/a/b\n{zero} 0 recordings/a/b"), "damaged at"),
         ("XY 0 recordings/a/b".to_owned(), "damaged at"),
         ("one two".to_owned(), "damaged"),
-        // Windows' free space is not read yet (space.rs): refused there by its hash.
-        (format!("{zero} 18446744073709551615 recordings/a/b"), if cfg!(unix) { "not enough room" } else { "not what its listing says" }),
+        (format!("{zero} 18446744073709551615 recordings/a/b"), "not enough room"),
         // A file where another has a folder.
         (format!("{zero} 0 recordings/a/b\n{zero} 0 recordings/a/b/c"), "recordings"),
     ] {

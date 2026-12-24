@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! The room free where a package is staged, as the installers read it (`std::filesystem::space`'s
-//! `available`: the bytes this user may still write). None where it cannot be read, or not known here.
+//! `available`: the bytes this user may still write). None where it cannot be read.
 use std::path::Path;
 
 /// The bytes free on the drive holding `path`, which must exist, or None when they cannot be read.
@@ -10,9 +10,8 @@ pub fn available(path: &Path) -> Option<u64> {
     Some(v.f_bavail.saturating_mul(v.f_frsize))
 }
 
-/// Windows: not read here; the C++ installer passes the room it reads (readPackage4, package4.cpp).
-/// shortcut: the Rust Session on Windows stages unchecked; read it here (GetDiskFreeSpaceExW) when it ships there.
-#[cfg(not(unix))]
-pub fn available(_path: &Path) -> Option<u64> {
-    None
+/// The same on Windows, through the crate that may call the system (this one forbids unsafe code).
+#[cfg(windows)]
+pub fn available(path: &Path) -> Option<u64> {
+    oscairn_private_file::disk_space(path).ok().map(|(available, _)| available)
 }

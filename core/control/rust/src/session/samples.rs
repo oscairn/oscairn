@@ -387,6 +387,7 @@ pub fn resolve(root: &Path, handler: &str, id: &str) -> Result<String, String> {
 }
 
 #[cfg(test)]
+#[allow(clippy::indexing_slicing)]
 mod tests {
     use super::*;
     use crate::session::assets;
@@ -507,6 +508,52 @@ mod tests {
         assert!(check_waveforms(&[good, renamed]).is_err_and(|e| e == format!("the waveform {A}.owf is refused: its id is not its name")));
         let cut = write(&root.0, &format!("in/{B}.owf"), b"OPWF")?;
         assert!(check_waveforms(&[cut]).is_err_and(|e| e.contains("it is not a valid waveform: SP_ERR_WF_LENGTH (67)")));
+        Ok(())
+    }
+
+    // A process stopped in the middle of an append, after its records or after half its trailer: the earlier records stay whole, its own are cut
+    // away at the next start, and the sample installs afterwards.
+    #[test]
+    fn an_append_stopped_after_its_records_or_half_its_trailer_is_cut_back_and_installs_afterwards() -> Result<(), String> {
+        for point in ["records", "trailer"] {
+            let root = TestDir::new()?;
+            let (a, b) = (write(&root.0, &format!("in/{A}.osp"), &pack_file(PACK_PARTS))?, write(&root.0, &format!("in/{B}.osp"), &pack_file(B_PARTS))?);
+            install_samples(&root.0, std::slice::from_ref(&a))?;
+            let file = root.0.join("samples/pack-000001.osp");
+            let before = fs::read(&file).map_err(|e| e.to_string())?;
+            install_samples(&root.0, std::slice::from_ref(&b))?;
+            let after = fs::read(&file).map_err(|e| e.to_string())?;
+            let trailer = pack::trailer_len(2).map_err(|e| status(e.code()))?;
+            assert!(after.len() > before.len() + trailer, "the append wrote its records and a trailer");
+            // What SIGKILL leaves, in a folder no process has read yet.
+            let killed = TestDir::new()?;
+            let torn = after.len() - if point == "records" { trailer } else { trailer / 2 };
+            let torn_file = write(&killed.0, "samples/pack-000001.osp", &after[..torn])?;
+            assert!(torn_file.metadata().is_ok_and(|m| m.len() as usize > before.len()), "it left a torn tail after its {point}");
+            assert_eq!(locate(&killed.0, B)?, None, "the killed append's sample is not there after its {point}");
+            assert!(locate(&killed.0, A)?.is_some(), "the earlier records are whole");
+            assert!(fs::read(&torn_file).is_ok_and(|b| b == before), "the torn tail is cut back to the last commit");
+            let b = write(&killed.0, &format!("in/{B}.osp"), &pack_file(B_PARTS))?;
+            assert_eq!(install_samples(&killed.0, &[b])?, 1, "and the sample installs after that");
+            assert!(locate(&killed.0, B)?.is_some());
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn a_waveform_installs_once_and_one_failing_its_check_inside_is_refused() -> Result<(), String> {
+        let root = TestDir::new()?;
+        let good = write(&root.0, &format!("in/{WAVE}.owf"), &from_hex(WAVE_BYTES))?;
+        install_waveforms(&root.0, std::slice::from_ref(&good))?;
+        let kept = root.0.join(format!("waveforms/{WAVE}.owf"));
+        fs::write(&kept, b"already here").map_err(|e| e.to_string())?;
+        install_waveforms(&root.0, std::slice::from_ref(&good))?;
+        assert_eq!(fs::read(&kept).map_err(|e| e.to_string())?, b"already here", "a second install adds nothing");
+        let mut bytes = from_hex(WAVE_BYTES);
+        bytes[22] = 0x7f;
+        let broken = write(&root.0, &format!("in2/{WAVE}.owf"), &bytes)?;
+        let refused = check_waveforms(&[broken]);
+        assert!(refused.as_ref().is_err_and(|e| e.contains("not a valid waveform")), "{refused:?}");
         Ok(())
     }
 }

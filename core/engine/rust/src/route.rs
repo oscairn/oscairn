@@ -1032,4 +1032,323 @@ mod tests {
         assert_eq!(shape(1.5, 37.0 / 127.0), 0x3fc4_20d7_e5a4_af40); // macOS's pow: ...3f
         assert_eq!(shape(2.0, 119.0 / 127.0), 0x3fec_1871_63c9_9737); // x * x; macOS's pow: ...36
     }
+
+    use super::*;
+    use std::cell::Cell;
+    use std::ptr::NonNull;
+
+    /// One route played alone, as core/engine/tests/note_routing.cpp drove NoteRoute: its next note ID and everything it emitted.
+    struct Rig {
+        route: Box<NoteRoute>,
+        id: u32,
+        out: Vec<Event>,
+    }
+    impl Rig {
+        fn new(ports: u32, clap_ports: u16, fade: u32) -> Rig {
+            Rig { route: Box::new(NoteRoute::new(ports, clap_ports, fade)), id: 1, out: Vec::new() }
+        }
+        fn handle(&mut self) -> Route {
+            Route(NonNull::from(&mut *self.route))
+        }
+        /// An event through the route, into `emit`.
+        fn with(&mut self, e: &Event, zones: Option<&Zones>, peers: &[Route], emit: &mut impl FnMut(&Event) -> bool) -> bool {
+            let me = self.handle();
+            let mut cx = Context { zones, source: UNTAGGED, draining: false, peers, budget: None };
+            route(&mut Routes(()), me, e, &mut self.id, emit, &mut cx)
+        }
+        /// An event through the route, kept in `out`.
+        fn go(&mut self, e: &Event, zones: Option<&Zones>) -> bool {
+            let mut out = std::mem::take(&mut self.out);
+            let ok = self.with(e, zones, &[], &mut |e| {
+                out.push(*e);
+                true
+            });
+            self.out = out;
+            ok
+        }
+        fn kinds_from(&self, from: usize, kind: u16) -> Vec<i16> {
+            self.out[from..].iter().filter(|e| e.kind() == kind).map(|e| e.address(NOTE_ID).3).collect()
+        }
+    }
+    fn note_end() -> Event {
+        let mut e = Event::header(NOTE_SIZE, 0, CORE_SPACE, NOTE_END, 0);
+        e.set_address(NOTE_ID, -1, -1, -1, -1);
+        e
+    }
+    fn limit(max_notes: u16) -> Zones {
+        Zones::of(&[Zone { max_notes, ..Zone::new([0, 127], [0.0, 1.0], 0xffff, 0, 1.0, 0.0) }])
+    }
+
+    // An instrument that never sends NOTE_END: a full route gives its oldest released note up for a new one, so no note is refused.
+    #[test]
+    fn released_notes_no_instrument_ended_never_use_up_the_slots() {
+        let mut r = Rig::new(1, 1, 0);
+        let mut all = true;
+        for i in 0..3000 {
+            all = r.with(&Event::note(true, (i % 128) as i16, 1.0, 0, 0, 0), None, &[], &mut |_| true) && all;
+            all = r.with(&Event::note(false, (i % 128) as i16, 0.0, 0, 0, 0), None, &[], &mut |_| true) && all;
+        }
+        assert!(all, "3,000 notes played and released with no NOTE_END: none refused");
+        assert!(r.route.live() as usize <= SLOTS);
+        assert!(r.with(&Event::note(true, 61, 1.0, 0, 0, 0), None, &[], &mut |_| true));
+        assert_eq!(r.route.used.and(r.route.held).iter().filter(|&i| r.route.slot(i).key == 61).count(), 1, "a new note still takes a slot, held");
+    }
+
+    // A full route of held notes whose voices all ended: a new note gives one slot up, its key's release first, and that key's later key-up sends nothing.
+    #[test]
+    fn a_full_route_of_ended_notes_frees_one_with_its_release_first() {
+        let fill = |r: &mut Rig| {
+            for i in 0..512 {
+                r.with(&Event::note(true, (i % 128) as i16, 1.0, 0, (i / 128) as i16, 0), None, &[], &mut |_| true);
+            }
+            r.route.ended(&note_end());
+            assert_eq!(r.route.live(), 512);
+            assert_eq!(r.route.used.and(r.route.held).and(r.route.ended).count(), 512, "512 held notes, every voice ended");
+        };
+        let mut r = Rig::new(1, 1, 0);
+        fill(&mut r);
+        assert!(r.go(&Event::note(true, 100, 1.0, 5, 9, 0), None), "a note into a full route of ended notes sounds");
+        assert_eq!((r.out.len(), r.out[0].kind(), r.out[1].kind()), (2, NOTE_OFF, NOTE_ON), "one release, then the new note-on");
+        let (id, _, channel, key) = r.out[0].address(NOTE_ID);
+        assert!(r.out[0].time() == 5 && (1..=512).contains(&id), "the release is at the new note's time, with the freed note's ID");
+        assert_eq!(r.route.live(), 512, "the freed slot took the new note");
+        r.out.clear();
+        assert!(r.go(&Event::note(false, key, 0.0, 6, channel, 0), None) && r.out.is_empty(), "the freed key's later key-up sends nothing");
+        // The output refuses the release: the slot stays and, with nothing released to take, the note is refused as before.
+        let mut refused = Rig::new(1, 1, 0);
+        fill(&mut refused);
+        let mut offers = 0;
+        let ok = refused.with(&Event::note(true, 100, 1.0, 5, 9, 0), None, &[], &mut |e| {
+            offers += 1;
+            e.kind() != NOTE_OFF
+        });
+        assert!(!ok && offers == 1, "a refused release: the note is refused, once");
+        assert_eq!(refused.route.used.and(refused.route.held).and(refused.route.ended).count(), 512, "and every ended note keeps its slot");
+    }
+
+    // A destination note ID is assigned, and what is addressed to the source's ID reaches the note by it.
+    #[test]
+    fn what_is_addressed_to_a_note_reaches_it_by_the_destination_id() {
+        let mut r = Rig::new(1, 1, 0);
+        r.id = 40;
+        let mut on = Event::note(true, 60, 1.0, 0, 0, 0);
+        on.set_address(NOTE_ID, 7, 0, 0, 60);
+        assert!(r.go(&on, None), "assign destination note ID");
+        assert_eq!(r.out[0].address(NOTE_ID).0, 40);
+        assert!(r.go(&Event::midi(0xa0, 60, 100, 0), None), "scope raw poly pressure to owned notes");
+        assert_eq!(r.out[1].address(EXPR_NOTE).0, 40, "pressure uses remapped ID");
+        let mut parameter = Event::header(PARAM_SIZE, 0, CORE_SPACE, PARAM_VALUE, 0);
+        parameter.set_address(PARAM_NOTE, 7, 0, 0, 60);
+        assert!(r.go(&parameter, None));
+        assert_eq!(r.out[2].address(PARAM_NOTE).0, 40, "per-note parameter uses remapped ID");
+        parameter.set_address(PARAM_NOTE, -1, 0, 0, -1);
+        assert!(r.go(&parameter, None));
+        assert_eq!(r.out[3].address(PARAM_NOTE).0, -1, "channel-wide parameter remains channel-wide");
+        let mut off = Event::note(false, 60, 0.37, 0, 0, 0);
+        off.set_address(NOTE_ID, 7, 0, 0, 60);
+        assert!(r.go(&off, None), "release velocity delivered");
+        assert_eq!((r.out[4].f64_at(NOTE_VELOCITY), r.out[4].address(NOTE_ID).0), (0.37, 40), "release velocity preserved while remapping ID");
+        assert!(r.go(&Event::midi(0xb0, 64, 37, 0), None));
+        assert!(r.out[5].kind() == MIDI && r.out[5].midi_bytes().1[2] == 37, "half-pedal value reaches plugin unchanged");
+        let mut out = std::mem::take(&mut r.out);
+        assert!(r.route.retire(&[[91; 16]; 16], &mut |e| {
+            out.push(*e);
+            true
+        }));
+        assert_eq!(out.last().map(|e| e.midi_bytes().1[2]), Some(91), "retirement restores remaining route pedal value");
+    }
+
+    // A note limit of two: a third note chokes the oldest released note before any held one, then the oldest held; a stolen note's release goes nowhere.
+    #[test]
+    fn a_note_limit_takes_the_released_note_first_then_the_oldest_and_spares_the_melody_and_bass() {
+        let mut r = Rig::new(1, 1, 0);
+        let two = limit(2);
+        r.go(&Event::note(true, 60, 1.0, 0, 0, 0), Some(&two));
+        r.go(&Event::note(true, 62, 1.0, 0, 0, 0), Some(&two));
+        r.go(&Event::note(false, 62, 0.0, 0, 0, 0), Some(&two)); // the newer note released, still sounding until the synth ends it
+        assert!(r.kinds_from(0, NOTE_CHOKE).is_empty(), "two notes fit");
+        let mut mark = r.out.len();
+        r.go(&Event::note(true, 64, 1.0, 0, 0, 0), Some(&two));
+        assert_eq!(r.kinds_from(mark, NOTE_CHOKE), [62], "the third note chokes the released note, though the held one is older");
+        mark = r.out.len();
+        r.go(&Event::note(true, 65, 1.0, 0, 0, 0), Some(&two));
+        assert_eq!(r.kinds_from(mark, NOTE_CHOKE), [60], "then the oldest held note");
+        mark = r.out.len();
+        r.go(&Event::note(false, 60, 0.0, 0, 0, 0), Some(&two));
+        assert_eq!(r.out.len(), mark, "a stolen note's release goes nowhere");
+        mark = r.out.len();
+        r.go(&Event::note(true, 67, 1.0, 0, 0, 0), Some(&limit(0)));
+        assert!(r.kinds_from(mark, NOTE_CHOKE).is_empty(), "no limit, no chokes");
+        // Melody and bass: with three held, a fourth spares the highest and lowest keys.
+        let mut spare = Rig::new(1, 1, 0);
+        let three = limit(3);
+        for key in [48, 60, 72] {
+            spare.go(&Event::note(true, key, 1.0, 0, 0, 0), Some(&three));
+        }
+        mark = spare.out.len();
+        spare.go(&Event::note(true, 64, 1.0, 0, 0, 0), Some(&three));
+        assert_eq!(spare.kinds_from(mark, NOTE_CHOKE), [60], "the oldest held note goes unless it is the bass or the melody");
+    }
+
+    // The steal fade: the stolen note's volume falls in even steps from where it was set, across blocks, then it is choked; its own volume expressions no longer reach it.
+    #[test]
+    fn a_stolen_note_fades_in_even_steps_across_blocks_then_is_choked() {
+        let mut r = Rig::new(1, 1, 240);
+        let one = limit(1);
+        let volume = |value: f64, time: u32| {
+            let mut v = Event::header(NOTE_SIZE, time, CORE_SPACE, NOTE_EXPRESSION, 0);
+            v.set_i32(EXPR_ID, VOLUME);
+            v.set_address(EXPR_NOTE, -1, -1, -1, 60);
+            v.set_f64(EXPR_VALUE, value);
+            v
+        };
+        r.go(&Event::note(true, 60, 1.0, 0, 0, 0), Some(&one));
+        r.go(&volume(0.5, 0), Some(&one));
+        r.out.clear();
+        r.go(&Event::note(true, 62, 1.0, 100, 0, 0), Some(&one));
+        assert!(r.out.len() == 1 && r.out[0].kind() == NOTE_ON, "the new note plays at once; nothing is cut");
+        r.go(&volume(1.0, 110), Some(&one));
+        assert_eq!(r.out.len(), 1, "the stolen note's own volume no longer reaches it");
+        // Blocks of 128 frames: the fade starts at 100 and ends at 340, in the third block.
+        let (mut steps, mut choked_at) = (Vec::new(), 0u64);
+        for block in 0..4u64 {
+            let mut out = Vec::new();
+            assert!(r.route.fade(128, &mut |e| {
+                out.push(*e);
+                true
+            }));
+            r.route.advance(128);
+            for e in out {
+                let at = block * 128 + u64::from(e.time());
+                assert!(e.time() < 128, "steps fall inside the block");
+                if e.kind() == NOTE_CHOKE {
+                    assert_eq!(e.address(NOTE_ID).3, 60, "the old note is choked");
+                    choked_at = at;
+                } else {
+                    assert_eq!((e.address(EXPR_NOTE).0, e.address(EXPR_NOTE).3), (1, 60), "steps address the old note");
+                    steps.push((at, e.f64_at(EXPR_VALUE)));
+                }
+            }
+        }
+        assert!(steps.len() == usize::from(FADE_STEPS) && steps[0].0 == 100 && (steps[0].1 - 0.5 * 7.0 / 8.0).abs() < 1e-9 && steps[7].1 == 0.0, "eight steps down from its volume to silence");
+        for w in steps.windows(2) {
+            assert!(w[1].0 == w[0].0 + 30 && w[1].1 < w[0].1, "evenly spaced, falling");
+        }
+        assert_eq!(choked_at, 340, "then choked when the fade ends");
+    }
+
+    // A part's zones changing while the pedal holds a released note: the pedal-up ends that note even where the new zones no longer pass its channel.
+    #[test]
+    fn a_pedal_up_ends_the_note_the_old_zones_played_and_a_pedal_down_stays_zone_filtered() {
+        let mut r = Rig::new(16, 0, 0); // a MIDI destination: it ends notes itself, on the pedal-up
+        let channel = |c: u16| Zones::of(&[Zone::new([0, 127], [0.0, 1.0], 1 << c, 0, 1.0, 0.0)]);
+        let (first, second) = (channel(0), channel(1));
+        let (key_on, key_off, down, up) = (Event::midi(0x90, 60, 127, 0), Event::midi(0x80, 60, 0, 0), Event::midi(0xb0, 64, 127, 0), Event::midi(0xb0, 64, 0, 0));
+        assert!(r.go(&key_on, Some(&first)), "a note out through channel 1's zone");
+        assert!(r.go(&down, Some(&first)), "pedal down through channel 1's zone");
+        assert!(r.go(&key_off, Some(&first)), "the key's release reaches the device");
+        assert_eq!(r.route.sounding(), 1, "the pedal sustains it");
+        let mark = r.out.len();
+        assert!(r.go(&up, Some(&second)), "the pedal-up passes zones that no longer take channel 1");
+        assert_eq!(r.route.sounding(), 0, "the pedal-up ends the sustained note the old zones played");
+        assert!(r.out.len() == mark + 1 && r.out[mark].kind() == MIDI && r.out[mark].midi_bytes().1[2] == 0, "and the device is told the pedal is up");
+        let mark = r.out.len();
+        assert!(r.go(&down, Some(&second)), "a pedal-down on a channel the zones do not pass");
+        assert_eq!(r.out.len(), mark, "stays dropped: only the pedal-up joins the releases");
+    }
+
+    // The held-key mask a harmony reads is kept as notes come and go, never rebuilt from the slots: after random events through every path that
+    // holds, lifts or lets a slot go, it matches a rescan. A CLAP route with and without a fade, sharing a note limit, and a MIDI one.
+    #[test]
+    fn the_held_keys_kept_match_a_rescan_after_random_events_through_every_path() {
+        let seed = Cell::new(7u32);
+        let next = |n: u32| {
+            seed.set(seed.get().wrapping_mul(1664525).wrapping_add(1013904223));
+            (seed.get() >> 8) % n
+        };
+        let mut rigs = [Rig::new(16, 0xffff, 64), Rig::new(16, 0xffff, 0), Rig::new(16, 0, 0)];
+        let peers = [rigs[0].handle(), rigs[1].handle()];
+        let zones = Zones::of(&[Zone { max_notes: 40, ..Zone::new([0, 127], [0.0, 1.0], 0xffff, 0, 1.0, 0.0) }, Zone::new([60, 127], [0.0, 1.0], 0xffff, 12, 1.0, 0.0)]);
+        let mut emit = |_: &Event| next(50) != 0; // now and then the destination is full
+        let agrees = |r: &NoteRoute| {
+            let (mut keys, mut counts) = ([0u64; 2], [0u16; 128]);
+            for i in r.used.and(r.held).iter() {
+                let k = r.slot(i).key;
+                if (0..128).contains(&k) {
+                    keys[k as usize / 64] |= 1 << (k % 64);
+                    counts[k as usize] += 1;
+                }
+            }
+            keys == r.held_keys && counts == r.held_count
+        };
+        let mut next_id = 1u32;
+        for step in 0..200_000 {
+            let n = next(3) as usize;
+            let (key, channel) = (40 + next(40) as i16, next(3) as i16);
+            let many = step / 20_000 % 2 == 1; // half the time notes pile up, to fill the slots
+            let r = &mut rigs[n];
+            r.id = next_id;
+            let with_peers: &[Route] = if n == 2 { &[] } else { &peers };
+            match next(12) {
+                0..=2 => {
+                    let time = next(128);
+                    r.with(&Event::note(true, key, 0.5, time, channel, 0), Some(&zones), with_peers, &mut emit);
+                }
+                3 | 4 => {
+                    let time = next(128);
+                    if !many {
+                        r.with(&Event::note(false, key, 0.0, time, channel, 0), Some(&zones), &[], &mut emit);
+                    }
+                }
+                5 => {
+                    let (velocity, time) = (1 + next(127) as u8, next(128));
+                    r.with(&Event::midi_at(0x90 | channel as u8, key as u8, velocity, time, 0), Some(&zones), &[], &mut emit);
+                }
+                6 => {
+                    let time = next(128);
+                    if !many {
+                        r.with(&Event::midi_at(0x80 | channel as u8, key as u8, 0, time, 0), Some(&zones), &[], &mut emit);
+                    }
+                }
+                7 => {
+                    let (value, time) = (if next(2) == 1 { 127 } else { 0 }, next(128));
+                    r.with(&Event::midi_at(0xb0 | channel as u8, 64, value, time, 0), Some(&zones), &[], &mut emit);
+                }
+                8 => {
+                    if next(20) == 0 {
+                        let (controller, time) = (if next(2) == 1 { 120 } else { 123 }, next(128));
+                        r.with(&Event::midi_at(0xb0 | channel as u8, controller, 0, time, 0), Some(&zones), &[], &mut emit);
+                    }
+                }
+                9 => {
+                    let mut e = Event::header(NOTE_SIZE, 0, CORE_SPACE, NOTE_END, 0);
+                    let id = if next(2) == 1 { next_id as i32 - 1 - next(64) as i32 } else { -1 };
+                    e.set_address(NOTE_ID, id, 0, channel, if next(4) != 0 { key } else { -1 });
+                    r.route.ended(&e);
+                }
+                10 => {
+                    let (i, steal, at) = (next(64) as usize, next(2) == 1, next(128));
+                    if r.route.used.has(i) {
+                        if steal {
+                            r.route.steal(i, at);
+                        } else {
+                            r.route.choke(i, at);
+                        }
+                    }
+                }
+                _ => {
+                    if next(500) == 0 {
+                        r.route.clear();
+                    } else if next(500) == 0 {
+                        r.route.retire(&[[0; 16]; 16], &mut emit);
+                    } else {
+                        r.route.fade(128, &mut emit);
+                        r.route.advance(128);
+                    }
+                }
+            }
+            next_id = next_id.max(r.id);
+            assert!(agrees(&rigs[n].route), "after step {step}, the held keys kept match a rescan of the slots");
+        }
+    }
 }

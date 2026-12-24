@@ -1272,4 +1272,76 @@ mod tests {
     extern "C" fn never_rest(_: *mut c_void, _: u32, _: u32) -> bool {
         false
     }
+
+    // harmony.cpp: what held keys read as. Chord types as oscairn-clap/harmony.h numbers them.
+    const MAJOR: u8 = 1;
+    const MINOR: u8 = 2;
+    const DIMINISHED: u8 = 3;
+    const AUGMENTED: u8 = 4;
+    const SUS2: u8 = 5;
+    const SUS4: u8 = 6;
+    const POWER: u8 = 7;
+    const MAJOR6: u8 = 8;
+    const MINOR6: u8 = 9;
+    const DOMINANT7: u8 = 10;
+    const MAJOR7: u8 = 11;
+    const MINOR7: u8 = 12;
+    const MINOR_MAJOR7: u8 = 13;
+    const HALF_DIMINISHED7: u8 = 14;
+    const DIMINISHED7: u8 = 15;
+    const AUGMENTED7: u8 = 16;
+    const DOMINANT7_SUS4: u8 = 17;
+    const ADD9: u8 = 18;
+    const MINOR_ADD9: u8 = 19;
+    const DOMINANT9: u8 = 20;
+    const MAJOR9: u8 = 21;
+    const MINOR9: u8 = 22;
+
+    #[test]
+    fn held_keys_read_as_their_chord_with_the_bass_first() {
+        let cases: [(&[usize], u8, u8, u8, &str); 34] = [
+            (&[60, 64, 67], 0, MAJOR, 0, "C major"),
+            (&[64, 67, 72], 0, MAJOR, 4, "C major, first inversion"),
+            (&[55, 60, 64], 0, MAJOR, 7, "C major, second inversion"),
+            (&[36, 52, 67, 72, 76], 0, MAJOR, 0, "C major spread and doubled"),
+            (&[57, 60, 64], 9, MINOR, 9, "A minor"),
+            (&[60, 64, 69], 9, MINOR, 0, "A minor, first inversion"),
+            (&[59, 62, 65], 11, DIMINISHED, 11, "B diminished"),
+            (&[60, 64, 68], 0, AUGMENTED, 0, "C augmented, on its bass"),
+            (&[64, 68, 72], 4, AUGMENTED, 4, "E augmented: the bass names the symmetric chord"),
+            (&[60, 62, 67], 0, SUS2, 0, "Csus2"),
+            (&[55, 60, 62], 7, SUS4, 7, "Gsus4, the same notes on G"),
+            (&[48, 55, 60], 0, POWER, 0, "C5"),
+            (&[60, 64, 67, 69], 0, MAJOR6, 0, "C6"),
+            (&[57, 60, 64, 67], 9, MINOR7, 9, "Am7, the same notes on A"),
+            (&[60, 63, 67, 69], 0, MINOR6, 0, "Cm6"),
+            (&[55, 59, 62, 65], 7, DOMINANT7, 7, "G7"),
+            (&[59, 62, 65, 67], 7, DOMINANT7, 11, "G7, first inversion"),
+            (&[53, 55, 59, 62], 7, DOMINANT7, 5, "G7, third inversion"),
+            (&[60, 64, 67, 71], 0, MAJOR7, 0, "Cmaj7"),
+            (&[62, 65, 69, 72], 2, MINOR7, 2, "Dm7"),
+            (&[60, 63, 67, 71], 0, MINOR_MAJOR7, 0, "Cm(maj7)"),
+            (&[59, 62, 65, 69], 11, HALF_DIMINISHED7, 11, "Bm7b5"),
+            (&[59, 62, 65, 68], 11, DIMINISHED7, 11, "Bdim7"),
+            (&[62, 65, 68, 71], 2, DIMINISHED7, 2, "Ddim7, the same notes on D"),
+            (&[60, 64, 68, 70], 0, AUGMENTED7, 0, "C7#5"),
+            (&[55, 60, 62, 65], 7, DOMINANT7_SUS4, 7, "G7sus4"),
+            (&[60, 62, 64, 67], 0, ADD9, 0, "Cadd9"),
+            (&[60, 62, 63, 67], 0, MINOR_ADD9, 0, "Cm(add9)"),
+            (&[48, 52, 58, 62, 67], 0, DOMINANT9, 0, "C9"),
+            (&[48, 52, 59, 62, 67], 0, MAJOR9, 0, "Cmaj9"),
+            (&[48, 51, 58, 62, 67], 0, MINOR9, 0, "Cm9"),
+            (&[60], 0, 0, 0, "one key"),
+            (&[62, 74], 0, 0, 2, "an octave"),
+            (&[60, 61, 62], 0, 0, 0, "a cluster"),
+        ];
+        for (keys, root, kind, bass, name) in cases.iter().copied().chain([(&[][..], 0, 0, 0, "no keys")]) {
+            let mut h = Harmony::default();
+            for k in keys {
+                h.held[k / 64] |= 1 << (k % 64);
+            }
+            recognize(&mut h);
+            assert!((h.chord_root, h.chord_type, h.chord_bass) == (root, kind, bass), "{name}: root {}, type {}, bass {}", h.chord_root, h.chord_type, h.chord_bass);
+        }
+    }
 }

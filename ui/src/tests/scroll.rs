@@ -9,7 +9,7 @@ use super::bar::play_on_the_shell;
 use super::library::rows;
 use super::owner::{drag_bar, scene};
 use super::*;
-use crate::{Bar, MenuState, PartState};
+use crate::{Bar, LibraryState, MenuState, PartState, PartsState};
 
 /// The Library list's offset and view, in thousandths of a row.
 fn offset(ui: &Shell) -> i32 {
@@ -267,4 +267,129 @@ fn a_finger_scrolls_a_dropdown() {
     assert_eq!((went, chosen.get()), ((end, 0), None), "to the end and back, nothing chosen");
     super::owner::finger_on(&ui, (w / 2., h / 2.), (w / 2., h / 2.), 0);
     assert!(chosen.get().is_some_and(|k| k > 0), "a tap chooses: {:?}", chosen.get());
+}
+
+/// Where the sidebar's entry `label` is in its view, the middle of the part that shows; none when it is not in view.
+pub(crate) fn side_place(ui: &Shell, label: &str) -> Option<(f32, f32)> {
+    let lib = ui.global::<LibraryState>();
+    let at = lib.get_side_rows().iter().position(|r| r.label == label)?;
+    let g = lib.get_side_geo().row_data(at)?;
+    Some((g.x + g.w / 2., (g.y.max(0.) + (g.y + g.h).min(lib.get_side_height())) / 2.))
+}
+
+/// A tap on the sidebar's entry `label`; false when it is not in view.
+pub(crate) fn tap_side(ui: &Shell, label: &str) -> bool {
+    side_place(ui, label).map(|(x, y)| ui.global::<LibraryState>().invoke_side_tapped_at(x, y)).is_some()
+}
+
+// The Setlist's slots as rows and as tiles (issue #838): the row cut at the foot is let go of the model when the view starts on
+// a whole row, which ended the drag that began on it.
+#[test]
+fn a_finger_scrolls_the_setlist_from_the_row_cut_at_its_foot() {
+    for (mode, n) in [("list", 40), ("grid", 100)] {
+        let mut f = super::setlist_bar::on_setlist(&format!("scroll-setlist-{mode}"), 1, mode, 1, n);
+        f.screen.resize(1280, 690);
+        f.screen.frame();
+        f.screen.frame();
+        let ui = f.screen.ui.clone_strong();
+        let t = ui.global::<crate::Theme>();
+        let s = ui.global::<crate::SetlistState>();
+        let made = |from: i32| {
+            s.invoke_scrolled(from);
+            s.get_slots().row_count()
+        };
+        let whole = made(0);
+        assert!(made(950) > whole, "{mode}: a row more in a view of {}", s.get_rows_view());
+        let across = if s.get_grid() { s.get_columns() } else { 1 };
+        let end = (n as i32 + across - 1) / across * 1000 - s.get_rows_view();
+        s.invoke_scrolled(950);
+        f.screen.frame();
+        let (w, h) = (1280. / ui.window().scale_factor(), ui.get_content_bottom());
+        let y = h - t.get_margin() - t.invoke_footer(true) - t.get_gap() - 3.; // the slots' foot, over the count line
+        let went = there_and_back(&ui, w / 3., y, end as f32 / 1000. * h, &|| s.get_offset());
+        assert_eq!(went, (end, 0), "{mode}: to the end and back");
+        assert_eq!(made(0), whole, "{mode}: the rows kept go once the finger is off");
+    }
+}
+
+// The Parts list the same way (issue #838), its shared buses' heading passing under the finger.
+#[test]
+fn a_finger_scrolls_the_parts_list_from_the_row_cut_at_its_foot() {
+    let mut graph = super::parts::parts_graph();
+    let part = graph["parts"][0].clone();
+    for i in 0..30 {
+        let mut p = part.clone();
+        p["id"] = json!(100 + i);
+        graph["parts"].as_array_mut().unwrap().insert(0, p);
+    }
+    let mut f = play_on_the_shell("scroll-parts", json!({"id": "p1", "name": "Grand", "unsaved": false}), graph);
+    let ui = f.screen.ui.clone_strong();
+    ui.global::<Bar>().invoke_action(5);
+    f.screen.frame();
+    f.screen.frame();
+    assert_eq!(ui.get_screen(), 9, "the Parts list");
+    let s = ui.global::<PartsState>();
+    let pitch = s.get_row_pitch();
+    let made = |from: f32| {
+        s.invoke_scrolled((from * 1000.) as i32);
+        s.get_rows().row_count()
+    };
+    // Where the view starts for one row more than it has from a whole row's top.
+    let from = (1..pitch as i32).rev().map(|o| o as f32).find(|&o| made(o) > made(0.)).expect("a place that shows a row more");
+    made(from);
+    f.screen.frame();
+    let t = ui.global::<crate::Theme>();
+    let end = s.get_total() as f32 - s.get_area_height();
+    let y = ui.get_content_top() + t.get_margin() + t.get_small() + t.get_pad_narrow() + t.get_gap() + s.get_area_height() - 2.;
+    let went = there_and_back(&ui, t.get_margin() + 60., y, end * 1.5, &|| s.get_offset());
+    assert!((went.0 as f32 - end * 1000.).abs() <= 1000. && went.1 == 0, "to the end ({end}) and back: {went:?}");
+    assert_eq!(ui.get_screen(), 9, "nothing opened");
+}
+
+// The Library's sidebar from the entry cut at its foot, as lines and as bubbles, headings and all (issue #838); a tap still
+// chooses, and one between two bubbles does not.
+#[test]
+fn a_finger_scrolls_the_sidebar_from_the_entry_cut_at_its_foot() {
+    let mut s = scene("scroll-side", 0);
+    let names: Vec<String> = (0..90).map(|i| format!("tag{i:03}")).collect();
+    let tags: Vec<&str> = names.iter().map(String::as_str).collect();
+    s.e.items = vec![super::library_fake::stored("performance", "p0", "Tagful").tags(&tags)];
+    shell::goto(shell::Screen::Home);
+    shell::goto(shell::Screen::Library);
+    s.serve();
+    s.f.screen.resize(1280, 690);
+    let ui = s.ui();
+    let t = ui.global::<crate::Theme>();
+    let lib = ui.global::<LibraryState>();
+    for bubbles in [false, true] {
+        if bubbles {
+            lib.invoke_view_toggled();
+        }
+        s.f.screen.frame();
+        s.f.screen.frame();
+        assert_eq!(lib.get_bubbles(), bubbles);
+        let (view, x) = (lib.get_side_height(), t.get_margin() + 20.);
+        let end = lib.get_side_total() as f32 - view;
+        let top = ui.get_list_y() + t.get_margin();
+        for from in [0, 30_000] {
+            lib.invoke_side_scrolled(from);
+            s.f.screen.frame();
+            let went = there_and_back(&ui, x, top + view - 2., end * 1.3, &|| lib.get_side_offset());
+            assert!((went.0 as f32 - end * 1000.).abs() <= 1000. && went.1 == 0, "bubbles {bubbles} from {from}: to the end ({end}) and back: {went:?}");
+        }
+        let on = |ui: &Shell| ui.global::<LibraryState>().get_side_rows().iter().filter(|r| r.on).map(|r| r.label.to_string()).collect::<Vec<_>>();
+        let was = on(&ui);
+        let g = lib.get_side_geo().row_data(0).unwrap();
+        let tap = |x: f32, y: f32| super::owner::finger_on(&ui, (t.get_margin() + x, top + y), (t.get_margin() + x, top + y), 0);
+        if bubbles {
+            tap(g.x + g.w + t.get_gap() / 2., g.y + g.h / 2.);
+            assert_eq!(on(&ui), was, "between two bubbles is none");
+        }
+        tap(g.x + g.w / 2., g.y + g.h / 2.);
+        assert_ne!(on(&ui), was, "bubbles {bubbles}: a tap chooses");
+        s.serve();
+        tap(g.x + g.w / 2., g.y + g.h / 2.); // off again: a filter leaves the tags out
+        s.serve();
+        assert_eq!(on(&ui), was);
+    }
 }

@@ -751,7 +751,7 @@ impl Screen {
         let start = s.first(self.page) + shown_rows.start * across;
         let end = s.first(self.page) + page.slots.len().min(shown_rows.end * across);
         let rows: Vec<SlotData> = (start..end).map(|i| self.row(i, self.slots.at.map(|a| s.first(self.page) + a) == Some(i) || (self.editing && self.touched == 2 && self.target_index() == Some(i)))).collect();
-        update(&self.rows, rows);
+        update_held(&self.rows, rows, state.get_held() && self.scroll.limit() > 0);
         state.set_count(page.slots.len() as i32);
         state.set_offset(self.scroll.offset() as i32);
         state.set_view(format!("{}–{} of {}", self.scroll.whole().start * across + 1, page.slots.len().min(self.scroll.whole().end * across), page.slots.len()).into());

@@ -152,8 +152,10 @@ impl Rig {
 
     /// A touch on the sidebar's line `label`.
     pub fn pick(&mut self, label: &str) {
-        let at = self.side_labels().iter().position(|l| l == label).unwrap_or_else(|| panic!("{label} in {:?}", self.side_labels()));
-        self.c.side_tap(at as i32);
+        self.s.frame(); // the sidebar's width is known once it is drawn
+        self.c.show();
+        let (x, y) = super::scroll::side_place(self.ui(), label).unwrap_or_else(|| panic!("{label} in {:?}", self.side_labels()));
+        self.c.side_tap(x, y);
         self.settle();
     }
 

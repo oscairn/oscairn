@@ -684,7 +684,7 @@ pub fn start(id: usize, ui: &Shell, socket: PathBuf, profile: &Profile, post: im
     ui.global::<crate::LibraryState>().on_view_toggled(move || with_app(id, |a| a.on_library(|l| l.toggle_bubbles())));
     ui.global::<crate::LibraryState>().on_compact_toggled(move || with_app(id, |a| a.on_library(|l| l.toggle_compact())));
     ui.global::<crate::LibraryState>().on_search_cleared(move || with_app(id, |a| a.on_library(|l| l.clear_search())));
-    ui.global::<crate::LibraryState>().on_side_tapped(move |i| with_app(id, |a| a.on_library(|l| l.side_tap(i))));
+    ui.global::<crate::LibraryState>().on_side_tapped_at(move |x, y| with_app(id, |a| a.on_library(|l| l.side_tap(x, y))));
     ui.global::<crate::LibraryState>().on_side_scrolled(move |first| with_app(id, |a| a.on_library(|l| l.side_scroll_to(first))));
     ui.global::<crate::LibraryState>().on_side_resized(move || with_app(id, |a| a.on_library(|l| l.show())));
     ui.global::<crate::SettingsState>().on_show_page(move |i| with_app(id, |a| a.on_settings(|s| s.tap_page(i.max(0) as usize))));

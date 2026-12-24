@@ -296,8 +296,6 @@ pub struct Screen {
     side_focus: bool,
     side_rows: Rc<VecModel<SettingData>>,
     side_geo: Rc<VecModel<SideGeo>>,
-    /// The cell of the sidebar the view starts at (the first one on its first line).
-    side_page: usize,
     /// The sidebar as bubbles (library-view.txt's "pills", the JUCE pane's word), not a line to an entry: kept for the next time.
     bubbles: bool,
     /// Compact rows and entries (library-view.txt's "compact"): kept for the next time.
@@ -397,7 +395,6 @@ impl Screen {
             side_focus: false,
             side_rows: Rc::new(VecModel::default()),
             side_geo: Rc::new(VecModel::default()),
-            side_page: 0,
             bubbles: crate::settings::library_view().1,
             compact: crate::settings::library_view().0,
             folded: [false; 2],

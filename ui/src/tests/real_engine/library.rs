@@ -28,8 +28,7 @@ fn side(r: &mut Real, label: &str) -> bool {
     for first in (0..lib.get_side_total().max(1) * 1000).step_by(view) {
         lib.invoke_side_scrolled(first);
         r.settle();
-        if let Some(at) = lib.get_side_rows().iter().position(|x| x.label == label) {
-            lib.invoke_side_tapped(at as i32);
+        if crate::tests::scroll::tap_side(&ui, label) {
             r.settle();
             return true;
         }

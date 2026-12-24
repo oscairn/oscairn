@@ -24,7 +24,7 @@
 
 use crate::nav::Action;
 use crate::play::{chain_nodes, devices_name, is_instrument, note_name};
-use crate::setlist::update;
+use crate::setlist::{update, update_held};
 use crate::{ChipData, PartRowData, PartsState, SendData, Shell, ToolData};
 use serde_json::{json, Value};
 use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
@@ -717,7 +717,7 @@ impl Screen {
             }
         }
         let state = ui.global::<PartsState>();
-        update(&self.rows, rows);
+        update_held(&self.rows, rows, state.get_dragged() && content > area);
         update(&self.chips, chips);
         update(&self.sends, sends);
         update(&self.bus_names, self.buses.iter().map(|b| SharedString::from(b.1.as_str())).collect());

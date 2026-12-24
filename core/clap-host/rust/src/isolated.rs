@@ -111,14 +111,15 @@ fn end(child: &mut Child) {
     let _ = child.kill(); // fails only for one that has ended
 }
 
-/// A pipe read as far as it goes without waiting; false once it ended.
-fn drain(pipe: &mut impl Read, ready: impl Fn() -> bool, mut take: impl FnMut(&[u8]) -> bool) -> bool {
-    let mut buffer = [0u8; 4096];
-    while ready() {
+/// A pipe read as far as it goes without waiting, or until `most` bytes: one filled as fast as it is read would keep the
+/// caller here. False once it ended.
+fn drain(pipe: &mut impl Read, most: usize, ready: impl Fn() -> bool, mut take: impl FnMut(&[u8]) -> bool) -> bool {
+    let (mut buffer, mut taken) = ([0u8; 4096], 0);
+    while taken < most && ready() {
         match pipe.read(&mut buffer) {
             Ok(0) | Err(_) => return false,
             Ok(n) if !take(&buffer[..n]) => return true,
-            Ok(_) => {}
+            Ok(n) => taken += n,
         }
     }
     true
@@ -158,11 +159,13 @@ pub fn run_isolated(
     let (out_pipe, errors_pipe) = (raw(&output), raw(&errors));
     let (mut open, mut errors_open, mut oversized, mut over_memory, mut stopped) = (true, true, false, false, false);
     let mut tail = Vec::new();
-    // Both pipes read as far as they go, stdout up to max_output.
+    // Both pipes read as far as they go: stdout up to max_output, which ends the helper, stderr 64 KiB a time (what a pipe
+    // holds on Linux and macOS), so that a flood of it does not put off the timeout.
     let mut read_all = |open: &mut bool, errors_open: &mut bool, oversized: &mut bool, kept: &mut Vec<u8>| {
         if *open && !*oversized {
             *open = drain(
                 &mut output,
+                usize::MAX,
                 || ready(out_pipe, 0),
                 |b| {
                     *oversized = kept.len() + b.len() > max_output;
@@ -176,6 +179,7 @@ pub fn run_isolated(
         if *errors_open {
             *errors_open = drain(
                 &mut errors,
+                64 << 10,
                 || ready(errors_pipe, 0),
                 |b| {
                     tail.extend_from_slice(b);
@@ -439,6 +443,18 @@ mod tests {
         let after = if std::fs::metadata(&home).unwrap().uid() == 0 { [0o701, 0o755, 0o700, 0o700, 0o600, 0o700, 0o755, 0o755, 0o755] } else { before };
         assert_eq!(paths.map(mode), after);
         std::fs::remove_dir_all(&top).unwrap();
+    }
+    /// A pipe that always has more, as a helper flooding its stderr can make it.
+    #[test]
+    fn a_pipe_that_never_empties_is_left_after_its_share() {
+        let mut taken = 0;
+        let take = |b: &[u8]| {
+            taken += b.len();
+            assert!(taken <= 1 << 20, "read on without end");
+            true
+        };
+        assert!(drain(&mut std::io::repeat(b'x'), 64 << 10, || true, take));
+        assert_eq!(taken, 64 << 10);
     }
     #[cfg(windows)]
     fn cmd(script: &str, timeout_ms: u64, max_output: usize) -> Isolated {

@@ -920,7 +920,7 @@ fn describe<const H: u8>(w: &mut Writer, host: &Instance) -> Result<(), Failure>
     } else {
         host.parameters(|p| put_parameters(w, p))?;
     }
-    if hostile::mode::<H>() == hostile::CHANNELS {
+    if hostile::mode::<H>() == hostile::CHANNELS || hostile::mode::<H>() == hostile::SECOND && w.0[..4] != [0; 4] {
         for channels in [u32::MAX, 1] {
             w.u32(1).u32(0).str(b"").u32(channels).u32(0); // one port (id, name, channels, flags) a side
         }
@@ -1248,6 +1248,7 @@ impl<const H: u8> Worker<H> {
                 while self.engine.ask(RESERVE, &ask).is_ok() {}
                 return Err(Failure::runtime("The engine stopped answering"));
             }
+            MEMORY if hostile::mode::<H>() == hostile::NO_MEMORY => return Err(Failure::runtime("No memory declaration")),
             PARAMETER_TEXT if hostile::mode::<H>() == hostile::TRICKLE => {
                 sys::write_all(self.socket, &1000u32.to_ne_bytes()).map_err(failure)?;
                 while sys::write_all(self.socket, &[DONE]).is_ok() {

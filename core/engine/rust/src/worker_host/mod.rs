@@ -675,6 +675,27 @@ impl Process {
     pub(super) fn receive(&self, socket: Socket) -> wire::Wire<Vec<u8>> {
         wire::receive_by(socket, sys::steady_ns() + self.timeout_seconds.load(SeqCst) * 1_000_000_000)
     }
+    /// Whether a message of the block's hand-over went through; else the connection is out of step with the worker or gone,
+    /// and so is the worker: the next request would read the wrong reply. Under control.
+    pub(super) fn in_step<T>(&self, went: wire::Wire<T>) -> R<T> {
+        went.map_err(|e| if e == TIMEOUT { self.lost(&e) } else { self.broke(e) })
+    }
+    /// A node the worker just described gets no shared block: the message it waits for says so, and its answer is read.
+    /// Under control.
+    fn without_block(&self) -> R<()> {
+        let socket = self.socket();
+        record!(message(socket, &[0u8], true));
+        self.in_step(wire::send(socket, &[0]))?;
+        expect(self.in_step(self.receive(socket))?).map(|_| ())
+    }
+    /// A described node the engine does not take (attach): let go in the worker, whose other plugins play on. `described`:
+    /// its block is still waited for. Under control.
+    pub(super) fn decline(&self, node: u32, described: bool) {
+        if described && self.without_block().is_err() || self.failed.load(SeqCst) || self.broken.load(SeqCst) {
+            return; // lost, or no node was made there
+        }
+        let _ = self.exchange(&Writer(Vec::new()).u8(wire::DESTROY_NODE).u32(node).0, true);
+    }
     /// The worker's index of the node a failure is put down to (u32::MAX: none known), from its doorbell: the thread that
     /// crashed (faulted), the audio thread that hung (rendering), the request not answered (serving).
     pub fn blame(&self, index: &AtomicU32) {
@@ -1358,10 +1379,7 @@ impl Process {
                     if r.data[r.at..] != e.description[..] {
                         return Err("the plugin changed".into());
                     }
-                    let socket = self.socket();
-                    record!(message(socket, &[0u8], true));
-                    wire::send(socket, &[0])?;
-                    expect(self.receive(socket)?)?;
+                    self.without_block()?;
                     from
                 };
                 for n in list {
@@ -1827,7 +1845,7 @@ pub(crate) fn load_plugin(
         None => Process::new(program, rate, frames, offline, memory_limit)?, // a worker of its own
     };
     let attempt = |process: &Arc<Process>, pooled: bool, ahead: bool| -> R<Box<Node>> {
-        let _control = process.lock_control();
+        let control = process.lock_control();
         if process.failed.load(SeqCst) {
             return Err(process.failure().into()); // failed in the moment since
         }
@@ -1842,7 +1860,10 @@ pub(crate) fn load_plugin(
         let host = Node::attach(process.clone(), r, engine, true, if pooled { member.clone() } else { None })?;
         process.name_log(host.id());
         say(&format!("oscairn: worker {} runs plugin {}", process.pid.load(Relaxed), String::from_utf8_lossy(host.id())));
-        process.fit_limit(!pooled)?;
+        if let Err(e) = process.fit_limit(!pooled) {
+            drop(control); // which the node's drop takes
+            return Err(e);
+        }
         Ok(host)
     };
     let host = match attempt(&process, pooled, ahead) {

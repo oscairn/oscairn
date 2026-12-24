@@ -3,8 +3,9 @@
 //! that block, its description and its control replies must not crash, corrupt or hold the engine. Each test runs the protocol-hostile
 //! worker in one of its ways (OSCAIRN_TEST_WORKER_HOSTILE, engine/rust/src/worker/hostile.rs) and checks the engine contains it:
 //! pools and truncate (the block's places and its file), channels and parameters (a description refused at load), flood, trickle,
-//! drip and deaf (a request never answered ends within the reply timeout, 1 s here), and asset, assetgrow, assetfifo and assetlink
-//! (a worker's asset made only of a plain file in the temporary folder, of a bounded size, read once through the engine's descriptor).
+//! drip and deaf (a request never answered ends within the reply timeout, 1 s here), asset, assetgrow, assetfifo and assetlink
+//! (a worker's asset made only of a plain file in the temporary folder, of a bounded size, read once through the engine's descriptor),
+//! and second and nomemory (a load refused after the worker made the plugin).
 #![cfg(unix)]
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 mod common;
@@ -35,8 +36,11 @@ fn rig(way: &str) -> Option<Res<Rig>> {
 }
 impl Rig {
     fn load(&self) -> Result<WorkerPlugin, String> {
-        load_in_worker(&placement_policy(), &self.fixture, ECHO, 48000.0, FRAMES, true, 0, None).map_err(|f| f.message)
+        load(&self.fixture, true)
     }
+}
+fn load(fixture: &str, offline: bool) -> Result<WorkerPlugin, String> {
+    load_in_worker(&placement_policy(), fixture, ECHO, 48000.0, FRAMES, offline, 0, None).map_err(|f| f.message)
 }
 impl Drop for Rig {
     fn drop(&mut self) {
@@ -232,6 +236,37 @@ fn raced(way: &str) -> Res {
         assert!(secret_text.is_empty() || std::fs::read(f).unwrap_or_default() != secret_text, "{way}: the file outside never copied: {}", f.display());
     });
     assert!(p.failure().is_empty(), "{way}: the worker kept running: {}", p.failure());
+    Ok(())
+}
+
+/// A plugin refused after its shared host described it is let go there, and the host stays in step: the plugin it has plays on
+/// in the same worker, and there is room for as many more refused ones as it is asked for.
+#[test]
+fn second() -> Res {
+    let Some(rig) = rig("second") else { return Ok(()) };
+    let rig = rig?;
+    place(&rig.worker, 1);
+    let p = load(&rig.fixture, false)?; // offline would be a worker of its own
+    let (pid, failures) = (p.worker_pid(), worker_failures());
+    for i in 0..260 {
+        let why = load(&rig.fixture, false).err().unwrap_or_default();
+        assert!(why.contains("too many audio channels"), "load {i} refused for its channels: {why}"); // not "Too many plugins", past the 256 a worker holds
+    }
+    p.try_parameter_text(0, 0.0).map_err(|f| f.message)?;
+    assert!(p.failure().is_empty() && p.worker_pid() == pid && worker_failures() == failures, "the host was not lost: {}", p.failure());
+    echoes(&p, 20, "second");
+    Ok(())
+}
+/// A load refused once its node is attached (its memory not told) says so, and does not wait for a lock it holds itself.
+#[test]
+fn nomemory() -> Res {
+    let Some(rig) = rig("nomemory") else { return Ok(()) };
+    let rig = rig?;
+    let (told, answer) = std::sync::mpsc::channel();
+    let fixture = rig.fixture.clone();
+    std::thread::spawn(move || told.send(load(&fixture, true).err().unwrap_or_default()));
+    let why = answer.recv_timeout(Duration::from_secs(10)).map_err(|_| "the load never came back")?;
+    assert!(why.contains("No memory declaration"), "{why}");
     Ok(())
 }
 

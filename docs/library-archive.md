@@ -527,7 +527,8 @@ nothing behind:
   lists; `assets` in any other kind; and asset dependencies anywhere but in a plugin package, or
   whose ID or version is not plain;
 - a path that is absolute, climbs out (`..`), names a drive (`:`), uses a backslash, is hidden
-  (a component starting with `.`), has a control character, or is longer than 1024 bytes;
+  (a component starting with `.`), has a control character, or is longer than 1024 bytes; on Windows, also one with a
+  component Windows takes for a device (`NUL`, `aux.wav`) or whose end it drops (a `.` or space);
 - a link, or an entry twice;
 - more than 1,048,576 entries or 64 MiB of their names, more than 8 GiB in all, an entry over 2 GiB or a manifest over
   64 MiB, as declared; and a

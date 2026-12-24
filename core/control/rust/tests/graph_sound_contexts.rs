@@ -359,7 +359,7 @@ fn one_sound_saved_on_its_own_loads_as_the_one_sound_of_an_instance() -> Res {
     loaded.load_snapshot(&saved).map_err(|f| f.message)?;
     let sounds = loaded.sound_contexts();
     assert!(sounds.len() == 1 && sounds[0].selected_channels == 0xffff, "saved on its own: one sound, selected on every channel");
-    let name: Vec<u8> = sounds[0].name.iter().take_while(|&&c| c != 0).map(|&c| c as u8).collect();
+    let name: Vec<u8> = sounds[0].name.iter().take_while(|&&c| c != 0).flat_map(|c| c.to_ne_bytes()).collect();
     assert_eq!(name, b"Bright");
     assert!(loaded.parameter_value(1) == 0.95 && loaded.parameter_value(8) == 0.0, "its values, on the main output");
     // It plays as that sound prepared in an instance of its own.

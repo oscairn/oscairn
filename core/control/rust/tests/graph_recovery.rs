@@ -254,7 +254,7 @@ fn a_late_reply_is_not_read_as_the_next_requests() -> Res {
 }
 
 fn sounds(host: &oscairn_engine_core::pool::Host) -> Vec<(u32, Vec<u8>)> {
-    host.sound_contexts().iter().map(|c| (c.id, c.name.iter().take_while(|&&b| b != 0).map(|&b| b as u8).collect())).collect()
+    host.sound_contexts().iter().map(|c| (c.id, c.name.iter().take_while(|&&b| b != 0).flat_map(|b| b.to_ne_bytes()).collect())).collect()
 }
 fn await_restart(p: &mut Player, restarts: u64) {
     for _ in 0..1500 {

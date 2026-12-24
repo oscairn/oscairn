@@ -150,7 +150,7 @@ fn report(message: *mut c_char, capacity: u32, text: &str) -> bool {
     false
 }
 fn field(from: &[c_char]) -> String {
-    let bytes: Vec<u8> = from.iter().map(|&c| c as u8).take_while(|&c| c != 0).collect();
+    let bytes: Vec<u8> = from.iter().flat_map(|c| c.to_ne_bytes()).take_while(|&c| c != 0).collect();
     String::from_utf8_lossy(&bytes).into_owned()
 }
 unsafe extern "C" fn resolve(_: *mut c_void, r: *mut oscairn_asset_ref_t, path: *mut c_char, capacity: u32, message: *mut c_char, size: u32) -> bool {

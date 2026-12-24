@@ -46,6 +46,7 @@ fn children() -> Vec<String> {
 
 #[test]
 fn no_page_fault_on_the_audio_path() -> Result<(), String> {
+    let _turn = ONE_AT_A_TIME.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     let var = |name: &str| std::env::var(name).ok().filter(|p| !p.is_empty());
     let (Some(synth), Some(effect), Some(worker)) = (var("OSCAIRN_TEST_PLUGIN"), var("OSCAIRN_TEST_MEMORY"), var("OSCAIRN_VERSIONS_WORKER")) else {
         eprintln!("OSCAIRN_TEST_PLUGIN, OSCAIRN_TEST_MEMORY or OSCAIRN_VERSIONS_WORKER not set: skipped");
@@ -134,6 +135,8 @@ fn mapping_kb(at: usize) -> (u64, u64) {
     }
     (rss, locked)
 }
+/// One test at a time: the locked memory is the process's.
+static ONE_AT_A_TIME: std::sync::Mutex<()> = std::sync::Mutex::new(());
 /// The process's locked memory in kB.
 fn locked_kb() -> u64 {
     std::fs::read_to_string("/proc/self/status").unwrap().lines().find_map(|l| l.strip_prefix("VmLck:")?.split_whitespace().next()?.parse().ok()).unwrap_or(0)
@@ -144,6 +147,7 @@ fn locked_kb() -> u64 {
 /// unlocked and then made readable, none of it is locked.
 #[test]
 fn a_file_read_after_the_lock_is_locked_only_when_mapped_readable() -> Result<(), String> {
+    let _turn = ONE_AT_A_TIME.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     use std::os::unix::fs::FileExt;
     use std::os::unix::io::AsRawFd;
     let mut memlock = [0u64; 2];

@@ -164,7 +164,6 @@ sha256  f55d48ebef05e2bf09ba5a1fc67bcb11033b9e12a2a50ed3105c7d25e2b539d0  i-slin
 sha256  ed2ea15059d70bc31b1a8b1eb4c34f2c5df04cb7e53f36179b43c0261231d646  i-slint-core-1.18.1.crate
 sha256  73f5a8a076de52f53be80caa826599ed2107b54c9d4a421e66dc06cf893a984c  i-slint-core-macros-1.18.1.crate
 sha256  dc9c1cf02385f1d26fc1f423544e52390a8e5c2d89420a8042aa94b4fe109d1f  i-slint-renderer-skia-1.18.1.crate
-sha256  2f8c641e138a2cc96537cac4481f5c7c8bb8dcc66d09acaed269329c8738628a  i-slint-renderer-software-1.18.1.crate
 sha256  e31bc9ad994ba00e440a8aa5c9ef0ec67d5cb5e5cb0cc7f8b744a35b389cc470  iana-time-zone-0.1.65.crate
 sha256  f31827a206f56af32e590ba56d5d2d085f558508192593743f16b2306495269f  iana-time-zone-haiku-0.1.2.crate
 sha256  fe090a42a0d3140fed8c63263ed1fecc02422cb2f4bfe55cd8de2de1b8e105dd  icu_collections-2.4.0.crate

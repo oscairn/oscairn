@@ -1235,6 +1235,28 @@ fn a_move_writes_the_version_keeps_the_item_and_undo_puts_it_back() {
     assert_eq!(refused.unwrap_err(), "Stop the transport to move sounds", "at instrument, refused while the transport runs");
 }
 
+/// An item holding a link is refused, by the plan already, and what the link leads to is not copied into the item.
+#[cfg(unix)]
+#[test]
+fn an_item_with_a_link_in_it_is_not_moved() {
+    let Some((home, mut s, [_, v2, sign, _])) = two_builds("moves-link") else { return };
+    install_synth(&mut s, &home, [&sign, &v2], "author.key", "2", true, true);
+    let (a, _spare) = (save_pair(&mut s, "Alpha"), save_pair(&mut s, "Spare"));
+    let secret = home.path.join("secret");
+    std::fs::write(&secret, "not the item's").unwrap();
+    let link = item_path(&mut s, &a.0).join("nodes/extra");
+    std::os::unix::fs::symlink(&secret, &link).unwrap();
+    let job = s.plan_version_move(v1(), "2".into(), all()).unwrap();
+    let plan = wait(&mut s, job);
+    let job = s.move_versions(v1(), "2".into(), vec![a.0.clone(), a.1.clone()], false).unwrap();
+    let moved = wait(&mut s, job);
+    for (job, other) in [(&plan, "movable"), (&moved, "moved")] {
+        let said = status(job, &a.0);
+        assert!(said.starts_with("refused") && said.contains("extra is a link") && status(job, &a.1) == other, "{said}, {}", status(job, &a.1));
+    }
+    assert!(std::fs::symlink_metadata(&link).unwrap().is_symlink() && text(&mut s, &a.0).contains(r#""version":"1","pathHint""#), "the item is as it was");
+}
+
 #[test]
 fn a_parameter_version_2_reads_differently_is_listed_and_its_state_written() {
     let Some((home, mut s, [_, _, sign, _])) = two_builds("moves-changed") else { return };

@@ -326,6 +326,24 @@ fn same_drive(folder_parent: &Path, home: &Path) -> bool {
     }
 }
 
+/// Files and folders alone: a link would be read, and its target copied into the item, wherever it leads; reading a pipe waits.
+fn plain_files(folder: &Path) -> Result<(), String> {
+    let failed = |e: std::io::Error| format!("cannot read {}: {e}", folder.display());
+    if !std::fs::symlink_metadata(folder).map_err(failed)?.is_dir() {
+        return Err(format!("{} is not a plain folder", folder.display()));
+    }
+    for entry in std::fs::read_dir(folder).map_err(failed)? {
+        let entry = entry.map_err(failed)?;
+        let kind = entry.file_type().map_err(failed)?;
+        if kind.is_dir() {
+            plain_files(&entry.path())?;
+        } else if !kind.is_file() {
+            return Err(format!("{} is a link or a special file, which a move does not follow", entry.path().display()));
+        }
+    }
+    Ok(())
+}
+
 fn copy_dir_recursive(src: &Path, dst: &Path) -> Result<(), String> {
     std::fs::create_dir_all(dst).map_err(|e| format!("cannot create {}: {e}", dst.display()))?;
     for entry in std::fs::read_dir(src).map_err(|e| format!("cannot read {}: {e}", src.display()))? {
@@ -592,6 +610,7 @@ fn check_item(item: &LibraryItem, t: &Target, copy: &Path, watch: &Watch) -> Res
         if out.inside.is_empty() {
             return Err("its folder is outside the data folder, where a move keeps the item as it was".into());
         }
+        plain_files(&folder)?;
         out.was = read_info(&source, &ty.format, true, &t.types)?.revision;
         let base = if t.do_move { copy } else { &folder };
         if t.do_move {

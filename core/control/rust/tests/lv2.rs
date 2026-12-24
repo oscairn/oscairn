@@ -258,7 +258,7 @@ fn an_offline_worker_graph_renders_the_same_at_any_block_size() -> Res {
     let mut reference: Vec<f32> = Vec::new();
     for block in [37usize, 512] {
         let mut s = session(block)?;
-        s.set_offline();
+        s.set_offline(true)?;
         let n = s.add("lv2", &bundle, "urn:oscairn:test:worker")?;
         s.connect_notes(GRAPH_INPUT, n)?;
         s.connect_audio(n, GRAPH_OUTPUT)?;

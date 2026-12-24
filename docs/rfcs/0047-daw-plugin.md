@@ -20,7 +20,7 @@ Checked when built and tested; the sections below say how.
 - [ ] 6. Parameter slots and learn (#298): built and tested in the Rust core and CLAP shell; turning learn on waits for the editor (step 12)
 - [ ] 7. Performance switching with slot handling (#299): built and tested in the Rust core; the editor shows the warning (step 12)
 - [ ] 8. Project state save and collect (#300)
-- [ ] 9. Offline render without shedding (#301)
+- [ ] 9. Offline render without shedding (#301): built and tested in the Rust core and CLAP shell, and through VST3's and AU's own offline flags on macOS; a bounce in a real host is left
 - [ ] 10. Output buses and routing (#302): built and tested in the Rust core and CLAP shell; choosing a part's out waits for the editor (step 12), a run in a real host is left
 - [ ] 11. Out-of-process workers and shared samples (#303)
 - [ ] 12. Embedded UI (#304)
@@ -95,6 +95,11 @@ uses into one place, like Kontakt's references, "save with samples" and missing-
 
 When the DAW renders faster than real time, voice shedding and load limits are off, so a bounce
 sounds like playback on a machine that is not loaded.
+
+The host says so in each format's own way: CLAP's render extension, VST3's process mode, AU's OfflineRender. Until it
+says real time again, the voice budget and the load guard are off, the plugins are told they render offline, in the DAW's process and in workers, and a block waits for what it needs: a Performance still
+loading, a value the DAW just moved, a slow plugin. The change of mode cuts what sounds at that moment. An LV2
+plugin keeps the mode it was loaded in.
 
 ### Outputs
 

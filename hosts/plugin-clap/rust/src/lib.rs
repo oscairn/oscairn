@@ -14,6 +14,8 @@
 //!  - Parameters: the core's fixed list (the universal controls, then the slots learned), automatable, IDs stable. Rescanned:
 //!    their values after a state load, and the names and values when the learned slots change (a learn, a switch). A value from process() or flush() is played by the core's control thread at its next tick (5 ms),
 //!    not at its frame.
+//!  - Offline (clap.render, which clap-wrapper sets from VST3's process mode and AU's OfflineRender): no voice is shed, and
+//!    a block waits for loads, parameters and plugins (#301). A mode change cuts what sounds.
 //!  - Every event of a block plays, however many come: past what a core block takes, the block is cut in more of them, and
 //!    those left at its last frame, or in a block of no frames, play in frames of their own that no one hears.
 //!  - reset cuts every voice and tail at once, and tells the host of no note's end.
@@ -26,7 +28,7 @@
 use clap_sys::{
     entry::clap_plugin_entry,
     events::*,
-    ext::{audio_ports::*, latency::*, note_ports::*, params::*, state::*, tail::*},
+    ext::{audio_ports::*, latency::*, note_ports::*, params::*, render::*, state::*, tail::*},
     fixedpoint::{CLAP_BEATTIME_FACTOR, CLAP_SECTIME_FACTOR},
     factory::plugin_factory::{clap_plugin_factory, CLAP_PLUGIN_FACTORY_ID},
     host::clap_host,
@@ -518,6 +520,14 @@ static LATENCY: clap_plugin_latency = clap_plugin_latency { get: Some(latency) }
 unsafe extern "C" fn tail(_: *const clap_plugin) -> u32 {
     u32::MAX
 }
+unsafe extern "C" fn hard_realtime(_: *const clap_plugin) -> bool {
+    false
+}
+unsafe extern "C" fn render_set(p: *const clap_plugin, mode: clap_plugin_render_mode) -> bool {
+    // SAFETY: the host's plugin.
+    done(|| unsafe { instance(p) }.ok_or("not initialized")?.set_offline(mode == CLAP_RENDER_OFFLINE))
+}
+static RENDER: clap_plugin_render = clap_plugin_render { has_hard_realtime_requirement: Some(hard_realtime), set: Some(render_set) };
 static TAIL: clap_plugin_tail = clap_plugin_tail { get: Some(tail) };
 
 unsafe extern "C" fn state_save(p: *const clap_plugin, stream: *const clap_ostream) -> bool {
@@ -582,6 +592,7 @@ unsafe extern "C" fn extension(_: *const clap_plugin, id: *const c_char) -> *con
         (CLAP_EXT_PARAMS, at(&PARAMS)),
         (CLAP_EXT_LATENCY, at(&LATENCY)),
         (CLAP_EXT_TAIL, at(&TAIL)),
+        (CLAP_EXT_RENDER, at(&RENDER)),
     ];
     all.iter().find(|(name, _)| *name == id).map_or(null(), |(_, table)| *table)
 }

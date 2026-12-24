@@ -51,7 +51,7 @@ fn key_scale_and_chord_changes_reach_a_plugin_at_their_samples() -> Res {
         for block in [256usize, 37] {
             let at = format!("{name}, {block}-sample blocks: ");
             let mut g = GraphRig::new(48000.0, block as u32)?;
-            g.graph.set_offline();
+            g.graph.set_offline(true)?;
             let f = g.graph.add(&fixture, "")?;
             g.graph.set_harmonies(&[part(1, vec![f], true, vec![zone(2, 0xffff)], 2, DORIAN)]).map_err(|r| r.0.to_owned())?;
             g.graph.commit(false).map_err(|r| r.0.to_owned())?;
@@ -98,7 +98,7 @@ fn the_harmony_follows_the_plugins_part() -> Res {
         place(&worker, hosts);
         let mut g = GraphRig::new(48000.0, 256)?;
         g.sends = Some(None);
-        g.graph.set_offline();
+        g.graph.set_offline(true)?;
         let f = g.graph.add(&fixture, "")?;
         let read = |g: &mut GraphRig| -> Res<Option<(u8, u16)>> {
             assert!(g.block(256, &[]).0, "{name}: process");
@@ -133,7 +133,7 @@ fn turning_the_input_off_does_not_leave_the_harmony_holding_keys() -> Res {
     for by_zones in [false, true] {
         let at = if by_zones { "a zone change dropping the channel: " } else { "the input turned off: " };
         let mut g = GraphRig::new(48000.0, 256)?;
-        g.graph.set_offline();
+        g.graph.set_offline(true)?;
         let f = g.graph.add(&fixture, "")?;
         g.graph.set_harmonies(&[part(1, vec![f], true, vec![], 0, DORIAN)]).map_err(|r| r.0.to_owned())?;
         g.graph.commit(false).map_err(|r| r.0.to_owned())?;

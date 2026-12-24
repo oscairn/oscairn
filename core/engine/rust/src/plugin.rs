@@ -124,7 +124,12 @@ impl Plugin {
         let policy = placement_policy();
         if !policy.worker.is_empty() && policy.placement(id) == PlacementMode::Worker {
             oscairn_clap_host::note_plugin_load();
-            return load_in_worker(&policy, path, id, rate, frames, offline, memory_room, assets).map(|w| Plugin::Worker(Box::new(w)));
+            // Loaded in real time's workers, which its mode may go back to, and share.
+            let worker = load_in_worker(&policy, path, id, rate, frames, false, memory_room, assets)?;
+            if offline {
+                worker.set_offline(true)?;
+            }
+            return Ok(Plugin::Worker(Box::new(worker)));
         }
         Instance::load_with_assets(path, id, rate, frames, offline, memory_room, assets).map(Plugin::Clap)
     }
@@ -232,6 +237,17 @@ impl Plugin {
     }
     pub fn reconfigure(&self, rate: f64, frames: u32) -> Result<(), Failure> {
         each!(self, h => h.reconfigure(rate, frames))
+    }
+    /// Offline rendering or real time from the next block on.
+    // shortcut: an LV2 plugin keeps the mode it was loaded in, its work beside the audio thread's still in real time offline;
+    // when a bounce through one is wrong, its worker must change modes while attached.
+    pub fn set_offline(&self, offline: bool) -> Result<(), Failure> {
+        match self {
+            Plugin::Clap(h) => h.set_offline(offline),
+            Plugin::Worker(w) => w.set_offline(offline),
+            #[cfg(feature = "lv2")]
+            Plugin::Lv2(_) => Ok(()),
+        }
     }
     pub fn set_memory_room(&self, bytes: u64) {
         each!(self, h => h.set_memory_room(bytes))

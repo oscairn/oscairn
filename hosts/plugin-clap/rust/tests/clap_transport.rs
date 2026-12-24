@@ -14,7 +14,7 @@ use clap_sys::audio_buffer::clap_audio_buffer;
 use oscairn_control::session::{ChainPlace, PartInput};
 use oscairn_control::Session;
 use oscairn_engine_core::graph::Port;
-use clap_sys::{ext::{params::*, state::*}, stream::clap_istream};
+use clap_sys::{ext::{params::*, render::*, state::*}, stream::clap_istream};
 use oscairn_plugin_core::{Config, Instance, Load, MidiEvent};
 use std::ffi::{c_char, c_int, c_void, CStr, CString};
 use std::path::Path;
@@ -437,6 +437,17 @@ fn slots(p: &Plugin, project: Vec<u8>) {
         p.midi(FRAMES, &[midi(0, [0x90, 60, 100])]).iter().fold(0f32, |peak, x| peak.max(x.abs()))
     };
     assert!(level(1.0) > 0.01 && level(0.0) < 1e-4 && level(1.0) > 0.01, "the host's automation of the slot plays the Level");
+
+    // A bounce (#301): the Edited Synth, told that it renders offline, plays at half the level.
+    // SAFETY: the plugin's own extension, on this thread.
+    let render = unsafe { &*(*p.0).get_extension.unwrap()(p.0, CLAP_EXT_RENDER.as_ptr()).cast::<clap_plugin_render>() };
+    let set = |mode| {
+        // SAFETY: as above, between blocks.
+        assert!(unsafe { !render.has_hard_realtime_requirement.unwrap()(p.0) && render.set.unwrap()(p.0, mode) });
+        level(1.0)
+    };
+    let (real_time, bounced, after) = (level(1.0), set(CLAP_RENDER_OFFLINE), set(CLAP_RENDER_REALTIME));
+    assert!((bounced / real_time - 0.5).abs() < 0.01 && (after / real_time - 1.0).abs() < 0.01, "{real_time} {bounced} {after}");
 }
 
 /// A part routed to an optional out is heard there alone, through a block of several slices, and by no host that has no such port.

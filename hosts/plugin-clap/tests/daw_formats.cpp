@@ -4,7 +4,7 @@
 // Performance: one plays, automation moves it, and the project's state brings it back. No audio device is opened, and
 // the Audio Unit is registered in this process alone, not installed.
 //
-//   oscairn-daw-formats-test Oscairn.vst3|Oscairn.component basic-synth.clap oscairn-json-rpc
+//   oscairn-daw-formats-test Oscairn.vst3|Oscairn.component basic-synth.clap oscairn-json-rpc edited-synth.clap
 #include "AllocationGuard.h"
 
 #include <public.sdk/source/common/memorystream.h>
@@ -51,6 +51,7 @@ namespace
     // One instance of the plugin, as its format's host holds it.
     struct Plugin
     {
+        bool guarded = true; // offline a block may wait, and allocate
         std::vector<float> left = std::vector<float>(blockFrames), right = std::vector<float>(blockFrames);
 
         virtual ~Plugin() = default;
@@ -58,6 +59,7 @@ namespace
         virtual void note(bool on) = 0;                 // key 60, into the next block
         virtual void automate(uint32_t id, float value) = 0; // into the next block
         virtual bool render() = 0;                      // one block, under the allocation guard
+        virtual void offline(bool on) = 0;              // the format's own flag of a bounce
         virtual float value(uint32_t id) = 0;
         virtual std::string name(uint32_t id) = 0;
         virtual std::vector<uint8_t> save() = 0;
@@ -117,10 +119,24 @@ namespace
             component->setActive(false);
             component->terminate();
         }
+        int32 mode = Vst::kRealtime;
+        bool setUp()
+        {
+            Vst::ProcessSetup setup{mode, Vst::kSample32, int32(blockFrames), rate};
+            return processor->setupProcessing(setup) == kResultOk;
+        }
+        void offline(bool on) override // as a host does it, the component not active
+        {
+            guarded = !on;
+            mode = on ? Vst::kOffline : Vst::kRealtime;
+            processor->setProcessing(false);
+            component->setActive(false);
+            check(setUp() && component->setActive(true) == kResultOk, "the process mode is taken");
+            processor->setProcessing(true);
+        }
         bool start() override
         {
-            Vst::ProcessSetup setup{Vst::kRealtime, Vst::kSample32, int32(blockFrames), rate};
-            const bool ready = component && processor && controller && processor->setupProcessing(setup) == kResultOk
+            const bool ready = component && processor && controller && setUp()
                 && component->activateBus(Vst::kAudio, Vst::kOutput, 0, true) == kResultOk && component->activateBus(Vst::kEvent, Vst::kInput, 0, true) == kResultOk
                 && component->setActive(true) == kResultOk;
             if(ready) processor->setProcessing(true); // kNotImplemented is a fair answer
@@ -142,23 +158,25 @@ namespace
         }
         bool render() override
         {
+            // Every bus the plugin declares, as VST3 has it, those not activated without buffers: the wrapper plays nothing with fewer.
             float* channels[2] = {left.data(), right.data()};
-            Vst::AudioBusBuffers out;
-            out.numChannels = 2;
-            out.channelBuffers32 = channels;
+            float* none[2] = {};
+            Vst::AudioBusBuffers out[32];
+            for(auto& bus : out) { bus.numChannels = 2; bus.channelBuffers32 = none; }
+            out[0].channelBuffers32 = channels;
             Vst::ProcessContext context{};
             context.sampleRate = rate;
             Vst::ProcessData data;
-            data.processMode = Vst::kRealtime;
+            data.processMode = mode;
             data.symbolicSampleSize = Vst::kSample32;
             data.numSamples = int32(blockFrames);
-            data.numOutputs = 1;
-            data.outputs = &out;
+            data.numOutputs = std::min(component->getBusCount(Vst::kAudio, Vst::kOutput), int32(32));
+            data.outputs = out;
             data.inputParameterChanges = &changes;
             data.outputParameterChanges = &changesOut;
             data.inputEvents = &events;
             data.processContext = &context;
-            forbidAllocation = true;
+            forbidAllocation = guarded;
             const bool ok = processor->process(data) == kResultOk;
             forbidAllocation = false;
             events.clear();
@@ -209,6 +227,12 @@ namespace
                 && AudioUnitSetProperty(unit, kAudioUnitProperty_MaximumFramesPerSlice, kAudioUnitScope_Global, 0, &most, sizeof most) == noErr
                 && AudioUnitInitialize(unit) == noErr;
         }
+        void offline(bool on) override
+        {
+            guarded = !on;
+            const UInt32 flag = on;
+            check(AudioUnitSetProperty(unit, kAudioUnitProperty_OfflineRender, kAudioUnitScope_Global, 0, &flag, sizeof flag) == noErr, "OfflineRender is taken");
+        }
         void note(bool on) override { MusicDeviceMIDIEvent(unit, on ? 0x90 : 0x80, 60, 100, 0); }
         void automate(uint32_t id, float value) override { AudioUnitSetParameter(unit, id, kAudioUnitScope_Global, 0, value, 0); }
         bool render() override
@@ -222,7 +246,7 @@ namespace
             time.mFlags = kAudioTimeStampSampleTimeValid;
             at += blockFrames;
             AudioUnitRenderActionFlags flags = 0;
-            forbidAllocation = true;
+            forbidAllocation = guarded;
             const bool ok = AudioUnitRender(unit, &flags, &time, 0, blockFrames, &buffers.list) == noErr;
             forbidAllocation = false;
             return ok;
@@ -291,7 +315,7 @@ namespace
 
 int main(int argc, char** argv)
 {
-    if(argc < 4) { std::fprintf(stderr, "usage: oscairn-daw-formats-test Oscairn.vst3|Oscairn.component basic-synth.clap oscairn-json-rpc\n"); return 2; }
+    if(argc < 5) { std::fprintf(stderr, "usage: oscairn-daw-formats-test Oscairn.vst3|Oscairn.component basic-synth.clap oscairn-json-rpc edited-synth.clap\n"); return 2; }
     const std::string bundle = argv[1], synthPath = argv[2];
     const auto home = fs::temp_directory_path() / ("oscairn-daw-formats-test-" + std::to_string(getpid()));
     fs::remove_all(home);
@@ -299,22 +323,26 @@ int main(int argc, char** argv)
     setenv("OSCAIRN_DATA_HOME", home.c_str(), 1); // the library the test builds, not the user's
     setenv("OSCAIRN_BUNDLED_PLUGINS", fs::path(synthPath).parent_path().c_str(), 1);
 
-    // The library: the Basic Synth alone, saved by a control session (core/control/rust/src/bin/oscairn-json-rpc.rs).
-    const auto requests = home / "requests";
-    std::ofstream(requests) << R"({"jsonrpc":"2.0","id":1,"method":"parts.add","params":{"name":"Synth"}})" "\n"
-        << R"({"jsonrpc":"2.0","id":2,"method":"graph.add","params":{"name":"synth","path":")" << synthPath << "\"}}\n"
-        << R"({"jsonrpc":"2.0","id":3,"method":"parts.insert","params":{"part":1,"index":0,"node":"synth"}})" "\n"
-           R"({"jsonrpc":"2.0","id":4,"method":"graph.commit","params":{}})" "\n"
-           R"({"jsonrpc":"2.0","id":5,"method":"library.save","params":{"name":"DAW Synth"}})" "\n";
-    std::string performance, answers;
-    if(auto* const session = popen(("'" + std::string(argv[3]) + "' < '" + requests.string() + "'").c_str(), "r"))
-    {
-        for(int c; (c = std::fgetc(session)) != EOF;) answers += char(c);
-        pclose(session);
-    }
-    const std::string saved = R"("id":5,"result":{"id":")";
-    if(const auto at = answers.find(saved); at != std::string::npos) performance = answers.substr(at + saved.size(), answers.find('"', at + saved.size()) - at - saved.size());
-    check(!performance.empty(), "the Performance is saved: " + answers);
+    // In the library: this plugin alone, saved by a control session (core/control/rust/src/bin/oscairn-json-rpc.rs).
+    const auto saved = [&](const std::string& plugin, const std::string& name) {
+        const auto requests = home / "requests";
+        std::ofstream(requests) << R"({"jsonrpc":"2.0","id":1,"method":"parts.add","params":{"name":"Synth"}})" "\n"
+            << R"({"jsonrpc":"2.0","id":2,"method":"graph.add","params":{"name":"synth","path":")" << plugin << "\"}}\n"
+            << R"({"jsonrpc":"2.0","id":3,"method":"parts.insert","params":{"part":1,"index":0,"node":"synth"}})" "\n"
+               R"({"jsonrpc":"2.0","id":4,"method":"graph.commit","params":{}})" "\n"
+               R"({"jsonrpc":"2.0","id":5,"method":"library.save","params":{"name":")" << name << "\"}}\n";
+        std::string id, answers;
+        if(auto* const session = popen(("'" + std::string(argv[3]) + "' < '" + requests.string() + "'").c_str(), "r"))
+        {
+            for(int c; (c = std::fgetc(session)) != EOF;) answers += char(c);
+            pclose(session);
+        }
+        const std::string result = R"("id":5,"result":{"id":")";
+        if(const auto at = answers.find(result); at != std::string::npos) id = answers.substr(at + result.size(), answers.find('"', at + result.size()) - at - result.size());
+        check(!id.empty(), name + " is saved: " + answers);
+        return id;
+    };
+    const auto performance = saved(synthPath, "DAW Synth");
 
     std::function<std::unique_ptr<Plugin>()> make;
     IPtr<Vst::HostApplication> host = owned(new Vst::HostApplication);
@@ -378,6 +406,23 @@ int main(int argc, char** argv)
     check(c && c->start() && c->settle() && c->value(2) == 0.25f, "and what it saves after them is what it held");
     c.reset();
     b.reset();
+
+    // A bounce (#301): the format's offline flag reaches the plugins, of which the Edited Synth then plays at half the level.
+    setenv("OSCAIRN_BUNDLED_PLUGINS", fs::path(argv[4]).parent_path().c_str(), 1);
+    setenv("OSCAIRN_CLAP_PERFORMANCE", saved(argv[4], "DAW Edited").c_str(), 1);
+    auto d = make();
+    unsetenv("OSCAIRN_CLAP_PERFORMANCE");
+    if(d && d->start() && d->settle())
+    {
+        const float before = d->play();
+        d->offline(true);
+        const float bounced = d->play();
+        d->offline(false);
+        const float after = d->play();
+        check(before > 0.01f && std::abs(bounced / before - 0.5f) < 0.05f && std::abs(after / before - 1) < 0.05f,
+            "the plugins render offline while the host does: " + std::to_string(before) + " " + std::to_string(bounced) + " " + std::to_string(after));
+    }
+    else check(false, "the Edited Synth plays");
 
     make = nullptr;
     module.reset();

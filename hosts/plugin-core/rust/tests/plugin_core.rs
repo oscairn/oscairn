@@ -6,7 +6,7 @@
 //! values no transport has. A reset cuts voices and tails, picks one on another are told once, and a scratch folder that is
 //! another user's is no hindrance. Every block and reset is played under the allocation guard.
 //!
-//!   plugin_core basic-synth.clap delay.clap asset-synth.clap step-sequencer.clap transpose.clap edited-synth.clap [oscairn-plugin-worker]
+//!   plugin_core basic-synth.clap delay.clap asset-synth.clap step-sequencer.clap transpose.clap edited-synth.clap voice-fixture.clap [oscairn-plugin-worker]
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::indexing_slicing)] // a test: a panic is its failure
 
 use oscairn_control::files::library::LibraryQuery;
@@ -145,11 +145,12 @@ struct Library {
     two: String,
     edited: String,
     edited_too: String,
+    voices: String,
 }
 /// The Basic Synth alone, with the Delay after it, naming a plugin installed nowhere, as a project from another machine
 /// would, the synth heard once its asset resolves, the Step Sequencer playing the synth on each bar's first step alone, and
 /// the Transpose before it, which holds what it plays as a latched arpeggiator does.
-fn library(home: &Path, [synth, delay, asset_synth, sequencer, transpose, edited]: [&str; 6]) -> Library {
+fn library(home: &Path, [synth, delay, asset_synth, sequencer, transpose, edited, voices]: [&str; 7]) -> Library {
     let performance = |plugins: &[&str], name: &str| {
         let mut s = Session::new(RATE, MAX as u32).unwrap();
         let part = s.add_part("Synth", PartInput::default(), None).unwrap();
@@ -174,6 +175,7 @@ fn library(home: &Path, [synth, delay, asset_synth, sequencer, transpose, edited
         latch: performance(&[transpose, synth], "DAW Latch"),
         edited: performance(&[edited], "DAW Edited"),
         edited_too: performance(&[edited], "DAW Edited Too"),
+        voices: performance(&[voices], "DAW Voices"),
         two: two_parts(Session::new(RATE, MAX as u32).unwrap(), synth).save_performance_to_library("DAW Two Parts", true).unwrap(),
     };
     let mut s = Session::new(RATE, MAX as u32).unwrap();
@@ -206,7 +208,7 @@ fn two_parts(mut s: Session, synth: &str) -> Session {
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    let [synth, delay, asset_synth, sequencer, transpose, edited, worker @ ..] = args.as_slice() else { panic!("usage: plugin_core basic-synth.clap delay.clap asset-synth.clap step-sequencer.clap transpose.clap edited-synth.clap [oscairn-plugin-worker]") };
+    let [synth, delay, asset_synth, sequencer, transpose, edited, voices, worker @ ..] = args.as_slice() else { panic!("usage: plugin_core basic-synth.clap delay.clap asset-synth.clap step-sequencer.clap transpose.clap edited-synth.clap voice-fixture.clap [oscairn-plugin-worker]") };
     let worker = worker.first().cloned().unwrap_or_default();
     let home = std::env::temp_dir().join(format!("oscairn-plugin-core-rust-test-{}", std::process::id()));
     std::fs::create_dir_all(home.join("assets")).unwrap();
@@ -215,13 +217,13 @@ fn main() {
     // The plugins bundled, copied: a Performance's plugin loads from there, the store or a build this process added (#646).
     let bundle = home.join("bundled");
     std::fs::create_dir_all(&bundle).unwrap();
-    for plugin in [synth, delay, asset_synth, sequencer, transpose, edited] {
+    for plugin in [synth, delay, asset_synth, sequencer, transpose, edited, voices] {
         std::fs::copy(plugin, bundle.join(Path::new(plugin).file_name().unwrap())).unwrap();
     }
     // What the instances shared a folder under once, here someone else's: a file, which even root makes no folder in.
     std::fs::write(home.join("oscairn-plugin"), "").unwrap();
     let scratch = || std::fs::read_dir(&home).unwrap().map(|e| e.unwrap()).filter(|e| e.file_name().to_string_lossy().starts_with("oscairn-plugin-")).collect::<Vec<_>>();
-    let lib = library(&home, [synth, delay, asset_synth, sequencer, transpose, edited]);
+    let lib = library(&home, [synth, delay, asset_synth, sequencer, transpose, edited, voices]);
     let told = Arc::new(AtomicU32::new(0)); // by any instance, that its learned slots changed
     let new = || {
         let (bundled_plugins, told) = (bundle.clone(), told.clone());
@@ -241,6 +243,7 @@ fn main() {
     let project = learned(&new(), &new(), &lib, &told);
     switches(&new(), &new(), &lib, &project, &told);
     fewer_outputs(&home, synth);
+    offline(&new(), &new(), &lib);
 
     let i = new();
     let mine = scratch();
@@ -704,6 +707,76 @@ fn switches(i: &Instance, next: &Instance, lib: &Library, project: &[u8], told: 
     next.learn(true);
     hand(next, 2, 127);
     assert_eq!(next.learned(), [(22, slot("plugin 0", 2, "Level", false))].into(), "the next slot free in both");
+}
+
+/// `count` blocks after these events, their left channel. Not under the guard: offline a block waits and may allocate.
+/// `paced`: at the rate a sound card asks for them.
+fn rendered(i: &Instance, count: usize, events: &[MidiEvent], paced: bool) -> Vec<f32> {
+    const FRAMES: usize = 128;
+    let (mut left, mut right) = (vec![9f32; count * FRAMES], [9f32; FRAMES]);
+    let mut next = Instant::now();
+    for (n, block) in left.chunks_exact_mut(FRAMES).enumerate() {
+        // SAFETY: this thread alone plays; two channels of a block's frames.
+        assert!(unsafe { i.process(&[[block.as_mut_ptr(), right.as_mut_ptr()]], FRAMES as u32, if n == 0 { events } else { &[] }) }, "block {n} plays");
+        if paced {
+            next += Duration::from_secs_f64(FRAMES as f64 / RATE);
+            std::thread::sleep(next.saturating_duration_since(Instant::now()));
+        }
+    }
+    left
+}
+/// A bounce (#301): no voice is shed, what the DAW did before a block is in it, and the plugins know.
+fn offline(i: &Instance, reference: &Instance, lib: &Library) {
+    let peak = |s: &[f32]| s.iter().fold(0f32, |p, x| p.max(x.abs()));
+    // Sixteen voices, twice what a block has time for; in the reference they cost nothing.
+    reference.pick(&lib.voices);
+    ready(reference, "the voices load");
+    std::env::set_var("OSCAIRN_FIXTURE_VOICE_US", "300");
+    std::env::remove_var("OSCAIRN_WORKER_BUDGET_US"); // the test's, under which a worker's block is never late
+    i.pick(&lib.voices);
+    ready(i, "and those that cost time");
+    std::env::remove_var("OSCAIRN_FIXTURE_VOICE_US");
+    let chord: Vec<_> = (0..16).map(|n| note(true, 40 + 3 * n, 0)).collect();
+    let take = |i: &Instance, paced| {
+        reset(i);
+        rendered(i, 300, &chord, paced)
+    };
+    let whole = take(reference, false);
+    assert!(peak(&whole) > 0.1);
+    assert!(take(i, true) != whole, "in real time voices are shed");
+    i.set_offline(true).unwrap();
+    assert!(take(i, false) == whole, "offline every voice plays, sample for sample as on a machine not loaded");
+    i.set_offline(false).unwrap();
+    assert!(take(i, true) != whole, "and in real time again they are shed");
+
+    // Nothing waits for the control thread's next tick, or for a load, but the block.
+    let i = reference;
+    reset(i); // a chord held would ring on through the switch
+    i.set_offline(true).unwrap();
+    i.pick(&lib.synth);
+    assert!(peak(&rendered(i, 40, &[note(true, 60, 0)], false)) > 0.01, "the Performance just picked plays from the first block");
+    assert_eq!(i.status().load, Load::Ready);
+    i.set_parameter(8, 0.0);
+    assert!(peak(&rendered(i, 40, &[], false)[20 * 128..]) < 1e-4, "the level just set to 0 is, some blocks of ramp later");
+    i.set_parameter(8, 1.0);
+
+    // The Edited Synth plays at half the level where it is told that it renders offline: when loaded, and while it plays.
+    let level = || {
+        reset(i);
+        peak(&rendered(i, 40, &[note(true, 60, 0)], false))
+    };
+    i.pick(&lib.edited);
+    let loaded_offline = level();
+    i.set_offline(false).unwrap();
+    let real_time = level();
+    i.set_offline(true).unwrap();
+    let told = level();
+    assert!(real_time > 0.01 && [loaded_offline, told].iter().all(|l| (l / real_time - 0.5).abs() < 0.01), "{loaded_offline} {real_time} {told}");
+    i.set_offline(false).unwrap();
+    // A mode asked for while a load runs comes with it.
+    i.pick(&lib.edited_too);
+    i.set_offline(true).unwrap();
+    assert!((level() / real_time - 0.5).abs() < 0.01, "offline from the first block");
 }
 
 /// Picks one on another: loading until the last is there, which is the one told of.

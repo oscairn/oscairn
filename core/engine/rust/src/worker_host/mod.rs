@@ -430,6 +430,8 @@ fn say(line: &str) {
     }
 }
 const MAX_RESTARTS: usize = 3;
+/// A block's time, and the hang limit, of what renders offline.
+const OFFLINE_NS: i64 = 10_000_000_000;
 const MIB64: u64 = 64 << 20;
 
 impl Process {
@@ -465,7 +467,7 @@ impl Process {
             bell_event,
             failure: Mutex::new(Failure { blamed: u32::MAX, ..Default::default() }),
             broken: AtomicBool::new(false),
-            hang_limit_ns: if offline { 10_000_000_000 } else { 250_000_000 },
+            hang_limit_ns: if offline { OFFLINE_NS } else { 250_000_000 },
             budget_ns: AtomicI64::new(0),
             block: AtomicU32::new(0),
             last_block: AtomicU32::new(0),
@@ -552,7 +554,7 @@ impl Process {
     pub fn retime(&self, n: u32) {
         self.block.store(n, SeqCst);
         if self.offline {
-            self.budget_ns.store(10_000_000_000, SeqCst);
+            self.budget_ns.store(OFFLINE_NS, SeqCst);
             return;
         }
         let o = self.allowance_override_ns.load(Relaxed);

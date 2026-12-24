@@ -1725,19 +1725,23 @@ pub fn initialize(s: H, rate: f64, frames: u32) -> R<()> {
     s.activate_while_processing.set(while_processing);
     s.applied_told.set(false);
     find_gui(s);
-    // Initialized and not yet processing, on the main thread, as clap.render asks.
-    if let Some(r) = p.ext::<clap_plugin_render>(CLAP_EXT_RENDER) {
-        if let Some(set) = r.set {
-            let hard = r.has_hard_realtime_requirement.is_some_and(|f| p.call(f, ()));
-            p.call(set, (if s.offline.get() && !hard { CLAP_RENDER_OFFLINE } else { CLAP_RENDER_REALTIME },));
-        }
-    }
+    tell_render_mode(s);
     s.sample_rate.set(rate);
     s.max_frames.set(frames);
     activate(s)?;
     s.loaded.store(true, SeqCst);
     s.dirty.store(false, SeqCst);
     Ok(())
+}
+
+/// Its clap.render mode, told while the plugin does not process, on the main thread. False: it has none.
+fn tell_render_mode(s: H) -> bool {
+    let p = s.live();
+    let Some(r) = p.ext::<clap_plugin_render>(CLAP_EXT_RENDER) else { return false };
+    let Some(set) = r.set else { return false };
+    let hard = r.has_hard_realtime_requirement.is_some_and(|f| p.call(f, ()));
+    p.call(set, (if s.offline.get() && !hard { CLAP_RENDER_OFFLINE } else { CLAP_RENDER_REALTIME },));
+    true
 }
 
 /// The APIs a plugin may float its own window with here, the best first: on Linux X11, and Wayland in a Wayland session
@@ -2896,10 +2900,27 @@ pub fn reconfigure(s: H, rate: f64, frames: u32) -> bool {
     if !main(&s) || !s.loaded.load(SeqCst) {
         return false;
     }
+    reactivate(s, || {
+        s.sample_rate.set(rate);
+        s.max_frames.set(frames);
+    })
+}
+/// Offline rendering or real time (clap.render), as `load` has it, for a plugin that plays: one that has the modes is
+/// activated again in the new one, its voices cut. The main thread's.
+pub fn set_offline(s: H, offline: bool) -> bool {
+    if !main(&s) || !s.loaded.load(SeqCst) {
+        return false;
+    }
+    if s.offline.replace(offline) == offline || s.live().ext::<clap_plugin_render>(CLAP_EXT_RENDER).is_none() {
+        return true;
+    }
+    reactivate(s, || _ = tell_render_mode(s))
+}
+/// `change` between a deactivation and an activation.
+fn reactivate(s: H, change: impl FnOnce()) -> bool {
     let _gate = Gate::new(&s.gate);
     deactivate(s);
-    s.sample_rate.set(rate);
-    s.max_frames.set(frames);
+    change();
     match activate(s) {
         Ok(()) => {
             s.failed.store(false, SeqCst);

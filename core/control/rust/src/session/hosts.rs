@@ -219,6 +219,23 @@ impl Session {
         self.graph.set_sample_rate(rate)
     }
 
+    /// Offline rendering, as a DAW's bounce (RFC 0047, #301), or real time again: every plugin is told and activated again in
+    /// that mode, voices cut; offline no note gives way to the load and no block is given up for time.
+    pub fn set_offline(&mut self, offline: bool) -> Result<(), String> {
+        if offline == self.graph.offline() {
+            return Ok(());
+        }
+        let _hold = super::PauseHold::new(self.shared.clone());
+        // Loaded for the other mode and not playing, as at a new sample rate.
+        self.performance.prepared = None;
+        self.performance.prepared_opportunistic = false;
+        self.performance.prepared_more.clear();
+        self.performance.warm.clear();
+        let told = self.graph.set_offline(offline);
+        self.guard_load();
+        told
+    }
+
     /// Sets the bundled plugin directories searched when a plugin is not in the user store (`Session::setBundledPlugins`).
     pub fn set_bundled_plugins(&mut self, paths: Vec<PathBuf>) {
         self.hosts.bundled_plugins = paths;

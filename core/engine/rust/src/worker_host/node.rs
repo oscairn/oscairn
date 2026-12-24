@@ -2,7 +2,7 @@
 //! A plugin node in a worker (WorkerHost.cpp's WorkerHost): its shared block, its description, and its control requests;
 //! the recovery record a restart gives back. Its audio path is audio.rs's.
 use super::audio::Audio;
-use super::{expect, lock, os, pool, read_pod, record, Engine, Error, Held, Process, R};
+use super::{expect, lock, os, pool, read_pod, record, Engine, Error, Held, Process, OFFLINE_NS, R};
 use crate::bindings::oscairn_worker_shared as Shared;
 use crate::worker::sys;
 use crate::worker::wire::{self, Reader, Writer};
@@ -125,6 +125,7 @@ pub(crate) struct Node {
     pub(super) requested: AtomicU32,
     pub(super) requested_at: AtomicI64,
     pub(super) busy: AtomicBool,
+    offline: AtomicBool, // renders offline, whatever its worker started as (set_offline)
     // Blocks past the allowance: played late, or silenced (also those silenced at once while the worker was still busy,
     // which busy_blocks counts apart); panics sent right after a block not rendered (missed).
     pub(super) late: AtomicU64,
@@ -291,6 +292,7 @@ impl Node {
         }
         let index = params.iter().enumerate().map(|(i, p)| (p.id, i as u32)).collect();
         let a = Audio::new(&params, out_channels, in_channels, capacity, frames, sysex_in, sysex_out, worker.rate(), &id, worker.offline);
+        let offline = AtomicBool::new(worker.offline);
         let n = Box::new(Node {
             proc_: AtomicPtr::new(Arc::as_ptr(&worker).cast_mut()),
             owner: UnsafeCell::new(worker),
@@ -349,6 +351,7 @@ impl Node {
             requested: AtomicU32::new(0),
             requested_at: AtomicI64::new(0),
             busy: AtomicBool::new(false),
+            offline,
             late: AtomicU64::new(0),
             silent: AtomicU64::new(0),
             misses_told: AtomicU64::new(0),
@@ -570,6 +573,11 @@ impl Node {
     /// then the parameter values the old worker last published. Under control.
     pub(super) fn restore(&self) -> R<()> {
         let c = self.ctl();
+        if self.offline() != self.process().offline {
+            let mut w = self.header(wire::RECONFIGURE);
+            w.f64(self.process().rate()).u8(u8::from(self.offline()));
+            self.ask(&w)?;
+        }
         if !c.record.as_os_str().is_empty() {
             self.ask_loaded(self.header(if c.snapshot_record { wire::LOAD_SNAPSHOT } else { wire::LOAD_STATE }), path_bytes(&c.record))?;
         }
@@ -690,8 +698,9 @@ impl Node {
         }
         let since = self.handed_at();
         let waiting = self.shared().done.load(Acquire) != self.requested.load(Acquire);
-        if waiting && since != 0 && now - progress.max(since) > p.hang_limit_ns {
-            return format!("Plugin hung: a block was not finished within {} ms", p.hang_limit_ns / 1_000_000);
+        let limit = if self.offline() { OFFLINE_NS } else { p.hang_limit_ns };
+        if waiting && since != 0 && now - progress.max(since) > limit {
+            return format!("Plugin hung: a block was not finished within {} ms", limit / 1_000_000);
         }
         String::new()
     }
@@ -1229,6 +1238,16 @@ impl Node {
         a.fade_frames = fade;
         a.faded = fade;
         self.request(wire::RECONFIGURE, &Writer(Vec::new()).f64(rate).0).map(|_| ())
+    }
+    /// Offline rendering, its blocks waited for as long as they take, or real time, from the next block on; the plugin told
+    /// (clap.render). Its worker's other nodes keep theirs. Between blocks.
+    pub fn set_offline(&self, offline: bool) -> R<()> {
+        self.offline.store(offline, SeqCst);
+        let rate = self.process().rate();
+        self.request(wire::RECONFIGURE, &Writer(Vec::new()).f64(rate).u8(u8::from(offline)).0).map(|_| ())
+    }
+    pub fn offline(&self) -> bool {
+        self.offline.load(Relaxed)
     }
     /// Its share of the CPU time of this worker and those it replaced, as the supervisor last read it.
     pub fn cpu_seconds(&self) -> f64 {

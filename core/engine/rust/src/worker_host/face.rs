@@ -509,7 +509,10 @@ impl WorkerPlugin {
         self.snapshots
     }
     pub fn offline(&self) -> bool {
-        self.node.process().offline
+        self.node.offline()
+    }
+    pub fn set_offline(&self, offline: bool) -> Result<(), Failure> {
+        self.node.set_offline(offline).map_err(failure)
     }
     pub fn rings_out(&self) -> bool {
         self.ring_out

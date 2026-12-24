@@ -504,6 +504,14 @@ impl Host {
         }
     }
 
+    pub fn set_offline(&self, offline: bool) -> Result<(), Failure> {
+        match self {
+            Host::Direct(h) => h.set_offline(offline),
+            Host::Pool(p) => p.ctrl().desired.instances.iter().flatten().try_for_each(|s| s.host.set_offline(offline)),
+            Host::Context(c) => c.engine.host.set_offline(offline),
+        }
+    }
+
     pub fn set_memory_room(&self, bytes: u64) {
         match self {
             Host::Direct(h) => h.set_memory_room(bytes),

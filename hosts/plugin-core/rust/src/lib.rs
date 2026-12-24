@@ -210,6 +210,7 @@ fn event_of(m: &MidiEvent, frame: u32) -> Option<Event> {
 struct Shared {
     active: AtomicBool,
     stopping: AtomicBool,
+    offline: AtomicBool,
     values: [AtomicU64; SLOTS], // the parameters' values (f64 bits), from any thread
     moved: [AtomicBool; SLOTS], // set by set_parameter, played by the control thread
     status: Mutex<(Status, usize)>, // and the loads asked for that are not over
@@ -564,6 +565,7 @@ impl Instance {
         let shared = Arc::new(Shared {
             active: AtomicBool::new(false),
             stopping: AtomicBool::new(false),
+            offline: AtomicBool::new(false),
             values: std::array::from_fn(|i| AtomicU64::new(PARAMETERS.parameters.get(i).map_or(0.0, |p| p.default).to_bits())),
             moved: std::array::from_fn(|_| AtomicBool::new(false)),
             status: Mutex::default(),
@@ -609,25 +611,36 @@ impl Instance {
     /// restore is loading: then at once (a host's main thread must not wait for the load), and `process` plays silence
     /// (false) until the load is done.
     pub fn activate(&self, sample_rate: f64) -> Result<(), String> {
-        let apply = move |c: &mut Control| {
+        self.call_or_post(move |c| {
             c.session.set_sample_rate(sample_rate)?;
             c.shared.active.store(true, Release);
             Ok(())
-        };
-        if self.status().load == Load::Loading {
-            self.post(move |c| {
-                if let Err(e) = apply(c) {
-                    eprintln!("oscairn plugin: {e}");
-                }
-            });
-            return Ok(());
+        })
+    }
+    /// `f` on the control thread, waited for; behind a load only asked for, and what fails goes to stderr.
+    fn call_or_post(&self, f: impl FnOnce(&mut Control) -> Result<(), String> + Send + 'static) -> Result<(), String> {
+        if self.status().load != Load::Loading {
+            return self.call(f);
         }
-        self.call(apply)
+        self.post(move |c| {
+            if let Err(e) = f(c) {
+                eprintln!("oscairn plugin: {e}");
+            }
+        });
+        Ok(())
     }
 
     pub fn deactivate(&self) {
         self.shared.active.store(false, Release);
         self.post(|c| c.shared.active.store(false, Release)); // after an activation still waiting behind a load
+    }
+
+    /// The DAW renders offline, faster or slower than real time, or in real time again (#301). Offline no voice is shed and
+    /// nothing plays before it is there: each block waits for a load in progress, for what the DAW moved before it and for
+    /// the plugins, however long they take. Returns when every plugin is told; while a load runs at once, and the blocks wait.
+    pub fn set_offline(&self, offline: bool) -> Result<(), String> {
+        self.shared.offline.store(offline, Release);
+        self.call_or_post(move |c| c.session.set_offline(offline))
     }
 
     /// Audio thread: no locks, no allocation. The DAW's transport at the next block's first frame: every plugin gets it, with
@@ -643,7 +656,7 @@ impl Instance {
         }
     }
 
-    /// Audio thread: no locks, no allocation. `events` sorted by frame, frames within the block; `buses` left and right of the
+    /// Audio thread: no locks, no allocation, but offline (`set_offline`). `events` sorted by frame, frames within the block; `buses` left and right of the
     /// main out, then of each other out (`OUTPUTS`), written whole. The main one must be there; another that is not, or is null,
     /// is one the DAW does not take: what plays to it is not heard. False for a block it could not play (no frames or more than
     /// `max_frames`, no main bus, or not active), which then is silence where there is a bus to write.
@@ -652,6 +665,11 @@ impl Instance {
     /// One call at a time, `set_transport`'s too, and none during the drop; each channel is null or holds `frames` writable samples,
     /// no other channel's.
     pub unsafe fn process(&self, buses: &[[*mut f32; 2]], frames: u32, events: &[MidiEvent]) -> bool {
+        if self.shared.offline.load(Acquire) {
+            if let Err(e) = self.call(Control::tick) {
+                eprintln!("oscairn plugin: {e}");
+            }
+        }
         let main = buses.first().is_some_and(|b| b.iter().all(|c| !c.is_null()));
         // SAFETY: the caller's one call at a time.
         let audio = unsafe { &mut *self.audio.get() };

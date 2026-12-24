@@ -298,6 +298,10 @@ impl Session {
     /// RFC 0018's shared budget, notes stolen within the budget's share of the block.
     // shortcut: guard_load(), not measure(), sets the voice budget every service tick.
     pub(super) fn guard_load(&self) {
+        if self.graph.offline() {
+            self.graph.set_voice_budget(0.0); // no time to keep to: every note plays (RFC 0047, #301)
+            return;
+        }
         let cpu = self.budget().cpu;
         if cpu <= 0.0 {
             self.graph.set_voice_budget(if self.workers.load_guard { -1.0 } else { 0.0 });

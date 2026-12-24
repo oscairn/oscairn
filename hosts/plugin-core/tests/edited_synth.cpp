@@ -2,7 +2,9 @@
 //
 // Test fixture: a plugin whose own editor is worked by notes, as no test has a hand to put on one. The Basic Synth, in
 // which a note of key 1 to 9 is that parameter taken hold of, moved to the velocity's share of its range and let go:
-// what a plugin tells its host of a control moved in its window (plugin-core-rust, plugin-clap-transport).
+// what a plugin tells its host of a control moved in its window (plugin-core-rust, plugin-clap-transport). Told that it
+// renders offline (clap.render), it plays at half the level, so that a test hears the mode.
+#include <atomic>
 #define clap_entry basic_synth_entry
 #include "../../../plugins/basic-synth/basic_synth.cpp"
 #undef clap_entry
@@ -31,9 +33,27 @@ namespace
         out->try_push(out, &gesture.header);
     }
 
+    std::atomic<const clap_plugin_t*> offline[16];
+    void setOffline(const clap_plugin_t* p, bool on)
+    {
+        for(auto& o : offline)
+            if(const clap_plugin_t* from = on ? nullptr : p; o.compare_exchange_strong(from, on ? p : nullptr) && on) return;
+    }
+    const clap_plugin_render_t render = {
+        [](const clap_plugin_t*) { return false; },
+        [](const clap_plugin_t* p, clap_plugin_render_mode mode) {
+            setOffline(p, false);
+            if(mode == CLAP_RENDER_OFFLINE) setOffline(p, true);
+            return true;
+        },
+    };
+
     const clap_plugin_t* createEditedSynth()
     {
         auto* plugin = const_cast<clap_plugin_t*>(create());
+        setOffline(plugin, false); // one freed before was at this address
+        static const void* (*extension)(const clap_plugin_t*, const char*) = plugin->get_extension;
+        plugin->get_extension = [](const clap_plugin_t* p, const char* id) { return std::strcmp(id, CLAP_EXT_RENDER) == 0 ? &render : extension(p, id); };
         plugin->desc = &editedDescriptor;
         static clap_process_status (*process)(const clap_plugin_t*, const clap_process_t*) = plugin->process;
         plugin->process = [](const clap_plugin_t* p, const clap_process_t* block) {
@@ -44,7 +64,12 @@ namespace
                 const auto& n = *reinterpret_cast<const clap_event_note_t*>(h);
                 if(n.key >= 1 && n.key <= 9) edit(p, clap_id(n.key), n.velocity, block->out_events);
             }
-            return process(p, block);
+            const auto status = process(p, block);
+            for(const auto& o : offline)
+                if(o == p)
+                    for(uint32_t c = 0; c < 2; ++c)
+                        for(uint32_t i = 0; i < block->frames_count; ++i) block->audio_outputs[0].data32[c][i] *= .5f;
+            return status;
         };
         return plugin;
     }

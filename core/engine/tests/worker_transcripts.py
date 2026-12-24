@@ -52,9 +52,8 @@ def processes(folder):
 PATHS = re.compile(rb'(oscairn-worker-|/osc-|oscairn-[a-z-]*-|(?:/T/|<tmp>/)[^/\0]*?)\d[\d-]*')
 ROOTS = []
 
-# The tests' sequencer and delay were Oscairn's own plugins when the vectors were recorded, and are fixtures since (#441).
+# The tests' delay was Oscairn's own plugin when the vectors were recorded, and is a fixture since (#441).
 MOVED = {
-    b'<build>/test-plugins/oscairn-test-sequencer.clap': b'<build>/plugins/oscairn-step-sequencer.clap',
     b'<build>/plugins/oscairn-test-delay.clap': b'<build>/plugins/oscairn-delay.clap',
 }
 

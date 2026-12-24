@@ -1,0 +1,879 @@
+entry 1.2.10 descriptor 1.2.10
+  "org.oscairn.step-sequencer"
+  "Oscairn Step Sequencer"
+  "Oscairn"
+  "https://github.com/oscairn/oscairn"
+  ""
+  ""
+  "0.2.0"
+  "Two tracks and two patterns following the host transport"
+  feature "note-effect"
+extension "clap.note-ports" true
+extension "clap.params" true
+extension "oscairn.param-target-lanes/draft" true
+extension "clap.state" false
+extension "clap.audio-ports" false
+extension "clap.latency" false
+extension "clap.tail" false
+extension "clap.preset-load/2" false
+extension "clap.render" false
+extension "oscairn.ui/draft" false
+extension "oscairn.memory/draft-1" false
+extension "clap.gui" false
+extension "" false
+note ports input=true 0
+note ports input=false 1
+  0 id=0 1/1 "Tracks"
+lanes 2
+  0 lane=0 "Track 1 Lock"
+  1 lane=1 "Track 2 Lock"
+params 206
+  0 1 flags=21 "" "Launch pattern" 0.0..1.0 0.0 now 0.0
+  1 2 flags=9 "" "Playing pattern" 0.0..1.0 0.0 now 0.0
+  2 10 flags=21 "Track 1" "MIDI channel" 0.0..15.0 0.0 now 0.0
+  3 11 flags=21 "Track 1" "Mute" 0.0..1.0 0.0 now 0.0
+  4 12 flags=9 "Track 1" "Playing step" -1.0..15.0 -1.0 now -1.0
+  5 13 flags=21 "Track 1" "Channel-scoped locks" 0.0..1.0 0.0 now 0.0
+  6 20 flags=21 "Track 2" "MIDI channel" 0.0..15.0 1.0 now 1.0
+  7 21 flags=21 "Track 2" "Mute" 0.0..1.0 1.0 now 1.0
+  8 22 flags=9 "Track 2" "Playing step" -1.0..15.0 -1.0 now -1.0
+  9 23 flags=21 "Track 2" "Channel-scoped locks" 0.0..1.0 0.0 now 0.0
+  10 50 flags=21 "Pattern A/Track 1" "Length" 1.0..16.0 16.0 now 16.0
+  11 100 flags=21 "Pattern A/Track 1" "Step 1 On" 0.0..1.0 1.0 now 1.0
+  12 101 flags=21 "Pattern A/Track 1" "Step 2 On" 0.0..1.0 1.0 now 1.0
+  13 102 flags=21 "Pattern A/Track 1" "Step 3 On" 0.0..1.0 1.0 now 1.0
+  14 103 flags=21 "Pattern A/Track 1" "Step 4 On" 0.0..1.0 1.0 now 1.0
+  15 104 flags=21 "Pattern A/Track 1" "Step 5 On" 0.0..1.0 1.0 now 1.0
+  16 105 flags=21 "Pattern A/Track 1" "Step 6 On" 0.0..1.0 1.0 now 1.0
+  17 106 flags=21 "Pattern A/Track 1" "Step 7 On" 0.0..1.0 1.0 now 1.0
+  18 107 flags=21 "Pattern A/Track 1" "Step 8 On" 0.0..1.0 1.0 now 1.0
+  19 108 flags=21 "Pattern A/Track 1" "Step 9 On" 0.0..1.0 1.0 now 1.0
+  20 109 flags=21 "Pattern A/Track 1" "Step 10 On" 0.0..1.0 1.0 now 1.0
+  21 110 flags=21 "Pattern A/Track 1" "Step 11 On" 0.0..1.0 1.0 now 1.0
+  22 111 flags=21 "Pattern A/Track 1" "Step 12 On" 0.0..1.0 1.0 now 1.0
+  23 112 flags=21 "Pattern A/Track 1" "Step 13 On" 0.0..1.0 1.0 now 1.0
+  24 113 flags=21 "Pattern A/Track 1" "Step 14 On" 0.0..1.0 1.0 now 1.0
+  25 114 flags=21 "Pattern A/Track 1" "Step 15 On" 0.0..1.0 1.0 now 1.0
+  26 115 flags=21 "Pattern A/Track 1" "Step 16 On" 0.0..1.0 1.0 now 1.0
+  27 200 flags=21 "Pattern A/Track 1" "Step 1 Note" 0.0..127.0 45.0 now 45.0
+  28 201 flags=21 "Pattern A/Track 1" "Step 2 Note" 0.0..127.0 57.0 now 57.0
+  29 202 flags=21 "Pattern A/Track 1" "Step 3 Note" 0.0..127.0 52.0 now 52.0
+  30 203 flags=21 "Pattern A/Track 1" "Step 4 Note" 0.0..127.0 57.0 now 57.0
+  31 204 flags=21 "Pattern A/Track 1" "Step 5 Note" 0.0..127.0 48.0 now 48.0
+  32 205 flags=21 "Pattern A/Track 1" "Step 6 Note" 0.0..127.0 60.0 now 60.0
+  33 206 flags=21 "Pattern A/Track 1" "Step 7 Note" 0.0..127.0 55.0 now 55.0
+  34 207 flags=21 "Pattern A/Track 1" "Step 8 Note" 0.0..127.0 60.0 now 60.0
+  35 208 flags=21 "Pattern A/Track 1" "Step 9 Note" 0.0..127.0 43.0 now 43.0
+  36 209 flags=21 "Pattern A/Track 1" "Step 10 Note" 0.0..127.0 55.0 now 55.0
+  37 210 flags=21 "Pattern A/Track 1" "Step 11 Note" 0.0..127.0 50.0 now 50.0
+  38 211 flags=21 "Pattern A/Track 1" "Step 12 Note" 0.0..127.0 55.0 now 55.0
+  39 212 flags=21 "Pattern A/Track 1" "Step 13 Note" 0.0..127.0 47.0 now 47.0
+  40 213 flags=21 "Pattern A/Track 1" "Step 14 Note" 0.0..127.0 59.0 now 59.0
+  41 214 flags=21 "Pattern A/Track 1" "Step 15 Note" 0.0..127.0 52.0 now 52.0
+  42 215 flags=21 "Pattern A/Track 1" "Step 16 Note" 0.0..127.0 59.0 now 59.0
+  43 300 flags=20 "Pattern A/Track 1" "Step 1 Lock" 0.0..1.0 0.8 now 0.8
+  44 301 flags=20 "Pattern A/Track 1" "Step 2 Lock" 0.0..1.0 0.2 now 0.2
+  45 302 flags=20 "Pattern A/Track 1" "Step 3 Lock" 0.0..1.0 0.5 now 0.5
+  46 303 flags=20 "Pattern A/Track 1" "Step 4 Lock" 0.0..1.0 0.35 now 0.35
+  47 304 flags=20 "Pattern A/Track 1" "Step 5 Lock" 0.0..1.0 0.8 now 0.8
+  48 305 flags=20 "Pattern A/Track 1" "Step 6 Lock" 0.0..1.0 0.2 now 0.2
+  49 306 flags=20 "Pattern A/Track 1" "Step 7 Lock" 0.0..1.0 0.5 now 0.5
+  50 307 flags=20 "Pattern A/Track 1" "Step 8 Lock" 0.0..1.0 0.35 now 0.35
+  51 308 flags=20 "Pattern A/Track 1" "Step 9 Lock" 0.0..1.0 0.65 now 0.65
+  52 309 flags=20 "Pattern A/Track 1" "Step 10 Lock" 0.0..1.0 0.15 now 0.15
+  53 310 flags=20 "Pattern A/Track 1" "Step 11 Lock" 0.0..1.0 0.4 now 0.4
+  54 311 flags=20 "Pattern A/Track 1" "Step 12 Lock" 0.0..1.0 0.25 now 0.25
+  55 312 flags=20 "Pattern A/Track 1" "Step 13 Lock" 0.0..1.0 0.65 now 0.65
+  56 313 flags=20 "Pattern A/Track 1" "Step 14 Lock" 0.0..1.0 0.15 now 0.15
+  57 314 flags=20 "Pattern A/Track 1" "Step 15 Lock" 0.0..1.0 0.4 now 0.4
+  58 315 flags=20 "Pattern A/Track 1" "Step 16 Lock" 0.0..1.0 0.25 now 0.25
+  59 1050 flags=21 "Pattern A/Track 2" "Length" 1.0..16.0 16.0 now 16.0
+  60 1100 flags=21 "Pattern A/Track 2" "Step 1 On" 0.0..1.0 1.0 now 1.0
+  61 1101 flags=21 "Pattern A/Track 2" "Step 2 On" 0.0..1.0 1.0 now 1.0
+  62 1102 flags=21 "Pattern A/Track 2" "Step 3 On" 0.0..1.0 1.0 now 1.0
+  63 1103 flags=21 "Pattern A/Track 2" "Step 4 On" 0.0..1.0 1.0 now 1.0
+  64 1104 flags=21 "Pattern A/Track 2" "Step 5 On" 0.0..1.0 1.0 now 1.0
+  65 1105 flags=21 "Pattern A/Track 2" "Step 6 On" 0.0..1.0 1.0 now 1.0
+  66 1106 flags=21 "Pattern A/Track 2" "Step 7 On" 0.0..1.0 1.0 now 1.0
+  67 1107 flags=21 "Pattern A/Track 2" "Step 8 On" 0.0..1.0 1.0 now 1.0
+  68 1108 flags=21 "Pattern A/Track 2" "Step 9 On" 0.0..1.0 1.0 now 1.0
+  69 1109 flags=21 "Pattern A/Track 2" "Step 10 On" 0.0..1.0 1.0 now 1.0
+  70 1110 flags=21 "Pattern A/Track 2" "Step 11 On" 0.0..1.0 1.0 now 1.0
+  71 1111 flags=21 "Pattern A/Track 2" "Step 12 On" 0.0..1.0 1.0 now 1.0
+  72 1112 flags=21 "Pattern A/Track 2" "Step 13 On" 0.0..1.0 1.0 now 1.0
+  73 1113 flags=21 "Pattern A/Track 2" "Step 14 On" 0.0..1.0 1.0 now 1.0
+  74 1114 flags=21 "Pattern A/Track 2" "Step 15 On" 0.0..1.0 1.0 now 1.0
+  75 1115 flags=21 "Pattern A/Track 2" "Step 16 On" 0.0..1.0 1.0 now 1.0
+  76 1200 flags=21 "Pattern A/Track 2" "Step 1 Note" 0.0..127.0 57.0 now 57.0
+  77 1201 flags=21 "Pattern A/Track 2" "Step 2 Note" 0.0..127.0 69.0 now 69.0
+  78 1202 flags=21 "Pattern A/Track 2" "Step 3 Note" 0.0..127.0 64.0 now 64.0
+  79 1203 flags=21 "Pattern A/Track 2" "Step 4 Note" 0.0..127.0 69.0 now 69.0
+  80 1204 flags=21 "Pattern A/Track 2" "Step 5 Note" 0.0..127.0 60.0 now 60.0
+  81 1205 flags=21 "Pattern A/Track 2" "Step 6 Note" 0.0..127.0 72.0 now 72.0
+  82 1206 flags=21 "Pattern A/Track 2" "Step 7 Note" 0.0..127.0 67.0 now 67.0
+  83 1207 flags=21 "Pattern A/Track 2" "Step 8 Note" 0.0..127.0 72.0 now 72.0
+  84 1208 flags=21 "Pattern A/Track 2" "Step 9 Note" 0.0..127.0 55.0 now 55.0
+  85 1209 flags=21 "Pattern A/Track 2" "Step 10 Note" 0.0..127.0 67.0 now 67.0
+  86 1210 flags=21 "Pattern A/Track 2" "Step 11 Note" 0.0..127.0 62.0 now 62.0
+  87 1211 flags=21 "Pattern A/Track 2" "Step 12 Note" 0.0..127.0 67.0 now 67.0
+  88 1212 flags=21 "Pattern A/Track 2" "Step 13 Note" 0.0..127.0 59.0 now 59.0
+  89 1213 flags=21 "Pattern A/Track 2" "Step 14 Note" 0.0..127.0 71.0 now 71.0
+  90 1214 flags=21 "Pattern A/Track 2" "Step 15 Note" 0.0..127.0 64.0 now 64.0
+  91 1215 flags=21 "Pattern A/Track 2" "Step 16 Note" 0.0..127.0 71.0 now 71.0
+  92 1300 flags=20 "Pattern A/Track 2" "Step 1 Lock" 0.0..1.0 0.8 now 0.8
+  93 1301 flags=20 "Pattern A/Track 2" "Step 2 Lock" 0.0..1.0 0.2 now 0.2
+  94 1302 flags=20 "Pattern A/Track 2" "Step 3 Lock" 0.0..1.0 0.5 now 0.5
+  95 1303 flags=20 "Pattern A/Track 2" "Step 4 Lock" 0.0..1.0 0.35 now 0.35
+  96 1304 flags=20 "Pattern A/Track 2" "Step 5 Lock" 0.0..1.0 0.8 now 0.8
+  97 1305 flags=20 "Pattern A/Track 2" "Step 6 Lock" 0.0..1.0 0.2 now 0.2
+  98 1306 flags=20 "Pattern A/Track 2" "Step 7 Lock" 0.0..1.0 0.5 now 0.5
+  99 1307 flags=20 "Pattern A/Track 2" "Step 8 Lock" 0.0..1.0 0.35 now 0.35
+  100 1308 flags=20 "Pattern A/Track 2" "Step 9 Lock" 0.0..1.0 0.65 now 0.65
+  101 1309 flags=20 "Pattern A/Track 2" "Step 10 Lock" 0.0..1.0 0.15 now 0.15
+  102 1310 flags=20 "Pattern A/Track 2" "Step 11 Lock" 0.0..1.0 0.4 now 0.4
+  103 1311 flags=20 "Pattern A/Track 2" "Step 12 Lock" 0.0..1.0 0.25 now 0.25
+  104 1312 flags=20 "Pattern A/Track 2" "Step 13 Lock" 0.0..1.0 0.65 now 0.65
+  105 1313 flags=20 "Pattern A/Track 2" "Step 14 Lock" 0.0..1.0 0.15 now 0.15
+  106 1314 flags=20 "Pattern A/Track 2" "Step 15 Lock" 0.0..1.0 0.4 now 0.4
+  107 1315 flags=20 "Pattern A/Track 2" "Step 16 Lock" 0.0..1.0 0.25 now 0.25
+  108 10050 flags=21 "Pattern B/Track 1" "Length" 1.0..16.0 16.0 now 16.0
+  109 10100 flags=21 "Pattern B/Track 1" "Step 1 On" 0.0..1.0 1.0 now 1.0
+  110 10101 flags=21 "Pattern B/Track 1" "Step 2 On" 0.0..1.0 1.0 now 1.0
+  111 10102 flags=21 "Pattern B/Track 1" "Step 3 On" 0.0..1.0 1.0 now 1.0
+  112 10103 flags=21 "Pattern B/Track 1" "Step 4 On" 0.0..1.0 1.0 now 1.0
+  113 10104 flags=21 "Pattern B/Track 1" "Step 5 On" 0.0..1.0 1.0 now 1.0
+  114 10105 flags=21 "Pattern B/Track 1" "Step 6 On" 0.0..1.0 1.0 now 1.0
+  115 10106 flags=21 "Pattern B/Track 1" "Step 7 On" 0.0..1.0 1.0 now 1.0
+  116 10107 flags=21 "Pattern B/Track 1" "Step 8 On" 0.0..1.0 1.0 now 1.0
+  117 10108 flags=21 "Pattern B/Track 1" "Step 9 On" 0.0..1.0 1.0 now 1.0
+  118 10109 flags=21 "Pattern B/Track 1" "Step 10 On" 0.0..1.0 1.0 now 1.0
+  119 10110 flags=21 "Pattern B/Track 1" "Step 11 On" 0.0..1.0 1.0 now 1.0
+  120 10111 flags=21 "Pattern B/Track 1" "Step 12 On" 0.0..1.0 1.0 now 1.0
+  121 10112 flags=21 "Pattern B/Track 1" "Step 13 On" 0.0..1.0 1.0 now 1.0
+  122 10113 flags=21 "Pattern B/Track 1" "Step 14 On" 0.0..1.0 1.0 now 1.0
+  123 10114 flags=21 "Pattern B/Track 1" "Step 15 On" 0.0..1.0 1.0 now 1.0
+  124 10115 flags=21 "Pattern B/Track 1" "Step 16 On" 0.0..1.0 1.0 now 1.0
+  125 10200 flags=21 "Pattern B/Track 1" "Step 1 Note" 0.0..127.0 50.0 now 50.0
+  126 10201 flags=21 "Pattern B/Track 1" "Step 2 Note" 0.0..127.0 62.0 now 62.0
+  127 10202 flags=21 "Pattern B/Track 1" "Step 3 Note" 0.0..127.0 57.0 now 57.0
+  128 10203 flags=21 "Pattern B/Track 1" "Step 4 Note" 0.0..127.0 62.0 now 62.0
+  129 10204 flags=21 "Pattern B/Track 1" "Step 5 Note" 0.0..127.0 53.0 now 53.0
+  130 10205 flags=21 "Pattern B/Track 1" "Step 6 Note" 0.0..127.0 65.0 now 65.0
+  131 10206 flags=21 "Pattern B/Track 1" "Step 7 Note" 0.0..127.0 60.0 now 60.0
+  132 10207 flags=21 "Pattern B/Track 1" "Step 8 Note" 0.0..127.0 65.0 now 65.0
+  133 10208 flags=21 "Pattern B/Track 1" "Step 9 Note" 0.0..127.0 48.0 now 48.0
+  134 10209 flags=21 "Pattern B/Track 1" "Step 10 Note" 0.0..127.0 60.0 now 60.0
+  135 10210 flags=21 "Pattern B/Track 1" "Step 11 Note" 0.0..127.0 55.0 now 55.0
+  136 10211 flags=21 "Pattern B/Track 1" "Step 12 Note" 0.0..127.0 60.0 now 60.0
+  137 10212 flags=21 "Pattern B/Track 1" "Step 13 Note" 0.0..127.0 52.0 now 52.0
+  138 10213 flags=21 "Pattern B/Track 1" "Step 14 Note" 0.0..127.0 64.0 now 64.0
+  139 10214 flags=21 "Pattern B/Track 1" "Step 15 Note" 0.0..127.0 57.0 now 57.0
+  140 10215 flags=21 "Pattern B/Track 1" "Step 16 Note" 0.0..127.0 64.0 now 64.0
+  141 10300 flags=20 "Pattern B/Track 1" "Step 1 Lock" 0.0..1.0 0.8 now 0.8
+  142 10301 flags=20 "Pattern B/Track 1" "Step 2 Lock" 0.0..1.0 0.2 now 0.2
+  143 10302 flags=20 "Pattern B/Track 1" "Step 3 Lock" 0.0..1.0 0.5 now 0.5
+  144 10303 flags=20 "Pattern B/Track 1" "Step 4 Lock" 0.0..1.0 0.35 now 0.35
+  145 10304 flags=20 "Pattern B/Track 1" "Step 5 Lock" 0.0..1.0 0.8 now 0.8
+  146 10305 flags=20 "Pattern B/Track 1" "Step 6 Lock" 0.0..1.0 0.2 now 0.2
+  147 10306 flags=20 "Pattern B/Track 1" "Step 7 Lock" 0.0..1.0 0.5 now 0.5
+  148 10307 flags=20 "Pattern B/Track 1" "Step 8 Lock" 0.0..1.0 0.35 now 0.35
+  149 10308 flags=20 "Pattern B/Track 1" "Step 9 Lock" 0.0..1.0 0.65 now 0.65
+  150 10309 flags=20 "Pattern B/Track 1" "Step 10 Lock" 0.0..1.0 0.15 now 0.15
+  151 10310 flags=20 "Pattern B/Track 1" "Step 11 Lock" 0.0..1.0 0.4 now 0.4
+  152 10311 flags=20 "Pattern B/Track 1" "Step 12 Lock" 0.0..1.0 0.25 now 0.25
+  153 10312 flags=20 "Pattern B/Track 1" "Step 13 Lock" 0.0..1.0 0.65 now 0.65
+  154 10313 flags=20 "Pattern B/Track 1" "Step 14 Lock" 0.0..1.0 0.15 now 0.15
+  155 10314 flags=20 "Pattern B/Track 1" "Step 15 Lock" 0.0..1.0 0.4 now 0.4
+  156 10315 flags=20 "Pattern B/Track 1" "Step 16 Lock" 0.0..1.0 0.25 now 0.25
+  157 11050 flags=21 "Pattern B/Track 2" "Length" 1.0..16.0 16.0 now 16.0
+  158 11100 flags=21 "Pattern B/Track 2" "Step 1 On" 0.0..1.0 1.0 now 1.0
+  159 11101 flags=21 "Pattern B/Track 2" "Step 2 On" 0.0..1.0 1.0 now 1.0
+  160 11102 flags=21 "Pattern B/Track 2" "Step 3 On" 0.0..1.0 1.0 now 1.0
+  161 11103 flags=21 "Pattern B/Track 2" "Step 4 On" 0.0..1.0 1.0 now 1.0
+  162 11104 flags=21 "Pattern B/Track 2" "Step 5 On" 0.0..1.0 1.0 now 1.0
+  163 11105 flags=21 "Pattern B/Track 2" "Step 6 On" 0.0..1.0 1.0 now 1.0
+  164 11106 flags=21 "Pattern B/Track 2" "Step 7 On" 0.0..1.0 1.0 now 1.0
+  165 11107 flags=21 "Pattern B/Track 2" "Step 8 On" 0.0..1.0 1.0 now 1.0
+  166 11108 flags=21 "Pattern B/Track 2" "Step 9 On" 0.0..1.0 1.0 now 1.0
+  167 11109 flags=21 "Pattern B/Track 2" "Step 10 On" 0.0..1.0 1.0 now 1.0
+  168 11110 flags=21 "Pattern B/Track 2" "Step 11 On" 0.0..1.0 1.0 now 1.0
+  169 11111 flags=21 "Pattern B/Track 2" "Step 12 On" 0.0..1.0 1.0 now 1.0
+  170 11112 flags=21 "Pattern B/Track 2" "Step 13 On" 0.0..1.0 1.0 now 1.0
+  171 11113 flags=21 "Pattern B/Track 2" "Step 14 On" 0.0..1.0 1.0 now 1.0
+  172 11114 flags=21 "Pattern B/Track 2" "Step 15 On" 0.0..1.0 1.0 now 1.0
+  173 11115 flags=21 "Pattern B/Track 2" "Step 16 On" 0.0..1.0 1.0 now 1.0
+  174 11200 flags=21 "Pattern B/Track 2" "Step 1 Note" 0.0..127.0 62.0 now 62.0
+  175 11201 flags=21 "Pattern B/Track 2" "Step 2 Note" 0.0..127.0 74.0 now 74.0
+  176 11202 flags=21 "Pattern B/Track 2" "Step 3 Note" 0.0..127.0 69.0 now 69.0
+  177 11203 flags=21 "Pattern B/Track 2" "Step 4 Note" 0.0..127.0 74.0 now 74.0
+  178 11204 flags=21 "Pattern B/Track 2" "Step 5 Note" 0.0..127.0 65.0 now 65.0
+  179 11205 flags=21 "Pattern B/Track 2" "Step 6 Note" 0.0..127.0 77.0 now 77.0
+  180 11206 flags=21 "Pattern B/Track 2" "Step 7 Note" 0.0..127.0 72.0 now 72.0
+  181 11207 flags=21 "Pattern B/Track 2" "Step 8 Note" 0.0..127.0 77.0 now 77.0
+  182 11208 flags=21 "Pattern B/Track 2" "Step 9 Note" 0.0..127.0 60.0 now 60.0
+  183 11209 flags=21 "Pattern B/Track 2" "Step 10 Note" 0.0..127.0 72.0 now 72.0
+  184 11210 flags=21 "Pattern B/Track 2" "Step 11 Note" 0.0..127.0 67.0 now 67.0
+  185 11211 flags=21 "Pattern B/Track 2" "Step 12 Note" 0.0..127.0 72.0 now 72.0
+  186 11212 flags=21 "Pattern B/Track 2" "Step 13 Note" 0.0..127.0 64.0 now 64.0
+  187 11213 flags=21 "Pattern B/Track 2" "Step 14 Note" 0.0..127.0 76.0 now 76.0
+  188 11214 flags=21 "Pattern B/Track 2" "Step 15 Note" 0.0..127.0 69.0 now 69.0
+  189 11215 flags=21 "Pattern B/Track 2" "Step 16 Note" 0.0..127.0 76.0 now 76.0
+  190 11300 flags=20 "Pattern B/Track 2" "Step 1 Lock" 0.0..1.0 0.8 now 0.8
+  191 11301 flags=20 "Pattern B/Track 2" "Step 2 Lock" 0.0..1.0 0.2 now 0.2
+  192 11302 flags=20 "Pattern B/Track 2" "Step 3 Lock" 0.0..1.0 0.5 now 0.5
+  193 11303 flags=20 "Pattern B/Track 2" "Step 4 Lock" 0.0..1.0 0.35 now 0.35
+  194 11304 flags=20 "Pattern B/Track 2" "Step 5 Lock" 0.0..1.0 0.8 now 0.8
+  195 11305 flags=20 "Pattern B/Track 2" "Step 6 Lock" 0.0..1.0 0.2 now 0.2
+  196 11306 flags=20 "Pattern B/Track 2" "Step 7 Lock" 0.0..1.0 0.5 now 0.5
+  197 11307 flags=20 "Pattern B/Track 2" "Step 8 Lock" 0.0..1.0 0.35 now 0.35
+  198 11308 flags=20 "Pattern B/Track 2" "Step 9 Lock" 0.0..1.0 0.65 now 0.65
+  199 11309 flags=20 "Pattern B/Track 2" "Step 10 Lock" 0.0..1.0 0.15 now 0.15
+  200 11310 flags=20 "Pattern B/Track 2" "Step 11 Lock" 0.0..1.0 0.4 now 0.4
+  201 11311 flags=20 "Pattern B/Track 2" "Step 12 Lock" 0.0..1.0 0.25 now 0.25
+  202 11312 flags=20 "Pattern B/Track 2" "Step 13 Lock" 0.0..1.0 0.65 now 0.65
+  203 11313 flags=20 "Pattern B/Track 2" "Step 14 Lock" 0.0..1.0 0.15 now 0.15
+  204 11314 flags=20 "Pattern B/Track 2" "Step 15 Lock" 0.0..1.0 0.4 now 0.4
+  205 11315 flags=20 "Pattern B/Track 2" "Step 16 Lock" 0.0..1.0 0.25 now 0.25
+  206 none
+  207 none
+text 1 A A A A A A B B B B B B A A B B B A A
+value 1 0.0 1.0 refused refused refused refused 0.0 1.0 -0.0 1.0 1.0 1.0 1.0 1.0 1.0 1.0 1.0 refused refused 0.0 1.0 1.0 refused refused 1.0 1.0 1.0 refused 1.0 1.0 1.0
+text 2 A A A A A A B B B B B B A A B B B A A
+value 2 refused refused refused refused refused refused refused refused refused refused refused refused refused refused refused refused refused refused refused refused refused refused refused refused refused refused refused refused refused refused refused
+text 10 1 1 1 1 1 1 2 2 2 4 15 128 0 1 100000000000000000000 10000000000000000525..255 inf -inf nan
+value 10 refused refused refused refused refused refused 0.0 0.0 0.0 1.0 7.0 0.0 15.0 15.0 11.0 2.0 15.0 refused refused 0.0 15.0 7.0 refused refused 11.0 0.0 4.0 refused 0.0 15.0 15.0
+text 20 1 1 1 1 1 1 2 2 2 4 15 128 0 1 100000000000000000000 10000000000000000525..255 inf -inf nan
+value 20 refused refused refused refused refused refused 0.0 0.0 0.0 1.0 7.0 0.0 15.0 15.0 11.0 2.0 15.0 refused refused 0.0 15.0 7.0 refused refused 11.0 0.0 4.0 refused 0.0 15.0 15.0
+text 11 0 -0 0 0 0 0 0 1 2 2 14 127 -1 -0 100000000000000000000 10000000000000000525..255 inf -inf nan
+value 11 refused refused refused refused refused refused 0.0 1.0 -0.0 1.0 1.0 1.0 1.0 1.0 1.0 1.0 1.0 refused refused 0.0 1.0 1.0 refused refused 1.0 1.0 1.0 refused 1.0 1.0 1.0
+text 12 0 -0 0 0 0 0 0 1 2 2 14 127 -1 -0 100000000000000000000 10000000000000000525..255 inf -inf nan
+value 12 refused refused refused refused refused refused refused refused refused refused refused refused refused refused refused refused refused refused refused refused refused refused refused refused refused refused refused refused refused refused refused
+text 23 0 -0 0 0 0 0 0 1 2 2 14 127 -1 -0 100000000000000000000 10000000000000000525..255 inf -inf nan
+value 23 refused refused refused refused refused refused 0.0 1.0 -0.0 1.0 1.0 1.0 1.0 1.0 1.0 1.0 1.0 refused refused 0.0 1.0 1.0 refused refused 1.0 1.0 1.0 refused 1.0 1.0 1.0
+text 50 0 -0 0 0 0 0 0 1 2 2 14 127 -1 -0 100000000000000000000 10000000000000000525..255 inf -inf nan
+value 50 refused refused refused refused refused refused 1.0 1.0 1.0 2.0 8.0 1.0 16.0 16.0 12.0 3.0 16.0 refused refused 1.0 16.0 8.0 refused refused 12.0 1.0 5.0 refused 1.0 16.0 16.0
+text 11050 0 -0 0 0 0 0 0 1 2 2 14 127 -1 -0 100000000000000000000 10000000000000000525..255 inf -inf nan
+value 11050 refused refused refused refused refused refused 1.0 1.0 1.0 2.0 8.0 1.0 16.0 16.0 12.0 3.0 16.0 refused refused 1.0 16.0 8.0 refused refused 12.0 1.0 5.0 refused 1.0 16.0 16.0
+text 100 0 -0 0 0 0 0 0 1 2 2 14 127 -1 -0 100000000000000000000 10000000000000000525..255 inf -inf nan
+value 100 refused refused refused refused refused refused 0.0 1.0 -0.0 1.0 1.0 1.0 1.0 1.0 1.0 1.0 1.0 refused refused 0.0 1.0 1.0 refused refused 1.0 1.0 1.0 refused 1.0 1.0 1.0
+text 215 0 -0 0 0 0 0 0 1 2 2 14 127 -1 -0 100000000000000000000 10000000000000000525..255 inf -inf nan
+value 215 refused refused refused refused refused refused 0.0 1.0 -0.0 2.0 8.0 1.0 50.0 33.0 12.0 3.0 100.0 refused refused 0.0 16.0 8.0 refused refused 12.0 1.0 5.0 refused 1.0 127.0 127.0
+text 300 0% -0% 0% 0% 2% 45% 50% 100% 150% 250% 1400% 12700% -100% -30% 10000000000000000000000% 10000000000000000762..255 inf% -inf% nan%
+value 300 refused refused refused refused refused refused 0.0 0.01 -0.0 0.02 0.075 0.005 0.5 0.33299999999999996 0.12 0.03 1.0 refused refused 0.0 0.16 0.08 refused refused 0.12 0.005 0.05 refused 0.01 1.0 1.0
+text 11315 0% -0% 0% 0% 2% 45% 50% 100% 150% 250% 1400% 12700% -100% -30% 10000000000000000000000% 10000000000000000762..255 inf% -inf% nan%
+value 11315 refused refused refused refused refused refused 0.0 0.01 -0.0 0.02 0.075 0.005 0.5 0.33299999999999996 0.12 0.03 1.0 refused refused 0.0 0.16 0.08 refused refused 0.12 0.005 0.05 refused 0.01 1.0 1.0
+text 0 refused refused refused refused refused refused refused refused refused refused refused refused refused refused refused refused refused refused refused
+value 0 refused refused refused refused refused refused refused refused refused refused refused refused refused refused refused refused refused refused refused refused refused refused refused refused refused refused refused refused refused refused refused
+text 14 refused refused refused refused refused refused refused refused refused refused refused refused refused refused refused refused refused refused refused
+value 14 refused refused refused refused refused refused refused refused refused refused refused refused refused refused refused refused refused refused refused refused refused refused refused refused refused refused refused refused refused refused refused
+text 116 refused refused refused refused refused refused refused refused refused refused refused refused refused refused refused refused refused refused refused
+value 116 refused refused refused refused refused refused refused refused refused refused refused refused refused refused refused refused refused refused refused refused refused refused refused refused refused refused refused refused refused refused refused
+text 4294967295 refused refused refused refused refused refused refused refused refused refused refused refused refused refused refused refused refused refused refused
+value 4294967295 refused refused refused refused refused refused refused refused refused refused refused refused refused refused refused refused refused refused refused refused refused refused refused refused refused refused refused refused refused refused refused
+activate NaN false
+activate inf false
+activate -48000.0 false
+activate 0.0 false
+activate 7999.9 false
+activate 8000.0 true
+activate 192000.0 true
+run 0 87c778ad4c0e8730 on=52 off=47 locks=0 values=113 refused=0 errors=0
+run 1 18f5983ee3332bd9 on=64 off=64 locks=64 values=149 refused=0 errors=0
+run 2 aa729c6f3a5438f0 on=37 off=36 locks=37 values=66 refused=0 errors=0
+run 3 a22b7d8a69153603 on=29 off=22 locks=29 values=68 refused=2 errors=0
+run 4 56c351b47070ee41 on=27 off=27 locks=34 values=82 refused=37 errors=0
+run 5 b68ac81de360507e on=29 off=25 locks=0 values=63 refused=122 errors=0
+run 6 036b5089ee0b005a on=95 off=94 locks=95 values=189 refused=0 errors=0
+run 7 bd2211086d37f821 on=32 off=32 locks=32 values=94 refused=0 errors=0
+run 8 45927eb88a5beb68 on=391 off=389 locks=391 values=592 refused=0 errors=0
+run 9 80d2dbe53757283b on=30 off=26 locks=31 values=94 refused=10 errors=0
+run 10 f759d3a5197af6ca on=30 off=28 locks=0 values=90 refused=24 errors=0
+run 11 401b8599fc754a08 on=8 off=7 locks=18 values=70 refused=107 errors=0
+run 12 4b93c1a0bd30aa61 on=94 off=94 locks=94 values=120 refused=0 errors=0
+run 13 34901fbd07aa166e on=39 off=39 locks=39 values=100 refused=0 errors=0
+run 14 2e948eed63d1c938 on=70 off=64 locks=70 values=146 refused=0 errors=1
+run 15 8c299c2b4c8f902c on=95 off=92 locks=0 values=155 refused=10 errors=0
+run 16 d03db275852724fc on=51 off=48 locks=60 values=150 refused=48 errors=0
+run 17 a5c528a386a22d12 on=8 off=7 locks=19 values=68 refused=89 errors=0
+run 18 85b6ebe3864715ef on=165 off=161 locks=165 values=261 refused=0 errors=1
+run 19 f35f0374da6b17be on=64 off=63 locks=64 values=115 refused=0 errors=1
+run 20 769937d31ee18b99 on=371 off=370 locks=0 values=520 refused=0 errors=0
+run 21 9047f5f5ae3dc137 on=44 off=43 locks=45 values=133 refused=8 errors=0
+run 22 6a5da0acce1e2f1d on=27 off=26 locks=32 values=96 refused=28 errors=0
+run 23 442381eba223f382 on=14 off=10 locks=25 values=102 refused=158 errors=0
+run 24 13f1069592be08f8 on=25 off=25 locks=25 values=82 refused=0 errors=1
+run 25 c95a03cdf1823229 on=47 off=45 locks=0 values=132 refused=0 errors=0
+run 26 a2ed3ba395265d41 on=102 off=97 locks=102 values=158 refused=0 errors=0
+run 27 034f30493dd21136 on=68 off=64 locks=68 values=123 refused=6 errors=0
+run 28 b832137792995789 on=33 off=31 locks=40 values=112 refused=38 errors=1
+run 29 d416584e07d6bc67 on=8 off=8 locks=21 values=66 refused=84 errors=0
+run 30 cbe37db54a105665 on=44 off=43 locks=0 values=89 refused=0 errors=1
+run 31 d667e3c25f31c5d6 on=122 off=118 locks=122 values=160 refused=0 errors=0
+run 32 ec03024cc9b5f1df on=58 off=58 locks=58 values=152 refused=0 errors=0
+run 33 c2ced7b345ab4d2a on=41 off=37 locks=43 values=100 refused=4 errors=0
+run 34 2a7e58332d48a7ab on=73 off=71 locks=89 values=157 refused=64 errors=0
+run 35 cf9d0229e464e2e8 on=43 off=41 locks=0 values=114 refused=201 errors=0
+run 36 0b6e4dff3f114cea on=61 off=59 locks=61 values=96 refused=0 errors=0
+run 37 8d4202e0526b8c4b on=41 off=40 locks=41 values=94 refused=0 errors=0
+run 38 437ab65ddcd870dc on=54 off=53 locks=54 values=88 refused=0 errors=0
+run 39 23fae0bfdf83e710 on=39 off=37 locks=39 values=107 refused=9 errors=1
+run 40 5e3eaa0762dd90b3 on=52 off=47 locks=0 values=143 refused=38 errors=0
+run 41 a922c6f19cee20d6 on=4 off=2 locks=10 values=63 refused=79 errors=0
+run 42 57bc45aed74f6ae8 on=209 off=205 locks=209 values=252 refused=0 errors=1
+run 43 d68f155173e362fb on=64 off=61 locks=64 values=137 refused=0 errors=2
+run 44 c6846d68489ae4b4 on=39 off=38 locks=39 values=86 refused=0 errors=0
+run 45 c7059d23cb0cb711 on=32 off=30 locks=0 values=78 refused=4 errors=0
+run 46 45ecfc9c2fe973a9 on=26 off=25 locks=30 values=77 refused=26 errors=0
+run 47 c114440a3aadc4a2 on=14 off=14 locks=24 values=86 refused=143 errors=0
+run 48 b55a1920fb79d267 on=30 off=30 locks=30 values=68 refused=0 errors=0
+run 49 f707db57809ecec5 on=120 off=117 locks=120 values=178 refused=0 errors=0
+run 50 8aef4786d604a3f6 on=84 off=82 locks=0 values=144 refused=0 errors=0
+run 51 5d568598ed32f951 on=30 off=28 locks=30 values=76 refused=0 errors=0
+run 52 63b76b801c774ba7 on=53 off=52 locks=59 values=130 refused=53 errors=0
+run 53 788887da30444f4b on=5 off=5 locks=15 values=72 refused=91 errors=0
+run 54 22ba80e4d7145a79 on=30 off=28 locks=30 values=66 refused=0 errors=0
+run 55 4be7a526d2ba487c on=84 off=79 locks=0 values=119 refused=0 errors=0
+run 56 b85d67657fe1d4bc on=18 off=18 locks=18 values=84 refused=0 errors=0
+run 57 9c88d72808c7ba9f on=130 off=130 locks=131 values=291 refused=22 errors=0
+run 58 676835a1b21a24e4 on=105 off=101 locks=117 values=231 refused=84 errors=1
+run 59 0de1a9944d68b7c0 on=22 off=21 locks=33 values=116 refused=186 errors=0
+run 60 6bfdc1dd852f4cc0 on=266 off=265 locks=0 values=462 refused=0 errors=0
+run 61 051afa67a846a776 on=61 off=57 locks=61 values=127 refused=0 errors=0
+run 62 f5a7f0bd2d6476f1 on=19 off=19 locks=19 values=73 refused=0 errors=0
+run 63 a20920063684df63 on=40 off=39 locks=40 values=83 refused=5 errors=0
+run 64 9008604d651f75ee on=39 off=38 locks=48 values=105 refused=33 errors=0
+run 65 5adf4e4bb5f06da2 on=20 off=19 locks=0 values=102 refused=146 errors=0
+run 66 6c6c4d442ff3b3a9 on=57 off=54 locks=57 values=83 refused=0 errors=0
+run 67 76889196cc6b7c99 on=137 off=133 locks=137 values=252 refused=0 errors=0
+run 68 bb11905436777f66 on=31 off=26 locks=31 values=79 refused=0 errors=0
+run 69 14bf936d4100aff3 on=39 off=37 locks=39 values=152 refused=10 errors=0
+run 70 2e514112f8e29cd8 on=34 off=29 locks=0 values=87 refused=24 errors=0
+run 71 63d810f5869a3de1 on=6 off=6 locks=12 values=81 refused=99 errors=0
+run 72 cee4e33fa78dfdad on=109 off=106 locks=109 values=206 refused=0 errors=0
+run 73 c0bf91ba2a354d99 on=54 off=54 locks=54 values=129 refused=0 errors=0
+run 74 1b1b98e5e8d29843 on=147 off=143 locks=147 values=220 refused=0 errors=0
+run 75 a76d73d911cef2be on=189 off=189 locks=0 values=197 refused=14 errors=0
+run 76 e6cc70f4a6b4e103 on=28 off=24 locks=32 values=88 refused=24 errors=0
+run 77 0c3db186a376613c on=11 off=11 locks=14 values=85 refused=105 errors=0
+run 78 b53f8af261b754f7 on=66 off=66 locks=66 values=150 refused=0 errors=0
+run 79 e7e333c48b7adfd6 on=182 off=177 locks=182 values=288 refused=0 errors=1
+run 80 440abfa24a4e47c3 on=98 off=94 locks=0 values=203 refused=0 errors=0
+run 81 426dd26565feb078 on=79 off=75 locks=81 values=118 refused=10 errors=0
+run 82 5e05ca4c258c7843 on=7 off=6 locks=9 values=62 refused=11 errors=0
+run 83 4d10d2e4375af0a7 on=17 off=16 locks=34 values=100 refused=157 errors=0
+run 84 bae47378799ee87e on=24 off=24 locks=24 values=57 refused=0 errors=0
+run 85 d6d32d826eab32b9 on=156 off=156 locks=0 values=289 refused=0 errors=0
+run 86 ffe5f193349ba018 on=37 off=37 locks=37 values=94 refused=0 errors=0
+run 87 64b84d691800aee2 on=33 off=32 locks=33 values=78 refused=1 errors=0
+run 88 e88f04791da9810d on=36 off=35 locks=42 values=115 refused=44 errors=0
+run 89 5b5a85157dcd33cf on=5 off=4 locks=10 values=71 refused=110 errors=0
+run 90 499c29d0d4cadc6b on=471 off=467 locks=0 values=829 refused=0 errors=1
+run 91 7fd2aaf9d1d243ff on=75 off=65 locks=75 values=111 refused=0 errors=2
+run 92 fdff1c06f53a76ec on=119 off=114 locks=119 values=225 refused=0 errors=0
+run 93 72e0700a61f9560d on=88 off=84 locks=91 values=170 refused=13 errors=0
+run 94 b8438f858f303442 on=50 off=50 locks=68 values=182 refused=69 errors=0
+run 95 645c318079f3108e on=17 off=17 locks=0 values=88 refused=150 errors=0
+run 96 3f498a496ade455c on=11 off=11 locks=11 values=72 refused=0 errors=0
+run 97 6466d63a9d03c90d on=44 off=43 locks=44 values=94 refused=0 errors=0
+run 98 98aef2c81a5941b8 on=97 off=95 locks=97 values=157 refused=0 errors=0
+run 99 1cb2dd36b4a2e110 on=82 off=80 locks=84 values=116 refused=5 errors=0
+run 100 4690f786db6a963e on=43 off=40 locks=0 values=87 refused=21 errors=0
+run 101 51a79f49ba73415a on=7 off=5 locks=11 values=66 refused=96 errors=0
+run 102 9fc26237d0e017f0 on=50 off=49 locks=50 values=126 refused=0 errors=0
+run 103 6cc4a51d7944ad43 on=52 off=52 locks=52 values=133 refused=0 errors=0
+run 104 11db0cab2f342007 on=27 off=25 locks=27 values=90 refused=0 errors=0
+run 105 6fe583abcc94a45d on=80 off=75 locks=0 values=190 refused=11 errors=1
+run 106 c786093d78528ff0 on=36 off=36 locks=41 values=92 refused=28 errors=0
+run 107 f75a7899ff20eb12 on=13 off=11 locks=23 values=74 refused=99 errors=0
+run 108 50f075cbc1a1b8b9 on=60 off=57 locks=60 values=126 refused=0 errors=0
+run 109 835ab2fb4a0cd67c on=52 off=49 locks=52 values=142 refused=0 errors=0
+run 110 e1c0d723bc256b5b on=63 off=59 locks=0 values=112 refused=0 errors=1
+run 111 58c7b3c18cdaea68 on=35 off=35 locks=37 values=97 refused=4 errors=0
+run 112 9cd498625a34fc99 on=66 off=64 locks=82 values=162 refused=81 errors=0
+run 113 81fd11d0900f6b32 on=12 off=12 locks=24 values=105 refused=116 errors=0
+run 114 ac4137598b68b83c on=51 off=51 locks=51 values=121 refused=0 errors=0
+run 115 0b9869ded4eb2a04 on=91 off=91 locks=0 values=157 refused=0 errors=1
+run 116 3ad8b8552fc06f80 on=90 off=90 locks=90 values=179 refused=0 errors=0
+run 117 3d685d171b99a237 on=20 off=14 locks=22 values=82 refused=6 errors=0
+run 118 095a64dff2035b0a on=22 off=22 locks=31 values=120 refused=31 errors=0
+run 119 ea307442627f917a on=15 off=13 locks=23 values=92 refused=120 errors=0
+run 120 d0aa7394b46fc992 on=84 off=82 locks=0 values=136 refused=0 errors=1
+run 121 d2f3f335bad499cd on=448 off=445 locks=448 values=513 refused=0 errors=0
+run 122 9b624e15f8607f1f on=39 off=37 locks=39 values=96 refused=0 errors=0
+run 123 c086f2ce0842f12f on=91 off=91 locks=91 values=203 refused=17 errors=0
+run 124 7153167bd4a25586 on=31 off=26 locks=33 values=90 refused=27 errors=1
+run 125 c3058c3dd6768e93 on=20 off=19 locks=0 values=73 refused=105 errors=0
+run 126 46239773f7c882f2 on=136 off=136 locks=136 values=231 refused=0 errors=1
+run 127 f6bac1bfd175cc27 on=60 off=60 locks=60 values=128 refused=0 errors=0
+run 128 e1224b225a334837 on=118 off=117 locks=118 values=267 refused=0 errors=0
+run 129 6203556c2801e11b on=32 off=32 locks=32 values=75 refused=4 errors=0
+run 130 0a19b97285780f24 on=39 off=37 locks=0 values=98 refused=19 errors=1
+run 131 142fb89d42a25178 on=8 off=8 locks=13 values=79 refused=116 errors=0
+run 132 3f1dae0101a73fe5 on=358 off=350 locks=358 values=436 refused=0 errors=0
+run 133 30f15a3bcd126551 on=77 off=73 locks=77 values=147 refused=0 errors=0
+run 134 463faf7fc4387ead on=365 off=362 locks=365 values=457 refused=0 errors=0
+run 135 08c932d5843bb1b6 on=93 off=90 locks=0 values=177 refused=8 errors=0
+run 136 860c75bdc79a330b on=26 off=26 locks=31 values=76 refused=24 errors=0
+run 137 f0d1290622f75687 on=2 off=2 locks=8 values=69 refused=98 errors=1
+run 138 0d55a9cb0fa9681a on=115 off=112 locks=115 values=184 refused=0 errors=1
+run 139 1cab8549c5344456 on=42 off=41 locks=42 values=101 refused=0 errors=0
+run 140 b16f70b2f3c22d6f on=63 off=57 locks=0 values=153 refused=0 errors=1
+run 141 6884e04000408928 on=20 off=19 locks=21 values=79 refused=4 errors=0
+run 142 9fe3442a440d7326 on=40 off=37 locks=42 values=98 refused=41 errors=0
+run 143 c2cc9986edbeda49 on=8 off=8 locks=19 values=65 refused=117 errors=0
+run 144 cbfb9d57d70671a7 on=30 off=30 locks=30 values=92 refused=0 errors=0
+run 145 f5e5c15e1378b7da on=38 off=37 locks=0 values=107 refused=0 errors=0
+run 146 d25ae6e5d89f6c98 on=65 off=62 locks=65 values=130 refused=0 errors=0
+run 147 c0c378b4d7d41534 on=85 off=77 locks=93 values=116 refused=20 errors=0
+run 148 78413998ccebc35f on=43 off=40 locks=47 values=125 refused=48 errors=0
+run 149 e08b00682f96fabe on=4 off=4 locks=11 values=63 refused=68 errors=0
+run 150 b9aada8caabe01ef on=41 off=41 locks=0 values=124 refused=0 errors=0
+run 151 6592a234437649fd on=105 off=105 locks=105 values=246 refused=0 errors=0
+run 152 40eb228ad95757d4 on=46 off=42 locks=46 values=110 refused=0 errors=0
+run 153 e8bb94c3c735299a on=18 off=18 locks=19 values=74 refused=3 errors=0
+run 154 ceecb53c454b4475 on=48 off=46 locks=58 values=134 refused=46 errors=0
+run 155 c14cd3898fe9c7e4 on=22 off=21 locks=0 values=111 refused=135 errors=0
+run 156 95e3eb13992b0148 on=14 off=12 locks=14 values=63 refused=0 errors=0
+run 157 24ab221fc66d4d42 on=80 off=80 locks=80 values=164 refused=0 errors=0
+run 158 c6c1a210b94b5c28 on=47 off=46 locks=47 values=122 refused=0 errors=0
+run 159 b039d960cce03cad on=47 off=44 locks=49 values=121 refused=8 errors=0
+run 160 52450f969f078feb on=43 off=40 locks=0 values=121 refused=38 errors=1
+run 161 1593077853f4b7b9 on=8 off=6 locks=20 values=117 refused=165 errors=0
+run 162 20bdb0bb8bb1fc39 on=51 off=50 locks=51 values=118 refused=0 errors=1
+run 163 f88bf2a203c190f0 on=53 off=51 locks=53 values=129 refused=0 errors=1
+run 164 1a9667803c704543 on=105 off=105 locks=105 values=183 refused=0 errors=0
+run 165 18a4b7366edc313c on=154 off=149 locks=0 values=240 refused=12 errors=0
+run 166 3eb791bc26aba673 on=25 off=24 locks=30 values=104 refused=32 errors=0
+run 167 159b35476e90964b on=11 off=9 locks=25 values=67 refused=118 errors=0
+run 168 2b1b3cff9d28e66a on=27 off=27 locks=27 values=72 refused=0 errors=1
+run 169 4f828e0536bb950e on=67 off=59 locks=67 values=145 refused=0 errors=1
+run 170 511574d29b263bce on=88 off=85 locks=0 values=145 refused=0 errors=0
+run 171 2e45e55d2d4a3df2 on=80 off=80 locks=81 values=144 refused=7 errors=0
+run 172 69f1145b39f13b78 on=19 off=19 locks=20 values=72 refused=28 errors=0
+run 173 5c4f31b32b101e4a on=5 off=4 locks=9 values=100 refused=114 errors=0
+run 174 507652aa59134786 on=38 off=34 locks=38 values=96 refused=0 errors=0
+run 175 a804a46d5a915596 on=197 off=190 locks=0 values=279 refused=0 errors=0
+run 176 2c5cd9bcb0b1d282 on=40 off=38 locks=40 values=86 refused=0 errors=0
+run 177 62cf56186496deec on=52 off=52 locks=54 values=135 refused=6 errors=0
+run 178 0e4b7c4d594478c9 on=33 off=32 locks=44 values=121 refused=51 errors=0
+run 179 4fbaf9476ddcc3a0 on=16 off=14 locks=27 values=98 refused=139 errors=0
+run 180 d79d341eb0edad13 on=46 off=43 locks=0 values=126 refused=0 errors=0
+run 181 e6e5000f598b7c2f on=50 off=48 locks=50 values=103 refused=0 errors=0
+run 182 13b72c3417690c47 on=33 off=29 locks=33 values=87 refused=0 errors=0
+run 183 e466c9969f85be31 on=25 off=23 locks=26 values=108 refused=5 errors=0
+run 184 c56001cd6a6fa950 on=57 off=55 locks=64 values=157 refused=47 errors=0
+run 185 7185e82a014b0b1c on=12 off=12 locks=0 values=71 refused=123 errors=0
+run 186 56b30ccf8411e4fc on=49 off=49 locks=49 values=112 refused=0 errors=0
+run 187 3c8ac687ad47a90f on=44 off=43 locks=44 values=135 refused=0 errors=0
+run 188 0468290255025f42 on=30 off=27 locks=30 values=100 refused=0 errors=0
+run 189 fb6df7da1876cce8 on=38 off=37 locks=38 values=94 refused=2 errors=0
+run 190 2733d1d82af6caff on=51 off=51 locks=0 values=118 refused=36 errors=0
+run 191 c7f79515f4878f0e on=12 off=12 locks=23 values=96 refused=125 errors=0
+run 192 9acb982af27b49a8 on=111 off=106 locks=111 values=132 refused=0 errors=0
+run 193 443ce33a4f9324a1 on=25 off=24 locks=25 values=92 refused=0 errors=0
+run 194 180d04eefefd27a6 on=111 off=110 locks=111 values=267 refused=0 errors=0
+run 195 dec0d9c295f2037e on=39 off=38 locks=0 values=94 refused=3 errors=0
+run 196 2b15398fe12b8587 on=42 off=39 locks=45 values=107 refused=35 errors=0
+run 197 2183969f71bdb93f on=5 off=5 locks=12 values=67 refused=103 errors=0
+run 198 5dbc4b24e33fc81b on=39 off=39 locks=39 values=95 refused=0 errors=1
+run 199 c0a514c19f92fffb on=45 off=45 locks=45 values=109 refused=0 errors=1
+run 200 dd062d1639273cad on=60 off=58 locks=0 values=127 refused=0 errors=0
+run 201 f1ebcc7e9e80f66d on=44 off=42 locks=45 values=96 refused=6 errors=0
+run 202 26ca8c59df0a57cf on=63 off=56 locks=70 values=128 refused=56 errors=0
+run 203 c3778a3f539c1113 on=10 off=9 locks=18 values=89 refused=112 errors=0
+run 204 671194bd2ece93ae on=37 off=34 locks=37 values=77 refused=0 errors=0
+run 205 77c0c47291c638b1 on=79 off=72 locks=0 values=130 refused=0 errors=1
+run 206 58328469e10dd60d on=87 off=87 locks=87 values=143 refused=0 errors=0
+run 207 a731e99c79fee6d6 on=124 off=119 locks=125 values=237 refused=14 errors=1
+run 208 24409c8770538b66 on=7 off=7 locks=9 values=64 refused=14 errors=0
+run 209 640dd329a776d9aa on=24 off=21 locks=54 values=171 refused=256 errors=1
+run 210 24731534edcd9edf on=60 off=56 locks=0 values=92 refused=0 errors=0
+run 211 4aedf78eb8c53e6a on=37 off=35 locks=37 values=185 refused=0 errors=1
+run 212 aae0fb748fa079a4 on=57 off=52 locks=57 values=110 refused=0 errors=1
+run 213 7d8e3ad90cad2725 on=29 off=28 locks=30 values=84 refused=3 errors=0
+run 214 6ec1ce5fa7af39f5 on=49 off=47 locks=60 values=110 refused=44 errors=1
+run 215 f2b0bbbded749273 on=22 off=22 locks=0 values=91 refused=129 errors=0
+run 216 9ea50ff18c5d1f3c on=105 off=105 locks=105 values=179 refused=0 errors=0
+run 217 255b2b5e9ee244ca on=49 off=47 locks=49 values=94 refused=0 errors=0
+run 218 458be5a01e636978 on=106 off=105 locks=106 values=224 refused=0 errors=0
+run 219 d2330dc429425262 on=53 off=51 locks=56 values=144 refused=7 errors=0
+run 220 ec4f6a822c47057a on=34 off=34 locks=0 values=85 refused=22 errors=0
+run 221 c167c4c37ca2f205 on=12 off=12 locks=21 values=78 refused=103 errors=0
+run 222 a91ffac12573ddbe on=39 off=36 locks=39 values=77 refused=0 errors=0
+run 223 b20181b120665e6e on=32 off=31 locks=32 values=122 refused=0 errors=0
+run 224 298c2e7e27284b79 on=41 off=41 locks=41 values=119 refused=0 errors=0
+run 225 07db831adc07107b on=86 off=84 locks=0 values=152 refused=4 errors=0
+run 226 95479de878ac3c7a on=20 off=19 locks=23 values=79 refused=26 errors=0
+run 227 efe8d0aa0ef0628c on=9 off=8 locks=20 values=72 refused=118 errors=0
+run 228 c75b5e54f4546428 on=35 off=31 locks=35 values=79 refused=0 errors=1
+run 229 43b47dace90321e0 on=11 off=11 locks=11 values=62 refused=0 errors=0
+run 230 3836457556fd422b on=43 off=43 locks=0 values=115 refused=0 errors=1
+run 231 54981ee65f214eb8 on=36 off=36 locks=36 values=91 refused=5 errors=0
+run 232 2dbad79f5f8ae200 on=69 off=68 locks=87 values=275 refused=86 errors=0
+run 233 835386a06cafdf0d on=8 off=7 locks=16 values=76 refused=93 errors=1
+run 234 772a27ba3a89239d on=94 off=90 locks=94 values=133 refused=0 errors=0
+run 235 d5152c683f4465bf on=57 off=53 locks=0 values=145 refused=0 errors=0
+run 236 2951ae919f7750f1 on=177 off=170 locks=177 values=239 refused=0 errors=0
+run 237 8a1fd597560f2238 on=27 off=24 locks=29 values=104 refused=6 errors=0
+run 238 a184ef25855f8a1c on=58 off=55 locks=70 values=111 refused=41 errors=0
+run 239 fb88e11598be0b45 on=17 off=15 locks=37 values=128 refused=207 errors=0
+run 240 1b71145a5b040c66 on=37 off=36 locks=0 values=88 refused=0 errors=0
+run 241 c76f67f1c6096157 on=30 off=30 locks=30 values=95 refused=0 errors=0
+run 242 30edc62c8cf7b1fa on=65 off=63 locks=65 values=152 refused=0 errors=1
+run 243 ca43dbde6a0fd13d on=46 off=46 locks=47 values=116 refused=8 errors=0
+run 244 da2ebcd22fd928b5 on=17 off=15 locks=21 values=67 refused=21 errors=0
+run 245 32bbbb3bda12a6bb on=34 off=30 locks=0 values=96 refused=146 errors=0
+run 246 785deb50ef994ba2 on=60 off=58 locks=60 values=115 refused=0 errors=0
+run 247 9d13586dafa35bcf on=65 off=64 locks=65 values=118 refused=0 errors=0
+run 248 b48bfe6f9727e059 on=103 off=100 locks=103 values=202 refused=0 errors=1
+run 249 7f764ff4d90e51d2 on=86 off=82 locks=88 values=135 refused=12 errors=0
+run 250 cdefd988fc076898 on=99 off=97 locks=0 values=244 refused=84 errors=0
+run 251 ba630c57adaab9ee on=12 off=12 locks=22 values=76 refused=106 errors=0
+run 252 19ec36a6abf46e20 on=73 off=70 locks=73 values=138 refused=0 errors=1
+run 253 da739848a8920383 on=76 off=73 locks=76 values=161 refused=0 errors=0
+run 254 658b19a82d47d1da on=22 off=20 locks=22 values=81 refused=0 errors=0
+run 255 000b25af15b823a3 on=18 off=17 locks=0 values=67 refused=2 errors=0
+run 256 1e306cd545f5d5a4 on=40 off=34 locks=44 values=92 refused=40 errors=0
+run 257 07a3505437c7f970 on=9 off=8 locks=21 values=81 refused=106 errors=0
+run 258 43557ace4521f250 on=118 off=114 locks=118 values=170 refused=0 errors=0
+run 259 31f060859dc11ba0 on=119 off=119 locks=119 values=202 refused=0 errors=0
+run 260 da3ed30b84654d19 on=69 off=69 locks=0 values=160 refused=0 errors=0
+run 261 19da5f8a946efad9 on=43 off=41 locks=46 values=100 refused=8 errors=0
+run 262 f9eb963b6308d8e5 on=38 off=37 locks=47 values=171 refused=52 errors=1
+run 263 f75ebe791d92827b on=16 off=13 locks=30 values=107 refused=151 errors=1
+run 264 c801d21f2f48039d on=58 off=57 locks=58 values=158 refused=0 errors=0
+run 265 7b22e0913ac9f47c on=43 off=40 locks=0 values=99 refused=0 errors=0
+run 266 4c81f31a29e9b95b on=57 off=53 locks=57 values=108 refused=0 errors=0
+run 267 33acdc8498a63e15 on=58 off=54 locks=61 values=100 refused=10 errors=0
+run 268 ece65a78b3d70dad on=23 off=19 locks=30 values=114 refused=28 errors=0
+run 269 a681822fca5c219d on=9 off=9 locks=18 values=74 refused=99 errors=0
+run 270 2d69b9661b4d8fd7 on=32 off=31 locks=0 values=72 refused=0 errors=0
+run 271 df114a34eee2a79c on=105 off=98 locks=105 values=237 refused=0 errors=0
+run 272 f957093e9dbc75e2 on=119 off=113 locks=119 values=188 refused=0 errors=0
+run 273 4c6c4e5ab1af3885 on=38 off=37 locks=40 values=99 refused=6 errors=1
+run 274 efeb1bdbbe008868 on=52 off=52 locks=59 values=163 refused=44 errors=0
+run 275 19540a1369e0690a on=23 off=17 locks=0 values=78 refused=126 errors=0
+run 276 cce473cca5882c7f on=111 off=109 locks=111 values=242 refused=0 errors=2
+run 277 a5b79de5f8273b24 on=19 off=18 locks=19 values=83 refused=0 errors=0
+run 278 22482c1702284cbe on=99 off=99 locks=99 values=142 refused=0 errors=0
+run 279 034dce9af7e0eaac on=53 off=52 locks=54 values=112 refused=9 errors=0
+run 280 9bdb6790f032cf9c on=60 off=55 locks=0 values=132 refused=44 errors=0
+run 281 420b07c152e2c182 on=13 off=13 locks=23 values=92 refused=153 errors=1
+run 282 690912d700e8cc31 on=82 off=78 locks=82 values=142 refused=0 errors=0
+run 283 a7f4a276ac829f00 on=32 off=31 locks=32 values=90 refused=0 errors=1
+run 284 11fe717746da428f on=174 off=168 locks=174 values=312 refused=0 errors=1
+run 285 b76e9f413ad0c918 on=41 off=39 locks=0 values=114 refused=6 errors=0
+run 286 bc6db6a43b6f3449 on=48 off=45 locks=54 values=103 refused=43 errors=1
+run 287 7a0aa6a06fcbdf8a on=7 off=6 locks=14 values=62 refused=92 errors=1
+run 288 68273a50bd9bda8e on=26 off=24 locks=26 values=98 refused=0 errors=0
+run 289 9f11eb546639fe50 on=94 off=90 locks=94 values=151 refused=0 errors=0
+run 290 9105fd1cab084b6a on=118 off=116 locks=0 values=176 refused=0 errors=0
+run 291 9a649c3c1ed9d7fd on=85 off=81 locks=90 values=205 refused=18 errors=0
+run 292 fe2eaab1532c7de4 on=31 off=28 locks=36 values=100 refused=27 errors=1
+run 293 c9ea8c3f5c89f513 on=4 off=3 locks=12 values=59 refused=126 errors=0
+run 294 8fda63ca95b47e76 on=187 off=178 locks=187 values=226 refused=0 errors=0
+run 295 ae669d969c481905 on=80 off=78 locks=0 values=137 refused=0 errors=0
+run 296 c9f45d8ec17a2819 on=56 off=53 locks=56 values=134 refused=0 errors=1
+run 297 83280f757f466d89 on=33 off=32 locks=37 values=88 refused=13 errors=0
+run 298 da8eae710f589b48 on=33 off=31 locks=40 values=89 refused=35 errors=0
+run 299 3a76134f3ee9629b on=16 off=15 locks=27 values=111 refused=195 errors=0
+run 300 1c44c89cdd07fb37 on=58 off=56 locks=0 values=155 refused=0 errors=0
+run 301 bbf07cee17a2472a on=13 off=12 locks=13 values=83 refused=0 errors=0
+run 302 10ff2f2e5c0f65ec on=42 off=40 locks=42 values=113 refused=0 errors=0
+run 303 0fe9e439450bccf7 on=32 off=31 locks=33 values=112 refused=7 errors=1
+run 304 5f8184ffa28b6e0f on=61 off=56 locks=70 values=158 refused=49 errors=0
+run 305 002ed1cf149cd82d on=19 off=17 locks=0 values=100 refused=163 errors=0
+run 306 593659a051dd42aa on=74 off=66 locks=74 values=124 refused=0 errors=0
+run 307 4e1fd1cd1fe35d51 on=40 off=40 locks=40 values=81 refused=0 errors=0
+run 308 2c84e953a5b547d0 on=56 off=53 locks=56 values=128 refused=0 errors=0
+run 309 367687ab0a76970f on=91 off=89 locks=91 values=180 refused=8 errors=1
+run 310 ccbc1cfb639d7e23 on=52 off=49 locks=0 values=101 refused=38 errors=0
+run 311 66eb827db18d8fb2 on=6 off=5 locks=11 values=65 refused=108 errors=0
+run 312 a84f585a2d990359 on=84 off=79 locks=84 values=99 refused=0 errors=0
+run 313 90e8834e00ebaed0 on=52 off=46 locks=52 values=94 refused=0 errors=0
+run 314 38fdfd4c99eb2526 on=721 off=720 locks=721 values=1001 refused=0 errors=1
+run 315 5f6217d7eb891a6f on=46 off=44 locks=0 values=96 refused=4 errors=0
+run 316 af819bdb60451999 on=26 off=24 locks=29 values=72 refused=29 errors=0
+run 317 0afc3b1f030f92bc on=14 off=13 locks=25 values=92 refused=146 errors=0
+run 318 34930f029a6743b5 on=22 off=20 locks=22 values=109 refused=0 errors=0
+run 319 42596caadded8d9d on=43 off=42 locks=43 values=108 refused=0 errors=0
+run 320 a887369774d70eff on=139 off=136 locks=0 values=228 refused=0 errors=0
+run 321 88e8a1191a039828 on=46 off=46 locks=46 values=110 refused=6 errors=1
+run 322 780739056aa61ff0 on=28 off=23 locks=35 values=81 refused=31 errors=0
+run 323 304d529b2c8627da on=7 off=7 locks=15 values=61 refused=88 errors=0
+run 324 b66a93405d9a198f on=48 off=46 locks=48 values=99 refused=0 errors=0
+run 325 c71d6c0a50c0131e on=98 off=95 locks=0 values=166 refused=0 errors=0
+run 326 01a6ddbdb5085ac9 on=55 off=50 locks=55 values=125 refused=0 errors=0
+run 327 7df1c6484060c47c on=62 off=59 locks=63 values=130 refused=6 errors=0
+run 328 7e0ab308aebc84eb on=31 off=30 locks=37 values=82 refused=33 errors=0
+run 329 537ae8ee107f0a1e on=9 off=9 locks=20 values=85 refused=118 errors=1
+run 330 27900b050935408d on=26 off=22 locks=0 values=68 refused=0 errors=0
+run 331 9ee7a4b2ce2d4823 on=50 off=46 locks=50 values=139 refused=0 errors=1
+run 332 c3212028bcf64b58 on=50 off=45 locks=50 values=108 refused=0 errors=0
+run 333 dc74e9ff0b8ded19 on=31 off=30 locks=33 values=73 refused=4 errors=1
+run 334 023d0d0fb5958fa3 on=38 off=34 locks=47 values=85 refused=35 errors=0
+run 335 ed6414ce4e0a7c2c on=18 off=18 locks=0 values=100 refused=120 errors=0
+run 336 775275cf43edc6a3 on=133 off=130 locks=133 values=201 refused=0 errors=0
+run 337 8479f6e7e868750f on=79 off=77 locks=79 values=126 refused=0 errors=0
+run 338 ddacdb33e0719f4b on=31 off=29 locks=31 values=104 refused=0 errors=0
+run 339 8eee7b22117ef15c on=67 off=61 locks=67 values=128 refused=4 errors=0
+run 340 d27f7b071e24d80a on=37 off=35 locks=0 values=114 refused=26 errors=0
+run 341 f57b1b2f988fe4bf on=1 off=1 locks=7 values=69 refused=87 errors=0
+run 342 62d64b1699677d9d on=92 off=79 locks=92 values=126 refused=0 errors=1
+run 343 726d4be27e44cc8a on=33 off=33 locks=33 values=77 refused=0 errors=0
+run 344 155ebcb561aa90db on=34 off=30 locks=34 values=88 refused=0 errors=0
+run 345 6e032c670250b20c on=40 off=38 locks=0 values=79 refused=3 errors=0
+run 346 d796bb2dff86e5e5 on=26 off=26 locks=35 values=84 refused=31 errors=0
+run 347 267e870f80579dca on=11 off=11 locks=23 values=96 refused=147 errors=0
+run 348 0352474512be57a8 on=25 off=21 locks=25 values=78 refused=0 errors=0
+run 349 723ad38835560778 on=143 off=140 locks=143 values=219 refused=0 errors=1
+run 350 678807b182868909 on=18 off=17 locks=0 values=93 refused=0 errors=1
+run 351 e2b4890041b896c8 on=70 off=64 locks=71 values=116 refused=9 errors=0
+run 352 4e5a85433ea311d0 on=21 off=21 locks=23 values=81 refused=23 errors=0
+run 353 708c97f2918e2fbf on=8 off=8 locks=19 values=104 refused=176 errors=0
+run 354 319129187dcf85ae on=35 off=33 locks=35 values=103 refused=0 errors=1
+run 355 0428820b288015a5 on=44 off=38 locks=0 values=87 refused=0 errors=0
+run 356 85a8c07237767345 on=42 off=40 locks=42 values=83 refused=0 errors=0
+run 357 3c77059ec2aaee9e on=58 off=56 locks=59 values=107 refused=4 errors=0
+run 358 cc1889d079634945 on=39 off=37 locks=40 values=103 refused=23 errors=0
+run 359 1fd3bc9855e8e377 on=8 off=8 locks=18 values=63 refused=100 errors=0
+run 360 cf806862a6c9c87c on=27 off=24 locks=0 values=105 refused=0 errors=1
+run 361 bf7247212f47ff59 on=45 off=41 locks=45 values=100 refused=0 errors=0
+run 362 1deb40f47811170d on=74 off=74 locks=74 values=138 refused=0 errors=1
+run 363 01d6f8a9a2a95de6 on=26 off=26 locks=27 values=67 refused=6 errors=0
+run 364 2a34dbb444f6f4ed on=16 off=15 locks=16 values=52 refused=12 errors=0
+run 365 c824993e5ba82428 on=27 off=25 locks=0 values=151 refused=204 errors=1
+run 366 ed2a9eca1d1aeb62 on=48 off=48 locks=48 values=110 refused=0 errors=1
+run 367 d767309438c01c50 on=45 off=45 locks=45 values=116 refused=0 errors=1
+run 368 b8522b477c5452b4 on=55 off=53 locks=55 values=116 refused=0 errors=0
+run 369 e33aacf49ceb62f1 on=37 off=35 locks=39 values=68 refused=6 errors=0
+run 370 d5af43d5eb7c3c87 on=15 off=14 locks=0 values=72 refused=23 errors=0
+run 371 8ec9f5bf95198133 on=11 off=11 locks=21 values=80 refused=103 errors=0
+run 372 9d6019de795dff98 on=37 off=35 locks=37 values=84 refused=0 errors=0
+run 373 621e5c6dbf973e73 on=105 off=105 locks=105 values=185 refused=0 errors=0
+run 374 134afa59dec9816e on=62 off=55 locks=62 values=155 refused=0 errors=1
+run 375 8088c5dfcb1c7b02 on=89 off=87 locks=0 values=138 refused=13 errors=0
+run 376 2b59939a76697945 on=24 off=23 locks=35 values=92 refused=36 errors=0
+run 377 67c5be46a2087683 on=6 off=6 locks=12 values=87 refused=138 errors=0
+run 378 ce6e90742fc36cca on=35 off=33 locks=35 values=71 refused=0 errors=0
+run 379 fe81cac11ec09948 on=43 off=38 locks=43 values=88 refused=0 errors=0
+run 380 0d372c9d31def99c on=63 off=60 locks=0 values=108 refused=0 errors=0
+run 381 5f34e87f574b042c on=28 off=26 locks=28 values=77 refused=2 errors=0
+run 382 7a1dac641ad14be0 on=24 off=22 locks=31 values=89 refused=24 errors=0
+run 383 8ff340d336f35dae on=13 off=12 locks=23 values=109 refused=182 errors=0
+run 384 3e4e713a79ecf5a1 on=83 off=79 locks=83 values=137 refused=0 errors=0
+run 385 dd71e0e454c98dd9 on=53 off=48 locks=0 values=124 refused=0 errors=0
+run 386 069af8dbfd5a27b3 on=48 off=43 locks=48 values=113 refused=0 errors=0
+run 387 8101135300cdf668 on=52 off=52 locks=55 values=110 refused=5 errors=0
+run 388 3caca26b578bf9fd on=55 off=54 locks=67 values=129 refused=51 errors=0
+run 389 55081220690854ca on=0 off=0 locks=3 values=54 refused=69 errors=0
+run 390 6c01b75d52d26e6c on=68 off=66 locks=0 values=130 refused=0 errors=0
+run 391 8c9ee2bd593335b6 on=173 off=172 locks=173 values=323 refused=0 errors=0
+run 392 7fff351165c43e84 on=74 off=71 locks=74 values=132 refused=0 errors=1
+run 393 b9e3a6edca8b0b14 on=29 off=29 locks=30 values=73 refused=3 errors=0
+run 394 eff68b89016ccab0 on=39 off=37 locks=46 values=108 refused=35 errors=2
+run 395 ec99cb99b3275a1e on=19 off=18 locks=0 values=76 refused=94 errors=0
+run 396 845800f151f94733 on=75 off=72 locks=75 values=118 refused=0 errors=1
+run 397 00b0362297b3f0f9 on=40 off=40 locks=40 values=114 refused=0 errors=0
+run 398 b8382b48160c3bc5 on=59 off=55 locks=59 values=122 refused=0 errors=0
+run 399 b54aaacc32939d01 on=55 off=52 locks=58 values=133 refused=14 errors=0
+run 400 7b1dee98e050931c on=49 off=43 locks=0 values=98 refused=34 errors=0
+run 401 6b8fc6fc0898c9fc on=24 off=19 locks=48 values=127 refused=225 errors=0
+run 402 259f79e3ae0ef27a on=153 off=150 locks=153 values=274 refused=0 errors=0
+run 403 4dd2e7dbe234686b on=25 off=25 locks=25 values=76 refused=0 errors=0
+run 404 186ca68321a36b88 on=92 off=91 locks=92 values=148 refused=0 errors=0
+run 405 45784207bdb18ac3 on=17 off=17 locks=0 values=67 refused=0 errors=1
+run 406 35e9486f1b2cc0fd on=59 off=58 locks=69 values=137 refused=43 errors=0
+run 407 573972e15d4b0ac7 on=14 off=13 locks=28 values=73 refused=113 errors=0
+run 408 a006aa0ef557efa6 on=84 off=82 locks=84 values=151 refused=0 errors=0
+run 409 ec0f7b4d3c70ef31 on=34 off=33 locks=34 values=109 refused=0 errors=0
+run 410 eaae535434616dc5 on=35 off=33 locks=0 values=80 refused=0 errors=0
+run 411 e5d07f794c18ea9c on=202 off=199 locks=203 values=266 refused=15 errors=0
+run 412 e7e6bf6f5e3934ad on=30 off=29 locks=33 values=91 refused=23 errors=0
+run 413 577108a534657f47 on=21 off=19 locks=35 values=81 refused=131 errors=0
+run 414 f6931fe43ebdb9f7 on=34 off=32 locks=34 values=103 refused=0 errors=0
+run 415 89c7b0f55773de66 on=72 off=67 locks=0 values=116 refused=0 errors=0
+run 416 e71ce0de592000f7 on=105 off=100 locks=105 values=174 refused=0 errors=1
+run 417 ff628e85c827ca16 on=34 off=34 locks=34 values=93 refused=4 errors=0
+run 418 aa374aa62bc305a5 on=13 off=10 locks=17 values=63 refused=14 errors=0
+run 419 9adf48e0cfbaf1b7 on=5 off=4 locks=14 values=82 refused=123 errors=0
+run 420 bd30b5651086ae8a on=21 off=19 locks=0 values=59 refused=0 errors=0
+run 421 c1ed3826ad1a947e on=40 off=40 locks=40 values=106 refused=0 errors=0
+run 422 e9ccea5aed7e3260 on=27 off=26 locks=27 values=84 refused=0 errors=0
+run 423 46def41b02cd05a4 on=73 off=71 locks=76 values=96 refused=10 errors=0
+run 424 cf4d419869cf3719 on=24 off=23 locks=26 values=87 refused=29 errors=0
+run 425 ba01598966000b07 on=17 off=17 locks=0 values=75 refused=87 errors=0
+run 426 25d022fa88b1e37c on=52 off=50 locks=52 values=111 refused=0 errors=0
+run 427 35826fd8b6112324 on=64 off=63 locks=64 values=111 refused=0 errors=1
+run 428 a0d17bade127a6cf on=67 off=67 locks=67 values=120 refused=0 errors=0
+run 429 3e716a810d645931 on=106 off=102 locks=109 values=167 refused=15 errors=1
+run 430 ef71a142a90245c2 on=97 off=97 locks=0 values=182 refused=69 errors=0
+run 431 f03be8e8fb89f6f4 on=11 off=11 locks=28 values=142 refused=189 errors=0
+run 432 6b56afd2e3543f5f on=135 off=134 locks=135 values=220 refused=0 errors=0
+run 433 a7959a072fd2ce24 on=93 off=91 locks=93 values=168 refused=0 errors=1
+run 434 4d0e645b0011873a on=58 off=55 locks=58 values=134 refused=0 errors=0
+run 435 cd793f644d97bbab on=160 off=158 locks=0 values=217 refused=18 errors=0
+run 436 e3265c3bfbcc1108 on=25 off=25 locks=32 values=78 refused=28 errors=0
+run 437 2a2e8aad60b3a680 on=9 off=9 locks=22 values=92 refused=133 errors=0
+run 438 8a77e497ec313801 on=31 off=30 locks=31 values=90 refused=0 errors=2
+run 439 100d411db3e35e69 on=71 off=66 locks=71 values=136 refused=0 errors=0
+run 440 86b7a48dbc98399d on=41 off=41 locks=0 values=130 refused=0 errors=0
+run 441 b53896bd3de56dbd on=184 off=184 locks=187 values=259 refused=17 errors=0
+run 442 ca5e649a85d9828f on=22 off=20 locks=31 values=102 refused=41 errors=0
+run 443 4ed17d560b6c850f on=6 off=6 locks=11 values=73 refused=96 errors=0
+run 444 a5b91ba0f8e4ee8a on=64 off=60 locks=64 values=119 refused=0 errors=2
+run 445 bd24a57242889bb8 on=127 off=125 locks=0 values=310 refused=0 errors=1
+run 446 1f3fe224c180cbbc on=54 off=51 locks=54 values=148 refused=0 errors=0
+run 447 413e2ff7de09d412 on=132 off=128 locks=133 values=216 refused=12 errors=0
+run 448 0096d0ed7e9f52e7 on=18 off=18 locks=29 values=142 refused=46 errors=0
+run 449 d12df2230f23d1c6 on=8 off=7 locks=20 values=77 refused=124 errors=0
+run 450 facc04fd4455d43a on=46 off=46 locks=0 values=114 refused=0 errors=0
+run 451 ab84ef95798aff0d on=100 off=96 locks=100 values=177 refused=0 errors=0
+run 452 3aa47d2a33e35318 on=78 off=78 locks=78 values=130 refused=0 errors=0
+run 453 ab78a446282224f6 on=205 off=205 locks=209 values=340 refused=28 errors=0
+run 454 1d19e700498e896b on=61 off=57 locks=75 values=122 refused=50 errors=0
+run 455 5c80ffb3c37d89a2 on=36 off=34 locks=0 values=115 refused=197 errors=1
+run 456 68948db2ef065bb1 on=69 off=65 locks=69 values=147 refused=0 errors=0
+run 457 31baa679ba01607d on=284 off=281 locks=284 values=637 refused=0 errors=0
+run 458 2a3975d14d914f15 on=168 off=166 locks=168 values=255 refused=0 errors=0
+run 459 5828aeae14eb4fcd on=55 off=52 locks=58 values=125 refused=13 errors=1
+run 460 d4e10d0700ad8b28 on=130 off=123 locks=0 values=176 refused=77 errors=0
+run 461 1fbcc9240a918543 on=15 off=13 locks=38 values=84 refused=153 errors=0
+run 462 4f3b10071755fc77 on=17 off=14 locks=17 values=73 refused=0 errors=0
+run 463 f6b7c201b5583e9b on=49 off=48 locks=49 values=123 refused=0 errors=0
+run 464 30fdae6c1f5942a6 on=34 off=31 locks=34 values=97 refused=0 errors=0
+run 465 4197cc67e8572c27 on=71 off=68 locks=0 values=128 refused=6 errors=0
+run 466 663e22bf5f30596a on=3 off=3 locks=4 values=48 refused=14 errors=0
+run 467 32decef81ce9e9af on=30 off=29 locks=49 values=145 refused=240 errors=0
+run 468 c0edba155309531a on=281 off=278 locks=281 values=491 refused=0 errors=0
+run 469 b641b0122315859f on=103 off=100 locks=103 values=170 refused=0 errors=1
+run 470 17d9b401dae86524 on=43 off=43 locks=0 values=110 refused=0 errors=0
+run 471 5503f74eea34d8d8 on=60 off=58 locks=62 values=115 refused=8 errors=1
+run 472 ef70201c22808554 on=23 off=21 locks=28 values=92 refused=23 errors=0
+run 473 0acd661536d5dd6d on=10 off=10 locks=20 values=74 refused=108 errors=0
+run 474 1919d7342c25b0c2 on=63 off=60 locks=63 values=97 refused=0 errors=0
+run 475 4a700aad075afb66 on=136 off=135 locks=0 values=244 refused=0 errors=0
+run 476 b3f6e765e4f05ce7 on=45 off=43 locks=45 values=101 refused=0 errors=1
+run 477 1ca189d59b954a20 on=67 off=64 locks=69 values=131 refused=9 errors=0
+run 478 5b881be735125967 on=30 off=27 locks=35 values=89 refused=25 errors=0
+run 479 1c418f312fbc1e54 on=9 off=8 locks=23 values=91 refused=109 errors=0
+run 480 6541c7f7bc1c1d7e on=71 off=67 locks=0 values=102 refused=0 errors=0
+run 481 86217eae8889b94e on=34 off=31 locks=34 values=67 refused=0 errors=0
+run 482 845835761ea25468 on=24 off=24 locks=24 values=107 refused=0 errors=0
+run 483 73d957cf33a3bf06 on=42 off=37 locks=45 values=91 refused=12 errors=1
+run 484 489269e586177316 on=80 off=79 locks=97 values=196 refused=72 errors=0
+run 485 32f24de6e2a54916 on=17 off=12 locks=0 values=60 refused=95 errors=0
+run 486 6c157cd8c538a81b on=37 off=35 locks=37 values=107 refused=0 errors=0
+run 487 e461def1f5119d18 on=80 off=80 locks=80 values=200 refused=0 errors=1
+run 488 3d06565071c7f230 on=47 off=44 locks=47 values=103 refused=0 errors=0
+run 489 759c759fd934f4b4 on=137 off=135 locks=141 values=177 refused=25 errors=1
+run 490 3bd02b952252128d on=39 off=37 locks=0 values=86 refused=26 errors=0
+run 491 3dab92f6e372c5d0 on=12 off=11 locks=23 values=80 refused=157 errors=0
+run 492 df3dc80a30360c20 on=358 off=352 locks=358 values=565 refused=0 errors=0
+run 493 e318baad1fb197f4 on=29 off=28 locks=29 values=109 refused=0 errors=0
+run 494 99eec480c7a2a276 on=73 off=71 locks=73 values=116 refused=0 errors=0
+run 495 aa135884aa926c34 on=24 off=24 locks=0 values=71 refused=7 errors=0
+run 496 a7fe45ef29dc0cfe on=33 off=31 locks=38 values=106 refused=33 errors=0
+run 497 6434f36f6c324fcf on=14 off=13 locks=27 values=76 refused=120 errors=0
+run 498 5fb6a3b8a7d2d09b on=106 off=105 locks=106 values=163 refused=0 errors=0
+run 499 da3a209ee6703f61 on=62 off=61 locks=62 values=175 refused=0 errors=0
+run 500 0ad7b3e084a45192 on=259 off=256 locks=0 values=696 refused=0 errors=0
+run 501 3ea18c0bf6685719 on=32 off=30 locks=34 values=78 refused=6 errors=0
+run 502 d607d9a5265a7168 on=8 off=5 locks=8 values=71 refused=7 errors=0
+run 503 e9afd0185e907648 on=1 off=1 locks=1 values=65 refused=69 errors=1
+run 504 88d02cfb63a8ae80 on=29 off=28 locks=29 values=72 refused=0 errors=0
+run 505 19e3fed6d52ae718 on=59 off=58 locks=0 values=116 refused=0 errors=0
+run 506 f7c932d832eab1c2 on=116 off=116 locks=116 values=221 refused=0 errors=1
+run 507 25a614f10dde8f21 on=38 off=35 locks=39 values=79 refused=6 errors=0
+run 508 c18ed65ebbb86b13 on=27 off=26 locks=35 values=78 refused=24 errors=0
+run 509 1c46e7a4d93bbc2b on=10 off=9 locks=30 values=106 refused=141 errors=0
+run 510 708a2bccec818466 on=19 off=18 locks=0 values=73 refused=0 errors=0
+run 511 d153b48f5129f867 on=83 off=80 locks=83 values=119 refused=0 errors=0
+run 512 9aa30a7182ed68f3 on=42 off=41 locks=42 values=94 refused=0 errors=0
+run 513 ba7bae731fe9106a on=57 off=51 locks=59 values=101 refused=7 errors=0
+run 514 d4e19047c1372410 on=84 off=83 locks=99 values=235 refused=79 errors=1
+run 515 bd524e2dd010fe74 on=23 off=23 locks=0 values=116 refused=151 errors=0
+run 516 533724765d11de28 on=82 off=76 locks=82 values=130 refused=0 errors=0
+run 517 a331355766dc2234 on=73 off=71 locks=73 values=103 refused=0 errors=0
+run 518 a4cf2d9cc84409e5 on=69 off=65 locks=69 values=138 refused=0 errors=0
+run 519 13ceb0a13dd41cf1 on=51 off=49 locks=52 values=96 refused=9 errors=2
+run 520 000bba4f98660b79 on=41 off=39 locks=0 values=106 refused=40 errors=0
+run 521 e8c16572a797559b on=8 off=8 locks=15 values=84 refused=90 errors=0
+run 522 9aeaeb7f6d0bfe81 on=84 off=81 locks=84 values=132 refused=0 errors=0
+run 523 4bed95633c34b4a9 on=78 off=75 locks=78 values=181 refused=0 errors=1
+run 524 b8b8e5cdbf17f2c5 on=58 off=57 locks=58 values=97 refused=0 errors=0
+run 525 cf53d049e47e519b on=66 off=66 locks=0 values=110 refused=5 errors=1
+run 526 bb5b73e4e8399d23 on=34 off=33 locks=39 values=103 refused=40 errors=0
+run 527 e841d13ef14a04fc on=7 off=5 locks=16 values=74 refused=99 errors=0
+run 528 bc477831722b5284 on=29 off=29 locks=29 values=79 refused=0 errors=1
+run 529 edccd85e7fb86718 on=97 off=92 locks=97 values=207 refused=0 errors=0
+run 530 bc87ad4c4b8b7a8b on=193 off=192 locks=0 values=277 refused=0 errors=0
+run 531 c9a4772d4b0650fd on=54 off=53 locks=55 values=169 refused=4 errors=0
+run 532 4f76364c5cf5a032 on=49 off=42 locks=58 values=109 refused=53 errors=0
+run 533 fc88e099cae2dce4 on=10 off=8 locks=23 values=74 refused=111 errors=0
+run 534 0ab366ca6bfe910c on=140 off=139 locks=140 values=183 refused=0 errors=0
+run 535 a49c5f7324a2624c on=414 off=411 locks=0 values=552 refused=0 errors=0
+run 536 3fab24b50caa1b07 on=86 off=81 locks=86 values=136 refused=0 errors=0
+run 537 abaff69dcd417217 on=186 off=185 locks=191 values=366 refused=28 errors=0
+run 538 7e369fa6a7e1d7f3 on=47 off=47 locks=52 values=114 refused=40 errors=1
+run 539 027587275b22db8b on=6 off=6 locks=20 values=88 refused=105 errors=0
+run 540 4ef8af6d40829765 on=31 off=28 locks=0 values=104 refused=0 errors=0
+run 541 257ee87e9456fc5d on=37 off=35 locks=37 values=100 refused=0 errors=0
+run 542 c01ddfcfe57e287e on=62 off=61 locks=62 values=145 refused=0 errors=0
+run 543 ee4f71a476a7b460 on=41 off=39 locks=41 values=73 refused=2 errors=0
+run 544 671dce9168bfaa9f on=74 off=72 locks=89 values=170 refused=54 errors=0
+run 545 314f17352ec6e16d on=26 off=25 locks=0 values=98 refused=161 errors=0
+run 546 3629c5016db8d1e7 on=35 off=33 locks=35 values=100 refused=0 errors=0
+run 547 d5b415e41265eb30 on=115 off=112 locks=115 values=204 refused=0 errors=0
+run 548 7bdd29de8d1a1b77 on=37 off=33 locks=37 values=102 refused=0 errors=0
+run 549 7e5a859367ac613d on=64 off=62 locks=64 values=100 refused=3 errors=1
+run 550 7b909ca719acb970 on=55 off=52 locks=0 values=143 refused=51 errors=0
+run 551 e47270a5c425a557 on=15 off=13 locks=26 values=79 refused=121 errors=0
+run 552 0a24bba88b36f4d5 on=13 off=13 locks=13 values=63 refused=0 errors=0
+run 553 d76a298c8545752c on=96 off=91 locks=96 values=233 refused=0 errors=1
+run 554 67905ddbfbe1897e on=39 off=36 locks=39 values=112 refused=0 errors=1
+run 555 fb90eb3bfed766f3 on=73 off=70 locks=0 values=96 refused=6 errors=1
+run 556 5458525950849924 on=62 off=61 locks=71 values=105 refused=48 errors=0
+run 557 fd744521d6cbf2a7 on=23 off=22 locks=39 values=100 refused=173 errors=0
+run 558 4153b61694be2c72 on=195 off=191 locks=195 values=394 refused=0 errors=0
+run 559 84003b53a3fb34d1 on=32 off=30 locks=32 values=92 refused=0 errors=0
+run 560 0fcd0e5ed9e252ca on=39 off=38 locks=0 values=102 refused=0 errors=0
+run 561 59a83618f016e750 on=102 off=98 locks=105 values=216 refused=13 errors=0
+run 562 d4d957f8604c844b on=21 off=20 locks=25 values=73 refused=25 errors=0
+run 563 f1308c0ef00fb2d0 on=8 off=7 locks=19 values=76 refused=121 errors=0
+run 564 63d4e769633ccbd8 on=99 off=98 locks=99 values=146 refused=0 errors=0
+run 565 b8a3e4cb8f469a6a on=404 off=402 locks=0 values=446 refused=0 errors=1
+run 566 227fdf63afe6708a on=58 off=53 locks=58 values=113 refused=0 errors=0
+run 567 bdb5276ff56f62f8 on=75 off=65 locks=78 values=87 refused=12 errors=0
+run 568 f008b2f8a7371178 on=31 off=30 locks=36 values=108 refused=31 errors=0
+run 569 ea23bf41bad0807b on=16 off=14 locks=28 values=102 refused=141 errors=0
+run 570 4c2bf71c537b8bf4 on=184 off=181 locks=0 values=262 refused=0 errors=0
+run 571 6161f9236c5a7b2e on=46 off=44 locks=46 values=87 refused=0 errors=0
+run 572 b29547a13e22b801 on=45 off=44 locks=45 values=112 refused=0 errors=1
+run 573 b4f61623cee8fe7f on=53 off=52 locks=53 values=103 refused=4 errors=2
+run 574 2446e0ea8fa50073 on=33 off=32 locks=38 values=121 refused=34 errors=0
+run 575 614c9f1bc49631be on=18 off=18 locks=0 values=90 refused=123 errors=0
+run 576 691e1c802c87cbe3 on=725 off=724 locks=725 values=805 refused=0 errors=0
+run 577 243744e541fbb193 on=45 off=44 locks=45 values=97 refused=0 errors=0
+run 578 c34c2d3afbfa2412 on=49 off=49 locks=49 values=127 refused=0 errors=0
+run 579 e78be0ca82b5cd74 on=34 off=32 locks=36 values=133 refused=7 errors=0
+run 580 aec06c458648eb2f on=54 off=50 locks=0 values=116 refused=32 errors=0
+run 581 75033b3fa43b5324 on=12 off=10 locks=25 values=78 refused=109 errors=0
+run 582 48b983d942ed2638 on=47 off=45 locks=47 values=80 refused=0 errors=0
+run 583 28dfe56e7896880d on=46 off=43 locks=46 values=107 refused=0 errors=0
+run 584 313ef84892aa6a0d on=85 off=83 locks=85 values=147 refused=0 errors=0
+run 585 90bb9a72d7d93f84 on=42 off=42 locks=0 values=100 refused=4 errors=1
+run 586 781717dee5b4153d on=33 off=32 locks=38 values=148 refused=54 errors=1
+run 587 9317ce06a2597aef on=8 off=8 locks=20 values=70 refused=122 errors=0
+run 588 4303d5e66c2bf102 on=65 off=64 locks=65 values=146 refused=0 errors=1
+run 589 beb933c58282fb3d on=33 off=31 locks=33 values=73 refused=0 errors=0
+run 590 205b2ce00fd750ec on=81 off=79 locks=0 values=159 refused=0 errors=1
+run 591 8d7eda5b63bf0ea7 on=173 off=171 locks=174 values=355 refused=19 errors=0
+run 592 d54a848561505768 on=36 off=34 locks=40 values=108 refused=26 errors=1
+run 593 44b041cc3e737e70 on=1 off=1 locks=5 values=53 refused=90 errors=0
+run 594 d60b83bffd04e79c on=61 off=58 locks=61 values=106 refused=0 errors=1
+run 595 ed6089759f4a4fff on=65 off=64 locks=0 values=147 refused=0 errors=0
+run 596 7920cc933fe71991 on=50 off=50 locks=50 values=126 refused=0 errors=0
+run 597 e1107524c31ff40b on=76 off=71 locks=76 values=105 refused=10 errors=0
+run 598 0411b2619549755f on=57 off=54 locks=62 values=125 refused=36 errors=1
+run 599 89c631f190686cb2 on=10 off=9 locks=26 values=114 refused=172 errors=1

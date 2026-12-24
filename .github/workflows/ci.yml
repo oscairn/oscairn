@@ -290,7 +290,7 @@ jobs:
         if: matrix.shard == 0
         run: |
           python3 core/lv2-host/tests/production/build_mod_mda.py upstream-mod-mda build/production-lv2 --mod-data upstream-mod-data
-          python3 core/lv2-host/tests/production/run.py build/core/lv2-host/tests/oscairn-lv2-production-probe build/production-results --mod-root build/production-lv2 --renderer build/hosts/oscairn-render --sequencer build/test-plugins/oscairn-test-sequencer.clap
+          python3 core/lv2-host/tests/production/run.py build/core/lv2-host/tests/oscairn-lv2-production-probe build/production-results --mod-root build/production-lv2 --renderer build/hosts/oscairn-render --sequencer build/plugins/oscairn-step-sequencer.clap
 
       - name: Test production x42 EQ with larger Atom buffers (Linux)
         if: runner.os == 'Linux' && matrix.shard == 0

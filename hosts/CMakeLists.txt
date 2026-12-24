@@ -3,7 +3,7 @@ install(IMPORTED_RUNTIME_ARTIFACTS oscairn-render RUNTIME DESTINATION bin)
 
 # Sequencer playing the synth, through the delay. Rendering with very different block sizes must give
 # byte-identical files: events land on their exact sample, not on block boundaries.
-set(demo_chain $<TARGET_FILE:oscairn-test-sequencer> $<TARGET_FILE:oscairn_basic_synth> $<TARGET_FILE:oscairn-test-delay>)
+set(demo_chain $<TARGET_FILE:oscairn_step_sequencer> $<TARGET_FILE:oscairn_basic_synth> $<TARGET_FILE:oscairn-test-delay>)
 foreach(block 512 37)
     add_test(NAME render-block-${block}
         COMMAND oscairn-render ${CMAKE_CURRENT_BINARY_DIR}/demo-${block}.wav --seconds 4 --block ${block} ${demo_chain})
@@ -62,7 +62,7 @@ if(OSCAIRN_LV2 AND OSCAIRN_LV2_EXAMPLE_DIR)
 endif()
 if(OSCAIRN_LV2 AND EXISTS "${OSCAIRN_LV2_EXAMPLE_DIR}/eg-amp.lv2/manifest.ttl")
     # eg-amp is mono. Compare against a mono synth chain, before stereo delay.
-    set(amp_chain $<TARGET_FILE:oscairn-test-sequencer> $<TARGET_FILE:oscairn_basic_synth>)
+    set(amp_chain $<TARGET_FILE:oscairn_step_sequencer> $<TARGET_FILE:oscairn_basic_synth>)
     add_test(NAME lv2-example-reference COMMAND oscairn-render ${CMAKE_CURRENT_BINARY_DIR}/lv2-reference.wav
         --seconds 4 --block 512 ${amp_chain})
     set_tests_properties(lv2-example-reference PROPERTIES FIXTURES_SETUP lv2-reference)
@@ -77,7 +77,7 @@ if(OSCAIRN_LV2 AND EXISTS "${OSCAIRN_LV2_EXAMPLE_DIR}/eg-fifths.lv2/manifest.ttl
     foreach(block 512 37)
         add_test(NAME lv2-example-fifths-${block} COMMAND oscairn-render
             ${CMAKE_CURRENT_BINARY_DIR}/lv2-fifths-${block}.wav --seconds 4 --block ${block}
-            $<TARGET_FILE:oscairn-test-sequencer> "${OSCAIRN_LV2_EXAMPLE_DIR}/eg-fifths.lv2" $<TARGET_FILE:oscairn_basic_synth>)
+            $<TARGET_FILE:oscairn_step_sequencer> "${OSCAIRN_LV2_EXAMPLE_DIR}/eg-fifths.lv2" $<TARGET_FILE:oscairn_basic_synth>)
         set_tests_properties(lv2-example-fifths-${block} PROPERTIES FIXTURES_SETUP lv2-fifths-${block})
     endforeach()
     add_test(NAME lv2-example-fifths-timing COMMAND ${CMAKE_COMMAND} -E compare_files

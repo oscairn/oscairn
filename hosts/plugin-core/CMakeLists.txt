@@ -42,7 +42,7 @@ add_library(oscairn-plugin-core-asset-synth MODULE ../engine/tests/asset_synth.c
 target_link_libraries(oscairn-plugin-core-asset-synth PRIVATE oscairn_clap_headers)
 set_target_properties(oscairn-plugin-core-asset-synth PROPERTIES PREFIX "" SUFFIX ".clap" CXX_VISIBILITY_PRESET hidden VISIBILITY_INLINES_HIDDEN ON)
 set(run "${plugin_core_test}" $<TARGET_FILE:oscairn_basic_synth> $<TARGET_FILE:oscairn-test-delay> $<TARGET_FILE:oscairn-plugin-core-asset-synth>
-    $<TARGET_FILE:oscairn-test-sequencer> $<TARGET_FILE:oscairn_transpose>)
+    $<TARGET_FILE:oscairn_step_sequencer> $<TARGET_FILE:oscairn_transpose>)
 add_test(NAME plugin-core-rust COMMAND ${run})
 add_test(NAME plugin-core-workers-rust COMMAND ${run} $<TARGET_FILE:oscairn-plugin-worker>)
 set_tests_properties(plugin-core-rust plugin-core-workers-rust PROPERTIES TIMEOUT 120)

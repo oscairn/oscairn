@@ -30,7 +30,7 @@ endif()
 
 # It follows the DAW's transport (#305), plays every event of a dense block and resets (#813).
 add_test(NAME plugin-clap-transport COMMAND "${plugin_clap_transport_test}" $<TARGET_FILE:oscairn_clap>
-    $<TARGET_FILE:oscairn_basic_synth> $<TARGET_FILE:oscairn-test-sequencer> $<TARGET_FILE:oscairn-test-delay>)
+    $<TARGET_FILE:oscairn_basic_synth> $<TARGET_FILE:oscairn_step_sequencer> $<TARGET_FILE:oscairn-test-delay>)
 set_tests_properties(plugin-clap-transport PROPERTIES TIMEOUT 180)
 # As a host: the descriptor, ports, parameters, notes at many block sizes, automation, state
 add_test(NAME plugin-clap-shell-rust COMMAND "${plugin_clap_shell_test}" $<TARGET_FILE:oscairn_clap> $<TARGET_FILE:oscairn_basic_synth>)

@@ -1866,8 +1866,8 @@ The bundled plugins are working references ([plugins](../plugins/README.md)):
 - **Test Delay** (`core/engine/tests/test_delay.cpp`, built for the tests, not bundled; Oscairn Delay ships from
   oscairn/effects): an effect with native effect contexts (`create` and
   `resources` with its tail), the state extension, and Wet declared as its `mix` role.
-- **Step Sequencer** (`plugins/step-sequencer/step_sequencer.cpp`): a note-only plugin with
-  parameter-target lanes.
+- **Step Sequencer** (`plugins/step-sequencer/rust/`): a note-only plugin with
+  parameter-target lanes, in Rust on the SDK's CLAP bindings.
 - **Example Gain and Example Sine** (`sdk/rust/examples/`): the [Rust SDK](#the-rust-sdk)'s effect (a
   parameter smoothed per sample, asleep on silent input, a layout file) and instrument (sixteen voices, NOTE_END,
   3 ms chokes, the volume expression, the voice budget's draft 1).

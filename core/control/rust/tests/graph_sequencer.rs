@@ -14,7 +14,7 @@ const HAS_TIME_SIGNATURE: u32 = 1 << 3;
 const IS_PLAYING: u32 = 1 << 4;
 const CLAP_BEATTIME_FACTOR: i64 = 1 << 31;
 
-/// plugins/step-sequencer/Parameters.h.
+/// plugins/step-sequencer/rust/src/params.rs.
 mod ids {
     pub const TRACKS: u32 = 2;
     pub const PATTERNS: u32 = 2;

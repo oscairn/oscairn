@@ -599,3 +599,43 @@ fn a_controller_that_dies() {
     r.call(&mut next, "notes.send", r#"{"on":false,"key":60}"#);
     assert_eq!(render(&mut r), 0.0, "the note is released");
 }
+
+/// A controller that disconnects cleanly (local_socket.cpp's clientAndReconnect): its replies come with notifications between,
+/// its held note plays on with its value, and a controller that connects after finds the state and releases the note.
+#[test]
+fn a_controller_that_disconnects_cleanly() {
+    let Some(plugin) = std::env::var("OSCAIRN_TEST_CONTROL").ok().filter(|p| !p.is_empty()) else {
+        eprintln!("OSCAIRN_TEST_CONTROL not set: skipped");
+        return;
+    };
+    let mut r = rig("reconnect");
+    let mut audio = r.session.take_audio().unwrap();
+    let node = r.session.add("synth", &plugin, "").unwrap();
+    r.session.connect_notes(GRAPH_INPUT, node).unwrap();
+    r.session.connect_audio(node, GRAPH_OUTPUT).unwrap();
+    r.session.commit().unwrap();
+    let mut render = |r: &mut Rig| {
+        r.tick();
+        let (mut left, mut right) = ([0f32; 64], [0f32; 64]);
+        assert!(audio.process(&[left.as_mut_ptr(), right.as_mut_ptr()], 64));
+        left[0]
+    };
+    let mut client = r.client();
+    assert!(r.call(&mut client, "session.hello", "{}").contains(r#""protocolVersion":1"#), "hello over a socket");
+    r.call(&mut client, "subscribe", r#"{"topics":["transport","params.changed"]}"#);
+    r.call(&mut client, "params.set", r#"{"values":[{"node":"synth","param":1,"value":0.7}]}"#);
+    r.call(&mut client, "notes.send", r#"{"on":true,"key":60}"#);
+    r.call(&mut client, "transport.get", "{}");
+    client.read().unwrap();
+    assert!(!client.heard.is_empty(), "notifications interleaved with replies");
+    drop(client);
+    for i in 0..100 {
+        let level = render(&mut r);
+        assert!(level > 0.69, "audio continues when the controller disconnects, block {i}: {level}");
+    }
+    assert_eq!(r.server.clients(), 0, "its connection is collected");
+    let mut next = r.client();
+    assert!(r.call(&mut next, "params.get", r#"{"values":[{"node":"synth","param":1}]}"#).contains("0.7"), "a reconnected client sees the existing state");
+    r.call(&mut next, "notes.send", r#"{"on":false,"key":60}"#);
+    assert_eq!(render(&mut r), 0.0, "the reconnected controller releases the held note");
+}

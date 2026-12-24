@@ -1,7 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Differential for DesktopProfile.cpp and Executable.h.
-// The oracles are built with the system C++ compiler, which the Windows CI job runs without (as core/hardware/rust's).
-#![cfg(not(windows))]
 
 use oscairn_hosts_common::desktop_profile::desktop_profile;
 use oscairn_hosts_common::profile::Profile;

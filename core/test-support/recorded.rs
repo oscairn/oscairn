@@ -6,9 +6,8 @@
 //! - unset: the record. A question it does not hold fails.
 //! - `live`: the C++, built and asked; it must still answer what the record holds.
 //! - `record`: the C++, and the record is written anew. Run the whole test program, not one test of it.
-//! - `replay`: the record, also on Windows.
 //!
-//! Nothing is recorded on Windows yet: unset, the C++ is asked there and not held to the record.
+//! Windows replays what macOS and Linux recorded: the C++ is not asked there. A path in an answer goes through `slashes`.
 #![allow(dead_code, clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing, clippy::panic)]
 
 use std::collections::BTreeMap;
@@ -29,26 +28,36 @@ pub fn live() -> bool {
 
 fn mode() -> &'static str {
     match std::env::var("OSCAIRN_ORACLE").as_deref() {
-        Err(_) | Ok("") if cfg!(windows) => "windows",
-        Err(_) | Ok("" | "replay") => "",
+        Err(_) | Ok("") => "",
+        Ok(_) if cfg!(windows) => panic!("OSCAIRN_ORACLE: the C++ is asked on macOS and Linux only"),
         Ok("live") => "live",
         Ok("record") => "record",
-        Ok(other) => panic!("OSCAIRN_ORACLE is live, record, replay or unset, not {other}"),
+        Ok(other) => panic!("OSCAIRN_ORACLE is live, record or unset, not {other}"),
     }
 }
 
-/// A folder's path for one test, not made. It has no link in it and the same length in every process on every system, and
-/// is recorded as FOLDER, also where it is written in hex.
+/// A folder's path for one test, not made. It has no link in it and the same length in every process on every system (but
+/// Windows, where it is in the user's temporary folder), and is recorded as FOLDER, also where it is written in hex.
 pub fn folder(name: &str) -> PathBuf {
-    if cfg!(windows) {
-        return std::env::temp_dir().join(format!("oscairn-recorded-{}-{name}", std::process::id()));
-    }
     format!("{}-{name}", start()).into()
+}
+
+/// A path's text as it is recorded: with the separators of macOS and Linux.
+pub fn slashes(path: &str) -> String {
+    if cfg!(windows) {
+        path.replace('\\', "/")
+    } else {
+        path.into()
+    }
 }
 
 const FOLDER: &str = "/tmp/private-oscairn-recorded-0000000000";
 
 fn start() -> String {
+    if cfg!(windows) {
+        let base = std::env::temp_dir().join("oscairn-recorded");
+        return slashes(&format!("{}-{:010}", base.display(), std::process::id()));
+    }
     let base = if cfg!(target_os = "macos") { "/private/tmp/oscairn-recorded" } else { "/tmp/private-oscairn-recorded" };
     format!("{base}-{:010}", std::process::id())
 }
@@ -58,7 +67,7 @@ const CRATE: &str = "/tmp/private-oscairn-recorded-crate";
 
 /// This run's folders and what they are recorded as.
 fn folders() -> [(String, String); 2] {
-    let here = std::env::current_dir().expect("the test's folder").to_str().expect("the test's folder in UTF-8").to_string();
+    let here = slashes(std::env::current_dir().expect("the test's folder").to_str().expect("the test's folder in UTF-8"));
     [(start(), FOLDER.into()), (here, CRATE.into())]
 }
 
@@ -114,9 +123,6 @@ impl Recorded {
     /// The C++'s answer to `question`, which is all the answer depends on; `ask` gets it from the C++.
     pub fn answer(&self, question: impl AsRef<[u8]>, ask: impl FnOnce() -> Vec<u8>) -> Vec<u8> {
         let mode = mode();
-        if mode == "windows" {
-            return ask();
-        }
         let key = hash(&kept(question.as_ref()));
         let asked = (!mode.is_empty()).then(|| kept(&ask()));
         let mut answers = self.answers.lock().unwrap_or_else(PoisonError::into_inner);

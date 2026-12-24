@@ -947,6 +947,7 @@ dependencies = [
  "oscairn-audio-host",
  "oscairn-control",
  "oscairn-hardware-timeline",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

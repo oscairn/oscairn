@@ -318,10 +318,6 @@ mod tests {
 
     #[test]
     fn differential() {
-        // Nothing is recorded on Windows, and no ctest entry there names the C++'s samplepack: nothing to compare with.
-        if cfg!(windows) && std::env::var_os("OSCAIRN_SAMPLEPACK_INCLUDE").is_none() && std::env::var_os("OSCAIRN_ORACLE").is_none() {
-            return;
-        }
         // The fixtures the C++ tests of samples.cpp use (sample_store.cpp): the all-zero and all-'a'
         // ids, and the "sample:"/"waveform:" content references.
         let mut cases = vec![

@@ -224,7 +224,8 @@ for `ctest` and `cargo test` alike:
 - `live` also builds the C++ and asks it: it must still answer what the record holds, and the Rust what it answers.
 - `record` writes the records anew from the C++. Run whole test programs, and look at the diff. A file named for a system
   or processor is recorded there; any other must come out the same on macOS and Linux.
-- On Windows nothing is recorded: the tests that run there still ask the C++. `replay` tries the records there.
+- Windows replays the same records; the C++ is asked on macOS and Linux only. A test gives a path to the record with
+  their separators (`recorded::slashes`).
 
 A question the record does not hold fails, so a changed test case needs `record`. Two answers are only held `live`: the
 computer's own cores and memory, and the order lilv gives a plugin's properties in.

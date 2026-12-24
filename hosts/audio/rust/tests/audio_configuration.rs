@@ -62,7 +62,9 @@ fn os_hex(value: &OsStr) -> String {
     }
     #[cfg(not(unix))]
     {
-        hex_encode(value.to_string_lossy().as_bytes())
+        // As recorded: a path from the root has no drive.
+        let path = recorded::slashes(&value.to_string_lossy());
+        hex_encode(path.find(":/tmp/").map_or(path.as_str(), |drive| &path[drive + 1..]).as_bytes())
     }
 }
 

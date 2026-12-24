@@ -533,10 +533,6 @@ fn script(caps: &Capabilities, out: &mut String) {
 
 #[test]
 fn the_service_matches_the_cpp_reference() {
-    if cfg!(windows) {
-        // The oracle is built with the system C++ compiler; the Windows CI job runs without it.
-        return;
-    }
     let bytes = std::fs::read(profile_path()).expect("reads the shipped simulated profile");
     let profile = String::from_utf8(bytes).expect("the profile is UTF-8");
     let caps = from_profile(&profile).expect("the simulated profile parses");

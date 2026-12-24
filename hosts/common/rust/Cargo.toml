@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
-# hosts/common (profiles, session setup, app manifests), ported from C++ in #23 stage 7. No crates.io
-# dependencies of its own: only this repository's crates.
+# hosts/common (profiles, session setup, app manifests), ported from C++ in #23 stage 7. Only this repository's
+# crates, but for Windows' system calls.
 [package]
 name = "oscairn-hosts-common"
 version = "0.1.0"
@@ -24,6 +24,9 @@ oscairn-control = { path = "../../../core/control/rust" }
 oscairn-hardware-timeline = { path = "../../../core/hardware/rust" }
 # The audio options a profile fills in, and the controls and ports a controller's profile shares with a device's.
 oscairn-audio-host = { path = "../../audio/rust", default-features = false }
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_System_SystemInformation"] } # the computer's memory
 
 [lints.rust]
 unsafe_code = "deny"

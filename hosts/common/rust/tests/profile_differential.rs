@@ -1,8 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Differential for Profile.cpp, DesktopProfile.cpp and SessionSetup.cpp (profile_oracle.cpp): every field of every profile,
 // what the Session is told and what the engine is given.
-// The oracles are built with the system C++ compiler, which the Windows CI job runs without (as core/hardware/rust's).
-#![cfg(not(windows))]
 
 use oscairn_audio_host::channel_map::AudioConfiguration;
 use oscairn_audio_host::json::{self, Value};
@@ -615,9 +613,9 @@ fn profiles_load_as_in_cpp() {
     let file = |name: &str, text: &[u8]| {
         let path = folder.0.join(name);
         std::fs::write(&path, text).unwrap();
-        path.to_str().unwrap().to_string()
+        recorded::slashes(path.to_str().unwrap())
     };
-    let missing = folder.0.join("missing").to_str().unwrap().to_string();
+    let missing = recorded::slashes(folder.0.join("missing").to_str().unwrap());
     let names = [
         "".into(),
         "desktop".into(),
@@ -662,13 +660,13 @@ fn variants(folder: &Path) -> Vec<String> {
         let path = folder.join(format!("{i}.json"));
         assert!(FULL.contains(from), "{from}");
         std::fs::write(&path, FULL.replace(from, to)).unwrap();
-        out.push(path.to_str().unwrap().into());
+        out.push(recorded::slashes(path.to_str().unwrap()));
     }
     // The memory classes' margin does not fit beside the OS and the floor.
     let path = folder.join("margin.json");
     let text = FULL.replace("\"osMemory\": 300, \"performanceMemory\": 900", "\"osMemory\": 1800, \"performanceMemory\": 2200");
     std::fs::write(&path, text.replace("[\"oscairn.setlist\", \"oscairn.performance\", \"org.other\"]", "[\"org.other\"]")).unwrap();
-    out.push(path.to_str().unwrap().into());
+    out.push(recorded::slashes(path.to_str().unwrap()));
     out
 }
 
@@ -803,7 +801,7 @@ fn the_capture_length_is_kept_as_in_cpp() {
     let folder = TempDir::new("capture");
     let profiles = variants(&folder.0);
     let configuration = folder.0.join("a/configuration");
-    let at = configuration.to_str().unwrap();
+    let at = &recorded::slashes(configuration.to_str().unwrap());
     let same = |what: &str| {
         for profile in &profiles {
             let expected = cpp(&["capture", at, profile], &[Path::new(profile), &configuration.join("capture")]);

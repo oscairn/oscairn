@@ -1,7 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Differential for hosts/common/Json.h: every value and serialized byte is compared with C++.
-// The oracles are built with the system C++ compiler, which the Windows CI job runs without (as core/hardware/rust's).
-#![cfg(not(windows))]
 
 use oscairn_hosts_common::json::{self, Kind, Value};
 use std::io::Write;

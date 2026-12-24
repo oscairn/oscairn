@@ -515,3 +515,51 @@ fn a_configured_performance_restores_its_sequencer_sounds_and_effect_contexts() 
     assert_eq!(FORBIDDEN_ALLOCATIONS.load(Ordering::Relaxed), before, "a load or a save allocated in the render");
     Ok(())
 }
+
+/// Plugins bundled with the app, saved where the app's plugin folder was (another device, the app moved), open from where it is
+/// now, by format and ID: no stand-ins, the shared Delay engine too, and the next save names where they are now.
+#[test]
+fn bundled_plugins_saved_elsewhere_open_from_where_they_are_now() -> Res {
+    let Some([synth, delay, seq]) = fixtures(["OSCAIRN_TEST_PLUGIN", "OSCAIRN_TEST_EFFECT", "OSCAIRN_TEST_SEQUENCER"]) else { return Ok(()) };
+    let home = Home::new("performance-moved")?;
+    let [synth, delay, seq] = bundle(&home, [synth, delay, seq])?; // the app's plugin folder, with no fixture that crashes beside them
+    place("", 0);
+    std::env::set_var("OSCAIRN_LOAD_GUARD", "off");
+    let mut original = session(BLOCK)?;
+    configure(&mut original, &synth, &delay, &seq)?;
+    let (file, moved) = (home.0.join("original"), home.0.join("moved"));
+    original.save_performance(&path(&file))?;
+    copy_folder(&file, &moved)?;
+    for plugin in [&synth, &delay, &seq] {
+        let name = Path::new(plugin).file_name().map_or(String::new(), |n| n.to_string_lossy().into_owned());
+        edit(&moved, &in_json(plugin), &format!("/old/app/{name}"))?;
+    }
+    let mut s = session(BLOCK)?;
+    s.load_performance(&path(&moved), false)?;
+    let failures = s.session_status().failures;
+    assert!(failures.is_empty(), "bundled plugins open from the app's folder as it is now: {failures:?}");
+    assert_eq!(s.effect_resources(node(&s, "long-echo")?)?.map_or(0, |r| r.prepared), 2, "the shared Delay engine too");
+    s.save_performance(&home.path("moved-saved"))?;
+    let again = text(&home.0.join("moved-saved/performance.json"))?;
+    assert!(again.contains(&in_json(&synth)) && !again.contains("/old/app/"), "saved again, where they are now");
+    // Locked to another build of the same version: as for the saved path and the store, the build here loads (the lock names
+    // digests, loading compares versions), and the next save locks it.
+    let synth_lock = |doc: &str| -> String {
+        let lock = doc.split(r#""lock":"#).nth(1).unwrap_or_default();
+        let after = lock.split(r#""id":"org.oscairn.basic-synth""#).nth(1).unwrap_or_default();
+        after.split(r#""sha256":""#).nth(1).and_then(|r| r.get(..64)).unwrap_or_default().to_owned()
+    };
+    let real = synth_lock(&again);
+    assert_eq!(real.len(), 64, "the synth's lock entry");
+    let other = home.0.join("other-build");
+    copy_folder(&moved, &other)?;
+    edit(&other, &real, &"0".repeat(64))?;
+    let mut t = session(BLOCK)?;
+    t.load_performance(&path(&other), false)?;
+    let failures = t.session_status().failures;
+    assert!(failures.is_empty(), "another build of the locked version loads, as from the store: {failures:?}");
+    t.save_performance(&home.path("other-saved"))?;
+    let relocked = text(&home.0.join("other-saved/performance.json"))?;
+    assert!(!relocked.contains(&"0".repeat(64)) && synth_lock(&relocked) == real, "the lock then names the build that played");
+    Ok(())
+}

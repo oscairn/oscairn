@@ -1147,7 +1147,15 @@ impl Process {
         {
             let c = &mut self.ctl().cgroup;
             if !c.as_os_str().is_empty() {
-                let _ = std::fs::remove_dir(&*c);
+                if std::fs::remove_dir(&*c).is_err() && os::put(&c.join("cgroup.kill"), "1") {
+                    // What its plugins started out of its process group, ended too (Linux 5.14 and later).
+                    for _ in 0..50 {
+                        std::thread::sleep(Duration::from_millis(2));
+                        if std::fs::remove_dir(&*c).is_ok() {
+                            break;
+                        }
+                    }
+                }
                 c.clear();
             }
         }

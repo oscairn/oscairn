@@ -36,7 +36,9 @@
    "source": "null"
   },
   "controllers.get": {
+   "lists": false,
    "navigation": {},
+   "part": 0,
    "positions": [
     0,
     0,

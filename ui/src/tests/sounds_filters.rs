@@ -301,6 +301,48 @@ fn the_sound_chooser_is_drawn() {
     });
 }
 
+// A UI that crashed and was started again beside an engine that played on (#861): it asks what is being tried, says so in
+// the Library and the Sound chooser, and tells the engine nothing of what the controls follow, which is as the engine kept
+// it. An engine that takes this screen for one with no lists is told.
+#[test]
+fn a_ui_started_again_finds_the_audition_and_tells_the_engine_no_view() {
+    for (lists, told) in [(true, vec![]), (false, vec![json!({"lists": true})])] {
+        let mut f = Fixture::new(&format!("restarted-{lists}"));
+        f.engine.answer(); // session.hello
+        f.pump();
+        f.engine.send(&format!("{}\n", json!({"jsonrpc": "2.0", "method": "controllers", "params": {"part": 10, "lists": lists, "positions": [0, 1, 1, 1, 1, 1, 1, 1], "touched": "", "touches": 0, "navigation": {}, "waiting": []}})));
+        f.pump();
+        let mut views = Vec::new();
+        let mut settle = |f: &mut Fixture| {
+            while let Some(r) = f.engine.try_request(std::time::Duration::from_millis(120)) {
+                let result = match r["method"].as_str().unwrap_or_default() {
+                    "graph.get" => super::part::part_graph(),
+                    "library.query" => json!({"items": [{"id": "s1", "name": "Warm Rhodes", "tags": []}], "total": 1, "tags": []}),
+                    "audition.get" => json!({"id": "s1", "kind": "sound", "part": 10}),
+                    "params.list" => json!({"parameters": []}),
+                    "controllers.view" => {
+                        views.push(r["params"].clone());
+                        json!({"accepted": true})
+                    }
+                    _ => json!({}),
+                };
+                f.reply(&r, json!({"result": result}));
+            }
+        };
+        settle(&mut f);
+        shell::goto(shell::Screen::Sounds);
+        settle(&mut f);
+        let ui = f.screen.ui.clone_strong();
+        let info: Vec<String> = ui.global::<crate::PartState>().get_info().iter().map(|l| l.text.to_string()).collect();
+        assert!(info.contains(&"Auditioning".to_string()), "{info:?}");
+        shell::goto(shell::Screen::Library);
+        settle(&mut f);
+        let actions: Vec<String> = ui.global::<Bar>().get_actions().iter().map(|a| a.label.to_string()).collect();
+        assert_eq!(actions.first().map(String::as_str), Some("Stop"), "{actions:?}");
+        assert_eq!(views, told, "the engine kept lists {lists}");
+    }
+}
+
 // A performance instrument: with the sound chooser open and nothing happening, it asks nothing and draws
 // nothing (docs/rust-ui.md, idle); a status that says what the last said costs neither.
 #[test]

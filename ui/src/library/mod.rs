@@ -42,6 +42,7 @@ pub use install::{describe_signer, fingerprint, Signer};
 pub use item::{count, empty_saying, library_line, wrap, Item, Kind, INFO_WIDTH};
 #[cfg(test)]
 pub use libraries::platform;
+pub use open::Aud;
 #[cfg(test)]
 pub use open::Step;
 
@@ -1614,6 +1615,11 @@ impl Screen {
                 self.missing_next(false);
             }
         }
+    }
+
+    /// A new connection: the engine may be playing an item this UI, just started, knows nothing of.
+    pub fn ask_audition(&mut self) {
+        self.push(Request::Audition(open::Aud::Get), "audition.get", json!({}));
     }
 
     /// The Performance's changes come from the engine (`graph.changed`): an audition may have ended.

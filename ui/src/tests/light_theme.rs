@@ -25,7 +25,7 @@ fn setlist(mode: &str, name: &str) -> Fixture {
         .map(|i| json!({"id": if i == 8 { String::new() } else { format!("p{i}") }, "name": format!("Song {i}"), "color": COLORS[i % 12], "label": ""}))
         .collect();
     let setlist = json!({"format": "oscairn.setlist", "version": 2, "info": {"id": format!("{name}-1"), "name": "Night 1"}, "display": {"mode": mode, "columns": 4, "rows": 3}, "pages": [{"name": "Set 1", "slots": slots}]});
-    f.serve(13, &json!({"setlists": setlists, "performances": performances, "setlist": setlist}));
+    f.serve(12, &json!({"setlists": setlists, "performances": performances, "setlist": setlist}));
     f
 }
 

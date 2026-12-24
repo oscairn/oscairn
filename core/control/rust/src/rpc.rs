@@ -938,8 +938,13 @@ fn invoke(session: &mut Session, client: &mut JsonRpc, relay: Option<&mut (dyn A
             fields(p, &["node", "param", "begin"])?;
             let n = node(session, p.member("node"))?;
             let id = parameter(session, n, p.member("param"))?;
-            if !session.parameter_gesture(n, id, boolean(p.member("begin"))?).map_err(|e| invalid(&e))? {
+            let begin = boolean(p.member("begin"))?;
+            if !session.parameter_gesture(n, id, begin).map_err(|e| invalid(&e))? {
                 return Err(Failure::new(-32005, "Pending parameter command store full"));
+            }
+            client.gestures.retain(|open| *open != (n, id));
+            if begin {
+                client.gestures.push((n, id));
             }
             Ok(r#"{"accepted":true}"#.to_owned())
         }
@@ -2514,14 +2519,19 @@ pub struct JsonRpc {
     record_states: BTreeMap<u32, String>,
     /// The notes it holds (`notes.send`), by key, channel and input: let go when its connection ends.
     notes: Vec<(u8, u8, String)>,
+    /// The parameter gestures it began (`params.gesture`), by node and parameter: ended when its connection ends.
+    gestures: Vec<(u32, u32)>,
 }
 
 impl JsonRpc {
-    /// Its connection ended (a UI that crashed with a key of its piano held): the notes it holds are let go, as no
-    /// one else can say which they were.
-    pub fn release_notes(&mut self, session: &mut Session) {
+    /// Its connection ended (a UI that crashed with a key of its piano or a knob held): the notes it holds are let go and
+    /// the gestures it began ended, as no one else can say which they were.
+    pub fn let_go(&mut self, session: &mut Session) {
         for (key, channel, input) in self.notes.drain(..) {
             let _ = session.note_from(false, i32::from(key), 0.0, i32::from(channel), &input);
+        }
+        for (node, param) in self.gestures.drain(..) {
+            session.close_gesture(node, param);
         }
     }
 
@@ -3039,6 +3049,21 @@ mod tests {
         assert!(call(&mut rpc, r#"{"jsonrpc":"2.0","id":"é\u0001","method":"session.hello"}"#)
             .unwrap()
             .starts_with(r#"{"jsonrpc":"2.0","id":"é\u0001","result":{"protocolVersion":1"#));
+    }
+
+    // What the controls follow is the engine's: a UI started again reads it, on its first `controllers` too (#861).
+    #[test]
+    fn controllers_say_the_part_and_lists_the_view_set() {
+        let mut session = Session::new(48000.0, 256).unwrap();
+        let mut rpc = JsonRpc::new();
+        let mut ask = |session: &mut Session, method: &str, params: &str| rpc.dispatch(session, format!(r#"{{"jsonrpc":"2.0","id":1,"method":"{method}","params":{params}}}"#).as_bytes()).unwrap();
+        assert!(ask(&mut session, "controllers.get", "{}").contains(r#""result":{"part":0,"lists":false,"#));
+        assert!(ask(&mut session, "controllers.view", r#"{"part":7,"lists":true}"#).contains("accepted"));
+        assert!(ask(&mut session, "controllers.get", "{}").contains(r#""result":{"part":7,"lists":true,"#));
+        let mut again = JsonRpc::new();
+        again.dispatch(&mut session, br#"{"jsonrpc":"2.0","id":1,"method":"subscribe","params":{"topics":["controllers"]}}"#);
+        let told = again.notifications(&mut session, 0);
+        assert!(told.iter().any(|m| m.contains(r#""method":"controllers""#) && m.contains(r#""part":7,"lists":true"#)), "{told:?}");
     }
 
     // A file the system will not let go is "Permission denied", as the C++ says, not a folder's error (#599).

@@ -2015,6 +2015,12 @@ impl Session {
         }
         Ok(self.queue(node, param, if begin { ChangeKind::GestureBegin } else { ChangeKind::GestureEnd }, 0.0, true))
     }
+    /// The end of a gesture whose client is gone: queued past the pending commands' limit, as no one asks again.
+    pub fn close_gesture(&mut self, node: u32, param: u32) {
+        if self.find_parameter(node, param).is_ok() {
+            self.queue(node, param, ChangeKind::GestureEnd, 0.0, false);
+        }
+    }
     /// Session::queue: a value replaces the one waiting last for its address; anything else waits after it.
     fn queue(&mut self, node: u32, param: u32, kind: ChangeKind, value: f64, bounded: bool) -> bool {
         let commands = self.pending.entry((node, param)).or_default();

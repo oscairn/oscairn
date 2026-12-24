@@ -70,7 +70,9 @@ pub(super) fn state(session: &Session) -> String {
         })
         .collect();
     format!(
-        r#"{{"positions":{},"touched":{},"touches":{},"navigation":{{{}}},"waiting":{}}}"#,
+        r#"{{"part":{},"lists":{},"positions":{},"touched":{},"touches":{},"navigation":{{{}}},"waiting":{}}}"#,
+        s.part,
+        s.lists,
         join(&positions),
         quote(&s.touched),
         s.touches,

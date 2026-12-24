@@ -212,6 +212,8 @@ pub struct App {
     /// What the bar of the screen's knobs says now (issue #473), as last set: only a change is written.
     knobs: Rc<slint::VecModel<SharedString>>,
     last_meters: Option<Instant>,
+    /// A new connection whose engine has not yet said whether it takes the screen for lists.
+    view_unknown: bool,
     /// The app last told to the engine as in front (apps.front).
     front: Option<&'static str>,
     /// The last status that was acted on, by what the bar and the screens read of it: an identical one costs nothing.
@@ -332,7 +334,7 @@ pub struct App {
     bar_list: Vec<topbar::Act>,
     /// The tempo popup (tempo.rs), while it is open.
     tempo: Option<crate::tempo::Popup>,
-    /// Whether the engine was last told that lists are shown (`show_view`); None: not since it connected.
+    /// Whether lists are shown as the engine was last told, or as it was on connecting (`show_view`); None: not connected.
     view_lists: Option<bool>,
     /// The title of the sub window that takes the whole screen, as the bar has it (`show_sub`); None: none does.
     sub_shown: Option<String>,
@@ -753,6 +755,7 @@ pub fn start(id: usize, ui: &Shell, socket: PathBuf, profile: &Profile, post: im
             device_memory: profile.memory,
             shown: Shown::default(),
             last_meters: None,
+            view_unknown: false,
             front: None,
             last_status: None,
             pending_status: None,
@@ -1163,7 +1166,11 @@ impl App {
                     topics.push("controls.changed");
                 }
                 self.send(Request::Subscribe, "subscribe", json!({"topics": topics}));
-                self.send_view();
+                // What the controls follow is the engine's, which may have played on while no screen was there (#861): its first
+                // `controllers` says it, and only what this screen shows otherwise is sent.
+                self.view_unknown = true;
+                self.view_lists = Some(self.wants_lists()); // what a window or screen shown meanwhile is told against
+                self.on_play(play::Screen::connected);
                 // A new connection (a window just made, an engine started again) is told the app in front afresh: an
                 // apps.front sent before it was dropped, and a new engine knows none.
                 self.front = None;
@@ -1183,6 +1190,7 @@ impl App {
                 self.send(Request::Library(false), "library.query", json!({"kind": "performance", "limit": 1}));
                 self.send(Request::Library(true), "library.query", json!({"kind": "sound", "limit": 1}));
                 self.send(Request::LibraryApp(library::Request::Plugins), "packages.installed", json!({}));
+                self.on_library(library::Screen::ask_audition);
                 self.on_setlist(setlist::Screen::connected);
                 if self.screen == Screen::Library {
                     self.on_library(library::Screen::connected);
@@ -1277,8 +1285,11 @@ impl App {
                 // Read always, so the totals stay current; acted on only by the screen shown.
                 "controllers" => {
                     self.wake_meters();
+                    if std::mem::take(&mut self.view_unknown) && params["lists"].as_bool() != Some(self.wants_lists()) {
+                        self.send_view();
+                    }
                     self.popup_waiting(&params);
-                    self.on_play(|p| p.controllers(&params)); // the control moved last, for Learn
+                    self.on_play(|p| p.controllers(&params)); // what the knobs follow, and the control moved last, for Learn
                     let shown = self.screen == Screen::Params;
                     self.on_params(|p| p.controllers(&params, shown)); // the hollow handles of controls waiting to pick up (#545)
                     let actions = self.totals.read(&params["navigation"]);
@@ -1581,6 +1592,10 @@ impl App {
             }
             Request::LibraryApp(r) => {
                 let plugins = matches!(r, library::Request::Plugins);
+                if let (library::Request::Audition(library::Aud::Get), Ok(a)) = (&r, &result) {
+                    let id = a["id"].as_str().unwrap_or_default().to_string();
+                    self.on_sounds(|s| s.auditioned(id));
+                }
                 if self.on_library(|l| l.reply(r, result)) {
                     self.ask_performance();
                 }

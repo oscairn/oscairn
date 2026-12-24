@@ -201,6 +201,9 @@ pub struct Waiting {
 /// Control::ControllerState: what controllers.get answers.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ControllerState {
+    /// The part the knobs follow (0 the Performance's controls) and whether the screen shows lists, as `ControlView` set them.
+    pub part: u32,
+    pub lists: bool,
     pub positions: Vec<u32>,
     pub touched: String,
     pub touches: u64,
@@ -1423,7 +1426,7 @@ impl Session {
         } else {
             Vec::new()
         };
-        ControllerState { positions: c.positions.clone(), touched: c.touched.clone(), touches: c.touches, navigation: c.navigation.clone(), waiting }
+        ControllerState { part: c.part, lists: c.lists, positions: c.positions.clone(), touched: c.touched.clone(), touches: c.touches, navigation: c.navigation.clone(), waiting }
     }
 
     /// What a MIDI input thread holds to hand its messages to the controller input.

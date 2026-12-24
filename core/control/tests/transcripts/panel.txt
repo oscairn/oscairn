@@ -36,7 +36,7 @@
 ! render 2 512
 < {"silent":false,"hash":"fa87d38a11fe216f"}
 > {"jsonrpc":"2.0","id":5,"method":"controllers.get","params":{}}
-< {"jsonrpc":"2.0","id":5,"result":{"positions":[0,0,0,0,0],"touched":"wheel:1","touches":1,"navigation":{},"waiting":[]}}
+< {"jsonrpc":"2.0","id":5,"result":{"part":1,"lists":false,"positions":[0,0,0,0,0],"touched":"wheel:1","touches":1,"navigation":{},"waiting":[]}}
 ! control wheel:1 absolute 0.504
 < {"played":true}
 ! render 2 512
@@ -56,7 +56,7 @@
 ! render 1 512
 < {"silent":false,"hash":"99d297fdf1d9fbcb"}
 > {"jsonrpc":"2.0","id":6,"method":"controllers.get","params":{}}
-< {"jsonrpc":"2.0","id":6,"result":{"positions":[0,0,0,0,0],"touched":"lever:1","touches":4,"navigation":{},"waiting":[]}}
+< {"jsonrpc":"2.0","id":6,"result":{"part":1,"lists":false,"positions":[0,0,0,0,0],"touched":"lever:1","touches":4,"navigation":{},"waiting":[]}}
 ! control lever:1 absolute 0.85
 < {"played":true}
 ! render 1 512
@@ -66,7 +66,7 @@
 ! render 1 512
 < {"silent":false,"hash":"595e75bcb1eaa78f"}
 > {"jsonrpc":"2.0","id":7,"method":"controllers.get","params":{}}
-< {"jsonrpc":"2.0","id":7,"result":{"positions":[0,0,0,0,0],"touched":"lever:1","touches":6,"navigation":{},"waiting":[]}}
+< {"jsonrpc":"2.0","id":7,"result":{"part":1,"lists":false,"positions":[0,0,0,0,0],"touched":"lever:1","touches":6,"navigation":{},"waiting":[]}}
 # The mod wheel stays where it is left: the lever pushed takes over at once only from the wheel's value.
 ! control wheel:2 absolute 0.4
 < {"played":true}
@@ -85,7 +85,7 @@
 ! render 1 512
 < {"silent":false,"hash":"7582d200a3430187"}
 > {"jsonrpc":"2.0","id":8,"method":"controllers.get","params":{}}
-< {"jsonrpc":"2.0","id":8,"result":{"positions":[0,0,0,0,0],"touched":"wheel:2","touches":9,"navigation":{},"waiting":[]}}
+< {"jsonrpc":"2.0","id":8,"result":{"part":1,"lists":false,"positions":[0,0,0,0,0],"touched":"wheel:2","touches":9,"navigation":{},"waiting":[]}}
 # Unlinked: the lever plays its own control, which nothing is assigned to.
 > {"jsonrpc":"2.0","id":9,"method":"assignments.link","params":{"control":"lever:1","linked":false}}
 < {"jsonrpc":"2.0","id":9,"result":{"accepted":true}}
@@ -94,7 +94,7 @@
 ! render 1 512
 < {"silent":false,"hash":"eed3421378d58f33"}
 > {"jsonrpc":"2.0","id":10,"method":"controllers.get","params":{}}
-< {"jsonrpc":"2.0","id":10,"result":{"positions":[0,0,0,0,0],"touched":"lever:1","touches":9,"navigation":{},"waiting":[]}}
+< {"jsonrpc":"2.0","id":10,"result":{"part":1,"lists":false,"positions":[0,0,0,0,0],"touched":"lever:1","touches":9,"navigation":{},"waiting":[]}}
 > {"jsonrpc":"2.0","id":11,"method":"assignments.link","params":{"control":"lever:1","linked":true}}
 < {"jsonrpc":"2.0","id":11,"result":{"accepted":true}}
 ! control lever:1 absolute 0.3
@@ -111,7 +111,7 @@
 > {"jsonrpc":"2.0","id":13,"method":"params.get","params":{"values":[{"node":1,"param":1}]}}
 < {"jsonrpc":"2.0","id":13,"result":{"values":[{"node":1,"param":1,"value":1}]}}
 > {"jsonrpc":"2.0","id":14,"method":"controllers.get","params":{}}
-< {"jsonrpc":"2.0","id":14,"result":{"positions":[0,0,0,0,0],"touched":"lever:2","touches":11,"navigation":{},"waiting":[]}}
+< {"jsonrpc":"2.0","id":14,"result":{"part":1,"lists":false,"positions":[0,0,0,0,0],"touched":"lever:2","touches":11,"navigation":{},"waiting":[]}}
 # The hold jack: sustain, a switch.
 ! control footswitch:1 switch 1
 < {"played":true}
@@ -139,7 +139,7 @@
 > {"jsonrpc":"2.0","id":17,"method":"params.get","params":{"values":[{"node":1,"param":2}]}}
 < {"jsonrpc":"2.0","id":17,"result":{"values":[{"node":1,"param":2,"value":1}]}}
 > {"jsonrpc":"2.0","id":18,"method":"controllers.get","params":{}}
-< {"jsonrpc":"2.0","id":18,"result":{"positions":[0,0,0,0,0],"touched":"knob:1","touches":15,"navigation":{},"waiting":[]}}
+< {"jsonrpc":"2.0","id":18,"result":{"part":1,"lists":false,"positions":[0,0,0,0,0],"touched":"knob:1","touches":15,"navigation":{},"waiting":[]}}
 # input.controls off: assignable controls play nothing, a function still reaches the parts.
 > {"jsonrpc":"2.0","id":19,"method":"input.set","params":{"controls":false}}
 < {"jsonrpc":"2.0","id":19,"result":{"accepted":true}}
@@ -162,4 +162,4 @@
 ! render 1 512
 < {"silent":false,"hash":"c05ba3540c1fd4a3"}
 > {"jsonrpc":"2.0","id":22,"method":"controllers.get","params":{}}
-< {"jsonrpc":"2.0","id":22,"result":{"positions":[],"touched":"wheel:2","touches":16,"navigation":{},"waiting":[]}}
+< {"jsonrpc":"2.0","id":22,"result":{"part":1,"lists":false,"positions":[],"touched":"wheel:2","touches":16,"navigation":{},"waiting":[]}}

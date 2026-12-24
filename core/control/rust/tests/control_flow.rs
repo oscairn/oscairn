@@ -64,6 +64,25 @@ fn control_flow() -> Res {
     assert!(contains(&two.notifications(&mut s, 0), "session.resync"), "slow all-change subscriber is told history was lost");
     one.notifications(&mut s, 0);
 
+    // A client that dies with a knob held (a UI that crashed): its connection's end ends the gesture it began (#861), not
+    // one it ended itself.
+    let mut gone = JsonRpc::new();
+    for (param, begin) in [(1, true), (1, false), (1, true)] {
+        let reply = ask(&mut gone, &mut s, "params.gesture", &format!(r#"{{"node":{a},"param":{param},"begin":{begin}}}"#));
+        assert!(reply.contains("accepted"), "{reply}");
+    }
+    let held = s.change_sequence();
+    for _ in 0..2 {
+        gone.let_go(&mut s); // the second has nothing left to end
+    }
+    let ended: Vec<_> = s.changes_after(held).events.iter().map(|e| (e.kind, e.node, e.param)).collect();
+    assert_eq!(ended, [(ChangeKind::GestureEnd, a, 1)]);
+    s.service()?;
+    render(&mut s, &[]);
+    s.service()?;
+    one.notifications(&mut s, 0);
+    two.notifications(&mut s, 0);
+
     // Each subscriber's own rate: the default one is limited and takes the latest, the all-changes one has every.
     s.set_parameter(a, 1, 0.2)?;
     s.set_parameter(a, 1, 0.3)?;

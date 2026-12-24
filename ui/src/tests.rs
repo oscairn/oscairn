@@ -448,8 +448,8 @@ impl Fixture {
     fn answer(&mut self, method: &str, result: serde_json::Value) {
         let mut request = self.engine.request();
         // What the shell tells the engine of what the screen shows (lists, the knob row's part and page) is not what a test waits for.
-        // (and the plugin packages installed, which Home's Library line counts)
-        while ["controllers.view", "packages.installed"].contains(&request["method"].as_str().unwrap_or_default()) && request["method"] != method {
+        // (and the plugin packages installed, which Home's Library line counts, and what is auditioned)
+        while ["controllers.view", "packages.installed", "audition.get"].contains(&request["method"].as_str().unwrap_or_default()) && request["method"] != method {
             self.engine.send(&format!("{}\n", json!({"jsonrpc": "2.0", "id": request["id"], "result": {"accepted": true}})));
             self.pump();
             request = self.engine.request();
@@ -469,7 +469,6 @@ fn the_top_bar_follows_the_engine() {
     f.pump();
     // controls.changed too: the control popup (issue #513) is on by default.
     assert_eq!(f.engine.request()["params"]["topics"], json!(["status", "graph.changed", "controllers", "record", "transport", "controls.changed"]));
-    assert_eq!(f.engine.request()["params"], json!({"lists": true}));
     let shell = f.engine.request();
     assert!(shell["method"] == "memory.shell" && shell["params"]["bytes"].as_u64().unwrap() > 1 << 20, "its own memory: {shell}");
     f.answer("performance.reopen", json!({"notice": ""}));
@@ -495,8 +494,7 @@ fn the_top_bar_follows_the_engine() {
     f.screen.frame();
     f.screen.save("topbar-engine");
     f.engine.writer.shutdown(std::net::Shutdown::Both).unwrap();
-    f.pump(); // the subscribe, controllers.view and memory.shell still out, failed
-    f.pump();
+    f.pump(); // the subscribe and memory.shell still out, failed
     f.pump();
     f.pump();
     assert!(f.screen.ui.get_engine().starts_with("Lost contact with the sound engine"), "{}", f.screen.ui.get_engine());
@@ -690,7 +688,7 @@ fn home_moves_by_keys_panel_and_touch() {
     let s = &mut f.screen;
     let _ = s;
     let navigation = |f: &mut Fixture, n: serde_json::Value| {
-        f.engine.send(&format!("{}\n", json!({"jsonrpc": "2.0", "method": "controllers", "params": {"navigation": n}})));
+        f.engine.send(&format!("{}\n", json!({"jsonrpc": "2.0", "method": "controllers", "params": {"part": 0, "lists": true, "navigation": n}})));
         f.pump();
     };
     navigation(&mut f, json!({"move": 10, "confirm": 5}));
@@ -862,7 +860,6 @@ fn themes_switch_live_and_repaint_once() {
     f.engine.answer(); // session.hello
     f.pump();
     f.answer("subscribe", json!({"accepted": true}));
-    f.answer("controllers.view", json!({"accepted": true}));
     f.answer("memory.shell", json!({"accepted": true}));
     f.answer("performance.reopen", json!({"notice": ""})); // no busy line counting up meanwhile
     let s = &mut f.screen;
@@ -1029,7 +1026,7 @@ impl Fixture {
     }
 
     fn navigation(&mut self, n: serde_json::Value) {
-        self.engine.send(&format!("{}\n", json!({"jsonrpc": "2.0", "method": "controllers", "params": {"navigation": n}})));
+        self.engine.send(&format!("{}\n", json!({"jsonrpc": "2.0", "method": "controllers", "params": {"part": 0, "lists": true, "navigation": n}})));
         self.pump();
     }
 }
@@ -1066,8 +1063,8 @@ fn setlist_by_panes_pages_and_the_last_one_chosen() {
     f.engine.answer(); // session.hello
     f.pump();
     f.screen.ui.global::<HomeState>().invoke_tapped(2); // Setlist
-    // Everything asked on connecting answered: the shell's eight, the Setlist's two, then the setlist (and the part the knob row follows).
-    f.serve(13, &content); // and the knob row's view
+    // Everything asked on connecting answered: the shell's eight, the Setlist's two, then the setlist.
+    f.serve(12, &content);
     f.screen.frame(); // the view settles: the line under a long bank takes its room
     let rows = |f: &Fixture| f.screen.ui.global::<SetlistState>().get_slots().iter().collect::<Vec<_>>();
     let per_view = f.screen.ui.global::<SetlistState>().get_slots_per_view() as usize;
@@ -1146,7 +1143,7 @@ fn setlist_at_rest_costs_no_request_and_no_frame() {
     f.engine.answer(); // session.hello
     f.pump();
     f.screen.ui.global::<HomeState>().invoke_tapped(2); // Setlist
-    f.serve(13, &content);
+    f.serve(12, &content);
     assert_eq!(f.screen.ui.get_screen(), 1, "the Setlist opened");
     let status = json!({"cpuLoad": 0.42, "audioDevice": "null", "sampleRate": 48000});
     f.engine.send(&format!("{}\n", json!({"jsonrpc": "2.0", "method": "status", "params": status}))); // the first: the takes and the meters follow

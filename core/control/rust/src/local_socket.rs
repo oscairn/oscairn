@@ -1606,7 +1606,7 @@ impl LocalServer {
                     }
                 }
                 for rpc in s.peers.iter_mut().filter(|p| !p.stream.is_open()).filter_map(|p| p.rpc.as_mut()) {
-                    rpc.release_notes(session);
+                    rpc.let_go(session);
                 }
                 let gone = s.clock();
                 let mut new_apps_gone = Vec::new();

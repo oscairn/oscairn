@@ -22,7 +22,7 @@ Checked when built and tested; the sections below say how.
   - the DAW plugin: LV2 plugins, which its Rust build leaves out.
 
   The C++-only tests are moved (2026-12-23): what they alone checked is a Rust test in the crate it is about, run by CTest (`control-rust`,
-  `control-rust-timing`, `engine-core-cargo`, `audio-rust`, `engine-shell-rust`, `clap-host-*-rust`, `devices-*-rust`). The Rust has a
+  `control-rust-timing`, `control-rust-in-workers`, `-hosts` and `-chain`, `engine-core-cargo`, `audio-rust`, `engine-shell-rust`, `clap-host-*-rust`, `devices-*-rust`). The Rust has a
   ThreadSanitizer run of its own (`tools/rust-tsan.sh`), in CI beside the C++'s.
 
   What step 5 waits for besides: the C++'s outputs recorded on Windows too (they are on macOS and Linux:

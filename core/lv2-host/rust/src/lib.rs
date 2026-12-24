@@ -11,6 +11,7 @@
 //! never unwind: a panic is caught and turned into the C++ failure value (0, or a null pointer).
 
 pub mod clap;
+pub mod discovery;
 pub mod events;
 pub mod ffi;
 pub mod host;

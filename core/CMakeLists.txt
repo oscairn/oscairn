@@ -135,9 +135,11 @@ if(OSCAIRN_RUST_SANITIZER)
     set(rust_sanitizer_report "SUMMARY: (Thread|Address)Sanitizer") # fails the tests: the engine does not mind how a worker with one exits
     set(rust_sanitizer_options "TSAN_OPTIONS=suppressions=${CMAKE_CURRENT_SOURCE_DIR}/tsan.supp;ASAN_OPTIONS=allow_addr2line=1;LSAN_OPTIONS=suppressions=${CMAKE_CURRENT_SOURCE_DIR}/lsan.supp:print_suppressions=0") # the tests' ENVIRONMENT
 endif()
-# For the Rust programs on the engine core (hosts/CMakeLists.txt's oscairn_core_program) and the engine host's staticlib (hosts/engine).
+# For the Rust programs on the engine core (oscairn_core_program, below) and the engine host's staticlib (hosts/engine).
+set(OSCAIRN_CORE_CARGO_ENV ${engine_core_env})
 set(OSCAIRN_CORE_CARGO_ENV ${engine_core_env} PARENT_SCOPE)
 set(OSCAIRN_CORE_CARGO_FEATURES ${engine_core_features} PARENT_SCOPE)
+set(OSCAIRN_CORE_CARGO_SOURCE ${core_cargo_source})
 set(OSCAIRN_CORE_CARGO_SOURCE ${core_cargo_source} PARENT_SCOPE)
 set(engine_core_cmds)
 set(engine_core_libs)
@@ -329,9 +331,69 @@ function(oscairn_worker_transcripts)
         ENVIRONMENT "OSCAIRN_WORKER_RECORD=${transcripts}|${CMAKE_BINARY_DIR}/worker-vectors/${target}|$<TARGET_FILE:oscairn-plugin-worker>|${CMAKE_BINARY_DIR}|${PROJECT_SOURCE_DIR}")
 endfunction()
 
-add_executable(oscairn-plugin-scan plugin-host/src/scan.cpp)
-target_link_libraries(oscairn-plugin-scan PRIVATE oscairn_plugin_host)
-install(TARGETS oscairn-plugin-scan RUNTIME DESTINATION bin)
+# A Rust program of the core's workspace (core/Cargo.toml): `package`'s binary of its name built by cargo with the engine core's
+# flags and put at `output`; `name` is an imported executable, for tests and installs. ENV: more of cargo's environment. FEATURES: the package's.
+# NO_TESTS: the caller has its unit tests run its own way.
+function(oscairn_core_program name package output)
+    cmake_parse_arguments(PARSE_ARGV 3 program "NO_TESTS" "" "ENV;FEATURES")
+    set(env ${OSCAIRN_CORE_CARGO_ENV})
+    string(ASCII 31 us) # CARGO_ENCODED_RUSTFLAGS separates flags with 0x1f
+    set(flags "")
+    if(CMAKE_CROSSCOMPILING)
+        string(APPEND flags "${us}-Clinker=${CMAKE_C_COMPILER}")
+    elseif(CMAKE_CXX_FLAGS MATCHES "-fsanitize=([a-z,]+)")
+        # The plugins it loads are built with the sanitizer, whose runtime must be the program's: the C++ driver links it in.
+        string(APPEND flags "${us}-Clinker=${CMAKE_CXX_COMPILER}${us}-Cdefault-linker-libraries=yes${us}-Clink-arg=-fsanitize=${CMAKE_MATCH_1}")
+    elseif(MSVC)
+        string(APPEND flags "${us}-Clink-arg=/STACK:8388608") # Linux's 8 MiB main stack, as the C++ programs
+    endif()
+    list(TRANSFORM env APPEND "${flags}" REGEX "^CARGO_ENCODED_RUSTFLAGS=")
+    set(options "")
+    if(OSCAIRN_LV2) # the Rust LV2 host, whichever the C++ graph has (OSCAIRN_LV2_HOST)
+        set(options --features lv2)
+    endif()
+    foreach(feature IN LISTS program_FEATURES)
+        list(APPEND options --features ${feature})
+    endforeach()
+    set(built "")
+    set(commands "")
+    foreach(triple IN LISTS _sp_triples)
+        list(APPEND commands COMMAND ${CMAKE_COMMAND} -E env ${env} ${program_ENV} ${SAMPLEPACK_CARGO} build --release --locked ${OSCAIRN_CORE_CARGO_SOURCE}
+            -p ${package} --bins ${options} --target ${triple} --target-dir "${CMAKE_BINARY_DIR}/hosts-cargo")
+        list(APPEND built "${CMAKE_BINARY_DIR}/hosts-cargo/${triple}/release/${package}${CMAKE_EXECUTABLE_SUFFIX}")
+    endforeach()
+    list(LENGTH built architectures)
+    if(architectures GREATER 1) # several macOS architectures: one universal program
+        list(APPEND commands COMMAND lipo -create ${built} -output "${output}")
+    else()
+        list(APPEND commands COMMAND ${CMAKE_COMMAND} -E copy_if_different ${built} "${output}")
+    endif()
+    if(NOT program_NO_TESTS AND NOT CMAKE_CROSSCOMPILING AND NOT CMAKE_CXX_FLAGS MATCHES "-fsanitize")
+        # Its unit tests, compiled with the build so that ctest only runs them, offline.
+        list(GET _sp_triples 0 triple)
+        set(test ${CMAKE_COMMAND} -E env ${env} ${program_ENV} ${SAMPLEPACK_CARGO} test --release --locked -p ${package} ${options}
+            --target ${triple} --target-dir "${CMAKE_BINARY_DIR}/hosts-cargo")
+        list(APPEND commands COMMAND ${test} ${OSCAIRN_CORE_CARGO_SOURCE} --no-run)
+        add_test(NAME ${name}-cargo COMMAND ${test} --offline WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}/core/engine/rust")
+        set_tests_properties(${name}-cargo PROPERTIES TIMEOUT 300)
+    endif()
+    add_custom_target(${name}_build ALL ${commands} BYPRODUCTS "${output}" WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}/core/engine/rust"
+        COMMENT "cargo build ${name} (${_sp_triples})" VERBATIM COMMAND_EXPAND_LISTS)
+    add_executable(${name} IMPORTED GLOBAL)
+    set_target_properties(${name} PROPERTIES IMPORTED_LOCATION "${output}")
+    add_dependencies(${name} ${name}_build)
+endfunction()
+
+# The scan helper (plugin-scan/rust).
+oscairn_core_program(oscairn-plugin-scan oscairn-plugin-scan "${CMAKE_CURRENT_BINARY_DIR}/oscairn-plugin-scan${CMAKE_EXECUTABLE_SUFFIX}")
+install(IMPORTED_RUNTIME_ARTIFACTS oscairn-plugin-scan RUNTIME DESTINATION bin)
+if(TEST oscairn-plugin-scan-cargo)
+    set(scan_fixtures "OSCAIRN_TEST_MEMORY=$<TARGET_FILE:kick-clap-fixture-normal>")
+    if(OSCAIRN_LV2)
+        list(APPEND scan_fixtures "OSCAIRN_TEST_LV2=${CMAKE_CURRENT_BINARY_DIR}/lv2-host/tests/test fixture.lv2")
+    endif()
+    set_tests_properties(oscairn-plugin-scan-cargo PROPERTIES ENVIRONMENT "${scan_fixtures}")
+endif()
 
 add_library(oscairn_engine STATIC
     engine/src/chain.cpp

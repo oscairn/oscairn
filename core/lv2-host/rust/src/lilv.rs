@@ -8,6 +8,7 @@ use std::os::raw::{c_char, c_int, c_uint, c_void};
 
 pub type LilvWorld = c_void;
 pub type LilvPlugin = c_void;
+pub type LilvPluginClass = c_void;
 pub type LilvPort = c_void;
 pub type LilvNode = c_void;
 pub type LilvPlugins = c_void;
@@ -122,10 +123,14 @@ extern "C" {
     pub fn lilv_node_is_int(value: *const LilvNode) -> bool;
     pub fn lilv_plugins_size(collection: *const LilvPlugins) -> c_uint;
     pub fn lilv_plugins_begin(collection: *const LilvPlugins) -> *mut LilvIter;
+    pub fn lilv_plugins_next(collection: *const LilvPlugins, i: *mut LilvIter) -> *mut LilvIter;
+    pub fn lilv_plugins_is_end(collection: *const LilvPlugins, i: *mut LilvIter) -> bool;
     pub fn lilv_plugins_get(collection: *const LilvPlugins, i: *mut LilvIter) -> *const LilvPlugin;
     pub fn lilv_plugins_get_by_uri(plugins: *const LilvPlugins, uri: *const LilvNode) -> *const LilvPlugin;
     pub fn lilv_plugin_verify(plugin: *const LilvPlugin) -> bool;
     pub fn lilv_plugin_get_uri(plugin: *const LilvPlugin) -> *const LilvNode;
+    pub fn lilv_plugin_get_class(plugin: *const LilvPlugin) -> *const LilvPluginClass;
+    pub fn lilv_plugin_class_get_uri(class: *const LilvPluginClass) -> *const LilvNode;
     pub fn lilv_plugin_get_name(plugin: *const LilvPlugin) -> *mut LilvNode;
     pub fn lilv_plugin_get_author_name(plugin: *const LilvPlugin) -> *mut LilvNode;
     pub fn lilv_plugin_get_num_ports(plugin: *const LilvPlugin) -> u32;

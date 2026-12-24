@@ -1005,6 +1005,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "oscairn-plugin-scan"
+version = "0.1.0"
+dependencies = [
+ "libc",
+ "oscairn-clap-host",
+ "oscairn-control",
+ "oscairn-engine-core",
+ "oscairn-package",
+]
+
+[[package]]
 name = "oscairn-private-file"
 version = "0.1.0"
 dependencies = [

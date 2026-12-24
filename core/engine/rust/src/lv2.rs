@@ -15,6 +15,12 @@ use oscairn_lv2_host::{load_lv2_plugin, Host};
 use std::cell::Cell;
 use std::ffi::{c_char, CString};
 
+/// The plugins an LV2 bundle offers, as a scan lists them.
+pub fn inspect(bundle: &std::path::Path) -> Result<Vec<oscairn_clap_host::discovery::Plugin>, String> {
+    let listed = oscairn_lv2_host::discovery::inspect(bundle)?;
+    Ok(listed.into_iter().map(|p| oscairn_clap_host::discovery::Plugin { path: p.path, id: p.uri, name: p.name, vendor: p.vendor, features: vec![p.feature.into()], ..Default::default() }).collect())
+}
+
 pub struct Lv2Plugin {
     // Dropped before `assets`, which it points to.
     host: Box<Host>,

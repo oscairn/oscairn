@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Oscairn's metadata extractors (RFC 0023 step 4), as `oscairn-plugin-scan --extract <extractor>
 //! <file>` answers them: one JSON object, `{"identity": <SHA-256 hex>, "fields": {...}}`.
-//! The scan helper (core/plugin-host/src/scan.cpp) runs it through the engine's C call, one untrusted file per process.
+//! The scan helper (core/plugin-scan/rust) runs it, one untrusted file per process.
 //! Ported statement by statement from the C++ it replaced, whose answers tests/extract.rs keeps (tests/extract-answers.txt).
 //!
 //! Untrusted input: every read is bounded by the file's size, every length is checked before it is

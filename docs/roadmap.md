@@ -56,7 +56,7 @@ in sync with MIDI clock, and renders an identical file in CI on every run.
   ([RFC 0021](rfcs/0021-sounds-performances-and-library.md)); packages and Projects remain
   (Phase 5);
 - [ ] the complete control API: transport, engine and UI separation done (Phase 3); the OS
-  services split and the OSC bridge remain ([RFC 0003](rfcs/0003-control-api.md#progress));
+  services split remains ([RFC 0003](rfcs/0003-control-api.md#progress));
 - [ ] CPU and deadline measurements.
 
 ## Phase 3: first sequencer and first workflow (milestone met; one check open)
@@ -785,7 +785,7 @@ Each starts as an RFC:
   - [ ] **Backing tracks:** an audio file player that follows the transport and setlist, as
     an app or plugin.
   - [ ] **Recorder:** an app on the engine's recording service ([RFC 0020](rfcs/0020-recording.md)).
-  - [ ] **OSC** control in and out, alongside MIDI and the control protocol.
+  - [ ] **OSC** control in and out, alongside MIDI and the control protocol. In: built ([OSC](osc.md)); out is not.
   - [x] **Smooth transitions:** parameter changes on a scene change glide over a set time
     instead of jumping ([status](rfcs/0011-performance-ui-and-editors.md#scenes-status)).
   - [ ] **Scripting:** user scripts that react to events and drive the graph and controls,

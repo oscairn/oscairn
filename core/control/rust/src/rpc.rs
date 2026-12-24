@@ -96,7 +96,7 @@ fn join(values: &[String]) -> String {
 
 // App permissions (RFC 0022, RFC 0026's by namespace): bit i is PERMISSION_NAMES[i].
 const PERMISSION_NAMES: [&str; 10] = ["play", "edit", "library", "system", "controls", "midi", "audio", "background", "network", "files"];
-const PLAY: u32 = 1;
+pub(crate) const PLAY: u32 = 1;
 const EDIT: u32 = 2;
 const LIBRARY: u32 = 4;
 const SYSTEM: u32 = 8;
@@ -353,7 +353,7 @@ const GRANTS: &[(&str, u32)] = &[
     ("settings.keepTempo", EDIT),
 ];
 
-fn grant(name: &str) -> Option<u32> {
+pub(crate) fn grant(name: &str) -> Option<u32> {
     GRANTS.iter().find(|(n, _)| *n == name).map(|&(_, bits)| bits)
 }
 

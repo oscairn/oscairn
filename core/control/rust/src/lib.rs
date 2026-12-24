@@ -13,6 +13,7 @@ pub mod files;
 pub use oscairn_layout::json;
 pub mod local_socket;
 pub mod local_transport;
+pub mod osc;
 pub mod rpc;
 pub mod session;
 pub mod start;

@@ -12,7 +12,9 @@ Checked when built and tested; the sections below say how.
 - [x] 4. The desktop app on `Control` only, starting the engine as its helper; `--in-process` and `--connect`
 - [ ] 5. The OS image running engine and UI as separate services, with a UI-kill test (the image
       boots into Oscairn in QEMU; separate services and the test are not done) (#42)
-- [ ] 6. The OSC bridge (#43)
+- [x] 6. The OSC bridge: [`oscairn-osc`](../osc.md), a program of its own on the local socket, tested by an
+      OSC client that plays and fades a part. Not yet: its switch in Settings, per interface, and
+      starting it with the engine (RFC 0039 step 5, #155) (#43)
 
 ## Current implementation
 
@@ -115,9 +117,11 @@ encoding at all. This is a later addition; version 1 has none.
 
 An OSC bridge, off until enabled, translates OSC messages into `Control` calls, for
 controllers and software that speak OSC (TouchOSC, Open Stage Control, Max, Pure Data,
-SuperCollider): parameters (`/node/synth/param/1 0.62`), transport (`/transport/play`)
-and notes. It listens on UDP on the network, so it is opt-in, and it offers only those
-methods, not graph edits.
+SuperCollider): notes, pads, controls (`/control/1 0.62`), scenes and transport
+(`/transport/play`), at the addresses in [OSC](../osc.md). It listens on UDP, so it is opt-in,
+and it offers only the Play permission's methods
+([RFC 0039](0039-network-security.md#the-osc-bridge-and-rfc-0026)): a plugin's parameters are
+reached through a control assigned to them, not by node and ID as first planned here.
 
 ### Remote access
 
@@ -285,4 +289,3 @@ data, custom views in a sandbox) is its own RFC.
 ## Open questions
 
 - The shared-memory stream format, and how a client finds and maps a stream.
-- The OSC address scheme in full.

@@ -85,6 +85,7 @@ pub(crate) struct Mapping {
 pub(crate) struct ControlTarget {
     pub(crate) target: u32,
     pub(crate) param: u32,
+    pub(crate) yields: bool,
 }
 #[derive(Default)]
 pub(crate) struct ControlLane {
@@ -226,28 +227,48 @@ pub(crate) fn plan(input: &Input, out: &mut Output) -> Result<(), Fail> {
     let audio_dependencies: Vec<Edge> = input.routes.iter().map(|e| led(e.from.node, e.to.node)).collect();
     let mut mapping_edges: Vec<Edge> = input.mappings.iter().map(|m| led(m.source, m.target)).collect();
     for c in &input.controls {
-        mapping_edges.extend(c.targets.iter().filter(|t| t.target != GRAPH_OUTPUT).map(|t| led(c.source, t.target)));
+        mapping_edges.extend(c.targets.iter().filter(|t| t.target != GRAPH_OUTPUT && !t.yields).map(|t| led(c.source, t.target)));
     }
     // A live gain a lane moves: every step whose input it scales comes after the lane's. One that would close a cycle (the
-    // lane's plugin hears what it would move), or that scales nothing, is left out: that gain follows only the Session.
-    let mut gain_targets: Vec<(usize, usize)> = Vec::new(); // the lane and its target, by place
+    // lane's plugin hears what it would move), or that scales nothing, is left out: that gain follows only the Session. So does a
+    // parameter that yields.
+    let mut kept: std::collections::BTreeSet<(usize, usize)> = std::collections::BTreeSet::new(); // the lane and its target, by place
+    let mut parameters: BTreeMap<Edge, bool> = BTreeMap::new(); // each yielding parameter's edge, and whether it is kept
     let mut gains: Vec<u8> = Vec::new();
     for (g, c) in input.controls.iter().enumerate() {
-        for (k, t) in c.targets.iter().enumerate().filter(|(_, t)| t.target == GRAPH_OUTPUT) {
+        for (k, t) in c.targets.iter().enumerate().filter(|(_, t)| t.target == GRAPH_OUTPUT || t.yields) {
+            let gain = t.target == GRAPH_OUTPUT;
+            let edge = led(c.source, t.target);
+            if let Some(&keep) = parameters.get(&edge).filter(|_| !gain) {
+                if keep {
+                    kept.insert((g, k));
+                }
+                continue;
+            }
             let slot = (t.param & 0xff) as u8;
-            let edges: Vec<Edge> = input.routes.iter().filter(|r| slot != 0 && r.live.contains(&slot)).map(|r| led(c.source, r.to.node)).collect();
+            let edges: Vec<Edge> = if gain {
+                input.routes.iter().filter(|r| slot != 0 && r.live.contains(&slot)).map(|r| led(c.source, r.to.node)).collect()
+            } else {
+                vec![edge]
+            };
             let mut pending: Vec<u32> = edges.iter().filter(|&&e| internal(e)).map(|e| e.1).collect();
             let mut seen: std::collections::BTreeSet<u32> = pending.iter().copied().collect();
             while let Some(id) = pending.pop() {
                 let next = [&audio_dependencies, &note_dependencies, &mapping_edges].into_iter().flatten().filter(|&&e| e.0 == id && internal(e));
                 pending.extend(next.map(|e| e.1).filter(|&to| seen.insert(to)));
             }
-            if edges.is_empty() || !has(c.source) || seen.contains(&lead_of(c.source)) {
+            let keep = !edges.is_empty() && has(c.source) && !seen.contains(&lead_of(c.source));
+            if !gain {
+                parameters.insert(edge, keep);
+            }
+            if !keep {
                 continue;
             }
             mapping_edges.extend(edges);
-            gain_targets.push((g, k));
-            gains.push(slot);
+            kept.insert((g, k));
+            if gain {
+                gains.push(slot);
+            }
         }
     }
     let all = [&audio_dependencies, &note_dependencies, &mapping_edges];
@@ -575,22 +596,23 @@ pub(crate) fn plan(input: &Input, out: &mut Output) -> Result<(), Fail> {
     }
     for (g, from) in input.controls.iter().enumerate() {
         for (k, t) in from.targets.iter().enumerate() {
+            if (t.target == GRAPH_OUTPUT || t.yields) && !kept.contains(&(g, k)) {
+                continue;
+            }
             if t.target == GRAPH_OUTPUT {
-                if gain_targets.contains(&(g, k)) {
-                    let s = index(&step_of, from.source) as usize;
-                    steps.get_mut(s).ok_or(Fail::Range)?.routes.push(LaneRoute {
-                        lane: from.lane,
-                        target: -1,
-                        param: t.param & 0xff,
-                        minimum: 0.0,
-                        maximum: 1.0,
-                        stepped: t.param & GAIN_MUTE != 0,
-                        notes: -1,
-                        channel: -1,
-                        control: out.controls.len() as i32,
-                    });
-                    out.controls.push((g as u32, k as u32));
-                }
+                let s = index(&step_of, from.source) as usize;
+                steps.get_mut(s).ok_or(Fail::Range)?.routes.push(LaneRoute {
+                    lane: from.lane,
+                    target: -1,
+                    param: t.param & 0xff,
+                    minimum: 0.0,
+                    maximum: 1.0,
+                    stepped: t.param & GAIN_MUTE != 0,
+                    notes: -1,
+                    channel: -1,
+                    control: out.controls.len() as i32,
+                });
+                out.controls.push((g as u32, k as u32));
                 continue;
             }
             let Some(p) = find_param(t.target, t.param)?.filter(|p| !p.readonly) else { continue };
@@ -647,7 +669,7 @@ mod tests {
     }
     /// `lane`'s lane 0 on SLOT, its level and its mute.
     fn moved(lane: u32) -> Vec<ControlLane> {
-        let targets = [u32::from(SLOT), u32::from(SLOT) | GAIN_MUTE].map(|param| ControlTarget { target: GRAPH_OUTPUT, param });
+        let targets = [u32::from(SLOT), u32::from(SLOT) | GAIN_MUTE].map(|param| ControlTarget { target: GRAPH_OUTPUT, param, yields: false });
         vec![ControlLane { source: lane, lane: 0, targets: targets.into() }]
     }
     fn planned(nodes: Vec<Node>, routes: Vec<Route>, controls: Vec<ControlLane>, worker_groups: bool) -> Output {
@@ -698,5 +720,22 @@ mod tests {
         assert_eq!((out.steps.len(), gains(&out, 9)), (2, vec![]));
         let out = planned(vec![node(3), node(9)], vec![route(GRAPH_INPUT, 3, 6)], moved(9), false);
         assert_eq!(gains(&out, 9), []);
+    }
+
+    // Issue 828: nor does a parameter a morph under the lane moves, whose scenes hold whatever the plugins had: it is left
+    // out where an assignment would be refused, and one that closes none is there, after the lane.
+    #[test]
+    fn a_yielding_parameter_never_closes_a_cycle() {
+        let with = |id| Node { params: vec![Param { id: 1, minimum: 0.0, maximum: 1.0, stepped: false, readonly: false }], ..node(id) };
+        let nodes = || vec![with(3), with(9), with(4)];
+        let to = |yields| vec![ControlLane { source: 9, lane: 0, targets: [3, 4, 4].map(|target| ControlTarget { target, param: 1, yields }).into() }];
+        let routes = || vec![route(3, 9, 0)];
+        let out = planned(nodes(), routes(), to(true), false);
+        let reached: Vec<u32> = out.steps[place(&out, 9)].routes.iter().map(|r| out.steps[r.target as usize].node).collect();
+        assert_eq!(reached, [4, 4]);
+        assert!(place(&out, 4) > place(&out, 9));
+        let port = || vec![Port { id: 0, channels: 2 }];
+        let input = Input { max_frames: 128, layout_inputs: port(), layout_outputs: port(), nodes: nodes(), routes: routes(), controls: to(false), ..Input::default() };
+        assert_eq!(plan(&input, &mut Output::default()), Err(Fail::Cycle));
     }
 }

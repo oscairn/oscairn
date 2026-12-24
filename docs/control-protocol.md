@@ -432,10 +432,16 @@ setting it. A control with a `source` is also driven by that plugin lane ([RFC 0
 in the audio thread at the lane's samples: a SET event's value becomes the control's, a
 MODULATE event's amount is added to its value. Its absolute parameter targets are set; its
 relative ones get CLAP parameter modulation on top of the parameter's value, which stays as it
-is. A lane reaches the parameters, part levels, mutes and send levels under the control (morphs follow only
-its knob): a level, mute or send ramps from the lane's sample over 3 ms, whatever the block. The part's own
+is. A lane reaches the parameters, part levels, mutes and send levels under the control: a level, mute or send
+ramps from the lane's sample over 3 ms, whatever the block. It moves a morph too, at its sample: whatever the two
+scenes hold differently, of the kinds the second scene applies and along its curve. Those are the parts' levels, mutes,
+pans and sends and the master, by their live gains, the plugins' parameters (a stepped one switches halfway) and the
+controls the scenes hold, with what they drive. What both scenes hold alike is left as it is. A morph's plugins and wires on or
+off, solos, zones, split lanes' and user wires' levels, tempo and `mappings` follow only the knob, as do a level above 1,
+a parameter of a plugin the lane's plugin hears, and what is past 1,024 targets for one lane. A scene stored or edited is what
+the lane morphs to from the next block, or from the next commit while edits wait for one. The parts' own
 values stay (`graph.get`), the last of the lane and the fader to move is heard, and the part's own level comes back when
-the lane stops driving. A level whose lane comes from a plugin that hears that part, and one that has no live gain
+the lane stops driving. `parts.meters` shows what a lane lets through, at the empty buses on the way too. A level whose lane comes from a plugin that hears that part, and one that has no live gain
 (RFC 0011's instant controls), follow only the knob. Whatever drives a control, a relative target on a parameter that takes modulation
 (`CLAP_PARAM_IS_MODULATABLE`) is CLAP parameter modulation, never the parameter's value: left
 out of the summing rule's stored value, the value `params.get` reads and the saved Performance.

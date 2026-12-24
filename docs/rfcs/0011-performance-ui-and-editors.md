@@ -905,7 +905,11 @@ that would reach its own plugin is refused, as a looping control is. `control-so
 targets, one reversed, at the lane's samples with 256- and 37-sample blocks, a knob's relative
 target beside them (modulation since 2026-11-09), loops, saving and undo; and, with the LFO, an absolute and a
 relative target saved mid-swing loading unmodulated, the same as saved with the LFO removed. A lane reaches the parameters under its
-control and, since 2026-12-22 (#812), its part levels, mutes and sends; morphs under it follow only its knob. A level,
+control and, since 2026-12-22 (#812), its part levels, mutes and sends. Since 2026-12-24 (#828) a morph under it is flattened as well, into one target for
+each thing its two scenes hold differently, with a curve from one's value to the other's (equal power as the root of a line between
+their powers, the master's level and balance as a table of 128 points): what plays live of a morph played by a controller, at the
+lane's sample. The rest of the morph follows the knob ([control-protocol](../control-protocol.md)). Such a parameter target is
+left out, not refused, where the lane's plugin hears the parameter's. A level,
 mute or send is the route's live gain, which the engine ramps from the lane's sample over 3 ms (the fader's own ramp of a
 usual block, the same whatever the block), so nothing clicks. The plan runs every plugin such a gain feeds after the lane's
 own; where that would close a cycle (the lane's plugin hears that part) the gain stays with the knob, as does one baked

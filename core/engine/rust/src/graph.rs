@@ -138,7 +138,8 @@ pub fn curve_shape(kind: u8, low: f64, high: f64, exponent: f64, points: &[f64],
 }
 /// Graph::ControlTarget: a parameter a lane's control reaches, the curves on the way, the control's value when the
 /// path was made (a modulating event's origin), and whether it reaches the parameter as modulation. With GRAPH_OUTPUT as
-/// its target it reaches a live gain: `param` is the slot, with GAIN_MUTE its mute (from a half up).
+/// its target it reaches a live gain: `param` is the slot, with GAIN_MUTE its mute (from a half up). `yields`: left out, as a
+/// gain is, where it would close a cycle (what a morph's scenes hold is no assignment to refuse).
 #[derive(Clone, PartialEq, Debug, Default)]
 pub struct ControlTarget {
     pub target: u32,
@@ -146,6 +147,7 @@ pub struct ControlTarget {
     pub path: Vec<ControlCurve>,
     pub origin: f64,
     pub modulate: bool,
+    pub yields: bool,
 }
 /// Graph::ControlTargets: by (source node, lane).
 pub type ControlTargets = BTreeMap<(u32, u32), Vec<ControlTarget>>;
@@ -1589,7 +1591,7 @@ impl Graph {
             .map(|(&(source, lane), list)| plan::ControlLane {
                 source,
                 lane,
-                targets: list.iter().map(|t| plan::ControlTarget { target: t.target, param: t.param }).collect(),
+                targets: list.iter().map(|t| plan::ControlTarget { target: t.target, param: t.param, yields: t.yields }).collect(),
             })
             .collect();
         let mut out = plan::Output::default();

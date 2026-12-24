@@ -7,7 +7,9 @@
 //! Its own test binary: the environment and the placement policy are the process's.
 mod common;
 use common::*;
-use oscairn_control::session::{ChainPlace, Curve, InputKind, MacroTarget, PartInput, RecordTap, RecordWhen, TapKind, TargetKind, GRAPH_INPUT, GRAPH_OUTPUT};
+use oscairn_control::session::{
+    ChainPlace, Curve, InputKind, Launch, MacroTarget, PartInput, RecordTap, RecordWhen, SceneCurve, TapKind, TargetKind, GRAPH_INPUT, GRAPH_OUTPUT,
+};
 use oscairn_control::Session;
 use oscairn_engine_core::graph::{Connection, Port};
 use oscairn_engine_core::Event;
@@ -578,6 +580,10 @@ fn a_lane_moves_a_parts_level_mute_and_send() -> Res {
                     let peak = s.part_meters().iter().find(|m| m.part == part).map_or(0.0, |m| m.peak);
                     assert!(peak > 0.1 && peak < 0.3, "{what}: its meter shows what the lane lets through: {peak}");
                 }
+                if block == BLOCK {
+                    let room = bus_of(&s)?;
+                    metered(&mut s, &[(part, 0), (room, 1)], &what)?;
+                }
             }
         }
 
@@ -607,6 +613,183 @@ fn a_lane_moves_a_parts_level_mute_and_send() -> Res {
         let click = take.out[0].iter().zip(take.out[0].iter().skip(1)).map(|(a, b)| (b - a).abs()).fold(0.0, f32::max);
         assert!(click < 0.01, "{name}: back without a click: {click}");
     }
+    Ok(())
+}
+fn bus_of(s: &Rig) -> Res<u32> {
+    s.parts().iter().find(|p| p.input.kind == InputKind::Bus).map(|p| p.id).ok_or_else(|| "no bus".into())
+}
+/// The transport stopped where the lane left its faders, and the meters' hold run out: each part's meter is what its output plays.
+fn metered(s: &mut Rig, parts: &[(u32, usize)], what: &str) -> Res {
+    s.set_playing(false);
+    let take = render(s, BLOCK, &mut 0, 5.0, false)?;
+    s.service()?;
+    for &(part, output) in parts {
+        let peak = s.part_meters().iter().find(|m| m.part == part).map_or(-1.0, |m| m.peak);
+        let heard = take.at(output, take.end() - 1);
+        assert!((peak - heard).abs() < 1e-4, "{what}: output {output} plays {heard}, the meter of {part} shows {peak}");
+    }
+    Ok(())
+}
+
+/// Issue 828: the meters of the empty buses a part's sound passes follow a lane too, each at its own fader.
+#[test]
+fn an_empty_buss_meter_follows_the_lane() -> Res {
+    let Some([sequencer, fixture]) = fixtures(["OSCAIRN_TEST_SEQUENCER", "OSCAIRN_TEST_FIXTURE_V1"]) else { return Ok(()) };
+    let _home = begin("source-bus-meters")?;
+    place("", 0);
+    let mut s = two_outputs(BLOCK)?;
+    let (seq, a) = (s.add("seq", &sequencer, "")?, s.add("a", &fixture, "")?);
+    let part = s.add_part("Keys", PartInput::default(), None)?;
+    let bus = || PartInput { kind: InputKind::Bus, ..PartInput::default() };
+    let (first, second) = (s.add_part("First", bus(), None)?, s.add_part("Second", bus(), None)?);
+    s.insert_into_part(part, 0, a, ChainPlace::default())?;
+    s.set_part_output(part, first, None)?;
+    s.set_part_output(first, second, None)?;
+    s.set_part_level(second, 0.5, false)?;
+    let control = s.add_macro("Lock", 0)?;
+    s.set_macro_targets(control, &[MacroTarget { kind: TargetKind::PartLevel, part: first, start: 0.2, end: 0.6, ..MacroTarget::default() }])?;
+    s.set_macro_source(control, seq, 0)?;
+    s.commit()?;
+    s.set_playing(true);
+    render(&mut s, BLOCK, &mut 0, 1.0, true)?;
+    metered(&mut s, &[(second, 0)], "through two buses")?;
+    let peak = |part| s.part_meters().iter().find(|m| m.part == part).map_or(-1.0, |m| m.peak);
+    assert!((peak(part) - 0.5).abs() < 1e-4, "before the lane's fader: {}", peak(part));
+    assert!((peak(first) - 2.0 * peak(second)).abs() < 1e-4 && peak(first) < 0.31, "{} then {}", peak(first), peak(second));
+    Ok(())
+}
+
+/// What changes between a morph's two scenes, of the part, its bus, its plugin and a knob modulating that.
+type Change = fn(&mut Rig, u32, u32, u32) -> Res;
+/// `faded`'s part under a lane whose control morphs from a scene of it as it is to one with `change` made.
+fn morphing(sequencer: &str, fixture: &str, send: f64, curve: SceneCurve, change: Change) -> Res<(Rig, u32, [u32; 2])> {
+    let (mut s, part, control) = faded(sequencer, fixture, TargetKind::PartLevel, 0.0, 1.0, send)?;
+    let (bus, a) = (bus_of(&s)?, node(&s, "a")?);
+    s.set_macro_targets(control, &[])?;
+    let knob = s.add_macro("Knob", 0)?;
+    s.set_macro_targets(knob, &[gain_of(a, 0.3, 0.7, true)])?;
+    s.set_macro(knob, 0.5)?;
+    s.commit()?;
+    let from = s.add_scene("From")?;
+    change(&mut s, part, bus, knob)?;
+    s.commit()?;
+    let to = s.add_scene("To")?;
+    s.set_scene_transition(to, 0, curve, Launch::Now)?;
+    s.select_scene(from)?;
+    s.set_macro_targets(control, &[MacroTarget { kind: TargetKind::Morph, scene_from: from, scene_to: to, ..MacroTarget::default() }])?;
+    s.commit()?;
+    Ok((s, part, [from, to]))
+}
+/// Every step from its first sample to its last: a parameter is there at once.
+fn jumps(take: &Take, gain: Heard, what: &str) {
+    let mut checked = 0;
+    for (at, lock) in steps(take) {
+        for i in [0, STEP - 1].into_iter().filter(|i| at + i < take.end()) {
+            assert!((take.at(0, at + i) - gain(lock)).abs() < 1e-5, "{what}: {i} samples into the step at {at}: {}, not {}", take.at(0, at + i), gain(lock));
+        }
+        checked += 1;
+    }
+    assert!(checked >= 5, "{what}: {checked} steps");
+}
+/// Issue 828: a lane's control morphs between two scenes from the lane's own sample: the levels, mutes, sends, pans and the
+/// master as live gains, by the second scene's curve; the plugins' parameters and what its controls move at once.
+#[test]
+fn a_lane_morphs_between_two_scenes() -> Res {
+    let Some([sequencer, fixture]) = fixtures(["OSCAIRN_TEST_SEQUENCER", "OSCAIRN_TEST_FIXTURE_V1"]) else { return Ok(()) };
+    let home = begin("source-morphs")?;
+    use SceneCurve::{Ease, EqualPower, Linear};
+    let level: Change = |s, part, _, _| s.set_part_level(part, 0.4, false);
+    let ease = |x: f64| x * x * (3.0 - 2.0 * x);
+    let gains: [(&str, f64, SceneCurve, Change, Heard, Heard); 7] = [
+        ("level", 0.5, Linear, level, |x| 1.0 - 0.6 * x, |x| 0.5 * (1.0 - 0.6 * x)),
+        ("level, eased", 0.5, Ease, level, |x| 1.0 - 0.6 * (x * x * (3.0 - 2.0 * x)), |x| 0.5 * (1.0 - 0.6 * (x * x * (3.0 - 2.0 * x)))),
+        ("level, equal power", 0.5, EqualPower, level, |x| (1.0 - x + 0.16 * x).sqrt(), |x| 0.5 * (1.0 - x + 0.16 * x).sqrt()),
+        ("mute", 1.0, Linear, |s, part, _, _| s.set_part_level(part, 0.4, true), |x| 1.0 - x, |x| 1.0 - x),
+        ("send", 0.0, Linear, |s, part, bus, _| s.set_send(part, bus, Some(1.0)), |_| 1.0, |x| x),
+        ("pan", 1.0, Linear, |s, part, _, _| s.set_part_pan(part, 1.0), |x| 1.0 - x, |_| 1.0),
+        ("master", 1.0, Linear, |s, _, _, _| s.set_master(0.5, 0.5), |x| (1.0 - 0.5 * x) * (1.0 - 0.5 * x), |_| 1.0),
+    ];
+    let values: [(&str, SceneCurve, Change, Heard); 2] = [
+        ("parameter", Ease, |s, _, _, _| node(s, "a").and_then(|a| s.set_parameter(a, GAIN, 0.9)).map(|_| ()), |x| 0.5 + 0.4 * (x * x * (3.0 - 2.0 * x))),
+        ("another control", Linear, |s, _, _, knob| s.set_macro(knob, 1.0), |x| 0.5 + 0.2 * x),
+    ];
+    for (name, worker, hosts) in placements() {
+        place(&worker, hosts);
+        for (kind, send, curve, change, main, bus) in gains {
+            for block in [BLOCK, 37] {
+                let what = format!("{name}, {kind}, blocks of {block}");
+                let (mut s, part, _) = morphing(&sequencer, &fixture, send, curve, change)?;
+                s.set_playing(true);
+                let take = render(&mut s, block, &mut 0, 1.0, true)?;
+                fades(&take, 0, main, &what);
+                fades(&take, 1, bus, &what);
+                let p = s.parts().iter().find(|p| p.id == part).cloned().ok_or("no part")?;
+                assert!(!p.mute && near(p.level, 1.0) && near(p.pan, 0.0), "{what}: the part's own values");
+                assert_eq!(s.session_status().graph_event_drops, 0, "{what}");
+                if block == BLOCK && kind != "master" {
+                    let room = bus_of(&s)?;
+                    metered(&mut s, &[(room, 1)], &what)?;
+                }
+            }
+        }
+        for (kind, curve, change, main) in values {
+            let what = format!("{name}, {kind}");
+            let (mut s, ..) = morphing(&sequencer, &fixture, 0.5, curve, change)?;
+            s.set_playing(true);
+            jumps(&render(&mut s, 37, &mut 0, 1.0, true)?, main, &what);
+        }
+    }
+
+    // It loads with the Performance, and a scene edited is what the lane morphs to from then on, with no commit of the caller's.
+    place("", 0);
+    let (mut s, part, [_, to]) = morphing(&sequencer, &fixture, 0.5, Linear, level)?;
+    let saved = home.path("morphs");
+    s.save_performance(&saved)?;
+    let mut t = two_outputs(BLOCK)?;
+    t.load_performance(&saved, false)?;
+    t.set_playing(true);
+    fades(&render(&mut t, BLOCK, &mut 0, 1.0, true)?, 0, |x| 1.0 - 0.6 * x, "loaded");
+    s.set_playing(true);
+    let mut at = 0;
+    let mut played =
+        |s: &mut Rig, gain: &dyn Fn(f64) -> f64, what: &str| render(s, BLOCK, &mut at, 1.0, what == "its curve").map(|take| fades(&take, 0, gain, what));
+    s.set_scene_transition(to, 0, Ease, Launch::Now)?;
+    played(&mut s, &|x| 1.0 - 0.6 * ease(x), "its curve")?;
+    s.set_part_level(part, 0.2, false)?;
+    s.commit()?;
+    s.store_scene(to)?;
+    played(&mut s, &|x| 1.0 - 0.8 * ease(x), "stored again")?;
+    s.remove_scene(to)?;
+    played(&mut s, &|_| 0.2, "removed")?;
+    Ok(())
+}
+/// Issue 828: what a morph would move of a plugin the lane's own plugin hears stays with the knobs, the assignment is not refused, and
+/// the scenes' knob goes on modulating that plugin itself.
+#[test]
+fn a_morph_never_loops_to_the_lanes_plugin() -> Res {
+    let Some([sequencer, fixture]) = fixtures(["OSCAIRN_TEST_SEQUENCER", "OSCAIRN_TEST_FIXTURE_V1"]) else { return Ok(()) };
+    let _home = begin("source-morph-loops")?;
+    place("", 0);
+    let change: Change = |s, _, _, knob| {
+        let a = node(s, "a")?;
+        s.set_parameter(a, GAIN, 0.7)?;
+        s.set_macro(knob, 1.0)
+    };
+    let (mut s, ..) = morphing(&sequencer, &fixture, 0.5, SceneCurve::Linear, change)?;
+    let (seq, a) = (node(&s, "seq")?, node(&s, "a")?);
+    let [lock, knob] = s.macros().iter().map(|m| m.id).collect::<Vec<_>>()[..] else { return Err("two controls".into()) };
+    assert_eq!(delivery(&s, knob), "LaneModulation");
+    let param = s.parameters(seq)?.first().map(|p| p.id).ok_or("no parameter")?;
+    s.map_parameter(a, 0, seq, param)?; // the sequencer now follows the synth
+    s.commit()?;
+    assert_eq!(delivery(&s, knob), "Modulation");
+    s.set_macro(knob, 1.0)?;
+    s.set_playing(true);
+    let mut at = 0;
+    jumps(&render(&mut s, BLOCK, &mut at, 1.0, true)?, |_| 0.7, "the knob's 0.2 on 0.5, and no lane");
+    s.set_macro(lock, 1.0)?;
+    let take = render(&mut s, BLOCK, &mut at, 0.1, false)?;
+    assert!(near(take.at(0, take.end() - 1), 0.9), "the morph by its knob: {}", take.at(0, take.end() - 1));
     Ok(())
 }
 /// A recording of the part, taken after its fader, holds the fades the lane made: the same samples as the output's, where

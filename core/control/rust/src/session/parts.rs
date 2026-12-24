@@ -1552,6 +1552,8 @@ impl Session {
                         v.level *= lane.level;
                         v.pan = (v.pan + lane.pan).clamp(-1.0, 1.0);
                         v.mute = v.mute || lane.mute || (solo && !lane.solo);
+                        v.fixed *= lane.level;
+                        v.fixed_mute = v.fixed_mute || lane.mute || (solo && !lane.solo);
                     }
                     if x.split == 0 {
                         x.split = split.id;
@@ -1582,7 +1584,8 @@ impl Session {
             }]
         };
         let mute = bus.mute || !self.heard(bus);
-        let here = WireVia { bus: bus.id, level: bus.level, pan: bus.pan, mute };
+        let unheard = !self.heard(bus);
+        let here = WireVia { bus: bus.id, level: bus.level, pan: bus.pan, mute, faders: 1, fixed: 1.0, unsent: 1.0, fixed_mute: unheard };
         for x in &mut out {
             x.level *= bus.level;
             x.pan = (x.pan + bus.pan).clamp(-1.0, 1.0);
@@ -1594,6 +1597,8 @@ impl Session {
                 v.level *= bus.level;
                 v.pan = (v.pan + bus.pan).clamp(-1.0, 1.0);
                 v.mute = v.mute || mute;
+                v.faders += 1;
+                v.fixed_mute = v.fixed_mute || unheard;
             }
             x.via.insert(0, here);
         }
@@ -1608,6 +1613,9 @@ impl Session {
                 for v in &mut x.via {
                     v.level *= bus.level * send.level;
                     v.mute = v.mute || mute;
+                    v.faders += 1;
+                    v.fixed *= send.level;
+                    v.fixed_mute = v.fixed_mute || unheard;
                 }
                 x.via.insert(0, here);
                 out.push(x);
@@ -1879,12 +1887,27 @@ impl Session {
                     v.level *= part.level * e.level;
                     v.pan = (part.pan + e.pan + v.pan).clamp(-1.0, 1.0);
                     v.mute = v.mute || mute || e.mute;
+                    v.faders += 1;
+                    v.fixed *= e.level;
+                    v.fixed_mute = v.fixed_mute || unheard || e.mute;
                 }
                 w.share = e.pan + d.pan; // the part's pan, with its lane's and the bus lane's
                 w.pan = (part.pan + w.share).clamp(-1.0, 1.0);
                 // Through empty buses its meter is at its own fader, before theirs.
                 if !w.via.is_empty() {
-                    w.via.insert(0, WireVia { bus: part.id, level: part.level * e.level, pan: (part.pan + e.pan).clamp(-1.0, 1.0), mute: mute || e.mute });
+                    w.via.insert(
+                        0,
+                        WireVia {
+                            bus: part.id,
+                            level: part.level * e.level,
+                            pan: (part.pan + e.pan).clamp(-1.0, 1.0),
+                            mute: mute || e.mute,
+                            faders: 1,
+                            fixed: e.level,
+                            unsent: e.level,
+                            fixed_mute: unheard || e.mute,
+                        },
+                    );
                 }
                 self.merge_wire(part.id);
             }
@@ -1911,6 +1934,10 @@ impl Session {
                         v.level *= send.level * part.level * e.level;
                         v.pan = (e.pan + v.pan).clamp(-1.0, 1.0);
                         v.mute = v.mute || mute || e.mute;
+                        v.faders += 1;
+                        v.unsent = v.fixed * e.level;
+                        v.fixed = v.unsent * send.level;
+                        v.fixed_mute = v.fixed_mute || unheard || e.mute;
                     }
                     w.unsent = e.level * d.fixed;
                     self.merge_wire(part.id);
@@ -2029,7 +2056,7 @@ impl Session {
         let (mut pass_all, mut live_notes) = (BTreeSet::new(), BTreeSet::new());
         let (mut static_faders, mut static_pans, mut static_sends, mut passed) =
             (BTreeSet::new(), BTreeSet::new(), BTreeSet::new(), BTreeSet::new());
-        let lanes = if live { super::controls::lane_faders(&self.controls.list) } else { BTreeSet::new() };
+        let lanes = if live { super::controls::lane_faders(&self.controls.list, &self.scenes.list) } else { BTreeSet::new() };
         let (off, rung_out) = (&self.disabled, &self.rung_out);
         // Whether a wire from this node is cut: it has rung out, or it is off with no trails.
         let cut = |n: u32| rung_out.contains(&n) || (off.contains(&n) && self.off_modes.get(&n) == Some(&OffMode::BypassNoTrails));

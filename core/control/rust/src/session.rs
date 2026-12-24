@@ -485,6 +485,11 @@ pub struct WireVia {
     pub level: f64,
     pub pan: f64,
     pub mute: bool,
+    /// As the wire's: its first `faders` faders scale it, and its level and mute with those at unity (and, `unsent`, its send).
+    pub faders: usize,
+    pub fixed: f64,
+    pub unsent: f64,
+    pub fixed_mute: bool,
 }
 
 /// One audio or note edge (parts.h's Wire).

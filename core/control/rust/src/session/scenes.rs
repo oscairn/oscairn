@@ -331,7 +331,7 @@ impl Session {
         self.capture(&mut scene);
         *self.find_scene_mut(id)? = scene;
         self.scenes.selected = id;
-        Ok(())
+        self.restage_morphs()
     }
 
     /// Session::applyScene: the kinds in `scope`, each from what the scene holds; a part or wire added since keeps what
@@ -676,7 +676,7 @@ impl Session {
             self.scenes.mapping = 0;
         }
         self.sync_modulation();
-        Ok(())
+        self.restage_morphs()
     }
 
     /// Session::morphScenes: a control moving between two scenes by hand, the state at its value; what cannot glide
@@ -711,7 +711,7 @@ impl Session {
         }
         let scene = self.find_scene_mut(id)?;
         (scene.glide, scene.curve, scene.launch) = (glide, curve, launch);
-        Ok(())
+        self.restage_morphs()
     }
 
     /// Session::setSceneTempo: none, or a tempo set at once (length 0), over seconds, or over beats (negative).
@@ -733,7 +733,7 @@ impl Session {
             return Err("unknown scene kind".into());
         }
         self.find_scene_mut(id)?.scope = scope;
-        Ok(())
+        self.restage_morphs()
     }
 
     /// Session::setSceneUntouched: set aside, a parameter's values go from every scene; taken back, it gets its current
@@ -765,7 +765,7 @@ impl Session {
                 }
             }
         }
-        Ok(())
+        self.restage_morphs()
     }
 
     /// Session::setMaster: the Performance's main output, by its live gains.

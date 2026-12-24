@@ -382,3 +382,555 @@ fn a_killed_host_brings_its_group_back_grouped() -> Res {
     place("", 0);
     Ok(())
 }
+
+// ---- With the Basic Synth: under each placement policy (plugin, chain, pool 3, pool 1) ----
+
+use oscairn_clap_sys::oscairn_sound_parameter_t as SoundValue;
+use oscairn_engine_core::context::{Engine, SoundContext};
+use oscairn_engine_core::graph::Zone;
+use oscairn_engine_core::plugin::Plugin;
+use oscairn_engine_core::pool::Host;
+use oscairn_engine_core::{placement_groups, PlacementGroup, PlacementScope};
+use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Policy {
+    Plugin,
+    Chain,
+    Pool,
+    Pool1,
+}
+impl Policy {
+    fn name(self) -> &'static str {
+        match self {
+            Policy::Plugin => "plugin",
+            Policy::Chain => "chain",
+            Policy::Pool => "pool 3",
+            Policy::Pool1 => "pool 1",
+        }
+    }
+}
+fn place_policy(worker: &str, p: Policy, own: &[&str]) {
+    let mut q = oscairn_engine_core::placement_policy();
+    q.worker = worker.into();
+    q.hosts = match p {
+        Policy::Pool => 3,
+        Policy::Pool1 => 1,
+        _ => 0,
+    };
+    q.chain = p == Policy::Chain;
+    q.own_host = own.iter().map(|s| (*s).to_owned()).collect();
+    set_placement_policy(q);
+}
+
+const PORTS: u32 = 6; // the master, then a tap of each part's chain
+struct Wide {
+    graph: Graph,
+    audio: GraphAudio,
+    buffer: Vec<f32>,
+    input: Vec<f32>,
+    groups: BTreeMap<String, PlacementGroup>,
+    nodes: BTreeMap<String, u32>,
+    normal: String,
+    paced: bool,
+}
+impl Wide {
+    fn new(normal: &str) -> Wide {
+        let outputs = (0..PORTS).map(|id| Port { id, channels: 2 }).collect();
+        let (graph, audio) = Graph::with_layout(RATE, FRAMES as u32, vec![Port { id: 0, channels: 2 }], outputs).map_err(|r| r.0).unwrap();
+        Wide { graph, audio, buffer: vec![0.0; 2 * PORTS as usize * FRAMES], input: vec![0.0; 2 * FRAMES], groups: BTreeMap::new(), nodes: BTreeMap::new(), normal: normal.into(), paced: false }
+    }
+    /// Groups from the shape's wires, as a Performance's nodes take them from a document.
+    fn plan(&mut self, names: &[&str], audio: &[(&str, &str)]) {
+        static LOADS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+        let n: Vec<String> = names.iter().map(|s| (*s).to_owned()).collect();
+        let a: Vec<(String, String)> = audio.iter().map(|(x, y)| ((*x).to_owned(), (*y).to_owned())).collect();
+        self.groups = placement_groups(&n, &a, &format!("test-{}/", LOADS.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1));
+    }
+    fn add(&mut self, n: &str, id: &str) -> u32 {
+        let _scope = PlacementScope::new(self.groups[n].clone());
+        let node = self.graph.add(&self.normal, id).unwrap();
+        self.nodes.insert(n.to_owned(), node);
+        node
+    }
+    fn port_of(&self, n: u32, input: bool) -> u32 {
+        self.graph.node(n).unwrap().host.ports(input, |ps| ps.first().map_or(0, |p| p.id))
+    }
+    fn wire(&mut self, from: &str, to: &str, l: f64, r: f64) {
+        let (f, t) = (self.nodes[from], self.nodes[to]);
+        let (fp, tp) = (self.port_of(f, false), self.port_of(t, true));
+        for (c, gain) in [(0, l), (1, r)] {
+            self.graph.connect_audio(&Connection { from: (f, fp, c), to: (t, tp, c), channels: 1, gain, live: [0; 4] }).map_err(|r| r.0).unwrap();
+        }
+    }
+    fn to_port(&mut self, from: &str, port: u32) {
+        let f = self.nodes[from];
+        let fp = self.port_of(f, false);
+        self.graph.connect_audio(&Connection { from: (f, fp, 0), to: (GRAPH_OUTPUT, port, 0), channels: 2, gain: 1.0, live: [0; 4] }).map_err(|r| r.0).unwrap();
+    }
+    fn feed(&mut self, from: &str) {
+        let n = self.nodes[from];
+        self.graph.connect_notes(GRAPH_INPUT, n, &[]).map_err(|r| r.0).unwrap();
+    }
+    fn host(&self, n: &str) -> Arc<Host> {
+        self.graph.node(self.nodes[n]).unwrap().host.clone()
+    }
+    fn play(&mut self, block: u32, events: &[Event]) {
+        for i in 0..FRAMES {
+            let v = (0.2 * (0.013 * f64::from(block * FRAMES as u32 + i as u32)).sin()) as f32;
+            self.input[i] = v;
+            self.input[FRAMES + i] = v;
+        }
+        let (base, ins) = (self.buffer.as_mut_ptr(), [self.input.as_ptr(), self.input[FRAMES..].as_ptr()]);
+        let outs: Vec<*mut f32> = (0..2 * PORTS as usize).map(|c| base.wrapping_add(c * FRAMES)).collect();
+        self.audio.begin_block();
+        // Paced: as a device's callback runs it, its deadline set (the engine's reserve kept), so a dead worker costs a block.
+        self.audio.set_callback_deadline(if self.paced { steady_now() + (PERIOD.as_nanos() as f64 * 0.85) as i64 } else { 0 });
+        self.audio.process_with_listener(&ins, &outs, FRAMES as u32, None, events, None, None);
+        self.audio.set_callback_deadline(0);
+        self.graph.service();
+    }
+    fn peak(&self, port: u32) -> f32 {
+        self.buffer[2 * port as usize * FRAMES..][..2 * FRAMES].iter().fold(0f32, |m, x| m.max(x.abs()))
+    }
+}
+
+/// Sick tines: one shared Basic Synth playing five parts (sound contexts on buses 0 to 4), each part a serial chain of four effects,
+/// all five into one Master EQ with the part's level and pan and two sends tapped after the last insert.
+struct Tines {
+    instrument: i64,
+}
+fn chain_of(p: usize) -> Vec<String> {
+    ["chorus", "rotary", "eq3", "eq2"].iter().map(|e| format!("p{p}{e}")).collect()
+}
+impl Tines {
+    fn build(&mut self, w: &mut Wide, synth: &str) {
+        let mut names = vec!["fm".to_owned()];
+        let mut audio: Vec<(String, String)> = Vec::new();
+        for p in 0..5 {
+            names.push(format!("fm{p}"));
+            let c = chain_of(p);
+            names.extend(c.iter().cloned());
+            audio.push((format!("fm{p}"), c[0].clone()));
+            for k in 0..3 {
+                audio.push((c[k].clone(), c[k + 1].clone()));
+            }
+            audio.push((c[3].clone(), "master".to_owned()));
+        }
+        names.push("master".to_owned());
+        let (n, a): (Vec<&str>, Vec<(&str, &str)>) = (names.iter().map(String::as_str).collect(), audio.iter().map(|(x, y)| (x.as_str(), y.as_str())).collect());
+        w.plan(&n, &a);
+        let host = {
+            let _scope = PlacementScope::new(w.groups["fm0"].clone());
+            Arc::new(Host::wrap(Plugin::load(synth, "", RATE, FRAMES as u32, false, 0, None).map_err(|f| f.message).unwrap(), RATE, FRAMES as u32))
+        };
+        let engine = Engine::new(host.clone(), SoundContext::bus_parameter(&host).expect("the Basic Synth has an output bus parameter"));
+        host.set_active_outputs(0b11111);
+        self.instrument = host.workers().first().map_or(0, |x| i64::from(x.worker_pid()));
+        for p in 0..5usize {
+            // Each part its own sound (its Output bus is the sound's), as a Session prepares them.
+            let values = [SoundValue { id: 1, value: 0.3 + 0.1 * p as f64 }, SoundValue { id: 4, value: 1.0 }, SoundValue { id: 5, value: (3 + p) as f64 }];
+            let sound = host.prepare_sound(&format!("Part {p}"), &values, "", "", "", "", "").map_err(|f| f.message).unwrap();
+            let context = SoundContext::new(engine.clone(), p as u16, p as u32, Some(sound), false).unwrap();
+            let node = w.graph.add_host(Arc::new(Host::Context(context))).unwrap();
+            w.nodes.insert(format!("fm{p}"), node);
+            let zone = Zone::new([(p * 24) as u8, (p * 24 + 23) as u8], [0.0, 1.0], 0xFFFF, 0, 1.0, 0.0);
+            w.graph.connect_notes(GRAPH_INPUT, node, &[zone]).map_err(|r| r.0).unwrap();
+            for e in chain_of(p) {
+                w.add(&e, FX);
+            }
+        }
+        w.add("master", FX);
+        for p in 0..5usize {
+            let c = chain_of(p);
+            w.wire(&format!("fm{p}"), &c[0], 1.0, 1.0);
+            for k in 0..3 {
+                w.wire(&c[k], &c[k + 1], 1.0, 1.0);
+            }
+            let level = if p == 0 { 0.62 } else { 0.88 };
+            let send = ((if p == 4 { 0.081 } else { 0.462 }) + 0.323) * level; // the sends at send x part level
+            let (left, right) = if p == 0 { (level, level) } else if p % 2 == 1 { (level, 0.0) } else { (0.0, level) }; // pan 0, -1, +1
+            w.wire(&c[3], "master", left + send, right + send);
+            w.to_port(&c[3], p as u32 + 1);
+        }
+        w.to_port("master", 0);
+    }
+}
+fn keys(block: u32) -> Vec<Event> {
+    let mut e = Vec::new();
+    if block % 60 == 0 {
+        e.extend((0..5).map(|p| Event::note(true, (p * 24 + 12) as i16, 0.8, 0, 0, 0)));
+    }
+    if block % 60 == 45 {
+        e.extend((0..5).map(|p| Event::note(false, (p * 24 + 12) as i16, 0.0, 0, 0, 0)));
+    }
+    e
+}
+/// Two instruments, each through two inserts, sending to one effect bus of two effects.
+fn two_on_a_bus(w: &mut Wide, _: &str) {
+    w.plan(&["i1", "a1", "b1", "i2", "a2", "b2", "bus1", "bus2"], &[("i1", "a1"), ("a1", "b1"), ("i2", "a2"), ("a2", "b2"), ("b1", "bus1"), ("b2", "bus1"), ("bus1", "bus2")]);
+    for n in ["i1", "i2"] {
+        w.add(n, INST);
+        w.feed(n);
+    }
+    for n in ["a1", "b1", "a2", "b2", "bus1", "bus2"] {
+        w.add(n, FX);
+    }
+    w.wire("i1", "a1", 1.0, 1.0);
+    w.wire("a1", "b1", 1.0, 1.0);
+    w.wire("i2", "a2", 0.7, 0.7);
+    w.wire("a2", "b2", 1.0, 1.0);
+    w.wire("b1", "bus1", 0.3, 0.3);
+    w.wire("b2", "bus1", 0.5, 0.5);
+    w.wire("bus1", "bus2", 1.0, 1.0);
+    w.to_port("b1", 1);
+    w.to_port("b2", 2);
+    w.to_port("bus2", 0);
+}
+/// The bench's 22: an effect in the instrument's place fed by the input, five parts of three inserts, five sends every part feeds, a master.
+fn twenty_two(w: &mut Wide, _: &str) {
+    let mut names = vec!["inst".to_owned()];
+    let mut audio: Vec<(String, String)> = Vec::new();
+    for p in 0..5 {
+        for k in 0..3 {
+            let n = format!("p{p}-{k}");
+            names.push(n.clone());
+            audio.push((if k > 0 { format!("p{p}-{}", k - 1) } else { "inst".to_owned() }, n));
+        }
+    }
+    for s in 0..5 {
+        names.push(format!("s{s}"));
+        for p in 0..5 {
+            audio.push((format!("p{p}-2"), format!("s{s}")));
+        }
+    }
+    names.push("master".to_owned());
+    for p in 0..5 {
+        audio.push((format!("p{p}-2"), "master".to_owned()));
+    }
+    for s in 0..5 {
+        audio.push((format!("s{s}"), "master".to_owned()));
+    }
+    let (n, a): (Vec<&str>, Vec<(&str, &str)>) = (names.iter().map(String::as_str).collect(), audio.iter().map(|(x, y)| (x.as_str(), y.as_str())).collect());
+    w.plan(&n, &a);
+    for n in &names {
+        w.add(n, FX);
+    }
+    let inst = w.nodes["inst"];
+    let ip = w.port_of(inst, true);
+    w.graph.connect_audio(&Connection { from: (GRAPH_INPUT, 0, 0), to: (inst, ip, 0), channels: 2, gain: 1.0, live: [0; 4] }).map_err(|r| r.0).unwrap();
+    for (a, b) in &audio {
+        let send = b.starts_with('s') && a.starts_with('p');
+        w.wire(a, b, if send { 0.2 } else { 1.0 }, if send { 0.2 } else { 0.9 });
+    }
+    w.to_port("master", 0);
+}
+fn nothing(_: u32) -> Vec<Event> {
+    Vec::new()
+}
+
+struct Placed {
+    audio: Vec<f32>,
+    lanes: BTreeMap<String, usize>,
+    grouped: BTreeMap<String, bool>,
+    processes: usize,
+}
+fn run(worker: &str, normal: &str, synth: &str, policy: Policy, build: &dyn Fn(&mut Wide, &str), events: &dyn Fn(u32) -> Vec<Event>, own: &[&str]) -> Placed {
+    place_policy(worker, policy, own);
+    let mut w = Wide::new(normal);
+    build(&mut w, synth);
+    w.graph.commit(false).map_err(|r| r.0).unwrap();
+    let mut r = Placed { audio: Vec::new(), lanes: BTreeMap::new(), grouped: BTreeMap::new(), processes: 0 };
+    for (n, &id) in &w.nodes {
+        r.lanes.insert(n.clone(), w.graph.node(id).unwrap().host.lane() as usize);
+        r.grouped.insert(n.clone(), w.graph.grouped(id));
+    }
+    r.processes = r.lanes.values().collect::<BTreeSet<_>>().len();
+    for b in 0..500 {
+        w.play(b, &events(b));
+        r.audio.extend_from_slice(&w.buffer);
+    }
+    r
+}
+fn together(r: &Placed, names: &[&str]) -> bool {
+    names.iter().all(|n| r.lanes[*n] == r.lanes[names[0]])
+}
+fn same_bits(a: &[f32], b: &[f32]) -> Option<usize> {
+    a.iter().zip(b).position(|(x, y)| x.to_bits() != y.to_bits()).or(if a.len() == b.len() { None } else { Some(a.len().min(b.len())) })
+}
+fn count_grouped(r: &Placed) -> usize {
+    r.grouped.values().filter(|g| **g).count()
+}
+
+#[test]
+fn every_policy_renders_as_a_worker_for_each_plugin_and_places_by_its_rule() -> Res {
+    let Some([worker, normal, synth]) = fixtures(["OSCAIRN_VERSIONS_WORKER", "OSCAIRN_TEST_FIXTURE_V1", "OSCAIRN_TEST_PLUGIN"]) else { return Ok(()) };
+    let _home = Home::new("plugin-groups-policies")?;
+    fixture_env("OSCAIRN_WORKER_BUDGET_US", Some("200000"));
+    type Build = Box<dyn Fn(&mut Wide, &str)>;
+    type Events = Box<dyn Fn(u32) -> Vec<Event>>;
+    let tines_build: Build = Box::new(|w, s| Tines { instrument: 0 }.build(w, s));
+    let shapes: Vec<(&str, Build, Events, usize)> = vec![
+        ("Sick tines", tines_build, Box::new(keys), 4), // its five sound contexts one instance
+        ("two instruments sharing an effect bus", Box::new(two_on_a_bus), Box::new(notes), 0),
+        ("the 22-plugin shape", Box::new(twenty_two), Box::new(nothing), 0),
+    ];
+    for (name, build, events, shared) in &shapes {
+        let reference = run(&worker, &normal, &synth, Policy::Plugin, build, events, &[]);
+        assert_eq!(reference.processes, reference.lanes.len() - shared, "{name}, plugin: a process each (a shared instance one)");
+        assert!(!reference.grouped.values().any(|g| *g), "{name}, plugin: no group");
+        for policy in [Policy::Chain, Policy::Pool, Policy::Pool1] {
+            let r = run(&worker, &normal, &synth, policy, build, events, &[]);
+            let at = same_bits(&r.audio, &reference.audio);
+            assert!(at.is_none(), "{name}, {}: sample for sample as plugin (first differs at block {:?})", policy.name(), at.map(|a| a / (2 * PORTS as usize * FRAMES)));
+            let loud = r.audio.iter().fold(0f32, |m, x| m.max(x.abs()));
+            assert!(loud > 0.001, "{name}, {}: it sounds ({loud})", policy.name());
+            eprintln!("{name}, {}: {} processes, {} of {} nodes in their sources' round trip", policy.name(), r.processes, count_grouped(&r), r.grouped.len());
+        }
+    }
+    // What shares a process and a round trip.
+    let tines_under = |p: Policy| run(&worker, &normal, &synth, p, &|w, s| Tines { instrument: 0 }.build(w, s), &keys, &[]);
+    let (chain, pool) = (tines_under(Policy::Chain), tines_under(Policy::Pool));
+    let (mut chains, mut round) = (true, true);
+    for p in 0..5 {
+        let c = chain_of(p);
+        let names: Vec<&str> = c.iter().map(String::as_str).collect();
+        chains = chains && together(&chain, &names) && chain.lanes[&c[0]] != chain.lanes["fm0"] && chain.lanes[&c[0]] != chain.lanes["master"] && (p == 0 || chain.lanes[&c[0]] != chain.lanes[&chain_of(p - 1)[0]]);
+        round = round && !chain.grouped[&c[0]] && chain.grouped[&c[1]] && chain.grouped[&c[2]] && chain.grouped[&c[3]];
+        assert!(together(&pool, &names) && pool.lanes[&c[0]] != pool.lanes["fm0"], "Sick tines, pool 3: part {p}'s chain in one host, apart from the instrument's");
+    }
+    assert!(chains && chain.processes == 7, "Sick tines, chain: the instrument alone, each chain a process of its own, the master its own: 7 processes, {}", chain.processes);
+    assert!(round && !chain.grouped["master"], "Sick tines, chain: each chain one round trip from its first insert; the master its own (five groups feed it)");
+    assert_eq!(pool.processes, 3, "Sick tines, pool 3: three hosts");
+    // pool 1: one process for everything, the whole graph one round trip after the shared instance's.
+    let one = tines_under(Policy::Pool1);
+    assert!(one.processes == 1 && count_grouped(&one) == 21, "Sick tines, pool 1: one process; every effect in the shared instance's round trip: {}", one.processes);
+    let all = run(&worker, &normal, &synth, Policy::Pool1, &twenty_two, &nothing, &[]);
+    assert!(all.processes == 1 && count_grouped(&all) == 21, "22-plugin shape, pool 1: one process, one round trip");
+    // The own-host list wins over pool 1: the listed instruments each a worker of their own, the rest one process.
+    let listed = run(&worker, &normal, &synth, Policy::Pool1, &two_on_a_bus, &notes, &[INST]);
+    let reference = run(&worker, &normal, &synth, Policy::Plugin, &two_on_a_bus, &notes, &[]);
+    assert!(
+        listed.processes == 3
+            && listed.lanes["i1"] != listed.lanes["a1"]
+            && listed.lanes["i2"] != listed.lanes["i1"]
+            && together(&listed, &["a1", "b1", "a2", "b2", "bus1", "bus2"])
+            && same_bits(&listed.audio, &reference.audio).is_none(),
+        "two on a bus, pool 1 with the instruments on the own-host list: they apart, everything else one process, as plugin sounds: {}",
+        listed.processes
+    );
+    place_policy(&worker, Policy::Chain, &[]);
+    let mut w2 = Wide::new(&normal);
+    two_on_a_bus(&mut w2, "");
+    w2.graph.commit(false).map_err(|r| r.0).unwrap();
+    let lane = |w: &Wide, n: &str| w.host(n).lane() as usize;
+    let grouped = |w: &Wide, n: &str| w.graph.grouped(w.nodes[n]);
+    assert!(
+        lane(&w2, "a1") == lane(&w2, "b1")
+            && lane(&w2, "a2") == lane(&w2, "b2")
+            && lane(&w2, "a1") != lane(&w2, "a2")
+            && lane(&w2, "bus1") == lane(&w2, "bus2")
+            && lane(&w2, "bus1") != lane(&w2, "a1")
+            && lane(&w2, "bus1") != lane(&w2, "a2")
+            && grouped(&w2, "b1")
+            && grouped(&w2, "b2")
+            && grouped(&w2, "bus2")
+            && !grouped(&w2, "bus1"),
+        "two on a bus, chain: each part's inserts one process and round trip, the bus its own, entered from both parts"
+    );
+    // Two buses nothing feeds (ST Final's part 6: its sends at 0, left out of the plan; the document's wires still place them with the
+    // part's inserts): in their round trip, not a wave of their own (a second wake of the worker each block).
+    place_policy(&worker, Policy::Chain, &[]);
+    let mut w3 = Wide::new(&normal);
+    w3.plan(&["i", "a", "b", "bus1", "bus2"], &[("i", "a"), ("a", "b"), ("b", "bus1"), ("b", "bus2")]);
+    w3.add("i", INST);
+    w3.feed("i");
+    for n in ["a", "b", "bus1", "bus2"] {
+        w3.add(n, FX);
+    }
+    w3.wire("i", "a", 1.0, 1.0);
+    w3.wire("a", "b", 1.0, 1.0);
+    w3.to_port("b", 1);
+    w3.to_port("bus1", 0);
+    w3.to_port("bus2", 2);
+    w3.graph.commit(false).map_err(|r| r.0).unwrap();
+    assert!(
+        lane(&w3, "bus1") == lane(&w3, "a") && lane(&w3, "bus2") == lane(&w3, "a") && grouped(&w3, "b") && grouped(&w3, "bus1") && grouped(&w3, "bus2"),
+        "buses nothing feeds, chain: in their part's inserts' process and round trip"
+    );
+    for b in 0..50 {
+        w3.play(b, &notes(b));
+    }
+    place("", 0);
+    Ok(())
+}
+
+/// chain: one part's chain process killed mid-play: only that part goes silent, and it comes back, every plugin of the chain with its
+/// state (each insert's own gain, so a plugin restored at its defaults sounds louder). Relaxed (a CI runner), a part's own plugins and
+/// the shared instrument miss blocks of their own, before the kill as after it: there a silent block on another part counts against the
+/// kill only if no plugin on that part's path missed its deadline from the block before to the one after, and part 3's loudness is
+/// compared only if no plugin on its path missed one around the blocks compared, and the instrument missed none from the strike before
+/// a compared one on. Off CI every silent block counts, and the loudness is always compared.
+/// stall: the instrument's worker stopped for two blocks as part 3 comes back, as a busy runner stops it: relaxed, and the loudness
+/// must not be compared.
+#[allow(unsafe_code)] // kill(2) of a worker, SIGSTOP and SIGCONT of the instrument's
+#[allow(clippy::too_many_lines)]
+fn kill_one_chain(worker: &str, normal: &str, synth: &str, policy: Policy, stall: bool) {
+    place_policy(worker, policy, &[]);
+    let mut tines = Tines { instrument: 0 };
+    let mut w = Wide::new(normal);
+    w.paced = true;
+    tines.build(&mut w, synth);
+    let chain = chain_of(2);
+    for (k, c) in chain.iter().enumerate() {
+        w.host(c).set_parameter(7, 0.9 - 0.1 * k as f64);
+    }
+    w.graph.commit(false).map_err(|r| r.0).unwrap();
+    let pid = w.host("p2chorus").workers().first().map_or(0, |x| i64::from(x.worker_pid()));
+    let relaxed = stall || relaxed();
+    let name = policy.name();
+    let missed_by = |h: &Arc<Host>| h.worker_statistics().deadlineMisses;
+    // The deadlines missed so far on part p's path: the shared instrument (its instance, and the part's sound context on it) and the part's four inserts.
+    let path = |w: &Wide, p: usize| {
+        let mut n = missed_by(&w.host("fm0")) + if p > 0 { missed_by(&w.host(&format!("fm{p}"))) } else { 0 };
+        for c in chain_of(p) {
+            n += missed_by(&w.host(&c));
+        }
+        n
+    };
+    let instrument = (w.host("fm0"), w.host("fm2"));
+    let instrument_misses = |i: &(Arc<Host>, Arc<Host>)| missed_by(&i.0) + missed_by(&i.1);
+    let mut missed: Vec<[bool; 5]> = Vec::new(); // per block, per part: a plugin on its path missed its deadline in it
+    let mut skipped: Vec<bool> = Vec::new(); // per block: the instrument missed its deadline on part 3 in it
+    let mut skips = instrument_misses(&instrument);
+    let mut silences: Vec<(u32, u32)> = Vec::new(); // another part's held blocks heard silent after the kill: block, port
+    let mut was = [0u64; 5];
+    for (p, v) in was.iter_mut().enumerate() {
+        *v = path(&w, p);
+    }
+    let (mut silent, mut back, mut silent_at) = (false, false, 0u32);
+    let (mut before, mut after) = (0f32, 0f32); // part 3's loudest held block before the kill, and in the first whole stretch after it came back
+    let mut compared: Vec<u32> = Vec::new();
+    let mut again = u32::MAX;
+    let mut stalled: Option<std::thread::JoinHandle<()>> = None;
+    realtime(PERIOD);
+    let mut next = Instant::now();
+    let mut b = 0u32;
+    while b < 2000 && !(back && b == again.wrapping_add(90)) {
+        next += PERIOD;
+        if let Some(wait) = next.checked_duration_since(Instant::now()) {
+            std::thread::sleep(wait);
+        }
+        let mut e = Vec::new(); // struck again every 100 blocks: a restart replays controllers, not notes
+        if b % 100 == 0 {
+            e.extend((0..5).map(|p| Event::note(true, (p * 24 + 12) as i16, 0.8, 0, 0, 0)));
+        }
+        if b % 100 == 98 {
+            e.extend((0..5).map(|p| Event::note(false, (p * 24 + 12) as i16, 0.0, 0, 0, 0)));
+        }
+        w.play(b, &e);
+        let mut row = [false; 5];
+        for (p, v) in row.iter_mut().enumerate() {
+            let n = path(&w, p);
+            *v = n != was[p];
+            was[p] = n;
+        }
+        missed.push(row);
+        let n = instrument_misses(&instrument);
+        skipped.push(n != skips);
+        skips = n;
+        if b == 350 && pid > 0 {
+            // SAFETY: the pid of a worker process of ours.
+            unsafe { libc::kill(pid as libc::pid_t, libc::SIGKILL) };
+        }
+        let held = b % 100 > 10 && b % 100 < 90;
+        if b > 350 && held {
+            for port in [1u32, 2, 4, 5] {
+                if w.peak(port) < 1e-6 {
+                    silences.push((b, port));
+                }
+            }
+        }
+        if b > 350 && held && w.peak(3) < 1e-6 && !silent {
+            silent = true;
+            silent_at = b;
+        }
+        if b > 350 && silent && held && w.peak(3) > 1e-4 && !back {
+            back = true;
+            again = (b / 100 + 1) * 100;
+            // Held until a block is seen missed, not for a fixed 6 ms: a machine that pauses the paced blocks as long as it pauses the
+            // instrument meets no stall at all (issue 350).
+            if stall && tines.instrument > 0 {
+                let (inst, hosts) = (tines.instrument as libc::pid_t, instrument.clone());
+                stalled = Some(std::thread::spawn(move || {
+                    let was = missed_by(&hosts.0) + missed_by(&hosts.1);
+                    // SAFETY: the pid of the instrument's worker, ours.
+                    unsafe { libc::kill(inst, libc::SIGSTOP) };
+                    let until = Instant::now() + Duration::from_secs(1);
+                    while missed_by(&hosts.0) + missed_by(&hosts.1) == was && Instant::now() < until {
+                        std::thread::sleep(Duration::from_millis(1));
+                    }
+                    // SAFETY: as above.
+                    unsafe { libc::kill(inst, libc::SIGCONT) };
+                }));
+            }
+        }
+        if b < 300 && held {
+            before = before.max(w.peak(3));
+            compared.push(b);
+        }
+        if b >= again && held {
+            after = after.max(w.peak(3));
+            compared.push(b);
+        }
+        b += 1;
+    }
+    if let Some(t) = stalled {
+        t.join().unwrap();
+    }
+    // A miss is counted in the block it happened in, or as its answer is collected in the next.
+    let near = |b: u32, p: usize| (b.saturating_sub(1)..=b + 1).any(|x| missed.get(x as usize).is_some_and(|m| m[p]));
+    let (mut quiet, mut excused) = (String::new(), 0u32);
+    for &(b, port) in &silences {
+        if relaxed && near(b, port as usize - 1) {
+            excused += 1; // its own plugins', not the kill's
+        } else if quiet.is_empty() {
+            quiet = format!("port {port} at block {b}");
+        }
+    }
+    if excused > 0 {
+        eprintln!("{name} kill: {excused} silent blocks on the other parts in which a plugin on their path missed its deadline: the machine's, not counted");
+    }
+    // The instrument missed a block from the strike before a compared one on.
+    let shifted = skipped.iter().enumerate().any(|(b, s)| *s && (b < 300 || (back && b as u32 + 100 >= again)));
+    let comparable = !relaxed || (!shifted && !compared.iter().any(|&b| near(b, 2)));
+    assert!(pid > 0 && silent, "{name} kill: part 3's chain process killed, and part 3 went silent");
+    assert!(back, "{name} kill: part 3 came back (silent from block {silent_at}; {})", w.host("p2chorus").failure());
+    assert!(quiet.is_empty(), "{name} kill: the other four parts never went silent ({quiet})");
+    let restored = chain.iter().enumerate().all(|(k, c)| (w.host(c).parameter_value(7) - (0.9 - 0.1 * k as f64)).abs() < 1e-6);
+    assert!(restored && w.host("p2chorus").worker_statistics().restarts > 0, "{name} kill: every plugin of part 3's chain restarted with its own gain");
+    if stall {
+        assert!(shifted, "{name} kill, the instrument stalled as part 3 came back: its missed blocks seen, part 3's loudness not compared");
+    }
+    if comparable {
+        assert!((after - before).abs() <= 0.02 * before, "{name} kill: part 3 as loud as before the kill, its chain's state restored ({before} before, {after} after)");
+    } else {
+        eprintln!("{name} kill: part 3's loudness not compared");
+    }
+}
+
+#[test]
+#[ignore = "timed: CTest's control-rust-timing runs it alone"]
+fn killing_one_chains_process_silences_only_that_part_and_it_comes_back() -> Res {
+    let Some([worker, normal, synth]) = fixtures(["OSCAIRN_VERSIONS_WORKER", "OSCAIRN_TEST_FIXTURE_V1", "OSCAIRN_TEST_PLUGIN"]) else { return Ok(()) };
+    let _home = Home::new("plugin-groups-kill")?;
+    fixture_env("OSCAIRN_WORKER_BUDGET_US", Some("200000"));
+    kill_one_chain(&worker, &normal, &synth, Policy::Chain, false);
+    kill_one_chain(&worker, &normal, &synth, Policy::Chain, true);
+    if std::env::var("KILL_PLUGIN").is_ok() {
+        kill_one_chain(&worker, &normal, &synth, Policy::Plugin, false);
+    }
+    place("", 0);
+    Ok(())
+}

@@ -49,6 +49,25 @@ pub fn request(f: &mut Fixture, want: &str, history: &serde_json::Value) -> serd
     request_in(f, want, history, &play_graph())
 }
 
+/// The cursor is on one of the top bar's stops.
+pub fn on_the_bar(ui: &crate::Shell) -> bool {
+    let bar = ui.global::<Bar>();
+    bar.get_back_cursor() || bar.get_apps_cursor() || bar.get_pill_cursor() || bar.get_more_cursor() || bar.get_actions().iter().any(|a| a.cursor)
+}
+
+// A Performance with no controls: the dial moving up still reaches the top bar from their screen.
+#[test]
+fn an_empty_controls_screen_leaves_for_the_top_bar() {
+    let empty = json!({"nodes": [], "parts": [], "controls": [], "scenes": []});
+    let mut f = play_on_the_shell("bar-empty", json!({"id": "p1", "name": "Grand", "unsaved": false}), empty);
+    let ui = f.screen.ui.clone_strong();
+    f.drain();
+    shell::goto(crate::shell::Screen::Controls);
+    assert!(!on_the_bar(&ui));
+    shell::act(Action::Move { pane: None, by: -1 });
+    assert!(on_the_bar(&ui));
+}
+
 fn labels(f: &Fixture) -> Vec<(String, bool, bool)> {
     f.screen.ui.global::<Bar>().get_actions().iter().map(|a| (a.label.to_string(), a.enabled, a.cursor)).collect()
 }

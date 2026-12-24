@@ -479,6 +479,9 @@ fn no_takes_says_how_to_make_one() {
     assert!(labels(&r.ui()).is_empty());
     assert!(info(&r.ui()).iter().any(|l| l.contains("No recordings yet")), "{:?}", info(&r.ui()));
     assert_eq!(footer(&r.ui()).0, "11.5 GB free of 59.6 GB");
+    // The dial moving up reaches the top bar, where Record is.
+    shell::act(Action::Move { pane: None, by: -1 });
+    assert!(super::bar::on_the_bar(&r.ui()));
 }
 
 // Pictures: the take list and the recording state, at the FANTOM-0's window (1280x720, the keyboard's 1.55 scale).

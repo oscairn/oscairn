@@ -87,9 +87,9 @@ impl Browser {
     }
 
     /// The cursor is on the first row and no value is being changed: moving up leaves the list
-    /// for the top bar's actions.
+    /// for the top bar's actions. An empty list has no row to be on, and is left at once.
     pub fn at_top(&self) -> bool {
-        self.cursor.at == Some(0) && !self.editing
+        (self.cursor.count == 0 || self.cursor.at == Some(0)) && !self.editing
     }
 
     /// What the screen's first and last knobs do here (issue #473).

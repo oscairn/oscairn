@@ -29,6 +29,7 @@ mod controller_input;
 mod controls;
 mod export;
 mod hosts;
+mod install_undo;
 mod item_choice;
 mod meters;
 pub use meters::{PartMeter, WireMeter};
@@ -914,6 +915,9 @@ impl Session {
             return Err("session needs a positive sample rate and block size".into());
         }
         let _ = timing::now(); // initialize the monotonic origin before the audio thread starts
+        if let Ok(home) = crate::files::data_home() {
+            install_undo::recover_installs(&home); // before anything here reads a package
+        }
         let names = |given: Vec<String>, count: usize, unnamed: &str| (0..count).map(|i| given.get(i).cloned().unwrap_or_else(|| unnamed.to_owned())).collect();
         let input_names = names(input_names, inputs.len(), "Input");
         let output_names = names(output_names, outputs.len(), "Main");

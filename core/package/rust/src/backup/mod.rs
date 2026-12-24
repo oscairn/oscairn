@@ -209,7 +209,7 @@ fn text(v: &Value, key: &str) -> String {
 }
 
 /// What was written reaches the drive before what names it does. (Windows: each file as it is written.)
-fn sync_all() {
+pub fn sync_all() {
     #[cfg(unix)]
     rustix::fs::sync();
 }

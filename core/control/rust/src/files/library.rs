@@ -1393,10 +1393,14 @@ impl Library {
         super::write_atomically(&self.cache.join("user.json"), &text)
     }
 
+    pub(crate) fn type_file(&self, t: &ItemType) -> PathBuf {
+        self.home.join("Types").join(&t.owner).join(format!("{}.json", t.id))
+    }
+
     /// A type a package declares (RFC 0023 step 3), kept as Types/<package ID>/<type ID>.json and
     /// known from now on.
     pub fn install_type(&mut self, t: ItemType, manifest: &[u8]) -> Result<(), String> {
-        super::write_atomically_bytes(&self.home.join("Types").join(&t.owner).join(format!("{}.json", t.id)), manifest)?;
+        super::write_atomically_bytes(&self.type_file(&t), manifest)?;
         remove_item_type(&mut self.types, &t.id); // a new version of it from the same package
         add_item_type(&mut self.types, t)
     }
@@ -1482,9 +1486,12 @@ fn walk(root: &Path, walked: &mut usize, visit: &mut dyn FnMut(&Path)) -> bool {
     true
 }
 
+/// In an install's staging folder while the install is not whole: what to take back (session/install_undo.rs).
+pub(crate) const UNDO_LIST: &str = "undo.jsonl";
+
 /// Folders an install, export or move left in `home` (".install-<pid>-...", ".export-", ".move-")
 /// by a process that is gone are removed, and those of another form older than a day; one of a
-/// process still running never. Only real folders directly in `home`; links are not followed.
+/// process still running never, nor one whose undo list still needs its copies (session/install_undo.rs). Only real folders directly in `home`; links are not followed.
 /// And the package downloads (".download", RFC 0050) nothing has been added to for 7 days.
 pub fn remove_stale_staging(home: &Path) {
     let downloads = home.join(".download");
@@ -1499,7 +1506,7 @@ pub fn remove_stale_staging(home: &Path) {
             continue;
         }
         // a real folder, never a link's target
-        if !std::fs::symlink_metadata(&entry).is_ok_and(|m| m.is_dir()) {
+        if !std::fs::symlink_metadata(&entry).is_ok_and(|m| m.is_dir()) || entry.join(UNDO_LIST).exists() {
             continue;
         }
         // stagingFolder's: its process's ID. Any other form (an older build's): only once over a day old.

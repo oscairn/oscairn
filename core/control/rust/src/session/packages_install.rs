@@ -7,7 +7,8 @@
 //! Matches `core/control/src/performance.cpp`, `core/control/src/package4.cpp`, and
 //! `core/control/src/packages.cpp`.
 
-use super::assets::{library_name, register_library, remove_library};
+use super::assets::{library_name, register_library};
+use super::install_undo::{recover_installs, InstallUndo};
 use super::export::{assets_of, content_ref, resolve_asset, with_build_names};
 use super::packages_fetch::{fetch_all, reuse, Download, CANCELED};
 use super::packages_choose;
@@ -1281,48 +1282,13 @@ fn as_listed(item: &Item, folder: &Path, files: &BTreeMap<String, String>) -> bo
     there == listed
 }
 
-fn backup_folder(folder: &Path, aside: &Path, kept: &mut Vec<(PathBuf, PathBuf)>) -> Result<(), String> {
-    if !fs::symlink_metadata(folder).is_ok_and(|m| m.is_dir()) {
-        return Ok(());
+/// OSCAIRN_INSTALL_FAULT (for tests) names a point of an install that fails; "cut <point>" ends the process there.
+pub(super) fn inject_fault(done: &str) -> Result<(), String> {
+    match std::env::var("OSCAIRN_INSTALL_FAULT") {
+        Ok(f) if f == done => Err(format!("a failure injected after the {done}")),
+        Ok(f) if f.strip_prefix("cut ") == Some(done) => crate::sys::exit_now(86),
+        _ => Ok(()),
     }
-    if kept.iter().any(|(k, _)| k == folder) {
-        return Ok(());
-    }
-    let to = aside.join(kept.len().to_string());
-    fs::create_dir_all(&to).map_err(|e| format!("{}: {e}", to.display()))?;
-    let mut stack = vec![folder.to_path_buf()];
-    while let Some(dir) = stack.pop() {
-        for entry in fs::read_dir(&dir).map_err(|e| format!("{}: {e}", dir.display()))? {
-            let entry = entry.map_err(|e| format!("{}: {e}", dir.display()))?;
-            let path = entry.path();
-            let rel = path.strip_prefix(folder).map_err(|e| e.to_string())?;
-            let there = to.join(rel);
-            let m = fs::symlink_metadata(&path).map_err(|e| format!("{}: {e}", path.display()))?;
-            if m.file_type().is_symlink() {
-                #[cfg(unix)]
-                {
-                    let target = fs::read_link(&path).map_err(|e| format!("{}: {e}", path.display()))?;
-                    std::os::unix::fs::symlink(target, &there).map_err(|e| format!("{}: {e}", there.display()))?;
-                }
-            } else if m.is_dir() {
-                fs::create_dir_all(&there).map_err(|e| format!("{}: {e}", there.display()))?;
-                stack.push(path);
-            } else if m.len() < (1 << 20) {
-                fs::copy(&path, &there).map_err(|e| format!("{}: {e}", there.display()))?;
-            } else if fs::hard_link(&path, &there).is_err() {
-                fs::copy(&path, &there).map_err(|e| format!("{}: {e}", there.display()))?;
-            }
-        }
-    }
-    kept.push((folder.to_path_buf(), to));
-    Ok(())
-}
-
-fn inject_fault(done: &str) -> Result<(), String> {
-    if std::env::var("OSCAIRN_INSTALL_FAULT").is_ok_and(|f| f == done) {
-        return Err(format!("a failure injected after the {done}"));
-    }
-    Ok(())
 }
 
 fn is_safe_relative_exec(rel: &Path) -> bool {
@@ -2213,6 +2179,7 @@ impl Session {
         unit: &StagedLibrary,
         as_library: bool,
         chosen: &[String],
+        undo: &mut InstallUndo,
     ) -> Result<Installed, String> {
         let mut lib = open_library()?;
         let mut out = Installed::default();
@@ -2230,6 +2197,7 @@ impl Session {
         samples::install_waveforms(&assets_root()?, &waveforms)?;
         for t in &unit.types {
             if let Some(manifest) = unit.type_manifests.get(&t.id) {
+                undo.file(&lib.type_file(t))?;
                 lib.install_type(t.clone(), manifest)?;
             }
         }
@@ -2475,6 +2443,7 @@ impl Session {
                 continue;
             }
             let to = lib.new_folder(&i.name, &i.kind)?;
+            undo.folder(&to)?;
             if let Some(parent) = to.parent() {
                 fs::create_dir_all(parent).map_err(|e| format!("{}: {e}", parent.display()))?;
             }
@@ -2847,34 +2816,16 @@ impl Session {
         out.code.clear();
         out.notes = decided;
 
-        // Rollback snapshot (#220).
-        let aside = staging_folder("install")?;
-        let mut kept: Vec<(PathBuf, PathBuf)> = Vec::new();
-        let mut undo_assets: Vec<(String, String, String)> = Vec::new(); // each asset library's ID, version before (empty: none) and name
-        let mut undo_paths: Vec<PathBuf> = Vec::new();
-        let mut undo_apps: Vec<PathBuf> = Vec::new();
-        let mut undo_files: Vec<PathBuf> = Vec::new();
-        let prev_recorded = {
-            let _lock = RECORDED_MUTEX.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-            let rf = recorded_file()?;
-            if rf.exists() {
-                read_bounded(&rf, MAX_MANIFEST_BYTES).ok()
-            } else {
-                None
-            }
-        };
+        // What to take back should it fail or be cut short (#220, #877).
+        let mut undo = InstallUndo::new(&format!("{} {}", p.manifest.name, p.manifest.release))?;
 
         let apply: Result<(), InstallError> = (|| {
             for u in assets_to_install {
                 let Some(part) = p.manifest.parts.get(u.part_idx) else { continue };
                 let before = asset_library_version(&assets_dir, &part.id);
                 let asset_lib_dir = data_home()?.join("AssetLibraries").join(&part.id);
-                undo_assets.push((part.id.clone(), before.clone(), library_name(&assets_dir, &part.id)));
-                if before.is_empty() {
-                    undo_paths.push(asset_lib_dir.clone());
-                } else {
-                    backup_folder(&asset_lib_dir, &aside, &mut kept)?;
-                }
+                undo.asset(&part.id, &before, &library_name(&assets_dir, &part.id))?;
+                undo.folder(&asset_lib_dir)?;
                 let license = if part.license.is_empty() { &p.manifest.license } else { &part.license };
                 install_asset_library(&part.id, &part.version, &u.files, &u.root.join("Assets"), license, true, u.licenses.as_deref())?;
                 write_atomically(&signer_file(&part.id)?, &format!("{signer}\n"))?;
@@ -2885,12 +2836,7 @@ impl Session {
 
             if let Some(sp) = &staged.plugins {
                 for q in &sp.plugins {
-                    let folder = store_folder(&q.format, &q.id, &q.version)?;
-                    if folder.exists() {
-                        backup_folder(&folder, &aside, &mut kept)?;
-                    } else {
-                        undo_paths.push(folder);
-                    }
+                    undo.folder(&store_folder(&q.format, &q.id, &q.version)?)?;
                 }
                 add_installed(&mut out, self.check_or_install_plugins(p, sp, accept_unsigned, false, replace)?);
                 for q in &p.manifest.plugins {
@@ -2917,12 +2863,10 @@ impl Session {
                 let Some(part) = p.manifest.parts.get(u.part_idx) else { continue };
                 let as_library = as_library_own || part.id != p.manifest.id;
                 let root = libraries_dir.join(&part.id);
-                if as_library && !root.exists() {
-                    undo_paths.push(root.clone());
-                } else if as_library {
-                    backup_folder(&root, &aside, &mut kept)?;
+                if as_library {
+                    undo.folder(&root)?;
                 }
-                add_installed(&mut out, self.install_library_unit(p, part, u, as_library, &items)?);
+                add_installed(&mut out, self.install_library_unit(p, part, u, as_library, &items, &mut undo)?);
                 // A locked library keeps its package's license texts, which an export of its items carries (RFC 0052).
                 if as_library {
                     for (q, state) in p.manifest.parts.iter().zip(&p.parts) {
@@ -2941,8 +2885,8 @@ impl Session {
             for app in apps_to_install {
                 let Some(part) = p.manifest.parts.get(app.part_idx) else { continue };
                 let folder = app_folder(&part.id, &part.version)?;
+                undo.app(&folder)?;
                 remove_app(&folder);
-                undo_apps.push(folder.clone());
                 fs::create_dir_all(&folder).map_err(|e| format!("{}: {e}", folder.display()))?;
                 let plat_dir = folder.join(&this_platform);
                 move_into(&app.root, &plat_dir)?;
@@ -2971,7 +2915,7 @@ impl Session {
                 app_writable(&folder, false);
                 let of = owner_file(&part.id)?;
                 if !of.exists() {
-                    undo_files.push(of.clone());
+                    undo.file(&of)?;
                     if let Some(parent) = of.parent() {
                         fs::create_dir_all(parent).map_err(|e| format!("{}: {e}", parent.display()))?;
                     }
@@ -2984,57 +2928,27 @@ impl Session {
             inject_fault("apps")?;
 
             if let Some(repo) = record_as {
+                undo.file(&recorded_file()?)?;
                 self.record_parts(p, optional, repo, out.other_build, &app_grants, partial)?;
             }
             inject_fault("record")?;
-            Ok(())
+            Ok(undo.commit()?)
         })();
         self.library = None; // package installs can declare types; reopen the cached library next time
         self.item_listing.forget();
 
         if let Err(err) = apply {
-            for f in undo_files.into_iter().rev() {
-                let _ = fs::remove_file(f);
+            if let Err(e) = undo.undo() {
+                eprintln!("oscairn: an install that failed is taken back at the next start: {e}");
             }
-            for a in undo_apps.into_iter().rev() {
-                remove_app(&a);
-            }
-            // With its registry entry and file hashes, which are the new version's.
-            for (id, ..) in &undo_assets {
-                let _ = remove_library(&assets_dir, id);
-            }
-            for d in undo_paths.into_iter().rev() {
-                let _ = fs::remove_dir_all(d);
-            }
-            for (folder, copy) in kept {
-                let _ = fs::remove_dir_all(&folder);
-                let _ = fs::rename(copy, folder);
-            }
-            for (id, before, name) in undo_assets.iter().filter(|(_, before, _)| !before.is_empty()) {
-                if let Ok(data) = data_home() {
-                    let _ = register_library(&assets_dir, &data.join("AssetLibraries").join(id).join(before), id, name, &[]);
-                }
-            }
-            {
-                let _lock = RECORDED_MUTEX.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-                if let Ok(rf) = recorded_file() {
-                    match prev_recorded {
-                        Some(bytes) => {
-                            let _ = write_atomically_bytes(&rf, &bytes);
-                        }
-                        None => {
-                            let _ = fs::remove_file(rf);
-                        }
-                    }
-                }
-            }
-            let _ = fs::remove_dir_all(&aside);
+            undo.close();
             if let Ok(mut l) = open_library() {
                 let _ = l.rescan();
             }
             return Err(err);
         }
-        let _ = fs::remove_dir_all(&aside);
+        let _ = inject_fault("commit");
+        undo.close();
 
         for q in &p.manifest.plugins {
             for d in &q.assets {
@@ -3102,6 +3016,7 @@ impl Session {
         }
         let home = data_home()?;
         fs::create_dir_all(&home).map_err(|e| format!("{}: {e}", home.display()))?;
+        recover_installs(&home);
         remove_stale_staging(&home);
         let path = Path::new(file);
         if let Some(OpenedPackage4 { manifest, here, .. }) = open_package4(path)? {
@@ -3472,6 +3387,7 @@ impl Session {
         })?;
         let (trusted, revoked) = extract_trust_keys(&all_keys);
         let home = data_home().map_err(PackageJobError::Failed)?;
+        recover_installs(&home);
         remove_stale_staging(&home);
         let have = self.installed_packages().map_err(PackageJobError::Failed)?;
         let ships = self.shipped_repositories();

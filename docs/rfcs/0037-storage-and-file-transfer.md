@@ -86,7 +86,7 @@ What is built, as of 2026-11-07:
   | `Keys/`, `trust.json` | Signing keys (private keys readable by the user only) and the trust store | Settings |
   | `Repositories/`, `repositories.json` | Package indexes kept per repository, and roots' serials seen | Package fetches |
   | `measurements.json` | Plugin measurements (RFC 0025) | The engine, at most every 30 seconds while they change |
-  | `.install-*`, `.export-*` | Staging for installs and exports; a download's `.install-<sha256>.partial`, kept to resume | Installs; folders left by a crash are removed after a day |
+  | `.install-*`, `.export-*` | Staging for installs and exports; a download's `.install-<sha256>.partial`, kept to resume | Installs; folders left by a crash are removed after a day, once an install it cut short is taken back |
 
   Planned: `Apps/` and `AppData/<id>/` (RFC 0022), with `Logs/apps/<id>.log` under it.
 - **Atomic saves:** the library, `measurements.json` and the trust store write beside, `fsync`
@@ -388,7 +388,7 @@ RFC 0028's layout, with what this RFC adds:
 | `Performances/`, `Sounds/` | Saving | Small; never refused (below) |
 | Apps and their data, `Apps/`, `AppData/` | Installs, the apps | Admission; a per-app limit (below) |
 | Package caches: `Repositories/`, `.partial` downloads | Fetches | Kept indexes are small; a partial download is removed after a week or when space is needed |
-| Staging, `.install-*` | Installs | Removed at the end of an install, or a day after a crash (built) |
+| Staging, `.install-*` | Installs | Removed at the end of an install, or a day after a crash (built). One holding `undo.jsonl` has the old copies of an install that was cut short; the next start puts them back first (built) |
 
 Samples and recordings are most of it; a single large sample library can be gigabytes. A device
 with 16 GiB (the profiles' estimate) holds the image, the factory library and perhaps 10 GiB of

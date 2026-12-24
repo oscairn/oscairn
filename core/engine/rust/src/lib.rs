@@ -748,6 +748,7 @@ pub unsafe extern "C-unwind" fn rust_core_run_block(run: *mut Run, block: *const
             drops: AtomicU64::from_ptr(b.drops),
             midi: slice_mut(b.midi, 1024),
             midi_count: &mut *b.midi_count,
+            gone: b.gone,
         };
         let played = catch_unwind(AssertUnwindSafe(|| run.block(&mut Routes(()), notes, audio, &mut block, plugins)));
         played.unwrap_or_else(|panic| {

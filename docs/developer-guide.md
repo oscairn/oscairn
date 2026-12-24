@@ -175,7 +175,9 @@ new into a step in both plans ramps in from 0, where it started at its gain; `en
 with that ramp taken out the other two did as well. `engine-core.vec` and `engine-run.vec` again at `499ecc45` (issue
 204, RFC 0045 12f): what notes cost to start is learned apart from their cost sounding, and a burst that would lose its
 block has notes choked for it; `engine-audio.vec` replays unchanged, and with the start cost held at 0 the other two
-did as well.
+did as well. `engine-run.vec` again with the change for #866: a connection new to the plan is sent where the wheels are, and one that
+goes puts them back; the other two replay unchanged, and with those messages and the mark of a plugin that left bent taken out
+it did as well.
 
 The vectors do not depend on the platform's libm, whose last bit differs between macOS and glibc: a control curve's shape, a
 zone's velocity curve and a tempo ramp use the core's own `exp`, `log1p` and `pow` (`math.rs`, IEEE arithmetic alone), in the

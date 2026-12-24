@@ -1552,6 +1552,9 @@ impl Node {
     }
     fn track(&self, events: *const Event, count: u32) {
         let a = self.audio();
+        if self.controls_reset.swap(false, Acquire) {
+            a.channels = [Channel::new(); 16];
+        }
         for slot in 0..17 {
             let n = self.selections[slot].load(Acquire);
             if n != a.selections_seen[slot] {

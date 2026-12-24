@@ -394,6 +394,7 @@ struct Shared {
     input_controls: AtomicBool,
     clock_ports: AtomicU64,
     ignored_sources: AtomicU64,
+    gone_sources: AtomicU64, // inputs that went away, which the next block takes: their wheels go back to rest
     // The keys held on each source (Session::heldKeys_), two words a source: the audio thread's holdKeys writes them.
     held_keys: [AtomicU64; MAX_SOURCES * 2],
     /// Each source's pedals down (CC 64, 66, 67), a bit a channel: what a source that goes away is made to let go.
@@ -978,6 +979,7 @@ impl Session {
             input_controls: AtomicBool::new(true),
             clock_ports: AtomicU64::new(0),
             ignored_sources: AtomicU64::new(0),
+            gone_sources: AtomicU64::new(0),
             held_keys: std::array::from_fn(|_| AtomicU64::new(0)),
             held_pedals: std::array::from_fn(|_| AtomicU64::new(0)),
             timing: Arc::new(workers::CallbackTiming::default()),
@@ -2815,6 +2817,7 @@ impl SessionAudio {
             }
         }
         s.note_tail.store(tail, Release);
+        self.graph.sources_gone(s.gone_sources.swap(0, AcqRel));
         let ignored = s.ignored_sources.load(Acquire);
         for (i, event) in events.iter().enumerate() {
             let source = sources.get(i).copied().unwrap_or(UNTAGGED_SOURCE);

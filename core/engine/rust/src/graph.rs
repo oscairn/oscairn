@@ -413,6 +413,7 @@ pub struct GraphAudio {
     midi_count: u32,
     params: Box<[oscairn_param]>, // QUEUED_PARAMETERS: this block's queued values and modulation (Graph::blockParameters_)
     panic_input: bool,                          // the next block releases the graph input's notes (Graph::panicInput)
+    gone: u64,                                  // sources whose controls the next block puts at rest (sources_gone)
     panic_notes: bool,                          // the next block resets every plugin that takes notes (Graph::panicNotes)
     deadlines: bool,
     low_slack: f32,
@@ -501,6 +502,7 @@ impl Graph {
             midi_count: 0,
             params: (0..QUEUED_PARAMETERS).map(|_| oscairn_param { node: 0, event: Event([0; 64]) }).collect(),
             panic_input: false,
+            gone: 0,
             panic_notes: false,
             deadlines: env("OSCAIRN_WORKER_DEADLINE").is_some_and(|v| v != "0"),
             low_slack: env("OSCAIRN_DEADLINE_SLACK_US").map_or(0.0, |us| us.trim().parse::<f32>().unwrap_or(0.0).clamp(0.0, 1e6)),
@@ -2261,6 +2263,11 @@ impl GraphAudio {
     pub fn panic_input(&mut self) {
         self.panic_input = true;
     }
+    /// Inputs that went away, a bit each: the wheels and pedals of theirs that stay where they were left are at rest from the next
+    /// block, as nothing will move them back (audio thread).
+    pub fn sources_gone(&mut self, sources: u64) {
+        self.gone |= sources;
+    }
     /// Graph::panicNotes: the next block resets every plugin that takes notes too (audio thread).
     pub fn panic_notes(&mut self) {
         self.panic_notes = true;
@@ -2530,6 +2537,7 @@ impl GraphAudio {
             drops: self.exchange.drops.as_ptr(),
             midi: self.midi.as_mut_ptr(),
             midi_count: &mut self.midi_count,
+            gone: std::mem::take(&mut self.gone),
         };
         // SAFETY: the plan playing, this thread's; the block's arrays and the calls' context alive for the call.
         let ok = unsafe { crate::rust_core_run_block((*self.current).run, &block, &plugins) };

@@ -1402,6 +1402,7 @@ impl Session {
             return;
         }
         let gone: Vec<u8> = self.midi_inputs.iter().map(|e| e.source).filter(|s| !inputs.iter().any(|e| e.source == *s)).collect();
+        self.shared.gone_sources.fetch_or(gone.iter().filter(|s| **s < 64).fold(0, |mask, s| mask | 1 << s), Release);
         self.midi_inputs = inputs;
         self.release_sources(&gone);
         self.apply_ignored();

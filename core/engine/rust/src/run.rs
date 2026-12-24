@@ -8,11 +8,11 @@ use crate::audio::Audio;
 use crate::bindings::{
     oscairn_lane_route as LaneRoute, oscairn_midi as Midi, oscairn_param as Param, oscairn_voice_budget_context_t as VoiceContext,
 };
-use crate::budget::F32;
+use crate::budget::{Activity, F32};
 use crate::event::*;
 use crate::graph::ControlCurve;
 use crate::notes::{Key, Notes, Rendered, Timing};
-use crate::route::{self, Zones, UNTAGGED};
+use crate::route::{self, control_event, Zones, AT_REST, RESET, UNTAGGED};
 use crate::{oscairn_plugins as Plugins, Channels, Mut, Route, Routes, Shared};
 use std::ptr::NonNull;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
@@ -66,6 +66,7 @@ pub struct Block<'a> {
     pub drops: &'a AtomicU64,
     pub midi: &'a mut [Midi],
     pub midi_count: &'a mut u32,
+    pub gone: u64, // the sources that went away, a bit each
 }
 
 pub struct HarmonySource {
@@ -147,6 +148,80 @@ pub struct Run {
     after: Vec<f32>,
     keys: Vec<Key>,
     failed: bool, // the last block ended in a panic: the taps let go of what they hold (abandon)
+    held: Positions,     // where each source left its controls: a connection new to the plan starts there
+    returned: Positions, // this block's: those of sources gone, where they are now
+}
+
+/// Controls' last messages (route::control), each with its source, the one moved last at the end.
+struct Positions {
+    events: Vec<Event>, // at most MAX_POSITIONS
+    sources: Vec<u8>,
+}
+/// Past it the control longest untouched is forgotten: six controls on every channel, of one device.
+const MAX_POSITIONS: usize = 6 * 16;
+impl Positions {
+    fn new() -> Positions {
+        Positions { events: Vec::with_capacity(MAX_POSITIONS), sources: Vec::with_capacity(MAX_POSITIONS) }
+    }
+    fn copy(&mut self, from: &Positions) {
+        self.events.clear();
+        self.events.extend_from_slice(&from.events);
+        self.sources.clear();
+        self.sources.extend_from_slice(&from.sources);
+    }
+    fn remove(&mut self, i: usize) -> Event {
+        self.sources.remove(i);
+        self.events.remove(i)
+    }
+    fn take(&mut self, e: &Event, source: u8) {
+        let Some((port, channel, moved)) = route::control(e) else { return };
+        let mut i = 0;
+        while i < self.events.len() {
+            let same = route::control(&self.events[i]).is_some_and(|(p, c, was)| {
+                let over = match (moved, was) {
+                    (Some((f, _)), Some((w, _))) => f == w,
+                    (None, Some((w, _))) => RESET[w],
+                    (moved, None) => moved.is_none(),
+                };
+                (p, c) == (port, channel) && self.sources[i] == source && over
+            });
+            if same {
+                self.remove(i);
+            } else {
+                i += 1;
+            }
+        }
+        if self.events.len() == MAX_POSITIONS {
+            self.remove(0);
+        }
+        let (_, d) = e.midi_bytes();
+        self.events.push(Event::midi(d[0], d[1], d[2], port as u16)); // at time 0
+        self.sources.push(source);
+    }
+    /// The controls of `sources` (a bit each) forgotten; `now`: where each is without them, another's position or its rest.
+    fn forget(&mut self, sources: u64, now: &mut Positions) {
+        let mut i = 0;
+        while i < self.events.len() {
+            if self.sources[i] >= 64 || sources >> self.sources[i] & 1 == 0 {
+                i += 1;
+                continue;
+            }
+            if let Some((port, channel, Some((f, _)))) = route::control(&self.remove(i)) {
+                now.events.push(control_event(port, channel, f, AT_REST[f]));
+                now.sources.push(UNTAGGED);
+            }
+        }
+        for e in &mut now.events {
+            let Some((port, channel, Some((f, _)))) = route::control(e) else { continue };
+            let other = |x: &&Event| route::control(x).is_some_and(|(p, c, was)| (p, c) == (port, channel) && was.is_some_and(|(w, _)| w == f));
+            if let Some(x) = self.events.iter().rev().find(other) {
+                *e = *x;
+            }
+        }
+    }
+    fn iter(&self) -> impl Iterator<Item = (&Event, u8)> {
+        self.events.iter().zip(self.sources.iter().copied())
+    }
 }
 
 /// The harmony the held keys read as (oscairn::recognizeChord): the bass's reading first, else the
@@ -306,6 +381,8 @@ impl Run {
             after: vec![0.0; waves.len()],
             keys: Vec::with_capacity(MAX_PROCESS_EVENTS),
             failed: false,
+            held: Positions::new(),
+            returned: Positions::new(),
         }
     }
 
@@ -313,9 +390,17 @@ impl Run {
     /// releases, plugins leaving it holding notes stranded and those coming back choked, taps gone let go.
     #[allow(clippy::too_many_arguments)]
     pub fn adopt(&mut self, was: &Run, rs: &mut Routes, notes: &Notes, old: &Notes, midi: &mut [Midi], count: &mut u32, drops: &AtomicU64) {
+        self.held.copy(&was.held);
+        let push = |releases: &mut Vec<Event>, e: &Event, channel: i16| {
+            releases.len() < MAX_BLOCK_EVENTS && {
+                releases.push(e.on_channel(channel));
+                true
+            }
+        };
         for (o, ostep) in was.steps.iter().enumerate() {
             for (s, step) in self.steps.iter_mut().enumerate().filter(|(_, s)| s.host == ostep.host) {
                 let staying = &notes.steps[s].sources;
+                let holding = staying.iter().map(|r| (r.route, r.channel));
                 for gone in old.steps[o].sources.iter().filter(|x| !staying.iter().any(|y| y.route == x.route)) {
                     // Its pedals go to what the routes staying hold.
                     let mut remaining = [[0u8; 16]; 16];
@@ -325,13 +410,18 @@ impl Run {
                         }
                     }
                     let releases = &mut step.releases;
-                    let ok = rs[gone.route].retire(&remaining, &mut |e| {
-                        releases.len() < MAX_BLOCK_EVENTS && {
-                            releases.push(e.on_channel(gone.channel));
-                            true
-                        }
-                    });
+                    let ok = rs[gone.route].retire(&remaining, &mut |e| push(releases, e, gone.channel));
+                    // And the bend and the wheels: this plugin may stay, and nothing else would put them back.
+                    let ok = route::settle(rs, gone.route, gone.channel, holding.clone(), &mut |e| push(releases, e, gone.channel)) && ok;
                     step.release_overflow |= !ok;
+                }
+                // A connection kept for its notes that hears other devices, channels or controllers now starts over.
+                for kept in staying.iter().filter(|x| x.from < 0) {
+                    if old.steps[o].sources.iter().any(|x| x.route == kept.route && !x.zones.receives_as(&kept.zones)) {
+                        let releases = &mut step.releases;
+                        step.release_overflow |= !route::settle(rs, kept.route, kept.channel, holding.clone(), &mut |e| push(releases, e, kept.channel));
+                        rs[kept.route].opened = false;
+                    }
                 }
             }
         }
@@ -341,9 +431,24 @@ impl Run {
             true => n.steps[s].activity.is_some_and(|a| a.stranded.swap(set, Relaxed)),
             false => n.steps[s].contexts.iter().fold(false, |was, c| c.activity.stranded.swap(set, Relaxed) | was),
         };
+        // One it left with a control away from its rest has it put back then too.
+        let bent = |n: &Notes, s: usize, controls: u32| {
+            let swap = |a: &Activity| a.bent.swap(controls, Relaxed);
+            match n.steps[s].contexts.is_empty() {
+                true => n.steps[s].activity.as_ref().map_or(0, |a| swap(a)),
+                false => n.steps[s].contexts.iter().fold(0, |m, c| m | swap(&c.activity)),
+            }
+        };
         for (o, ostep) in was.steps.iter().enumerate() {
-            if !self.steps.iter().any(|s| s.host == ostep.host) && old.steps[o].sources.iter().any(|x| rs[x.route].live() != 0) {
+            if self.steps.iter().any(|s| s.host == ostep.host) {
+                continue;
+            }
+            if old.steps[o].sources.iter().any(|x| rs[x.route].live() != 0) {
                 stranded(old, o, true);
+            }
+            let controls = old.steps[o].sources.iter().fold(0, |m, x| m | route::bent(rs, x.route, x.channel));
+            if controls != 0 {
+                bent(old, o, controls);
             }
         }
         for (s, step) in self.steps.iter_mut().enumerate() {
@@ -356,22 +461,46 @@ impl Run {
                 choke.set_kind(NOTE_CHOKE);
                 step.releases.push(choke);
             }
+            let controls = bent(notes, s, 0);
+            for (c, f) in (0..16).filter(|c| controls >> c & 1 != 0).flat_map(|c| (0..AT_REST.len()).map(move |f| (c, f))).filter(|(_, f)| controls >> (16 + f) & 1 != 0) {
+                step.release_overflow |= !push(&mut step.releases, &control_event(0, c, f, AT_REST[f]), -1);
+            }
         }
         self.failed |= was.failed;
-        // A tap gone: note offs for the notes it holds, and its pedals released.
-        for t in was.taps.iter().filter(|t| !self.taps.iter().any(|n| n.route == t.route)) {
-            rs[t.route].let_go(&mut |e| {
+        // A tap gone: note offs for the notes it holds, its pedals released, its bend and wheels put back. One that hears others
+        // now starts over with those.
+        for t in &was.taps {
+            let kept = self.taps.iter().find(|n| n.route == t.route);
+            let mut send = |e: &Event| {
                 if let Some(m) = to_midi(e, t.channel) {
                     midi_out(midi, count, drops, Midi { ports: t.ports, ..m });
                 }
                 true
-            });
+            };
+            if kept.is_none() {
+                rs[t.route].let_go(&mut send);
+            }
+            if kept.is_none_or(|n| n.step < 0 && !n.zones.receives_as(&t.zones)) {
+                let holding = self.taps.iter().filter(|n| n.ports & t.ports != 0).map(|n| (n.route, i16::from(n.channel) - 1));
+                route::settle(rs, t.route, i16::from(t.channel) - 1, holding, &mut send);
+                rs[t.route].opened = false;
+            }
         }
     }
 
     /// The block (Graph::process from the beat on); false where a plugin did not render.
     pub fn block(&mut self, rs: &mut Routes, notes: &mut Notes, audio: &mut Audio, b: &mut Block, p: &Plugins) -> bool {
         let frames = b.frames;
+        self.returned.events.clear();
+        self.returned.sources.clear();
+        if b.gone != 0 {
+            self.held.forget(b.gone, &mut self.returned);
+        }
+        if b.panic_notes {
+            // Every plugin is reset, which puts its controls at rest: until one moves again, one new to the plan is to agree.
+            self.held.events.clear();
+            self.held.sources.clear();
+        }
         audio.begin(&b.inputs, &mut b.outputs, frames as usize);
         // A lane's point on a fader moves it over 3 ms, about the fader's own ramp across a 128-frame block, whatever the block.
         audio.lanes.begin(b.live_from, b.live_to, b.live_set, frames, 3 * b.fade);
@@ -516,22 +645,25 @@ impl Run {
                     true
                 });
             }
-            route::route_events(
-                rs,
-                t.route,
-                &t.zones,
-                list,
-                tags,
-                true,
-                b.next_id,
-                &mut |e| {
+            let mut send = |rs: &mut Routes, list: &[Event], tags: &[u8]| {
+                let mut emit = |e: &Event| {
                     if let Some(m) = to_midi(e, t.channel) {
                         midi_out(midi, count, drops, Midi { time: e.time().min(frames - 1), ports: t.ports, ..m });
                     }
                     true
-                },
-                &mut [],
-            );
+                };
+                route::route_events(rs, t.route, &t.zones, list, tags, true, b.next_id, &mut emit, &mut []);
+            };
+            if t.step < 0 {
+                send(rs, &self.returned.events, &[]);
+                if !std::mem::replace(&mut rs[t.route].opened, true) {
+                    send(rs, &self.held.events, &self.held.sources); // new to the plan: where the controls are, as a plugin's
+                }
+            }
+            send(rs, list, tags);
+        }
+        for (i, e) in b.events.iter().enumerate() {
+            self.held.take(e, b.tags.map_or(UNTAGGED, |t| t[i]));
         }
         audio.mix(self.steps.len(), &mut b.outputs, frames as usize, b.live_from, b.live_to);
         audio.lanes.end();
@@ -592,7 +724,7 @@ impl Run {
         let sources = &notes.steps[s].sources;
         let input_recovery = (b.panic_notes && !sources.is_empty()) || (b.panic_input && sources.iter().any(|x| x.from < 0));
         audio.mix(s, &mut Channels::none(), b.frames as usize, b.live_from, b.live_to);
-        let Run { steps, parts, keys, .. } = self;
+        let Run { steps, parts, keys, held, returned, .. } = self;
         let step = &mut steps[s];
         keys.clear();
         let capacity = step.merged.len();
@@ -649,6 +781,16 @@ impl Run {
             }
         }
         for (c, source) in sources.iter().enumerate() {
+            // Where the controls are, to a connection new to the plan, and those whose device went away: before its own events, and
+            // only while they cannot crowd those out.
+            if source.from < 0 {
+                let opening = held.iter().filter(|_| !rs[source.route].opened);
+                for (e, tag) in returned.iter().chain(opening) {
+                    if keys.len() + MAX_BLOCK_EVENTS < capacity {
+                        key(keys, e, 0, c as i16, tag, false);
+                    }
+                }
+            }
             let list = if source.from < 0 { b.events } else { p.sent(source.from as usize) };
             for (i, e) in list.iter().enumerate().filter(|(_, e)| e.space() == CORE_SPACE && e.kind() != NOTE_END) {
                 total += 1; // note ends belong to their destination
@@ -667,6 +809,10 @@ impl Run {
         if lost {
             b.drops.fetch_add(total, Relaxed);
             p.panic(s);
+        } else {
+            for source in notes.steps[s].sources.iter().filter(|x| x.from < 0) {
+                rs[source.route].opened = true;
+            }
         }
     }
 
@@ -1059,6 +1205,7 @@ mod tests {
                 drops: &mut drops,
                 midi: midi.as_mut_ptr(),
                 midi_count: &mut midi_count,
+                gone: 0,
             };
             // SAFETY: a live run and the arrays above, for the call.
             unsafe {
@@ -1088,6 +1235,54 @@ mod tests {
                 rust_core_route_free(r);
             }
         }
+    }
+
+    // Where the controls are (#866): the last message of each, per source, the one moved last at the end; bounded, and nothing allocated.
+    #[test]
+    fn the_controls_positions_are_the_last_of_each_source_and_bounded() {
+        let midi = |a, b, c| Event::midi(a, b, c, 0);
+        let bytes = |p: &Positions| p.iter().map(|(e, source)| (e.midi_bytes().1, source)).collect::<Vec<_>>();
+        let mut p = Positions::new();
+        for (e, source) in [
+            (midi(0xe1, 0, 96), 3),
+            (midi(0xb1, 1, 20), 3),
+            (midi(0xe1, 0, 32), 4),
+            (midi(0xb1, 1, 90), 3),
+            (midi(0xb1, 2, 50), 3),
+            (midi(0xb1, 74, 50), 3), // no control that stays with a part
+            (Event::note(true, 60, 1.0, 0, 1, 0), 3),
+        ] {
+            p.take(&e, source);
+        }
+        assert_eq!(bytes(&p), [([0xe1, 0, 96], 3), ([0xe1, 0, 32], 4), ([0xb1, 1, 90], 3), ([0xb1, 2, 50], 3)]);
+        // Input 4 gone: the bend is input 3's again. Both gone: at rest.
+        let (mut was, mut now) = (Positions::new(), Positions::new());
+        was.copy(&p);
+        was.forget(1 << 4, &mut now);
+        assert_eq!((bytes(&now), was.events.len()), (vec![([0xe1, 0, 96], UNTAGGED)], 3));
+        let mut now = Positions::new();
+        p.forget(1 << 3 | 1 << 4, &mut now);
+        let rest = [[0xe1, 0, 64], [0xe1, 0, 64], [0xb1, 1, 0], [0xb1, 2, 0]].map(|m| (m, UNTAGGED));
+        assert_eq!((bytes(&now), p.events.len()), (rest.to_vec(), 0));
+        // CC 121 puts at rest what it names, not the breath and foot controllers.
+        for e in [midi(0xe0, 0, 96), midi(0xb0, 2, 50), midi(0xb0, 121, 0)] {
+            p.take(&e, 3);
+        }
+        assert_eq!(bytes(&p), [([0xb0, 2, 50], 3), ([0xb0, 121, 0], 3)]);
+        // Any number of sources, and a device that sends what no controller does.
+        let before = crate::tests::ALLOCATIONS.load(Relaxed);
+        crate::tests::COUNTING.with(|c| c.set(true));
+        for i in 0..5000u32 {
+            p.take(&midi(0xb0 | (i % 16) as u8, (i % 256) as u8, (i % 251) as u8), (i % 70) as u8);
+            p.take(&midi(0xe0 | (i % 16) as u8, 200, 255), (i % 64) as u8);
+        }
+        was.copy(&p);
+        now.events.clear();
+        now.sources.clear();
+        p.forget(!0, &mut now);
+        crate::tests::COUNTING.with(|c| c.set(false));
+        assert_eq!(crate::tests::ALLOCATIONS.load(Relaxed), before);
+        assert!(was.events.len() == MAX_POSITIONS && p.events.len() < MAX_POSITIONS);
     }
 
     // A block that ended in a panic part-way: a worker's block still in flight is taken back, once (else its worker stays busy,
@@ -1301,6 +1496,7 @@ mod tests {
                 drops: &mut drops,
                 midi: midi.as_mut_ptr(),
                 midi_count: &mut midi_count,
+                gone: 0,
             };
             // SAFETY: a live run and the arrays above, for the call.
             unsafe { rust_core_run_block(run, &b, &plugins) };

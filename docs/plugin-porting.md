@@ -377,6 +377,9 @@ An `oscairn.ui` extension without `param_hint` is ignored, not refused.
   too. The host does not scale the bend: full travel is 0 to 16383 and the bend range is the
   plugin's. A part whose Sound assigns the wheel itself (the converter's wheel assignments) gets no
   CC 1 from it unless the assignment says `passes`, and a Performance that sets the wheel to something else (a part's volume) sends none to any part unless its assignment says `passes`; a part can also ignore either (its `receive`). A lever or joystick that follows a wheel by default arrives as that wheel's messages; nothing about it reaches a plugin separately.
+  A plugin that starts to play while a wheel is off its rest (a new Performance, a part added) is sent where the wheels are at the
+  start of its first block, and one that stays while the part or the device that moved them goes is sent their rest: 8192, 0 for
+  CC 1, 2, 4 and 65, 127 for CC 11. Only controls that were moved are sent. `reset()` puts them all at rest.
 - **Pedals:** the sustain pedal (CC 64) and the others reach a plugin as MIDI, unchanged and
   per channel, half-pedal values included; the host holds no note for a CLAP-dialect plugin, so
   an instrument sustains its own voices (a note-off with CC 64 at 64 or more keeps the voice;
@@ -1516,7 +1519,7 @@ What changes for the plugin:
   values as last published (only where every channel selects the same sound: on an instance
   parts share they are one sound's), its active output ports and its voice limits. Then, at the
   start of its first block, before that block's own events, it gets again what it keeps only in
-  memory: on each channel the last mod wheel, breath, foot, expression, sustain, sostenuto and soft
+  memory (its controllers, bend and pressure since it was last reset): on each channel the last mod wheel, breath, foot, expression, sustain, sostenuto and soft
   controllers, pitch bend, channel pressure and channel-wide note expressions, and every
   parameter value and non-zero modulation sent to a channel (or to all) since that channel last
   selected a sound or a state was loaded: a shared sound's bus event, edits, values and

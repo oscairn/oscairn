@@ -142,6 +142,7 @@ pub(crate) struct Node {
     pub(super) panic_later: AtomicBool,
     pub(super) replay_unconfirmed: AtomicBool,
     pub(super) replay_again: AtomicBool,
+    pub(super) controls_reset: AtomicBool, // the plugin was reset: its controllers, bend and pressure are no more to replay
     pub(super) selections: [AtomicU32; 17], // slot 0: all channels; the control thread's count
     pub(super) sysex_drops: AtomicU64,
     pub(super) id_table: [AtomicU64; MAX_IDS], // engine sound ID << 32 | the worker's, as ids last had them (publish_ids)
@@ -383,6 +384,7 @@ impl Node {
             panic_later: AtomicBool::new(false),
             replay_unconfirmed: AtomicBool::new(false),
             replay_again: AtomicBool::new(false),
+            controls_reset: AtomicBool::new(false),
             selections: Default::default(),
             sysex_drops: AtomicU64::new(0),
             id_table: [const { AtomicU64::new(0) }; MAX_IDS],
@@ -1227,7 +1229,9 @@ impl Node {
         Ok(())
     }
     pub fn reset(&self) -> R<bool> {
-        Ok(self.request(wire::RESET, &[])?.u8()? != 0)
+        let done = self.request(wire::RESET, &[])?.u8()? != 0;
+        self.controls_reset.fetch_or(done, Release);
+        Ok(done)
     }
     /// Every node of the worker is reconfigured by its own call, each setting the worker's rate.
     pub fn reconfigure(&self, rate: f64, frames: u32) -> R<()> {

@@ -627,6 +627,14 @@ through the change, an edit to the new Performance leaving the old one ringing, 
 reaching only the new one and the old one going; `control-performance` checks a held note
 through the change and, once it has rung out, output identical to a fresh load.
 
+**The wheels stay where they are** (2026-12-24, #866): a new Performance takes pitch bend and CC 1, 2, 4, 11 and 65 at their
+present positions, as a hardware keyboard does. A plugin it loads is sent them at the start of its first block; one it keeps
+holds them, or is sent their rest where its new part does not take that control; a hardware output's instrument the same. So a
+kept and a fresh plugin agree, and a worker's restart replays nothing the present Performance did not send. With several devices
+on a channel the one moved last counts, and a device unplugged hands back to the one before it, or to the rest. After a panic,
+which resets every plugin, all are at rest until moved. Channel and key pressure are not kept: they go to the notes sounding.
+`switch_wheels.rs` checks it by the pitch each plugin plays.
+
 Measured 2026-11-01 (`control-setlist-change`, Release, Apple Silicon, in-process plugins): two
 Performances of eight parts each (four Samplers with their own 16 MiB sample, four Basic Synths,
 each part through its own Delay context: 16 plugin instances), changed back and forth with a note

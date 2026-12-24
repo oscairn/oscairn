@@ -247,12 +247,104 @@ impl Zones {
         }
         self.all().iter().filter(|z| z.accepts(key, velocity, port, channel, source)).count() as u32
     }
+    /// Whether the same devices, note ports, channels and controllers reach a part through `other`.
+    pub(crate) fn receives_as(&self, other: &Zones) -> bool {
+        self.all().iter().map(|z| (z.channels, z.sources, z.ports, z.functions)).eq(other.all().iter().map(|z| (z.channels, z.sources, z.ports, z.functions)))
+    }
     fn takes_channel(&self, port: i16, channel: u8) -> bool {
         self.all().iter().any(|z| u32::from(z.channels) & (1 << channel) != 0 && z.hears_port(port))
     }
     fn passes(&self, port: i16, channel: u8, source: u8) -> bool {
         self.all().iter().any(|z| u32::from(z.channels) & (1 << channel) != 0 && z.hears(source) && z.hears_port(port))
     }
+}
+
+/// The controls that stay where they are left, by note_zone.h's Function (pitch bend, CC 1, 2, 4, 11, 65), at rest: the values a
+/// plugin starts with. Pressure is not one: it goes to the notes sounding.
+pub(crate) const AT_REST: [u16; 6] = [8192, 0, 0, 0, 127, 0];
+const CONTROLLERS: [u8; 6] = [0, 1, 2, 4, 11, 65]; // the first is no controller but the bend
+pub(crate) const RESET: [bool; 6] = [true, true, false, false, true, true]; // what CC 121 puts at rest (RP-015)
+
+/// The control a channel message moves (note_zone.h Function; 6 pressure), or -1.
+fn function(kind: u8, controller: u8) -> i32 {
+    match (kind, controller) {
+        (0xe0, _) => 0,
+        (0xd0 | 0xa0, _) => 6,
+        (0xb0, 1) => 1,
+        (0xb0, 2) => 2,
+        (0xb0, 4) => 3,
+        (0xb0, 11) => 4,
+        (0xb0, 65) => 5,
+        _ => -1,
+    }
+}
+/// A message that moves a control: its port and channel, the control and where to; `None` for CC 121, which moves those of `RESET`.
+type Moved = (usize, usize, Option<(usize, u16)>);
+/// Where `e` leaves a control, if it moves one that stays there.
+pub(crate) fn control(e: &Event) -> Option<Moved> {
+    if e.space() != CORE_SPACE || e.kind() != MIDI || e.size() != MIDI_SIZE {
+        return None;
+    }
+    let (port, d) = e.midi_bytes();
+    let (kind, at) = (d[0] & 0xf0, (usize::from(port), usize::from(d[0] & 15)));
+    if at.0 >= 16 {
+        return None;
+    }
+    match function(kind, d[1]) {
+        0 => Some((at.0, at.1, Some((0, u16::from(d[2] & 127) << 7 | u16::from(d[1] & 127))))),
+        f @ 1..=5 => Some((at.0, at.1, Some((f as usize, u16::from(d[2] & 127))))),
+        _ => (kind == 0xb0 && d[1] == 121).then_some((at.0, at.1, None)),
+    }
+}
+/// The message that leaves the control `function` at `value`.
+pub(crate) fn control_event(port: usize, channel: usize, function: usize, value: u16) -> Event {
+    let c = channel as u8 & 15;
+    match function {
+        0 => Event::midi(0xe0 | c, (value & 127) as u8, (value >> 7) as u8, port as u16),
+        f => Event::midi(0xb0 | c, CONTROLLERS[f % 6], value as u8, port as u16),
+    }
+}
+/// The controls as a connection's messages left them.
+#[derive(Clone, Copy)]
+struct Controls {
+    moved: [u16; 16], // by port, the channels with any message yet
+    at: [[[u16; 6]; 16]; 16],
+}
+impl Controls {
+    const REST: Controls = Controls { moved: [0; 16], at: [[AT_REST; 16]; 16] };
+    fn take(&mut self, e: &Event) {
+        let Some((port, channel, moved)) = control(e) else { return };
+        let at = &mut self.at[port][channel];
+        match moved {
+            Some((f, value)) => at[f] = value,
+            None => (0..6).filter(|&f| RESET[f]).for_each(|f| at[f] = AT_REST[f]),
+        }
+        self.moved[port] |= 1 << channel;
+    }
+    /// Each control away from its rest: its port, channel, function and value.
+    fn away(&self) -> impl Iterator<Item = (usize, usize, usize, u16)> + '_ {
+        let moved = (0..16).filter(|&p| self.moved[p] != 0).flat_map(move |p| (0..16).filter(move |&c| self.moved[p] >> c & 1 != 0).map(move |c| (p, c)));
+        moved.flat_map(move |(p, c)| (0..6).filter(move |&f| self.at[p][c][f] != AT_REST[f]).map(move |f| (p, c, f, self.at[p][c][f])))
+    }
+}
+
+/// The controls `route` left away from their rest: a bit for each channel, as its destination knows them (`channel`, or its own),
+/// and from bit 16 one for each control.
+pub(crate) fn bent(rs: &Routes, route: Route, channel: i16) -> u32 {
+    rs[route].controls.away().fold(0, |m, (_, c, f, _)| m | 1 << if channel < 0 { c } else { channel as usize & 15 } | 1 << (16 + f))
+}
+/// What `route` left its destination's controls at, taken back: each goes to where a connection of `staying` (a route and its
+/// channel) holds it, else to its rest.
+pub(crate) fn settle(rs: &mut Routes, route: Route, channel: i16, staying: impl Iterator<Item = (Route, i16)> + Clone, emit: &mut impl FnMut(&Event) -> bool) -> bool {
+    let on = |own: usize, channel: i16| if channel < 0 { own } else { channel as usize & 15 };
+    let was = std::mem::replace(&mut rs[route].controls, Controls::REST);
+    let mut ok = true;
+    for (port, c, f, _) in was.away() {
+        let mut held = staying.clone().filter(|&(r, _)| r != route).flat_map(|(r, to)| rs[r].controls.away().filter(move |a| (a.0, on(a.1, to), a.2) == (port, on(c, channel), f)));
+        let value = held.next().map_or(AT_REST[f], |a| a.3);
+        ok = emit(&control_event(port, c, f, value)) && ok;
+    }
+    ok
 }
 
 pub struct NoteRoute {
@@ -272,6 +364,8 @@ pub struct NoteRoute {
     pedals_by: [[[u8; PEDAL_SLOTS]; 16]; 3], // each pedal's last value from each source by channel (UNTAGGED_PEDAL, then a source's note ports)
     pedals_sent: [[u8; 16]; 3], // each pedal's value last sent on by channel
     frames: u64,                // the frames it has passed, for its notes' ages
+    controls: Controls,         // as it last sent them on; a release of its notes leaves them
+    pub opened: bool,           // its destination has been told where the graph input's controls are
 }
 
 /// What a routed event may touch besides its route: its zones, where it entered the graph, whether
@@ -304,6 +398,8 @@ impl NoteRoute {
             pedals_by: [[[0; PEDAL_SLOTS]; 16]; 3],
             pedals_sent: [[0; 16]; 3],
             frames: 0,
+            controls: Controls::REST,
+            opened: false,
         }
     }
     pub fn slot(&self, i: usize) -> &Slot {
@@ -761,16 +857,7 @@ pub fn route(rs: &mut Routes, me: Route, e: &Event, next_id: &mut u32, emit: &mu
         }
         let out = if first { 0 } else { port };
         // A controller this part's receive setting does not take (note_zone.h Function).
-        let function = match (kind, d[1]) {
-            (0xe0, _) => 0,
-            (0xd0 | 0xa0, _) => 6,
-            (0xb0, 1) => 1,
-            (0xb0, 2) => 2,
-            (0xb0, 4) => 3,
-            (0xb0, 11) => 4,
-            (0xb0, 65) => 5,
-            _ => -1,
-        };
+        let function = function(kind, d[1]);
         if function >= 0 && cx.zones.filter(|z| z.count != 0).is_some_and(|z| !z.takes_function(function, cx.source)) {
             return true; // not taken by this part's receive setting
         }
@@ -833,6 +920,7 @@ pub fn route(rs: &mut Routes, me: Route, e: &Event, next_id: &mut u32, emit: &mu
             let (key, value) = if kind == 0xd0 { (-1, d[1]) } else { (i16::from(d[1]), d[2]) };
             return route(rs, me, &Event::pressure(time, port16, channel16, key, value), next_id, emit, cx);
         } else {
+            r.controls.take(&e);
             return emit(&e);
         }
     }

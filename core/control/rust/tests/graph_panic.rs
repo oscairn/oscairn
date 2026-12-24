@@ -22,7 +22,7 @@ fn a_panic_in_a_block_costs_that_block_and_leaves_no_note_hanging() -> Res {
     for (name, worker, hosts) in placements() {
         place(&worker, hosts);
         let mut g = GraphRig::new(48000.0, 128)?;
-        g.graph.set_offline(); // every block waits for its worker
+        g.graph.set_offline(true)?; // every block waits for its worker
         g.graph.set_midi_taps(&[MidiTap { key: 1, from: GRAPH_INPUT, zones: vec![], ports: 1, channel: 0, destination: 0 }]).map_err(|r| r.0.to_owned())?;
         g.plug(&synth, "", &[])?;
         g.block_midi(128, &[Event::note(true, 60, 1.0, 0, 0, 0)]);

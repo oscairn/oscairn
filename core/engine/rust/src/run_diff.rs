@@ -837,6 +837,7 @@ fn run(seed: u32, blocks: u32, tape: &mut Tape, totals: &mut [u64; 4]) {
             drops: &mut side.drops,
             midi: side.midi.as_mut_ptr().cast(),
             midi_count: &mut side.midi_count,
+            gone: 0,
         };
         let calls = plugins((&mut *side as *mut Side).cast());
         // SAFETY: a live run, a block whose arrays and counters live for the call, and plugins whose context is the side (used through that pointer alone while the run is called).

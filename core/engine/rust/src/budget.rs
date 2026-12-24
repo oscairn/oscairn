@@ -33,6 +33,7 @@ impl F32 {
 #[repr(C)]
 pub struct Activity {
     pub sounding: AtomicU32,
+    pub bent: AtomicU32, // the controls it left the plan away from their rest: the channels, and from bit 16 which (route::Controls)
     pub quiet: AtomicU64,
     pub age: AtomicU64,
     pub asleep: AtomicBool,
@@ -65,6 +66,7 @@ impl Default for Activity {
     fn default() -> Self {
         Self {
             sounding: AtomicU32::new(0),
+            bent: AtomicU32::new(0),
             quiet: AtomicU64::new(0),
             age: AtomicU64::new(0),
             asleep: AtomicBool::new(false),

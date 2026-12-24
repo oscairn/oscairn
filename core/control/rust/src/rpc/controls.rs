@@ -17,6 +17,7 @@ fn kind_name(k: TargetKind) -> &'static str {
         TargetKind::Morph => "morph",
         TargetKind::SendLevel => "sendLevel",
         TargetKind::Macro => "control",
+        TargetKind::Tempo => "tempo",
     }
 }
 
@@ -96,7 +97,8 @@ fn targets_from(session: &Session, list: Option<&Value>) -> Result<Vec<MacroTarg
             "control" => TargetKind::Macro,
             "morph" => TargetKind::Morph,
             "sendLevel" => TargetKind::SendLevel,
-            _ => return Err(invalid("kind is parameter, partLevel, partMute, sendLevel, control or morph")),
+            "tempo" => TargetKind::Tempo,
+            _ => return Err(invalid("kind is parameter, partLevel, partMute, sendLevel, control, morph or tempo")),
         };
         let mut t = MacroTarget { kind, ..MacroTarget::default() };
         if t.kind == TargetKind::Parameter {

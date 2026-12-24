@@ -95,7 +95,7 @@
     { "kind": "switch", "control": "hpf", "lamp": 38 },
     { "kind": "switch", "control": "bpf", "lamp": 39 },
     { "kind": "switch", "control": "pkg", "lamp": 40 },
-    { "kind": "switch", "control": "tempo", "lamps": { "green": 1, "red": 2 } },
+    { "kind": "switch", "control": "tempo", "lamp": 1, "lamps": { "green": 1, "red": 2 } },
     { "kind": "switch", "control": "write", "lamp": 41 },
     { "kind": "switch", "control": "menu", "lamp": 45 },
     { "kind": "switch", "id": 32, "control": "param", "lamp": 35 },

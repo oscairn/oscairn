@@ -3123,6 +3123,13 @@ impl Session {
                             return Err(bad("a morph between unknown scenes"));
                         }
                     }
+                    "tempo" => {
+                        fields(t, &with(&[]))?;
+                        target.kind = TargetKind::Tempo;
+                        if mc.part != 0 || boolean(field(t, "relative")?)? {
+                            return Err(bad("a tempo target is a Performance control's, and absolute"));
+                        }
+                    }
                     _ => return Err(bad("invalid control target kind")),
                 }
                 if !rpc::curve_from(field(t, "curve")?, &mut target) {

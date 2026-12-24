@@ -4,21 +4,18 @@
 // same input through both, the whole output compared. The C++'s answers are recorded (tests/recorded/map.txt);
 // nothing touches a device.
 //
-// The shipped map (panels/fantom-07.json) and the hostile variants below are fed to both. `parse` takes
+// The map shipped then (tests/recorded/fantom-07.json) and the hostile variants below are fed to both. `parse` takes
 // `&str`, so the invalid UTF-8 cases are refused at that boundary with the C++'s own text.
 
 use oscairn_fantom_link::{Field, Kind, PanelMap};
-use std::path::PathBuf;
 
 #[path = "../../../../core/test-support/recorded.rs"]
 mod recorded;
 /// What the C++ answered (tests/recorded/map.txt, core/test-support/recorded.rs).
 static CPP: recorded::Recorded = recorded::Recorded::new(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/recorded/map.txt"));
 
-/// The shipped map, which both parsers read.
-fn map_path() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../panels/fantom-07.json")
-}
+/// The map shipped when the C++ answered, which both parsers read.
+const MAP: &str = include_str!("recorded/fantom-07.json");
 
 /// The oracle's output for `input` on stdin (its `parse` mode).
 fn run(input: &[u8]) -> String {
@@ -184,11 +181,11 @@ fn nested(text: &str, n: usize) -> Vec<u8> {
     changed(text, "\"version\": 1,", &format!("\"version\": {}{},", "[".repeat(n), "]".repeat(n)))
 }
 
-/// The shipped map, then one case per line of the C++'s refusals and limits: every require's case, the
+/// That map, then one case per line of the C++'s refusals and limits: every require's case, the
 /// string and size limits, the nesting limit, the number forms, the escapes, the UTF-8 and the
 /// duplicate keys.
 fn cases() -> Vec<Vec<u8>> {
-    let text = std::fs::read_to_string(map_path()).expect("the shipped map");
+    let text = MAP.to_owned();
     let mut cases = vec![text.clone().into_bytes()];
     // The map's own fields: missing, extra, wrong type, and each limit just inside and just past.
     cases.push(changed(&text, "\"format\": \"oscairn.panel-map\",\n", ""));

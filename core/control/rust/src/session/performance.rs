@@ -1354,6 +1354,7 @@ fn target_text(t: &MacroTarget, keys: &BTreeMap<u32, String>, include_off_in: bo
         TargetKind::Morph => "morph",
         TargetKind::SendLevel => "sendLevel",
         TargetKind::Macro => "control",
+        TargetKind::Tempo => "tempo",
     };
     let curve = match t.curve {
         Curve::Db => format!(r#"{{"kind":"db","min":{},"max":{}}}"#, numeric(t.low)?, numeric(t.high)?),
@@ -1373,6 +1374,7 @@ fn target_text(t: &MacroTarget, keys: &BTreeMap<u32, String>, include_off_in: bo
         TargetKind::Morph => format!(r#","from":{},"to":{}"#, t.scene_from, t.scene_to),
         TargetKind::SendLevel => format!(r#","part":{},"bus":{}"#, t.part, t.bus),
         TargetKind::PartLevel | TargetKind::PartMute => format!(r#","part":{}"#, t.part),
+        TargetKind::Tempo => String::new(),
     };
     let off_in: Vec<String> = if include_off_in { t.off_in.iter().map(u32::to_string).collect() } else { Vec::new() };
     Ok(format!(

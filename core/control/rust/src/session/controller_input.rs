@@ -888,6 +888,8 @@ pub(super) struct ControllerInput {
     touched: String,
     touches: u64,
     navigation: BTreeMap<String, i64>,
+    shift: bool, // the panel's SHIFT is held
+    born: std::time::Instant, // what the TEMPO button's presses are timed from
     // What the snapshot was compiled from (none: compile it at the next service()).
     compiled: Option<(u64, u64)>,
     inputs: Vec<MidiEndpoint>,
@@ -937,6 +939,8 @@ impl Default for ControllerInput {
             touched: String::new(),
             touches: 0,
             navigation: BTreeMap::new(),
+            shift: false,
+            born: std::time::Instant::now(),
             compiled: None,
             inputs: Vec::new(),
             live_seen: None,
@@ -1302,7 +1306,7 @@ impl Drive for SnapshotDrive<'_, '_> {
             TargetKind::PartMute => Some(values.get(&kind_key(AssignmentKind::PartMute, 0, 0, m.part)).copied().unwrap_or(0.0)),
             TargetKind::SendLevel => values.get(&(SEND_KEY, 0, m.bus, m.part)).map(|v| v.clamp(0.0, 1.0)),
             TargetKind::Macro => Some(self.c.macros.iter().find(|x| x.id == m.macro_id).map_or(0.0, |x| x.value)),
-            TargetKind::Morph => Some(0.0),
+            TargetKind::Morph | TargetKind::Tempo => Some(0.0),
         }
     }
     fn apply(&mut self, m: &MacroTarget, x: f64) -> Result<(), String> {
@@ -1330,6 +1334,7 @@ impl Drive for SnapshotDrive<'_, '_> {
                 }
             }
             TargetKind::Morph => c.morph(self.reach, m.scene_from, m.scene_to, x)?,
+            TargetKind::Tempo => {} // the Session's own drive sets it, at the next service()
             TargetKind::Macro => {}
         }
         Ok(())
@@ -1474,21 +1479,11 @@ impl Session {
     /// measured from its rest (so it does not drag back a value another input was left at), and then follows it, back to
     /// its rest when released; an input that stays where it is left takes over at once. A control alone is played as it
     /// came. Whether it played something.
+    /// The panel's buttons with a function of their own (record, play, stop, TEMPO, WRITE while SHIFT is held) do it first.
     // shortcut: on the control thread (the C++ plays it on the host's panel thread, under the controller input's lock);
     // a host's panel thread hands its controls over as the MIDI threads do (MidiQueue) once a Rust host has a panel.
     pub fn controller_control(&mut self, control: &str, mut input: ControlInput) -> bool {
-        if control == "record" {
-            // The press toggles a take (service() does it); a release does nothing.
-            let press = input.kind == InputKind::Switch && input.value >= 0.5;
-            self.recording.pressed |= press;
-            return press;
-        }
-        if matches!(control, "play" | "stop") {
-            // On the press, as the app's Play and Stop; a release plays nothing.
-            let press = input.kind == InputKind::Switch && input.value >= 0.5;
-            if press {
-                self.set_playing(control == "play");
-            }
+        if let Some(press) = self.function_button(control, input) {
             return press;
         }
         let c = &mut self.controller;
@@ -1526,12 +1521,39 @@ impl Session {
         played
     }
 
+    /// A panel button with a function of its own, on the press as the app's own buttons: whether it was one; none when the
+    /// control is not such a button. A release does nothing.
+    fn function_button(&mut self, control: &str, input: ControlInput) -> Option<bool> {
+        let press = input.kind == InputKind::Switch && input.value >= 0.5;
+        let c = &mut self.controller;
+        match control {
+            "record" => self.recording.pressed |= press, // toggles a take (service() does it)
+            "play" | "stop" if press => self.set_playing(control == "play"),
+            "play" | "stop" => {}
+            // The UI opens its tempo popup and taps: each press is timed here, not when the UI hears of it (#471).
+            "tempo" if press => {
+                *c.navigation.entry("tempo".to_owned()).or_insert(0) += 1;
+                let at = i64::try_from(c.born.elapsed().as_millis()).unwrap_or(i64::MAX);
+                c.navigation.insert("tempoAt".to_owned(), at);
+            }
+            "tempo" => {}
+            // Back to what was written: the UI reloads the Performance, asking first when there are unsaved edits (#333).
+            "write" if c.shift && press => *c.navigation.entry("reload".to_owned()).or_insert(0) += 1,
+            "shift" => {
+                c.shift = press;
+                return None; // it may be assigned as any button
+            }
+            _ => return None,
+        }
+        Some(press)
+    }
+
     /// ControllerInput::control(name, input, navigation): in list mode (`controllers.view` `lists: true`) the control
     /// does not play and always records its navigation; outside list mode it plays first and records navigation only if
     /// nothing played it.
     pub fn controller_control_with_navigation(&mut self, control: &str, input: ControlInput, navigation: Navigation) -> bool {
-        if matches!(control, "record" | "play" | "stop") {
-            return self.controller_control(control, input);
+        if let Some(press) = self.function_button(control, input) {
+            return press;
         }
         let lists = self.controller.lists;
         let played = if lists { false } else { self.controller_control(control, input) };
@@ -1786,7 +1808,7 @@ impl Session {
             known.insert(id, false); // while being worked out: a loop plays no control live
             let all = s.controls.list.iter().find(|m| m.id == id).is_none_or(|m| {
                 m.targets.iter().all(|t| match t.kind {
-                    TargetKind::Parameter | TargetKind::Morph => true,
+                    TargetKind::Parameter | TargetKind::Morph | TargetKind::Tempo => true,
                     TargetKind::Macro => live(s, t.macro_id, known),
                     TargetKind::SendLevel => s.live_send(t.part, t.bus),
                     _ => s.live_fader(t.part),
@@ -2213,6 +2235,36 @@ mod tests {
         assert!(!session.controller_control_with_navigation("stop", press(0.0), mv) && session.shared.playing.load(SeqCst), "a release plays nothing");
         assert!(session.controller_control_with_navigation("stop", press(1.0), mv) && !session.shared.playing.load(SeqCst));
         assert_eq!(session.controller_state().navigation.get("move:0"), Some(&6));
+        Ok(())
+    }
+
+    /// TEMPO counts its presses and says when the last was; SHIFT with WRITE counts a reload, WRITE alone is any button's
+    /// (#471, #333). In list mode too.
+    #[test]
+    fn tempo_and_shift_write_are_counted_for_the_ui() -> Result<(), String> {
+        let mut session = Session::new(48_000.0, 128)?;
+        let switch = |value| ControlInput { kind: InputKind::Switch, value };
+        let get = |s: &Session, key: &str| s.controller_state().navigation.get(key).copied();
+        assert_eq!((get(&session, "tempo"), get(&session, "tempoAt"), get(&session, "reload")), (None, None, None), "nothing before a press");
+        assert!(session.controller_control("tempo", switch(1.0)));
+        assert!(!session.controller_control("tempo", switch(0.0)), "a release does nothing");
+        let first = get(&session, "tempoAt").ok_or("no time of the press")?;
+        std::thread::sleep(std::time::Duration::from_millis(30));
+        session.set_control_view(ControlView { lists: Some(true), ..ControlView::default() })?;
+        assert!(session.controller_control_with_navigation("tempo", switch(1.0), Navigation::default()));
+        assert_eq!(get(&session, "tempo"), Some(2));
+        let apart = get(&session, "tempoAt").unwrap_or(0) - first;
+        assert!((30..5000).contains(&apart), "{apart} ms between presses 30 ms apart");
+
+        assert!(!session.controller_control("write", switch(1.0)), "WRITE alone plays nothing unless assigned");
+        assert_eq!(get(&session, "reload"), None);
+        session.controller_control("shift", switch(1.0));
+        assert!(session.controller_control("write", switch(1.0)));
+        session.controller_control("write", switch(0.0));
+        assert_eq!(get(&session, "reload"), Some(1));
+        session.controller_control("shift", switch(0.0));
+        assert!(!session.controller_control("write", switch(1.0)), "SHIFT let go");
+        assert_eq!(get(&session, "reload"), Some(1));
         Ok(())
     }
 

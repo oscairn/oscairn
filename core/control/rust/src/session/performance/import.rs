@@ -950,6 +950,7 @@ impl Session {
                         target.scene_from = f;
                         target.scene_to = g;
                     }
+                    "tempo" => target.kind = TargetKind::Tempo,
                     _ => return Err(bad("invalid control target kind")),
                 }
                 if !rpc::curve_from(field(t, "curve")?, &mut target) {

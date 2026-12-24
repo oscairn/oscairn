@@ -2,8 +2,8 @@
 //
 // The device readers' Rust port against the C++ (devices/roland-fantom0/src/DeviceReaders.cpp): the same inputs
 // through both, keyboardInputs() and panelLamps()'s resolution compared. The C++'s answers are recorded
-// (tests/recorded/device_readers.txt); nothing touches a real device, and the map is the shipped one
-// (panels/fantom-07.json), read by the C++ PanelMap::parse and by the Rust parser.
+// (tests/recorded/device_readers.txt); nothing touches a real device, and the map is the one shipped then
+// (tests/recorded/fantom-07.json), read by the C++ PanelMap::parse and by the Rust parser.
 //
 // The C++ panelLamps sends through a BmcLamps whose bucket starts full at 200 and refills on the steady
 // clock; the Rust Lamps takes the time as a parameter. This keeps every call's distinct changes small
@@ -19,9 +19,14 @@ mod recorded;
 /// What the C++ answered (tests/recorded/device_readers.txt, core/test-support/recorded.rs).
 static CPP: recorded::Recorded = recorded::Recorded::new(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/recorded/device_readers.txt"));
 
-/// The shipped map, which the oracle reads with the C++ parser.
+/// The shipped map, by which the C++ was asked.
 fn map_path() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../panels/fantom-07.json")
+}
+
+/// The map as it was when the C++ answered: the shipped one may change.
+fn recorded_map() -> PanelMap {
+    PanelMap::parse(include_str!("recorded/fantom-07.json")).expect("the map parses")
 }
 
 /// The oracle's output for `input` on stdin, in `mode`.
@@ -63,7 +68,7 @@ fn record(set: &[LampSet]) -> String {
 /// The same lamp-set records through both, compared line by line. One `Lamps` is kept across every call,
 /// as the C++ panelLamps keeps one BmcLamps, so a lamp already at a level sends nothing on the next call.
 fn differential(name: &str, sets: &[Vec<LampSet>]) {
-    let map = PanelMap::parse(&std::fs::read_to_string(map_path()).expect("the shipped map")).expect("the map parses");
+    let map = recorded_map();
     let mut input = format!("{}\n", sets.len());
     for set in sets {
         input.push_str(&record(set));
@@ -147,13 +152,17 @@ fn panel_lamps_resolution_is_equal() {
     let map = PanelMap::parse(&std::fs::read_to_string(map_path()).unwrap()).unwrap();
     assert_eq!(resolve_lamps(&map, &[dec.clone(), inc.clone()]), (vec![], vec!["dec".to_string(), "inc".to_string()]));
     differential("DEC and INC", &[vec![dec, inc]]);
+    // TEMPO by on and off, which blinks it on the beat (#471): its green lamp, since the recorded map.
+    let mut tempo = lamp("tempo");
+    tempo.on = true;
+    assert_eq!(resolve_lamps(&map, &[tempo]), (vec![(1, 150)], vec![]));
 
     // At least 200 generated hostile inputs: garbage controls, out-of-range numbers and levels, colors
     // on controls with and without colored lamps, and the empty set, all against the real map. The C++
     // BmcLamps bucket starts full at 200 and refills on the steady clock; the calls run in microseconds,
     // so the cumulative distinct pairs requested are capped below 150 (inputs past the cap become empty)
     // to keep the C++ from refusing. A refused call throws in the C++ and is not a resolution difference.
-    let map = PanelMap::parse(&std::fs::read_to_string(map_path()).expect("the shipped map")).expect("the map parses");
+    let map = recorded_map();
     let mut hostile: Vec<Vec<LampSet>> = Vec::new();
     let names = ["button:1", "button:101", "pad:1", "pad:9", "tempo", "nope", "", "BUTTON:1", "pad:1x", "pad:-1", "pad:01", "encoder:1"];
     let mut seed = 0x1234_5678u64;

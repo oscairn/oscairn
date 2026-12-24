@@ -1743,7 +1743,8 @@
             "partMute",
             "control",
             "morph",
-            "sendLevel"
+            "sendLevel",
+            "tempo"
           ]
         },
         "node": {

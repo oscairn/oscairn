@@ -329,7 +329,7 @@ controls.txt
   45 ["Expected a number"]
   47 ["targets is an array"]
   49 ["Expected named parameters"]
-  51 ["kind is parameter, partLevel, partMute, sendLevel, control or morph"]
+  51 [["kind is parameter, partLevel, partMute, sendLevel, control or morph", "kind is parameter, partLevel, partMute, sendLevel, control, morph or tempo"]]
   53 ["Unknown node"]
   55 ["not a writable parameter"]
   57 ["a target's start and end are within -2..3"]

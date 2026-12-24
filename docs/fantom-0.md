@@ -1462,8 +1462,12 @@ one that fails. The profile's `inputKeys` says which:
 ```
 
 The app passes it to the engine it starts, and `engine-args.py` to the headless one
-(`--input-keys gpio-keys --input-key-map 139=menu,152=tempo,157=write`). Like the other fixed
-controls, they play nothing yet ([What it does not do yet](#what-it-does-not-do-yet)). Tested
+(`--input-keys gpio-keys --input-key-map 139=menu,152=tempo,157=write`). What they do, in the
+Rust control layer: **TEMPO** opens the Rust UI's tempo popup and taps the tempo there
+([control protocol](control-protocol.md), `controllers.get`'s `tempo`), and its lamp blinks on the beat while the
+transport plays; **SHIFT + WRITE** reloads the open Performance from its saved files, asking first when it has
+unsaved edits (Reload fresh, `performance.reload`). WRITE alone and MENU play nothing yet
+([What it does not do yet](#what-it-does-not-do-yet)). Tested
 on `struct input_event` records through a pipe (`devices-input-keys`, Linux; the unit's kernel
 has no uinput); not yet run on the unit. MENU held at power-on is still read on its own, by
 `oscairn-key-held`, before the engine starts ([Starting at power-on](#starting-at-power-on)).

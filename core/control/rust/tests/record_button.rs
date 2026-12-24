@@ -14,7 +14,7 @@ fn the_record_button_toggles_a_take_and_its_lamp() -> Res {
     let lit = Arc::new(Mutex::new(Vec::new()));
     let seen = lit.clone();
     s.set_lamp_host(Some(Box::new(move |lamps: &[Lamp]| {
-        seen.lock().map_err(|e| e.to_string())?.extend(lamps.iter().map(|l| (l.control.clone(), l.on)));
+        seen.lock().map_err(|e| e.to_string())?.extend(lamps.iter().filter(|l| l.control == "record").map(|l| (l.control.clone(), l.on)));
         Ok(Lamps { supported: true, ..Lamps::default() })
     })));
     let lamps = || lit.lock().map(|mut l| std::mem::take(&mut *l)).unwrap_or_default();
@@ -80,6 +80,6 @@ fn a_device_without_a_record_lamp_answers_unknown() -> Res {
     s.record_stop(take).map_err(|e| format!("{e:?}"))?;
     block(&mut s, FRAMES)?;
     let asked = asked.lock().map_err(|e| e.to_string())?;
-    assert!(!asked.is_empty() && asked.iter().all(|c| c == "record"), "only the record lamp is asked for: {asked:?}");
+    assert!(asked.iter().any(|c| c == "record") && asked.iter().all(|c| c == "record" || c == "tempo"), "only the record and tempo lamps are asked for: {asked:?}");
     Ok(())
 }

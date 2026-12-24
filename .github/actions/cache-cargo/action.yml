@@ -1,0 +1,69 @@
+name: Cargo cache
+description: >
+  The crates.io crates (and std, where a sanitizer builds it) one job compiles, docs/releasing.md "The build caches". Phase restore
+  after the Rust release is installed and before configuring; phase save as the job's last step, only when all before it passed (a half
+  filled entry would stay until a lock file changes): it takes our own crates out of the build folder first. They are always compiled again, a fresh checkout's files being newer, and are most of its size.
+
+inputs:
+  phase:
+    description: restore, or save
+    required: true
+  enabled:
+    description: 'false: use no cache at all (as in cache-build)'
+    default: 'true'
+  name:
+    description: The job's name in the key (one per job; a sanitizer its own)
+    required: true
+
+runs:
+  using: composite
+  steps:
+    - name: Choose the cache key
+      if: inputs.enabled == 'true' && inputs.phase == 'restore'
+      shell: bash
+      run: |
+        version=$(sed -n 's/^set(OSCAIRN_RUST_VERSION \([0-9.]*\))$/\1/p' CMakeLists.txt)
+        locks="${{ hashFiles('core/Cargo.lock', 'core/Cargo.toml', 'ui/Cargo.lock', 'ui/Cargo.toml') }}"
+        echo "OSCAIRN_CRATES_KEY=crates-${{ inputs.name }}-$RUNNER_OS-$RUNNER_ARCH-$version-lto-${CARGO_PROFILE_RELEASE_LTO:-manifest}-$locks" >> "$GITHUB_ENV"
+
+    - name: Restore
+      id: restore
+      if: inputs.enabled == 'true' && inputs.phase == 'restore'
+      uses: actions/cache/restore@v4
+      with:
+        path: |
+          ~/.cargo/registry/index
+          ~/.cargo/registry/cache
+          build/*-cargo
+        key: ${{ env.OSCAIRN_CRATES_KEY }}
+
+    - name: Remember what was restored
+      if: inputs.enabled == 'true' && inputs.phase == 'restore'
+      shell: bash
+      run: echo "OSCAIRN_CRATES_HIT=${{ steps.restore.outputs.cache-hit }}" >> "$GITHUB_ENV"
+
+    - name: Take our own crates out
+      if: inputs.enabled == 'true' && inputs.phase == 'save' && env.OSCAIRN_CRATES_HIT != 'true'
+      shell: bash
+      run: |
+        set -eu
+        version=$(sed -n 's/^set(OSCAIRN_RUST_VERSION \([0-9.]*\))$/\1/p' CMakeLists.txt)
+        triple=$(rustc "+$version" -vV | sed -n 's/^host: //p')
+        for dir in build/*-cargo; do
+          manifest=core/Cargo.toml
+          [ "$dir" != build/ui-cargo ] || manifest=ui/Cargo.toml
+          # cargo's folders for a build with --target and for one without
+          cargo "+$version" clean --quiet --workspace --release --locked --manifest-path "$manifest" --target-dir "$dir"
+          cargo "+$version" clean --quiet --workspace --release --locked --manifest-path "$manifest" --target-dir "$dir" --target "$triple"
+        done
+        du -shc build/*-cargo | tail -1
+
+    - name: Save
+      if: inputs.enabled == 'true' && inputs.phase == 'save' && env.OSCAIRN_CRATES_HIT != 'true'
+      uses: actions/cache/save@v4
+      with:
+        path: |
+          ~/.cargo/registry/index
+          ~/.cargo/registry/cache
+          build/*-cargo
+        key: ${{ env.OSCAIRN_CRATES_KEY }}

@@ -139,6 +139,15 @@ jobs:
           variant: release
           ccache-size: 300M
 
+      # Linux only: the self-hosted Mac keeps its own downloads, and its uplink is slow.
+      - name: Restore the crates
+        if: runner.os == 'Linux'
+        uses: ./.github/actions/cache-cargo
+        with:
+          phase: restore
+          enabled: ${{ github.event.inputs.cache != 'false' && vars.OSCAIRN_CI_CACHE != 'off' }}
+          name: ci-build
+
       - name: Configure
         run: >
           cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DOSCAIRN_LV2=ON
@@ -163,6 +172,14 @@ jobs:
           phase: pack
           name: build-${{ matrix.os }}
           dir: build
+
+      - name: Save the crates
+        if: runner.os == 'Linux'
+        uses: ./.github/actions/cache-cargo
+        with:
+          phase: save
+          enabled: ${{ github.event.inputs.cache != 'false' && vars.OSCAIRN_CI_CACHE != 'off' }}
+          name: ci-build
 
   build-and-test:
     # Shard 0 of each OS also runs the checks that need the build but no test number (the production tests below).
@@ -415,13 +432,28 @@ jobs:
       - name: Install Ninja
         run: sudo rm -f /etc/apt/sources.list.d/microsoft-prod.list && sudo apt-get update && sudo apt-get install -y ninja-build liblilv-dev lv2-dev libsndfile1-dev libsamplerate0-dev
       - name: Install Rust 1.95.0 (samplepack's pinned release) and std's source, which is built with the sanitizer
-        run: tools/install-rust.sh && rustup component add rust-src --toolchain 1.95.0
+        # its files dated before any build: rustup dates them now, and cargo would build the std restored below again
+        run: |
+          tools/install-rust.sh && rustup component add rust-src --toolchain 1.95.0
+          find "$(rustc +1.95.0 --print sysroot)/lib/rustlib/src" -exec touch -h -t 200001010000 {} +
+      - name: Restore the crates
+        uses: ./.github/actions/cache-cargo
+        with:
+          phase: restore
+          enabled: ${{ github.event.inputs.cache != 'false' && vars.OSCAIRN_CI_CACHE != 'off' }}
+          name: ci-rust-sanitizer-${{ matrix.sanitizer }}
       - name: Build
         run: |
           cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DOSCAIRN_LV2=ON -DOSCAIRN_RUST_SANITIZER=${{ matrix.sanitizer }}
           cmake --build build
       - name: Test
         run: ctest --test-dir build --output-on-failure --no-tests=error -R '^(engine-core-cargo|control-rust(-socket)?|control-replay-(rust|socket)|control-envelope-fuzz)$'
+      - name: Save the crates
+        uses: ./.github/actions/cache-cargo
+        with:
+          phase: save
+          enabled: ${{ github.event.inputs.cache != 'false' && vars.OSCAIRN_CI_CACHE != 'off' }}
+          name: ci-rust-sanitizer-${{ matrix.sanitizer }}
 
   daw-formats:
     # The DAW plugin as VST3 and, on macOS, AU (RFC 0047 steps 3 and 4), built through clap-wrapper (OSCAIRN_DAW_FORMATS),
@@ -499,6 +531,12 @@ jobs:
       - name: Install Rust 1.95.0 (samplepack's pinned release)
         shell: bash
         run: tools/install-rust.sh
+      - name: Restore the crates
+        uses: ./.github/actions/cache-cargo
+        with:
+          phase: restore
+          enabled: ${{ github.event.inputs.cache != 'false' && vars.OSCAIRN_CI_CACHE != 'off' }}
+          name: ci-windows
       - name: Configure
         run: >
           cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
@@ -535,6 +573,12 @@ jobs:
           if-no-files-found: error
       - name: Install, change and uninstall with it (on stand-ins)
         run: python tools/installer/test_installers.py --setup
+      - name: Save the crates
+        uses: ./.github/actions/cache-cargo
+        with:
+          phase: save
+          enabled: ${{ github.event.inputs.cache != 'false' && vars.OSCAIRN_CI_CACHE != 'off' }}
+          name: ci-windows
 
   clap-host-replay-arm:
     # The Rust CLAP host against the deleted C++ host's recorded vectors for Linux-aarch64 (core/clap-host/tests/vectors),
@@ -637,6 +681,12 @@ jobs:
         run: sudo rm -f /etc/apt/sources.list.d/microsoft-prod.list && sudo apt-get update && sudo apt-get install -y ninja-build libasound2-dev libcurl4-openssl-dev libsndfile1-dev libsamplerate0-dev python3-jsonschema xvfb
       - name: Install Rust 1.95.0 (samplepack's pinned release)
         run: tools/install-rust.sh
+      - name: Restore the crates
+        uses: ./.github/actions/cache-cargo
+        with:
+          phase: restore
+          enabled: ${{ github.event.inputs.cache != 'false' && vars.OSCAIRN_CI_CACHE != 'off' }}
+          name: ci-control-rust
       - name: Build
         run: |
           cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DOSCAIRN_ENGINE=ON
@@ -658,6 +708,12 @@ jobs:
       - name: Test fetching over HTTPS
         # No other job builds hosts/audio on Linux with its tests: the web transport.
         run: ctest --test-dir build --output-on-failure --no-tests=error -R '^audio-rust$'
+      - name: Save the crates
+        uses: ./.github/actions/cache-cargo
+        with:
+          phase: save
+          enabled: ${{ github.event.inputs.cache != 'false' && vars.OSCAIRN_CI_CACHE != 'off' }}
+          name: ci-control-rust
 
   result:
     # Passes when every job above passed or was skipped for a change that cannot matter to it; fails if one failed,

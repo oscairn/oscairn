@@ -23,7 +23,8 @@ endorsed by Roland, and this repository holds none of Roland's files.
 
 **How it runs.** Oscairn is a bundle in a folder of its own, started in Roland's app's place. It brings its own
 system libraries and does not replace Roland's kernel, boot loader or firmware. To start at power-on it needs one line
-added to Roland's start script. Pressing TEMPO while the FANTOM picture shows at power-on starts Roland's app
+added to Roland's start script. A [USB installer](devices/roland-fantom-0/usb-install.md) puts both in place; it has not
+been run on a keyboard yet. Pressing TEMPO while the FANTOM picture shows at power-on starts Roland's app
 instead ([starting at power-on](fantom-0.md#starting-at-power-on)).
 
 **What works on the FANTOM-07:** the keys, the touch screen, the panel's sliders, knobs, wheels and pads, the sustain
@@ -47,7 +48,7 @@ The measurements behind this are in [running on a FANTOM-0](fantom-0.md).
 
 Check yours under MENU › SYSTEM › INFO before you begin. On 1.50:
 
-- **Root access.** Installing Oscairn needs root over SSH. The
+- **Root access.** Installing Oscairn by hand needs root over SSH. The
   [published installer](https://github.com/oscairn/RolandRevEng/blob/main/packages/README.md) is for 1.08 only.
   Support for 1.50 is [proposed](https://github.com/oscairn/RolandRevEng/pull/3) and has run only in a container
   against the 1.50 files.

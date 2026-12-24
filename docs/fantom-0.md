@@ -878,8 +878,9 @@ with `oscairn-fantom-start` and entered with `start-chroot.sh`. The hook is the 
 owner adds to Roland's start script, ahead of Roland's own ([Starting at
 power-on](#starting-at-power-on)); it runs `oscairn-fantom-boot` through the link
 `/home/root/oscairn-current`, which names the bundle in use. Nothing of Roland's is replaced,
-flashed or removed, and the hook is the only change to a Roland file. There is no installer
-yet for the first bundle: that is done by hand, as root ([Bringing up a fresh unit](#bringing-up-a-fresh-unit)).
+flashed or removed, and the hook is the only change to a Roland file. The first
+bundle is installed from a USB drive ([the USB installer](devices/roland-fantom-0/usb-install.md); tested off the unit,
+not yet run on one) or by hand, as root ([Bringing up a fresh unit](#bringing-up-a-fresh-unit)).
 
 **The signed update** (built, tested off the unit, not yet run on one;
 [RFC 0028](rfcs/0028-system-image-updates-boot-and-power.md#installing-one-on-the-fantom)) needs the
@@ -945,7 +946,8 @@ content as the old one's.
 
 `start-chroot.sh` mounts the folder that `/home/root/oscairn-boot/data-folder` names as the bundle's
 data folder, and `stop-chroot.sh` unmounts it first; then every bundle uses the one folder and an update
-copies nothing. Not yet done on a unit. The move, once, with Oscairn stopped (`oscairn-fantom-stop --panel`,
+copies nothing. Not yet done on a unit. The [USB installer](devices/roland-fantom-0/usb-install.md) sets this up, on
+a fresh unit and over an existing install. By hand, the move, once, with Oscairn stopped (`oscairn-fantom-stop --panel`,
 which unmounts everything), on a bundle whose `start-chroot.sh` knows the file:
 
 ```sh
@@ -962,7 +964,8 @@ into the content. A bundle whose own data folder holds content does not start wh
 
 ### Bringing up a fresh unit
 
-For a new or replacement FANTOM-07, in this order. Each step is done by hand as root over SSH.
+For a new or replacement FANTOM-07, in this order. Each step is done by hand as root over SSH; the
+[USB installer](devices/roland-fantom-0/usb-install.md) does steps 5 and 6 without SSH.
 Nothing of Roland's is changed except the one hook line in `go.sh`. The bundle-swap scripts
 expect a running bundle, so the first install is done by hand.
 

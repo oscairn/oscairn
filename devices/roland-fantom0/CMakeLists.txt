@@ -55,6 +55,13 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     # The system's USB drives in the bundle (#836).
     add_test(NAME devices-fantom-chroot COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/tests/fantom_chroot.sh ${PROJECT_SOURCE_DIR}/os/buildroot/board/fantom-bundle/overlay)
     set_tests_properties(devices-fantom-chroot PROPERTIES TIMEOUT 30)
+    # The USB installer (#847), made by usb-installer/build.py from an update signed with the package tests' oscairn-sign.
+    find_package(Python3 COMPONENTS Interpreter QUIET)
+    if(Python3_Interpreter_FOUND AND NOT CMAKE_CROSSCOMPILING)
+        add_test(NAME devices-fantom-usb-install COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/tests/fantom_usb_install.sh ${CMAKE_CURRENT_SOURCE_DIR}/usb-installer
+            ${CMAKE_CURRENT_SOURCE_DIR}/bundle ${CMAKE_BINARY_DIR}/package-cargo/release/oscairn-sign ${Python3_EXECUTABLE})
+        set_tests_properties(devices-fantom-usb-install PROPERTIES TIMEOUT 120)
+    endif()
 endif()
 
 if(OSCAIRN_ROLAND_FANTOM0)

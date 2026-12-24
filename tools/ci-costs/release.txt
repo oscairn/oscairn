@@ -24,6 +24,7 @@ devices-fantom-start-boot 77
 devices-fantom-start-start 72
 devices-fantom-start-supervisor 91
 devices-fantom-update 10
+devices-fantom-usb-install 12
 engine-core-cargo 143
 handoff-bench 3
 log-rust 4

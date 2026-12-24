@@ -278,6 +278,7 @@ pub const NOTE_QUEUE: usize = 128; // Session::noteQueueCapacity
 const BUILT_IN_SOURCE: u8 = 0; // note_zone.h's builtInSource
 const UNTAGGED_SOURCE: u8 = 0xFF; // note_zone.h's untaggedSource
 const MAX_SOURCES: usize = 64; // note_zone.h's maxSources
+const PEDALS: [u8; 3] = [64, 66, 67]; // sustain, sostenuto, soft: the controllers a route holds by source
 pub const MAX_INPUT_EVENTS: usize = 256; // Session::maxInputEvents
 pub const MAX_CLOCK_EVENTS: usize = 1024; // Session::maxClockEvents
 const MAX_MIDI_OUT: usize = 1024 + 8; // Graph::maxMidiOut and the clock's
@@ -387,6 +388,8 @@ struct Shared {
     ignored_sources: AtomicU64,
     // The keys held on each source (Session::heldKeys_), two words a source: the audio thread's holdKeys writes them.
     held_keys: [AtomicU64; MAX_SOURCES * 2],
+    /// Each source's pedals down (CC 64, 66, 67), a bit a channel: what a source that goes away is made to let go.
+    held_pedals: [AtomicU64; MAX_SOURCES],
     // engine.timing's callback histograms (block_times, audio thread) and the device start (audio_started).
     timing: Arc<workers::CallbackTiming>,
     meter_state: Arc<meters::MeterShared>,
@@ -946,6 +949,7 @@ impl Session {
             clock_ports: AtomicU64::new(0),
             ignored_sources: AtomicU64::new(0),
             held_keys: std::array::from_fn(|_| AtomicU64::new(0)),
+            held_pedals: std::array::from_fn(|_| AtomicU64::new(0)),
             timing: Arc::new(workers::CallbackTiming::default()),
             meter_state: Arc::new(meters::MeterShared::default()),
         });
@@ -2304,6 +2308,20 @@ impl Session {
         };
         Ok(self.enqueue(&Event::note(on, key as i16, velocity, 0, channel as i16, 0), source))
     }
+    /// MIDI inputs that went away (a controller unplugged mid-song) let go of the keys and pedals they held: their own
+    /// releases will never come. A queue too full for them panics the input, which releases as well.
+    pub(super) fn release_sources(&mut self, gone: &[u8]) {
+        let held = self.held_notes();
+        for &source in gone {
+            for &key in held.iter().filter(|(s, _)| *s == source).flat_map(|(_, keys)| keys) {
+                self.enqueue(&Event::note(false, i16::from(key), 0.0, 0, -1, 0), source);
+            }
+            let down = self.shared.held_pedals.get(source as usize).map_or(0, |word| word.load(Relaxed));
+            for bit in (0..48u8).filter(|bit| down >> bit & 1 != 0) {
+                self.enqueue(&Event::midi(0xb0 | bit % 16, PEDALS[usize::from(bit / 16)], 0, 0), source);
+            }
+        }
+    }
     fn enqueue(&mut self, event: &Event, source: u8) -> bool {
         let s = &self.shared;
         let head = s.note_head.load(Relaxed);
@@ -2464,7 +2482,7 @@ impl Session {
 
 /// Session::holdKeys (audio thread): a note entering the graph from a source, on or off in that source's keys; an
 /// untagged release (its input gone) lets go of the key on every source.
-fn hold_keys(held: &[AtomicU64; MAX_SOURCES * 2], event: &Event, source: u8) {
+fn hold_keys(held: &[AtomicU64; MAX_SOURCES * 2], pedals: &[AtomicU64; MAX_SOURCES], event: &Event, source: u8) {
     use clap_sys::events::{CLAP_CORE_EVENT_SPACE_ID, CLAP_EVENT_MIDI, CLAP_EVENT_NOTE_CHOKE, CLAP_EVENT_NOTE_OFF, CLAP_EVENT_NOTE_ON};
     const NOTE_SIZE: u32 = std::mem::size_of::<clap_sys::events::clap_event_note>() as u32;
     const MIDI_SIZE: u32 = std::mem::size_of::<clap_sys::events::clap_event_midi>() as u32;
@@ -2479,6 +2497,17 @@ fn hold_keys(held: &[AtomicU64; MAX_SOURCES * 2], event: &Event, source: u8) {
         match status & 0xf0 {
             0x90 => (i32::from(a), b > 0),
             0x80 => (i32::from(a), false),
+            0xb0 => {
+                if let (Some(pedal), Some(word)) = (PEDALS.iter().position(|&p| p == a), pedals.get(source as usize)) {
+                    let bit = 1u64 << (pedal * 16 + usize::from(status & 15));
+                    if b >= 64 {
+                        word.fetch_or(bit, Relaxed);
+                    } else {
+                        word.fetch_and(!bit, Relaxed);
+                    }
+                }
+                return;
+            }
             _ => return,
         }
     } else {
@@ -2733,7 +2762,7 @@ impl SessionAudio {
             count = kept;
         }
         for (event, &source) in self.merged.iter().zip(self.merged_sources.iter()).take(count) {
-            hold_keys(&s.held_keys, event, source);
+            hold_keys(&s.held_keys, &s.held_pedals, event, source);
         }
         let t = self.transport.current();
         s.status_playing.store(t.flags & clap_sys::events::CLAP_TRANSPORT_IS_PLAYING != 0, Relaxed);
@@ -2888,6 +2917,54 @@ mod tests {
         }
         assert_eq!(queued, NOTE_QUEUE);
         assert!(render(&mut session, 400)? == 0.0, "released by the lost note's panic");
+        Ok(())
+    }
+
+    // A controller pulled mid-song sends no note off and no pedal up: the Session lets go for it, of that input's alone.
+    #[test]
+    fn an_input_that_goes_away_lets_go_of_its_keys_and_pedals() -> Result<(), String> {
+        let mut session = Session::new(48000.0, 256)?;
+        let mut audio = session.take_audio().ok_or("no audio half")?;
+        let (mut left, mut right) = (vec![0f32; 256], vec![0f32; 256]);
+        let mut render = |session: &mut Session, blocks: u32, events: &[Event], sources: &[u8]| -> Result<f32, String> {
+            let mut peak = 0f32;
+            for b in 0..blocks {
+                session.service()?;
+                let (events, sources) = if b == 0 { (events, sources) } else { (&[][..], &[][..]) };
+                audio.process_with(&[], &[left.as_mut_ptr(), right.as_mut_ptr()], 256, events, &[], sources);
+                peak = left.iter().chain(&right).fold(0f32, |m, x| m.max(x.abs()));
+            }
+            Ok(peak)
+        };
+        let synth = std::env::var("OSCAIRN_TEST_PLUGIN").ok().filter(|p| !p.is_empty());
+        if let Some(synth) = &synth {
+            let node = session.add("synth", synth, "")?;
+            let part = session.add_part("Keys", PartInput::default(), None)?;
+            session.insert_into_part(part, 0, node, Default::default())?;
+            session.commit()?;
+        } else {
+            eprintln!("OSCAIRN_TEST_PLUGIN not set: the sound is not heard, only what is held");
+        }
+        let pad = |source| MidiEndpoint { kind: EndpointKind::Usb, source, name: format!("Pad {source}"), port: 0 };
+        session.set_midi_inputs(vec![pad(3), pad(4)]);
+        // Input 3 holds a key under its pedal on channel 2 and a key without; input 4 holds a key of its own.
+        let pedal = Event::midi(0xb1, 64, 127, 0);
+        render(&mut session, 1, &[pedal], &[3])?;
+        session.note_from(true, 60, 0.8, 1, "Pad 3")?;
+        session.note_from(true, 64, 0.8, 0, "Pad 3")?;
+        session.note_from(true, 67, 0.8, 0, "Pad 4")?;
+        render(&mut session, 8, &[], &[])?;
+        assert_eq!(session.held_notes(), [(3, vec![60, 64]), (4, vec![67])]);
+
+        session.set_midi_inputs(vec![pad(4)]);
+        render(&mut session, 2, &[], &[])?;
+        assert_eq!(session.held_notes(), [(4, vec![67])], "its keys are let go, the other input's held");
+        assert_eq!(session.shared.held_pedals[3].load(Relaxed), 0, "and its pedal");
+        if synth.is_some() {
+            assert!(render(&mut session, 8, &[], &[])? > 0.0, "the other input's note still sounds");
+            session.note_from(false, 67, 0.0, 0, "Pad 4")?;
+            assert!(render(&mut session, 400, &[], &[])? == 0.0, "nothing of the input gone hangs, by key or by pedal");
+        }
         Ok(())
     }
 

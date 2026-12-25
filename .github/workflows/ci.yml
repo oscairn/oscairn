@@ -734,11 +734,12 @@ jobs:
           cmake --build build --target oscairn-engine_build oscairn_package_sign oscairn_basic_synth kick-clap-fixture-normal
       - name: Trust a test authority
         # macOS 15 refuses to let `security authorizationdb` drop the password (-60005), so should the trust ask for one, this ends.
+        # basicConstraints comes from openssl's own settings: a second one, by -addext, makes macOS refuse all the authority signs.
         timeout-minutes: 5
         run: |
           test "$RUNNER_ENVIRONMENT" = github-hosted # the keychain of no machine that is kept
           ca="$RUNNER_TEMP/test-ca" && mkdir "$ca"
-          openssl req -x509 -newkey rsa:2048 -nodes -days 2 -subj '/CN=Oscairn test authority' -addext basicConstraints=critical,CA:TRUE \
+          openssl req -x509 -newkey rsa:2048 -nodes -days 2 -subj '/CN=Oscairn test authority' \
             -addext keyUsage=critical,keyCertSign -keyout "$ca/ca.key" -out "$ca/ca.pem"
           sudo security add-trusted-cert -d -r trustRoot -k /Library/Keychains/System.keychain "$ca/ca.pem"
           echo "OSCAIRN_TEST_CA=$ca" >> "$GITHUB_ENV"

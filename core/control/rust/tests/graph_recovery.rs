@@ -62,7 +62,8 @@ fn value(id: u32, value: f64) -> Value {
 fn setup(plugin_worker: &str) -> Res<Home> {
     let home = Home::new("recovery-data")?;
     place(plugin_worker, 0);
-    fixture_env("OSCAIRN_WORKER_BUDGET_US", Some("50000"));
+    // Under the 250 ms at which a block not finished is a hang. A runner held a worker past 50 ms, and its sound went silent for a block.
+    fixture_env("OSCAIRN_WORKER_BUDGET_US", Some("200000"));
     Ok(home)
 }
 

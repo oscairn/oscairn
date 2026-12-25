@@ -107,6 +107,17 @@ def rpc(path, method, params=None):
                     return reply['result']
 
 
+def play(path):
+    """A note held until the connection returned is closed: a client that goes lets go of its notes."""
+    s = sockets.socket(sockets.AF_UNIX, sockets.SOCK_STREAM)
+    s.settimeout(30)
+    s.connect(path)
+    s.sendall(b'{"jsonrpc":"2.0","id":1,"method":"notes.send","params":{"on":true,"key":60,"velocity":1.0}}\n')
+    reply = s.recv(65536)
+    assert b'"accepted":true' in reply, reply
+    return s
+
+
 def until(done, what, seconds=20):
     end = time.time() + seconds
     while time.time() < end:
@@ -171,7 +182,7 @@ def edits(display, placement, worker):
             window = lambda title: next((w for w in x.children(x.root) if x.name(w) == title and x.shown(w)), None)
             editor = lambda w: next(iter(x.children(w)), None)
             assert rpc(path, 'window.info', {'node': node})['available'], placement
-            rpc(path, 'notes.send', {'on': True, 'key': 60, 'velocity': 1.0})
+            held = play(path)
             time.sleep(0.3)
 
             def person():
@@ -218,6 +229,7 @@ def edits(display, placement, worker):
                 time.sleep(0.3)  # the values restored are played first
                 x.click(e, 80, 10)
                 until(lambda: gain() == 0.25, 'and edits')
+            held.close()
             assert process.poll() is None, 'the engine still runs'
         finally:
             process.terminate()

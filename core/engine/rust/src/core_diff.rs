@@ -573,13 +573,12 @@ fn run(seed: u32, blocks: u32, tape: &mut Tape, totals: &mut [u64; 3]) {
         // Now and then the plan is replaced: a connection leaves (retired, its pedals to those staying), the tap goes, the rest go on.
         if b % 500 == 499 && source_count != 0 {
             let gone = rng.below(source_count) as usize;
-            let mut remaining = [[0u8; 16]; 16];
+            let mut remaining: route::Pedals = [[[0; 16]; 16]; 3];
             for r in 0..source_count as usize {
                 if r != gone {
-                    let mut pedals = [[0u8; 16]; 16];
-                    // SAFETY: a live route and 256 writable bytes.
-                    unsafe { rust_core_route_pedals(side.routes[r], &mut pedals) };
-                    for (x, p) in remaining.iter_mut().flatten().zip(pedals.iter().flatten()) {
+                    // SAFETY: a live route.
+                    let pedals = unsafe { (*side.routes[r]).pedals };
+                    for (x, p) in remaining.iter_mut().flatten().flatten().zip(pedals.iter().flatten().flatten()) {
                         *x = (*x).max(*p);
                     }
                 }

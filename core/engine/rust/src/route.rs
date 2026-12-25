@@ -347,6 +347,10 @@ pub(crate) fn settle(rs: &mut Routes, route: Route, channel: i16, staying: impl 
     ok
 }
 
+/// The sustain, sostenuto and soft pedals' values, by port and channel, and the controller each is.
+pub type Pedals = [[[u8; 16]; 16]; 3];
+const PEDALS: [u8; 3] = [64, 66, 67];
+
 pub struct NoteRoute {
     slots: [Slot; SLOTS],
     volume: [f64; SLOTS], // each note's last volume expression, read only by a fade
@@ -355,7 +359,7 @@ pub struct NoteRoute {
     pub stolen: Bits,
     pub fading: Bits, // used, with a fade step or choke due (fade_at >= 0)
     ended: Bits,      // used, held keys whose voices the plugin ended (they keep their slots for their releases)
-    pub pedal: [[u8; 16]; 16],
+    pub pedals: Pedals,
     clap: [bool; 16],
     ports: u32,
     fade_frames: u32,
@@ -389,7 +393,7 @@ impl NoteRoute {
             stolen: Bits::default(),
             fading: Bits::default(),
             ended: Bits::default(),
-            pedal: [[0; 16]; 16],
+            pedals: [[[0; 16]; 16]; 3],
             clap: std::array::from_fn(|p| clap_ports >> p & 1 != 0),
             ports,
             fade_frames,
@@ -407,7 +411,7 @@ impl NoteRoute {
         &self.slots[i % SLOTS]
     }
     fn pedal_of(&self, s: &Slot) -> u8 {
-        self.pedal[usize::from(s.out & 15)][(s.channel & 15) as usize]
+        self.pedals[0][usize::from(s.out & 15)][(s.channel & 15) as usize]
     }
     pub fn takes_clap(&self, s: &Slot) -> bool {
         self.clap[usize::from(s.out & 15)]
@@ -419,7 +423,7 @@ impl NoteRoute {
         self.stolen = Bits::default();
         self.fading = Bits::default();
         self.ended = Bits::default();
-        self.pedal = [[0; 16]; 16];
+        self.pedals = [[[0; 16]; 16]; 3];
         self.held_keys = [0; 2];
         self.held_count = [0; 128];
         self.pedals_by = [[[0; PEDAL_SLOTS]; 16]; 3];
@@ -628,7 +632,7 @@ impl NoteRoute {
     }
     /// The connection leaves the plan: CLAP notes choked; MIDI cannot choke one pedal-held voice, so
     /// its channel is silenced rather than strand it; each pedal set to `remaining`'s; then empty.
-    pub fn retire(&mut self, remaining: &[[u8; 16]; 16], emit: &mut impl FnMut(&Event) -> bool) -> bool {
+    pub fn retire(&mut self, remaining: &Pedals, emit: &mut impl FnMut(&Event) -> bool) -> bool {
         let mut ok = true;
         let mut panic = [[false; 16]; 16];
         for i in self.used.iter() {
@@ -639,13 +643,15 @@ impl NoteRoute {
                 panic[usize::from(s.out & 15)][(s.channel & 15) as usize] = true;
             }
         }
-        for (p, (panic, pedal)) in panic.iter().zip(&self.pedal).enumerate() {
-            for (c, (&panic, &pedal)) in panic.iter().zip(pedal).enumerate() {
+        for (p, panic) in panic.iter().enumerate() {
+            for (c, &panic) in panic.iter().enumerate() {
                 if panic {
                     ok = emit(&Event::midi(0xb0 | c as u8, 120, 0, p as u16)) && ok;
                 }
-                if pedal != 0 {
-                    ok = emit(&Event::midi(0xb0 | c as u8, 64, remaining[p][c], p as u16)) && ok;
+                for (k, &controller) in PEDALS.iter().enumerate() {
+                    if self.pedals[k][p][c] != 0 {
+                        ok = emit(&Event::midi(0xb0 | c as u8, controller, remaining[k][p][c], p as u16)) && ok;
+                    }
                 }
             }
         }
@@ -657,10 +663,12 @@ impl NoteRoute {
         for i in self.used.iter() {
             emit(&self.release(i, 0, false));
         }
-        for p in self.pedal {
-            for (c, &value) in p.iter().enumerate() {
-                if value >= 64 {
-                    emit(&Event::midi(0xb0 | c as u8, 64, 0, 0));
+        for (ports, controller) in self.pedals.iter().zip(PEDALS) {
+            for p in ports {
+                for (c, &value) in p.iter().enumerate() {
+                    if value >= 64 {
+                        emit(&Event::midi(0xb0 | c as u8, controller, 0, 0));
+                    }
                 }
             }
         }
@@ -688,13 +696,13 @@ impl NoteRoute {
             } {
                 self.pedals_by[p][usize::from(channel)][usize::from(MAX_SOURCES)] = d[2];
                 self.pedals_sent[p][usize::from(channel)] = d[2];
+                self.pedals[p][usize::from(port)][usize::from(channel)] = d[2];
             }
             let (port16, channel16) = (port as i16, i16::from(channel));
             if kind == 0x90 || kind == 0x80 {
                 e = Event::note(kind == 0x90 && d[2] != 0, i16::from(d[1]), f64::from(d[2]) / 127.0, time, channel16, port16);
                 midi = true;
             } else if kind == 0xb0 && d[1] == 64 {
-                self.pedal[usize::from(port)][usize::from(channel)] = d[2];
                 if !self.clap[usize::from(port)] && d[2] < 64 {
                     for i in self.used.and_not(self.held).iter() {
                         let s = *self.slot(i);
@@ -894,13 +902,15 @@ pub fn route(rs: &mut Routes, me: Route, e: &Event, next_id: &mut u32, emit: &mu
             }
             _ => {}
         }
+        if let Some(p) = pedal {
+            r.pedals[p][usize::from(out)][usize::from(channel)] = value;
+        }
         let (port16, channel16) = (port as i16, i16::from(channel));
         e.set_u16(MIDI_PORT, out);
         if kind == 0x90 || kind == 0x80 {
             e = Event::note(kind == 0x90 && d[2] != 0, i16::from(d[1]), f64::from(d[2]) / 127.0, time, channel16, port16);
             midi = true;
         } else if kind == 0xb0 && d[1] == 64 {
-            r.pedal[usize::from(out)][usize::from(channel)] = value;
             if !r.clap[usize::from(out)] && value < 64 {
                 for i in r.used.and_not(r.held).iter() {
                     let s = r.slot(i);
@@ -1335,7 +1345,7 @@ mod tests {
         assert!(r.go(&Event::midi(0xb0, 64, 37, 0), None));
         assert!(r.out[5].kind() == MIDI && r.out[5].midi_bytes().1[2] == 37, "half-pedal value reaches plugin unchanged");
         let mut out = std::mem::take(&mut r.out);
-        assert!(r.route.retire(&[[91; 16]; 16], &mut |e| {
+        assert!(r.route.retire(&[[[91; 16]; 16]; 3], &mut |e| {
             out.push(*e);
             true
         }));
@@ -1524,7 +1534,7 @@ mod tests {
                     if next(500) == 0 {
                         r.route.clear();
                     } else if next(500) == 0 {
-                        r.route.retire(&[[0; 16]; 16], &mut emit);
+                        r.route.retire(&[[[0; 16]; 16]; 3], &mut emit);
                     } else {
                         r.route.fade(128, &mut emit);
                         r.route.advance(128);

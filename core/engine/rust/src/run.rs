@@ -12,7 +12,7 @@ use crate::budget::{Activity, F32};
 use crate::event::*;
 use crate::graph::ControlCurve;
 use crate::notes::{Key, Notes, Rendered, Timing};
-use crate::route::{self, control_event, Zones, AT_REST, RESET, UNTAGGED};
+use crate::route::{self, control_event, Pedals, Zones, AT_REST, RESET, UNTAGGED};
 use crate::{oscairn_plugins as Plugins, Channels, Mut, Route, Routes, Shared};
 use std::ptr::NonNull;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
@@ -403,10 +403,13 @@ impl Run {
                 let holding = staying.iter().map(|r| (r.route, r.channel));
                 for gone in old.steps[o].sources.iter().filter(|x| !staying.iter().any(|y| y.route == x.route)) {
                     // Its pedals go to what the routes staying hold.
-                    let mut remaining = [[0u8; 16]; 16];
+                    let on = |own: usize, channel: i16| if channel < 0 { own } else { channel as usize & 15 };
+                    let mut remaining: Pedals = [[[0; 16]; 16]; 3];
                     for r in staying {
-                        for (m, p) in remaining.as_flattened_mut().iter_mut().zip(rs[r.route].pedal.as_flattened()) {
-                            *m = (*m).max(*p);
+                        for (to, from) in remaining.as_flattened_mut().iter_mut().zip(rs[r.route].pedals.as_flattened()) {
+                            for (c, to) in to.iter_mut().enumerate() {
+                                *to = (0..16).filter(|&own| on(own, r.channel) == on(c, gone.channel)).fold(*to, |m, own| m.max(from[own]));
+                            }
                         }
                     }
                     let releases = &mut step.releases;

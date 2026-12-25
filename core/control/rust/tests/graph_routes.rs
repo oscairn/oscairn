@@ -4,8 +4,12 @@
 #![allow(clippy::panic, clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 mod common;
 use common::{fixtures, place, GraphRig, Home, Res};
+use oscairn_engine_core::context::{Engine, SoundContext};
 use oscairn_engine_core::graph::{Connection, MidiTap, Zone, GRAPH_INPUT, GRAPH_OUTPUT};
+use oscairn_engine_core::plugin::Plugin;
+use oscairn_engine_core::pool::Host;
 use oscairn_engine_core::Event;
+use std::sync::Arc;
 
 const RATE: f64 = 48000.0;
 
@@ -310,5 +314,79 @@ fn a_block_of_512_notes_and_a_block_of_512_releases_reach_the_plugin_without_dro
     assert_eq!(g.graph.event_drops(), 0, "a full block of 512 notes reaches the plugin without drops");
     run(&mut g, 512, &events(false));
     assert_eq!(g.graph.event_drops(), 0, "a full block of releases does too");
+    Ok(())
+}
+
+/// What `node` hears of the three pedals, as (controller, channel, value), in the block after an edit.
+struct PedalsHeard(u32, Vec<(u8, u8, u8)>);
+impl oscairn_engine_core::graph::Listener for PedalsHeard {
+    fn events(&mut self, node: u32, events: &[Event], emitted: bool) {
+        if node == self.0 && !emitted {
+            let midi = events.iter().filter(|e| e.space() == 0 && e.kind() == 10).map(|e| e.midi_bytes().1);
+            self.1.extend(midi.filter(|b| b[0] & 0xf0 == 0xb0 && matches!(b[1], 64 | 66 | 67)).map(|b| (b[1], b[0] & 15, b[2])));
+        }
+    }
+}
+fn pedals_heard(g: &mut GraphRig, node: u32) -> Vec<(u8, u8, u8)> {
+    let mut heard = PedalsHeard(node, Vec::new());
+    assert!(g.block_listening(512, &[], &mut heard).0, "the graph renders");
+    heard.1.sort_unstable();
+    heard.1
+}
+fn all_pedals_down() -> [Event; 3] {
+    [(64, 127), (66, 100), (67, 90)].map(|(controller, value)| Event::midi(0xb0, controller, value, 0))
+}
+
+// #881: a plugin that stays while a connection to it goes, as in a Performance switch, has the sustain, sostenuto and soft pedals where the
+// connections that stay hold them: here one that takes the sostenuto alone.
+#[test]
+fn a_plugin_kept_has_every_pedal_where_the_connections_that_stay_hold_it() -> Res {
+    let Some([synth, transpose]) = fixtures(["OSCAIRN_TEST_PLUGIN", "OSCAIRN_TEST_TRANSPOSE"]) else { return Ok(()) };
+    let _home = Home::new("graph-routes-pedals")?;
+    place("", 0);
+    let mut g = GraphRig::new(RATE, 512)?;
+    let (between, s) = (g.graph.add(&transpose, "")?, g.graph.add(&synth, "")?);
+    notes(&mut g, GRAPH_INPUT, between, &[zone([0, 127], 0xffff).hearing(!0, 0b01_00_01, 0)])?; // no sustain, no soft
+    notes(&mut g, between, s, &[])?;
+    notes(&mut g, GRAPH_INPUT, s, &[])?;
+    audio_out(&mut g, s)?;
+    commit(&mut g)?;
+    run(&mut g, 512, &all_pedals_down());
+    g.graph.disconnect_notes(GRAPH_INPUT, s);
+    commit(&mut g)?;
+    assert_eq!(pedals_heard(&mut g, s), [(64, 0, 0), (66, 0, 100), (67, 0, 0)]);
+    g.graph.disconnect_notes(between, s);
+    commit(&mut g)?;
+    assert_eq!(pedals_heard(&mut g, s), [(66, 0, 0)], "the last one lets go of what it held");
+    Ok(())
+}
+
+// Two sounds on one engine, each on its channel: a pedal one of them holds is not what the other's channel is set to.
+#[test]
+fn a_pedal_let_go_on_a_shared_engine_is_its_own_channels() -> Res {
+    let Some([synth, transpose]) = fixtures(["OSCAIRN_TEST_PLUGIN", "OSCAIRN_TEST_TRANSPOSE"]) else { return Ok(()) };
+    let _home = Home::new("graph-routes-pedals-shared")?;
+    place("", 0);
+    let mut g = GraphRig::new(RATE, 512)?;
+    let plugin = Arc::new(Host::wrap(Plugin::load(&synth, "", RATE, 512, false, 0, None).map_err(|f| f.message)?, RATE, 512));
+    let engine = Engine::new(plugin.clone(), SoundContext::bus_parameter(&plugin).ok_or("the Basic Synth cannot share")?);
+    plugin.set_active_outputs(0b111);
+    let mut node = |channel, bus| -> Res<u32> {
+        let sound = plugin.prepare_sound("Sound", &[], "", "", "", "", "").map_err(|f| f.message)?;
+        g.graph.add_host(Arc::new(Host::Context(SoundContext::new(engine.clone(), channel, bus, Some(sound), false)?)))
+    };
+    let (a, b) = (node(0, 1)?, node(1, 2)?);
+    let between = g.graph.add(&transpose, "")?;
+    notes(&mut g, GRAPH_INPUT, a, &[])?;
+    notes(&mut g, GRAPH_INPUT, between, &[])?;
+    notes(&mut g, between, b, &[])?;
+    audio_out(&mut g, a)?;
+    audio_out(&mut g, b)?;
+    commit(&mut g)?;
+    run(&mut g, 512, &all_pedals_down());
+    g.graph.disconnect_notes(GRAPH_INPUT, a);
+    commit(&mut g)?;
+    let heard = pedals_heard(&mut g, a);
+    assert_eq!(heard, [(64, 0, 0), (66, 0, 0), (67, 0, 0)], "b's pedals, on channel 1, stay down");
     Ok(())
 }

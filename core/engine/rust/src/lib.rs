@@ -281,7 +281,7 @@ pub unsafe extern "C" fn rust_core_route_shape(route: *const NoteRoute, ports: *
 #[cfg(test)]
 pub unsafe extern "C" fn rust_core_route_pedals(route: *const NoteRoute, pedals: *mut [[u8; 16]; 16]) {
     // SAFETY: the caller's contract: a live route and 256 writable bytes.
-    unsafe { *pedals = (*route).pedal };
+    unsafe { *pedals = (*route).pedals[0] };
 }
 
 /// # Safety
@@ -293,10 +293,10 @@ pub unsafe extern "C" fn rust_core_route_held_keys(route: *const NoteRoute, keys
 }
 
 /// # Safety
-/// `route` is a live route; `remaining` holds 256 bytes; `emit` is a valid callback for `context`.
+/// `route` is a live route; `remaining` holds 768 bytes; `emit` is a valid callback for `context`.
 #[cfg(test)]
-pub unsafe extern "C" fn rust_core_route_retire(route: *mut NoteRoute, remaining: *const [[u8; 16]; 16], emit: Emit, context: *mut c_void) -> bool {
-    // SAFETY: the caller's contract: a live route used by nothing else, 256 readable bytes.
+pub unsafe extern "C" fn rust_core_route_retire(route: *mut NoteRoute, remaining: *const route::Pedals, emit: Emit, context: *mut c_void) -> bool {
+    // SAFETY: the caller's contract: a live route used by nothing else, 768 readable bytes.
     let (route, remaining) = unsafe { (&mut *route, &*remaining) };
     route.retire(remaining, &mut emitter(emit, context))
 }

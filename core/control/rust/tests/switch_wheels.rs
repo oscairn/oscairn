@@ -72,7 +72,7 @@ fn a_new_performance_takes_the_wheels_where_they_are() -> Res {
     for (name, worker, hosts) in placements() {
         place(&worker, hosts);
         let mut g = GraphRig::new(RATE, FRAMES as u32)?;
-        g.graph.set_offline();
+        g.graph.set_offline(true)?;
         g.transport.set_playing(false);
         let first = g.plug(&synth, "", &[])?;
         g.render(FRAMES, 4, &[midi(UP)]);
@@ -120,7 +120,7 @@ fn a_restart_brings_no_bend_of_the_last_performance_back() -> Res {
     g.transport.set_playing(false);
     let first = g.plug(&synth, "", &[])?;
     let paced = |g: &mut GraphRig, nodes: &[u32]| {
-        g.graph.set_offline(); // every block waits for its worker
+        g.graph.set_offline(true)?; // every block waits for its worker
         bends(g, nodes)
     };
     g.render(FRAMES, 4, &[midi(UP)]);

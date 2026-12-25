@@ -2388,6 +2388,7 @@ impl App {
             Screen::Mixer => self.mixer.bar_tools(),
             Screen::Panel => self.panel.bar_tools(),
             Screen::Part => self.edit.bar_tools(),
+            Screen::Chain => self.chain.bar_tools(),
             Screen::Params => self.params.bar_tools().into_iter().chain(self.edit.bar_tools()).collect(),
             Screen::Library => self.library.bar_tools(),
             Screen::Settings => self.settings.bar_tools(),
@@ -2576,6 +2577,7 @@ impl App {
             Screen::Mixer => self.on_mixer(|m| m.bar_tool(i)),
             Screen::Panel => self.on_panel(|p| p.bar_tool(i)),
             Screen::Part => self.edit_tool(i),
+            Screen::Chain => self.on_chain(chain::Screen::tool),
             Screen::Params => match i.checked_sub(self.params.bar_tools().len()) {
                 Some(i) => self.edit_tool(i),
                 None => self.params_act(|p| p.tool(i)),
@@ -3294,6 +3296,7 @@ impl App {
                 self.go(Screen::Library);
                 self.library_from = Some(Screen::Chain);
             }
+            chain::Outcome::Prompt(title, text) => self.open_keyboard(Screen::Chain, &title, &text),
             chain::Outcome::Stay => {}
         }
     }
@@ -3542,6 +3545,8 @@ impl App {
             (Screen::Part, None) => self.on_part(part::Screen::not_entered),
             (Screen::Controls, Some(text)) => self.on_controls(|p| p.entered(&text)),
             (Screen::Controls, None) => self.on_controls(controls::Screen::not_entered),
+            (Screen::Chain, Some(text)) => self.on_chain(|c| c.entered(&text)),
+            (Screen::Chain, None) => self.on_chain(chain::Screen::not_entered),
             (Screen::Sounds, Some(text)) => self.on_sounds(|p| p.entered(&text)),
             (Screen::Sounds, None) => self.on_sounds(sounds::Screen::not_entered),
             (Screen::Scene, Some(text)) => self.on_scene(|p| p.entered(&text)),

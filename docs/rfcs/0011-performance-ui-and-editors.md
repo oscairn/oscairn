@@ -1,6 +1,6 @@
 # RFC 0011: Performance UI, routing views and plugin editors
 
-Status: in progress, 2026-11-01. Steps 1–4, undo and Play implemented (see [Progress](#progress)). Builds on the graph, note routes and parameter
+Status: in progress, 2026-11-01. Steps 1–4 and 7, undo and Play implemented (see [Progress](#progress)). Builds on the graph, note routes and parameter
 lanes that exist today ([architecture](../architecture.md#live-note-routes)), the planned
 controller-mapping service ([physical controls](../architecture.md#physical-controls-takeover-and-direct-position-access-planned))
 and the theme contract ([design language](../design-language.md)).
@@ -36,7 +36,7 @@ Checked when built and tested; the sections below say how.
   - [x] Play shows the controls the Performance assigns, beside the strips or in their place, with labels and a view it keeps ([rust-ui.md](../rust-ui.md#play), #513)
   - [x] control targets on a part's send levels, as on its level ([status](#step-6-status))
   - [x] overrides that play a send, a plugin's bypass or the transport, chosen from a control's menu, by Learn or from a plugin's page; those this device lacks a control for listed; brought by an import ([status](#step-6-status))
-- [ ] 7. Groups, pedal view, move, copy and share (#65)
+- [x] 7. Groups, pedal view, move, copy and share ([status](#step-7-status)) (#65)
 - [x] Play: the Performance app's view for the stage ([design](#play-the-performance-apps-first-view), [status](#play-status))
 - [x] The full scene model (blocks and wires enabled per scene, what each scene saves),
       seamless on the engine's draining and retiring ([status](#scenes-status))
@@ -962,7 +962,7 @@ override it could not apply.
 | 4. Routing view | Nodes and wires, part wires shown and hidable, user wires, badges | Every structure from steps 2–3 appears; wiring a second source creates a shared row |
 | 5. Editors | Knob pages for every plugin, structured-editor description draft, Modular grid as the first case | Basic Synth, Legacy Sampler and one third-party plugin editable on the device without a plugin window |
 | 6. Physical controls | Default layers, overrides, learn, banks per control group | A new performance with three sounds has working knobs, faders and buttons with no programming |
-| 7. Groups, pedal view, move/copy/share | | |
+| 7. Groups, pedal view, move/copy/share | Groups with knobs of their own, the chain as pedals with their footswitches, a box or a group moved, copied or shared on a bus | A group plays, saves and undoes as its boxes do; each of the three is one step to undo and leaves everything as it was when it is refused; all of it by the dial and buttons |
 
 ## Step 1 status
 
@@ -1549,6 +1549,33 @@ missing controls and the tiles.
 
 Not yet: MIDI CC learn from a controller no profile describes, which has no control identities to assign; the Legacy Sampler's
 roles.
+
+## Step 7 status
+
+Built 2026-12-24 in the Rust engine core and UI, with the requests in the
+[control protocol](../control-protocol.md#groups-and-boxes-between-parts).
+
+- **A group is a run of neighboring boxes of one chain** (`Part::groups`, `core/control/rust/src/session/parts.rs`), saved
+  with the part and in a Sound. It is layout, not a node of the graph: every plugin in it plays, is addressed, recovers and
+  is saved as it does without the group. It follows the chain through every edit and undo: a box put between its boxes
+  joins it, one moved out of its place leaves it, and it ends with its last box. Groups do not nest.
+- **A group's knob is one of the part's controls** with a parameter in the group as its target, starting where the
+  parameter is. Scenes, physical controls and more targets work on it as on any control, on the Controls screen.
+- **Pedal view:** the bar's "Pedals" on the chain screen, a row per plugin and one per group, with its bypass switch and the
+  footswitch or assignable button that stomps it. The switch is an assignment of the Performance (`bypass`), chosen from
+  "Footswitch..." among the actions of a plugin or group, beside what else that switch plays.
+- **Move, copy, share** (`core/control/rust/src/session/part_boxes.rs`): chosen on a page of their own whose panel says what
+  will change; Apply is one request, committed as one step to undo, and one that is refused leaves everything as it was. A
+  moved box keeps its instance, its user wires, and the controls and physical controls that are about it alone. A copy
+  starts with the settings, user wires and scene values of the original. A shared effect moves onto the bus, and each part
+  chosen feeds it by a send at -6 dB or by its output.
+
+Tests: `core/control/rust/tests/part_boxes.rs` (with sound rendered through the moved and shared effects),
+`ui/src/tests/chain_boxes.rs`, and the chain walked by panel moves only in `ui/src/tests/chain.rs`.
+
+Not yet: a group with a split in it cannot be moved, copied or shared; a plugin on a shared instrument is copied by saving
+its part as a Sound; the send level is changed in the Mixer after sharing; Part Edit's column names the group on each of
+its tiles and does not fold them into one.
 
 ## Play status
 

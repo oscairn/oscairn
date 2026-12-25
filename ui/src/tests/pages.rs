@@ -114,15 +114,15 @@ fn chain_actions_and_requests() {
     // Chorus: its actions; window.info asked; no view row until it says there is one.
     assert_eq!(press(&mut c, 1), crate::chain::Outcome::Stay);
     assert_eq!(sent(&mut c.out), [("window.info", json!({"node": 2}))]);
-    assert_eq!(labels(ui), ["Parameters", "Turn on", "Presets...", "Move later", "Remove", "Routing...", "Scene controls...", "Replace with a block..."], "the first of the chain cannot move earlier");
+    assert_eq!(labels(ui), ["Parameters", "Turn on", "Presets...", "Move later", "Remove", "Routing...", "Scene controls...", "Replace with a block...", "Group...", "Footswitch...", "Move to a part...", "Copy to parts...", "Share on a bus..."], "the first of the chain cannot move earlier");
     c.reply(crate::chain::Request::Window(2), Ok(json!({"available": true})));
     let r = rows(ui);
-    assert_eq!((r[8].0.as_str(), r[8].1.as_str(), r[8].2), ("Open plugin window", "", 2), "offered on a computer");
-    c.act(Action::Move { pane: None, by: -10 });
-    c.act(Action::Move { pane: None, by: 8 });
+    assert_eq!((r[13].0.as_str(), r[13].1.as_str(), r[13].2), ("Open plugin window", "", 2), "offered on a computer");
+    c.act(Action::Move { pane: None, by: -20 });
+    c.act(Action::Move { pane: None, by: 13 });
     c.act(Action::Confirm(None));
     assert_eq!(sent(&mut c.out), [("window.show", json!({"node": 2, "show": true, "title": "Chorus"}))], "the window is asked for");
-    c.act(Action::Move { pane: None, by: -10 });
+    c.act(Action::Move { pane: None, by: -20 });
     // Turn on: off turns it on, as the JUCE button.
     c.act(Action::Move { pane: None, by: 1 });
     c.act(Action::Confirm(None));
@@ -134,7 +134,7 @@ fn chain_actions_and_requests() {
     let mut moved = graph();
     moved["parts"][0]["chain"] = json!([1, 2]);
     c.graph(&moved); // as the engine's graph.get then says
-    assert_eq!(labels(ui), ["Parameters", "Turn on", "Presets...", "Move earlier", "Remove", "Routing...", "Scene controls...", "Replace with a block...", "Open plugin window"], "now the last: it can move earlier");
+    assert_eq!(labels(ui), ["Parameters", "Turn on", "Presets...", "Move earlier", "Remove", "Routing...", "Scene controls...", "Replace with a block...", "Group...", "Footswitch...", "Move to a part...", "Copy to parts...", "Share on a bus...", "Open plugin window"], "now the last: it can move earlier");
     // Routing... opens the plugin in Routing (D11); Scene controls... opens the Scene screen at the plugin's parameters
     // that scenes leave alone (D10, tests/scene_aside.rs).
     c.act(Action::Move { pane: None, by: -10 });

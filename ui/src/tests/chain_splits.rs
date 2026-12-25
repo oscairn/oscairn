@@ -16,7 +16,7 @@ pub(super) fn labels(ui: &Shell) -> Vec<String> {
     rows(ui).into_iter().map(|r| r.label.to_string()).collect()
 }
 
-fn value_of(ui: &Shell, label: &str) -> String {
+pub(super) fn value_of(ui: &Shell, label: &str) -> String {
     rows(ui).into_iter().find(|r| r.label == label).unwrap_or_else(|| panic!("{label} in {:?}", labels(ui))).value.to_string()
 }
 
@@ -266,14 +266,14 @@ fn lanes_and_splits_are_added_and_removed() {
     // The Pad's actions: it is the first of two, so it can move later, not earlier.
     press_row(&mut c, ui, "1. Pad");
     assert_eq!(sent(&mut c.out), [("window.info", json!({"node": 4}))]);
-    assert_eq!(labels(ui), ["Parameters", "Turn off", "Presets...", "Move later", "Remove", "Routing...", "Scene controls...", "Replace with a block..."]);
+    assert_eq!(labels(ui), ["Parameters", "Turn off", "Presets...", "Move later", "Remove", "Routing...", "Scene controls...", "Replace with a block...", "Group...", "Footswitch...", "Move to a part...", "Copy to parts..."]);
     press_row(&mut c, ui, "Move later");
     assert_eq!(sent(&mut c.out), [("parts.move", json!({"part": 10, "from": 0, "to": 1, "split": 5, "lane": 1})), ("graph.commit", json!({}))]);
     // The engine's graph now has it moved; the Pad is the second.
     let mut moved = split_graph("bands", 3);
     moved["parts"][0]["splits"][0]["lanes"][1]["chain"] = json!([{"split": 6}, 4]);
     c.graph(&moved);
-    assert_eq!(labels(ui), ["Parameters", "Turn off", "Presets...", "Move earlier", "Remove", "Routing...", "Scene controls...", "Replace with a block..."], "the last of the lane cannot move later");
+    assert_eq!(labels(ui), ["Parameters", "Turn off", "Presets...", "Move earlier", "Remove", "Routing...", "Scene controls...", "Replace with a block...", "Group...", "Footswitch...", "Move to a part...", "Copy to parts..."], "the last of the lane cannot move later");
     press_row(&mut c, ui, "Remove");
     assert_eq!(
         sent(&mut c.out),

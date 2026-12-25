@@ -1887,6 +1887,7 @@ mod keyboard;
 mod pages;
 mod chain;
 mod chain_splits;
+mod chain_boxes;
 mod chain_presets;
 mod chain_import;
 mod sounds_filters;

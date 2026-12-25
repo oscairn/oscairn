@@ -800,7 +800,17 @@ panel; `Nav` turns an action into a press, a dial step, the right knob or back).
   "Scene controls..." opens the Scene screen's "Parameters left alone" at the plugin (above); Back returns to its actions.
   A plugin's actions also have Presets...: `presets.list` for the node, and a press on one is `graph.replace`
   with the plugin's own `path`, `pluginId` and the preset's `uri` (no commit follows: the request commits).
-  Their tests are `src/tests/chain.rs`, `chain_splits.rs` and `chain_presets.rs`.
+  Groups, the pedal view and a box moved, copied or shared (`chain/boxes.rs`,
+  [RFC 0011 step 7](rfcs/0011-performance-ui-and-editors.md#step-7-status)): "Group..." among a plugin's actions asks which
+  box the group ends with (`parts.group`); a group is one row of its chain and opens its boxes, its knobs (`controls.set`
+  as the dial turns), Add knob (a plugin in it, then a parameter: `parts.groupKnob`), Turn off or on, Move earlier or
+  later (whole: `parts.move` with `count`), Rename and Ungroup. A box moved past a group passes all of it. "Pedals" on the
+  bar lists the chain as pedals, each with its switch and the footswitch that stomps it; a press stomps (`graph.enable`),
+  a group whole in one commit. "Footswitch..." chooses that switch from `assignments.controls`' footswitches and buttons
+  (`assignments.set` with the kind `bypass`, stacked beside what else it plays). "Move to a part...", "Copy to parts..."
+  and "Share on a bus..." choose the parts, or the bus and how each part feeds it, with "What will change" in the panel,
+  and send `parts.moveTo`, `parts.copyTo` or `parts.share` on Apply (no commit follows: the request commits).
+  Their tests are `src/tests/chain.rs`, `chain_splits.rs`, `chain_presets.rs` and `chain_boxes.rs`.
 - **The plugin scanner** (`scan.rs`): as the JUCE app finds plugins, the helper `oscairn-plugin-scan`
   beside the program run once per plugin file (`--worker FILE`, 5 s, 4 MiB) over `--plugins DIR`
   (else `plugins` beside the program, else `../lib/clap`), CLAP then LV2, started the first time the

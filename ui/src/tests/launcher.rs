@@ -329,14 +329,20 @@ fn the_launcher_killed_leaves_the_list_and_the_sound_and_comes_back() {
             std::thread::sleep(Duration::from_millis(20));
         }
     };
-    engine.call("notes.send", json!({"on": true, "key": 60}));
+    // One connection for both keys, open to the end: the engine lets go of what a client that leaves holds (#328).
+    let keys = UnixStream::connect(&engine.socket).unwrap();
+    let press = |key: i64| {
+        use std::io::Write;
+        writeln!(&keys, "{}", json!({"jsonrpc": "2.0", "id": key, "method": "notes.send", "params": {"on": true, "key": key}})).unwrap()
+    };
+    press(60);
     holds(&[60]);
     let first = pid(&place.0);
     // SAFETY: the launcher this test started, by the process ID it wrote.
     assert_eq!(unsafe { libc::kill(first, libc::SIGKILL) }, 0);
     r.until("the shell's list", |ui| home(ui).get_mode() == 2 && cards(ui).is_empty());
     assert_eq!(home(&r.screen.ui).get_tiles().row_count(), 5, "every app is on it");
-    engine.call("notes.send", json!({"on": true, "key": 64}));
+    press(64);
     holds(&[60, 64]); // the blocks go on being rendered, the first key's note among them
     r.until("the launcher back", |ui| home(ui).get_mode() == 0 && cards(ui).first().is_some_and(|c| c.state.starts_with("Verse")));
     assert_ne!(pid(&place.0), first, "a new one");

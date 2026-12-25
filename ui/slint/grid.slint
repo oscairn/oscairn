@@ -39,6 +39,7 @@ export struct GridTile {
     symbol: int, // a button's icon: 0 none, 1 power, 2 edit (src/plugin_layout.rs `ICONS`), 3 learn; an item picker's mark: 1 changed, 2 missing
     accessible: string, // the picker's accurate accessible label; empty uses the Row's generic label
     default: bool, // the value differs from the parameter's reported default (`params.list` `defaultValue`): a marker on a list row (#511)
+    modulated: string, // what modulates the parameter (src/modulation.rs): "LFO Wave, Aftertouch 1"; empty: nothing
     ghost: float, // where a physical control waiting to pick the value up sits, 0 to 1 as `norm` (-1: none): a hollow handle (#545)
 }
 
@@ -821,6 +822,29 @@ component Tile inherits Rectangle {
         width: self.side;
         height: self.side;
     }
+    // What modulates it (RFC 0011 step 5): along the foot where the control leaves the room, else a wave mark at the end of
+    // the name's line, and the names to a screen reader either way.
+    if data.modulated != "" && data.kind != 11: Rectangle {
+        property <length> used: data.kind == 1 ? root.control-y + root.knob-side + (root.stacked ? Theme.small * 1.5 : 0px) : data.kind == 0 || data.kind == 5 ? root.control-y + (root.control-h + 1.5 * Theme.thumb) / 2 : root.control-y + root.control-h; // a slider's bar is thinner than its touch box
+        property <bool> fits: !root.line && !root.upright && data.kind != 10 && data.kind != 12 && data.kind != 13 && root.height - self.used >= (data.kind == 1 ? Theme.small * 0.9 : self.line-h); // a round knob's last pixels leave the corner free
+        property <length> line-h: Theme.small * 1.3;
+        x: self.fits ? root.pad : 0px;
+        y: self.fits ? root.height - self.line-h - Theme.hair : Theme.pad-narrow;
+        width: self.fits ? root.width - 2 * root.pad : root.pad;
+        height: self.line-h;
+        accessible-role: text;
+        accessible-label: data.name + ", modulated by " + data.modulated;
+        Text {
+            width: parent.width;
+            height: parent.height;
+            text: parent.fits ? "~ " + data.modulated : "~";
+            color: Theme.accent;
+            font-size: Theme.small;
+            horizontal-alignment: parent.fits ? left : center;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+    }
     if data.cursor || data.editing: Cursor {
         shown: data.cursor;
         editing: data.editing;
@@ -1110,7 +1134,10 @@ export component Grid inherits Rectangle {
                 Row {
                     width: parent.width;
                     height: parent.height;
-                    data: { label: t.name, value: t.value, kind: 2, cursor: t.cursor, editing: t.editing };
+                    // What modulates it is between the name and the value, where a waiting control's strip goes while there is one.
+                    data: { label: t.name, value: t.value, kind: 2, cursor: t.cursor, editing: t.editing, fluid: t.modulated != "",
+                        detail: t.modulated != "" && t.ghost < 0 ? "Modulated by " + t.modulated : "",
+                        accessible: t.modulated != "" ? t.name + ", modulated by " + t.modulated : "" };
                     // A parameter whose value differs from its default: one edited mark in the padding before its name,
                     // clear of the value at the right edge. A padding narrower than the mark holds a smaller box, as the
                     // #511 dot's did (#511, #531).

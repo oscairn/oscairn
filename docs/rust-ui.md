@@ -819,7 +819,8 @@ panel; `Nav` turns an action into a press, a dial step, the right knob or back).
   LFO, filter; the node or handle a tile sets is marked under the cursor) and dragged by touch
   where the reference drags them; a plugin of more than 24 parameters has the search field above the page
   list (the on-screen keyboard for its text; back from the first tile reaches it). A page higher than its view shows a mark at
-  its right edge. The host has no FM operator view: FM's own layout draws its operators (ui/GRID.md "FM"). The grid framework and the views are in ui/GRID.md.
+  its right edge. What modulates a parameter (lanes, controls and assigned physical controls: `modulation.rs`, from
+  `graph.get` and `assignments.get`) is said on its row and its tile. The host has no FM operator view: FM's own layout draws its operators (ui/GRID.md "FM"). The grid framework and the views are in ui/GRID.md.
 - **Sound chooser** (`sounds.rs`): `library.query` of kind `sound` (a search typed on the keyboard
   narrows it), and for the one pressed `parts.loadSound`, `parts.fromSound`, `audition.start` and
   `audition.stop`, and `parts.saveSound` (over its Sound, or new with a name typed). The engine's refusals

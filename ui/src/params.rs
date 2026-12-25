@@ -27,6 +27,8 @@
 //! the defaults. The engine is told the screen shows a list, so those knobs navigate rather than play.
 
 use crate::grid::{self, by_priority, Control, Laid, Param, FLAG_HIDDEN};
+use crate::knobs::Override;
+use crate::modulation::Wiring;
 use crate::nav::{Action, Cursor};
 use crate::plugin_layout;
 use crate::tabs::{self, Entry, Model};
@@ -142,6 +144,8 @@ pub enum Request {
     Gesture,
     /// assignments.takeUp of this plugin (its node): what the panel plays of it by default becomes the Performance's (#287).
     TakeUp(u64),
+    /// assignments.get: the physical controls assigned to the plugin's parameters, among what modulates them.
+    Assignments,
     /// session.status while a range's end is learned: the keys held (`heldNotes`).
     Held,
     /// params.text for this parameter and value.
@@ -317,6 +321,10 @@ pub struct Screen {
     /// The parameters (node, id) a physical control plays but has not picked up, and where the control sits (0 to 1
     /// across the range): each of this node's tiles draws a hollow handle there (#545).
     waiting: Vec<(u64, u32, f64)>,
+    /// What modulates each parameter of the plugin, by its id (modulation.rs), from the graph and the assignments last read.
+    modulated: HashMap<u32, String>,
+    wiring: Wiring,
+    assignments: Vec<Override>,
     pub out: Vec<Out>,
     /// params.text requests sent and not yet answered, and the ones waiting for an answer to make room: a page asks the text of
     /// every value of every stepped parameter (hundreds for an FM plugin), paced so no burst is out at once (#341).
@@ -507,6 +515,9 @@ impl Screen {
             room: 0.,
             long: false,
             waiting: vec![],
+            modulated: HashMap::new(),
+            wiring: Wiring::default(),
+            assignments: vec![],
             out: vec![],
             texts_out: 0,
             backlog: VecDeque::new(),
@@ -1464,10 +1475,25 @@ impl Screen {
     /// The graph read: its plugin's parameter info at a new revision (a loaded model's names, defaults, hidden ones or
     /// tabs) is listed again.
     pub fn graph(&mut self, graph: &Value) {
+        if !self.local {
+            self.wiring = Wiring::read(graph);
+            self.modulate();
+            // An assignment is announced by no graph.changed: read again with each graph (a screen opened, any edit).
+            self.out.push((Request::Assignments, "assignments.get", json!({})));
+        }
         let node = graph["nodes"].as_array().and_then(|n| n.iter().find(|n| n["id"].as_u64() == Some(self.node)));
         let Some(now) = node.and_then(|n| n["parameterRevision"].as_u64()) else { return };
         if self.revision.replace(now).is_some_and(|was| was != now) {
             self.out.push((Request::List, "params.list", json!({"node": self.node})));
+        }
+    }
+
+    /// What modulates the parameters worked out again, and shown where it changed.
+    fn modulate(&mut self) {
+        let now = self.wiring.sources(&self.assignments, self.node);
+        if now != self.modulated {
+            self.modulated = now;
+            self.show_soon();
         }
     }
 
@@ -1526,6 +1552,11 @@ impl Screen {
         }
         match (request, result) {
             (Request::List, Ok(r)) => self.listed(&r),
+            (Request::Assignments, Ok(r)) => {
+                self.assignments = Override::parse(&r);
+                self.modulate();
+                return false;
+            }
             (Request::Values, Ok(r)) => {
                 for v in r["values"].as_array().into_iter().flatten() {
                     if let (Some(p), Some(x)) = (v["param"].as_u64(), v["value"].as_f64()) {
@@ -1565,7 +1596,10 @@ impl Screen {
                 return true;
             }
             (Request::TakeUp(node), _) if node != self.node => {} // another plugin's page by now
-            (Request::TakeUp(_), Ok(r)) => self.message = crate::panel::took_up(&r),
+            (Request::TakeUp(_), Ok(r)) => {
+                self.message = crate::panel::took_up(&r);
+                self.out.push((Request::Assignments, "assignments.get", json!({})));
+            }
             (Request::Set | Request::List | Request::TakeUp(_), Err(e)) if e.code != 0 => {
                 self.message = crate::client::refusal(&e);
                 self.show();
@@ -1680,6 +1714,18 @@ impl Screen {
         Some(if part == 1 && t.control == Control::Range { self.high(p)?.clone() } else { p.clone() })
     }
 
+    /// What modulates a tile's parameter; a range's, either end's.
+    fn modulated_by(&self, t: &grid::Tile) -> String {
+        if t.param >= self.own {
+            return String::new(); // the host's own: no plugin parameter, whatever its id
+        }
+        let p = &self.params[t.param];
+        let high = self.high(p).filter(|_| t.control == Control::Range);
+        let mut by: Vec<&str> = std::iter::once(p).chain(high).filter_map(|p| self.modulated.get(&p.id).map(String::as_str)).collect();
+        by.dedup();
+        by.join(", ")
+    }
+
     fn tile_data(&self, k: usize) -> GridTile {
         let t = &self.laid.tiles[k];
         let p = &self.params[t.param];
@@ -1791,6 +1837,7 @@ impl Screen {
             } else if self.local { self.edited.contains(&p.id) } else { differs_from_default(p, v) || (t.control == Control::Range && self.high(p).is_some_and(|h| differs_from_default(h, self.value(h)))) },
             // A physical control waiting to pick this parameter up: where it sits, on the value's scale.
             ghost: if is_stop { -1. } else { self.waiting.iter().find(|w| w.0 == self.node && w.1 == p.id).map_or(-1., |w| w.2 as f32) },
+            modulated: self.modulated_by(t).into(),
         }
     }
 

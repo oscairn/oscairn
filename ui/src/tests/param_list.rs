@@ -490,3 +490,96 @@ fn a_continuous_row_within_half_a_display_step_of_its_default_is_not_marked() {
         assert!((past[0].1 - half * 1.2).abs() < 1e-6, "{size}: the value past half a step is {}", past[0].1);
     }
 }
+
+/// The Synth (node 2) with an LFO's lane on a control over Cutoff, and aftertouch assigned to Resonance.
+fn modulated(p: &mut crate::params::Screen) {
+    p.graph(&json!({
+        "scene": 1,
+        "nodes": [{"id": 2, "name": "Synth", "parameterRevision": 1}, {"id": 9, "name": "LFO", "plugin": {"lanes": [{"lane": 0, "name": "Wave"}]}}],
+        "mappings": [],
+        "controls": [{"id": 5, "name": "Wobble", "source": {"node": 9, "lane": 0}, "targets": [{"kind": "parameter", "node": 2, "param": 4, "offIn": []}]}],
+    }));
+    let asked = std::mem::take(&mut p.out);
+    assert!(asked.iter().any(|o| o.0 == Request::Assignments && o.1 == "assignments.get" && o.2 == json!({})), "the physical controls are asked for: {asked:?}");
+    p.reply(Request::Assignments, Ok(json!({"assignments": [{"control": "aftertouch:1", "kind": "parameter", "node": 2, "param": 5, "id": 0, "part": 10}]})));
+}
+
+/// How many pixels differ from `before`.
+fn repainted(s: &Screen, before: &[slint::Rgb8Pixel]) -> usize {
+    s.pixels.iter().zip(before).filter(|(a, b)| a != b).count()
+}
+
+// What modulates a parameter (RFC 0011 step 5) is said on its row, between the name and the value; the other rows stay as
+// they were, and a change of the graph takes it away.
+#[test]
+fn a_row_says_what_modulates_its_parameter() {
+    for (size, scale) in SIZES {
+        let (mut s, mut p) = open(&grouped(), scale);
+        assert!(rows(&s).iter().all(|t| t.modulated.is_empty()), "{size}: nothing yet");
+        let before = s.pixels.clone();
+        modulated(&mut p);
+        s.frame();
+        let by: Vec<(String, String)> = rows(&s).iter().filter(|t| !t.modulated.is_empty()).map(|t| (t.name.to_string(), t.modulated.to_string())).collect();
+        assert_eq!(by, [("Cutoff".to_string(), "Wobble (LFO Wave)".to_string()), ("Resonance".to_string(), "Aftertouch 1".to_string())], "{size}");
+        assert!(repainted(&s, &before) > 200, "{size}: the names are drawn");
+        shot(&s, &format!("modulated-{size}"));
+        p.graph(&json!({"nodes": [{"id": 2, "parameterRevision": 1}], "controls": [], "mappings": []}));
+        p.reply(Request::Assignments, Ok(json!({"assignments": []})));
+        s.frame();
+        assert!(rows(&s).iter().all(|t| t.modulated.is_empty()), "{size}: an empty graph modulates nothing");
+        assert_eq!(repainted(&s, &before), 0, "{size}: and the page is as it was");
+    }
+}
+
+// The same on the grid a layout file's controls are drawn on: along the foot of a knob's and a slider's tile, as high as
+// each page makes it.
+#[test]
+fn a_tile_says_what_modulates_its_parameter() {
+    fit_to_window();
+    for (page, knob) in [("knobs", true), ("sliders", false)] {
+        let mut s = Screen::new();
+        app_theme(&s);
+        s.ui.set_screen(7);
+        s.frame();
+        let mut p = crate::params::Screen::new(&s.ui).on_grid();
+        p.open(2, "Synth");
+        p.shown();
+        let mut list = grouped();
+        if knob {
+            list["parameters"][4]["widget"] = json!("knob"); // Resonance
+        }
+        p.reply(Request::List, Ok(list));
+        answer(&mut p);
+        s.frame();
+        p.shown();
+        answer(&mut p);
+        s.frame();
+        let before = s.pixels.clone();
+        modulated(&mut p);
+        s.frame();
+        shot(&s, &format!("modulated-tiles-{page}"));
+        let by: Vec<(String, i32, String)> = rows(&s).iter().filter(|t| !t.modulated.is_empty()).map(|t| (t.name.to_string(), t.kind, t.modulated.to_string())).collect();
+        assert_eq!(by, [("Cutoff".to_string(), 0, "Wobble (LFO Wave)".to_string()), ("Resonance".to_string(), i32::from(knob), "Aftertouch 1".to_string())], "{page}");
+        assert!(repainted(&s, &before) > 400, "{page}: the names are drawn, not the mark alone: {}", repainted(&s, &before));
+    }
+}
+
+// Take up gives the Performance new assignments, which no graph.changed announces: they are read again.
+#[test]
+fn take_up_reads_the_assignments_again() {
+    let (_s, mut p) = open(&grouped(), 1.);
+    p.reply(Request::TakeUp(2), Ok(json!({"added": 1})));
+    assert!(p.out.iter().any(|o| o.0 == Request::Assignments && o.1 == "assignments.get"), "{:?}", p.out);
+}
+
+// The host's own page (the PART page) has no plugin's parameters: nothing is asked, nothing said, whatever ids it shares.
+#[test]
+fn the_hosts_own_page_asks_nothing_of_modulation() {
+    let mut s = Screen::new();
+    s.frame();
+    let mut p = crate::params::Screen::new(&s.ui);
+    p.open_local("Part", "{}");
+    p.out.clear();
+    p.graph(&json!({"nodes": [], "mappings": [{"from": 9, "lane": 0, "to": 0, "param": 1}]}));
+    assert!(p.out.is_empty(), "{:?}", p.out);
+}

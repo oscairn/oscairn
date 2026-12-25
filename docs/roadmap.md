@@ -228,7 +228,7 @@ Decided 2026-11-08, from what the milestone test found:
      for the desktop and the device panel (done), a desktop shell like Gig Performer's with a
      keyboard-and-mouse or touch input mode (started), described plugin editors covering
      step 5's knob pages (done for every plugin's parameters on Desktop, Panel and the
-     Compact test layout; modulation shown on knobs and the Modular grid remain), and the
+     Compact test layout, and what modulates each; the Modular grid remains), and the
      rich views plugins describe (`oscairn.ui` draft 4: envelopes, key and velocity maps, drawn
      and edited on Desktop and Panel; FM's operators are its own layout's; the engines' declarations remain),
      and Panel screens of any size and density: profiles give a screen's diagonal, the UI scales

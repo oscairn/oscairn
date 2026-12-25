@@ -22,8 +22,8 @@ Checked when built and tested; the sections below say how.
 - [x] 4. Routing view on the desktop ([status](#step-4-status))
 - [x] Undo for every edit ([status](#undo-status)); preset and state loads remain
 - [ ] 5. Editors: knob pages for every plugin done through [RFC 0019](0019-adaptive-ui.md)'s
-      generated editors ([status](#step-5-status)); what modulates each knob and the Modular
-      grid remain (#63)
+      generated editors, and what modulates each knob ([status](#step-5-status)); the Modular
+      grid remains (#63)
 - [ ] 6. Physical controls: default layers, overrides, learn, banks (layers, banks, overrides saved, learn on a panel's knobs, plugin roles and screen knobs following the editor page done; [status](#step-6-status)) (#64)
   - [x] [instant controls](#instant-controls): live gains for part levels, mutes, pans, send levels, the master and scene glides ([status](#live-gains-status))
   - [x] a plugin's parameters played by a controller heard without the control thread ([status](#live-gains-status))
@@ -1363,9 +1363,21 @@ the pages. `desktop-shell` checks the gate's plugins on all three: the Basic Syn
 Legacy Sampler (which has no parameters yet, so nothing to edit there) and Odin 2 (258 parameters, 26
 pages, checked where it is built beside the checkout); the bundled Delay, Transpose and Step
 Sequencer were rendered and looked at. Two-valued parameters written 0 and 1 are switches
-labeled Off and On. Not yet: what modulates each knob (parameter lanes, aftertouch), the
+labeled Off and On. Not yet: the
 structured-editor description beyond `oscairn.ui`'s hints, and the Modular grid; the Legacy Sampler's
 zones, sounds and envelope wait on its parameters and RFC 0019 step 5.
+
+**What modulates each knob** (2026-12-24, the Rust UI's `modulation.rs`): a parameter's row says "Modulated by LFO Wave",
+and a layout's tile says it along its foot (a small mark where the tile has no room; a screen reader gets the names either
+way; a widget draws its own controls and does not). Named are the plugin lanes mapped to the parameter, the controls with a
+target on it, each with what drives it ("Wobble (LFO Wave)", "Bright (Aftertouch 1)"), and the physical controls assigned to
+it. A target off in the scene that plays is left out, and so is what a knob plays only by default.
+
+**The Modular grid waits on its plugin.** Modular's parameters are eight macros, a level and a preset; its modules, cables
+and modulations are a patch inside its state, which the host cannot read or edit. A grid needs that patch published, and
+edits sent, by an extension that does not exist yet, or a patch made of parameters, which a widget of the plugin's own
+layout could draw within its limits ([RFC 0051](0051-layout-widgets-and-tabs.md) keeps a plugin's own material out of the host).
+Which one is not decided; the plugin's Rust rewrite is #451.
 
 ## Step 6 status
 

@@ -526,6 +526,7 @@ pub fn row_tile(rect: Rect, face: &Face) -> crate::GridTile {
         accessible: "".into(),
         default: false,
         ghost: -1.,
+        modulated: "".into(),
     }
 }
 

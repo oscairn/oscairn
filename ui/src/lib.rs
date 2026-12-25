@@ -39,6 +39,7 @@ mod library;
 mod logs;
 mod menu;
 mod mixer;
+mod modulation;
 mod nav;
 mod notice;
 mod palette;

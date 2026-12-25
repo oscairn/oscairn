@@ -903,7 +903,9 @@ whole and **Home's tile opens it** (the JUCE Library app and the `OSCAIRN_UI_LIB
   keyboard; the text shows in the box; its cross takes it away; the engine's own match narrows the list and the line under it counts
   the matches) and, at the right, the button that shows the panel. Under the row, the **sidebar** at the left (`slint/library.slint`,
   `src/library/side.rs`: Favorites and Recent, the libraries (All, My own, each installed library with its count), the tags with their
-  counts; one line each, a touch target tall, the chosen ticked, several tags all of which must match; its own scroll bar; its width
+  counts, those of the tab shown only (none of the old tab's while the engine reads the new one), then, folded at first and only when
+  there are some, **Templates**: the tags of starting points ("init", "template", the package ID an engine's init Sound is tagged with);
+  one line each, a touch target tall, the chosen ticked, several tags all of which must match; its own scroll bar; its width
   `Theme.sidebar-share`, 29% of the content) and the items at the right: name ("Untitled" without one), tags, "Locked",
   "Auditioning", at the trailing end a warning icon (the engine's `unfit`: the Performance does not fit this device; the reason is the
   panel's, the line under the list's and the row's accessible label; the list answer has no finer level and no missing plugins) and
@@ -914,7 +916,7 @@ whole and **Home's tile opens it** (the JUCE Library app and the `OSCAIRN_UI_LIB
   the panel is hidden. Audition and Options are the top bar's actions (Options with the cursor in the sidebar on a tag is the tag's
   menu: color, hide). Three more buttons sit in that row, left of the panel's: **Bubbles** (the sidebar's entries as pills that wrap along a
   line, as the JUCE pane's pills view; arrows go to the neighbor where they point) and **Compact** (the spacing scale's 0.7 step on the gaps of
-  rows and entries and a footer line of the type's height; every row stays a touch target tall), both kept in `library-view.txt` as the JUCE
+  rows and entries and a footer line of the type's height; heights stay: an entry a touch target, an item's row `Theme.list-row`, one and a half times the type and its padding), both kept in `library-view.txt` as the JUCE
   pane keeps them; a sidebar section's heading folds it (a press or a touch; the session's). Without touch: the dial walks the row under the top bar (the tabs, the search box, its cross, the three buttons)
   and then the list; left and right (the left knob and the right knob) go between the sidebar and the list; up from the first row of
   either reaches the row; one cursor in one place at a time. The sound chooser (Part screen) keeps its Filters row: it is a picker over

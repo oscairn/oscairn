@@ -228,6 +228,58 @@ fn the_kinds_are_tabs_and_clear_the_tags() {
     assert_eq!(labels(r.ui()), ["Hollow Reed", "Soft Felt"], "there is no third tab: the Sounds stay");
 }
 
+// A tag belongs to the tab it was counted on: from the moment another tab is chosen until the engine has answered for it,
+// none of the old tab's tags is offered (a tap on one asked for a tag no item of the new tab has, and showed an empty
+// list, #896), and the section does not say "No tags" before that is known.
+#[test]
+fn a_tab_never_offers_another_tabs_tags() {
+    let mut r = Rig::new(library());
+    assert!(r.side_labels().iter().any(|l| l == "brass"), "the Performances' own: {:?}", r.side_labels());
+    r.c.show_page(1); // not answered yet
+    for tag in ["brass", "choir", "pad", "strings", "warm", "No tags"] {
+        assert!(!r.side_labels().iter().any(|l| l == tag), "{tag} before the Sounds are listed: {:?}", r.side_labels());
+    }
+    r.settle();
+    let tags = ["keys", "warm", "woodwind"];
+    let shown = r.side_labels();
+    let at = shown.iter().position(|l| l == "Tags").unwrap();
+    let mut listed = shown[at + 1..].to_vec();
+    listed.sort();
+    assert_eq!(listed, tags, "the Sounds' own");
+    for tag in tags {
+        r.pick(tag);
+        assert!(!labels(r.ui()).is_empty(), "{tag} lists the Sounds that have it");
+        r.pick(tag);
+    }
+}
+
+// What marks a starting point is not a musical tag (#896): "init", "template" and the package ID an engine's init Sound is
+// tagged with are in a Templates section of their own under the tags, folded at first; there is none without such a tag.
+// The dial reaches it, a press opens it, and a tag in it narrows as any other does.
+#[test]
+fn init_tags_are_folded_into_a_section_of_their_own() {
+    let mut r = Rig::new(library());
+    assert!(!r.side_labels().iter().any(|l| l == "Templates"), "no such tag, no section");
+    r.e.items.push(stored("performance", "p5", "Verse").tags(&["Init", "org.example.organ", "warm"]));
+    r.e.items.push(stored("performance", "p6", "Encore").tags(&["org.example.organ"]));
+    r.c.open();
+    r.settle();
+    let shown = r.side_labels();
+    assert!(!shown.iter().any(|l| l == "Init" || l == "org.example.organ"), "not among the musical tags: {shown:?}");
+    assert_eq!(shown.last().map(String::as_str), Some("Templates"), "last, and folded: {shown:?}");
+    // By the dial alone: into the sidebar, down to its last line, a press.
+    r.act(Action::Move { pane: None, by: 1 });
+    r.act(Action::Arrow { dx: -1, dy: 0 });
+    r.act(Action::End(1));
+    assert!(r.side().iter().any(|l| l.cursor && l.label == "Templates"), "the dial reaches the heading");
+    r.act(Action::Confirm(None));
+    r.act(Action::Move { pane: None, by: 1 });
+    r.act(Action::Confirm(None));
+    assert_eq!(r.e.called("library.query").last().unwrap()["tags"], json!(["org.example.organ"]), "the most used first");
+    assert_eq!(labels(r.ui()), ["Encore", "Verse"]);
+    assert!(r.side().iter().any(|l| l.on && l.label == "org.example.organ"), "ticked in its section");
+}
+
 /// Every name the Library's fixtures use for an item, a library, a package, a publisher or a signer: invented, none a person's
 /// or a company's (the repository is public). A new fixture name is added here on purpose.
 pub const INVENTED: &[&str] = &[

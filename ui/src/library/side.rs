@@ -5,6 +5,7 @@
 //! the list at once (the engine is asked again), several tags may be chosen and all must match. It has its own cursor and
 //! view, and its own scroll bar for touch.
 
+use super::filters::is_template;
 use super::*;
 use crate::nav::Cursor;
 use slint::Model;
@@ -12,7 +13,7 @@ use slint::Model;
 /// What a line of the sidebar is.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) enum Side {
-    /// A section's heading (0 the libraries, 1 the tags): a press folds the section.
+    /// A section's heading (0 the libraries, 1 the tags, 2 the tags of starting points): a press folds the section.
     Heading(usize),
     Favorites,
     Recent,
@@ -97,14 +98,20 @@ impl Screen {
         }
         out.push(head(1, "Tags"));
         let tags = self.filters.tag_list(&self.tags);
-        if self.folded[1] {
-            return out;
+        let (templates, musical): (Vec<_>, Vec<_>) = tags.iter().enumerate().partition(|(_, (tag, _))| is_template(tag));
+        let tag_line = |(i, (tag, count)): (usize, &(String, u64))| line(Side::Tag(i), tag, count.to_string(), self.filters.chosen.contains(tag), self.tag_color(tag), String::new());
+        if !self.folded[1] {
+            // Said once the engine has answered: until then the tab's tags are not known.
+            if musical.is_empty() && self.answered == self.generation {
+                out.push((Side::Empty, SettingData { label: "No tags".into(), kind: 4, ..Default::default() }));
+            }
+            out.extend(musical.into_iter().map(tag_line));
         }
-        if tags.is_empty() {
-            out.push((Side::Empty, SettingData { label: "No tags".into(), kind: 4, ..Default::default() }));
-        }
-        for (i, (tag, count)) in tags.iter().enumerate() {
-            out.push(line(Side::Tag(i), tag, count.to_string(), self.filters.chosen.contains(tag), self.tag_color(tag), String::new()));
+        if !templates.is_empty() {
+            out.push(head(2, "Templates"));
+            if !self.folded[2] {
+                out.extend(templates.into_iter().map(tag_line));
+            }
         }
         out
     }

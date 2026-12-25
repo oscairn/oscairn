@@ -504,6 +504,10 @@ set_target_properties(oscairn-sysex-fixture PROPERTIES PREFIX "" SUFFIX ".clap")
 add_library(oscairn-hostile-notes-fixture MODULE engine/tests/hostile_notes_fixture.cpp)
 target_link_libraries(oscairn-hostile-notes-fixture PRIVATE oscairn_clap_headers)
 set_target_properties(oscairn-hostile-notes-fixture PROPERTIES PREFIX "" SUFFIX ".clap")
+# A note effect with a note port for each accompaniment part, and what it plays now as read-only parameters (arranger.rs).
+add_library(oscairn-arranger-fixture MODULE engine/tests/arranger_fixture.cpp)
+target_link_libraries(oscairn-arranger-fixture PRIVATE oscairn_clap_headers)
+set_target_properties(oscairn-arranger-fixture PROPERTIES PREFIX "" SUFFIX ".clap")
 # A worker lying about its block, its file, its description and its replies: the engine contains each (hostile.rs).
 oscairn_rust_worker(oscairn-protocol-hostile-worker oscairn_protocol_hostile_worker_main)
 

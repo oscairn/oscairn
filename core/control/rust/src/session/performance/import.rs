@@ -220,6 +220,9 @@ impl Session {
                     let sb = integer(field(s, "bus")?, u32::MAX)?;
                     stack.push(sb);
                 }
+                if let Some(from) = field(p, "input")?.member("part") {
+                    stack.push(integer(from, u32::MAX)?);
+                }
             }
         }
 
@@ -708,6 +711,9 @@ impl Session {
             fields(p, &["id", "name", "input", "chain", "splits", "groups", "output", "bus", "sends", "level", "pan", "mute", "solo", "midiOut", "key", "from"])?;
             let name = text(Some(field(p, "name")?))?.to_owned();
             let mut input = input_from(field(p, "input")?)?;
+            if input.part != 0 {
+                input.part = *part_ids.get(&input.part).ok_or_else(|| bad("a reference to something not in that Performance"))?;
+            }
             let midi_out = midi_out_from(field(p, "midiOut")?)?;
             let key = match field(p, "key")? {
                 Value::Null => None,

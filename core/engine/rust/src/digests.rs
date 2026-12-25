@@ -97,6 +97,7 @@ pub fn cpp_zone() -> Zone {
         priority: 0,
         pedals: 0,
         functions: 0,
+        ports: 0,
     }
 }
 /// The generators' xorshift: one draw per statement (argument order differs between compilers in the C++).

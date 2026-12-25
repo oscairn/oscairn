@@ -915,7 +915,8 @@ impl Session {
     /// Session::inputFor: a part's input with the controllers a Sound's own assignment replaces turned off.
     pub(super) fn input_for(&self, part: &Part, assignments: &[AssignmentOverride]) -> PartInput {
         let mut input = part.input.clone();
-        if !assignments.iter().any(|o| o.part == part.id && !o.passes) {
+        // Notes from another part's plugins bring that plugin's controllers, not the panel's.
+        if input.part != 0 || !assignments.iter().any(|o| o.part == part.id && !o.passes) {
             return input;
         }
         let functions = self.functions();

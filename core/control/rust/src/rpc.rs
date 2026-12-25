@@ -5,7 +5,7 @@
 
 use crate::json::{self, Value};
 use crate::session::{
-    functions_from, pedals_from, pedals_json, role_name, valid_scene_select, Boxes, Change, ChangeKind, DeviceRule, HostError, InputKind, Lamp, MusicalKey, NoteZone, OffMode, PadMap, Part,
+    functions_from, nonzero, pedals_from, pedals_json, role_name, valid_scene_select, Boxes, Change, ChangeKind, DeviceRule, HostError, InputKind, Lamp, MusicalKey, NoteZone, OffMode, PadMap, Part,
     PartInput, PartMidiOut, ReplaceError, Session, SplitKind, DEVICE_MATCHES, DEVICE_RULE_KINDS, PADS, PAD_BANKS, PAD_SCALES, SPLIT_MARK,
 };
 use crate::transcript;
@@ -1061,10 +1061,18 @@ fn invoke(session: &mut Session, client: &mut JsonRpc, relay: Option<&mut (dyn A
             ))
         }
         "parts.loadSound" => {
-            fields(p, &["part", "id"])?;
-            let part = integer(p.member("part"), u32::MAX)?;
-            let id = string(p.member("id"))?;
-            let flagged = session.load_sound(part, id).map_err(|e| Failure::new(-32005, e))?;
+            let one = |v: &Value| -> Result<(u32, String)> {
+                fields(v, &["part", "id"])?;
+                Ok((integer(v.member("part"), u32::MAX)?, string(v.member("id"))?.to_owned()))
+            };
+            let sounds = if p.member("sounds").is_some() {
+                fields(p, &["sounds"])?;
+                array(p.member("sounds"), MAX_SOUNDS, 1)?.iter().map(one).collect::<Result<Vec<_>>>()?
+            } else {
+                vec![one(p)?]
+            };
+            let sounds: Vec<(u32, &str)> = sounds.iter().map(|(part, id)| (*part, id.as_str())).collect();
+            let flagged = session.load_sounds(&sounds).map_err(|e| Failure::new(-32005, e))?;
             let flagged = flagged.iter().map(|f| json::quote(f)).collect::<Vec<_>>().join(",");
             Ok(format!(r#"{{"accepted":true,"flagged":[{flagged}]}}"#))
         }
@@ -1336,6 +1344,8 @@ fn invoke(session: &mut Session, client: &mut JsonRpc, relay: Option<&mut (dyn A
     }
 }
 
+/// parts.loadSound's `sounds`: the parts one request changes at most.
+const MAX_SOUNDS: usize = 32;
 /// The topics a client may subscribe to (some answered by sections still to come).
 const TOPICS: [&str; 7] = ["params.changed", "transport", "graph.changed", "status", "record", "controllers", "controls.changed"];
 
@@ -1677,7 +1687,7 @@ fn zones_json(zones: &[NoteZone]) -> String {
         .iter()
         .map(|z| {
             format!(
-                r#"{{"keys":[{},{}],"velocities":[{},{}],"channels":{},"transpose":{},"curve":{},"fixedVelocity":{}}}"#,
+                r#"{{"keys":[{},{}],"velocities":[{},{}],"channels":{},"transpose":{},"curve":{},"fixedVelocity":{}{}}}"#,
                 z.low_key,
                 z.high_key,
                 encode(z.low_velocity),
@@ -1685,7 +1695,8 @@ fn zones_json(zones: &[NoteZone]) -> String {
                 z.channels,
                 z.transpose,
                 encode(z.curve),
-                encode(z.fixed_velocity)
+                encode(z.fixed_velocity),
+                nonzero("ports", z.ports.into())
             )
         })
         .collect();
@@ -1706,7 +1717,7 @@ pub(crate) fn zones_from(v: Option<&Value>) -> Result<Vec<NoteZone>> {
         if zones.len() == 8 {
             return Err(invalid("At most eight zones"));
         }
-        fields(e, &["keys", "velocities", "channels", "transpose", "curve", "fixedVelocity"])?;
+        fields(e, &["keys", "velocities", "channels", "transpose", "curve", "fixedVelocity", "ports"])?;
         let mut z = NoteZone::default();
         if let Some(k) = e.member("keys") {
             let (low, high) = range(k)?;
@@ -1731,6 +1742,9 @@ pub(crate) fn zones_from(v: Option<&Value>) -> Result<Vec<NoteZone>> {
         }
         if e.member("fixedVelocity").is_some() {
             z.fixed_velocity = number(e.member("fixedVelocity"))?;
+        }
+        if e.member("ports").is_some() {
+            z.ports = integer(e.member("ports"), 0xFFFF)? as u16;
         }
         if !z.valid() {
             return Err(invalid("Invalid zone"));
@@ -1789,7 +1803,7 @@ fn devices_from(v: Option<&Value>) -> Result<Vec<DeviceRule>> {
 }
 /// inputFrom: a part's input, checked in the C++ order; a `receive` class the Session refuses answers -32003.
 pub(crate) fn input_from(v: &Value) -> Result<PartInput> {
-    fields(v, &["kind", "port", "zones", "devices", "maxNotes", "reserve", "priority", "receive"])?;
+    fields(v, &["kind", "port", "zones", "devices", "maxNotes", "reserve", "priority", "receive", "part"])?;
     let kind = match string(v.member("kind"))? {
         "notes" => InputKind::Notes,
         "audio" => InputKind::Audio,
@@ -1815,6 +1829,9 @@ pub(crate) fn input_from(v: &Value) -> Result<PartInput> {
     }
     if v.member("priority").is_some() {
         input.priority = integer(v.member("priority"), 10)? as u8;
+    }
+    if v.member("part").is_some() {
+        input.part = integer(v.member("part"), u32::MAX)?;
     }
     if let Some(receive) = v.member("receive") {
         let Value::Object(members) = receive else { return Err(invalid("a part's receive is an object")) };
@@ -1902,7 +1919,7 @@ fn part_json(p: &Part) -> String {
         )
     };
     format!(
-        r#"{{"id":{},"name":{},"input":{{"kind":"{kind}","port":{},"zones":{},"devices":{},"maxNotes":{},"reserve":{},"priority":{},"receive":{}}},"chain":{},"splits":{}{},"output":{},"level":{},"pan":{},"mute":{},"solo":{},"bus":{},"sends":{},"midiOut":{{"devices":{},"channel":{}}},"key":{},"from":{}}}"#,
+        r#"{{"id":{},"name":{},"input":{{"kind":"{kind}","port":{},"zones":{},"devices":{},"maxNotes":{},"reserve":{},"priority":{},"receive":{}{}}},"chain":{},"splits":{}{},"output":{},"level":{},"pan":{},"mute":{},"solo":{},"bus":{},"sends":{},"midiOut":{{"devices":{},"channel":{}}},"key":{},"from":{}}}"#,
         p.id,
         json::quote(&p.name),
         i.port,
@@ -1912,6 +1929,7 @@ fn part_json(p: &Part) -> String {
         i.reserve,
         i.priority,
         pedals_json(i.pedals, i.functions),
+        nonzero("part", i.part),
         chain_json(&p.chain),
         splits_json(&p.splits),
         groups_json(&p.groups),

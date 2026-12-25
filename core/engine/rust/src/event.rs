@@ -22,8 +22,8 @@ pub const MIDI_SIZE: u32 = 24;
 pub const PARAM_SIZE: u32 = 56; // value and modulation alike
 
 // Field offsets: a note's, an expression's and a parameter event's address (note_id, port, channel, key).
+pub const MIDI_PORT: usize = 16;
 pub const NOTE_ID: usize = 16;
-pub const NOTE_KEY: usize = 24;
 pub const NOTE_VELOCITY: usize = 32;
 pub const EXPR_ID: usize = 16;
 pub const EXPR_NOTE: usize = 20;

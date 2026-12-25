@@ -109,7 +109,7 @@ pub use packages_read::{InstalledPackage, PackageDependent, PackagePart, Package
 pub use packages_uninstall::{Archive, ArchiveItem, Signer};
 pub use part_boxes::Boxes;
 pub use parts::{
-    functions_from, pedals_from, pedals_json, resolve_devices, ChainPlace, DeviceRule, EndpointKind, InputKind, Lane, MidiEndpoint, MusicalKey, NoteZone, Part, PartInput, PartMidiOut, PartSource, Send,
+    functions_from, nonzero, pedals_from, pedals_json, resolve_devices, ChainPlace, DeviceRule, EndpointKind, InputKind, Lane, MidiEndpoint, MusicalKey, NoteZone, Part, PartInput, PartMidiOut, PartSource, Send,
     Group, Split, SplitKind, DEVICE_MATCHES, DEVICE_RULE_KINDS, PAD_SCALES, SPLIT_MARK,
 };
 pub(crate) use library::asset_items_of;

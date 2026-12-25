@@ -1345,7 +1345,7 @@ fn zones_text(zones: &[super::NoteZone]) -> Result<String, String> {
     let mut out = Vec::new();
     for z in zones {
         out.push(format!(
-            r#"{{"keys":[{},{}],"velocities":[{},{}],"channels":{},"transpose":{},"curve":{},"fixedVelocity":{}}}"#,
+            r#"{{"keys":[{},{}],"velocities":[{},{}],"channels":{},"transpose":{},"curve":{},"fixedVelocity":{}{}}}"#,
             z.low_key,
             z.high_key,
             numeric(z.low_velocity)?,
@@ -1353,7 +1353,8 @@ fn zones_text(zones: &[super::NoteZone]) -> Result<String, String> {
             z.channels,
             z.transpose,
             numeric(z.curve)?,
-            numeric(z.fixed_velocity)?
+            numeric(z.fixed_velocity)?,
+            super::nonzero("ports", z.ports.into())
         ));
     }
     Ok(join(&out))
@@ -1645,7 +1646,7 @@ fn part_text(p: &Part, keys: &BTreeMap<u32, String>) -> Result<String, String> {
         )
     };
     Ok(format!(
-        r#"{{"id":{},"name":{},"input":{{"kind":"{kind}","port":{},"zones":{},"devices":{},"maxNotes":{},"reserve":{},"priority":{},"receive":{}}},"chain":{},"splits":{}{},"output":{},"level":{},"pan":{},"mute":{},"solo":{},"bus":{},"sends":{},"midiOut":{{"devices":{},"channel":{}}},"key":{},"from":{}}}"#,
+        r#"{{"id":{},"name":{},"input":{{"kind":"{kind}","port":{},"zones":{},"devices":{},"maxNotes":{},"reserve":{},"priority":{},"receive":{}{}}},"chain":{},"splits":{}{},"output":{},"level":{},"pan":{},"mute":{},"solo":{},"bus":{},"sends":{},"midiOut":{{"devices":{},"channel":{}}},"key":{},"from":{}}}"#,
         p.id,
         quote(&p.name)?,
         i.port,
@@ -1655,6 +1656,7 @@ fn part_text(p: &Part, keys: &BTreeMap<u32, String>) -> Result<String, String> {
         i.reserve,
         i.priority,
         super::pedals_json(i.pedals, i.functions),
+        super::nonzero("part", i.part),
         chain_text,
         splits_text,
         groups_text,

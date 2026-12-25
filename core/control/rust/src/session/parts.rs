@@ -73,6 +73,7 @@ pub struct NoteZone {
     pub priority: u8,
     pub pedals: u8,
     pub functions: u16,
+    pub ports: u16, // the source's note ports heard, a bit each; 0 for every port
 }
 
 impl Default for NoteZone {
@@ -93,6 +94,7 @@ impl Default for NoteZone {
             priority: 0,
             pedals: 0,
             functions: 0,
+            ports: 0,
         }
     }
 }
@@ -117,7 +119,8 @@ impl NoteZone {
     fn engine(&self) -> Zone {
         let mut z =
             Zone::new([self.low_key, self.high_key], [self.low_velocity, self.high_velocity], self.channels, self.transpose, self.curve, self.fixed_velocity)
-                .hearing(self.sources, self.pedals, self.functions);
+                .hearing(self.sources, self.pedals, self.functions)
+                .from_ports(self.ports);
         (z.max_notes, z.part, z.reserve, z.priority) = (self.max_notes, self.part, self.reserve, self.priority);
         z
     }
@@ -286,11 +289,13 @@ pub struct PartInput {
     pub priority: u8,
     pub functions: u16,
     pub pedals: u8,
+    /// The part whose plugins send it its notes (an arranger's, a sequencer's), 0 for the graph's note input.
+    pub part: u32,
 }
 
 impl Default for PartInput {
     fn default() -> Self {
-        PartInput { kind: InputKind::Notes, port: 0, zones: Vec::new(), devices: Vec::new(), max_notes: 0, reserve: 0, priority: 0, functions: 0, pedals: 0 }
+        PartInput { kind: InputKind::Notes, port: 0, zones: Vec::new(), devices: Vec::new(), max_notes: 0, reserve: 0, priority: 0, functions: 0, pedals: 0, part: 0 }
     }
 }
 
@@ -324,6 +329,10 @@ pub fn functions_from(classes: &[(String, String)]) -> Result<u16, String> {
         functions = (functions & !(3 << (2 * f))) | (r as u16) << (2 * f);
     }
     Ok(functions)
+}
+/// A last member of an object that is left out at 0, its default: `ports` of a zone, `part` of an input.
+pub fn nonzero(name: &str, value: u32) -> String {
+    if value == 0 { String::new() } else { format!(r#","{name}":{value}"#) }
 }
 /// pedalsJson: the classes not at "all", pedals then controllers.
 pub fn pedals_json(pedals: u8, functions: u16) -> String {
@@ -531,6 +540,9 @@ fn check_input(input: &PartInput) -> Result<(), String> {
     if input.priority > 10 {
         return Err("a part's priority is 0 to 10".into());
     }
+    if input.part != 0 && input.kind != InputKind::Notes {
+        return Err("only a part that plays notes takes them from another part".into());
+    }
     Ok(())
 }
 
@@ -661,6 +673,11 @@ fn intersect_zones(first: &[NoteZone], then: &[NoteZone]) -> Vec<NoteZone> {
             }
             z.channels = a.channels & b.channels;
             z.sources = a.sources & b.sources;
+            // Both name the source's ports.
+            z.ports = if a.ports == 0 || b.ports == 0 { a.ports | b.ports } else { a.ports & b.ports };
+            if z.ports == 0 && a.ports != 0 {
+                continue;
+            }
             let transpose = i32::from(a.transpose) + i32::from(b.transpose);
             if !(-127..=127).contains(&transpose) {
                 continue;
@@ -893,6 +910,12 @@ impl Session {
         if input.kind == InputKind::Audio && channels_of(&self.graph, GRAPH_INPUT, input.port, false).is_none() {
             return Err("no such graph input port".into());
         }
+        if input.part != 0 {
+            self.find_part(input.part)?;
+            if self.drives(id, input.part) {
+                return Err("that would loop the part's notes into itself".into());
+            }
+        }
         self.edit_wires(|s| {
             if let Some(p) = s.parts.iter_mut().find(|p| p.id == id) {
                 p.input = input.clone();
@@ -974,6 +997,9 @@ impl Session {
             let sends = |n: u32| n & SPLIT_MARK == 0 && n != GRAPH_INPUT && sends_notes(&self.graph, n);
             if let Some(last) = part.chain.iter().rev().copied().find(|&n| sends(n)) {
                 taps.push(tap(last, &[]));
+            } else if part.input.part != 0 {
+                let zones = input_zones(&part.input, &self.midi_inputs, 0);
+                taps.extend(self.note_senders(part.input.part).into_iter().map(|n| tap(n, &zones)));
             } else if part.input.kind == InputKind::Notes {
                 taps.push(tap(GRAPH_INPUT, &input_zones(&self.input_for(part, &self.physical.assignments), &self.midi_inputs, 0)));
             }
@@ -989,7 +1015,7 @@ impl Session {
             .iter()
             .map(|part| {
                 let k = part.key.unwrap_or(key);
-                let input = part.input.kind == InputKind::Notes;
+                let input = part.input.kind == InputKind::Notes && part.input.part == 0;
                 let zones = if input {
                     input_zones(&self.input_for(part, &self.physical.assignments), &self.midi_inputs, 0).iter().map(NoteZone::engine).collect()
                 } else {
@@ -1028,6 +1054,9 @@ impl Session {
         check_input(&input)?;
         check_name("a part", name)?;
         check_room(self.parts.len() + 1, 0)?;
+        if input.part != 0 {
+            self.find_part(input.part)?;
+        }
         let part = Part {
             id: self.next_part,
             name: name.to_owned(),
@@ -1074,7 +1103,7 @@ impl Session {
         self.find_part(id)?;
         if bus != 0 {
             self.find_bus(bus)?;
-            if self.feeds(bus, id) {
+            if self.drives(bus, id) {
                 return Err("that would loop the bus into itself".into());
             }
             let mut next = self.parts.clone();
@@ -1110,7 +1139,7 @@ impl Session {
             if !level.is_finite() || level < 0.0 {
                 return Err("invalid send level".into());
             }
-            if self.feeds(bus, id) {
+            if self.drives(bus, id) {
                 return Err("that would loop the bus into itself".into());
             }
             let mut next = self.parts.clone();
@@ -1176,6 +1205,10 @@ impl Session {
                     p.output = main;
                 }
                 p.sends.retain(|send| send.bus != id);
+                // One it sent its notes to plays none: the keyboard must not start to play an accompaniment's part.
+                if p.input.part == id {
+                    (p.input.kind, p.input.part) = (InputKind::None, 0);
+                }
             }
             s.drop_send_targets(); // its own sends' and those into it
             s.build_parts()
@@ -1490,6 +1523,63 @@ impl Session {
     /// parts.lane's read of a lane, for the fields the request leaves out; none when it does not exist.
     pub fn lane_settings(&self, id: u32, split: u32, lane: u32) -> Option<Lane> {
         self.find_part(id).ok().and_then(|p| split_of(p, split).ok()).and_then(|s| s.lanes.get(lane as usize)).cloned()
+    }
+
+    /// Whether part `from`'s sound or notes can reach part `to`.
+    fn drives(&self, from: u32, to: u32) -> bool {
+        let mut pending = vec![from];
+        let mut seen = BTreeSet::new();
+        while let Some(at) = pending.pop() {
+            if at == to {
+                return true;
+            }
+            if !seen.insert(at) {
+                continue;
+            }
+            if let Some(p) = self.parts.iter().find(|p| p.id == at) {
+                pending.extend(p.sends.iter().map(|s| s.bus));
+                pending.extend((p.bus != 0).then_some(p.bus));
+            }
+            pending.extend(self.parts.iter().filter(|p| p.input.part == at).map(|p| p.id));
+        }
+        false
+    }
+
+    /// The plugins that send a part's notes on to the parts that play from it: the last in its chain that sends any, in each
+    /// lane of a split; past one switched off that lets things by, what comes before it too.
+    fn note_senders(&self, id: u32) -> Vec<u32> {
+        fn gather(s: &Session, part: &Part, chain: &[u32], out: &mut Vec<u32>) -> bool {
+            for &entry in chain.iter().rev() {
+                let found = if entry & SPLIT_MARK == 0 {
+                    s.sends_on(entry, out)
+                } else if let Ok(split) = split_of(part, entry & !SPLIT_MARK) {
+                    let mut found = false;
+                    for lane in &split.lanes {
+                        found |= gather(s, part, &lane.chain, out);
+                    }
+                    found || (split.kind == SplitKind::Ports && s.sends_on(split.splitter, out))
+                } else {
+                    false
+                };
+                if found {
+                    return true;
+                }
+            }
+            false
+        }
+        let mut out = Vec::new();
+        if let Ok(part) = self.find_part(id) {
+            gather(self, part, &part.chain, &mut out);
+        }
+        out
+    }
+    /// note_senders' step: `node` added when it sends notes; whether nothing before it is heard.
+    fn sends_on(&self, node: u32, out: &mut Vec<u32>) -> bool {
+        if !sends_notes(&self.graph, node) {
+            return false;
+        }
+        out.push(node);
+        !self.disabled.contains(&node) || self.off_mode(node) == OffMode::Silent
     }
 
     /// Session::feeds: whether sound from part `from` can reach part `to` through outputs and sends.
@@ -1922,8 +2012,12 @@ impl Session {
             zoned: true,
             ..End::default()
         };
+        let input = match part.input.part {
+            0 => vec![input],
+            from => self.note_senders(from).into_iter().map(|node| End { node, ..input.clone() }).collect(),
+        };
         let mut visits = 0;
-        let ends = self.walk_part(part, &part.chain, vec![input], &previous, &mut visits)?;
+        let ends = self.walk_part(part, &part.chain, input, &previous, &mut visits)?;
         let destinations = if part.bus != 0 {
             self.bus_entries(part.bus)?
         } else {
@@ -2327,6 +2421,15 @@ impl Session {
 #[allow(clippy::unwrap_used)]
 mod tests {
     use super::*;
+
+    // Zones in turn, a part's then a split lane's, name the source's ports both: a list that names none hears every port.
+    #[test]
+    fn zones_in_turn_hear_the_ports_both_name() {
+        let zone = |ports| [NoteZone { ports, ..NoteZone::default() }];
+        let ports = |a, b| intersect_zones(&zone(a), &zone(b)).iter().map(|z| z.ports).collect::<Vec<_>>();
+        assert_eq!([ports(0, 0), ports(0b10, 0), ports(0, 0b10), ports(0b110, 0b011)], [[0], [0b10], [0b10], [0b10]].map(Vec::from));
+        assert!(ports(0b10, 0b01).is_empty(), "no port in common: nothing passes, not every port");
+    }
 
     fn rule(kind: usize, matching: usize, pattern: &str) -> DeviceRule {
         DeviceRule { kind, matching, port: 0, pattern: pattern.into(), compiled: std::sync::OnceLock::new() }

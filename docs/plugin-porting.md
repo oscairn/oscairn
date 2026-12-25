@@ -404,6 +404,9 @@ An `oscairn.ui` extension without `param_hint` is ignored, not refused.
   A sequencer's or MIDI effect's note output reaches them as MIDI: notes, pressure (as
   aftertouch) and its MIDI events' channel messages; parameter events and other CLAP events
   stay inside. MIDI clock out follows the transport; a plugin does nothing for it.
+- **One plugin for several parts:** an arranger or a multi-track sequencer sends each track on a note output
+  port or MIDI channel of its own, and each part's input picks one. What it plays now (a chord, a section) it
+  shows an app as read-only parameters: [Arrangers](developing/arrangers.md).
 - **SysEx between plugins:** a plugin may send `CLAP_EVENT_MIDI_SYSEX` on a note output, and
   receives it on a note input whose dialects include MIDI, at its sample and in order with the
   block's other events ([RFC 0032](rfcs/0032-arpeggiator.md#step-1-status)). A message must

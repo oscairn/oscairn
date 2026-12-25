@@ -4,6 +4,7 @@ import copy
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import sys
@@ -80,6 +81,9 @@ try:
                                              'params':{'directory':'/tmp/example'}})
             for key in ['saved', 'loaded', 'prepared']:
                 protocol_validator.validate({'jsonrpc':'2.0','id':1,'result':{key:True}})
+            # The arranger guide's requests and notification (#848); arranger.rs runs them.
+            for example in re.findall(r'```json\n(.*?)\n```', (schema.parent / 'developing/arrangers.md').read_text(), re.S):
+                protocol_validator.validate(json.loads(example))
             # A live graph.get with a part and its wires (RFC 0011).
             part = rpc('parts.add', {'name': 'Check'})['result']['part']
             split = rpc('parts.addSplit', {'part': part, 'index': 0})['result']['split']
@@ -109,6 +113,8 @@ try:
             protocol_validator.validate({'jsonrpc': '2.0', 'id': 1, 'method': 'graph.role', 'params': {'node': synth, 'role': None}})
             rpc('master.set', {'level': 3, 'pan': 0}, True)
             protocol_validator.validate({'jsonrpc': '2.0', 'id': 1, 'method': 'master.set', 'params': {'level': 0.8, 'pan': 0.25}})
+            # A part played by that one's plugins, from two of their note ports (#848), in graph.get and the file below.
+            follower = rpc('parts.add', {'name': 'Follower', 'input': {'kind': 'notes', 'part': part, 'zones': [{'ports': 3}]}})['result']['part']
             graph = rpc('graph.get')['result']
             assert graph['master'] == {'level': 0.8, 'pan': 0.25} and graph['scenes'][0]['master'] == {'level': 1, 'pan': 0}
             assert next(n for n in graph['nodes'] if n['id'] == synth)['role'] == "insertion-a"
@@ -128,12 +134,15 @@ try:
             rpc('performance.save', {'directory': str(saved) + '-split'})
             split_manifest = json.loads((Path(str(saved) + '-split') / 'performance.json').read_text())
             jsonschema.validate(split_manifest, json.loads(schema.read_text()))
+            followed = split_manifest['parts'][1]['input']
+            assert followed['part'] == part and followed['zones'][0]['ports'] == 3
             assert [t['curve'] for t in split_manifest['controls'][0]['targets']] == [fader, power]
             assert 'source' not in split_manifest['controls'][0] and split_manifest['controls'][1]['source']['lane'] == 1
             assert split_manifest['master'] == {'level': 0.8, 'pan': 0.25}
             assert split_manifest['nodes'][0]['role'] == 'insertion-a'
             rpc('graph.role', {'node': synth, 'role': None})
             rpc('master.set', {'level': 1, 'pan': 0})
+            rpc('parts.remove', {'part': follower})
             rpc('parts.remove', {'part': part})
         # The folder remains usable after the saving engine exits and the folder moves.
         p.stdin.close()

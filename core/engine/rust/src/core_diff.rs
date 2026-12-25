@@ -204,6 +204,7 @@ fn zone(rng: &mut Xor) -> Zone {
         priority: rng.below(11) as u8,
         pedals: if rng.below(2) != 0 { 0 } else { rng.below(64) as u8 }, // each pedal's receive: all, none or own (3 also reads as all)
         functions: 0,
+        ports: 0,
     }
 }
 

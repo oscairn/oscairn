@@ -272,7 +272,7 @@ pub(super) fn zones_from(v: &Value) -> Result<Vec<NoteZone>, String> {
     let mut zones = Vec::new();
     for z in array(v, 8)? {
         // NoteZones::capacity
-        fields(z, &["keys", "velocities", "channels", "transpose", "curve", "fixedVelocity"])?;
+        fields(z, &["keys", "velocities", "channels", "transpose", "curve", "fixedVelocity", "ports"])?;
         let (keys, velocities) = (array(field(z, "keys")?, 2)?, array(field(z, "velocities")?, 2)?);
         let ([low_key, high_key], [low_velocity, high_velocity]) = (keys, velocities) else { return Err(bad("invalid zone range")) };
         let mut zone = NoteZone::default();
@@ -285,6 +285,9 @@ pub(super) fn zones_from(v: &Value) -> Result<Vec<NoteZone>, String> {
         }
         zone.transpose = t as i8;
         (zone.curve, zone.fixed_velocity) = (number(field(z, "curve")?)?, number(field(z, "fixedVelocity")?)?);
+        if let Some(ports) = z.member("ports") {
+            zone.ports = integer(ports, 0xFFFF)? as u16;
+        }
         if !zone.valid() {
             return Err(bad("invalid zone"));
         }
@@ -332,7 +335,7 @@ pub(super) fn part_source_from(v: &Value) -> Result<super::super::PartSource, St
 }
 /// A part's input as read reads it: every field there but `receive` (pedalsIn, functionsIn: absent, every device's).
 pub(super) fn input_from(v: &Value) -> Result<PartInput, String> {
-    fields(v, &["kind", "port", "zones", "devices", "maxNotes", "reserve", "priority", "receive"])?;
+    fields(v, &["kind", "port", "zones", "devices", "maxNotes", "reserve", "priority", "receive", "part"])?;
     let kind = match text(Some(field(v, "kind")?))? {
         "notes" => InputKind::Notes,
         "audio" => InputKind::Audio,
@@ -347,6 +350,12 @@ pub(super) fn input_from(v: &Value) -> Result<PartInput, String> {
     input.max_notes = integer(field(v, "maxNotes")?, 128)? as u16;
     input.reserve = integer(field(v, "reserve")?, 128)? as u16;
     input.priority = integer(field(v, "priority")?, 10)? as u8;
+    if let Some(part) = v.member("part") {
+        input.part = integer(part, u32::MAX)?;
+        if input.part != 0 && input.kind != InputKind::Notes {
+            return Err(bad("only a part that plays notes takes them from another part"));
+        }
+    }
     if let Some(receive) = v.member("receive") {
         let Value::Object(members) = receive else { return Err(bad("a part's receive is an object")) };
         let mut classes = Vec::with_capacity(members.len());
@@ -2845,6 +2854,9 @@ impl Session {
             for s in &p.sends {
                 bus_of(&parts, s.bus)?;
             }
+            if p.input.part != 0 && !part_ids.contains(&p.input.part) {
+                return Err(bad("a part's notes from an unknown part"));
+            }
         }
         {
             let mut into: BTreeMap<u32, Vec<u32>> = BTreeMap::new();
@@ -2855,6 +2867,9 @@ impl Session {
                 }
                 for s in &p.sends {
                     below.push(s.bus);
+                }
+                if p.input.part != 0 {
+                    into.entry(p.input.part).or_default().push(p.id);
                 }
             }
             let mut state: BTreeMap<u32, u8> = BTreeMap::new();
@@ -2870,7 +2885,9 @@ impl Session {
                     if let Some(&j) = below.get(*k) {
                         *k += 1;
                         if state.get(&j).copied().unwrap_or(0) == 1 {
-                            return Err(bad("a bus loops into itself"));
+                            // The words of the recorded transcripts where no part plays from another.
+                            let notes = parts.iter().any(|p| p.input.part != 0);
+                            return Err(bad(if notes { "a bus or a part's notes loop into themselves" } else { "a bus loops into itself" }));
                         }
                         if state.get(&j).copied().unwrap_or(0) == 0 {
                             state.insert(j, 1);
@@ -3616,10 +3633,14 @@ impl Session {
     fn open(&mut self, p: &mut Prepared, seamless: bool, fades: bool, released: &BTreeSet<u32>) -> Result<(), String> {
         // A part's input wires hear the devices its selector chooses here (RFC 0012); files keep selectors, not sources.
         for w in &mut p.wires {
-            if w.owner != WireOwner::Part || w.kind != WireKind::Notes || w.from != GRAPH_INPUT {
+            if w.owner != WireOwner::Part || w.kind != WireKind::Notes {
                 continue;
             }
             let Some(part) = p.parts.iter().find(|q| q.id == w.part) else { continue };
+            // From the graph's note input, or from the plugins of the part it takes its notes from.
+            if w.from != GRAPH_INPUT && super::super::controls::part_nodes(part).contains(&w.from) {
+                continue;
+            }
             let i = &self.input_for(part, &p.sections.assignments);
             if i.devices.is_empty() && i.max_notes == 0 && i.reserve == 0 && i.priority == 0 && i.pedals == 0 && i.functions == 0 {
                 continue;

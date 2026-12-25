@@ -425,7 +425,6 @@ impl Session {
                 self.performance.lock.push(entry);
             }
         }
-        let earlier = self.performance.leaving.clone();
         let parts_before = self.parts.clone();
         let wires_before = self.wires.clone();
         let result = (|| -> Result<Vec<String>, String> {
@@ -495,9 +494,7 @@ impl Session {
                 return Err(error);
             }
         };
-        let flagged = self.merge_sound_sections(part_id, &old_part, &old_nodes, sections, info, flagged, control_merge)?;
-        self.fit_ringing(&earlier)?;
-        Ok(flagged)
+        self.merge_sound_sections(part_id, &old_part, &old_nodes, sections, info, flagged, control_merge)
     }
     #[allow(clippy::too_many_arguments)]
     fn merge_sound_sections(
@@ -557,32 +554,85 @@ impl Session {
         }
         self.note_bases();
         self.settle_lanes(&arriving);
-        self.loading.insert(part_id);
-        let committed = self.commit();
-        self.loading.remove(&part_id);
-        committed?;
         Ok(flagged)
     }
     /// Load a Sound from a folder into a part without marking the library item used.
     pub fn load_sound_into(&mut self, part_id: u32, path: &Path) -> Result<Vec<String>, String> {
+        self.load_sounds_into(&[(part_id, path)])
+    }
+    /// Sounds from folders into several parts: every one read before any part changes, then all of them in one commit, which
+    /// is one undo step. One that fails leaves every part with what it plays.
+    // shortcut: Sounds loaded together join an engine that plays here already, not one another's; merge each as it is read
+    // when loading a set must fit in less memory.
+    fn load_sounds_into(&mut self, sounds: &[(u32, &Path)]) -> Result<Vec<String>, String> {
         if self.staged {
             return Err(bad("commit staged graph edits before loading a Sound"));
         }
         self.record();
-        let _ = self.find_part(part_id)?;
-        let prepared = self.read_sound(path, part_id)?;
-        self.merge_sound(part_id, prepared)
+        for (i, &(part, _)) in sounds.iter().enumerate() {
+            self.find_part(part)?;
+            if sounds.iter().take(i).any(|s| s.0 == part) {
+                return Err(bad("a part takes one Sound at a time"));
+            }
+        }
+        let mut read = Vec::with_capacity(sounds.len());
+        for &(part, path) in sounds {
+            let prepared = self.read_sound(path, part)?;
+            self.graph.reserve_ids(&prepared.next); // the next Sound's nodes are numbered after this one's
+            read.push((part, prepared));
+        }
+        let (before, earlier) = (self.model(), self.performance.leaving.clone());
+        let (mut flagged, mut notices, mut merged) = (Vec::new(), Vec::new(), 0);
+        let mut result = Ok(());
+        for (part, prepared) in read {
+            match self.merge_sound(part, prepared) {
+                Ok(lines) => flagged.extend(lines),
+                Err(e) => {
+                    result = Err(e);
+                    break;
+                }
+            }
+            notices.append(&mut self.performance.notices);
+            merged += 1;
+        }
+        if result.is_ok() {
+            self.performance.notices = notices;
+            self.loading.extend(sounds.iter().map(|s| s.0));
+            result = self.commit();
+            for (part, _) in sounds {
+                self.loading.remove(part);
+            }
+        }
+        if let Err(e) = result {
+            if merged > 0 {
+                let now = self.model();
+                self.apply(&now, &before).map_err(|undo| format!("{e}; and the parts loaded before it could not be put back: {undo}"))?;
+            }
+            return Err(e);
+        }
+        self.fit_ringing(&earlier)?;
+        Ok(flagged)
     }
 
     /// `Session::loadSound`: load a library Sound into an existing part and mark it used.
     pub fn load_sound(&mut self, part_id: u32, id: &str) -> Result<Vec<String>, String> {
-        let path = {
+        self.load_sounds(&[(part_id, id)])
+    }
+    /// Library Sounds into several parts at once, all or none, as one undo step: a registration's, a style's backing parts.
+    pub fn load_sounds(&mut self, sounds: &[(u32, &str)]) -> Result<Vec<String>, String> {
+        let mut paths = Vec::with_capacity(sounds.len());
+        {
             let library = self.library()?;
-            let item = library.find(id).filter(|item| item.kind == "sound").cloned().ok_or_else(|| bad("no such Sound in the library"))?;
-            item.path
-        };
-        let flagged = self.load_sound_into(part_id, Path::new(&path))?;
-        self.library()?.used(id)?;
+            for &(part, id) in sounds {
+                let item = library.find(id).filter(|item| item.kind == "sound").ok_or_else(|| bad("no such Sound in the library"))?;
+                paths.push((part, PathBuf::from(&item.path)));
+            }
+        }
+        let folders: Vec<(u32, &Path)> = paths.iter().map(|(part, path)| (*part, path.as_path())).collect();
+        let flagged = self.load_sounds_into(&folders)?;
+        for (_, id) in sounds {
+            self.library()?.used(id)?;
+        }
         Ok(flagged)
     }
     /// `Session::savePartAsSound`: save a part as a new Sound, or as the next revision of its own.

@@ -170,7 +170,7 @@ request members.
 | `parts.addLane` | `part`, `split`; a `ports` split's new lane takes the first output port without one | numeric `lane` |
 | `parts.removeLane` | `part`, `split`, `lane`: its nodes leave the part; the last lane removes the split | `{"accepted":true}` |
 | `parts.lane` | `part`, `split`, `lane`; any of `zones`, `level`, `pan`, `mute`, `solo` (others keep their values) | `{"accepted":true}` |
-| `parts.input` | `part`, `input` (as for `parts.add`, with optional `zones`, `devices`, `maxNotes`, notes at once from 0 (no limit) to 128, `reserve`, the notes the shared budget leaves the part (0 to 128, within `maxNotes`), and `priority`, 0 to 10, lower giving way first, and `receive`, whose pedals the part takes: an object naming `sustain`, `sostenuto` or `soft` with `"all"` (every device's, the default and a class left out), `"none"` or `"own"` (the devices it takes notes from), as in the [Performance](performance-format.md); `receive` also names `pitchBend`, `modulation`, `breath`, `foot`, `expression`, `portamento` and `aftertouch`, so a part can ignore the mod wheel or pitch bend whichever device sends it; `graph.get` gives it always, with the classes not at `"all"`. The engine core's note router delivers a part's pedals by it, before the part's first plugin: `NoteZones::takesPedal`, tested by `control-parts-pedals-*`) | `{"accepted":true}` |
+| `parts.input` | `part`, `input` (as for `parts.add`, with optional `zones`, `devices`, `maxNotes`, notes at once from 0 (no limit) to 128, `reserve`, the notes the shared budget leaves the part (0 to 128, within `maxNotes`), and `priority`, 0 to 10, lower giving way first, and `receive`, whose pedals the part takes: an object naming `sustain`, `sostenuto` or `soft` with `"all"` (every device's, the default and a class left out), `"none"` or `"own"` (the devices it takes notes from), as in the [Performance](performance-format.md); `part`, for kind `notes`, the part whose plugins send it its notes, an arranger's or a sequencer's, instead of the keyboard (0 or left out; a circle of parts is refused; `graph.get` gives it when it is not 0): [arrangers](developing/arrangers.md); `receive` also names `pitchBend`, `modulation`, `breath`, `foot`, `expression`, `portamento` and `aftertouch`, so a part can ignore the mod wheel or pitch bend whichever device sends it; `graph.get` gives it always, with the classes not at `"all"`. The engine core's note router delivers a part's pedals by it, before the part's first plugin: `NoteZones::takesPedal`, tested by `control-parts-pedals-*`) | `{"accepted":true}` |
 | `parts.midiOut` | `part`, `midiOut`: `devices` (rules choosing MIDI outputs, as for inputs; none, the default, sends nothing) and `channel` (1–16; 0, the default, keeps each message's own) | `{"accepted":true}`: the part's MIDI goes to those outputs as well ([RFC 0012](rfcs/0012-sync-external-midi-and-multi-device.md#step-1-status)) |
 | `harmony.get` | omitted or `{}` | the Performance's `key`, each part's own (`parts`: `{"part","key"}`, `key` null when it follows the Performance's), and the named `scales`. A key is `root` (0 = C .. 11 = B), `scale` (its pitch classes in semitones above the root, from 0) and `name` (the scale's, when it is one of the pad editor's; else null) ([RFC 0033](rfcs/0033-script-block.md#the-parts-scale-and-chord)) |
 | `harmony.set` | `key`: `root` and `scale`, a name from `scales` or pitch classes including 0; with `part`, that part's own key, or null to follow the Performance's again | `{"accepted":true}`; an edit, staged until commit and undone with `edit.undo` (the part's own key and the Performance's). Plugins in a part read its key and the chord held on it through `oscairn.harmony` |
@@ -355,7 +355,9 @@ report the compiled per-channel routes.
   velocities and channels, no transpose, curve 1 and no fixed velocity. A note passes if any
   zone accepts it, and each accepting zone plays its own copy, so two zones layer. Up to
   eight per wire; a part's input `zones` apply to its wire into the first node. Held notes
-  keep their releases when zones change.
+  keep their releases when zones change. `ports`, a mask of the note ports of the plugin the notes come from, picks among
+  them (0 or left out, as `graph.get` leaves it: every port); once a zone of a wire names ports, what the wire passes plays on the
+  first note port of the plugin it goes to.
 - <a id="groups-and-boxes-between-parts"></a>**Groups, and boxes between parts** ([RFC 0011 step 7](rfcs/0011-performance-ui-and-editors.md#step-7-status)).
   A part's `groups` (absent when it has none) are neighboring entries of one of its chains that a view
   shows as one box: `id`, `name`, `entries` (as in `chain`) and `knobs`, the IDs of the part's controls the
@@ -1430,7 +1432,8 @@ fader or name in the Performance, nor wires to or from the rest of the graph.
   library, makes a new Sound in a new folder, named `name` or after the part. The part then
   comes from what was saved, unedited. Saving is not an edit and is refused while graph edits
   are staged.
-- `parts.loadSound` takes `{part,id}`: the part's chain is replaced with the Sound's, and the
+- `parts.loadSound` takes `{part,id}`, or `{sounds:[{part,id},…]}`, up to 32 Sounds each for a part of its own, all loaded in
+  one commit or none ([arrangers](developing/arrangers.md#new-sounds-for-some-parts-while-the-rest-play)): the part's chain is replaced with the Sound's, and the
   part takes the Sound's name. The part keeps its input, output, sends, fader and solo. Its
   old plugins go, with every wire, mapping and scene entry on them. Its own
   controls are replaced by the Sound's; a Performance control that targeted one of them moves

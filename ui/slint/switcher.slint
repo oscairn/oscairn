@@ -5,7 +5,7 @@
 // it, and the last row closes every app that is neither locked nor busy. The cursor is on a row, or on one of its buttons.
 
 import { Theme, Section, Button, Cursor } from "theme.slint";
-import { ScrollBar } from "part.slint";
+import { DragGap, ScrollBar } from "part.slint";
 import { SubWindow } from "subwindow.slint";
 
 export struct AppRow {
@@ -30,6 +30,8 @@ export global SwitcherState {
     in property <int> first;
     in property <int> shift; // thousandths of a row the view is past `first`
     in-out property <int> rows-view: 1000; // the view's height in the same, set by the component
+    // A finger is dragging the rows: none is dropped from the model meanwhile (setlist.rs `update_held`).
+    in-out property <bool> held;
     callback tapped(int, int); // a row of `rows`, and its stop: 0 the row, 1 Lock, 2 Close
     callback scrolled(int); // the view's offset, in thousandths of a row
     callback resized();
@@ -203,12 +205,17 @@ export component Switcher inherits SubWindow {
     property <int> dz-off0: 0;
     property <length> dz-y0: 0px;
     function dz-move(dy: length) {
-        if (!root.dz-on) { root.dz-on = true; root.dz-off0 = root.offset; root.dz-y0 = dy; }
+        if (!root.dz-on) { root.dz-on = true; SwitcherState.held = true; root.dz-off0 = root.offset; root.dz-y0 = dy; }
         let target = max(0, min(SwitcherState.total * 1000 - root.view, root.dz-off0 + round((root.dz-y0 - dy) / root.pitch * 1000)));
         if (target != root.offset) { SwitcherState.scrolled(target); }
     }
+    function dz-end() { root.dz-on = false; SwitcherState.held = false; }
     changed view => { SwitcherState.rows-view = view; SwitcherState.resized(); }
-    init => { SwitcherState.rows-view = view; SwitcherState.resized(); }
+    init => {
+        SwitcherState.rows-view = view;
+        SwitcherState.held = false; // the switcher closed under a finger
+        SwitcherState.resized();
+    }
     close => { SwitcherState.close(); }
     if !root.full: Text {
         x: Theme.pad;
@@ -236,6 +243,10 @@ export component Switcher inherits SubWindow {
         width: root.inner-width - 2 * Theme.pad-tight - root.lane;
         height: root.view-h;
         clip: true;
+        DragGap {
+            drag-move(dy) => { root.dz-move(dy); }
+            drag-end() => { root.dz-end(); }
+        }
         for row[i] in SwitcherState.rows: Entry {
             y: i * root.pitch - SwitcherState.shift * root.pitch / 1000;
             width: parent.width;
@@ -243,7 +254,7 @@ export component Switcher inherits SubWindow {
             data: row;
             tapped(stop) => { SwitcherState.tapped(i, stop); }
             drag-move(dy) => { root.dz-move(dy); }
-            drag-end() => { root.dz-on = false; }
+            drag-end() => { root.dz-end(); }
         }
     }
     ScrollBar {

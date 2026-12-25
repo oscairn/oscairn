@@ -7,7 +7,7 @@
 // the type scale.
 
 import { Theme, Section, Button, Cursor } from "theme.slint";
-import { ScrollBar } from "part.slint";
+import { DragGap, ScrollBar } from "part.slint";
 import { SubWindow } from "subwindow.slint";
 
 export struct MenuRow {
@@ -190,6 +190,10 @@ export component Menu inherits SubWindow {
         width: root.inner-width - 2 * Theme.pad-tight - root.lane;
         height: root.view-h;
         clip: true;
+        DragGap {
+            drag-move(dy) => { root.dz-move(dy); }
+            drag-end() => { root.dz-end(); }
+        }
         for row[i] in MenuState.rows: Entry {
             y: i * root.pitch - MenuState.shift * root.pitch / 1000;
             width: parent.width;

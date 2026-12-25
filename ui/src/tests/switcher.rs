@@ -319,3 +319,43 @@ fn a_long_list_scrolls_to_its_end() {
     assert!(f.screen.ui.global::<Bar>().get_notice().contains("no screen"), "an app with no screen here says so");
     f.screen.frame();
 }
+
+// A finger drags the list to its end and back wherever it is put down (#269): on the row cut at the foot, which leaves the view on
+// the way, and between two rows.
+#[test]
+fn a_finger_scrolls_the_open_apps_from_anywhere() {
+    let recent: Vec<Value> = (0..32).map(|i| json!({"app": format!("com.example.app{i}"), "letGo": false})).collect();
+    let mut f = on("switch-drag", S::Home);
+    f.screen.resize(1280, 690); // a view that ends well inside a row
+    let state = json!({"recent": recent});
+    serve(&mut f, &state);
+    f.screen.ui.global::<Bar>().invoke_apps_tapped();
+    serve(&mut f, &state);
+    f.screen.frame();
+    f.screen.frame();
+    let ui = f.screen.ui.clone_strong();
+    let s = ui.global::<SwitcherState>();
+    let t = ui.global::<crate::Theme>();
+    let offset = || s.get_first() * 1000 + s.get_shift();
+    let made = |from: i32| {
+        s.invoke_scrolled(from);
+        s.get_rows().row_count()
+    };
+    assert!(made(950) > made(0), "a row more in a view of {}", s.get_rows_view());
+    let (end, x) = (33_000 - s.get_rows_view(), 500.);
+    let foot = ui.get_content_bottom() - t.get_margin() - 2. * t.get_pad_tight() - 3.;
+    let pitch = t.get_tall_row() + t.get_gap();
+    let mut stuck = vec![];
+    for d in 0..pitch.ceil() as i32 {
+        s.invoke_scrolled(950);
+        f.screen.frame();
+        let y = foot - d as f32;
+        super::owner::finger_on(&ui, (x, y), (x, y - 33. * pitch), 400);
+        let down = offset();
+        super::owner::finger_on(&ui, (x, y), (x, y + 33. * pitch), 400);
+        if (down, offset()) != (end, 0) {
+            stuck.push((d, down, offset()));
+        }
+    }
+    assert!(stuck.is_empty() && open(&f), "to the end ({end}) and back; pixels above the foot, and where it got: {stuck:?}");
+}

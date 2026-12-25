@@ -4,7 +4,7 @@
 // screen; the chooser is a panel over the slots, with what does not belong to it dimmed, and a tap there closes it.
 
 import { Theme, Button, Cursor } from "theme.slint";
-import { Row, ScrollBar, SettingData } from "part.slint";
+import { DragGap, Row, ScrollBar, SettingData } from "part.slint";
 
 export struct PanelButton {
     label: string, // what it does, for the accessibility tree
@@ -81,6 +81,10 @@ export component SetlistPanel inherits Rectangle {
             width: root.half - root.lane;
             height: root.list-height;
             clip: true;
+            DragGap {
+                drag-move(dy) => { root.drag(dy); }
+                drag-end() => { root.dragging = false; SetlistPanelState.held = false; }
+            }
             for row[i] in SetlistPanelState.items: Row {
                 y: i * root.pitch - mod(SetlistPanelState.offset, 1000) * root.pitch / 1000;
                 width: parent.width;

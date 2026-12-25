@@ -960,7 +960,7 @@ whole and **Home's tile opens it** (the JUCE Library app and the `OSCAIRN_UI_LIB
   `scroll-lane`, `scroll-thumb-min`): a thin bar in its own lane at the list's right edge (the rows are narrower by the
   lane), always shown, its thumb the view's share of the list (at least a touch target long) at the view's place. A touch
   only: a tap on the track or a drag on it asks for the view at that place (`PartState.scrolled`, `Browser::scroll_to`,
-  scrolling is continuous, never by page: the offset is any value from 0 to the content less the view, so the last row is always reachable and a row shows in part at an edge; the thumb drags by the pixel, a tap on the track moves one view, a finger drag on the rows follows the finger; its lane is a touch target wide, `Theme.scroll-lane`, the visible bar a third of that), drops the cursor
+  scrolling is continuous, never by page: the offset is any value from 0 to the content less the view, so the last row is always reachable and a row shows in part at an edge; the thumb drags by the pixel, a tap on the track moves one view, a finger drag on the rows, or on the space between two of them (`DragGap`), follows the finger; its lane is a touch target wide, `Theme.scroll-lane`, the visible bar a third of that), drops the cursor
   (scrolling selects nothing), keeps the footer in step, and asks the engine
   for nothing (the list is held whole); it is not a cursor stop.
 - **Requests:** `library.query` (`kind`, `limit` 1000, `text`, `tags`, `favorites`, `recent`, `source`), `library.libraries`,

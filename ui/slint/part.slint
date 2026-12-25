@@ -339,6 +339,17 @@ export component ScrollBar inherits Rectangle {
     }
 }
 
+// Under a scrolling list's rows, over all of its view: a finger put down between two rows drags the list as one on a row does
+// (`Row`'s `drag-move` and `drag-end`).
+export component DragGap inherits TouchArea {
+    callback drag-move(length);
+    callback drag-end();
+    pointer-event(e) => {
+        if (e.kind == PointerEventKind.up || e.kind == PointerEventKind.cancel) { root.drag-end(); }
+    }
+    moved => { root.drag-move(self.mouse-y - self.pressed-y); }
+}
+
 export component Part inherits Rectangle {
     // The list takes the whole width and the read-only panel is not drawn (the Library puts its sidebar or panel at the left).
     in property <bool> list-only;
@@ -401,6 +412,10 @@ export component Part inherits Rectangle {
         width: root.list-width - root.lane;
         height: root.list-height;
         clip: true;
+        DragGap {
+            drag-move(dy) => { root.dz-move(dy); }
+            drag-end() => { root.dz-end(); }
+        }
         for row[i] in PartState.rows: Row {
             y: i * root.pitch - PartState.shift * root.pitch / 1000;
             width: parent.width;

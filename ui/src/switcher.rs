@@ -191,7 +191,7 @@ impl Switcher {
         let at = self.cursor.at;
         let fitted = Cursor { at: at.filter(|_| self.follow), ..self.cursor }.fitted(self.count(), view / crate::nav::UNIT, view);
         self.cursor = Cursor { at: at.filter(|_| self.count() > 0).map(|a| a.min(self.count() - 1)), ..fitted };
-        crate::setlist::update(&self.rows, self.cursor.range().map(|i| self.row(i)).collect());
+        crate::setlist::update_held(&self.rows, self.cursor.range().map(|i| self.row(i)).collect(), state.get_held() && self.cursor.limit() > 0);
         state.set_empty(self.read && self.entries.is_empty());
         state.set_total(self.count() as i32);
         state.set_first(self.cursor.first as i32);

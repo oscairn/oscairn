@@ -393,3 +393,90 @@ fn a_finger_scrolls_the_sidebar_from_the_entry_cut_at_its_foot() {
         assert_eq!(on(&ui), was);
     }
 }
+
+/// Where a finger put down over one row and the space after it, a pixel at a time from `y`, drags nothing: `go` puts the view at
+/// its top, `offset` reads it.
+fn dead_places(ui: &Shell, x: f32, y: f32, pitch: f32, go: &dyn Fn(), offset: &dyn Fn() -> i32) -> Vec<i32> {
+    (0..pitch.ceil() as i32)
+        .filter(|&d| {
+            go();
+            super::owner::finger_on(ui, (x, y + d as f32), (x, y + d as f32 - 60.), 12);
+            offset() == 0
+        })
+        .collect()
+}
+
+// A finger put down between two rows drags the list as one on a row does, in every dialog and the shared list (#269); a tap there
+// chooses nothing and leaves the dialog open.
+#[test]
+fn a_finger_between_two_rows_scrolls_too() {
+    let mut dead = Vec::new();
+    let mut note = |what: &str, places: Vec<i32>| {
+        if !places.is_empty() {
+            dead.push(format!("{what}: {places:?}"));
+        }
+    };
+    let middle = |ui: &Shell| ui.window().size().width as f32 / ui.window().scale_factor() / 2.;
+    let mut s = scene("scroll-gaps", 40);
+    let ui = s.ui();
+    let t = ui.global::<crate::Theme>();
+    let (gap, touch) = (t.get_gap(), t.get_touch());
+    assert!(gap > 2., "the theme's rows have a space between them");
+    let ps = ui.global::<PartState>();
+    note("the shared list", dead_places(&ui, ui.get_list_x() + 200., ui.get_list_y() + t.get_margin() + 20., t.get_list_row() + gap, &|| ps.invoke_scrolled(0), &|| offset(&ui)));
+
+    // A question with more choices than the window holds.
+    shell::ask("Open?", "", &["Open"; 40]);
+    s.f.screen.frame();
+    s.f.screen.frame();
+    let ns = ui.global::<crate::NoticeState>();
+    assert!(ns.get_open() && ns.get_total() * 1000 > ns.get_rows_view(), "longer than its view");
+    note("the notice", dead_places(&ui, middle(&ui), 250., touch + gap, &|| ns.invoke_scrolled(0), &|| ns.get_first() * 1000 + ns.get_shift()));
+    assert!(ns.get_open(), "nothing was chosen");
+    shell::act(Action::Cancel(None));
+
+    // The menu: the effects a chain can be given.
+    let (mut f, graph) = super::part_edit::long_chain("scroll-gaps-menu", 0);
+    let ui = f.screen.ui.clone_strong();
+    super::part_edit::settle(&mut f, &graph);
+    let plugin = |i: usize| crate::scan::Plugin { id: format!("org.fx{i}"), name: format!("Effect {i}"), path: String::new(), vendor: String::new(), features: vec!["audio-effect".into()] };
+    shell::plugins_found((0..30).map(plugin).collect());
+    shell::act(Action::Move { pane: None, by: 100 });
+    super::part_edit::settle(&mut f, &graph);
+    shell::act(Action::Confirm(None));
+    let ms = ui.global::<MenuState>();
+    ms.invoke_tapped(0);
+    super::part_edit::settle(&mut f, &graph);
+    assert_eq!(ms.get_total(), 30);
+    note("the menu", dead_places(&ui, middle(&ui), 250., touch + gap, &|| ms.invoke_scrolled(0), &|| ms.get_first() * 1000 + ms.get_shift()));
+    assert!(ms.get_open(), "nothing was chosen");
+    shell::act(Action::Cancel(None));
+
+    // A plugin's dropdown.
+    let mut s = Screen::new();
+    let ui = s.ui.clone_strong();
+    ui.set_screen(7);
+    let g = ui.global::<crate::GridState>();
+    g.set_list(slint::ModelRc::new(slint::VecModel::from(vec![slint::SharedString::from("Wave"); 40])));
+    let weak = ui.as_weak();
+    g.on_list_scrolled(move |to| weak.unwrap().global::<crate::GridState>().set_list_offset(to));
+    g.set_list_open(true);
+    s.frame();
+    s.frame();
+    note("a dropdown", dead_places(&ui, middle(&ui), 250., touch + gap, &|| g.set_list_offset(0), &|| g.get_list_offset()));
+
+    // The Setlist's panel: its choice of setlists.
+    let mut s = Screen::new();
+    let ui = s.ui.clone_strong();
+    ui.set_screen(1);
+    let p = ui.global::<crate::SetlistPanelState>();
+    p.set_items(slint::ModelRc::new(slint::VecModel::from(vec![crate::SettingData { label: "Friday".into(), ..Default::default() }; 40])));
+    p.set_total(40);
+    let weak = ui.as_weak();
+    p.on_scrolled(move |to| weak.unwrap().global::<crate::SetlistPanelState>().set_offset(to));
+    p.set_open(true);
+    s.frame();
+    s.frame();
+    note("the Setlist's panel", dead_places(&ui, middle(&ui) / 3., 250., touch + gap, &|| p.set_offset(0), &|| p.get_offset()));
+    assert!(dead.is_empty(), "no drag from these places, in pixels from the first: {dead:#?}");
+}

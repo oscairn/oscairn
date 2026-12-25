@@ -558,7 +558,9 @@ Play toggle). Not handed over: the whole screen is Rust.
   Under the rows: Mixer, Controls, Routing (disabled until those screens exist: pressing says so),
   + Part and + Bus, named "Part N" and "Bus A" as the JUCE view names them (`parts.add`, `graph.commit`), and, while a
   plugin is not on this device, Find missing: which of the repositories' packages bring it, to install
-  (`ui/LIBRARY-APP.md` D15).
+  (`ui/LIBRARY-APP.md` D15). When an installed newer version opens its state (`plugins.compatibilityReport`),
+  Use 2.0.0 comes first, asking with what may sound different before `parts.useVersion`, and Find missing
+  reads Install 1.0.0 while that version alone is missing (#893).
   The scenes row of the JUCE page is Play's (A1 to A4). A part has no remove here: the JUCE page has it
   on the part's own page, as the Part screen does.
 - **Layout:** columns by the room: the controls (level, mute, sends) take up to 60% of the width and

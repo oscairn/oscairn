@@ -762,7 +762,9 @@ Each starts as an RFC:
   version moved to an installed newer one only by the musician's action, with a plan of what
   changes, a Compare of old against new and Undo; the publisher's signed `opensStateFrom` and
   `soundChanges`, checked by CI opening older versions' states in the new build; unused versions
-  listed with what keeps each one and removed from Settings' Installed content, never on their own
+  listed with what keeps each one and removed from Settings' Installed content, never on their own.
+  Built 2026-12-25 (#893): a version that is not here is played by a newer one that claims the same
+  sound, and Settings' Plugins page moves sounds in one step, a read-only library's by a choice for this device
 - [ ] **Keeping plugins loaded:** a memory budget, unloading the least recently used, setlist
   preparation options and a setlist check; CPU, memory and storage meters. Loaded items beyond
   the open Performance are opportunistic memory ([RFC 0025](rfcs/0025-resource-budgets.md#the-order-of-eviction)).

@@ -1776,6 +1776,32 @@ or a plugin package (`kind` `plugin`: plugin builds and no items).
   and each is removed only when nothing does; each is returned with `removed` and `keptBy` (what
   kept it: the kinds above, `newest`, or `refused` with why `plugins.remove` refused it). Refused
   (`-32005`) while a version job runs. Nothing is removed on its own, ever.
+- `plugins.compatibilityReport` (`{open?}`) returns `{plugins,unreadable}`: each plugin version
+  Performances and Sounds in the library were saved with that is not installed, or that a newer
+  installed version opens ([RFC 0043](rfcs/0043-moving-sounds-to-newer-plugin-versions.md#when-the-version-is-not-here)),
+  each `{format,id,version,name,status,to,opensStateFrom,soundChanges,automatic,items,libraries,nodes}`.
+  `status`: `upgradeable` (not here, a newer version opens it), `missing` (not here, none does) or
+  `outdated` (here, and a newer one opens it). `to`: the newest installed version whose publisher
+  claims it opens this state, with that claim's `opensStateFrom` and `soundChanges` (null: the same
+  sound); all null when none. `automatic`: the version that plays these sounds meanwhile on its
+  own, as it is claimed to sound the same, else null. `items`: `{id,name,kind,library,readOnly,open}`,
+  `library` null for the user's own. `libraries`: the read-only ones among them, `{id,name,items,using}`,
+  `using` the version chosen for it with `plugins.upgradeItems`, else null. `unreadable`: names of
+  items whose document could not be read. With `open: true`, only the versions the open Performance
+  is silent for want of, with `nodes` (the silent nodes' IDs) and no items.
+- `plugins.upgradeItems` takes `{pluginId,fromVersion,toVersion,format?,scope?,items?,libraries?,
+  revertLibraries?,dryRun?,prune?}` and returns `{job,items,pruned}`: moves items to an installed
+  newer version that claims to open their state. `format` is `clap` when absent. `scope`:
+  `all-user` (every item of the user's own at `fromVersion`) or `selected` (the default: the IDs in
+  `items`). It is `versions.move`, so followed with `versions.job` (`job`; null when no item
+  is to move), kept, and undone with `versions.undo`; `items` is how many it was given. `libraries` (IDs) has those
+  installed libraries' sounds play at `toVersion` on this device, their files untouched;
+  `revertLibraries` takes that back, also when `toVersion` is gone. `dryRun: true` changes nothing: its
+  job is `versions.plan`'s. `prune: true` removes `fromVersion` once the move is done if nothing uses it (a kept
+  move does not hold it: undoing it then wants the version installed again); `pruned` is
+  `{removed,keptBy}` here when there was no job, else in `versions.job`. Refused (`-32602`)
+  whole, nothing changed, for a version not newer, not installed or without the claim, a library not installed, and
+  nothing named; (`-32007`) while a version job runs.
 - `plugins.remove` takes `{format,id,version}` and optional `platform` (absent or empty: every
   build) and returns `{"accepted":true}`. A `platform` is one of those `plugins.addBuild` takes.
   It is refused while the open Performance plays the build; items that use it open with a stand-in until it is installed again.
@@ -1818,11 +1844,12 @@ or a plugin package (`kind` `plugin`: plugin builds and no items).
   was cut short until a start settles it. An item saved while the job ran is left (`savedSince`). Without the
   publisher's claim (`plugins.list`'s `opensStateFrom`, honored only when it covers `version`,
   both versions are dotted numbers, and the key that made it is, at the time of the move, trusted
-  for plugins and not revoked in the trust store and signed `to`'s build here and an installed
-  build of `version`) only one item moves, and only with
+  for plugins and not revoked in the trust store and signed `to`'s build here and, when any build of
+  `version` is installed, one of those) only one item moves, and only with
   `withoutClaim: true` (`-32602` otherwise). With `OSCAIRN_RELIABILITY` `instrument` or
   `pass-through`, refused while the transport runs (`-32005`, "Stop the transport to move
-  sounds", `data.reason` `playing`). Nothing moves on its own: no install, update or open moves an item.
+  sounds", `data.reason` `playing`). Nothing moves on its own: no install, update or open changes an item
+  (one whose version is not here may play at a newer one, `plugins.compatibilityReport`'s `automatic`).
 - `versions.job` takes `{job}` and returns `{state,error,checked,total,items,claim,move}`: `state`
   `running`, `done` or `failed`; `checked` of `total` items so far; each item `{id,name,kind,
   status,locked,nodes,changes,reason}`, `status` one of `movable`, `changed` (`changes` lists
@@ -1834,7 +1861,8 @@ or a plugin package (`kind` `plugin`: plugin builds and no items).
   limit), `moved` and `savedSince`; `nodes` the nodes using the plugin. An item that does not
   use the plugin at `version` is not listed. `claim` is `{opensStateFrom,soundChanges,key,checked}`
   or null (`checked` false: the repository's check is not read yet); `move` the kept move's ID once
-  a move is done, else null. The copies are put in place when `versions.job` first sees the job
+  a move is done, else null; `pruned` (only when `plugins.upgradeItems` was asked to `prune`)
+  `{removed,keptBy}`, what became of the old version. The copies are put in place when `versions.job` first sees the job
   done, on the control thread.
 - `versions.moves` (`{}`) returns `{moves}`: the kept moves, newest first, each
   `{move,date,plugin,to,items,undoable}`, `undoable` while some item still holds what the move
@@ -2251,7 +2279,8 @@ or a plugin package (`kind` `plugin`: plugin builds and no items).
   for the user's own, and, with a budget set, `unfit` when it does not fit this device: why, from
   its plugins' estimates ([RFC 0025](rfcs/0025-resource-budgets.md#status)); absent when it fits.
   An item also carries `missing: true` when it names a plugin build (an exact version) that is not
-  installed, so it would open with a stand-in; absent when every one is here.
+  installed, so it would open with a stand-in; absent when every one is here or played by a newer
+  version that sounds the same or was chosen for its library.
   An install's `notes` say each item that does not fit. Saving over a locked item, a Performance by `library.save` or a part's
   Sound by `parts.saveSound`, makes a new one.
 - `parts.useVersion` takes `{plugin:{format,id,version},to,nodes?,withoutClaim?}` and returns
@@ -2264,7 +2293,8 @@ or a plugin package (`kind` `plugin`: plugin builds and no items).
   state, as one edit, which `edit.undo` takes back with the old instances; all or none: a
   replacement failing puts back every node already replaced, with no step. `changes` lists the
   parameters that read differently, as `versions.job` does. Refused (`-32602`) for a version not
-  newer or not installed, a node not playing the plugin at `version` (a stand-in included), a node
+  newer or not installed, a node not playing the plugin at `version` (a stand-in for a version that is
+  not here counts as playing it, `changes` then listing nothing for it; one whose state was refused does not), a node
   sharing an instance with other parts, and without the publisher's claim unless `withoutClaim`;
   (`-32005`) when a node's state does not open in `to` or its ports differ, nothing changed. Save
   writes the moved Performance.

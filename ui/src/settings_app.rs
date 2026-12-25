@@ -24,6 +24,7 @@ use crate::settings_available::Available;
 use crate::settings_backup::Backup;
 use crate::settings_keys::{About, Keys};
 use crate::settings_diagnostics::Diagnostics;
+use crate::settings_plugins::Plugins;
 use crate::settings_look::{Appearance, Start, TopBarPage};
 use crate::menu;
 use crate::nav::Action;
@@ -46,6 +47,7 @@ pub enum Id {
     Repositories,
     Installed,
     Available,
+    Plugins,
     Keys,
     Backup,
     Apps,
@@ -56,7 +58,7 @@ pub enum Id {
 
 impl Id {
     /// In the order the tabs show them: what a player changes most first.
-    pub const ALL: [Id; 13] = [Id::Appearance, Id::TopBar, Id::Controllers, Id::Audio, Id::Repositories, Id::Installed, Id::Available, Id::Keys, Id::Backup, Id::Apps, Id::Start, Id::Diagnostics, Id::About];
+    pub const ALL: [Id; 14] = [Id::Appearance, Id::TopBar, Id::Controllers, Id::Audio, Id::Repositories, Id::Installed, Id::Available, Id::Plugins, Id::Keys, Id::Backup, Id::Apps, Id::Start, Id::Diagnostics, Id::About];
 
     pub fn title(self) -> &'static str {
         match self {
@@ -67,6 +69,7 @@ impl Id {
             Id::Repositories => "Package repositories",
             Id::Installed => "Installed",
             Id::Available => "Available",
+            Id::Plugins => "Plugins",
             Id::Keys => "Signing keys",
             Id::Backup => "Backup",
             Id::Apps => "Apps",
@@ -91,6 +94,7 @@ pub enum Step {
     Repos(crate::settings_repos::Step),
     Installed(crate::settings_installed::Step),
     Available(crate::settings_available::Step),
+    Plugins(crate::settings_plugins::Step),
     Keys(crate::settings_keys::Step),
     Backup(crate::settings_backup::Step),
     About(crate::settings_keys::AboutStep),
@@ -109,6 +113,13 @@ pub struct Call {
 pub struct Send {
     pub call: Call,
     pub after: Option<Duration>,
+}
+
+/// Another page a page goes to.
+pub enum Go {
+    Page(Id),
+    /// The Available page, installing this under this name.
+    Install(Box<crate::library::InstallCtx>, String),
 }
 
 /// Work of the Diagnostics page off the UI thread: files read and written.
@@ -144,6 +155,8 @@ pub struct Ctx {
     pub later: Vec<(Duration, crate::settings_diagnostics::Done)>,
     /// The rows are another list now, with the cursor on this one.
     pub cursor: Option<usize>,
+    /// Another page to show.
+    pub go: Option<Go>,
 }
 
 impl Ctx {
@@ -262,6 +275,7 @@ pub struct Screen {
     repos: Repositories,
     installed: Installed,
     available: Available,
+    plugins: Plugins,
     keys: Keys,
     backup: Backup,
     apps: crate::settings_apps::Apps,
@@ -292,6 +306,7 @@ impl Screen {
             repos: Repositories::default(),
             installed: Installed::default(),
             available: Available::default(),
+            plugins: Plugins::default(),
             keys: Keys::default(),
             backup: Backup::new(&profile.id),
             apps: Default::default(),
@@ -362,6 +377,7 @@ impl Screen {
             Id::Repositories => &self.repos,
             Id::Installed => &self.installed,
             Id::Available => &self.available,
+            Id::Plugins => &self.plugins,
             Id::Keys => &self.keys,
             Id::Backup => &self.backup,
             Id::Apps => &self.apps,
@@ -381,6 +397,7 @@ impl Screen {
             Id::Repositories => f(&mut self.repos, &mut self.ctx),
             Id::Installed => f(&mut self.installed, &mut self.ctx),
             Id::Available => f(&mut self.available, &mut self.ctx),
+            Id::Plugins => f(&mut self.plugins, &mut self.ctx),
             Id::Keys => f(&mut self.keys, &mut self.ctx),
             Id::Backup => f(&mut self.backup, &mut self.ctx),
             Id::Apps => f(&mut self.apps, &mut self.ctx),
@@ -405,6 +422,23 @@ impl Screen {
         }
         if let Some(text) = self.ctx.message.take() {
             self.b.say(&text);
+        }
+        match self.ctx.go.take() {
+            Some(Go::Page(id)) => {
+                if let Some(at) = self.pages.iter().position(|p| *p == id) {
+                    self.show_page(at);
+                }
+            }
+            Some(Go::Install(install, name)) => {
+                if let Some(at) = self.pages.iter().position(|p| *p == Id::Available) {
+                    self.at = at;
+                    self.tab_at = None;
+                    self.b.reset_cursor();
+                    self.available.bring(*install, name, &mut self.ctx);
+                    self.take_up();
+                }
+            }
+            None => {}
         }
     }
 
@@ -734,6 +768,7 @@ impl Screen {
             Step::Repos(s) => self.repos.reply(s, result, &mut self.ctx),
             Step::Installed(s) => self.installed.reply(s, result, &mut self.ctx),
             Step::Available(s) => self.available.reply(s, result, &mut self.ctx),
+            Step::Plugins(s) => self.plugins.reply(s, result, &mut self.ctx),
             Step::Keys(s) => self.keys.reply(s, result, &mut self.ctx),
             Step::Backup(s) => self.backup.reply(s, result, &mut self.ctx),
             Step::About(s) => self.about.reply(s, result, &mut self.ctx),
@@ -751,7 +786,7 @@ mod tests {
     #[test]
     fn the_pages_are_the_tabs_each_its_own_title() {
         let titles: Vec<&'static str> = Id::ALL.iter().map(|&id| id.title()).collect();
-        assert_eq!(titles, ["Appearance", "Top bar", "MIDI controllers", "Audio", "Package repositories", "Installed", "Available", "Signing keys", "Backup", "Apps", "Start", "Diagnostics", "About"]);
+        assert_eq!(titles, ["Appearance", "Top bar", "MIDI controllers", "Audio", "Package repositories", "Installed", "Available", "Plugins", "Signing keys", "Backup", "Apps", "Start", "Diagnostics", "About"]);
         let mut sorted = titles.clone();
         sorted.sort_unstable();
         sorted.dedup();

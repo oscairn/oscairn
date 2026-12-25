@@ -167,32 +167,33 @@ fn copy_tree(from: &Path, to: &Path) -> Result<(), String> {
     Ok(())
 }
 
-/// Whether a saved Performance or Sound folder names a plugin build not in the store or bundled folders (`Session::missingPlugins`).
-fn missing_plugins(directory: &str, bundled: &[std::path::PathBuf]) -> bool {
+/// The plugins a saved Performance or Sound folder names that have no build in the store or bundled folders (`Session::missingPlugins`).
+fn missing_plugins(directory: &str, bundled: &[std::path::PathBuf]) -> BTreeSet<(String, String, String)> {
+    let mut missing = BTreeSet::new();
     let dir = Path::new(directory);
     let sound = dir.join("sound.json");
     let file = if sound.exists() { sound } else { dir.join("performance.json") };
-    let Ok(bytes) = info::read_bounded(&file, info::MAX_FILE) else { return false };
-    let Some(doc) = json::parse(&bytes) else { return false };
-    let Some(Value::Array(nodes)) = doc.member("nodes") else { return false };
+    let Ok(bytes) = info::read_bounded(&file, info::MAX_FILE) else { return missing };
+    let Some(doc) = json::parse(&bytes) else { return missing };
+    let Some(Value::Array(nodes)) = doc.member("nodes") else { return missing };
     if nodes.len() > 256 {
-        return false;
+        return missing;
     }
     for node in nodes {
         let Some(plugin) = node.member("plugin") else { continue };
         let (Some(Value::String(format)), Some(Value::String(id)), Some(Value::String(version))) =
             (plugin.member("format"), plugin.member("id"), plugin.member("version"))
         else {
-            return false;
+            return missing;
         };
         if id.is_empty() {
             continue;
         }
         if Session::stored_plugin(format, id, version).is_none() && super::hosts::bundled_plugin_in(bundled, format, id).is_none() {
-            return true;
+            missing.insert((format.clone(), id.clone(), version.clone()));
         }
     }
-    false
+    missing
 }
 
 impl Session {
@@ -276,13 +277,14 @@ impl Session {
         let result = lib.query(query);
         let types: Vec<String> =
             result.items.iter().map(|i| item_types::item_type(&lib.types, &i.kind).map_or_else(|| i.kind.clone(), |t| t.id.clone())).collect();
-        let bundled = &self.hosts.bundled_plugins;
+        let (bundled, chosen) = (&self.hosts.bundled_plugins, Session::chosen_versions());
         let mut items = result
             .items
             .into_iter()
             .zip(types)
             .map(|(item, type_id)| {
-                let missing = missing_plugins(&item.path, bundled);
+                let absent = missing_plugins(&item.path, bundled);
+                let missing = !absent.is_empty() && !self.plays_whole(&item.path, &absent, &chosen);
                 LibraryQueryItem { item, type_id, unfit: String::new(), missing }
             })
             .collect::<Vec<_>>();

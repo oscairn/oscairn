@@ -374,7 +374,29 @@ impl Session {
         Ok(n)
     }
 
+    /// The import's nodes, a plugin version not here played by a newer one that sounds the same, as `read_value` has it.
     fn add_imported_nodes(
+        &mut self,
+        d: &Value,
+        root: &Path,
+        added: &mut Vec<u32>,
+        only: Option<&BTreeSet<String>>,
+    ) -> Result<BTreeMap<String, u32>, String> {
+        let Some(newer) = self.with_newer(root, d)? else { return self.add_nodes_as_named(d, root, added, only) };
+        let notices = self.performance.notices.len();
+        match self.add_nodes_as_named(&newer, root, added, only) {
+            // Not a refusal for the budget ("adding ...": within_budget), which is the same answer either way.
+            Err(e) if !memory_refusal(&e) && !e.starts_with("adding ") => {
+                eprintln!("oscairn: {} does not import with newer plugin versions, so it is read with those it names: {e}", root.display());
+                added.clear();
+                self.performance.notices.truncate(notices);
+                self.add_nodes_as_named(d, root, added, only)
+            }
+            done => done,
+        }
+    }
+
+    fn add_nodes_as_named(
         &mut self,
         d: &Value,
         root: &Path,
@@ -434,7 +456,7 @@ impl Session {
                 for node in nodes {
                     fields(
                         node,
-                        &["key", "name", "plugin", "engine", "inputs", "outputs", "noteInputs", "noteOutputs", "assets", "enabled", "offMode", "role", "sound", "itemChoices"],
+                        &["key", "name", "plugin", "engine", "inputs", "outputs", "noteInputs", "noteOutputs", "assets", "enabled", "offMode", "role", "sound", "itemChoices", "pinned"],
                     )?;
                     let key = text(node.member("key"))?;
                     let engine = text(node.member("engine"))?;

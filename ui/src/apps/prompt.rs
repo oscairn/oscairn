@@ -446,8 +446,8 @@ mod tests {
             "packages.findItem", "packages.install", "packages.installed", "packages.job", "packages.list", "packages.lookup",
             "packages.preinstalled", "packages.removal", "packages.removePart", "packages.removeRepository",
             "packages.repositories", "packages.setDeviceRepositories", "packages.uninstall", "panel.lamps",
-            "performance.reopen", "plugins.addBuild", "plugins.keep", "plugins.list",
-            "plugins.remove", "plugins.removeUnused", "system.rolandNextBoot", "trust.list",
+            "performance.reopen", "plugins.addBuild", "plugins.compatibilityReport", "plugins.keep", "plugins.list",
+            "plugins.remove", "plugins.removeUnused", "plugins.upgradeItems", "system.rolandNextBoot", "trust.list",
             "trust.remove", "trust.set",
         ]),
     ];

@@ -82,8 +82,11 @@ pub fn stored_builds(format: &str, id: &str, version: &str) -> Result<BTreeMap<S
 }
 
 /// Whether `key` signed this build of the plugin: a signature in <build>.sig over its message.
-fn signed_by(key: &str, build: &Path, format: &str, id: &str, version: &str, platform: &str) -> bool {
-    let Ok(digest) = oscairn_package::write::bundle_digest(build) else { return false };
+fn signed_by(key: &str, build: &Path, format: &str, id: &str, version: &str, platform: &str, digest: &dyn Fn(&Path) -> String) -> bool {
+    let digest = digest(build);
+    if digest.is_empty() {
+        return false;
+    }
     let message = build_message(format, id, version, platform, &digest);
     let mut sig = build.as_os_str().to_owned();
     sig.push(".sig");
@@ -94,6 +97,21 @@ fn signed_by(key: &str, build: &Path, format: &str, id: &str, version: &str, pla
 /// covers, both dotted numbers, by a key `trusted` holds, that signed `to`'s build here and an
 /// installed build of the old version.
 pub fn claim_for(p: &PluginVersion, to: &str, trusted: &BTreeSet<String>) -> Result<Option<VersionClaim>, String> {
+    let digest = |build: &Path| oscairn_package::write::bundle_digest(build).unwrap_or_default();
+    claim_with(p, to, trusted, false, &digest)
+}
+
+/// `claim_for`, a build's digest from `digest` (empty when it cannot be read). With `absent`, the claim also holds when no
+/// build of the old version is here to compare signers with (#893: the version a sound names is gone or never was here):
+/// the key is one the user trusts for plugins and signed the build of `to` they installed. A build of the old version that
+/// is here must still be that key's.
+pub(crate) fn claim_with(
+    p: &PluginVersion,
+    to: &str,
+    trusted: &BTreeSet<String>,
+    absent: bool,
+    digest: &dyn Fn(&Path) -> String,
+) -> Result<Option<VersionClaim>, String> {
     let Ok(doc) = store_folder(&p.format, &p.id, to).and_then(|f| slurp(&f.join("plugin.json"))).and_then(|b| parse(&b)) else { return Ok(None) };
     let c = VersionClaim {
         opens_state_from: text(doc.member("opensStateFrom")),
@@ -112,15 +130,19 @@ pub fn claim_for(p: &PluginVersion, to: &str, trusted: &BTreeSet<String>) -> Res
     let here = stored_builds(&p.format, &p.id, to)?;
     let this = platform();
     match here.get(&this) {
-        Some(build) if signed_by(&c.key, build, &p.format, &p.id, to, &this) => {}
+        Some(build) if signed_by(&c.key, build, &p.format, &p.id, to, &this, digest) => {}
         _ => return Ok(None),
     }
-    for (for_platform, build) in stored_builds(&p.format, &p.id, &p.version)? {
-        if signed_by(&c.key, &build, &p.format, &p.id, &p.version, &for_platform) {
+    let old = stored_builds(&p.format, &p.id, &p.version)?;
+    if absent && old.is_empty() {
+        return Ok(Some(c));
+    }
+    for (for_platform, build) in old {
+        if signed_by(&c.key, &build, &p.format, &p.id, &p.version, &for_platform, digest) {
             return Ok(Some(c));
         }
     }
-    Ok(None) // shortcut: the old version's build must be here; an index listing it under the same key (RFC 0043) is not read yet
+    Ok(None)
 }
 
 // ---- paths as std::filesystem has them: weakly_canonical and lexically_relative

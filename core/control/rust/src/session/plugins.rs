@@ -5,15 +5,16 @@
 use super::packages_read::{asset_roots, bad, dir_bytes, store_folder, stored_builds};
 use super::Session;
 use crate::files::info::read_bounded;
+use crate::files::library::LibraryItem;
 use crate::files::versions::PluginVersion;
 use crate::files::{build_inside, data_home, item_types, real_folder, repository, signing, write_atomically};
 use crate::json::{self, quote, Value};
 use oscairn_package::rules::{known_platform, platform};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 
-type PluginKey = (String, String, String);
+pub(super) type PluginKey = (String, String, String);
 
 /// Why a plugin version is kept (`Control::KeptBy`).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -252,6 +253,16 @@ fn check_no_symlinks(root: &Path) -> Result<(), String> {
 }
 
 impl Session {
+    /// The library's Performances and Sounds, the items that name plugin versions, each with its document.
+    pub(super) fn sound_documents(&mut self) -> Result<Vec<(LibraryItem, PathBuf)>, String> {
+        let lib = self.library()?;
+        let document = |item: &LibraryItem| {
+            let t = item_types::item_type(&lib.types, &item.kind)?;
+            (t.format == "oscairn.performance" || t.format == "oscairn.sound").then(|| Path::new(&item.path).join(&t.document))
+        };
+        Ok(lib.items().iter().filter_map(|item| Some((item.clone(), document(item)?))).collect())
+    }
+
     /// `Session::installedPlugins` (`plugins.list`).
     pub fn installed_plugins(&mut self) -> Result<Vec<InstalledPlugin>, String> {
         let mut uses: Vec<(String, BTreeSet<PluginKey>)> = Vec::new();
@@ -264,24 +275,16 @@ impl Session {
             }
         }
 
-        {
-            let lib = self.library()?;
-            let types = lib.types.clone();
-            let items = lib.items().to_vec();
-            for item in &items {
-                let Some(t) = item_types::item_type(&types, &item.kind) else { continue };
-                if t.format != "oscairn.performance" && t.format != "oscairn.sound" {
-                    continue;
-                }
-                let label = if item.name.is_empty() { "Untitled".to_owned() } else { item.name.clone() };
-                let doc_path = Path::new(&item.path).join(&t.document);
-                let parsed = read_bounded(&doc_path, 4 * 1024 * 1024)
-                    .and_then(|b| json::parse(&b).ok_or_else(|| bad("not JSON")))
-                    .and_then(|d| pins_of(&d));
-                match parsed {
-                    Ok(plugins) => uses.push((label, plugins)),
-                    Err(_) => unreadable.push(label),
-                }
+        let chosen = Session::chosen_versions();
+        let mut played = BTreeMap::new();
+        for (item, doc_path) in self.sound_documents()? {
+            let label = if item.name.is_empty() { "Untitled".to_owned() } else { item.name };
+            let parsed = read_bounded(&doc_path, 4 * 1024 * 1024)
+                .and_then(|b| json::parse(&b).ok_or_else(|| bad("not JSON")))
+                .and_then(|d| pins_of(&d));
+            match parsed {
+                Ok(plugins) => uses.push((label, self.played_versions(plugins, &item.library, &chosen, &mut played))),
+                Err(_) => unreadable.push(label),
             }
         }
 
@@ -296,7 +299,7 @@ impl Session {
                 .and_then(|b| json::parse(&b).ok_or_else(|| bad("not JSON")))
                 .and_then(|d| pins_of(&d));
             match parsed {
-                Ok(plugins) => outside.push((folder_str, plugins)),
+                Ok(plugins) => outside.push((folder_str, self.played_versions(plugins, "", &chosen, &mut played))),
                 Err(_) => unreadable.push(folder_str),
             }
         }

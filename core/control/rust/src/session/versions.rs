@@ -14,7 +14,7 @@ use crate::files::library::{random_id, remove_stale_staging, staging_folder, Ite
 use crate::files::repository::older;
 use crate::files::setlist::setlist_performances;
 use crate::files::versions::{
-    self as fv, claim_for, inside_data, read_journal, remove_move_dir, settle_swap, settle_undo, stored_builds, write_journal, Journal, JournalItem,
+    self as fv, inside_data, read_journal, remove_move_dir, settle_swap, settle_undo, stored_builds, write_journal, Journal, JournalItem,
     MovesLock, PluginVersion, VersionClaim,
 };
 use crate::files::{data_home, write_atomically};
@@ -101,6 +101,8 @@ pub struct VersionJob {
     pub total: u32,
     pub items: Vec<VersionItem>,
     pub claim: Option<VersionClaim>,
+    /// What became of the old version, when `plugins.upgradeItems` was asked to remove it.
+    pub pruned: Option<super::Pruned>,
 }
 
 /// A kept move listed by `versions.moves` (`Control::VersionMove`).
@@ -126,6 +128,8 @@ pub struct VersionUndone {
 pub(super) struct State {
     work: Option<OwnWork>,
     jobs: u64,
+    /// The version `plugins.upgradeItems` asked to remove once this job is done.
+    pub(super) prune: Option<(u64, PluginVersion)>,
     /// Optional worker program override (mirrors `placementPolicy().worker` for tests/callers).
     worker: String,
 }
@@ -845,25 +849,16 @@ impl Session {
         let build = builds.get(&platform()).cloned().ok_or_else(|| {
             VersionError::Invalid(format!("{} {to} is not installed here", plugin.id))
         })?;
-        if !without_claim {
-            let trusted_list = self.trusted_keys().map_err(|e| match e {
-                super::TrustError::Invalid(m) | super::TrustError::Failed(m) => VersionError::Failed(m),
-            })?;
-            let mut trusted = BTreeSet::new();
-            for key in trusted_list {
-                if !key.revoked && key.scope.iter().any(|scope| scope == "plugins") {
-                    trusted.insert(key.key);
-                }
-            }
-            if claim_for(&plugin, &to, &trusted).map_err(VersionError::Failed)?.is_none() {
-                return Err(VersionError::Invalid(format!(
-                    "{} {to} does not say it opens sounds saved with {}: use it without the claim",
-                    plugin.id, plugin.version
-                )));
-            }
+        if !without_claim && self.version_claim(&plugin, &to).map_err(VersionError::Failed)?.is_none() {
+            return Err(VersionError::Invalid(format!(
+                "{} {to} does not say it opens sounds saved with {}: use it without the claim",
+                plugin.id, plugin.version
+            )));
         }
+        // A node silent as the version is not here moves too (#893), its saved state opened by the newer one.
+        let absent: BTreeSet<u32> = self.absent_plugins().into_iter().filter(|(_, p)| *p == plugin).map(|(node, _)| node).collect();
         let playing = |node: u32| {
-            self.graph.node(node).is_some_and(|n| played(&n.host).as_ref() == Some(&plugin))
+            absent.contains(&node) || self.graph.node(node).is_some_and(|n| played(&n.host).as_ref() == Some(&plugin))
         };
         let mut nodes = Vec::new();
         for &node in &asked {
@@ -932,6 +927,9 @@ impl Session {
             fresh.load_snapshot(&directory.to_string_lossy()).map_err(|f| {
                 VersionError::Failed(format!("{name}: its state does not open in {to} ({})", f.message))
             })?;
+            if absent.contains(&node) {
+                continue; // no build of the old version to read its parameters with, so no differences to list
+            }
             let old_path = host.descriptor(|d| d.path.to_string_lossy().into_owned());
             let now = open(&old_path)?;
             now.load_snapshot(&directory.to_string_lossy()).map_err(|f| VersionError::Failed(f.message))?;
@@ -1138,16 +1136,7 @@ impl Session {
         }
         let old_builds = stored_builds(&plugin.format, &plugin.id, &plugin.version).map_err(VersionError::Failed)?;
         let old = old_builds.get(&this_platform).cloned();
-        let trusted_list = self.trusted_keys().map_err(|e| match e {
-            super::TrustError::Invalid(m) | super::TrustError::Failed(m) => VersionError::Failed(m),
-        })?;
-        let mut trusted = BTreeSet::new();
-        for k in trusted_list {
-            if !k.revoked && k.scope.iter().any(|s| s == "plugins") {
-                trusted.insert(k.key);
-            }
-        }
-        let claim = claim_for(&plugin, &to, &trusted).map_err(VersionError::Failed)?;
+        let claim = self.version_claim(&plugin, &to).map_err(VersionError::Failed)?;
         let claimed = claim.is_some() || (do_move && without_claim);
         if do_move && claim.is_none() && (items.len() + unknown.len() != 1 || !without_claim) {
             return Err(VersionError::Invalid(format!(
@@ -1385,7 +1374,10 @@ impl Session {
         if !work.stage.as_os_str().is_empty() {
             fv::remove_all(&work.stage);
         }
+        let prune = self.versions.prune.take_if(|(job, _)| *job == id).filter(|_| error.is_empty());
+        let pruned = prune.map(|(_, plugin)| self.prune_version(&plugin));
         let mut guard = lock_unpoisoned(&work.shared);
+        guard.job.pruned = pruned;
         guard.job.move_id = if journal.items.is_empty() { String::new() } else { journal.move_id };
         guard.job.state = if error.is_empty() { "done".into() } else { "failed".into() };
         guard.job.error = error;

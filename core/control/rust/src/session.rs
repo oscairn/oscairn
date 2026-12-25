@@ -25,6 +25,7 @@ pub(crate) use samples::{adopt_pack, install_waveforms};
 mod assignments;
 mod audition;
 mod budget;
+mod compat;
 mod controller_input;
 mod controls;
 mod export;
@@ -89,6 +90,7 @@ pub struct EffectResources {
 pub use assignments::{role_name, valid_scene_select, Assignment, AssignmentKind, AssignmentOverride, ControlState, ScreenPage};
 pub use audition::{Audition, AuditionError, Compared};
 pub use budget::{AppLaunch, AppLetGoCallback, AppMemory, AppRunningCallback, Budget, Cost, Estimate, MemoryState, Released};
+pub use compat::{CompatItem, CompatLibrary, CompatPlugin, CompatReport, Pruned, Upgrade, UpgradeStarted};
 pub use controller_input::InputKind as ControlInputKind;
 pub use controller_input::{
     bank_kind, navigation_key, ControlGroup, ControlInput, ControlView, ControllerMidi, ControllerPort, ControllerState, GroupMidi, GroupRow, Navigation,

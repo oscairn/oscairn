@@ -1916,6 +1916,7 @@ mod settings_diagnostics;
 mod settings_fake;
 mod settings;
 mod settings_backup;
+mod settings_plugins;
 mod settings_second;
 mod settings_shell;
 mod settings_shots;

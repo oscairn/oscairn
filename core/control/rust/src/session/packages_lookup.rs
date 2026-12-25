@@ -8,6 +8,7 @@ use super::performance::lv2_path;
 use super::Session;
 use crate::files::packages::{self, Lists, Repository};
 use crate::files::repository::{self, Index, PluginOffer, Seen};
+use crate::files::versions::PluginVersion;
 use crate::files::data_home;
 use oscairn_package::rules::platform;
 use oscairn_package::signing::key_id;
@@ -233,10 +234,9 @@ fn find(wanted: Vec<WantedPlugin>, read: &[Read], all_read: bool, copies: &Copie
 }
 
 impl Session {
-    /// The open Performance's plugins that are not here, each with its locked build for this platform.
-    fn missing_plugins(&self) -> Vec<WantedPlugin> {
-        let here = platform();
-        let mut out = BTreeSet::new();
+    /// The open Performance's nodes whose plugin is not here, each with the version it was saved with.
+    pub(super) fn absent_plugins(&self) -> Vec<(u32, PluginVersion)> {
+        let mut out = Vec::new();
         for node in self.nodes.keys() {
             let Some(host) = self.graph.node(*node).map(|n| n.host.clone()) else { continue };
             let why = host.failure();
@@ -246,8 +246,19 @@ impl Session {
                 continue;
             }
             let format = if lv2_path(&path) { "lv2" } else { "clap" };
+            out.push((*node, PluginVersion { format: format.to_owned(), id, version }));
+        }
+        out
+    }
+
+    /// The open Performance's plugins that are not here, each with its locked build for this platform.
+    fn missing_plugins(&self) -> Vec<WantedPlugin> {
+        let here = platform();
+        let mut out = BTreeSet::new();
+        for (_, PluginVersion { format, id, version }) in self.absent_plugins() {
             let locked = self.performance.lock.iter().find(|l| l.format == format && l.id == id && l.version == version && l.platform == here);
-            out.insert(WantedPlugin { format: format.to_owned(), id, version, sha256: locked.map(|l| l.sha256.clone()).unwrap_or_default() });
+            let sha256 = locked.map(|l| l.sha256.clone()).unwrap_or_default();
+            out.insert(WantedPlugin { format, id, version, sha256 });
         }
         out.into_iter().take(MAX_WANTED).collect()
     }

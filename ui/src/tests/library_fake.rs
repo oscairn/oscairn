@@ -119,6 +119,8 @@ pub struct Library {
     pub repo_packages: Vec<(String, Result<Vec<Value>, String>)>,
     /// What `packages.lookup`'s job answers, `{plugins,repositories}`; None for an engine without the method.
     pub lookup: Option<Value>,
+    /// What `plugins.compatibilityReport` answers; None for an engine without the method.
+    pub compat: Option<Value>,
     /// How many times a job is asked about before it ends.
     pub job_polls: u32,
     /// The bytes downloaded and in all that an install says while it runs, and the jobs canceled.
@@ -160,6 +162,7 @@ impl Library {
             repos: vec![],
             repo_packages: vec![],
             lookup: None,
+            compat: None,
             job_polls: 1,
             progress: None,
             canceled: vec![],
@@ -402,6 +405,8 @@ impl Library {
                 self.canceled.extend(p["job"].as_u64());
                 Ok(json!({"accepted": true}))
             }
+            "plugins.compatibilityReport" if self.compat.is_some() => Ok(self.compat.clone().unwrap_or_default()),
+            "parts.useVersion" => Ok(json!({"nodes": 1})),
             "packages.lookup" if self.lookup.is_some() => {
                 self.fields(p, &["plugins", "refresh"], &[])?;
                 self.jobs.push((json!({"method": method, "params": p}), 0));

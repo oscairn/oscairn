@@ -264,7 +264,8 @@ version; [Packages and signing](#packages-and-signing) has the promise word by w
   | `SOUND_CHANGES` | `soundChanges` | What may sound different from those versions, in plain words, at most 1,000 bytes |
 
   Both are per plugin, and use the plugin's own version, not the package's. When a release cannot keep the promise, move
-  `OPENS_STATE_FROM` up to it. Moving a model out to a package of its own is a sound change: say that
+  `OPENS_STATE_FROM` up to it. **An empty `SOUND_CHANGES` promises the same sound:** a device without the old
+  version then plays its sounds with this release unasked, while any text there makes it ask the player first. Moving a model out to a package of its own is a sound change: say that
   states naming it play Oscairn until the package is installed.
 - **Saved-state fixtures.** Keep states saved by each published build in `tests/states/<version>/*.state`, or
   `tests/states/<plugin id>/<version>/*.state` where a bundle holds several plugins. The import plays every published

@@ -316,6 +316,8 @@ const GRANTS: &[(&str, u32)] = &[
     ("plugins.addBuild", SYSTEM),
     ("plugins.keep", SYSTEM),
     ("plugins.removeUnused", SYSTEM),
+    ("plugins.compatibilityReport", SYSTEM),
+    ("plugins.upgradeItems", SYSTEM),
     ("controllers.get", PLAY | EDIT | SYSTEM),
     ("controllers", PLAY | EDIT | SYSTEM),
     ("controllers.set", SYSTEM),
@@ -1065,6 +1067,8 @@ fn invoke(session: &mut Session, client: &mut JsonRpc, relay: Option<&mut (dyn A
         "plugins.remove" => plugins::add_or_remove(session, p, false),
         "plugins.keep" => plugins::keep(session, p),
         "plugins.removeUnused" => plugins::remove_unused(session, p),
+        "plugins.compatibilityReport" => plugins::compatibility_report(session, p),
+        "plugins.upgradeItems" => plugins::upgrade_items(session, p),
         // RFC 0021: the open Performance's info.
         "performance.info" | "performance.setInfo" => {
             if method == "performance.setInfo" {

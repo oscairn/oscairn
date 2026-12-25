@@ -132,6 +132,13 @@ enum Choice {
     NotNow,
 }
 
+/// One plugin of a `packages.lookup` answer: the install that brings it, if one is offered, and what is said of it.
+pub fn offered(v: &Value) -> (Option<Ctx>, String) {
+    let p = Plugin::from_json(v, &[]);
+    let line = p.line();
+    (p.offer, line)
+}
+
 /// The page: what was found, and what it is doing.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Missing {

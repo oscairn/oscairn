@@ -2218,6 +2218,7 @@ impl Session {
         std::fs::metadata(&file).map_err(|e| oscairn_clap_host::state::std_fs_error("file_size", &e, &[&file]).message)?;
         let bytes = read_bounded(&file, MAX_DOCUMENT_BYTES).ok_or_else(|| format!("cannot read {}", file.display()))?;
         let doc = json::parse(&bytes).ok_or_else(|| format!("not a Performance or a Sound: {directory}"))?;
+        let doc = self.with_newer(dir, &doc).ok().flatten().unwrap_or(doc); // what opening it loads (#893)
         let Some(Value::Array(nodes)) = doc.member("nodes") else {
             return Err(format!("not a Performance or a Sound: {directory}"));
         };

@@ -779,7 +779,13 @@ fn v1() -> PluginVersion {
 }
 
 /// A build of the synth at `version`, signed by `key`, packed with or without the claim to open version 1's state, installed.
-fn install_synth(s: &mut Session, home: &TempHome, [sign, fixture]: [&str; 2], key: &str, version: &str, claim: bool, trust: bool) {
+fn install_synth(s: &mut Session, home: &TempHome, paths: [&str; 2], key: &str, version: &str, claim: bool, trust: bool) {
+    install_synth_saying(s, home, paths, key, version, claim, trust, "");
+}
+
+/// `install_synth`, its claim saying what may sound different (`changes`, empty for the same sound).
+#[allow(clippy::too_many_arguments)]
+fn install_synth_saying(s: &mut Session, home: &TempHome, [sign, fixture]: [&str; 2], key: &str, version: &str, claim: bool, trust: bool, changes: &str) {
     static N: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
     let folder = home.path.join(format!("build-{version}-{}", N.fetch_add(1, std::sync::atomic::Ordering::SeqCst)));
     std::fs::create_dir_all(&folder).unwrap();
@@ -791,6 +797,9 @@ fn install_synth(s: &mut Session, home: &TempHome, [sign, fixture]: [&str; 2], k
     args.push(key_file);
     if claim {
         args.extend(["--opens-state-from".into(), SYNTH.into(), "1".into()]);
+    }
+    if !changes.is_empty() {
+        args.extend(["--sound-changes".into(), SYNTH.into(), changes.into()]);
     }
     args.extend([archive.to_string_lossy().into_owned(), "clap".into(), SYNTH.into(), version.into(), "Synth".into(), format!("{}={build_file}", platform())]);
     run_sign(sign, &args).unwrap();
@@ -1569,4 +1578,313 @@ fn a_version_that_hangs_or_hogs_refuses_its_item_in_a_worker_and_a_cancel_acts_a
         }
         oscairn_engine_core::set_placement_policy(before);
     }
+}
+
+// ---- #893: a sound whose plugin version is not here
+
+const LOUDER: &str = "The filter is a little brighter.";
+
+/// The open Performance's one node: the version its plugin plays at, why it is silent, and its gain.
+fn plays(s: &Session) -> (String, String, f64) {
+    let (id, node) = s.graph().nodes().max_by_key(|(id, _)| *id).unwrap(); // an earlier one may still ring out
+    (node_version(s, id), node.host.failure(), s.parameter(id, 7).unwrap_or(-1.0))
+}
+
+/// A Performance with no plugins opened, so that no build is in use.
+fn open_nothing(s: &mut Session) {
+    let at = data("nothing");
+    if !at.exists() {
+        Session::new(48_000.0, 128).unwrap().save_performance(at.to_str().unwrap()).unwrap();
+    }
+    s.load_performance(at.to_str().unwrap(), true).unwrap();
+    s.clear_history();
+}
+
+fn remove_v1(s: &mut Session) {
+    s.remove_plugin("clap", SYNTH, "1", "").unwrap();
+    assert!(!stored_build("1").exists());
+}
+
+fn missing(s: &mut Session, id: &str) -> bool {
+    s.library_query(&LibraryQuery { id: id.into(), ..LibraryQuery::default() }).unwrap().items[0].missing
+}
+
+fn list_of<'a>(v: &'a Value, key: &str) -> &'a [Value] {
+    match v.member(key) {
+        Some(Value::Array(a)) => a,
+        other => panic!("{key} is a list: {other:?}"),
+    }
+}
+
+fn report(s: &mut Session, params: &str) -> Value {
+    let reply = call(s, &mut JsonRpc::new(), "plugins.compatibilityReport", params);
+    result(&reply).clone()
+}
+
+fn upgrade(s: &mut Session, rest: &str) -> Value {
+    call(s, &mut JsonRpc::new(), "plugins.upgradeItems", &format!(r#"{{"pluginId":"{SYNTH}","fromVersion":"1","toVersion":"2",{rest}}}"#))
+}
+
+/// A fixture beside version 2's, by what it does differently.
+fn beside(v2: &str, name: &str) -> Option<String> {
+    let at = Path::new(v2).with_file_name(format!("kick-clap-fixture-v2_{name}.clap"));
+    at.exists().then(|| at.to_string_lossy().into_owned())
+}
+
+/// The item moved into an installed, read-only library `org.example.lib`.
+fn into_library(s: &mut Session, id: &str) -> PathBuf {
+    let from = item_path(s, id);
+    let library = data("Libraries/org.example.lib");
+    std::fs::create_dir_all(library.join("Performances")).unwrap();
+    std::fs::write(library.join("library.json"), r#"{"id":"org.example.lib","name":"Example Library"}"#).unwrap();
+    let to = library.join("Performances").join(from.file_name().unwrap());
+    std::fs::rename(from, &to).unwrap();
+    s.library_rescan().unwrap();
+    to
+}
+
+#[test]
+fn a_version_not_here_is_played_by_a_newer_one_that_sounds_the_same() {
+    let Some((home, mut s, [_, v2, sign, _])) = two_builds("compat-same") else { return };
+    let (lead, sound) = save_pair(&mut s, "Lead");
+    install_synth(&mut s, &home, [&sign, &v2], "author.key", "2", true, true);
+    let path = item_path(&mut s, &lead);
+    s.load_performance(path.to_str().unwrap(), true).unwrap();
+    assert_eq!(plays(&s).0, "1", "the version it names plays while it is here");
+    open_nothing(&mut s);
+    remove_v1(&mut s);
+    let before = tree(&path);
+    s.load_performance(path.to_str().unwrap(), true).unwrap();
+    let (version, silent, gain) = plays(&s);
+    assert!(version == "2" && silent.is_empty() && (gain - 0.8).abs() < 1e-9, "version 2 plays it with its state: {version} {silent} {gain}");
+    assert_eq!(tree(&path), before, "opening changes no file");
+    assert!(s.session_status().notices.is_empty(), "it sounds the same, so nothing is said: {:?}", s.session_status().notices);
+    assert!(!missing(&mut s, &lead), "the library does not list it as missing its plugin");
+    let used: Vec<String> = s.installed_plugins().unwrap().into_iter().filter(|p| p.version == "2").flat_map(|p| p.used_by).collect();
+    assert!(used.contains(&"Lead".to_owned()), "version 2 counts as used by it: {used:?}");
+    // The same for a Sound on a part, and for an import.
+    open_nothing(&mut s);
+    let part = s.add_part("Part", PartInput::default(), None).unwrap();
+    s.commit().unwrap();
+    s.load_sound(part, &sound).unwrap();
+    assert!(plays(&s).0 == "2" && plays(&s).1.is_empty(), "a Sound: {:?}", plays(&s));
+    open_nothing(&mut s);
+    s.import_performance(path.to_str().unwrap(), &[], &[]).unwrap();
+    assert!(plays(&s).0 == "2" && plays(&s).1.is_empty(), "an import: {:?}", plays(&s));
+    // Saved again, it names the version it plays at.
+    let again = s.save_performance_to_library("Again", true).unwrap();
+    s.library_rescan().unwrap();
+    assert_eq!(version_of(&mut s, &again), "2");
+    let saved = text(&mut s, &again);
+    assert!(!saved.contains("pinned"), "the reader's own mark is never written");
+}
+
+#[test]
+fn a_version_that_may_sound_different_waits_for_the_user() {
+    let Some((home, mut s, [_, v2, sign, _])) = two_builds("compat-changed") else { return };
+    let lead = save_synth(&mut s, "Lead");
+    install_synth_saying(&mut s, &home, [&sign, &v2], "author.key", "2", true, true, LOUDER);
+    remove_v1(&mut s);
+    let path = item_path(&mut s, &lead);
+    s.load_performance(path.to_str().unwrap(), true).unwrap();
+    let (version, silent, _) = plays(&s);
+    assert!(version == "1" && silent.contains(" 1 is not here ("), "it stands in, silent, as version 1: {version} {silent}");
+    assert!(missing(&mut s, &lead));
+    // The open Performance's quick fix: what there is to use, and what it says it changes.
+    let open = report(&mut s, r#"{"open":true}"#);
+    let group = &list_of(&open, "plugins")[0];
+    assert_eq!((str_of(group.member("status")), str_of(group.member("to")), str_of(group.member("soundChanges"))), ("upgradeable", "2", LOUDER));
+    assert_eq!(list_of(group, "nodes").len(), 1);
+    let whole = report(&mut s, "{}");
+    assert!(matches!(list_of(&whole, "plugins")[0].member("automatic"), Some(Value::Null)), "nothing plays it on its own");
+    let used = s.use_version(v1(), "2".into(), vec![], false).unwrap();
+    s.service().unwrap();
+    let (version, silent, gain) = plays(&s);
+    assert!(version == "2" && silent.is_empty() && (gain - 0.8).abs() < 1e-9 && used.changes.is_empty(), "asked for, version 2 plays it with its state: {version} {silent} {gain}");
+    assert!(list_of(&report(&mut s, r#"{"open":true}"#), "plugins").is_empty());
+    assert!(s.undo().unwrap(), "and it can be undone");
+    assert!(plays(&s).1.contains(" 1 is not here ("), "back to silent: {:?}", plays(&s));
+}
+
+#[test]
+fn a_newer_version_that_is_not_as_claimed_leaves_the_performance_open() {
+    for (name, how) in [("ports", "other ports"), ("untrusted", "a key not trusted")] {
+        let Some((home, mut s, [_, v2, sign, _])) = two_builds(&format!("compat-{name}")) else { return };
+        let build = if name == "ports" { beside(&v2, "ports") } else { Some(v2) };
+        let Some(build) = build else { return eprintln!("v2_{name} not beside the v2 fixture: skipped") };
+        let lead = save_synth(&mut s, "Lead");
+        install_synth(&mut s, &home, [&sign, &build], "author.key", "2", true, name != "untrusted");
+        remove_v1(&mut s);
+        let path = item_path(&mut s, &lead);
+        s.load_performance(path.to_str().unwrap(), true).unwrap();
+        let (version, silent, _) = plays(&s);
+        assert!(version == "1" && silent.contains(" 1 is not here ("), "{how}: it opens with a stand-in, as before: {version} {silent}");
+        drop((s, home));
+    }
+    // One that refuses the state: silent, still as version 1, so version 1 is what is offered.
+    let Some((home, mut s, [_, v2, sign, _])) = two_builds("compat-refuses") else { return };
+    let lead = save_synth(&mut s, "Lead");
+    install_synth(&mut s, &home, [&sign, &v2], "author.key", "2", true, true);
+    remove_v1(&mut s);
+    let path = item_path(&mut s, &lead);
+    let nth = home.path.join("refuse-nth");
+    std::fs::write(&nth, "1").unwrap();
+    set_fixture_env(c"KICK_FIXTURE_REFUSE_NTH", "KICK_FIXTURE_REFUSE_NTH", Some(nth.to_str().unwrap()));
+    let opened = s.load_performance(path.to_str().unwrap(), true);
+    set_fixture_env(c"KICK_FIXTURE_REFUSE_NTH", "KICK_FIXTURE_REFUSE_NTH", None);
+    opened.unwrap();
+    let (version, silent, _) = plays(&s);
+    assert!(version == "1" && silent.contains(" 1 is not here (version 2 did not play it: "), "{version} {silent}");
+}
+
+#[test]
+fn the_report_groups_what_sounds_name_by_what_can_be_done() {
+    let Some((home, mut s, [_, v2, sign, _])) = two_builds("compat-report") else { return };
+    let (lead, _) = save_pair(&mut s, "Lead");
+    let shared = save_synth(&mut s, "Shared");
+    into_library(&mut s, &shared);
+    let only = |s: &mut Session| {
+        let r = report(s, "{}");
+        list_of(&r, "plugins").first().cloned()
+    };
+    assert!(only(&mut s).is_none(), "nothing to say while version 1 is here and nothing is newer");
+    install_synth(&mut s, &home, [&sign, &v2], "author.key", "2", true, true);
+    let g = only(&mut s).unwrap();
+    assert_eq!((str_of(g.member("status")), str_of(g.member("version")), str_of(g.member("to")), str_of(g.member("opensStateFrom"))), ("outdated", "1", "2", "1"));
+    assert!(matches!(g.member("soundChanges"), Some(Value::Null)) && matches!(g.member("automatic"), Some(Value::Null)));
+    assert_eq!(list_of(&g, "items").len(), 3);
+    let locked: Vec<&str> = list_of(&g, "items").iter().filter(|i| bool_of(i.member("readOnly"))).map(|i| str_of(i.member("library"))).collect();
+    assert_eq!(locked, ["org.example.lib"]);
+    let library = &list_of(&g, "libraries")[0];
+    assert_eq!((str_of(library.member("name")), u64_of(library.member("items"))), ("Example Library", 1));
+    remove_v1(&mut s);
+    let g = only(&mut s).unwrap();
+    assert_eq!((str_of(g.member("status")), str_of(g.member("automatic"))), ("upgradeable", "2"));
+    s.remove_plugin("clap", SYNTH, "2", "").unwrap();
+    let g = only(&mut s).unwrap();
+    assert!(str_of(g.member("status")) == "missing" && matches!(g.member("to"), Some(Value::Null)));
+    // A document that cannot be read is named, and hides nothing else.
+    std::fs::write(item_path(&mut s, &lead).join("performance.json"), r#"{"nodes":{"a":[]}}"#).unwrap();
+    let r = report(&mut s, "{}");
+    assert_eq!((list_of(&r, "unreadable").len(), list_of(&list_of(&r, "plugins")[0], "items").len()), (1, 2));
+    assert_eq!(error(&call(&mut s, &mut JsonRpc::new(), "plugins.compatibilityReport", r#"{"other":1}"#)).0, -32602);
+}
+
+#[test]
+fn an_upgrade_moves_the_users_items_at_once_and_removes_the_version_nothing_uses() {
+    let Some((home, mut s, [_, v2, sign, _])) = two_builds("compat-upgrade") else { return };
+    install_synth_saying(&mut s, &home, [&sign, &v2], "author.key", "2", true, true, LOUDER);
+    let (a, b) = (save_synth(&mut s, "Alpha"), save_synth(&mut s, "Beta"));
+    let before = (text(&mut s, &a), text(&mut s, &b));
+    let job = |v: &Value| u64_of(result(v).member("job"));
+    let dry = upgrade(&mut s, r#""dryRun":true,"scope":"all-user","prune":true"#);
+    let plan = wait(&mut s, job(&dry));
+    assert!(plan.items.len() == 2 && plan.move_id.is_empty() && plan.pruned.is_none() && plan.claim.is_some_and(|c| c.sound_changes == LOUDER));
+    assert!((text(&mut s, &a), text(&mut s, &b)) == before && stored_build("1").exists(), "a dry run changes nothing");
+    // One of the two: version 1 is still used, so it stays, saying by what.
+    let one = upgrade(&mut s, &format!(r#""scope":"selected","items":["{a}"],"prune":true"#));
+    let done = wait(&mut s, job(&one));
+    let kept = done.pruned.clone().unwrap();
+    assert!(!kept.removed && kept.kept_by.len() == 1 && kept.kept_by[0].name == "Beta" && stored_build("1").exists(), "{kept:?}");
+    assert_eq!((version_of(&mut s, &a), version_of(&mut s, &b)), ("2", "1"));
+    // The rest: version 1 goes with them.
+    let rest = upgrade(&mut s, r#""scope":"all-user","prune":true"#);
+    assert_eq!(u64_of(result(&rest).member("items")), 1, "only what is still at version 1");
+    let polled = call(&mut s, &mut JsonRpc::new(), "versions.job", &format!(r#"{{"job":{}}}"#, job(&rest)));
+    assert!(result(&polled).member("state").is_some());
+    let done = wait(&mut s, job(&rest));
+    let polled = call(&mut s, &mut JsonRpc::new(), "versions.job", &format!(r#"{{"job":{}}}"#, job(&rest)));
+    assert!(bool_of(result(&polled).member("pruned").unwrap().member("removed")), "{polled:?}");
+    assert!(version_of(&mut s, &b) == "2" && !stored_build("1").exists() && stored_build("2").exists());
+    assert!(s.library_query(&LibraryQuery::default()).unwrap().items.iter().all(|i| !i.missing));
+    s.undo_version_move(&done.move_id).unwrap();
+    assert_eq!(text(&mut s, &b), before.1, "the move can still be undone");
+}
+
+#[test]
+fn an_upgrade_opens_the_state_of_a_version_not_here() {
+    let Some((home, mut s, [_, v2, sign, _])) = two_builds("compat-gone") else { return };
+    install_synth_saying(&mut s, &home, [&sign, &v2], "author.key", "2", true, true, LOUDER);
+    let a = save_synth(&mut s, "Alpha");
+    remove_v1(&mut s);
+    let started = upgrade(&mut s, r#""scope":"all-user","prune":true"#);
+    let done = wait(&mut s, u64_of(result(&started).member("job")));
+    assert_eq!((status(&done, &a).as_str(), version_of(&mut s, &a)), ("moved", "2"));
+    let path = item_path(&mut s, &a);
+    s.load_performance(path.to_str().unwrap(), true).unwrap();
+    assert!(plays(&s).1.is_empty() && (plays(&s).2 - 0.8).abs() < 1e-9, "{:?}", plays(&s));
+}
+
+#[test]
+fn a_librarys_sounds_play_at_the_version_chosen_for_it_until_taken_back() {
+    let Some((home, mut s, [_, v2, sign, _])) = two_builds("compat-library") else { return };
+    install_synth_saying(&mut s, &home, [&sign, &v2], "author.key", "2", true, true, LOUDER);
+    let id = save_synth(&mut s, "Locked");
+    let path = into_library(&mut s, &id);
+    let before = tree(&path);
+    let version = |s: &mut Session| {
+        s.load_performance(path.to_str().unwrap(), true).unwrap();
+        let (version, silent, _) = plays(s);
+        open_nothing(s);
+        if silent.is_empty() { version } else { "silent".into() }
+    };
+    // A read-only item is not the user's to move.
+    assert!(matches!(result(&upgrade(&mut s, r#""scope":"all-user""#)).member("job"), Some(Value::Null)));
+    remove_v1(&mut s);
+    assert_eq!(version(&mut s), "silent");
+    let dry = upgrade(&mut s, r#""libraries":["org.example.lib"],"dryRun":true"#);
+    assert!(dry.member("result").is_some() && version(&mut s) == "silent", "a dry run chooses nothing");
+    result(&upgrade(&mut s, r#""libraries":["org.example.lib"]"#));
+    assert_eq!(version(&mut s), "2");
+    assert!(tree(&path) == before && !missing(&mut s, &id), "the library's files are as published");
+    let r = report(&mut s, "{}");
+    assert_eq!(str_of(list_of(&list_of(&r, "plugins")[0], "libraries")[0].member("using")), "2");
+    // A new Session reads the choice from its file; one that is damaged is no choice, and no failure.
+    let file = data("compatibility.json");
+    let kept = std::fs::read(&file).unwrap();
+    for bad in [&b"{ not json"[..], br#"{"overrides":[1,{"library":2},{"library":"org.example.lib"}]}"#, br#"{"overrides":{"a":[]}}"#] {
+        std::fs::write(&file, bad).unwrap();
+        assert_eq!(version(&mut s), "silent");
+    }
+    std::fs::write(&file, kept).unwrap();
+    let mut other = Session::new(48_000.0, 128).unwrap();
+    assert_eq!(version(&mut other), "2");
+    drop(other);
+    result(&upgrade(&mut s, r#""revertLibraries":["org.example.lib"]"#));
+    assert_eq!(version(&mut s), "silent", "taken back");
+    let refused = error(&upgrade(&mut s, r#""libraries":["../../elsewhere"]"#));
+    assert!(refused.0 == -32602 && refused.1.contains("not an installed library"), "{refused:?}");
+}
+
+#[test]
+fn choosing_a_version_for_a_library_lets_the_old_one_go() {
+    let Some((home, mut s, [_, v2, sign, _])) = two_builds("compat-library-prune") else { return };
+    install_synth_saying(&mut s, &home, [&sign, &v2], "author.key", "2", true, true, LOUDER);
+    let id = save_synth(&mut s, "Locked");
+    into_library(&mut s, &id);
+    let chosen = upgrade(&mut s, r#""libraries":["org.example.lib"],"prune":true"#);
+    assert!(bool_of(result(&chosen).member("pruned").unwrap().member("removed")), "{chosen:?}");
+    assert!(!stored_build("1").exists() && stored_build("2").exists());
+}
+
+#[test]
+fn an_upgrade_is_refused_whole_for_what_it_cannot_do() {
+    let Some((home, mut s, [_, v2, sign, _])) = two_builds("compat-refused") else { return };
+    let a = save_synth(&mut s, "Alpha");
+    let refused = |s: &mut Session, rest: &str| error(&upgrade(s, rest));
+    assert!(refused(&mut s, r#""scope":"all-user""#).1.contains("is not installed here"));
+    install_synth(&mut s, &home, [&sign, &v2], "author.key", "2", false, false);
+    let no_claim = refused(&mut s, &format!(r#""scope":"selected","items":["{a}"]"#));
+    assert!(no_claim.0 == -32602 && no_claim.1.contains("does not say it opens"), "{no_claim:?}");
+    for bad in [r#""scope":"everything""#, r#""scope":"selected""#, r#""items":[1]"#, r#""libraries":"all""#, r#""prune":1"#, r#""other":true"#, r#""scope":"all-user","items":["a"]"#] {
+        assert_eq!(refused(&mut s, bad).0, -32602, "{bad}");
+    }
+    assert_eq!(version_of(&mut s, &a), "1");
+    // `pinned` is the reader's own: a file that has it is refused, as any unknown field is.
+    let file = item_path(&mut s, &a).join("performance.json");
+    let hostile = std::fs::read_to_string(&file).unwrap().replacen(r#""plugin":"#, r#""pinned":{"id":7},"plugin":"#, 1);
+    assert!(hostile.contains("pinned"));
+    std::fs::write(&file, hostile).unwrap();
+    let path = file.parent().unwrap().to_owned();
+    assert!(s.load_performance(path.to_str().unwrap(), true).unwrap_err().contains("unknown or duplicate field"));
 }

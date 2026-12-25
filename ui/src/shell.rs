@@ -3028,6 +3028,7 @@ impl App {
                 self.go(Screen::Routing);
             }
             parts::Outcome::Page(parts::Page::Mixer) => self.go(Screen::Mixer),
+            parts::Outcome::Ask(title, message, choices) => self.open_notice(Screen::Parts, &title, &message, &choices.iter().map(String::as_str).collect::<Vec<_>>()),
             parts::Outcome::Page(parts::Page::Missing) => {
                 let names = self.parts.missing();
                 self.library_for(Screen::Parts, |l| l.missing_for(names));

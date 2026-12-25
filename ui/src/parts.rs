@@ -41,6 +41,10 @@ pub enum Request {
     Status,
     /// Any edit: its refusal is said.
     Edit,
+    /// plugins.compatibilityReport of the open Performance: which newer versions could play what is silent (#893).
+    Fixes,
+    /// parts.useVersion, to this version.
+    Use(String),
 }
 
 pub type Out = (Request, &'static str, Value);
@@ -56,6 +60,20 @@ pub enum Outcome {
     Routing(u64),
     /// One of the pages the buttons under the list go to.
     Page(Page),
+    /// A question for the player: its title, message and choices; `noticed` takes the answer.
+    Ask(String, String, Vec<String>),
+}
+
+/// A plugin version that is not here, whose saved state a newer installed version opens.
+#[derive(Clone, Debug, PartialEq)]
+struct Fix {
+    plugin: Value,
+    name: String,
+    version: String,
+    to: String,
+    /// What its publisher says may sound different; empty: the same sound.
+    changes: String,
+    nodes: Vec<u64>,
 }
 
 /// How a plugin of a chain is drawn: by its role, as the JUCE chip's colors say it.
@@ -139,11 +157,12 @@ enum Tool {
     Page(Page),
     AddPart,
     AddBus,
+    /// The newer version played in place of the one that is not here (`Screen::fix`).
+    Use,
 }
 
-/// The last one only while a plugin is missing (`Screen::tools`).
-const TOOLS: [Tool; 7] =
-    [Tool::Page(Page::Mixer), Tool::Page(Page::Controls), Tool::Page(Page::Routing), Tool::AddPart, Tool::AddBus, Tool::Page(Page::Panel), Tool::Page(Page::Missing)];
+/// The ones always there (`Screen::tools`).
+const TOOLS: [Tool; 6] = [Tool::Page(Page::Mixer), Tool::Page(Page::Controls), Tool::Page(Page::Routing), Tool::AddPart, Tool::AddBus, Tool::Page(Page::Panel)];
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Stop {
@@ -371,6 +390,8 @@ pub struct Screen {
     title: String,
     inputs: Vec<Value>,
     failures: Vec<(u64, String, String)>,
+    /// What could play the missing ones, as the engine last said.
+    fixes: Vec<Fix>,
     /// What the shared budget took from each part: notes stolen, notes cut.
     given: HashMap<u32, (u64, u64)>,
     stop: Option<Stop>,
@@ -403,6 +424,7 @@ impl Screen {
             title: String::new(),
             inputs: vec![],
             failures: vec![],
+            fixes: vec![],
             given: HashMap::new(),
             stop: None,
             editing: false,
@@ -498,6 +520,10 @@ impl Screen {
             let failures: Vec<(u64, String, String)> = list.iter().map(|f| (f["node"].as_u64().unwrap_or(0), f["name"].as_str().unwrap_or_default().into(), f["reason"].as_str().unwrap_or_default().into())).collect();
             if failures != self.failures {
                 self.failures = failures;
+                self.fixes.clear();
+                if !self.missing().is_empty() {
+                    self.out.push((Request::Fixes, "plugins.compatibilityReport", json!({"open": true})));
+                }
                 // The cursor on a button that went is on the last one left.
                 if let Some(Stop::Tool(t)) = self.stop {
                     self.stop = Some(Stop::Tool(t.min(self.tools().len() - 1)));
@@ -533,7 +559,31 @@ impl Screen {
         match (request, result) {
             (Request::Meters, Ok(r)) => self.meters(&r),
             (Request::Status, Ok(r)) => self.status(&r),
-            (Request::Edit, Err(e)) if e.code != 0 => {
+            // An engine that cannot say offers what it did before: Find missing.
+            (Request::Fixes, Ok(r)) if !self.missing().is_empty() => {
+                let text = |v: &Value, k: &str, most: usize| crate::apps::prompt::shown(v[k].as_str().unwrap_or_default(), most);
+                self.fixes = r["plugins"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter(|p| p["to"].is_string())
+                    .map(|p| Fix {
+                        plugin: json!({"format": p["format"], "id": p["id"], "version": p["version"]}),
+                        name: text(p, "name", 160),
+                        version: text(p, "version", 160),
+                        to: p["to"].as_str().unwrap_or_default().into(),
+                        changes: text(p, "soundChanges", 1000),
+                        nodes: p["nodes"].as_array().into_iter().flatten().filter_map(Value::as_u64).collect(),
+                    })
+                    .collect();
+                self.show();
+            }
+            (Request::Use(to), Ok(_)) => {
+                self.said = format!("It plays with {to} now. Undo puts it back, saving keeps it.");
+                self.show();
+                return true;
+            }
+            (Request::Edit | Request::Use(_), Err(e)) if e.code != 0 => {
                 self.said = crate::client::refusal(&e);
                 self.show();
                 return true;
@@ -577,10 +627,50 @@ impl Screen {
         self.failures.iter().filter(|f| crate::library::missing::absent(&f.2)).map(|f| (f.1.clone(), f.2.clone())).collect()
     }
 
-    /// The buttons under the list.
-    fn tools(&self) -> &'static [Tool] {
-        let missing = self.failures.iter().any(|f| crate::library::missing::absent(&f.2));
-        TOOLS.get(..TOOLS.len() - usize::from(!missing)).unwrap_or(&TOOLS)
+    /// The buttons under the list; while a plugin is missing also the newer version that could play it, and the missing one.
+    fn tools(&self) -> Vec<Tool> {
+        let mut tools = TOOLS.to_vec();
+        if !self.missing().is_empty() {
+            tools.extend(self.fix().map(|_| Tool::Use));
+            tools.push(Tool::Page(Page::Missing));
+        }
+        tools
+    }
+
+    /// The first plugin version that is missing and could be played by a newer one: once it is, the next.
+    fn fix(&self) -> Option<&Fix> {
+        self.failures.iter().find_map(|(node, _, _)| self.fixes.iter().find(|f| f.nodes.contains(node)))
+    }
+
+    /// "Install 1.0.0" while one version alone is missing, as far as the engine said; else the page that looks for them all.
+    fn missing_label(&self) -> String {
+        match self.fixes.as_slice() {
+            [f] if self.failures.iter().filter(|x| crate::library::missing::absent(&x.2)).all(|x| f.nodes.contains(&x.0)) => format!("Install {}", f.version),
+            _ => Page::Missing.name().into(),
+        }
+    }
+
+    /// The question before a newer version is used: what it may sound different in, whole, and both ways out of the silence.
+    fn ask_use(&self) -> Outcome {
+        let Some(f) = self.fix() else { return Outcome::Stay };
+        let how = if f.changes.is_empty() { "Its publisher says it sounds the same.".to_string() } else { format!("Its publisher says it may sound different: {}", f.changes) };
+        let message = format!("{} {} is not installed. Version {} is, and opens its sounds. {how}", f.name, f.version, f.to);
+        Outcome::Ask(format!("Use {} {}?", f.name, f.to), message, vec![format!("Use {}", f.to), self.missing_label(), "Not now".into()])
+    }
+
+    /// The answer to `ask_use`.
+    pub fn noticed(&mut self, choice: Option<usize>) -> Outcome {
+        match (choice, self.fix()) {
+            (Some(0), Some(f)) => {
+                let (to, params) = (f.to.clone(), json!({"plugin": f.plugin, "to": f.to}));
+                self.said = format!("Loading {to}...");
+                self.out.push((Request::Use(to), "parts.useVersion", params));
+                self.show();
+            }
+            (Some(1), _) => return Outcome::Page(Page::Missing),
+            _ => {}
+        }
+        Outcome::Stay
     }
 
     /// The failure that is shown, as the JUCE view's message line says it.
@@ -588,7 +678,14 @@ impl Screen {
         if !self.said.is_empty() {
             return self.said.clone();
         }
-        self.failures.first().map(|(_, name, reason)| format!("{name} is silent: {reason}")).unwrap_or_default()
+        let Some((node, name, reason)) = self.failures.first() else { return String::new() };
+        match self.fixes.iter().find(|f| f.nodes.contains(node)) {
+            Some(f) => {
+                let how = if f.changes.is_empty() { "sounds the same".to_string() } else { format!("may sound different: {}", f.changes) };
+                format!("{name} is silent: {} {} is not installed. Version {} is, and {how}", f.name, f.version, f.to)
+            }
+            None => format!("{name} is silent: {reason}"),
+        }
     }
 
     /// Where each entry starts, in pixels from the list's top, and where the content ends (the last has no gap after
@@ -732,7 +829,9 @@ impl Screen {
                 .enumerate()
                 .map(|(i, t)| ToolData {
                     label: match t {
+                        Tool::Page(Page::Missing) => self.missing_label().into(),
                         Tool::Page(p) => p.name().into(),
+                        Tool::Use => format!("Use {}", self.fix().map_or("", |f| f.to.as_str())).into(),
                         Tool::AddPart => "+ Part".into(),
                         Tool::AddBus => "+ Bus".into(),
                     },
@@ -869,6 +968,7 @@ impl Screen {
             Some(Tool::AddPart) => self.add(false),
             Some(Tool::AddBus) => self.add(true),
             Some(Tool::Page(p)) => return Outcome::Page(*p),
+            Some(Tool::Use) => return self.ask_use(),
             _ => {}
         }
         Outcome::Stay

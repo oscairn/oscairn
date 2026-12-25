@@ -1037,7 +1037,7 @@ fn invoke(session: &mut Session, client: &mut JsonRpc, relay: Option<&mut (dyn A
         "performance.save" => {
             fields(p, &["directory"])?;
             let directory = string(p.member("directory"))?;
-            session.save_performance(directory).map_err(|e| Failure::new(-32005, e))?;
+            session.no_set_aside_playing().and_then(|()| session.save_performance(directory)).map_err(|e| Failure::new(-32005, e))?;
             Ok(r#"{"saved":true}"#.to_owned())
         }
         "performance.load" => {

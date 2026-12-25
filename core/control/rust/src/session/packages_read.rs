@@ -846,6 +846,7 @@ fn plugins_of(document: &Path) -> Result<BTreeSet<PluginKey>, String> {
 impl Session {
     /// `Session::savePerformanceToLibrary` (`library.save`).
     pub fn save_performance_to_library(&mut self, name: &str, mut as_new: bool) -> Result<String, String> {
+        self.no_set_aside_playing()?;
         let mut l = open_library()?;
         // Save writes over the open library Performance; Save As New, or one not from the library or
         // from a locked library, makes a new one.

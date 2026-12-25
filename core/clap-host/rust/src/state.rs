@@ -138,12 +138,17 @@ impl Bundle {
         Ok(Bundle { destination, temporary })
     }
     pub fn publish(mut self) -> Result<(), Failure> {
+        let whole = self.temporary.clone();
+        self.publish_folder(&whole)?;
+        self.temporary = PathBuf::new();
+        Ok(())
+    }
+    /// `folder`, inside this bundle's own, takes the destination's name; the rest goes with the bundle.
+    pub fn publish_folder(&self, folder: &Path) -> Result<(), Failure> {
         if self.destination.exists() || self.destination.is_symlink() {
             return Err(Failure::runtime("State destination already exists"));
         }
-        std::fs::rename(&self.temporary, &self.destination).map_err(|e| fs_error("rename", &e, &[&self.temporary, &self.destination]))?;
-        self.temporary = PathBuf::new();
-        Ok(())
+        std::fs::rename(folder, &self.destination).map_err(|e| fs_error("rename", &e, &[folder, &self.destination]))
     }
 }
 impl Drop for Bundle {

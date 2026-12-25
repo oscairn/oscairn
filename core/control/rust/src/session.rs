@@ -1251,8 +1251,13 @@ impl Session {
             return Err(oscairn_clap_host::Failure::runtime("Parameter edits are still pending; retry state export after processing"));
         }
         let host = self.graph.node(node).ok_or_else(|| oscairn_clap_host::Failure::invalid(format!("no node {node}")))?.host.clone();
-        host.save_state(directory)?;
-        crate::files::versions::sync_tree(std::path::Path::new(directory)); // before the client hears it is saved
+        // Saved in a folder beside it, on the drive before it takes its name.
+        let bundle = oscairn_clap_host::state::Bundle::new(directory)?;
+        let whole = bundle.temporary.join("whole");
+        host.save_state(&whole.to_string_lossy())?;
+        crate::files::versions::sync_tree(&whole);
+        bundle.publish_folder(&whole)?;
+        crate::files::versions::sync_path(std::path::Path::new(directory).parent().unwrap_or(std::path::Path::new("")));
         Ok(())
     }
 
@@ -2987,6 +2992,31 @@ mod tests {
     fn block(audio: &mut SessionAudio) {
         let (mut left, mut right) = ([0.0f32; 64], [0.0f32; 64]);
         assert!(audio.process(&[left.as_mut_ptr(), right.as_mut_ptr()], 64));
+    }
+
+    // #888: state.save's files are flushed in a folder beside the one asked for, which appears whole.
+    #[test]
+    fn a_saved_state_is_on_the_drive_before_it_takes_its_name() -> Result<(), String> {
+        let Some(synth) = std::env::var("OSCAIRN_TEST_PLUGIN").ok().filter(|p| !p.is_empty()) else {
+            eprintln!("OSCAIRN_TEST_PLUGIN not set: skipped");
+            return Ok(());
+        };
+        let folder = std::env::temp_dir().join(format!("oscairn-state-flush-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&folder);
+        let mut session = Session::new(48000.0, 256)?;
+        let node = session.add("synth", &synth, "")?;
+        session.commit()?;
+        let to = folder.join("saved");
+        session.save_state(node, &to.to_string_lossy()).map_err(|f| f.message)?;
+        let flushed = crate::files::versions::flushed(&folder);
+        let state = flushed.iter().find(|p| p.ends_with("state.clap")).ok_or("the state is not flushed")?;
+        assert!(!state.starts_with(&to), "flushed before it has its name: {flushed:?}");
+        assert_eq!(flushed.last(), Some(&folder), "then its name");
+        assert!(to.join("state.clap").is_file());
+        assert_eq!(std::fs::read_dir(&folder).map_err(|e| e.to_string())?.count(), 1, "nothing else is left there");
+        assert!(session.save_state(node, &to.to_string_lossy()).is_err(), "never over a folder that is there");
+        let _ = std::fs::remove_dir_all(&folder);
+        Ok(())
     }
 
     // A note lost to the full queue drops the burst and releases what the graph input holds (Graph::panicInput), as the

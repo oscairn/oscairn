@@ -1519,6 +1519,8 @@ fn comparing_versions_by_audition_keeping_b_is_the_move_and_the_budget_refuses()
     s.audition_switch("a").unwrap();
     s.service().unwrap();
     assert!(chain(&s) == own && node_version(&s, own[0]) == "1" && (s.parameter(own[0], 7).unwrap() - 0.8).abs() < 1e-9, "side a: the part's own plugin at version 1");
+    let saves = s.save_performance_to_library("Compared", true);
+    assert!(saves.unwrap_err().contains("switch to side b"), "side a is what was set aside: no save writes it as what is compared (#888)");
     s.audition_switch("b").unwrap();
     s.service().unwrap();
     assert!(chain(&s) == b && node_version(&s, b[0]) == "2" && (s.parameter(b[0], 7).unwrap() - 0.6).abs() < 1e-9, "side b again: the same instance, as it was left");

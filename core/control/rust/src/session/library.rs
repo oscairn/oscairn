@@ -10,6 +10,7 @@ use super::compat::Played;
 use super::{PerformanceInfo, RemovalWarning, Session};
 use crate::files::{info, item_types, library};
 use crate::files::library::{Library, LibraryItem};
+use crate::files::versions::{rename_error, sync_path, sync_tree};
 use crate::json::{self, Value};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
@@ -367,16 +368,13 @@ impl Session {
         let locked = !from.library.is_empty();
         let name = if locked { from.name.clone() } else { format!("{} copy", if from.name.is_empty() { "Untitled" } else { &from.name }) };
         let to = lib.new_folder(&name, &from.kind)?;
-        if let Some(parent) = to.parent() {
-            std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
-        }
-        if let Err(e) = copy_tree(Path::new(&from.path), &to) {
-            let _ = std::fs::remove_dir_all(&to);
-            return Err(e);
-        }
-        let rewrite = (|| -> Result<String, String> {
+        // Made under a name the library does not read, and on the drive before it takes its own.
+        let fresh = to.with_file_name(format!(".{}.new", to.file_name().unwrap_or_default().to_string_lossy()));
+        let _ = std::fs::remove_dir_all(&fresh); // one a crash left
+        let copied = (|| -> Result<String, String> {
+            copy_tree(Path::new(&from.path), &fresh)?;
             let t = type_of(&lib.types, &from.kind)?;
-            let doc = to.join(&t.document);
+            let doc = fresh.join(&t.document);
             let mut cur = info::read_info_file(&doc, &t.format, &lib.types)?;
             cur.id = library::random_id();
             cur.name = name;
@@ -387,13 +385,16 @@ impl Session {
                 cur.origin = info::Origin { library: from.library, item: from.id, hash: info::managed_content_hash_file(&doc)? };
             }
             info::write_info(&doc, &cur)?;
+            sync_tree(&fresh);
+            std::fs::rename(&fresh, &to).map_err(|e| rename_error(&fresh, &to, &e))?;
+            sync_path(to.parent().unwrap_or(Path::new("")));
             lib.rescan();
             Ok(cur.id)
         })();
-        if rewrite.is_err() {
-            let _ = std::fs::remove_dir_all(&to);
+        if copied.is_err() {
+            let _ = std::fs::remove_dir_all(&fresh);
         }
-        rewrite
+        copied
     }
 
     /// `Session::deleteLibraryItem`.
@@ -419,6 +420,7 @@ impl Session {
 #[cfg(test)]
 mod tests {
     use super::super::budget::Budget;
+    use crate::files::versions::flushed;
     use super::super::hosts::{BINARIES_LOADED, BUNDLED_READS};
     use super::*;
     use std::path::PathBuf;
@@ -515,5 +517,23 @@ mod tests {
             return copy_tree(from, to);
         }
         std::fs::create_dir_all(to.parent().unwrap_or(to)).and_then(|()| std::fs::copy(from, to)).map(|_| ()).map_err(|e| e.to_string())
+    }
+
+    /// Everything in a copy is flushed under a name the library does not read, before the copy takes its own (#888).
+    #[test]
+    #[allow(clippy::unwrap_used)]
+    fn a_library_copy_is_on_the_drive_before_it_takes_its_name() {
+        let folder = Folder::new("copy-flush", 0, "").unwrap();
+        std::fs::create_dir_all(&folder.0).unwrap();
+        let mut s = Session::new(48_000.0, 64).unwrap();
+        let id = s.save_performance_to_library("Song", true).unwrap();
+        let copy = s.library_copy(&id).unwrap();
+        let to = std::path::PathBuf::from(&s.library().unwrap().find(&copy).unwrap().path);
+        let (parent, name) = (to.parent().unwrap(), to.file_name().unwrap().to_string_lossy().into_owned());
+        let fresh = parent.join(format!(".{name}.new"));
+        let flushed = flushed(&folder.0);
+        assert!(flushed.contains(&fresh.join("performance.json")) && flushed.contains(&fresh), "{flushed:?}");
+        assert_eq!(flushed.last().map(std::path::PathBuf::as_path), Some(parent), "then its name");
+        assert!(!fresh.exists() && to.join("performance.json").is_file());
     }
 }

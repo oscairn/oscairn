@@ -49,6 +49,8 @@ pub(super) struct Auditioning {
     floor: u64,
     saved: u64,
     info: PerformanceInfo,
+    root: Option<String>,
+    opened: bool,
     tempo: f64,
     clock: ClockSource,
     scene: u32,
@@ -81,6 +83,22 @@ impl Auditioning {
 }
 
 impl Session {
+    /// A save while something is tried. Where it wrote the files of what is set aside, those hold what is tried, so what
+    /// `audition.stop` puts back is not what was saved.
+    pub(super) fn saved_in_audition(&mut self) {
+        if let Some(a) = self.audition.as_mut().filter(|a| a.what.kind == "sound" || a.info.id == self.performance.info.id) {
+            a.saved = u64::MAX;
+        }
+    }
+
+    /// Refuses a save while side `a` of a comparison plays: it would write what was set aside as the item compared.
+    pub(crate) fn no_set_aside_playing(&self) -> Result<(), String> {
+        if self.audition.as_ref().is_some_and(|a| a.side == Some('a')) {
+            return Err("side a of a comparison is playing: switch to side b, or stop the comparison, then save".into());
+        }
+        Ok(())
+    }
+
     /// `Session::audition`: the item currently being auditioned, or an empty `Audition` if none.
     pub fn audition(&self) -> Audition {
         self.audition.as_ref().map_or_else(Audition::default, |a| a.what.clone())
@@ -133,6 +151,8 @@ impl Session {
             floor: self.floor,
             saved: self.saved,
             info: self.performance.info.clone(),
+            root: self.performance.open_root.clone(),
+            opened: self.performance.opened,
             tempo: self.shared.tempo.load(SeqCst),
             clock: self.clock_source(),
             scene: self.scenes.selected,
@@ -274,6 +294,12 @@ impl Session {
         if a.what.kind == "performance" {
             self.performance.info = a.info;
             self.performance.opens += 1;
+            // A save of what was tried made its folder the open one: performance.reload and the next start read this again.
+            self.performance.open_root = a.root;
+            if let Some(root) = self.performance.open_root.clone() {
+                self.remember(Path::new(&root));
+            }
+            self.performance.opened = a.opened;
             self.open_tempo(a.tempo);
             self.set_clock_source(a.clock);
             self.scenes.selected = a.scene;

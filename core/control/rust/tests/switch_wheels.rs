@@ -120,7 +120,7 @@ fn a_restart_brings_no_bend_of_the_last_performance_back() -> Res {
     g.transport.set_playing(false);
     let first = g.plug(&synth, "", &[])?;
     let paced = |g: &mut GraphRig, nodes: &[u32]| {
-        g.graph.set_offline(true)?; // every block waits for its worker
+        g.graph.set_offline(true).unwrap(); // every block waits for its worker
         bends(g, nodes)
     };
     g.render(FRAMES, 4, &[midi(UP)]);

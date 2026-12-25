@@ -297,6 +297,7 @@ impl Session {
         self.record();
         self.saved = self.state();
         self.mergeable = false;
+        self.saved_in_audition();
     }
 
     /// Session::unsaved: whether what is there now is not what was last saved.

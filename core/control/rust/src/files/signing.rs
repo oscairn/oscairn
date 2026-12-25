@@ -74,21 +74,7 @@ pub fn write_signatures(file: &Path, list: &[Signature]) -> Result<(), String> {
     super::write_atomically(file, &text)
 }
 
-/// A file only this user may read and write, made new: none when it cannot be made (it may exist
-/// already), else whether all of `bytes` were written.
-pub fn write_private_file(file: &Path, bytes: &[u8]) -> Option<bool> {
-    #[cfg(unix)]
-    {
-        use std::io::Write;
-        use std::os::unix::fs::OpenOptionsExt;
-        let mut f = std::fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(file).ok()?;
-        Some(f.write_all(bytes).is_ok())
-    }
-    #[cfg(windows)]
-    {
-        crate::sys::write_private_file(file, bytes)
-    }
-}
+pub use oscairn_package::signing::write_private_file;
 
 /// A new key in `file`, which must not exist, readable and writable only by the user.
 pub fn make_key(file: &Path) -> Result<Key, String> {

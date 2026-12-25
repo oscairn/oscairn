@@ -173,6 +173,79 @@ fn audition_lifecycle_and_errors() -> Result<(), String> {
     Ok(())
 }
 
+fn library_save(rpc: &mut JsonRpc, s: &mut Session, name: &str, new: bool) -> Result<String, String> {
+    let reply = call(rpc, s, "library.save", &format!(r#"{{"name":{},"new":{new}}}"#, quote(name)))?;
+    Ok(as_str(result_of(&reply)?.member("id"))?.to_owned())
+}
+fn unsaved(rpc: &mut JsonRpc, s: &mut Session) -> Result<bool, String> {
+    as_bool(result_of(&call(rpc, s, "performance.info", "{}")?)?.member("unsaved"))
+}
+
+/// #888: a save while a Sound is tried writes it into the open Performance's files, so what stopping puts back is unsaved.
+#[test]
+fn a_save_while_a_sound_is_tried_leaves_what_is_put_back_unsaved() -> Result<(), String> {
+    let _guard = ENV_LOCK.lock().map_err(|_| "lock poisoned")?;
+    let _home = TempHome::new("save-sound")?;
+    let mut s = Session::new(48_000.0, 256)?;
+    let mut rpc = JsonRpc::new();
+    add_part(&mut rpc, &mut s, "Keys")?;
+    s.commit()?;
+    let part = s.parts().first().ok_or("no part")?.id;
+    let sound = s.save_part_as_sound(part, "Tried", true)?.id;
+    let _ = library_save(&mut rpc, &mut s, "Open", true)?;
+    let start = format!(r#"{{"id":{},"part":{part}}}"#, quote(&sound));
+
+    let _ = result_of(&call(&mut rpc, &mut s, "audition.start", &start)?)?;
+    let _ = result_of(&call(&mut rpc, &mut s, "audition.stop", "{}")?)?;
+    assert!(!unsaved(&mut rpc, &mut s)?, "nothing saved meanwhile: as it was");
+
+    let _ = result_of(&call(&mut rpc, &mut s, "audition.start", &start)?)?;
+    let _ = library_save(&mut rpc, &mut s, "", false)?;
+    let _ = result_of(&call(&mut rpc, &mut s, "audition.stop", "{}")?)?;
+    assert!(unsaved(&mut rpc, &mut s)?, "its files hold the Sound tried");
+    let _ = library_save(&mut rpc, &mut s, "", false)?;
+    assert!(!unsaved(&mut rpc, &mut s)?);
+
+    let _ = result_of(&call(&mut rpc, &mut s, "audition.start", &start)?)?;
+    let _ = library_save(&mut rpc, &mut s, "", false)?;
+    let _ = result_of(&call(&mut rpc, &mut s, "audition.stop", r#"{"keep":true}"#)?)?;
+    assert!(!unsaved(&mut rpc, &mut s)?, "kept: what is open is what was saved");
+    Ok(())
+}
+
+/// #888: a save while a Performance is tried goes to the tried one's own entry; stopping puts the open one back with its own
+/// files, which performance.reload and the next start read.
+#[test]
+fn a_save_while_a_performance_is_tried_leaves_the_open_one_its_files() -> Result<(), String> {
+    let _guard = ENV_LOCK.lock().map_err(|_| "lock poisoned")?;
+    let home = TempHome::new("save-performance")?;
+    let mut s = Session::new(48_000.0, 256)?;
+    let mut rpc = JsonRpc::new();
+    let _ = result_of(&call(&mut rpc, &mut s, "performance.reopen", "{}")?)?;
+    let tried = library_save(&mut rpc, &mut s, "Tried", true)?;
+    let open = library_save(&mut rpc, &mut s, "Open", true)?;
+    let start = |id: &str| format!(r#"{{"id":{}}}"#, quote(id));
+
+    let _ = result_of(&call(&mut rpc, &mut s, "audition.start", &start(&tried))?)?;
+    add_scene(&mut rpc, &mut s, "Edited while tried")?;
+    assert_eq!(library_save(&mut rpc, &mut s, "", false)?, tried, "the edits go with the tried item");
+    let _ = result_of(&call(&mut rpc, &mut s, "audition.stop", "{}")?)?;
+    assert_eq!(s.performance_info().name, "Open");
+    assert!(!unsaved(&mut rpc, &mut s)?, "its own files are as they were");
+    let last = fs::read_to_string(home.path.join("library").join("last.json")).map_err(|e| e.to_string())?;
+    assert!(last.contains(&open), "the next start opens it: {last}");
+    let _ = result_of(&call(&mut rpc, &mut s, "performance.reload", "{}")?)?;
+    assert_eq!(s.performance_info().name, "Open", "a reload reads its own files");
+
+    // The open one tried over itself: the save wrote its own files.
+    let _ = result_of(&call(&mut rpc, &mut s, "audition.start", &start(&open))?)?;
+    add_scene(&mut rpc, &mut s, "Edited while tried")?;
+    let _ = library_save(&mut rpc, &mut s, "", false)?;
+    let _ = result_of(&call(&mut rpc, &mut s, "audition.stop", "{}")?)?;
+    assert!(unsaved(&mut rpc, &mut s)?, "its files hold what was tried");
+    Ok(())
+}
+
 #[test]
 fn performance_reopen_roundtrip_and_missing_corrupt() -> Result<(), String> {
     let _guard = ENV_LOCK.lock().map_err(|_| "lock poisoned")?;

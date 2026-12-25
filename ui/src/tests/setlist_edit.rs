@@ -80,9 +80,10 @@ fn an_empty_slot_is_filled_from_the_picker() {
     assert!(state(&f).get_editing() && slots(&f).len() == 5, "the Setlist is behind it as it was");
     // The search and the tags narrow it as in the Library.
     let side = |ui: &Shell| ui.global::<LibraryState>().get_side_rows().iter().map(|r| r.label.to_string()).collect::<Vec<_>>();
-    let warm = side(&ui).iter().position(|l| l == "warm").unwrap_or_else(|| panic!("the tags: {:?}", side(&ui)));
     assert!(side(&ui).iter().any(|l| l == "Favorites") && side(&ui).iter().any(|l| l == "A Friend's"), "{:?}", side(&ui));
-    ui.global::<LibraryState>().invoke_side_tapped(warm as i32);
+    f.screen.frame(); // the sidebar's width is known once it is drawn
+    serve(&mut f, &mut e);
+    assert!(super::scroll::tap_side(&ui, "warm"), "the tags: {:?}", side(&ui));
     serve(&mut f, &mut e);
     assert_eq!(labels(&ui), ["Brass Corner", "Evening Strings"]);
     ui.global::<LibraryState>().invoke_search_tapped();

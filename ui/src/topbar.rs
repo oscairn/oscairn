@@ -80,7 +80,7 @@ pub fn cpu(status: &Value) -> Meter {
 
 /// How much memory is in use: the device's memory (the profile's compute.memory, else the
 /// budget's `device`) less what the system has available (memory.state's `systemAvailable`,
-/// Linux's MemAvailable), as a share of the device's. 100% is nothing left available. Not known
+/// Linux's MemAvailable less CmaFree), as a share of the device's. 100% is nothing left available. Not known
 /// where the engine cannot tell what is available (macOS) or nothing says the device's memory.
 pub fn ram(memory: &Value, device_bytes: u64) -> Meter {
     let total = if device_bytes > 0 { device_bytes } else { memory["device"].as_u64().unwrap_or(0) };

@@ -1207,6 +1207,22 @@ fn may_hold_a_build(at: &Path, bundled: &[PathBuf]) -> bool {
     at.is_absolute() && (ADDED.lock().unwrap_or_else(PoisonError::into_inner).contains(at) || build_place(at, bundled))
 }
 
+/// What a Performance's new instances need: its estimate less what it may take over of `free` instead of loading, at most what
+/// it needs of each plugin. And its plugins.
+fn new_memory<'a>(e: &super::super::budget::Estimate, free: impl Iterator<Item = &'a Arc<Host>>) -> (u64, BTreeSet<String>) {
+    let (mut need, mut have): (BTreeMap<String, u64>, BTreeMap<String, u64>) = Default::default();
+    for c in &e.plugins {
+        let n = need.entry(c.plugin.clone()).or_default();
+        *n = n.saturating_add(c.memory);
+    }
+    for h in free {
+        let n = have.entry(h.descriptor(|d| d.id.to_string_lossy().into_owned())).or_default();
+        *n = n.saturating_add(h.resident_bytes());
+    }
+    let taken = need.iter().map(|(plugin, bytes)| *bytes.min(have.get(plugin).unwrap_or(&0))).fold(0, u64::saturating_add);
+    (e.memory.saturating_sub(taken), need.into_keys().collect())
+}
+
 impl Session {
     /// Session::addedBuild: a build add() was given in this process.
     pub(in crate::session) fn added_build(path: &str) {
@@ -4023,22 +4039,10 @@ impl Session {
         if self.performance.warm.is_empty() {
             return;
         }
-        // Its new instances: its estimate less what it may take over instead of loading, at most what it needs of each plugin.
-        let (mut need, mut have): (BTreeMap<String, u64>, BTreeMap<String, u64>) = Default::default();
-        for c in &e.plugins {
-            let n = need.entry(c.plugin.clone()).or_default();
-            *n = n.saturating_add(c.memory);
-        }
         let busy = if seamless { self.busy_nodes(released) } else { BTreeSet::new() };
         let playing = self.outgoing().into_iter().filter(|n| !busy.contains(n) && self.performance.loaded.contains_key(n));
         let playing = playing.filter_map(|n| self.graph.node(n).map(|x| &x.host)).filter(|h| h.failure().is_empty());
-        for h in self.performance.warm.iter().filter_map(|w| w.host.as_ref()).chain(playing) {
-            let n = have.entry(h.descriptor(|d| d.id.to_string_lossy().into_owned())).or_default();
-            *n = n.saturating_add(h.resident_bytes());
-        }
-        let taken = need.iter().map(|(plugin, bytes)| *bytes.min(have.get(plugin).unwrap_or(&0))).fold(0, u64::saturating_add);
-        let fresh = e.memory.saturating_sub(taken);
-        let wanted: BTreeSet<String> = need.into_keys().collect();
+        let (fresh, wanted) = new_memory(e, self.performance.warm.iter().filter_map(|w| w.host.as_ref()).chain(playing));
         let mib = |n: u64| n >> 20;
         if self.memory_classes() {
             let used = self.reserved_memory(false).saturating_add(self.budget().margin).saturating_add(self.committed_memory()).saturating_add(fresh);
@@ -4054,20 +4058,36 @@ impl Session {
                 );
             }
         }
+        self.make_system_room(fresh, &wanted);
+    }
+
+    /// Whether a Performance prepared ahead leaves the system its memory (the budget's `available` floor), once instances kept
+    /// warm that it does not use are let go; else it loads when it is cued (issue 901). It takes over none that plays.
+    pub(super) fn room_to_prepare(&mut self, e: &super::super::budget::Estimate) -> bool {
+        let (fresh, wanted) = new_memory(e, self.performance.warm.iter().filter_map(|w| w.host.as_ref()));
+        self.make_system_room(fresh, &wanted)
+    }
+
+    /// Instances kept warm, but none of the plugins `wanted`, let go as far as `fresh` bytes beside the budget's `available`
+    /// floor need by the memory the system really has: whether that is enough. True where it is not known or not watched.
+    fn make_system_room(&mut self, fresh: u64, wanted: &BTreeSet<String>) -> bool {
         let have = if self.budget().available == 0 { 0 } else { Self::system_available() };
         let need = self.budget().available.saturating_add(fresh);
-        if have != 0 && have < need {
-            let freed = self.let_go_residents(need - have, &wanted);
-            if freed != 0 {
-                eprintln!(
-                    "oscairn: let go of {} MiB of instances kept warm for the next Performance: {} MiB available, {} MiB needed (its {} MiB new)",
-                    mib(freed),
-                    mib(have),
-                    mib(need),
-                    mib(fresh)
-                );
-            }
+        if have == 0 || have >= need {
+            return true;
         }
+        let freed = self.let_go_residents(need - have, wanted);
+        if freed != 0 {
+            let mib = |n: u64| n >> 20;
+            eprintln!(
+                "oscairn: let go of {} MiB of instances kept warm for the next Performance: {} MiB available, {} MiB needed (its {} MiB new)",
+                mib(freed),
+                mib(have),
+                mib(need),
+                mib(fresh)
+            );
+        }
+        have.saturating_add(freed) >= need
     }
 
     /// The Performance's part of Session::service: what rang out of the last Performance gone (ringOut), and outgoing

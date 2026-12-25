@@ -1240,7 +1240,8 @@ as a load does ([Long requests](#long-requests)).
 Performance is read and its plugins loaded with their state while the open one plays, so the
 next `performance.load` (or `library.load`) of that folder only publishes it. It returns
 `{"prepared":false}` without loading anything when it would not fit the budget beside what plays
-now (budgets below); its load is then a cut. One Performance is prepared at a time: preparing
+now (budgets below); its load is then a cut. The same when it would take what the system has below
+the budget's `available` floor, once instances kept warm are let go (#901). One Performance is prepared at a time: preparing
 another, loading a different one, or an empty `directory` lets it go; preparing the one already
 prepared, unchanged since, keeps it and returns as it did. A folder saved over
 since it was prepared is read again at the load. Preparing takes as long as a load and holds
@@ -1566,8 +1567,8 @@ fader or name in the Performance, nor wires to or from the rest of the graph.
   one a Performance switch let go from memory, which stays listed, while a closed or ended app does not; `shell`:
   `memory.shell`'s bytes, within `reserved`, as is the code of the worker binary, which all workers share, counted once): `available` the
   budget's floor for the system's available memory (`budget.set`'s optional `available`, in bytes;
-  0 not watched) and `systemAvailable` what the system has available now (Linux's MemAvailable; 0
-  where it is not known). Below the floor, plugin instances kept warm for the next change are let go,
+  0 not watched) and `systemAvailable` what the system has available now (Linux's MemAvailable less CmaFree, at
+  least 1024; 0 where it is not known). Below the floor, plugin instances kept warm for the next change are let go,
   oldest and largest first ([RFC 0045](rfcs/0045-audio-scheduling-on-small-devices.md#resident-instances-the-agreed-resident-engines)).
   `memory.release` (`{}`) lets go of every instance kept warm now and returns `{instances,bytes}`:
   how many and their resident memory as last read. Apps run in the desktop app today, so a

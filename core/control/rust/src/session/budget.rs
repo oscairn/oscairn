@@ -775,6 +775,14 @@ pub(crate) fn record_sample(m: &mut Measurement, learning: &mut Learning, sample
     changed
 }
 
+/// The bytes of `/proc/meminfo` that plugins can use; 0 where it does not say. Not the free part of the kernel's CMA reserve:
+/// MemAvailable counts it, but it was still free when the kernel killed workers for want of memory (issue 901).
+fn usable_memory(meminfo: &str) -> u64 {
+    let kb = |name: &str| meminfo.lines().find_map(|l| l.strip_prefix(name)?.split_whitespace().next()?.parse::<u64>().ok());
+    // At least 1 KiB: 0 is "not known", for which nothing is let go.
+    kb("MemAvailable:").map_or(0, |available| available.saturating_sub(kb("CmaFree:").unwrap_or(0)).max(1).saturating_mul(1024))
+}
+
 impl Session {
     /// Current resource budget.
     pub fn budget(&self) -> Budget {
@@ -1287,7 +1295,8 @@ impl Session {
         }
     }
 
-    /// `Session::systemAvailable`: Linux's `MemAvailable` (or `OSCAIRN_MEMINFO` on any platform).
+    /// The memory the system has for plugins: Linux's `MemAvailable` less `CmaFree` (or `OSCAIRN_MEMINFO`'s, on any platform);
+    /// 0 where it is not known.
     pub fn system_available() -> u64 {
         let env = std::env::var_os("OSCAIRN_MEMINFO").filter(|v| !v.is_empty());
         let path: PathBuf = match env {
@@ -1295,16 +1304,7 @@ impl Session {
             None if cfg!(target_os = "linux") => PathBuf::from("/proc/meminfo"),
             None => return 0,
         };
-        let Ok(text) = fs::read_to_string(path) else { return 0 };
-        for line in text.lines() {
-            let mut parts = line.split_whitespace();
-            if parts.next() == Some("MemAvailable:") {
-                if let Some(kb) = parts.next().and_then(|s| s.parse::<u64>().ok()) {
-                    return kb.saturating_mul(1024);
-                }
-            }
-        }
-        0
+        fs::read_to_string(path).map_or(0, |text| usable_memory(&text))
     }
 
     /// `Session::releaseResidents`.
@@ -3095,6 +3095,18 @@ mod tests {
         let host = graph.node(second).map(|n| n.host.clone()).ok_or("no node")?;
         assert_eq!(session.sounding_on(second, &host, 0).2, 2, "the sounds on its instance");
         Ok(())
+    }
+
+    /// Issue 901: the FANTOM-07's figures. The free part of the kernel's CMA reserve is in MemAvailable, but no worker gets it.
+    #[test]
+    fn the_kernels_cma_reserve_is_not_usable_memory() {
+        let meminfo = |available: u64, cma: &str| format!("MemTotal:         975768 kB\nMemFree:          208824 kB\nMemAvailable:   {available} kB\nCmaTotal:         327680 kB\n{cma}");
+        assert_eq!(usable_memory(&meminfo(245_000, "CmaFree:          180188 kB\n")), (245_000 - 180_188) * 1024);
+        // At each kill the reserve was more than all of MemAvailable: short, not 0, which is "not known" and lets nothing go.
+        assert_eq!(usable_memory(&meminfo(173_000, "CmaFree:          180188 kB\n")), 1024);
+        assert_eq!(usable_memory(&meminfo(245_000, "")), 245_000 * 1024, "a kernel without CMA");
+        assert_eq!(usable_memory("MemFree: 208824 kB\nCmaFree: 180188 kB\n"), 0, "not known");
+        assert_eq!(usable_memory("MemAvailable: lots kB\n"), 0, "not known");
     }
 
     #[test]

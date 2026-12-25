@@ -1543,7 +1543,7 @@ fn session_setup_is_the_fantom_07s() {
     let always = json!([{"app": "oscairn.performance", "reserve": 0}, {"app": "oscairn.library", "reserve": 0}]); // in the shell's own memory
     assert_eq!(
         (&r["budget"]["cpu"], &m["device"], &m["floor"], &m["margin"], &m["available"], &m["alwaysAvailable"], &r["capture"]),
-        (&json!(0.75), &json!(992 * MIB), &json!(300 * MIB), &json!(992 * MIB / 20), &json!(200 * MIB), &always, &json!(30)),
+        (&json!(0.75), &json!(992 * MIB), &json!(300 * MIB), &json!(992 * MIB / 20), &json!(100 * MIB), &always, &json!(30)),
         "the FANTOM-07's, as measured on a unit"
     );
 }

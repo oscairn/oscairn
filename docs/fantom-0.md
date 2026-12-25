@@ -434,10 +434,15 @@ stay off the repository.
   (18), the workers' code (1) and the 30-second capture buffer (11), and the last three are counted
   apart: 410. With the margin (5 %, 50 MiB), plugin instances, in use and kept warm, get about
   500 MiB, where they had about 390. Not yet run on the unit with this figure. Since 2026-11-14 the
-  profile also names `availableMemory` 200 MiB: whatever the books say, instances kept warm are let
-  go, oldest and largest first, while MemAvailable is below it, and before a Performance loads
-  (RFC 0045); an idle one's worker uses next to no CPU. The 200 is a guess above the 172 MB at which
-  two stalls were seen; to be measured. A plugin not yet measured is estimated at what it declared when it
+  profile also names `availableMemory`, 100 MiB (200 until 2026-12-25): whatever the books say,
+  instances kept warm are let go, oldest and largest first, while the system has less for plugins,
+  and before a Performance loads, and nothing is prepared ahead into it (RFC 0045); an idle one's
+  worker uses next to no CPU. What the system has is MemAvailable less `CmaFree`: the kernel sets
+  320 MiB aside (CMA), and about 175 MiB of it was free, and counted in MemAvailable, each time it
+  killed workers for want of memory (2026-12-25, #901). So the 200 kept only about 25 MiB. The 100
+  is the deepest fall below the floor in that day's engine log (95 MiB), rounded up; not yet run on
+  the unit. `osMemory` was worked out from a MemAvailable with the reserve in it, so it may be too
+  low by as much; `CmaFree` with an empty Performance is to be read first. A plugin not yet measured is estimated at what it declared when it
   last played (`oscairn.memory`), its package's estimate, or 8 MiB and its binary, no longer at 32 MiB
   (RFC 0025's memory guess): the 13-plugin Performance estimated at 370 MB and refused would count
   each such plugin at about 8 MiB plus its code. The UI's
@@ -445,11 +450,11 @@ stay off the repository.
   and only in effect when the app sets the budget (an engine started with `--engine-only` has none,
   so it keeps instances warm by count). To check on the unit: `free -m` and swap use with ST Final
   open and after switching to and from it, and `oscairn-engine-timing`'s instances.
-  **Provisional (2026-11-14): `availableMemory` 200 and `captureSeconds` 30.** What would settle
+  **Provisional: `availableMemory` 100 (2026-12-25) and `captureSeconds` 30 (2026-11-14).** What would settle
   them on the unit: for `availableMemory`, a session switching between Performances (ST Final among
-  them) with the app drawing, logging MemAvailable (`/proc/meminfo`, each second), swap in use,
-  `/proc/pressure/memory` and the callback's lateness (`oscairn-engine-timing`); the floor is the
-  least MemAvailable at which no stall, no swap growth and no memory pressure is seen, with a
+  them) with the app drawing, logging MemAvailable and CmaFree (`/proc/meminfo`, each second), swap in use,
+  `oom_kill` (`/proc/vmstat`) and the callback's lateness (`oscairn-engine-timing`); the floor is the
+  least MemAvailable less CmaFree at which no stall, no swap growth and no kill is seen, with a
   margin, and it must leave room for the Performances it is meant to keep warm. For
   `captureSeconds`, the engine's PSS and Locked (`/proc/PID/smaps_rollup`) and `memory.state`'s
   committed figure with the app started, against the 45 MB of two minutes: 30 seconds should hold

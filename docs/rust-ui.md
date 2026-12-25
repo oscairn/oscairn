@@ -225,7 +225,7 @@ The resource section shows two meters, CPU over RAM:
   and the audio breaks up. It is not the whole machine's CPU use.
 - **RAM** is the device's memory in use: the profile's `compute.memory` (992 MiB on a FANTOM-07;
   else the budget's `device`) less what the system has available (`memory.state`'s
-  `systemAvailable`, Linux's MemAvailable), as a share of it. 100% is nothing left available.
+  `systemAvailable`, Linux's MemAvailable less CmaFree), as a share of it. 100% is nothing left available.
   Shown as "–" where the engine cannot tell (macOS reports 0).
 - Each is yellow from 75% and red from 90%, as the JUCE bar colors the load.
 - **What shows:** for each of `cpu` and `ram`, `both` (a bar and its percent), `bar`, `percent`

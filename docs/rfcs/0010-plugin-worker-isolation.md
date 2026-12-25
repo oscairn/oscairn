@@ -474,7 +474,8 @@ root engine's workers added 2026-12-22 and the Linux sandbox 2026-12-24 (#648):
 
   Landlock's view is made once: a folder made later at the top of the home, temporary or root
   folder, or a library installed later, is closed to a plugin already running until it is loaded
-  again. What a kernel lacks is left out and said on stderr; the FANTOM-0's 4.19 has no
+  again. So a plugin that a running worker cannot open (a shared one, or one started ahead) is
+  tried once more in a worker of its own. What a kernel lacks is left out and said on stderr; the FANTOM-0's 4.19 has no
   Landlock, so there files rest on the worker's user alone. A sanitizer's worker has no sandbox.
   Not used: a mount namespace, since in the FANTOM-0's chroot the root is no mount point.
 

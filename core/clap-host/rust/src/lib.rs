@@ -37,6 +37,7 @@ pub use instance::{general, note_plugin_load, plugin_instances_loaded, precise, 
 /// For Rust callers of Instance: the asset table a plugin resolves through, and the failure kind that is a bad argument.
 pub use bindings::{oscairn_clap_assets, oscairn_clap_statistics, OSCAIRN_CLAP_INVALID_ARGUMENT as INVALID_ARGUMENT};
 /// The window events of a process with no event loop of its own, on its main thread (kick::clap::runWindowEvents).
+pub use library::NOT_LOADED;
 pub use window::run_events as run_window_events;
 use host::*;
 use std::cell::RefCell;

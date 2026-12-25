@@ -226,6 +226,7 @@ fn a_late_reply_is_not_read_as_the_next_requests() -> Res {
         raw.save_state(&state.to_string_lossy()).map_err(|f| f.message)?;
     }
     fixture_env("KICK_FIXTURE_SLOW_LOAD_ONCE", Some(&marker.to_string_lossy()));
+    fixture_env("OSCAIRN_PLUGIN_WRITES", directory.to_str()); // the fixture removes the marker
     fixture_env("OSCAIRN_WORKER_REPLY_SECONDS", Some("3")); // short of the 6 s load, with room for ordinary requests under sanitizers
     let host = load()?;
     fixture_env("OSCAIRN_WORKER_REPLY_SECONDS", None); // read when the worker was made; later ones use the default

@@ -133,7 +133,7 @@ fn presets_come_from_the_scan_helper() -> Res {
     s.set_bundled_plugins(folders);
     s.add("hung", &copy, "org.kick.test.midi")?;
     s.commit()?;
-    let settings = (Setting::new("KICK_FIXTURE_PRESETS_HANG", "1"), Setting::new("KICK_FIXTURE_PRESETS_LOG", &log));
+    let settings = (Setting::new("KICK_FIXTURE_PRESETS_HANG", "1"), Setting::new("KICK_FIXTURE_PRESETS_LOG", &log), Setting::new("OSCAIRN_PLUGIN_WRITES", &home.path("")));
     let began = Instant::now();
     let pending = ask(&mut rpc, &mut s, "presets.list", r#"{"node":"hung"}"#);
     assert!(began.elapsed() < Duration::from_secs(1) && pending.contains(LISTING), "a listing under way answers at once that it is: {:?}, {pending}", began.elapsed());

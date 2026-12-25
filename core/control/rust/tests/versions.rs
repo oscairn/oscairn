@@ -1208,6 +1208,7 @@ fn a_move_writes_the_version_keeps_the_item_and_undo_puts_it_back() {
     // A state version 2 refuses (once): that item is refused, the rest moves.
     let refuse = home.path.join("refuse");
     std::fs::write(&refuse, "1").unwrap();
+    set_fixture_env(c"OSCAIRN_PLUGIN_WRITES", "OSCAIRN_PLUGIN_WRITES", home.path.to_str()); // the fixture counts the file down
     set_fixture_env(c"KICK_FIXTURE_REFUSE_STATE", "KICK_FIXTURE_REFUSE_STATE", Some(refuse.to_str().unwrap()));
     let c = save_pair(&mut s, "Gamma");
     let job = s.move_versions(v1(), "2".into(), vec![b.0.clone(), c.0.clone()], false).unwrap();
@@ -1322,6 +1323,7 @@ fn the_open_performance_moves_all_or_none_and_edit_undo_puts_version_1_back() {
     // replacements) puts the first back too, and leaves no step of its own.
     let nth = home.path.join("refuse-nth");
     std::fs::write(&nth, "6").unwrap();
+    set_fixture_env(c"OSCAIRN_PLUGIN_WRITES", "OSCAIRN_PLUGIN_WRITES", home.path.to_str()); // the fixture counts the file down
     set_fixture_env(c"KICK_FIXTURE_REFUSE_NTH", "KICK_FIXTURE_REFUSE_NTH", Some(nth.to_str().unwrap()));
     let history = s.history();
     let refused = s.use_version(v1(), "2".into(), vec![], false);
@@ -1439,6 +1441,7 @@ fn what_keeps_a_version_and_what_removal_leaves() {
     // While a version job runs (a state load held 6 s), nothing is removed.
     let slow = home.path.join("slow-once");
     std::fs::write(&slow, "x").unwrap();
+    set_fixture_env(c"OSCAIRN_PLUGIN_WRITES", "OSCAIRN_PLUGIN_WRITES", slow.parent().and_then(Path::to_str)); // the fixture removes the file
     set_fixture_env(c"KICK_FIXTURE_SLOW_LOAD_ONCE", "KICK_FIXTURE_SLOW_LOAD_ONCE", Some(slow.to_str().unwrap()));
     let busy = save_pair(&mut s, "Busy");
     let scope = oscairn_control::session::VersionScope { items: vec![busy.0.clone()], ..Default::default() };

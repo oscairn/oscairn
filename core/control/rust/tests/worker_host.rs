@@ -500,6 +500,7 @@ fn the_render_mode_reaches_the_plugin() -> Res {
     place("", 0);
     let log = home.0.join("render-mode");
     fixture_env("KICK_FIXTURE_RENDER_LOG", log.to_str());
+    fixture_env("OSCAIRN_PLUGIN_WRITES", home.0.to_str());
     let told = |in_worker: bool, offline: bool| -> Res<String> {
         let _ = std::fs::remove_file(&log);
         let _plugin = if in_worker { remote(&worker, &fixture, "org.kick.test.effect", 48000.0, 64, offline)? } else { local(&fixture, "org.kick.test.effect", 48000.0, 64, offline)? };

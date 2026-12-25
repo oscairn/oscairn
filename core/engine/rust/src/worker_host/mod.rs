@@ -1899,7 +1899,10 @@ pub(crate) fn load_plugin(
             if pooled && (broken || process.failed.load(SeqCst)) {
                 pool::crashed_in(id);
             }
-            if !pooled || !broken {
+            // A worker already running sees only what was there when it started (its sandbox, #648), so not a plugin in a folder
+            // made since; a new one does. A file that is no plugin is tried once more too, to the same answer.
+            let unseen = cfg!(target_os = "linux") && (pooled || ahead) && e.text().starts_with(oscairn_clap_host::NOT_LOADED);
+            if !unseen && (!pooled || !broken) {
                 return Err(e);
             }
             // A host that died under the load: whether the plugin took it down cannot be told from here, so it loads once

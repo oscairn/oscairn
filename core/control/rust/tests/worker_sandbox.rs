@@ -49,6 +49,18 @@ fn plugins_run_in_the_sandbox() -> Res {
     p.load_state(&state).map_err(|f| f.message)?;
     assert_eq!(p.parameter_value(7), 0.25, "the state's value back");
 
+    // A plugin in a folder made since the shared worker started, which it cannot see, plays in a new one.
+    place(&worker, 1);
+    let load = |path: &str| load_in_worker(&placement_policy(), path, "org.kick.test.effect", 48000.0, 64, false, 0, None).map_err(|f| f.message);
+    let first = load(&fixture)?;
+    let later = std::env::temp_dir().join(format!("oscairn-sandbox-later-{}", std::process::id()));
+    std::fs::create_dir_all(&later).map_err(|e| e.to_string())?;
+    std::fs::copy(&fixture, later.join("later.clap")).map_err(|e| e.to_string())?;
+    let (again, new) = (load(&fixture), load(&later.join("later.clap").to_string_lossy()));
+    std::fs::remove_dir_all(&later).map_err(|e| e.to_string())?;
+    assert_eq!(again?.worker_pid(), first.worker_pid(), "the plugins share a worker");
+    assert_ne!(new.map_err(|e| format!("a plugin in a new folder: {e}"))?.worker_pid(), first.worker_pid(), "but for one it cannot see");
+
     // The scan helper as run_isolated starts it, caught inside a plugin that hangs as it is scanned.
     let mut child = Command::new(&scan)
         .args(["--worker", &hanging])

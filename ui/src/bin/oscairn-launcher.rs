@@ -282,7 +282,6 @@ mod tests {
         }
         let sent = request(&mut l, 2, HOME, &again);
         assert_eq!(methods(&sent), ["performance.info", "graph.get"], "nothing new: held, and read again");
-        assert_eq!(methods(&sent), ["performance.info", "graph.get"]);
         assert!(reply(&mut l, &sent[0], json!({"result": {"name": "Dusk Choir"}})).is_empty(), "the same: still held");
         let answer = home(&reply(&mut l, &sent[1], json!({"result": graph(9)})), 2);
         assert_eq!(answer["cards"][0]["lines"], json!(["Chorus"]));

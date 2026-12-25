@@ -674,8 +674,7 @@ pub fn read_profile(name_or_file: &str) -> Result<Profile, String> {
 mod tests {
     use super::*;
 
-    /// The clock field (RFC 0030), which the C++ reader does not know, so no built-in profile has it yet and the differential
-    /// has no case of it.
+    /// The clock field (RFC 0030). No built-in profile has it yet, and profile_differential.rs's recorded answers have no case of it.
     #[test]
     fn a_profiles_clock_is_one_the_shell_knows() {
         let with = |clock: &str| {

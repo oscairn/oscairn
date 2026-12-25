@@ -185,6 +185,7 @@ fn a_block_that_replaces_one_of_a_group_is_in_the_group() -> Res {
     s.insert_into_part(part, 1, echo, ChainPlace::default())?;
     s.commit()?;
     s.add_group(part, ChainPlace::default(), 0, 1, "Both")?;
+    s.commit()?;
     let group = |s: &Rig| s.parts().first().and_then(|p| p.groups.first()).map(|g| g.entries.clone()).unwrap_or_default();
     let block = id_of(&s, &folder, "Echo")?;
     let last = s.import_block(&folder, &block, None, part, BlockPlace::Replacing(echo))?.node;

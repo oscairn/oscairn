@@ -760,6 +760,21 @@ fn owner_conflict(kind: &str, id: &str, version: &str, signer: &str, chosen: boo
     Ok(String::new())
 }
 
+/// #854: a repository's package belongs to the key that signed it, as a library does (`owner_conflict`). Another key's
+/// package of its ID, or an unsigned one, would replace the record and with it who may update the package, so it is
+/// refused until the installed one is removed. A record from a file is held to no one: an export has the same ID
+/// whoever exports and signs it. Nor is one with no signer (another build kept, or older than recorded signers).
+fn record_conflict(all: &[Recorded], id: &str, signer: &str) -> String {
+    let Some((r, owner)) = all.iter().filter(|r| r.package.id == id && !r.package.repository.is_empty()).find_map(|r| Some((r, r.package.signers.first()?))) else {
+        return String::new();
+    };
+    if owner == signer {
+        return String::new();
+    }
+    let theirs = if signer == "unsigned" { "unsigned".to_owned() } else { format!("signed by {signer}, another publisher") };
+    format!("the package {id} is installed here from {} from the key {owner}; this package is {theirs}. Remove the installed package first to install this one", r.package.repository)
+}
+
 fn owner_kept(kind: &str, id: &str, version: &str, signer: &str, libraries_dir: &Path) -> Result<(), String> {
     if kind == "asset" {
         write_atomically(&signer_file(id)?, &format!("{signer}\n"))
@@ -2076,6 +2091,9 @@ impl Session {
                 signers.push(key_id(&sig.key));
             }
         }
+        // #854: its publisher's own file over a repository's package leaves it that repository's, and so still its publisher's alone.
+        let kept = existing.iter().find(|x| x.package.id == p.manifest.id && !signers.is_empty() && x.package.signers.first() == signers.first());
+        let repository = if repository.is_empty() { kept.map_or("", |x| x.package.repository.as_str()) } else { repository };
         let mut r = Recorded {
             package: InstalledPackage {
                 id: p.manifest.id.clone(),
@@ -2695,6 +2713,10 @@ impl Session {
             read_recorded()?.0
         };
         let signer = p.signer();
+        let taken = record_conflict(&records, &p.manifest.id, &signer);
+        if !taken.is_empty() {
+            return Err(InstallError::Failed(refuse(taken)));
+        }
         let lib = open_library()?;
         let libraries_dir = lib.libraries().to_path_buf();
         let assets_dir = data_home()?.join("assets");
@@ -4165,5 +4187,31 @@ mod tests {
         let sound = staged.assets[0].root.join("Assets/a.wav");
         assert!(sound.is_file() && crate::files::versions::flushed(&into).contains(&sound), "{}", sound.display());
         let _ = fs::remove_dir_all(&home);
+    }
+
+    // #854: who may replace a package's record, case by case.
+    #[test]
+    fn a_repositorys_record_yields_only_to_its_own_signer() {
+        let record = |repository: &str, signers: &[&str], other_build: bool| Recorded {
+            package: InstalledPackage { id: "org.a".into(), repository: repository.into(), signers: signers.iter().map(|s| (*s).to_owned()).collect(), other_build, ..InstalledPackage::default() },
+            plugins: Vec::new(),
+            needs: Vec::new(),
+            listings: Vec::new(),
+            optional: Vec::new(),
+            grants: Vec::new(),
+            part_builds: Vec::new(),
+        };
+        let theirs = [record("https://repo.test", &["aaaa"], false)];
+        assert_eq!(record_conflict(&theirs, "org.a", "aaaa"), "", "its own signer");
+        assert_eq!(record_conflict(&theirs, "org.b", "bbbb"), "", "another ID");
+        let other = record_conflict(&theirs, "org.a", "bbbb");
+        assert!(other.contains("from https://repo.test from the key aaaa") && other.contains("signed by bbbb, another publisher"), "{other}");
+        assert!(record_conflict(&theirs, "org.a", "unsigned").contains("this package is unsigned"));
+        // A file's record, and one that names no signer, hold no one.
+        assert_eq!(record_conflict(&[record("", &["aaaa"], false)], "org.a", "bbbb"), "");
+        assert_eq!(record_conflict(&[record("https://repo.test", &[], true)], "org.a", "bbbb"), "");
+        assert_eq!(record_conflict(&[record("https://repo.test", &[], false)], "org.a", "bbbb"), "");
+        // Whichever record of the ID comes first.
+        assert!(!record_conflict(&[record("", &[], false), record("https://repo.test", &["aaaa"], false)], "org.a", "bbbb").is_empty());
     }
 }

@@ -2645,3 +2645,109 @@ fn a_need_comes_from_the_repository_it_names_else_the_first_that_has_it() -> Res
     assert_eq!(first_and_notes(&done)?, (vec!["org.example.base 1.0.0".to_owned()], String::new()));
     Ok(())
 }
+
+/// A package of one asset library `part` holding one file, signed by `key` or by no one.
+fn asset_olib(home: &Path, name: &str, id: &str, part: &str, version: &str, key: Option<&Key>) -> Result<String, String> {
+    let src = home.join(format!("src-{name}"));
+    write_file(&src.join("a.wav"), name.as_bytes())?;
+    let manifest = Manifest::parse(
+        format!(
+            concat!(
+                r#"{{"format":"oscairn.package","version":4,"id":"{id}","name":"Samples","release":"{version}","license":"MIT","dependencies":{{"packages":[]}},"plugins":[],"#,
+                r#""parts":[{{"kind":"assets","role":"required","id":"{part}","version":"{version}","name":"Samples","license":"MIT","listing":{{"sha256":"{z}","size":1}},"installed":1}}]}}"#,
+            ),
+            id = id,
+            part = part,
+            version = version,
+            z = "a".repeat(64),
+        )
+        .as_bytes(),
+    )
+    .map_err(|e| e.to_string())?;
+    let olib = home.join(format!("{name}.olib"));
+    oscairn_package::write::write(&olib, &manifest, &[src], key).map_err(|e| e.to_string())?;
+    Ok(format!(r#"{{"file":{}}}"#, json::quote(&olib.to_string_lossy())))
+}
+
+/// The installed package `id` as `packages.installed` gives it, and the key IDs that signed it.
+fn recorded(rpc: &mut JsonRpc, session: &mut Session, id: &str) -> Result<(String, Vec<String>), String> {
+    let listed = call(rpc, session, "packages.installed", "{}")?;
+    let packages = as_array(listed.member("result").and_then(|r| r.member("packages")))?;
+    let Some(p) = packages.iter().find(|p| as_str(p.member("id")) == Ok(id)) else { return Ok((String::new(), Vec::new())) };
+    let signers = as_array(p.member("signers"))?.iter().map(|s| as_str(Some(s)).map(str::to_owned)).collect::<Result<_, _>>()?;
+    Ok((format!("{p:?}"), signers))
+}
+
+// #854: the record of an installed package says who signed it and where it came from. A file with its ID from another
+// key, or from no one, does not take the record over; its own publisher's file updates it, and removing it frees the ID.
+#[test]
+fn a_strangers_file_does_not_take_over_a_repositorys_package() -> Result<(), String> {
+    const ID: &str = "org.example.piano";
+    let _guard = ENV_LOCK.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let home = TempHome::new("takeover")?;
+    let (root_key, index_key, key, stranger) = (Key::from_seed(&[30u8; 32]), Key::from_seed(&[31u8; 32]), Key::from_seed(&[32u8; 32]), Key::from_seed(&[33u8; 32]));
+    let (mine, theirs) = (oscairn_package::signing::key_id(&key.public_key()), oscairn_package::signing::key_id(&stranger.public_key()));
+    let repo = home.path.join("repo");
+    let published = [publish_samples(&home.path, &repo, ID, "1.0.0", &[("a.wav", b"the publisher's")], &key)?];
+    write_repo_index(&repo, &root_key, &index_key, 1, &published)?;
+    let _host = Host::serve(&repo);
+    let mut session = Session::new(48000.0, 256)?;
+    let mut rpc = JsonRpc::new();
+    call(&mut rpc, &mut session, "trust.set", &format!(r#"{{"key":"{}","name":"Repo","scope":["repositories"],"revoked":false}}"#, root_key.public_key()))?;
+    let job = start_install(&mut rpc, &mut session, ID)?;
+    let done = finish(&mut rpc, &mut session, job)?;
+    assert_eq!(as_str(done.member("state"))?, "done", "{done:?}");
+    let before = recorded(&mut rpc, &mut session, ID)?;
+    assert_eq!(before.1, std::slice::from_ref(&mine), "the repository's package is recorded under its publisher's key: {}", before.0);
+    assert!(before.0.contains("https://repo.test"), "and under its repository: {}", before.0);
+
+    // Each stranger's file carries an asset library of its own, so only the package's ID is contested.
+    for (name, part, by, says) in [("taken", "org.example.taken.wav", Some(&stranger), "another publisher"), ("bare", "org.example.bare.wav", None, "this package is unsigned")] {
+        let file = asset_olib(&home.path, name, ID, part, "2.0.0", by)?;
+        let refused = call(&mut rpc, &mut session, "library.install", &file)?;
+        let why = err_msg(&refused).map_err(|e| format!("{name} was not refused: {e}: {refused:?}"))?;
+        assert!(why.contains(says) && why.contains(&mine) && why.contains("Remove the installed package first"), "{name}: {why}");
+        assert_eq!(recorded(&mut rpc, &mut session, ID)?, before, "{name}: the record is as it was");
+        assert!(!home.path.join("AssetLibraries").join(part).exists(), "{name}: nothing of it is installed");
+    }
+
+    // Its own publisher's file is an update like any other.
+    let update = call(&mut rpc, &mut session, "library.install", &asset_olib(&home.path, "own", ID, "org.example.piano.wav", "1.1.0", Some(&key))?)?;
+    assert!(update.member("result").is_some(), "{update:?}");
+    let updated = recorded(&mut rpc, &mut session, ID)?;
+    assert!(updated.1 == std::slice::from_ref(&mine) && updated.0.contains("1.1.0"), "{}", updated.0);
+    assert!(updated.0.contains("https://repo.test"), "and it is still its repository's: {}", updated.0);
+    let again = call(&mut rpc, &mut session, "library.install", &asset_olib(&home.path, "later", ID, "org.example.later.wav", "3.0.0", Some(&stranger))?)?;
+    assert!(err_msg(&again)?.contains("another publisher"), "so a stranger's file is refused after it as before: {again:?}");
+
+    // Removed, the ID is free: the other key's file installs and the record names that key.
+    let removed = call(&mut rpc, &mut session, "packages.uninstall", &format!(r#"{{"id":"{ID}"}}"#))?;
+    assert!(removed.member("result").is_some(), "{removed:?}");
+    let taken = call(&mut rpc, &mut session, "library.install", &asset_olib(&home.path, "freed", ID, "org.example.taken.wav", "2.0.0", Some(&stranger))?)?;
+    assert!(taken.member("result").is_some(), "{taken:?}");
+    assert_eq!(recorded(&mut rpc, &mut session, ID)?.1, [theirs]);
+    oscairn_control::repository::set_transport(None);
+    Ok(())
+}
+
+// #854: a file's record holds no one to its signer. An export has the same ID whoever exports and signs it, and
+// users share freely: unsigned, signed and another key's file of one ID each install over the last.
+#[test]
+fn a_files_package_is_replaced_by_a_file_from_anyone() -> Result<(), String> {
+    const ID: &str = "org.example.shared";
+    let _guard = ENV_LOCK.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let home = TempHome::new("shared")?;
+    let (one, two) = (Key::from_seed(&[34u8; 32]), Key::from_seed(&[35u8; 32]));
+    let mut session = Session::new(48000.0, 256)?;
+    let mut rpc = JsonRpc::new();
+    for (version, key) in [("0.1.0", None), ("0.2.0", Some(&one)), ("0.3.0", Some(&two)), ("0.4.0", None)] {
+        // An asset library each: a library's own owner rule is not what is tried here.
+        let file = asset_olib(&home.path, version, ID, &format!("org.example.shared.{version}"), version, key)?;
+        let done = call(&mut rpc, &mut session, "library.install", &file)?;
+        assert!(done.member("result").is_some(), "{version}: {done:?}");
+        let now = recorded(&mut rpc, &mut session, ID)?;
+        let signer: Vec<String> = key.iter().map(|k| oscairn_package::signing::key_id(&k.public_key())).collect();
+        assert!(now.0.contains(version) && now.1 == signer, "{version}: {}", now.0);
+    }
+    Ok(())
+}

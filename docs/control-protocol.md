@@ -1973,7 +1973,11 @@ or a plugin package (`kind` `plugin`: plugin builds and no items).
   build of the same plugin version already here (the user's own, or one installed some other way)
   is kept and noted, unless `replace` is true: the user chose to install the repository's build
   over it, which nothing does on its own. That is refused while the open Performance plays the
-  build, as `plugins.remove` is. One job runs at a time; another is refused with reason `busy`.
+  build, as `plugins.remove` is. A package whose ID is installed here from a repository under another
+  key (`signers`) is refused, by `library.install` too and whatever `replace` says, until the
+  installed one is removed
+  ([RFC 0050](rfcs/0050-packages-with-multiple-part-types.md#install-rules-per-kind)).
+  One job runs at a time; another is refused with reason `busy`.
   `packages.install` also takes `locked` (the Rust engine only), a list of `{format,id,version,sha256}`: a
   package whose build of one of them for this platform is another one, or that brings none, fails the job
   with reason `other-build`, naming each, before any of its parts is fetched.

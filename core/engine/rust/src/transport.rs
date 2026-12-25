@@ -99,6 +99,7 @@ pub struct Transport {
     ramp: Ramp,
     clock_running: bool,
     pulses: i64, // the last clock's pulse (24 a beat); -1 before the first
+    landing: bool, // the next clock begins `pulses + 1` anew: the time since the last one is no pulse's
     last_pulse: i64,
     intervals: [i64; 24], // the last beat's pulse intervals
     interval_count: usize,
@@ -125,6 +126,7 @@ impl Transport {
             ramp: Ramp::default(),
             clock_running: false,
             pulses: -1,
+            landing: true,
             last_pulse: 0,
             intervals: [0; 24],
             interval_count: 0,
@@ -236,6 +238,7 @@ impl Transport {
         self.anchor_beats = 0.0;
         self.clock_running = false;
         self.pulses = -1;
+        self.landing = true;
         self.last_pulse = self.now;
         self.interval_count = 0;
         self.interval_next = 0;
@@ -249,6 +252,7 @@ impl Transport {
         self.source = source;
         self.clock_running = false;
         self.pulses = -1;
+        self.landing = true;
         self.interval_count = 0;
         self.interval_next = 0;
         self.end_ramp(); // a ramp only runs on the internal clock
@@ -256,44 +260,52 @@ impl Transport {
 
     pub fn tempo(&self) -> f64 {
         if self.source == ClockSource::MidiClock && self.interval_count > 0 {
-            let sum: i64 = self.intervals.iter().take(self.interval_count).sum();
-            let samples_per_pulse = sum as f64 / self.interval_count as f64;
-            return 60.0 * self.rate / (samples_per_pulse * PULSES_PER_BEAT);
+            let sum: f64 = self.intervals.iter().take(self.interval_count).map(|&i| i as f64).sum();
+            let samples_per_pulse = sum / self.interval_count as f64;
+            return (60.0 * self.rate / (samples_per_pulse * PULSES_PER_BEAT)).clamp(1.0, 1000.0); // Session::set_tempo's range
         }
         self.tempo
     }
     pub fn playing(&self) -> bool {
         if self.source == ClockSource::MidiClock {
-            self.clock_running && self.pulses >= 0
+            self.clock_running && !self.landing
         } else {
             self.playing && !self.waiting
         }
     }
 
     /// An external MIDI clock message (clock, start, continue, stop, song position in sixteenths), stamped with its
-    /// sample time on this timeline, fed in order once its time has passed.
+    /// sample time on this timeline, fed in order once its time has passed. Start and Continue play from the next clock.
     pub fn midi_clock(&mut self, status: u8, sample_time: i64, song_position: u16) {
         match status {
             0xFA => {
                 self.clock_running = true;
                 self.pulses = -1;
+                self.landing = true;
                 self.interval_count = 0;
                 self.interval_next = 0;
             }
-            0xFB => self.clock_running = true,
+            0xFB if !self.clock_running => {
+                self.clock_running = true;
+                self.landing = true;
+            }
             0xFC => self.clock_running = false,
-            0xF2 => self.pulses = i64::from(song_position) * 6 - 1,
+            0xF2 => {
+                self.pulses = i64::from(song_position) * 6 - 1;
+                self.landing |= !self.clock_running; // while it plays the clock goes on unbroken
+            }
             0xF8 if self.clock_running => {
-                if self.pulses >= 0 {
+                if !self.landing {
                     if sample_time <= self.last_pulse {
                         return;
                     }
                     if let Some(slot) = self.intervals.get_mut(self.interval_next) {
-                        *slot = sample_time - self.last_pulse;
+                        *slot = sample_time.saturating_sub(self.last_pulse);
                     }
                     self.interval_next = (self.interval_next + 1) % self.intervals.len();
                     self.interval_count = (self.interval_count + 1).min(self.intervals.len());
                 }
+                self.landing = false;
                 self.pulses += 1;
                 self.last_pulse = sample_time;
             }
@@ -375,8 +387,8 @@ impl Transport {
         let bpm = self.tempo();
         let beats = if self.source == ClockSource::MidiClock {
             // The last pulse's position, moved on at the estimated tempo but never past the next expected pulse.
-            let last = self.pulses.max(0) as f64 / PULSES_PER_BEAT;
-            let elapsed = if self.playing() { (self.now - self.last_pulse) as f64 / self.rate * bpm / 60.0 } else { 0.0 };
+            let last = (self.pulses + i64::from(self.landing)).max(0) as f64 / PULSES_PER_BEAT;
+            let elapsed = if self.playing() { self.now.saturating_sub(self.last_pulse) as f64 / self.rate * bpm / 60.0 } else { 0.0 };
             last + elapsed.clamp(0.0, 1.0 / PULSES_PER_BEAT)
         } else {
             self.anchor_beats + (self.position - self.anchor_sample) as f64 / self.rate * bpm / 60.0
@@ -476,6 +488,76 @@ mod tests {
     const BEAT: i64 = CLAP_BEATTIME_FACTOR;
     fn playing(t: &Transport) -> bool {
         t.current().flags & CLAP_TRANSPORT_IS_PLAYING != 0
+    }
+
+    /// A transport following a clock of 1,000 samples a pulse (120 BPM at 48 kHz) that has started and sent `pulses`, stopped after the last.
+    fn followed(pulses: i64) -> Transport {
+        let mut t = Transport::new(48000.0, 93.0);
+        t.set_clock_source(ClockSource::MidiClock);
+        t.midi_clock(0xFA, 0, 0);
+        assert!(!playing(&t), "Start waits for its clock");
+        (0..pulses).for_each(|n| t.midi_clock(0xF8, n * 1000, 0));
+        assert!(playing(&t) && t.tempo() == 120.0);
+        t.midi_clock(0xFC, (pulses - 1) * 1000 + 10, 0);
+        assert!(!playing(&t));
+        t
+    }
+    fn pulse(t: &Transport) -> f64 {
+        t.current().song_pos_beats as f64 / BEAT as f64 * 24.0
+    }
+
+    #[test]
+    fn continue_goes_on_at_the_next_clock_and_the_stop_is_no_tempo() {
+        let mut t = followed(30);
+        t.advance(480_000);
+        assert!((pulse(&t) - 29.0).abs() < 1e-6, "stopped on its last pulse");
+        t.midi_clock(0xFB, 479_000, 0);
+        assert!(!playing(&t), "Continue waits for its clock");
+        t.midi_clock(0xF8, 480_000, 0);
+        assert!(playing(&t) && (pulse(&t) - 30.0).abs() < 1e-6, "the pulse after the last: {}", pulse(&t));
+        assert_eq!(t.tempo(), 120.0, "ten seconds stopped are not a pulse's length");
+        t.midi_clock(0xF8, 481_000, 0);
+        assert_eq!((t.tempo(), pulse(&t).round()), (120.0, 31.0));
+        t.midi_clock(0xFB, 481_500, 0);
+        assert!(playing(&t), "a Continue while it plays changes nothing");
+    }
+
+    #[test]
+    fn song_position_is_where_the_next_clock_lands() {
+        let mut t = followed(30);
+        t.advance(480_000);
+        t.midi_clock(0xF2, 470_000, 128); // bar 9
+        assert!(!playing(&t) && t.current().song_pos_beats == 32 * BEAT && t.current().bar_number == 8, "{}", pulse(&t));
+        t.midi_clock(0xFB, 471_000, 0);
+        t.midi_clock(0xF8, 480_000, 0);
+        assert!(playing(&t) && t.current().song_pos_beats == 32 * BEAT);
+        assert_eq!(t.tempo(), 120.0);
+        // Moved while it plays: it plays on, its clock unbroken.
+        t.midi_clock(0xF2, 480_500, 16);
+        assert!(playing(&t));
+        t.midi_clock(0xF8, 481_000, 0);
+        t.advance(1000);
+        assert_eq!((t.tempo(), pulse(&t).round(), playing(&t)), (120.0, 96.0, true));
+        t.midi_clock(0xF2, 481_500, u16::MAX); // farther than MIDI can say
+        t.midi_clock(0xF8, 482_000, 0);
+        assert!(pulse(&t) >= 6.0 * 65535.0);
+    }
+
+    #[test]
+    fn a_hostile_clock_gives_a_sound_transport() {
+        let mut t = Transport::new(48000.0, 100.0);
+        t.set_clock_source(ClockSource::MidiClock);
+        let times = [i64::MIN, i64::MIN + 1, -1, 0, 1, 2, 3, 1 << 40, i64::MAX - 1, i64::MAX];
+        let mut seed = 67u64;
+        for _ in 0..200_000 {
+            seed = seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407);
+            let r = (seed >> 33) as usize;
+            let status = [0xF8, 0xF8, 0xF8, 0xFA, 0xFB, 0xFC, 0xF2, r as u8][r % 8];
+            t.midi_clock(status, times[r / 8 % times.len()], (r >> 8) as u16);
+            t.advance([0, 1, 512, u32::MAX][r / 80 % 4]);
+            let c = t.current();
+            assert!((1.0..=1000.0).contains(&c.tempo) && c.song_pos_beats >= 0 && c.bar_start <= c.song_pos_beats, "{} {}", c.tempo, c.song_pos_beats);
+        }
     }
 
     #[test]

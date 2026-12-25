@@ -611,12 +611,21 @@ it saves the choice in the engine's config. With it on, switching Performances k
 current tempo instead of taking the incoming Performance's `transport.tempo`; a Performance's
 own tempo is the default when it is off.
 
+**Clock in**: with `clockSource` `"midi"` the transport follows the MIDI clock, Start, Stop,
+Continue and Song Position of the MIDI inputs, but for those ignored (`midi.ignore`, and a
+controller's other port that sends the same). Start and Continue play from the next clock, so
+`playing` is false until it comes, and `beat` is then where Song Position put it. Stop also ends
+what note effects hold, as `playing` `false` does. The tempo is the last beat's, 1 to 1000 BPM.
+Every input not ignored is followed: two devices that both send clock are heard as one, too fast.
+
 **Clock out** ([RFC 0012](rfcs/0012-sync-external-midi-and-multi-device.md#step-2-status)):
 `clockOutputs` chooses MIDI outputs by device rules, matched against `session.status`'s
 `midiOutputs` and resolved again as outputs come and go. While the transport plays, they get
 MIDI clock, 24 a beat, each at its sample; Start when it starts from the top, else Song
 Position and Continue; Stop when it stops; a jump while playing is Stop, Song Position and
-Continue. Nothing is sent while stopped. Clock follows the transport, internal or external.
+Continue. Song Position counts sixteenths, so between two of them it names the next, and
+Continue is sent just before that sixteenth's clock. Nothing is sent while stopped. Clock
+follows the transport, internal or external.
 The outputs are the device's cabling: not saved with a Performance.
 
 Example:

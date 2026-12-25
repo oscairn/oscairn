@@ -197,7 +197,20 @@ No device was driven. On the desktop, **Clock out** sits beside Follow MIDI cloc
 Groovebox's transport: the same menu of outputs as MIDI out, kept by the engine, not the
 Performance (`desktop-gaps` checks it shows the output chosen).
 
-Not yet: clock while stopped (some gear wants it to follow tempo before Start); the gate's drum
+Clock in and out were made to keep step on 2026-12-24 (#67), in the Rust Session. **In:** Start and
+Continue play from the next clock, as MIDI says; the time spent stopped no longer counts as a
+clock's length, which made the tempo fall after a Continue; a clock's Stop ends latched arpeggios
+as the panel's does; the clock of an ignored input is left out; a Song Position cut short or with a
+status byte in it is dropped, and no clock gives a tempo outside 1 to 1000 BPM. **Out:** Song
+Position counts sixteenths, and a device's next clock lands on it. It named the sixteenth before,
+with up to five clocks of it already past, so a device continued between two stayed behind. Now it
+names the next, and Continue goes with that sixteenth's clock. A followed Start is passed on as
+Start, with its first clock. Tested offline in `core/control/rust/tests/session.rs` with a device
+that counts as MIDI says (stopped at eight places and continued; a followed clock with Start, Stop,
+Continue at bar 9 and a move while playing passed on), and through the audio host's fake inputs.
+
+Not yet: choosing which input's clock is followed (every input not ignored is, so two clocks at
+once are too fast); following a tempo while stopped; clock while stopped (some gear wants it to follow tempo before Start); the gate's drum
 machine over ten minutes; per-output choice of what to send (clock only, transport only).
 
 ### Step 3 status

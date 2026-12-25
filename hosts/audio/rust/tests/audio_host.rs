@@ -368,6 +368,35 @@ fn inputs(e: &mut AudioEngine) -> Vec<(u8, String)> {
     status(e).midi_inputs.into_iter().map(|i| (i.source, i.name)).collect()
 }
 
+/// MIDI clock in from the inputs: Start, clock and Song Position are followed, but not from an input ignored (its device's
+/// other port sends the same), nor a Song Position that is none.
+#[test]
+fn a_clock_is_followed_unless_its_input_is_ignored() -> Result<(), String> {
+    let _home = Home::new();
+    let backend = NullBackend::new(vec![fake("Studio")], Vec::new(), false);
+    backend.set_midi(vec![port("in-1", "Sequencer"), port("in-2", "Sequencer Copy")], Vec::new());
+    let mut e = engine(config(&[]), Some(&backend))?;
+    request(&mut e, "transport.set", "{\"clockSource\":\"midi\"}");
+    request(&mut e, "midi.ignore", "{\"inputs\":[\"Sequencer Copy\"]}");
+    render(&backend, 2);
+    let mut after = |input: &str, messages: &[&[u8]]| {
+        messages.iter().for_each(|m| backend.feed(input, m));
+        render(&backend, 2);
+        let t = e.with_session(|s| s.transport_state());
+        (t.playing, (t.beat * 24.0).floor())
+    };
+    assert_eq!(after("in-2", &[&[0xFA], &[0xF8]]), (false, 0.0), "the ignored input's");
+    assert_eq!(after("in-1", &[&[0xF2, 0, 1]]), (false, 768.0), "bar 9");
+    for bad in [&[0xF2][..], &[0xF2, 5], &[0xF2, 0x80, 0], &[0xF2, 0, 0xFF], &[0xF2, 1, 0, 0]] {
+        assert_eq!(after("in-1", &[bad]), (false, 768.0), "{bad:x?}");
+    }
+    assert_eq!(after("in-1", &[&[0xFB]]), (false, 768.0), "Continue waits for its clock");
+    assert_eq!(after("in-1", &[&[0xF8]]), (true, 768.0));
+    assert!(after("in-2", &[&[0xFC]]).0, "nor does the ignored input's Stop stop it");
+    assert!(!after("in-1", &[&[0xFC]]).0);
+    Ok(())
+}
+
 #[test]
 fn midi_comes_in_goes_out_when_due_and_ports_keep_their_numbers() -> Result<(), String> {
     let _home = Home::new();

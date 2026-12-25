@@ -120,7 +120,11 @@ impl Shared {
     /// it, and to the controllers and the Mackie surfaces if a control sent it.
     pub fn incoming(&self, controllers: &ControllerMidi, surfaces: &SurfaceInput, source: u8, bytes: &[u8]) {
         let Some(&status) = bytes.first() else { return };
-        let clock = matches!(status, 0xF8 | 0xFA | 0xFB | 0xFC | 0xF2);
+        let clock = match status {
+            0xF8 | 0xFA | 0xFB | 0xFC => true,
+            0xF2 => matches!(bytes, [_, 0..=0x7F, 0..=0x7F]), // Song Position whole, or not at all
+            _ => false,
+        };
         if !clock && midi_to_clap(bytes, 0, 0).is_none() {
             return;
         }
@@ -264,6 +268,9 @@ impl AudioSink for Player {
             let (bytes, size, source) = unpack(message);
             if bytes[0] < 0xF0 {
                 return notes.append(&bytes[..size], source);
+            }
+            if session.ignores(source) {
+                return;
             }
             if let (Some(sample_time), Some(clock)) = (clock_sample((at as i64).saturating_sub(block), rate, from, to), clocks.get_mut(clock_count)) {
                 *clock = MidiClockEvent { status: bytes[0], sample_time, song_position: u16::from(bytes[1]) | u16::from(bytes[2]) << 7 };

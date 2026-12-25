@@ -834,6 +834,7 @@ pub struct SessionAudio {
     clock_playing: bool,
     clock_end: f64,
     next_pulse: i64,
+    clock_waiting: u64, // the outputs to start at the next sixteenth
 }
 
 /// Session::MidiClockEvent: a MIDI clock message from the preceding interval, at its absolute sample.
@@ -1007,6 +1008,7 @@ impl Session {
             clock_playing: false,
             clock_end: 0.0,
             next_pulse: 0,
+            clock_waiting: 0,
         };
         let mut session = Session {
             rate,
@@ -2680,6 +2682,11 @@ impl SessionAudio {
         }
     }
 
+    /// Whether the MIDI input numbered `source` is ignored: its clock is the host's to leave out, as clocks name no source.
+    pub fn ignores(&self, source: u8) -> bool {
+        source < 64 && self.shared.ignored_sources.load(Acquire) >> source & 1 != 0
+    }
+
     /// Session::process for the graph's outputs alone, with no audio inputs, events from outside or MIDI clock.
     pub fn process(&mut self, outputs: &[*mut f32], frames: u32) -> bool {
         let start = timing::now();
@@ -2742,6 +2749,9 @@ impl SessionAudio {
         if source == ClockSource::MidiClock {
             for e in clocks {
                 self.transport.midi_clock(e.status, e.sample_time, e.song_position);
+                if matches!(e.status, 0xFA..=0xFC) {
+                    s.stopped.store(e.status == 0xFC, Release); // as a followed host's (follow_host)
+                }
             }
             // The ramp is off under MIDI clock: its tempo applies at once on the way back.
             let seq = s.ramp_seq.load(Acquire);
@@ -2909,7 +2919,8 @@ impl SessionAudio {
     /// Session::clock (RFC 0012 step 2): clock out from this block's transport. While it plays, a clock at each 24th of
     /// a beat, at its sample; Start when it starts from the top, else Song Position and Continue; Stop when it stops; a
     /// jump while playing is Stop, Song Position and Continue. Nothing while stopped. An output chosen while playing
-    /// gets Song Position and Continue, one dropped gets Stop; the outputs already running get only clock.
+    /// gets Song Position and Continue, one dropped gets Stop; the outputs already running get only clock. Song Position
+    /// counts sixteenths and a device's next clock lands on it, so Continue waits for the sixteenth it names.
     fn clock(&mut self, t: &clap_sys::events::clap_event_transport, frames: u32) {
         let ports = self.shared.clock_ports.load(Acquire);
         let (out, count) = (&mut self.midi_out, &mut self.midi_out_count);
@@ -2927,6 +2938,7 @@ impl SessionAudio {
         let samples_per_beat = 60.0 * self.transport.sample_rate() / t.tempo;
         let running = if self.clock_playing { self.last_clock_ports } else { 0 };
         self.last_clock_ports = ports;
+        self.clock_waiting &= ports;
         if !playing {
             send(running, 0, 0xFC, 0, 0, 1);
             self.clock_playing = false;
@@ -2936,21 +2948,27 @@ impl SessionAudio {
         let kept = if jumped { ports & running } else { 0 };
         let (stop, start) = ((running & !ports) | kept, (ports & !running) | kept);
         send(stop, 0, 0xFC, 0, 0, 1);
-        if !jumped && beats < 1e-9 {
-            send(start, 0, 0xFA, 0, 0, 1);
-        } else if start != 0 {
-            let sixteenths = ((beats * 4.0 + 1e-9).floor() as i64).clamp(0, 16383) as u16;
-            send(start, 0, 0xF2, (sixteenths & 0x7F) as u8, (sixteenths >> 7) as u8, 3);
-            send(start, 0, 0xFB, 0, 0, 1);
-        }
         if !self.clock_playing || jumped {
-            self.next_pulse = (beats * 24.0 - 1e-6).ceil() as i64;
+            // A sixteenth's pulse just past is sent late, for a device to start on: a followed clock's first always is.
+            let pulse = (beats * 24.0 + 1e-6).floor() as i64;
+            self.next_pulse = if pulse.rem_euclid(6) == 0 { pulse } else { (beats * 24.0 - 1e-6).ceil() as i64 };
         }
+        let sixteenth = (self.next_pulse.max(0) + 5) / 6; // the first with its pulse still to come
+        if sixteenth > 0 || jumped {
+            let position = sixteenth.min(16383) as u16; // as far as Song Position goes
+            send(start, 0, 0xF2, (position & 0x7F) as u8, (position >> 7) as u8, 3);
+        }
+        self.clock_waiting |= start;
         self.clock_playing = true;
         self.clock_end = beats + f64::from(frames) / samples_per_beat;
         while (self.next_pulse as f64) / 24.0 < self.clock_end - 1e-9 {
             let at = ((self.next_pulse as f64 / 24.0 - beats).max(0.0) * samples_per_beat).round() as i64;
-            send(ports, at.min(i64::from(frames) - 1) as u32, 0xF8, 0, 0, 1);
+            let at = at.min(i64::from(frames) - 1) as u32;
+            if self.next_pulse >= 0 && self.next_pulse % 6 == 0 {
+                send(self.clock_waiting, at, if self.next_pulse == 0 && !jumped { 0xFA } else { 0xFB }, 0, 0, 1);
+                self.clock_waiting = 0;
+            }
+            send(ports, at, 0xF8, 0, 0, 1);
             self.next_pulse += 1;
         }
     }
@@ -3108,6 +3126,31 @@ mod tests {
         assert!(stopped(&session), "a transport gone is a stop");
         audio.follow_host(host(true));
         assert!(!stopped(&session), "it plays again before the tick");
+    }
+
+    // A followed MIDI clock's Stop is the same stop, and its Start or Continue before the tick takes it back.
+    #[test]
+    fn a_midi_clocks_stop_ends_note_effects() {
+        let mut session = Session::new(48000.0, 64).unwrap();
+        let mut audio = session.take_audio().unwrap();
+        let clocks = |audio: &mut SessionAudio, statuses: &[u8]| {
+            let clocks: Vec<_> = statuses.iter().map(|&status| MidiClockEvent { status, sample_time: 0, song_position: 0 }).collect();
+            let (mut left, mut right) = ([0.0f32; 64], [0.0f32; 64]);
+            assert!(audio.process_with(&[], &[left.as_mut_ptr(), right.as_mut_ptr()], 64, &[], &clocks, &[]));
+        };
+        let stopped = |s: &Session| s.shared.stopped.load(SeqCst);
+        clocks(&mut audio, &[0xFC]);
+        assert!(!stopped(&session), "its own clock: another's Stop is nothing to it");
+        session.set_clock_source(ClockSource::MidiClock);
+        clocks(&mut audio, &[0xFA, 0xF8]);
+        assert!(!stopped(&session));
+        clocks(&mut audio, &[0xFC]);
+        assert!(stopped(&session));
+        session.service().unwrap();
+        clocks(&mut audio, &[0xF8]);
+        assert!(!stopped(&session), "taken once");
+        clocks(&mut audio, &[0xFC, 0xFB]);
+        assert!(!stopped(&session), "it plays on before the tick");
     }
 
     // input.aftertouch channel: key pressure folds into its channel's, the highest key's, sent only on change

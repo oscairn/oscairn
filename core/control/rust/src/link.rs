@@ -74,6 +74,10 @@ impl Clock {
     }
 }
 
+/// A callback this far from its time (nanoseconds) is not counted, unless more than so many in a row are.
+const LATE: f64 = 1e6;
+const MOST_LATE: u32 = 16;
+
 /// The audio thread's side: where the session is at each block. Allocates nothing, takes no lock.
 pub struct Follower {
     clock: Arc<Clock>,
@@ -82,11 +86,13 @@ pub struct Follower {
     map: ClockMap,
     rate: f64,
     sample: u64,
+    /// Callbacks in a row that came `LATE`.
+    late: u32,
 }
 
 impl Follower {
     pub fn new(clock: Arc<Clock>) -> Follower {
-        Follower { clock, last: Reading::default(), map: ClockMap::new(1.0, 1.0), rate: 0.0, sample: 0 }
+        Follower { clock, last: Reading::default(), map: ClockMap::new(1.0, 1.0), rate: 0.0, sample: 0, late: 0 }
     }
 
     /// The transport at a block of `frames` heard at `at` (steady nanoseconds; 0: not known, and Link is not followed).
@@ -99,11 +105,15 @@ impl Follower {
             return transport.follow_link(None, frames);
         }
         let rate = transport.sample_rate();
-        if rate != self.rate {
-            // More than 20 ms off is a gap in the audio, not a late callback.
-            (self.rate, self.map, self.sample) = (rate, ClockMap::new(1e9 / rate, rate * 0.02), 0);
+        // A callback the system held up says nothing of the device's clock; one after another do: blocks were lost.
+        let late = self.map.valid() && (at as f64 - self.map.ticks(self.sample as f64) as f64).abs() > LATE;
+        self.late = if late { self.late + 1 } else { 0 };
+        if rate != self.rate || self.late > MOST_LATE {
+            (self.rate, self.map, self.sample, self.late) = (rate, ClockMap::new(1e9 / rate, rate), 0, 0);
         }
-        self.map.observe(self.sample, at);
+        if self.late == 0 {
+            self.map.observe(self.sample, at);
+        }
         let heard = self.map.ticks(self.sample as f64);
         self.sample += u64::from(frames);
         let Reading { bpm, zero, peers } = self.last;

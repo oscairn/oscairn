@@ -84,8 +84,8 @@ fn a_reading_is_never_torn() {
     thread.join().unwrap();
 }
 
-/// Blocks whose callback comes up to 0.2 ms late, and at times 3 ms, on a device 60 ppm fast, are played to the session
-/// within 0.25 ms, without a jump.
+/// Blocks whose callback comes up to 0.2 ms late, on a device 60 ppm fast, are played to the session within 0.25 ms, without
+/// a jump where the system held a callback up for 12 ms and the next ones caught up. A gap in the audio is followed.
 #[test]
 fn blocks_are_played_to_the_session() {
     let clock = Arc::<Clock>::default();
@@ -99,9 +99,13 @@ fn blocks_are_played_to_the_session() {
     for i in 0..40_000 {
         let heard = 900e9 + f64::from(i * frames) * 1e9 / rate * (1.0 - 60e-6);
         seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
-        let late = if i % 700 == 699 { 3e6 } else { (seed >> 33) as f64 % 200_000.0 };
+        let heard = heard + if i >= 30_000 { 5e6 } else { 0.0 }; // blocks were lost
+        let held = 12e6 - f64::from(i % 700) * f64::from(frames) * 1e9 / rate;
+        let late = held.max((seed >> 33) as f64 % 200_000.0);
         follower.block(&mut transport, true, (heard + late) as i64, frames as u32);
-        if transport.playing() && i > 2000 {
+        if (30_000..30_100).contains(&i) {
+            last = 0.0;
+        } else if transport.playing() && i > 2000 {
             started = true;
             let now = transport.current();
             let beats = now.song_pos_beats as f64 / clap_sys::fixedpoint::CLAP_BEATTIME_FACTOR as f64;

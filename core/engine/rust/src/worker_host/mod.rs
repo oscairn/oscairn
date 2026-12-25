@@ -1463,13 +1463,15 @@ impl Process {
         own.failed.store(true, SeqCst);
         {
             let _control = own.lock_control();
-            for n in list.iter() {
+            list.retain(|n| {
                 if Arc::ptr_eq(n.get().engine(), engine) {
                     n.get().move_to(&own);
+                    false
+                } else {
+                    true
                 }
-            }
+            });
         }
-        list.retain(|n| !Arc::ptr_eq(n.get().engine(), engine));
         own.supervise_from_now();
         pool::track(&own);
     }

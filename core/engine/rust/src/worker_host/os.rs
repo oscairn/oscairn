@@ -292,17 +292,21 @@ pub fn unshare(fd: c_int, memory: *mut u8, bytes: usize) {
 /// left in its process group ends with it.
 pub fn reap(pid: Pid, wait: bool) -> (Pid, c_int) {
     let options = if wait { 0 } else { WNOHANG };
-    let mut info = [0u64; 32]; // siginfo_t, 128 bytes at most; its first int si_signo, 0 while the process runs
+    // siginfo_t, 128 bytes at most, aligned as its pointers. Its third int, si_code: CLD_EXITED, CLD_KILLED or CLD_DUMPED (1 to 3) for
+    // one that ended. 0 while the process runs, but macOS also tells of one only stopped (CLD_STOPPED), though not asked to.
+    let mut info = [0u64; 32];
     let seen = loop {
         // SAFETY: P_PID, our buffer. The ended worker is left to waitpid below, so its number stays its own until the group is gone.
         let n = unsafe { waitid(1, pid as u32, info.as_mut_ptr().cast(), WEXITED_NOWAIT | options) };
-        if n == 0 || std::io::Error::last_os_error().kind() != std::io::ErrorKind::Interrupted {
+        if n == 0 && !(1..=3).contains(&(info[1] as u32)) {
+            if !wait {
+                return (0, 0);
+            }
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        } else if n == 0 || std::io::Error::last_os_error().kind() != std::io::ErrorKind::Interrupted {
             break n;
         }
     };
-    if seen == 0 && info[0] as u32 == 0 {
-        return (0, 0);
-    }
     let mut c = children();
     if seen == 0 && c.remove(&pid) {
         // SAFETY: a signal to the group our child leads, not reaped yet.
@@ -443,6 +447,23 @@ mod tests {
         let _ = other.kill();
         let _ = other.wait();
         assert!(!signaled && ended.is_none());
+    }
+    /// A worker stopped (a debugger, a busy machine's test) and let go on has not ended: it is not reaped, nor killed for it.
+    #[test]
+    fn a_stopped_worker_is_not_taken_for_an_ended_one() {
+        const STOP_CONT: (c_int, c_int) = if cfg!(target_os = "macos") { (17, 19) } else { (19, 18) };
+        let (socket, pid, _full) = spawn("/bin/cat", "/dev/zero", "/dev/null", 0, std::path::Path::new("/"), true).unwrap(); // waits, its pipe full
+        for signal in [STOP_CONT.0, STOP_CONT.1] {
+            assert!(kill_process(pid, signal));
+            for _ in 0..50 {
+                assert_eq!(reap(pid, false), (0, 0), "after signal {signal}");
+                std::thread::sleep(std::time::Duration::from_millis(1));
+            }
+        }
+        assert!(kill_process(pid, SIGKILL));
+        let (seen, status) = reap(pid, true);
+        assert_eq!((seen, signal_of(status)), (pid, Some(SIGKILL)));
+        sys::close_socket(socket);
     }
     #[test]
     fn memory_readings() {

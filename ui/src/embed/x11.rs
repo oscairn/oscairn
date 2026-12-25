@@ -195,14 +195,15 @@ impl View {
     }
 
     pub fn resize(&self, width: u32, height: u32, scale: f64) {
-        let _ = self.x.configure_window(self.window, &ConfigureWindowAux::new().width(width).height(height));
-        let _ = self.x.flush();
+        // Checked, so done when the DAW, on a connection of its own, looks.
+        let _ = self.x.configure_window(self.window, &ConfigureWindowAux::new().width(width).height(height)).map(|c| c.check());
         tell_size(&self.ui, width, height, scale);
     }
 
     pub fn show(&self, visible: bool) {
-        let _ = if visible { self.x.map_window(self.window) } else { self.x.unmap_window(self.window) };
-        let _ = self.x.flush();
+        // Checked, as in `resize`.
+        let asked = if visible { self.x.map_window(self.window) } else { self.x.unmap_window(self.window) };
+        let _ = asked.map(|c| c.check());
     }
 }
 

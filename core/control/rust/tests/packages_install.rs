@@ -1184,7 +1184,10 @@ fn model_packages_install_orders_and_dormant_limits() -> Result<(), String> {
             ("deep", vec![("Items/org.oscairn.organ.voicing/1958 B3.ovoicing/voicing.json", &b3_doc[..]), ("Items/org.oscairn.organ.voicing/1958 B3.ovoicing/a/b/c/d/e/f/x.bin", &b"x"[..])]),
             ("reserved", vec![("Items/org.oscairn.organ.voicing/1958 B3.ovoicing/voicing.json", &b3_doc[..]), ("Items/org.oscairn.organ.voicing/1958 B3.ovoicing/CON.txt", &b"x"[..])]),
         ] {
-            let olib = make_bad(name, &files)?;
+            let olib = match make_bad(name, &files) {
+                Err(e) if cfg!(windows) && name == "reserved" && e.contains("CON.txt") => continue, // Windows does not even pack it (#858)
+                made => made?,
+            };
             let resp = call(
                 &mut rpc,
                 &mut session,

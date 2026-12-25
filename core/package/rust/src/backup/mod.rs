@@ -425,7 +425,7 @@ fn put_file(folder: &Path, from: &Path, progress: &Progress, written: &mut u64) 
         let (sha, size) = hashed(from, |bytes| progress.step(bytes.len()))?;
         let to = new_blob(folder, &sha)?;
         // The drive's copy may have gone bad since: it is read again, as its size alone says nothing.
-        let wanted = |_: &[u8]| if progress.cancel.load(Ordering::Relaxed) { Err(Error::Cancelled) } else { Ok(()) };
+        let wanted = |_: &[u8]| if progress.cancel.load(Ordering::Relaxed) { Err(Error::Canceled) } else { Ok(()) };
         if fs::symlink_metadata(&to).is_ok_and(|m| m.is_file() && m.len() == size) && hashed(&to, wanted).is_ok_and(|(held, _)| held == sha) {
             return Ok((sha, size));
         }

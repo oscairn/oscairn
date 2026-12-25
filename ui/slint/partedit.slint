@@ -94,6 +94,7 @@ component Tile inherits Rectangle {
         border-radius: self.height / 2;
         background: Theme.track;
         Rectangle {
+            x: 0px; // else a child narrower than its parent is centered
             width: parent.width * min(1, max(0, peak));
             height: parent.height;
             border-radius: parent.height / 2;

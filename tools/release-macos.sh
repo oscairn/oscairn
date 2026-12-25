@@ -62,7 +62,7 @@ done
 licenses=$app/Contents/Resources/Licenses
 mkdir -p "$licenses"
 . "$here/release-licenses.sh"
-copy_licenses "$licenses" "$build/_deps"
+copy_licenses "$licenses" "$build"
 cat > "$licenses/SOURCE.txt" << EOF
 Oscairn $version is free software: you can redistribute it and/or modify it under the terms of
 the GNU Affero General Public License, version 3 or later (Oscairn-AGPL-3.0.txt). It comes with

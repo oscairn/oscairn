@@ -549,6 +549,9 @@ jobs:
         run: |
           rm -rf build/package && mkdir -p build/package
           cp -R build/hosts/standalone/app build/package/Oscairn
+          mkdir build/package/Oscairn/Licenses
+          . tools/release-licenses.sh
+          copy_licenses build/package/Oscairn/Licenses build
           (cd build/package && 7z a -tzip ../oscairn-windows-x86_64.zip Oscairn > /dev/null)
           ls -la build/package/Oscairn
       - name: Keep the desktop app

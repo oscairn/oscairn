@@ -24,6 +24,7 @@ add_custom_target(oscairn_standalone ALL
     COMMENT "Oscairn: the desktop app's programs"
     VERBATIM)
 add_dependencies(oscairn_standalone oscairn-engine oscairn-plugin-worker oscairn-plugin-scan ${bundled_plugins})
+find_package(Python3 COMPONENTS Interpreter QUIET)
 # The Rust UI, which the top level orders to build first.
 if(OSCAIRN_UI AND NOT CMAKE_CROSSCOMPILING)
     add_custom_command(TARGET oscairn_standalone POST_BUILD
@@ -37,6 +38,14 @@ if(OSCAIRN_UI AND NOT CMAKE_CROSSCOMPILING)
                 "${CMAKE_SOURCE_DIR}/ui/launcher/app.json" "${app_programs}/Apps/oscairn.launcher/"
             VERBATIM)
     endif()
+endif()
+# The licenses of the crates linked into the app, its plugins and the DAW plugin, which tools/release-licenses.sh ships; a
+# crate with none stops the build (#885).
+if(Python3_Interpreter_FOUND AND OSCAIRN_UI AND NOT CMAKE_CROSSCOMPILING)
+    add_custom_target(oscairn_crate_licenses COMMAND ${CMAKE_COMMAND} -E env RUSTUP_AUTO_INSTALL=0 RUSTUP_TOOLCHAIN=${OSCAIRN_RUST_VERSION}
+        "${Python3_EXECUTABLE}" "${PROJECT_SOURCE_DIR}/os/scripts/crate-licenses.py" --linked "${SAMPLEPACK_CARGO}" "${CMAKE_BINARY_DIR}/crate-licenses" ${_sp_triples}
+        COMMENT "The licenses of the linked crates" VERBATIM)
+    add_dependencies(oscairn_standalone oscairn_crate_licenses)
 endif()
 if(APPLE)
     set(OSCAIRN_BUNDLE_VERSION ${PROJECT_VERSION})
@@ -54,7 +63,6 @@ endif()
 
 # oscairn-ui as the program, with the real engine, no window (--no-window) and no device (--audio null): it starts the
 # engine, restarts it when it ends, gives up after three restarts in a minute, and stops it when it quits.
-find_package(Python3 COMPONENTS Interpreter QUIET)
 if(Python3_Interpreter_FOUND AND OSCAIRN_UI AND NOT CMAKE_CROSSCOMPILING)
     add_test(NAME desktop-rust-ui COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/desktop_rust_ui.py"
         "${app_programs}/oscairn-ui${CMAKE_EXECUTABLE_SUFFIX}" "${CMAKE_CURRENT_BINARY_DIR}/rust-ui")

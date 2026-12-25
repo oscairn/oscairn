@@ -589,13 +589,18 @@ AGPL-3.0, `CREDITS.md`, `SOURCE.txt` (where the source of this exact commit is),
 notices of what is built in: CLAP (MIT), Oscairn's CLAP extensions (MIT), Lucide (ISC), Inter (OFL 1.1, also in each theme's
 `fonts/`), and, for the DAW plugin, clap-wrapper (MIT), the VST 3 SDK (MIT) and, on
 macOS, AudioUnitSDK (Apache-2.0).
+`Rust-crates.txt` holds the license texts of every Rust crate linked into the app, its plugins and the DAW plugin, each text
+once under the crates it came with, and `Rust-standard-library.html` those of Rust's own library. The build makes both
+for its own target (`oscairn_crate_licenses`, [`os/scripts/crate-licenses.py`](../os/scripts/crate-licenses.py)) and
+stops at a crate without a text; what to do then is in [`tools/crate-licenses`](../tools/crate-licenses/README.md).
 The preinstalled packages' own licenses go in `Licenses/Packages/<package ID>/`: each package's
 license texts and notices as it carries them, and `PACKAGE.txt` with its license expression and
 its source's address and revision, which `SOURCE.txt` points to; under the GPL that is the
 directions to the source the license asks for, so a package's source repository must stay
 available as long as the release is offered. The LV2 host (jalv's ISC) is not in the macOS
 app or the Linux tarball. The tarball's `Licenses/` is made by the same
-[`tools/release-licenses.sh`](../tools/release-licenses.sh).
+[`tools/release-licenses.sh`](../tools/release-licenses.sh), and so is the `Licenses\` of the Windows app and
+installer CI builds ([desktop-installer.md](desktop-installer.md#windows)).
 
 `SOURCE.txt` points at the commit on GitHub, so a dmg is only complete once its commit is
 pushed: build releases from a pushed tag.

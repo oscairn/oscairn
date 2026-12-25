@@ -4,7 +4,7 @@
 //! note connections, each part's fader and pan as live gains.
 
 use super::{channels_of, main_port, pairs, sends_audio, sends_notes, takes_audio, takes_notes, OffMode, RouteKey, Session, Wire, WireKind, WireOwner, WireVia};
-use super::{GRAPH_INPUT, GRAPH_OUTPUT, MASTER_SLOTS};
+use super::{Macro, GRAPH_INPUT, GRAPH_OUTPUT, MASTER_SLOTS};
 use oscairn_engine_core::graph::{self, Connection, Zone};
 use std::collections::{BTreeMap, BTreeSet};
 use std::hash::{DefaultHasher, Hash, Hasher};
@@ -460,6 +460,16 @@ pub struct PartSource {
     pub name: String,
     pub modified: bool,
 }
+/// A group (RFC 0011): neighboring entries of one of the part's chains, shown as one box that opens into its contents,
+/// with knobs of its own, each one of the part's controls. Layout only: every plugin in it plays, is saved and is
+/// addressed as it is without the group.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Group {
+    pub id: u32,
+    pub name: String,
+    pub entries: Vec<u32>,
+    pub knobs: Vec<u32>,
+}
 /// parts.h's ChainPlace: where a chain edit applies, the part's own chain (split 0) or one lane.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct ChainPlace {
@@ -501,6 +511,7 @@ pub struct Part {
     pub from: PartSource,
     pub midi_out: PartMidiOut,
     pub key: Option<MusicalKey>, // its own key (RFC 0033); none: the Performance's
+    pub groups: Vec<Group>,
 }
 
 /// checkInput.
@@ -553,14 +564,14 @@ impl Default for End {
 }
 
 /// parts.cpp's splitOf.
-fn split_of(p: &Part, id: u32) -> Result<&Split, String> {
+pub(super) fn split_of(p: &Part, id: u32) -> Result<&Split, String> {
     p.splits.iter().find(|s| s.id == id).ok_or_else(|| "unknown split".to_owned())
 }
 fn split_of_mut(p: &mut Part, id: u32) -> Result<&mut Split, String> {
     p.splits.iter_mut().find(|s| s.id == id).ok_or_else(|| "unknown split".to_owned())
 }
 /// parts.cpp's chainAt.
-fn chain_at(p: &mut Part, place: ChainPlace) -> Result<&mut Vec<u32>, String> {
+pub(super) fn chain_at(p: &mut Part, place: ChainPlace) -> Result<&mut Vec<u32>, String> {
     if place.split == 0 {
         return Ok(&mut p.chain);
     }
@@ -568,7 +579,7 @@ fn chain_at(p: &mut Part, place: ChainPlace) -> Result<&mut Vec<u32>, String> {
     split.lanes.get_mut(place.lane as usize).map(|l| &mut l.chain).ok_or_else(|| "unknown lane".to_owned())
 }
 /// parts.cpp's eachChain: the part's own chain and each lane's.
-fn each_chain_mut(p: &mut Part, mut f: impl FnMut(&mut Vec<u32>)) {
+pub(super) fn each_chain_mut(p: &mut Part, mut f: impl FnMut(&mut Vec<u32>)) {
     f(&mut p.chain);
     for s in &mut p.splits {
         for l in &mut s.lanes {
@@ -577,8 +588,32 @@ fn each_chain_mut(p: &mut Part, mut f: impl FnMut(&mut Vec<u32>)) {
     }
 }
 /// parts.cpp's holds: whether any chain of the part holds the entry.
-fn holds(p: &Part, entry: u32) -> bool {
+pub(super) fn holds(p: &Part, entry: u32) -> bool {
     p.chain.contains(&entry) || p.splits.iter().any(|s| s.lanes.iter().any(|l| l.chain.contains(&entry)))
+}
+/// Where a group's entries lie in a chain, first and last; none when it holds none of them.
+pub(super) fn span(chain: &[u32], entries: &[u32]) -> Option<(usize, usize)> {
+    Some((chain.iter().position(|e| entries.contains(e))?, chain.iter().rposition(|e| entries.contains(e))?))
+}
+/// Groups after an edit of the chains: each is again a run of one chain (a box put inside it joins it), one left with
+/// nothing goes, one that would share a box with another before it goes, and a knob whose control is gone goes.
+pub(super) fn fit_groups(parts: &mut [Part], controls: &[Macro]) {
+    for p in parts.iter_mut().filter(|p| !p.groups.is_empty()) {
+        let mut groups = std::mem::take(&mut p.groups);
+        let mut taken = BTreeSet::new();
+        groups.retain_mut(|g| {
+            let chains = std::iter::once(&p.chain).chain(p.splits.iter().flat_map(|s| &s.lanes).map(|l| &l.chain));
+            let Some(run) = chains.into_iter().find_map(|c| span(c, &g.entries).and_then(|(low, high)| c.get(low..=high))) else { return false };
+            g.entries = run.to_vec();
+            g.knobs.retain(|k| controls.iter().any(|m| m.id == *k && m.part == p.id));
+            let free = !run.iter().any(|e| taken.contains(e));
+            if free {
+                taken.extend(run.iter().copied());
+            }
+            free
+        });
+        p.groups = groups;
+    }
 }
 /// parts.cpp's forgetSplits: the splits in a chain that is leaving the part, and those inside them.
 fn forget_splits(p: &mut Part, chain: &[u32]) -> Vec<Split> {
@@ -1009,6 +1044,7 @@ impl Session {
             from: PartSource::default(),
             midi_out: PartMidiOut::default(),
             key: None,
+            groups: Vec::new(),
         };
         if channels_of(&self.graph, GRAPH_OUTPUT, part.output, true).is_none() {
             return Err("no such graph output port".into());
@@ -1025,7 +1061,7 @@ impl Session {
     }
 
     /// Session::findBus: a part that is a bus.
-    fn find_bus(&self, id: u32) -> Result<&Part, String> {
+    pub(super) fn find_bus(&self, id: u32) -> Result<&Part, String> {
         let bus = self.find_part(id)?;
         if bus.input.kind != InputKind::Bus {
             return Err("not a bus".into());
@@ -1188,19 +1224,36 @@ impl Session {
         })
     }
 
-    /// Session::movePartNode: the chain's entry at `from` moved to `to`.
-    pub fn move_part_node(&mut self, id: u32, from: u32, to: u32, place: ChainPlace) -> Result<(), String> {
+    /// Session::movePartNode: the chain's `count` entries at `from` moved to begin at `to`. One leaving its group's
+    /// place in the chain leaves the group; a group moves whole.
+    pub fn move_part_node(&mut self, id: u32, from: u32, to: u32, count: u32, place: ChainPlace) -> Result<(), String> {
         let part = self.find_part(id)?;
         let size = if place.split == 0 { part.chain.len() } else { split_of(part, place.split)?.lanes.get(place.lane as usize).map(|l| l.chain.len()).ok_or("unknown lane")? };
-        let (from, to) = (from as usize, to as usize);
-        if from >= size || to >= size {
+        let (from, to, count) = (from as usize, to as usize, count as usize);
+        if count == 0 || count > size || from > size - count || to > size - count {
             return Err("chain position out of range".into());
         }
         self.edit_wires(|s| {
             if let Some(p) = s.parts.iter_mut().find(|p| p.id == id) {
                 let c = chain_at(p, place)?;
-                let entry = c.remove(from);
-                c.insert(to, entry);
+                let was = c.clone();
+                let moved: Vec<u32> = c.drain(from..from + count).collect();
+                c.splice(to..to, moved.iter().copied());
+                for g in &mut p.groups {
+                    let Some((low, high)) = span(&was, &g.entries) else { continue };
+                    if from <= low && high < from + count {
+                        continue; // moved whole
+                    }
+                    if to < low || to + count - 1 > high {
+                        g.entries.retain(|e| !moved.contains(e));
+                    }
+                }
+                let now = chain_at(p, place)?.clone();
+                let mut runs: Vec<(usize, usize)> = p.groups.iter().filter_map(|g| span(&now, &g.entries)).collect();
+                runs.sort_unstable();
+                if runs.iter().zip(runs.iter().skip(1)).any(|(a, b)| b.0 <= a.1) {
+                    return Err("a group does not go inside another".into());
+                }
             }
             s.build_parts()
         })

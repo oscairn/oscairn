@@ -2,7 +2,7 @@
 //! Inspecting and importing parts and scenes from another Performance
 //! (`performanceContents` and `importPerformance` in `core/control/src/performance.cpp`).
 
-use super::load::{
+use super::load::{read_groups, 
     array, assignment_from, boolean, check_host_ports, check_note_ports, field, fields, has_param, in_room, input_from, integer, key_from, master_from, memory_refusal, midi_out_from, number,
     apart_sibling_host, off_main, parameter_refs, part_source_from, read_document, read_lock, saved_sound, scene_moves, scene_scope, scene_tempo, sibling_stand_in, sound_of,
     stand_in, text, wire_ref, zones_from, Fault, MAX_AUDIO_CHANNELS, MAX_AUDIO_CONNECTIONS,
@@ -705,7 +705,7 @@ impl Session {
             if !taking.contains(&file_id) {
                 continue;
             }
-            fields(p, &["id", "name", "input", "chain", "splits", "output", "bus", "sends", "level", "pan", "mute", "solo", "midiOut", "key", "from"])?;
+            fields(p, &["id", "name", "input", "chain", "splits", "groups", "output", "bus", "sends", "level", "pan", "mute", "solo", "midiOut", "key", "from"])?;
             let name = text(Some(field(p, "name")?))?.to_owned();
             let mut input = input_from(field(p, "input")?)?;
             let midi_out = midi_out_from(field(p, "midiOut")?)?;
@@ -773,6 +773,7 @@ impl Session {
                 }
                 splits.push(Split { id, kind, splitter, joiner, lanes });
             }
+            let groups = read_groups(p.member("groups"), &chain, &splits, &node_of)?;
             let bus = integer(field(p, "bus")?, u32::MAX)?;
             let bus = if bus == 0 { 0 } else { *part_ids.get(&bus).ok_or_else(|| bad("a reference to something not in that Performance"))? };
             let mut sends = Vec::new();
@@ -816,6 +817,7 @@ impl Session {
                 from,
                 midi_out,
                 key,
+                groups,
             });
         }
 
@@ -1012,6 +1014,9 @@ impl Session {
             }
             let mapped_id = *control_ids.get(&file_id).ok_or_else(|| bad("a reference to something not in that Performance"))?;
             macros.push(Macro { id: mapped_id, part, name, value, targets, source_node, source_lane });
+        }
+        for g in parts.iter_mut().flat_map(|p: &mut Part| &mut p.groups) {
+            g.knobs = g.knobs.iter().filter_map(|k| control_ids.get(k).copied()).collect();
         }
         if control_paths(&macros) > CONTROL_VISITS {
             return Err(bad("a control reaches other controls by more than 4096 paths"));

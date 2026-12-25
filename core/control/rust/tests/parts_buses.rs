@@ -491,8 +491,8 @@ fn zones_on_a_wire_inside_a_chain_survive_edits_and_a_save() -> Res {
     let part = t.parts()[0].id;
     t.set_part_pan(part, 0.0)?;
     assert!(kept(&t)?, "and kept by an edit there");
-    s.move_part_node(keys, 1, 0, ChainPlace::default())?;
-    s.move_part_node(keys, 0, 1, ChainPlace::default())?;
+    s.move_part_node(keys, 1, 0, 1, ChainPlace::default())?;
+    s.move_part_node(keys, 0, 1, 1, ChainPlace::default())?;
     assert!(zones_of(&s, tr, synth)?.is_empty(), "a wire the chain lost comes back without them");
     Ok(())
 }

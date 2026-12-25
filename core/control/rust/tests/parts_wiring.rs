@@ -72,13 +72,13 @@ fn a_parts_edits_leave_the_user_wires_alone() -> Res {
     );
     assert!(!s.wires().iter().any(|w| w.from == synth && w.to == GRAPH_OUTPUT), "the old part wire is gone");
     assert_eq!(ids(&s, WireOwner::User), user, "inserting keeps the user wires");
-    s.move_part_node(keys, 1, 0, ChainPlace::default())?;
+    s.move_part_node(keys, 1, 0, 1, ChainPlace::default())?;
     assert_eq!(ids(&s, WireOwner::User), user, "reordering keeps the user wires");
     s.remove_from_part(keys, synth)?;
     assert_eq!(ids(&s, WireOwner::User), user, "removing from the chain keeps the user wires");
     s.insert_into_part(keys, 0, synth, ChainPlace::default())?;
-    s.move_part_node(keys, 1, 0, ChainPlace::default())?;
-    s.move_part_node(keys, 0, 1, ChainPlace::default())?;
+    s.move_part_node(keys, 1, 0, 1, ChainPlace::default())?;
+    s.move_part_node(keys, 0, 1, 1, ChainPlace::default())?;
     s.remove_part(keys)?;
     assert!(ids(&s, WireOwner::User) == user && ids(&s, WireOwner::Part).is_empty(), "removing the part keeps the user wires and its nodes");
     assert!(s.node_name(synth).is_some() && s.node_name(fx).is_some(), "the part's nodes stay");

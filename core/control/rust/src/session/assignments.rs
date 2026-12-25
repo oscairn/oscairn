@@ -1175,6 +1175,7 @@ mod tests {
             from: Default::default(),
             midi_out: Default::default(),
             key: None,
+            groups: Vec::new(),
         };
         let source = |roles: bool| AssignmentSource {
             parts: vec![part(1, "Keys", InputKind::Notes, vec![1, 2]), part(2, "Mic", InputKind::Audio, Vec::new())],
@@ -1249,6 +1250,7 @@ mod tests {
             from: Default::default(),
             midi_out: Default::default(),
             key: None,
+            groups: Vec::new(),
         };
         AssignmentSource {
             parts: vec![part(1, "Keys", vec![1, 2]), part(2, "Lead", Vec::new())],

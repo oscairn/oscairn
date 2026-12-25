@@ -739,7 +739,7 @@ impl Session {
     }
 
     /// Session::currentFraction: a target's present value as a fraction of its range.
-    fn current_fraction(&self, t: &MacroTarget) -> Result<f64, String> {
+    pub(super) fn current_fraction(&self, t: &MacroTarget) -> Result<f64, String> {
         Ok(match t.kind {
             TargetKind::Parameter => {
                 let info = self.find_parameter(t.node, t.param)?;
@@ -791,6 +791,7 @@ impl Session {
         for s in &mut self.scenes.list {
             s.macros.retain(|v| v.0 != id);
         }
+        super::parts::fit_groups(&mut self.parts, &self.controls.list);
         self.sync_modulation();
         Ok(())
     }
@@ -981,7 +982,7 @@ impl Session {
     }
 
     /// Session::settle: a lane's absolute targets back where the control's own value puts them.
-    fn settle(&mut self, id: u32) -> Result<(), String> {
+    pub(super) fn settle(&mut self, id: u32) -> Result<(), String> {
         let mut faders = false;
         let value = self.find_macro(id)?.value;
         self.drive_macro(id, value, &mut faders)?;

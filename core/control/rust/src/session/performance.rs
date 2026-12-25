@@ -76,12 +76,12 @@ struct Digest {
 
 mod blocks;
 mod import;
-mod load;
+pub(crate) mod load;
 mod loading;
 mod missing;
 mod pool;
 mod prepare;
-mod sounds;
+pub(crate) mod sounds;
 pub(super) use load::in_room;
 
 pub use blocks::{BlockEntry, BlockPlace, ImportedBlock, NewBlock};
@@ -1251,10 +1251,10 @@ impl Session {
         let (master_level, master_pan) = self.master();
         let dependencies = item_dependencies_json(item_dependencies)?;
         let (head, tail) = if let Some(sound) = sound {
-            let (chain, splits) = chain_splits_text(sound, &keys)?;
+            let (chain, splits, groups) = chain_splits_text(sound, &keys)?;
             let head = r#"{"format":"oscairn.sound","version":9,"info":"#;
             let tail = format!(
-                r#","libraries":{},"dependencies":{},"nodes":{},"wires":{},"part":{{"chain":{},"splits":{}}},"mappings":{},"controls":{},"assignments":{},"lock":{{"plugins":{}}}}}"#,
+                r#","libraries":{},"dependencies":{},"nodes":{},"wires":{},"part":{{"chain":{},"splits":{}{groups}}},"mappings":{},"controls":{},"assignments":{},"lock":{{"plugins":{}}}}}"#,
                 join(&named),
                 dependencies,
                 join(&nodes),
@@ -1544,7 +1544,8 @@ fn asset_libraries() -> Result<BTreeMap<String, (String, String)>, String> {
     Ok(out)
 }
 
-fn chain_splits_text(p: &Part, keys: &BTreeMap<u32, String>) -> Result<(String, String), String> {
+/// A part's chain, its splits, and its groups as a member of their own, only when it has any.
+fn chain_splits_text(p: &Part, keys: &BTreeMap<u32, String>) -> Result<(String, String, String), String> {
     let chain_text = |entries: &[u32]| -> Result<String, String> {
         let mut chain = Vec::new();
         for &n in entries {
@@ -1587,12 +1588,18 @@ fn chain_splits_text(p: &Part, keys: &BTreeMap<u32, String>) -> Result<(String, 
             join(&lanes)
         ));
     }
-    Ok((chain_text(&p.chain)?, join(&splits)))
+    let mut groups = Vec::new();
+    for g in &p.groups {
+        let knobs: Vec<String> = g.knobs.iter().map(u32::to_string).collect();
+        groups.push(format!(r#"{{"id":{},"name":{},"entries":{},"knobs":{}}}"#, g.id, quote(&g.name)?, chain_text(&g.entries)?, join(&knobs)));
+    }
+    let groups = if groups.is_empty() { String::new() } else { format!(r#","groups":{}"#, join(&groups)) };
+    Ok((chain_text(&p.chain)?, join(&splits), groups))
 }
 
 /// A part's entry (writeDocument's), its chain by node key.
 fn part_text(p: &Part, keys: &BTreeMap<u32, String>) -> Result<String, String> {
-    let (chain_text, splits_text) = chain_splits_text(p, keys)?;
+    let (chain_text, splits_text, groups_text) = chain_splits_text(p, keys)?;
     let mut sends = Vec::new();
     for s in &p.sends {
         sends.push(format!(r#"{{"bus":{},"level":{}}}"#, s.bus, numeric(s.level)?));
@@ -1638,7 +1645,7 @@ fn part_text(p: &Part, keys: &BTreeMap<u32, String>) -> Result<String, String> {
         )
     };
     Ok(format!(
-        r#"{{"id":{},"name":{},"input":{{"kind":"{kind}","port":{},"zones":{},"devices":{},"maxNotes":{},"reserve":{},"priority":{},"receive":{}}},"chain":{},"splits":{},"output":{},"level":{},"pan":{},"mute":{},"solo":{},"bus":{},"sends":{},"midiOut":{{"devices":{},"channel":{}}},"key":{},"from":{}}}"#,
+        r#"{{"id":{},"name":{},"input":{{"kind":"{kind}","port":{},"zones":{},"devices":{},"maxNotes":{},"reserve":{},"priority":{},"receive":{}}},"chain":{},"splits":{}{},"output":{},"level":{},"pan":{},"mute":{},"solo":{},"bus":{},"sends":{},"midiOut":{{"devices":{},"channel":{}}},"key":{},"from":{}}}"#,
         p.id,
         quote(&p.name)?,
         i.port,
@@ -1650,6 +1657,7 @@ fn part_text(p: &Part, keys: &BTreeMap<u32, String>) -> Result<String, String> {
         super::pedals_json(i.pedals, i.functions),
         chain_text,
         splits_text,
+        groups_text,
         p.output,
         numeric(p.level)?,
         numeric(p.pan)?,

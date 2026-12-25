@@ -80,7 +80,7 @@ fn remove_all(path: &Path) -> Result<(), String> {
     result.map_err(|error| error.to_string())
 }
 
-fn next_free_name(name: &str, taken: impl Fn(&str) -> bool) -> String {
+pub(crate) fn next_free_name(name: &str, taken: impl Fn(&str) -> bool) -> String {
     if !taken(name) {
         return name.to_owned();
     }
@@ -199,7 +199,7 @@ impl Session {
         )?;
         let info = sound_info_from_bytes(bytes, types)?;
         let sound_part = load::field(d, "part")?;
-        load::fields(sound_part, &["chain", "splits"])?;
+        load::fields(sound_part, &["chain", "splits", "groups"])?;
         let part_id = target.id;
 
         let mut wires = Vec::new();
@@ -252,7 +252,7 @@ impl Session {
             ("priority", number(0)),
             ("receive", constant("{}")?),
         ]);
-        let part = object(vec![
+        let mut part = vec![
             ("id", number(part_id)),
             ("name", string(&info.name)),
             ("input", input),
@@ -268,7 +268,9 @@ impl Session {
             ("midiOut", constant(r#"{"devices":[],"channel":0}"#)?),
             ("key", Value::Null),
             ("from", Value::Null),
-        ]);
+        ];
+        part.extend(sound_part.member("groups").map(|g| ("groups", g.clone())));
+        let part = object(part);
         let key = self.key();
         let scale = (0..12).filter(|i| key.scale >> i & 1 != 0).map(number).collect();
         let key = object(vec![("root", number(key.root)), ("scale", Value::Array(scale))]);
@@ -360,7 +362,12 @@ impl Session {
             }
         };
         let old_nodes = super::super::controls::part_nodes(&old_part);
-        let sound_part = p.parts.first().cloned().ok_or_else(|| bad("a Sound has no part"))?;
+        let mut sound_part = p.parts.first().cloned().ok_or_else(|| bad("a Sound has no part"))?;
+        // A group's knobs are the Sound's controls, which have other IDs here (prepare_sound_controls, in the same order).
+        let ids: BTreeMap<u32, u32> = p.sections.macros.iter().map(|m| m.id).zip(control_merge.arriving.iter().map(|m| m.id)).collect();
+        for knob in sound_part.groups.iter_mut().flat_map(|g| &mut g.knobs) {
+            *knob = ids.get(knob).copied().unwrap_or(0);
+        }
         let info = p.info.clone();
         let incoming_wires = std::mem::take(&mut p.wires);
         let sections = std::mem::take(&mut p.sections);
@@ -443,6 +450,7 @@ impl Session {
             if let Some(part) = self.parts.iter_mut().find(|part| part.id == part_id) {
                 part.chain = sound_part.chain.clone();
                 part.splits = sound_part.splits.clone();
+                part.groups = sound_part.groups.clone();
             }
             self.build_parts()?;
             for wire in self.wires.iter_mut().filter(|wire| wire.owner == WireOwner::Part && wire.part == part_id) {

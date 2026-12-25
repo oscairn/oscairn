@@ -5,7 +5,7 @@
 
 use crate::json::{self, Value};
 use crate::session::{
-    functions_from, pedals_from, pedals_json, role_name, valid_scene_select, Change, ChangeKind, DeviceRule, HostError, InputKind, Lamp, MusicalKey, NoteZone, OffMode, PadMap, Part,
+    functions_from, pedals_from, pedals_json, role_name, valid_scene_select, Boxes, Change, ChangeKind, DeviceRule, HostError, InputKind, Lamp, MusicalKey, NoteZone, OffMode, PadMap, Part,
     PartInput, PartMidiOut, ReplaceError, Session, SplitKind, DEVICE_MATCHES, DEVICE_RULE_KINDS, PADS, PAD_BANKS, PAD_SCALES, SPLIT_MARK,
 };
 use crate::transcript;
@@ -191,6 +191,13 @@ const GRANTS: &[(&str, u32)] = &[
     ("parts.insert", EDIT),
     ("parts.removeNode", EDIT),
     ("parts.move", EDIT),
+    ("parts.group", EDIT),
+    ("parts.ungroup", EDIT),
+    ("parts.groupName", EDIT),
+    ("parts.groupKnob", EDIT),
+    ("parts.moveTo", EDIT),
+    ("parts.copyTo", EDIT),
+    ("parts.share", EDIT),
     ("parts.addSplit", EDIT),
     ("parts.removeSplit", EDIT),
     ("parts.addLane", EDIT),
@@ -760,7 +767,8 @@ fn invoke(session: &mut Session, client: &mut JsonRpc, relay: Option<&mut (dyn A
         "parts.meters" | "wires.meters" => Ok(meters(session, method)),
 
         "parts.add" | "parts.remove" | "parts.insert" | "parts.removeNode" | "parts.move" | "parts.addSplit" | "parts.removeSplit" | "parts.output" | "parts.send"
-        | "parts.level" | "parts.pan" | "parts.solo" | "parts.name" | "parts.input" | "parts.midiOut" | "parts.addLane" | "parts.removeLane" | "parts.lane" => {
+        | "parts.level" | "parts.pan" | "parts.solo" | "parts.name" | "parts.input" | "parts.midiOut" | "parts.addLane" | "parts.removeLane" | "parts.lane" | "parts.group" | "parts.ungroup"
+        | "parts.groupName" | "parts.groupKnob" | "parts.moveTo" | "parts.copyTo" | "parts.share" => {
             parts_edit(session, method, p)
         }
         "scenes.add" | "scenes.store" | "scenes.select" | "scenes.remove" | "scenes.name" | "scenes.scope" | "scenes.transition" | "scenes.tempo"
@@ -1844,6 +1852,18 @@ fn splits_json(splits: &[crate::session::Split]) -> String {
             .collect::<Vec<_>>(),
     )
 }
+/// A part's groups as a member of their own, only when it has any.
+fn groups_json(groups: &[crate::session::Group]) -> String {
+    if groups.is_empty() {
+        return String::new();
+    }
+    let ids = |list: &[u32]| join(&list.iter().map(u32::to_string).collect::<Vec<_>>());
+    let list: Vec<String> = groups
+        .iter()
+        .map(|g| format!(r#"{{"id":{},"name":{},"entries":{},"knobs":{}}}"#, g.id, json::quote(&g.name), chain_json(&g.entries), ids(&g.knobs)))
+        .collect();
+    format!(r#","groups":{}"#, join(&list))
+}
 /// partJson: a part as graph.get writes it.
 fn part_json(p: &Part) -> String {
     let kind = match p.input.kind {
@@ -1867,7 +1887,7 @@ fn part_json(p: &Part) -> String {
         )
     };
     format!(
-        r#"{{"id":{},"name":{},"input":{{"kind":"{kind}","port":{},"zones":{},"devices":{},"maxNotes":{},"reserve":{},"priority":{},"receive":{}}},"chain":{},"splits":{},"output":{},"level":{},"pan":{},"mute":{},"solo":{},"bus":{},"sends":{},"midiOut":{{"devices":{},"channel":{}}},"key":{},"from":{}}}"#,
+        r#"{{"id":{},"name":{},"input":{{"kind":"{kind}","port":{},"zones":{},"devices":{},"maxNotes":{},"reserve":{},"priority":{},"receive":{}}},"chain":{},"splits":{}{},"output":{},"level":{},"pan":{},"mute":{},"solo":{},"bus":{},"sends":{},"midiOut":{{"devices":{},"channel":{}}},"key":{},"from":{}}}"#,
         p.id,
         json::quote(&p.name),
         i.port,
@@ -1879,6 +1899,7 @@ fn part_json(p: &Part) -> String {
         pedals_json(i.pedals, i.functions),
         chain_json(&p.chain),
         splits_json(&p.splits),
+        groups_json(&p.groups),
         p.output,
         encode(p.level),
         encode(p.pan),
@@ -1902,6 +1923,21 @@ fn place(p: &Value) -> Result<crate::session::ChainPlace> {
         place.lane = integer(p.member("lane"), u32::MAX)?;
     }
     Ok(place)
+}
+/// What parts.moveTo, parts.copyTo and parts.share act on: one of the part's plugins, or one of its groups.
+fn boxes(session: &Session, p: &Value) -> Result<Boxes> {
+    match (p.member("node"), p.member("group")) {
+        (Some(_), None) => Ok(Boxes::Node(node(session, p.member("node"))?)),
+        (None, Some(_)) => Ok(Boxes::Group(integer(p.member("group"), u32::MAX)?)),
+        _ => Err(invalid("Name a node or a group, not both")),
+    }
+}
+/// A list of parts, at most as many as a Performance holds.
+fn some<'a>(v: Option<&'a Value>, error: &str) -> Result<&'a [Value]> {
+    match v {
+        Some(Value::Array(items)) if items.len() <= 256 => Ok(items),
+        _ => Err(invalid(error)),
+    }
 }
 fn meters(session: &Session, method: &str) -> String {
     let mut out = Vec::new();
@@ -2016,10 +2052,11 @@ fn parts_edit(session: &mut Session, method: &str, p: &Value) -> Result<String> 
             session.remove_from_part(part, n).map_err(refused)?;
         }
         "parts.move" => {
-            fields(p, &["part", "from", "to", "split", "lane"])?;
+            fields(p, &["part", "from", "to", "count", "split", "lane"])?;
             let (part, from, to) = (integer(p.member("part"), u32::MAX)?, integer(p.member("from"), u32::MAX)?, integer(p.member("to"), u32::MAX)?);
             let split = place(p)?;
-            session.move_part_node(part, from, to, split).map_err(refused)?;
+            let count = if p.member("count").is_some() { integer(p.member("count"), u32::MAX)? } else { 1 };
+            session.move_part_node(part, from, to, count, split).map_err(refused)?;
         }
         "parts.output" => {
             fields(p, &["part", "bus", "port"])?;
@@ -2088,6 +2125,56 @@ fn parts_edit(session: &mut Session, method: &str, p: &Value) -> Result<String> 
                 .add_split(integer(p.member("part"), u32::MAX)?, integer(p.member("index"), u32::MAX)?, place(p)?, kind, splitter, joiner)
                 .map_err(refused)?;
             return Ok(format!(r#"{{"split":{split}}}"#));
+        }
+        "parts.group" => {
+            fields(p, &["part", "split", "lane", "from", "to", "name"])?;
+            let (part, from, to) = (integer(p.member("part"), u32::MAX)?, integer(p.member("from"), u32::MAX)?, integer(p.member("to"), u32::MAX)?);
+            let name = if p.member("name").is_some() { string(p.member("name"))? } else { "" };
+            let id = session.add_group(part, place(p)?, from, to, name).map_err(refused)?;
+            return Ok(format!(r#"{{"group":{id}}}"#));
+        }
+        "parts.ungroup" => {
+            fields(p, &["part", "group"])?;
+            session.remove_group(integer(p.member("part"), u32::MAX)?, integer(p.member("group"), u32::MAX)?).map_err(refused)?;
+        }
+        "parts.groupName" => {
+            fields(p, &["part", "group", "name"])?;
+            session
+                .set_group_name(integer(p.member("part"), u32::MAX)?, integer(p.member("group"), u32::MAX)?, string(p.member("name"))?)
+                .map_err(refused)?;
+        }
+        "parts.groupKnob" => {
+            fields(p, &["part", "group", "node", "param", "name"])?;
+            let (part, group) = (integer(p.member("part"), u32::MAX)?, integer(p.member("group"), u32::MAX)?);
+            let (n, param) = (node(session, p.member("node"))?, integer(p.member("param"), u32::MAX)?);
+            let name = if p.member("name").is_some() { string(p.member("name"))? } else { "" };
+            let id = session.add_group_knob(part, group, n, param, name).map_err(refused)?;
+            return Ok(format!(r#"{{"control":{id}}}"#));
+        }
+        "parts.moveTo" => {
+            fields(p, &["part", "node", "group", "to"])?;
+            let (part, what) = (integer(p.member("part"), u32::MAX)?, boxes(session, p)?);
+            session.move_boxes(part, what, integer(p.member("to"), u32::MAX)?).map_err(refused)?;
+        }
+        "parts.copyTo" => {
+            fields(p, &["part", "node", "group", "to"])?;
+            let (part, what) = (integer(p.member("part"), u32::MAX)?, boxes(session, p)?);
+            let to = some(p.member("to"), "to is an array of at most 256 parts")?.iter().map(|v| integer(Some(v), u32::MAX)).collect::<Result<Vec<_>>>()?;
+            let made = session.copy_boxes(part, what, &to).map_err(refused)?;
+            return Ok(format!(r#"{{"nodes":{}}}"#, join(&made.iter().flatten().map(u32::to_string).collect::<Vec<_>>())));
+        }
+        "parts.share" => {
+            fields(p, &["part", "node", "group", "bus", "name", "from"])?;
+            let (part, what) = (integer(p.member("part"), u32::MAX)?, boxes(session, p)?);
+            let bus = if p.member("bus").is_some() { Some(integer(p.member("bus"), u32::MAX)?) } else { None };
+            let name = if p.member("name").is_some() { string(p.member("name"))? } else { "" };
+            let mut from = Vec::new();
+            for f in some(p.member("from"), "from is an array of at most 256 parts, each with an optional send level")? {
+                fields(f, &["part", "level"])?;
+                from.push((integer(f.member("part"), u32::MAX)?, if f.member("level").is_some() { Some(number(f.member("level"))?) } else { None }));
+            }
+            let id = session.share_boxes(part, what, bus, name, &from).map_err(refused)?;
+            return Ok(format!(r#"{{"bus":{id}}}"#));
         }
         "parts.removeSplit" => {
             fields(p, &["part", "split"])?;

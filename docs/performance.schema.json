@@ -1124,6 +1124,50 @@
             "$ref": "#/$defs/Split"
           }
         },
+        "groups": {
+          "type": "array",
+          "maxItems": 256,
+          "items": {
+            "type": "object",
+            "description": "Neighboring entries of one of the part's chains shown as one box, with knobs of its own: each one of the part's controls, by ID",
+            "properties": {
+              "id": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 4294967295
+              },
+              "name": {
+                "type": "string"
+              },
+              "entries": {
+                "type": "array",
+                "maxItems": 256,
+                "minItems": 1,
+                "uniqueItems": true,
+                "items": {
+                  "$ref": "#/$defs/ChainEntry"
+                }
+              },
+              "knobs": {
+                "type": "array",
+                "maxItems": 256,
+                "items": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 4294967295
+                }
+              }
+            },
+            "required": [
+              "id",
+              "name",
+              "entries",
+              "knobs"
+            ],
+            "additionalProperties": false
+          },
+          "description": "Absent: none"
+        },
         "output": {
           "type": "integer",
           "minimum": 0,

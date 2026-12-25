@@ -155,7 +155,14 @@ request members.
 | `parts.remove` | `part` | `{"accepted":true}` |
 | `parts.insert` | `part`, `index`, `node`; optional `split` and `lane` for a lane's chain | `{"accepted":true}` |
 | `parts.removeNode` | `part`, `node`, wherever it is in the part | `{"accepted":true}` |
-| `parts.move` | `part`, `from`, `to` (chain positions); optional `split` and `lane` | `{"accepted":true}` |
+| `parts.move` | `part`, `from`, `to` (chain positions); optional `count` (that many entries from `from` on move together and begin at `to`: a whole [group](#groups-and-boxes-between-parts)), `split` and `lane` | `{"accepted":true}` |
+| `parts.group` | `part`, `from`, `to` (the first and last chain position); optional `name`, `split` and `lane`: those neighbors as a [group](#groups-and-boxes-between-parts), none of them in one already | numeric `group` |
+| `parts.ungroup` | `part`, `group`: its boxes stay in the chain, and its knobs stay the part's controls | `{"accepted":true}` |
+| `parts.groupName` | `part`, `group`, `name` | `{"accepted":true}` |
+| `parts.groupKnob` | `part`, `group`, `node` (a plugin in the group), `param`; optional `name` (the parameter's without one): a knob on the group, one of the part's controls with that parameter as its target, at the value the parameter has | numeric `control` |
+| `parts.moveTo` | `part`, `node` or `group`, `to`: that plugin or group [to another part](#groups-and-boxes-between-parts), committed | `{"accepted":true}` |
+| `parts.copyTo` | `part`, `node` or `group`, `to` (parts): copies with settings of their own, committed | `nodes`: the new ones, part by part |
+| `parts.share` | `part`, `node` or `group` (effects), `from`: the parts that feed it, each `{part, level}` (a send at that level) or `{part}` (it plays through the bus); optional `bus` (without one, a new bus, with an optional `name`): the effect moved onto the bus as one instance, committed | numeric `bus` |
 | `parts.addSplit` | `part`, `index`; optional `split` and `lane` to split inside a lane; optional `kind` (`copy`, `leftRight`, `midSide`, `bands`, `ports`) with its `splitter` and `joiner` nodes | numeric `split` |
 | `parts.removeSplit` | `part`, `split`: its first lane's chain takes its place (after a `ports` split's plugin); other lanes' nodes leave the part | `{"accepted":true}` |
 | `parts.addLane` | `part`, `split`; a `ports` split's new lane takes the first output port without one | numeric `lane` |
@@ -347,6 +354,22 @@ report the compiled per-channel routes.
   zone accepts it, and each accepting zone plays its own copy, so two zones layer. Up to
   eight per wire; a part's input `zones` apply to its wire into the first node. Held notes
   keep their releases when zones change.
+- <a id="groups-and-boxes-between-parts"></a>**Groups, and boxes between parts** ([RFC 0011 step 7](rfcs/0011-performance-ui-and-editors.md#step-7-status)).
+  A part's `groups` (absent when it has none) are neighboring entries of one of its chains that a view
+  shows as one box: `id`, `name`, `entries` (as in `chain`) and `knobs`, the IDs of the part's controls the
+  group shows as its own. A group is layout: every plugin in it plays, is wired and is addressed as without it.
+  It follows its chain: a box put between two of its boxes joins it, one moved past its ends or out of the
+  part leaves it, and it ends with its last box or by `parts.ungroup`. Groups do not overlap or nest, except
+  through a split: a lane's boxes may be a group while the split is in another. `controls.remove` takes a knob off.
+  `parts.moveTo`, `parts.copyTo` and `parts.share` are each one edit, committed with what else is
+  staged, undone with one `edit.undo`, and refused whole. In the part they arrive in, effects go to the end
+  of its own chain, an instrument before the first box that takes sound, and MIDI effects to the
+  start. Moved, a box keeps its settings, its user wires and what scenes hold of it; the part's controls
+  whose every target is on what moves go with it (with the part's own physical-control assignments to them),
+  and its others let go of it. Copied, each copy is a plugin instance of its own with the settings, user wires
+  and scene values, and a group's knobs are copied too; a plugin sharing an engine
+  ([below](#parts-sharing-one-instance)) is refused, as the part's Sound is how to copy it. A group with a
+  split in it stays in its part.
 - **Splits** ([RFC 0011 step 3](rfcs/0011-performance-ui-and-editors.md#step-3-status))
   divide a part's notes and sound into lanes that join again. A part's `chain` lists node
   IDs and `{"split":id}` entries; its `splits` give each split's `id`, `kind`, `splitter`

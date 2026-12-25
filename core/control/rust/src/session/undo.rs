@@ -217,7 +217,7 @@ impl Session {
                 continue;
             }
             let nodes = part_nodes(p);
-            let mut changed = bp.chain != p.chain || bp.splits != p.splits || part_nodes(bp) != nodes;
+            let mut changed = bp.chain != p.chain || bp.splits != p.splits || bp.groups != p.groups || part_nodes(bp) != nodes;
             for n in &nodes {
                 let now = self.graph.node(*n).map(|h| &h.host);
                 changed = changed || b.nodes.get(n).is_none_or(|was| now.is_none_or(|h| !Arc::ptr_eq(&was.1.host, h)));
@@ -591,13 +591,15 @@ impl Session {
                 field(&mut n.solo, &f.solo, &t.solo);
                 field(&mut n.from, &f.from, &t.from);
                 field(&mut n.key, &f.key, &t.key);
+                field(&mut n.groups, &f.groups, &t.groups);
             },
         );
         // User wires by ID; a part's own wires are rebuilt from it, keeping a changed Mix.
         let mut rebuilt = user_wires(&self.wires);
         patch(&mut rebuilt, &user_wires(&from.wires), &user_wires(&to.wires), |w| w.id, |a, b| a == b, |n, _, t| *n = t.clone());
         let (from_part, to_part) = (part_wires(&from.wires), part_wires(&to.wires));
-        for w in self.wires.iter().filter(|w| w.owner == WireOwner::Part) {
+        // One of a part the step took away goes with it: its plugins may still be here, in another part.
+        for w in self.wires.iter().filter(|w| w.owner == WireOwner::Part && self.parts.iter().any(|p| p.id == w.part)) {
             let mut w = w.clone();
             let k = key_of(&w);
             if let Some(t) = to_part.get(&k) {
@@ -660,6 +662,7 @@ impl Session {
         }
         self.next_part = self.parts.iter().map(|p| p.id + 1).fold(self.next_part, u32::max);
 
+        super::parts::fit_groups(&mut self.parts, &self.controls.list);
         self.build_parts()?;
         self.sync_wires()?;
         // A split's nodes follow its kind and lanes.
@@ -743,6 +746,9 @@ fn summarize(a: &Model, b: &Model) -> (String, String) {
             }
             if only(&|r| r.splits.clone_from(&p.splits)) {
                 return (format!("{} lanes", p.name), key + "lanes");
+            }
+            if only(&|r| r.groups.clone_from(&p.groups)) {
+                return plain(format!("{} groups", p.name));
             }
             if only(&|r| r.input = p.input.clone()) {
                 return plain(format!("{} input", p.name));

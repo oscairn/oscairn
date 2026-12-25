@@ -9,7 +9,7 @@
 //! open, an optional one is a notice), and a part keeps the Sound it came from.
 
 use super::super::assignments::{press_control, valid_physical_control};
-use super::super::{functions_from, pedals_from, DeviceRule, InputKind, Lane, NoteZone, PartInput, Send, Split, SplitKind, DEVICE_MATCHES, DEVICE_RULE_KINDS};
+use super::super::{functions_from, pedals_from, DeviceRule, InputKind, Lane, NoteZone, PartInput, Send, Group, Split, SplitKind, DEVICE_MATCHES, DEVICE_RULE_KINDS};
 use super::super::{
     Assignment, AssignmentKind, AssignmentOverride, ChangeKind, LaneState, Launch, Macro, MacroTarget, MusicalKey, OffMode, Part, PartSource, PartState, Scene,
     SceneCurve, Session, TargetKind, Wire, WireKind, WireMix, WireOwner, WireRef, GRAPH_INPUT, GRAPH_OUTPUT, SCENE_CURVES, SCENE_KINDS, SCENE_LAUNCHES,
@@ -204,11 +204,11 @@ pub(super) struct Sections {
 }
 
 /// state_files::TemporaryDirectory: a folder of its own, removed with everything in it when dropped.
-struct TemporaryDirectory {
-    path: PathBuf,
+pub(crate) struct TemporaryDirectory {
+    pub(crate) path: PathBuf,
 }
 impl TemporaryDirectory {
-    fn new() -> Result<Self, String> {
+    pub(crate) fn new() -> Result<Self, String> {
         let path = std::env::temp_dir().join(format!("oscairn-{}", super::fresh()));
         std::fs::create_dir(&path).map_err(|e| fs_error("create_directory", &e, &[&path]).message)?;
         Ok(TemporaryDirectory { path })
@@ -390,6 +390,33 @@ fn read_chain(
             return Err(bad("a node or split appears twice in a part"));
         }
         out.push(id);
+    }
+    Ok(out)
+}
+/// A part's groups (none when the member is not there): each a run of one of its chains, no box in two, its knobs' controls
+/// still to be checked.
+pub(super) fn read_groups(
+    list: Option<&Value>,
+    chain: &[u32],
+    splits: &[Split],
+    node_of: &impl Fn(&Value) -> Result<u32, String>,
+) -> Result<Vec<Group>, String> {
+    let mut out: Vec<Group> = Vec::new();
+    let Some(list) = list else { return Ok(out) };
+    let mut taken = BTreeSet::new();
+    for g in array(list, 256)? {
+        fields(g, &["id", "name", "entries", "knobs"])?;
+        let id = integer(field(g, "id")?, u32::MAX)?;
+        let entries = read_chain(field(g, "entries")?, node_of, &mut BTreeSet::new(), &mut taken)?;
+        let mut knobs = Vec::new();
+        for k in array(field(g, "knobs")?, 256)? {
+            knobs.push(integer(k, u32::MAX)?);
+        }
+        let mut chains = std::iter::once(chain).chain(splits.iter().flat_map(|s| &s.lanes).map(|l| l.chain.as_slice()));
+        if id == 0 || entries.is_empty() || out.iter().any(|o| o.id == id) || !chains.any(|c| c.windows(entries.len()).any(|w| w == entries)) {
+            return Err(bad("invalid group"));
+        }
+        out.push(Group { id, name: text(g.member("name"))?.to_owned(), entries, knobs });
     }
     Ok(out)
 }
@@ -2677,7 +2704,7 @@ impl Session {
         let mut part_ids = BTreeSet::new();
         let mut part_nodes = BTreeSet::new();
         for p in array(field(d, "parts")?, 256)? {
-            fields(p, &["id", "name", "input", "chain", "splits", "output", "bus", "sends", "level", "pan", "mute", "solo", "midiOut", "key", "from"])?;
+            fields(p, &["id", "name", "input", "chain", "splits", "groups", "output", "bus", "sends", "level", "pan", "mute", "solo", "midiOut", "key", "from"])?;
             let id = integer(field(p, "id")?, u32::MAX)?;
             if id == u32::MAX {
                 return Err(bad("an ID with no ID after it"));
@@ -2768,6 +2795,7 @@ impl Session {
             if reached.len() != splits.len() {
                 return Err(bad("a split is not in the part's chain"));
             }
+            let groups = read_groups(p.member("groups"), &chain, &splits, &node_of)?;
             let bus = integer(field(p, "bus")?, u32::MAX)?;
             let level = number(field(p, "level")?)?;
             let mute = boolean(field(p, "mute")?)?;
@@ -2806,6 +2834,7 @@ impl Session {
                 from,
                 midi_out,
                 key,
+                groups,
             });
             next_part = next_part.max(id + 1);
         }
@@ -3294,6 +3323,9 @@ impl Session {
         // of every path is exponential).
         if let Some(refused) = control_graph(&out.macros) {
             return Err(bad(refused));
+        }
+        if parts.iter().any(|p| p.groups.iter().flat_map(|g| &g.knobs).any(|k| !out.macros.iter().any(|m| m.id == *k && m.part == p.id))) {
+            return Err(bad("a group's knob is one of its part's controls"));
         }
         if out.scenes.iter().flat_map(|s| &s.macros).any(|(m, _)| !macro_ids.contains(m)) {
             return Err(bad("a scene value for an unknown control"));

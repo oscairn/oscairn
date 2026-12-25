@@ -46,6 +46,7 @@ pub use hosts::{
 };
 mod packages_read;
 mod packages_uninstall;
+mod part_boxes;
 mod parts;
 pub(crate) mod performance;
 mod plugins;
@@ -105,9 +106,10 @@ pub use packages_install::{
 pub use packages_lookup::{Candidate, Found, LookedIn, Lookup, WantedPlugin, MAX_WANTED};
 pub use packages_read::{InstalledPackage, PackageDependent, PackagePart, PackagePartInfo, PackageRemoval, Preinstall, PreinstalledPackage};
 pub use packages_uninstall::{Archive, ArchiveItem, Signer};
+pub use part_boxes::Boxes;
 pub use parts::{
     functions_from, pedals_from, pedals_json, resolve_devices, ChainPlace, DeviceRule, EndpointKind, InputKind, Lane, MidiEndpoint, MusicalKey, NoteZone, Part, PartInput, PartMidiOut, PartSource, Send,
-    Split, SplitKind, DEVICE_MATCHES, DEVICE_RULE_KINDS, PAD_SCALES, SPLIT_MARK,
+    Group, Split, SplitKind, DEVICE_MATCHES, DEVICE_RULE_KINDS, PAD_SCALES, SPLIT_MARK,
 };
 pub(crate) use library::asset_items_of;
 pub use library::{AssetItems, LibraryError, LibraryQueryItem, LibraryQueryResult, LibraryType};
@@ -1301,7 +1303,11 @@ impl Session {
     /// Session::editWires: an edit of the parts and wires compiled into the graph; one that fails leaves them as they were.
     fn edit_wires<T>(&mut self, edit: impl FnOnce(&mut Session) -> Result<T, String>) -> Result<T, String> {
         let (parts, wires) = (self.parts.clone(), self.wires.clone());
-        match edit(self).and_then(|t| self.sync_wires().map(|()| t)) {
+        let edited = edit(self).and_then(|t| {
+            parts::fit_groups(&mut self.parts, &self.controls.list);
+            self.sync_wires().map(|()| t)
+        });
+        match edited {
             Ok(t) => Ok(t),
             Err(e) => {
                 (self.parts, self.wires) = (parts, wires);

@@ -4,7 +4,7 @@ Status: first implementation complete. Delay provides independently scheduled co
 sharing one native engine; Basic Synth provides eight sound buses in addition to Main.
 Typed/JSON/remote control, state, resource telemetry and reference-graph tests are implemented.
 Performance persistence is implemented in the [versioned JSON format](../performance-format.md).
-Automatic Sound-to-chain management remains planned.
+A Sound's chain is prepared and retired [automatically](#automatic-sound-to-chain-management).
 
 ## Progress
 
@@ -13,7 +13,7 @@ Checked when built and tested; the sections below say how.
 - [x] Delay contexts sharing one engine; Basic Synth sound buses
 - [x] Typed, JSON and remote controls, state, resource telemetry and reference-graph tests
 - [x] Saved in Performances
-- [ ] Automatic Sound-to-chain management (preparation and retirement) (#48)
+- [x] [Automatic Sound-to-chain management](#automatic-sound-to-chain-management) (preparation and retirement) (#48)
 - [x] The next Performance's effects as contexts of a playing engine, spilling to a new instance
       when it is full ([RFC 0021, slice 1](0021-sounds-performances-and-library.md#fewer-instances-reusing-what-is-loaded))
 
@@ -114,7 +114,8 @@ keeps all surviving contexts intact when preparation fails. Context creation and
 use the control thread. Current scheduling is serial on one audio thread. Removal is an
 explicit tail cut; to preserve a tail, retain its node and output route, stop its input,
 and wait for `tailActive: false` before removal/commit. A disconnected input does not stop
-processing the remaining node. This is not yet an automatic chain-retirement manager.
+processing the remaining node. Loading a Sound does all of this by itself
+([below](#automatic-sound-to-chain-management)).
 
 Delay patch parameters are beats, feedback and wet level. CLAP state stores parameters,
 not running history. Its original dry-plus-wet gain law and tempo glide remain. Histories
@@ -133,6 +134,31 @@ Only 24 bytes are saved: this algorithm has no large immutable assets to share. 
 queues/scratch, shared_ptr control blocks and allocator overhead are excluded. One local
 benchmark rendered 508,000 context-frames in about 3.3 ms in either configuration; this
 is wall time, not a hardware-independent speedup claim. The test prints fresh measurements.
+
+## Automatic Sound-to-chain management
+
+Built 2026-12-24 in the Rust Session. Loading a Sound into a part (`parts.loadSound`, and an
+audition's start and stop) needs no buses, wires or tail handling from the musician:
+
+- **Preparation:** the Sound's plugins are created with their state in a graph beside the one
+  playing, then wired into the part and published in one plan. A Sound that does not load, or
+  that the graph refuses, leaves the part as it was, its held notes included.
+- **Retirement:** the old chain stays in the graph, out of the Performance (`Graph::retire`). Its
+  note connections drain, so held notes and the pedal play on and new notes play the Sound. What
+  it plays into stays, at the levels of that moment; no other audio reaches it, so a bus's old
+  effects end though the parts playing into the bus go on. Parameter mappings and controls let go of it. Each plugin
+  goes by the ring-out rule of a Performance change
+  ([RFC 0021](0021-sounds-performances-and-library.md#seamless-switching)).
+- **Undo** puts the old chain back: while it rings, with the notes it still holds; after that,
+  the same instances with their state. An instance the history holds is not kept warm for another
+  Performance, and a shared instance keeps its sound. The chain an undo takes away is cut.
+- **Budget:** each new plugin must fit beside the part's old ones, as before. When what rings out
+  does not fit beside what then plays, earlier tails fade out in 150 ms, then the old chain, and
+  a notice says so.
+
+`sound_chain.rs` compares a held note, its echo and the new Sound with the two chains played
+alone, in uneven blocks with no allocation on the audio thread, and checks undo, a shared part, a
+bus, an audition and the budget.
 
 ## Acceptance sequence and remaining integration
 
@@ -153,8 +179,8 @@ is wall time, not a hardware-independent speedup claim. The test prints fresh me
 5. Persist the logical Sounds/chains and provenance in the Performance save/reopen milestone.
    Runtime IDs and physical DSP slots are reconstructed on preparation, not saved as identity.
 
-All five checks are implemented for explicit routes and prepared sounds; automatic
-Sound/chain setup and retirement remain future work.
+All five checks are implemented for explicit routes and prepared sounds, and a Sound's chain is
+set up and retired automatically.
 A package manager, general rack editor and hardware acceleration are not prerequisites.
 
 Performance persistence now records shared engine relationships and each context’s state

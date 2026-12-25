@@ -359,6 +359,12 @@ impl Session {
         gone.len()
     }
 
+    /// Whether an undo or redo step, or what an audition set aside, holds this instance, to put it back as it is.
+    pub(super) fn remembered(&self, host: &Arc<oscairn_engine_core::graph::Host>) -> bool {
+        let steps = self.undo.iter().chain(&self.redo).flat_map(|s| [&s.before, &s.after]).flatten();
+        steps.chain(self.audition.iter().flat_map(|a| a.models())).any(|m| m.nodes.values().any(|n| Arc::ptr_eq(&n.1.host, host)))
+    }
+
     /// Session::setParameter: applyParameter, and a step when the value moved (one of the request's, in a group).
     pub fn set_parameter(&mut self, node: u32, param: u32, value: f64) -> Result<bool, String> {
         let before = self.parameter(node, param)?;
@@ -536,11 +542,13 @@ impl Session {
                 }
                 continue;
             };
+            let ringing = self.performance.leaving.remove(&id);
             if !playing(self, &t.1) {
                 self.graph.restore(id, t.1.clone()).map_err(|r| r.0.to_owned())?;
-                let host = t.1.host.clone();
-                let values: Vec<_> = host.parameters(|ps| ps.iter().map(|p| ((id, p.id), host.parameter_value(p.id))).collect());
-                self.observed.extend(values);
+                self.observe(id);
+            } else if ringing {
+                self.graph.set_retiring(id, to.disabled.contains(&id)); // still ringing out: it plays on, its notes held
+                self.observe(id);
             }
             self.nodes.insert(id, t.0.clone());
         }

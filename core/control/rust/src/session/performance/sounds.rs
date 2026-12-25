@@ -418,6 +418,7 @@ impl Session {
                 self.performance.lock.push(entry);
             }
         }
+        let earlier = self.performance.leaving.clone();
         let parts_before = self.parts.clone();
         let wires_before = self.wires.clone();
         let result = (|| -> Result<Vec<String>, String> {
@@ -438,6 +439,7 @@ impl Session {
                 self.next_wire += 1;
                 self.wires.push(wire);
             }
+            self.retire_chain(&old_nodes)?;
             if let Some(part) = self.parts.iter_mut().find(|part| part.id == part_id) {
                 part.chain = sound_part.chain.clone();
                 part.splits = sound_part.splits.clone();
@@ -461,8 +463,8 @@ impl Session {
                     .map_err(|r| r.0.to_owned())?;
             }
             for &node in &old_nodes {
-                self.drop_node(node);
-                self.performance.loaded.remove(&node);
+                self.forget_node(node);
+                self.performance.loaded.remove(&node); // undo holds it: no Performance takes it over, nor is it kept warm
             }
             Ok(flagged)
         })();
@@ -471,6 +473,11 @@ impl Session {
             Err(error) => {
                 self.parts = parts_before;
                 self.wires = wires_before;
+                for &node in &old_nodes {
+                    if self.performance.leaving.remove(&node) {
+                        self.graph.set_retiring(node, self.disabled.contains(&node));
+                    }
+                }
                 for &node in &added {
                     self.drop_node(node);
                     self.performance.loaded.remove(&node);
@@ -480,7 +487,9 @@ impl Session {
                 return Err(error);
             }
         };
-        self.merge_sound_sections(part_id, &old_part, &old_nodes, sections, info, flagged, control_merge)
+        let flagged = self.merge_sound_sections(part_id, &old_part, &old_nodes, sections, info, flagged, control_merge)?;
+        self.fit_ringing(&earlier)?;
+        Ok(flagged)
     }
     #[allow(clippy::too_many_arguments)]
     fn merge_sound_sections(
@@ -660,7 +669,7 @@ impl Session {
 mod tests {
     use super::*;
     use crate::files::item_types::built_in;
-    use crate::session::MacroTarget;
+    use crate::session::{MacroTarget, WireKind};
 
     const VALID_SOUND: &[u8] = br#"{"format":"oscairn.sound","version":9,"info":{"id":"s","name":"S","description":"","tags":[],"color":"","revision":"r","parent":"","hash":"","origin":null},"dependencies":{"items":[]},"nodes":[]}"#;
 
@@ -702,6 +711,53 @@ mod tests {
             Ok(_) => return Err("the combined control graph was accepted".into()),
         };
         assert!(error.contains("more than 4096 paths"), "{error}");
+        Ok(())
+    }
+
+    // A Sound refused once the old chain already retires: the part has it back, the note held on it too, and nothing rings out.
+    #[test]
+    fn a_change_that_fails_late_puts_the_chain_back() -> Result<(), String> {
+        let Some(synth) = std::env::var("OSCAIRN_TEST_PLUGIN").ok().filter(|p| !p.is_empty()) else {
+            eprintln!("OSCAIRN_TEST_PLUGIN not set: skipped");
+            return Ok(());
+        };
+        let mut session = Session::new(48000.0, 256)?;
+        let mut audio = session.take_audio().ok_or("no audio half")?;
+        let mut render = |session: &mut Session, blocks: u32| -> Result<f32, String> {
+            let (mut left, mut right) = (vec![0f32; 256], vec![0f32; 256]);
+            for _ in 0..blocks {
+                session.service()?;
+                audio.process(&[left.as_mut_ptr(), right.as_mut_ptr()], 256);
+            }
+            Ok(left.iter().fold(0.0, |most, v| v.abs().max(most)))
+        };
+        let node = session.add("synth", &synth, "")?;
+        let part = session.add_part("Keys", crate::session::PartInput::default(), None)?;
+        session.insert_into_part(part, 0, node, Default::default())?;
+        session.commit()?;
+        let root = std::env::temp_dir().join(format!("oscairn-sounds-late-{}", std::process::id()));
+        remove_all(&root)?;
+        let own = session.find_part(part)?.clone();
+        session.write_document_inner(&root.to_string_lossy(), super::super::PerformanceInfo::default(), Some(&own))?;
+        session.note(true, 60, 1.0, 0)?;
+        render(&mut session, 8)?;
+        let (routes, history) = (session.graph.audio_routes().len(), session.history());
+
+        let mut prepared = session.read_sound(&root, part)?;
+        remove_all(&root)?;
+        let from = prepared.next.nodes().next().ok_or("no node")?.0;
+        let to_output = session.wires.iter().find(|w| w.kind == WireKind::Audio).cloned().ok_or("no wire to the output")?;
+        let refused = Wire { from, owner: WireOwner::User, level: f64::INFINITY, live: false, faders: Vec::new(), ..to_output }; // by the graph
+        prepared.wires.push(refused);
+        assert!(session.merge_sound(part, prepared).is_err());
+        session.commit()?;
+        assert!(session.performance.leaving.is_empty() && session.graph.draining().is_empty(), "nothing rings out");
+        assert_eq!(session.nodes.keys().collect::<Vec<_>>(), [&node], "the part's own chain");
+        assert_eq!((session.graph.audio_routes().len(), session.history()), (routes, history));
+        assert!(render(&mut session, 8)? > 1e-3, "its note is still held");
+        session.note(false, 60, 0.0, 0)?;
+        render(&mut session, 48000 * 5 / 256)?;
+        assert!(render(&mut session, 1)? < 1e-4, "until its key is let go");
         Ok(())
     }
 

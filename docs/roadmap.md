@@ -437,7 +437,7 @@ Decided 2026-11-08, from what the milestone test found:
    - [x] engine support for seamless changes: draining note connections (no new notes, held
      ones still released) and retiring nodes (idle once silent or asleep), with plugins'
      CLAP sleep reported ([RFC 0021](rfcs/0021-sounds-performances-and-library.md#seamless-switching)).
-     Loading a Sound into a part cuts, by decision: it is editing
+     Loading a Sound into a part uses them too: the part's old chain rings out beside the new one
    - [x] **seamless Performance changes**, in setlists and wherever a Performance opens: the
      outgoing Performance's held notes and tails ring out while the next one plays
      ([status](rfcs/0021-sounds-performances-and-library.md#seamless-switching)). A change that
@@ -473,8 +473,9 @@ Also open:
   as a Performance is read or a plugin added, spilling to another instance when it is full, and
   claimed across a change (the next Performance's sounds prepared beside in the playing shared
   instance and selected at the cue). The Legacy Sampler, with one output, keeps an instance per part
-- [ ] automatic Sound/effect-chain preparation and retirement, and asset-bearing native
-  patches (Setlist and library persistence are done: item 7)
+- [x] automatic Sound/effect-chain preparation and retirement
+  ([RFC 0007](rfcs/0007-effect-contexts.md#automatic-sound-to-chain-management))
+- [ ] asset-bearing native patches (Setlist and library persistence are done: item 7)
 - [ ] stable format/plugin identities and state provenance in persistent library data,
   following [RFC 0006](rfcs/0006-packages-and-portability.md). Installation paths locate
   binaries but must not become portable package identities. Custom plugin pages and

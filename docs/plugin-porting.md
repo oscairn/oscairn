@@ -1380,7 +1380,7 @@ stepped, hidden and read-only flags. How the editors use them:
 - **Say when you are silent:** return `CLAP_PROCESS_SLEEP` from `process` when the plugin will
   make no sound until it gets input or events (an instrument with no voice playing, an effect
   whose tail has ended). A plugin switched off by a scene, or left behind by a Performance
-  change ([RFC 0021](rfcs/0021-sounds-performances-and-library.md#seamless-switching)), plays
+  change or a Sound loaded into its part ([RFC 0021](rfcs/0021-sounds-performances-and-library.md#seamless-switching)), plays
   out its held notes and tail and stops once it is idle: one that sleeps stops as soon as it
   is done; one that never does waits for three seconds of silence. Until then it runs beside
   the new Performance, so memory and CPU for both are needed for a moment; when both would not

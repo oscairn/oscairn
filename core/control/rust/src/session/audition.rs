@@ -71,6 +71,10 @@ impl Auditioning {
 }
 
 impl Auditioning {
+    /// What it set aside, and the other side of a comparison.
+    pub(super) fn models(&self) -> impl Iterator<Item = &Arc<undo::Model>> {
+        std::iter::once(&self.before).chain(&self.other)
+    }
     pub(super) fn unsaved(&self) -> bool {
         self.undo.last().map_or(self.floor, |s| s.serial) != self.saved
     }
@@ -289,22 +293,9 @@ impl Session {
     /// restores `to` so set-aside instances sound again.
     fn sound_instead(&mut self, to: &undo::Model) -> Result<(), String> {
         let going: BTreeSet<u32> = self.nodes.keys().copied().filter(|n| !to.nodes.contains_key(n)).collect();
+        self.retire_chain(&going)?;
         for &n in &going {
-            self.nodes.remove(&n);
-            self.performance.leaving.insert(n);
-            self.graph.set_retiring(n, true);
-            self.observed.retain(|(node, _), _| *node != n);
-            self.value_revisions.remove(&n);
-        }
-        for (from, target) in self.graph.note_connections() {
-            if going.contains(&target) {
-                self.graph.set_draining(from, target, true);
-            }
-        }
-        for &n in to.nodes.keys() {
-            if self.performance.leaving.remove(&n) {
-                self.graph.set_retiring(n, to.disabled.contains(&n));
-            }
+            self.forget_node(n);
         }
         let from = self.model();
         self.apply(&from, to)?;

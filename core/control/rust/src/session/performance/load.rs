@@ -4137,6 +4137,36 @@ impl Session {
         self.performance.end_now = std::mem::take(&mut self.performance.fading_nodes);
     }
 
+    /// A Sound's change (RFC 0007): a part's old chain rings out beside the new one, as the last Performance's plugins do, and
+    /// ring_out ends it. Staged; the caller forgets the nodes once nothing can fail.
+    pub(in crate::session) fn retire_chain(&mut self, nodes: &BTreeSet<u32>) -> Result<(), String> {
+        self.graph.retire(nodes).map_err(|r| r.0.to_owned())?;
+        self.performance.leaving.extend(nodes);
+        Ok(())
+    }
+
+    /// After a Sound's change: what rings out and does not fit the budget beside what plays fades out now, the `earlier` tails
+    /// first, then the chain just replaced; said when it ended a sound.
+    pub(super) fn fit_ringing(&mut self, earlier: &BTreeSet<u32>) -> Result<(), String> {
+        for all in [false, true] {
+            let going: BTreeSet<u32> = self.performance.leaving.iter().copied().filter(|n| all || earlier.contains(n)).collect();
+            if going.is_empty() {
+                continue;
+            }
+            if self.budget().cpu <= 0.0 || self.estimate("")?.seamless {
+                break;
+            }
+            if going.iter().any(|&n| !self.graph.silent(n, (self.rate / 10.0) as u64)) {
+                self.fade_out(&going);
+                let ms = (FADE_SECONDS * 1000.0).round() as u32;
+                self.tail_notice(format!("a part's last Sound could not ring out: with it beside what plays this device's budget would not hold, so it faded out in {ms} ms"));
+            }
+            self.performance.end_now.extend(&going);
+            self.ring_out();
+        }
+        Ok(())
+    }
+
     /// parts.cpp's Session::ringOut: an off plugin stops sounding once it has rung out (no note sounding through it, and
     /// asleep or silent three seconds; 30 s after it was switched off with no note held; or two minutes after); the
     /// last Performance's nodes go the same way, kept warm when silent, and all at once on a panic (all_notes_off). One
@@ -4173,19 +4203,25 @@ impl Session {
                     limited = true;
                 }
             }
-            // A node of a shared engine: its sound goes, the instance plays on for the others (RFC 0021).
-            if let Some(context) = self.graph.node(n).and_then(|x| x.host.context()) {
-                self.retire_shared(&context);
-            }
-            if self.graph.silent(n, quiet) {
-                self.keep_warm(n);
+            let host = self.graph.node(n).map(|x| x.host.clone());
+            if host.as_ref().is_some_and(|h| self.remembered(h)) {
+                self.graph.remove(n); // undo puts it back as it is: its sound stays, and no Performance takes it over
             } else {
-                self.graph.remove(n);
+                // A node of a shared engine: its sound goes, the instance plays on for the others (RFC 0021).
+                if let Some(context) = host.and_then(|h| h.context()) {
+                    self.retire_shared(&context);
+                }
+                if self.graph.silent(n, quiet) {
+                    self.keep_warm(n);
+                } else {
+                    self.graph.remove(n);
+                }
             }
+            self.budget.loaded_bytes.remove(&n);
             self.performance.leaving.remove(&n);
         }
         if limited {
-            self.tail_notice("the last Performance's sound still going at ring-out's limit was let go: 30 seconds after the change with no note held, or 2 minutes with one".into());
+            self.tail_notice("a sound from before the last change still going at ring-out's limit was let go: 30 seconds after the change with no note held, or 2 minutes with one".into());
         }
         self.evict_opportunistic();
         if self.compile_wires().is_ok() {

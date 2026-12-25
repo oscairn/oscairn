@@ -59,7 +59,7 @@ Checked when built and tested; the sections below say how.
 - [x] Importing a Performance, all of it or chosen parts (with what they need) and scenes ([design](#importing-a-performance))
 - [ ] 4. Plugin presets (#146)
 - [x] Engine support for seamless changes: draining note connections, retiring nodes, plugin
-      sleep ([status](#seamless-switching)); loading a Sound cuts, by decision
+      sleep ([status](#seamless-switching))
 - [x] Seamless Performance changes: the outgoing Performance rings out beside the new one ([status](#seamless-switching))
 - [x] Pooled instruments restore a snapshot in the instances they have ([design](#free-instances-across-a-change-and-instances-kept-warm))
 - [x] Free instances taken over across a change ([design](#free-instances-across-a-change-and-instances-kept-warm))
@@ -542,7 +542,7 @@ seamless check for the selected item against that target.
 
 Audition tries an item without keeping it, and without losing what it replaces.
 
-- **A Sound** plays in the target part's place: the part's chain is set aside, silent, and the
+- **A Sound** plays in the target part's place: the part's chain is set aside, its held notes and tails ringing out, and the
   Sound's chain takes its notes and plays to the same place, so the musician hears the
   candidate in place.
 - **A Performance** opens in place of the open one (decided by Jacob, 2026-11-01), which stays
@@ -579,9 +579,11 @@ The architecture asks for this:
 > Scene and sound changes should keep held notes and effect tails rather than rebuild the
 > graph and cut audio. … The host reports when a transition cannot be seamless.
 
-Decided 2026-10-31: seamless switching is for **scene and Performance changes**, which happen
-while playing. **Loading a Sound into a part** (Load into part, New part from sound, Update
-from library) is editing, and replaces the part's chain at once, cutting its notes and tails.
+**Scene and Performance changes** are seamless, and so is **loading a Sound into a part** (Load
+into part, Update from library) since 2026-12-24, by
+[RFC 0007's chain management](0007-effect-contexts.md#automatic-sound-to-chain-management). From
+2026-10-31 until then a Sound's load cut the part's notes and tails, as editing. Saying before a
+load that it cannot be seamless is step 5's, not built.
 
 What the engine has for it, tested in `note-routing`:
 

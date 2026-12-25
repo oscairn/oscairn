@@ -3,8 +3,8 @@
 Status: first instrument implementation. The Basic Synth and its typed/JSON/remote
 controls implement this contract. Ordinary CLAP/LV2 instruments also have a host-owned instance pool, documented in the
 [control protocol](../control-protocol.md#prepared-sounds); it does not implement this
-plugin extension. The Legacy Sampler prepares SFZ patches through draft 3. Automatic effect-chain transitions
-remain to do; [sample research and implementation scope](../sample-players-and-formats.md)
+plugin extension. The Legacy Sampler prepares SFZ patches through draft 3. Effect chains
+change with their Sound by themselves ([RFC 0007](0007-effect-contexts.md#automatic-sound-to-chain-management)); [sample research and implementation scope](../sample-players-and-formats.md)
 cover the next asset milestone. Performance persistence is implemented in the
 [versioned folder format](../performance-format.md). The desktop sound picker is implemented; native effect contexts
 and per-sound audio are specified separately in [RFC 0007](0007-effect-contexts.md).
@@ -20,7 +20,7 @@ Checked when built and tested; the sections below say how.
 - [x] Native contexts prepared from the plugin's CLAP presets ([draft 5](#presets)), with the SDK's
       discovery helper, the Basic Synth's factory presets and the presets indexed when plugins are scanned
 - [x] Presets listed in the desktop sound picker for every instrument
-- [ ] Automatic effect-chain transitions (with [RFC 0007](0007-effect-contexts.md)) (#48)
+- [x] Automatic effect-chain transitions (with [RFC 0007](0007-effect-contexts.md#automatic-sound-to-chain-management)) (#48)
 - [x] A snapshot's sounds prepared beside the playing ones (`oscairn.sound-snapshots/draft-1`,
       [below](#preparing-a-snapshot-beside)), by the SDK and the Basic Synth, and used across a
       Performance change ([RFC 0021](0021-sounds-performances-and-library.md#native-sound-contexts-across-a-change))

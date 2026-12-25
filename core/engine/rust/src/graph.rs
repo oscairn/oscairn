@@ -992,6 +992,47 @@ impl Graph {
         n.activity = Arc::new(activity);
     }
 
+    /// A Sound changed in place: `nodes` ring out in this graph as carry_over's do in a replacement, staged. They retire, what
+    /// they play into stays with its live gains frozen, their note connections drain, and no other audio reaches them.
+    pub fn retire(&mut self, nodes: &std::collections::BTreeSet<u32>) -> Result<(), Refused> {
+        let live = self.live_gains();
+        let mut frozen: Vec<Connection> = Vec::new();
+        for r in self.audio_routes().into_iter().filter(|r| nodes.contains(&r.from.0) || nodes.contains(&r.to.0)) {
+            self.disconnect_route(&r)?;
+            if !nodes.contains(&r.from.0) {
+                continue;
+            }
+            let gain = r.live.iter().fold(r.gain, |gain, &slot| gain * f64::from(live[usize::from(slot)]));
+            // Ways through different live gains, frozen, are one route: their gains summed.
+            match frozen.iter_mut().find(|x| (x.from, x.to, x.channels) == (r.from, r.to, r.channels)) {
+                Some(same) => same.gain += gain,
+                None => frozen.push(Connection { gain, live: [0; 4], ..r }),
+            }
+        }
+        for r in &frozen {
+            self.connect_audio(r)?;
+        }
+        for (from, to) in self.note_connections() {
+            if nodes.contains(&from) || nodes.contains(&to) {
+                self.set_draining(from, to, true);
+            }
+        }
+        for &node in nodes {
+            self.forget_targets(node);
+            self.set_retiring(node, true);
+        }
+        Ok(())
+    }
+
+    /// The parameter mappings and controls' targets from and to `node` gone, staged.
+    fn forget_targets(&mut self, node: u32) {
+        self.param_targets.retain(|from, to| from.0 != node && to.0 != node);
+        self.control_targets.retain(|from, list| {
+            list.retain(|t| t.target != node);
+            from.0 != node && !list.is_empty()
+        });
+    }
+
     /// Graph::disconnectNotes: the note connection and its zones, staged.
     pub fn disconnect_notes(&mut self, from: u32, to: u32) {
         // SAFETY: this graph's table.
@@ -1017,11 +1058,7 @@ impl Graph {
         if let Some(gone) = self.hosts.remove(&node) {
             self.removed.push(gone.host);
         }
-        self.param_targets.retain(|from, to| from.0 != node && to.0 != node);
-        self.control_targets.retain(|from, list| {
-            list.retain(|t| t.target != node);
-            from.0 != node && !list.is_empty()
-        });
+        self.forget_targets(node);
         // SAFETY: this graph's tables.
         unsafe {
             edit::erase_node(self.routes, node);

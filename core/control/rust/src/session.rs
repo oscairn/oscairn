@@ -1266,6 +1266,11 @@ impl Session {
     /// Session::dropNode: the node out of the graph and everything kept of it.
     fn drop_node(&mut self, node: u32) {
         self.graph.remove(node);
+        self.budget.loaded_bytes.remove(&node);
+        self.forget_node(node);
+    }
+    /// Everything kept of a node but its place in the graph and its memory, which one ringing out still has.
+    fn forget_node(&mut self, node: u32) {
         self.nodes.remove(&node);
         self.roles.remove(&node);
         self.off_modes.remove(&node);
@@ -1275,7 +1280,6 @@ impl Session {
         self.modes.retain(|(n, _), _| *n != node);
         self.disabled.remove(&node);
         self.rung_out.remove(&node);
-        self.budget.loaded_bytes.remove(&node);
         self.output_drops.remove(&node);
         self.parameter_revisions.remove(&node);
         self.value_revisions.remove(&node);

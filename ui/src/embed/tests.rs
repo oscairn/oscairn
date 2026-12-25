@@ -276,6 +276,7 @@ fn in_a_windows_window() {
         };
         for theirs_first in [false, true] {
             let mut r = Rig::new(false);
+            assert!(r.editor.resize(900, 620)); // all of it on a small screen (CI's): GetPixel reads nothing beyond
             let window = parent();
             ShowWindow(window, SW_SHOWNA);
             assert!(r.editor.attach(std::ptr::null_mut()).is_err());
@@ -285,7 +286,7 @@ fn in_a_windows_window() {
             let child = GetWindow(window, GW_CHILD);
             assert!(!child.is_null() && IsWindowVisible(child) != 0);
             r.front("oscairn.library");
-            until("the system's window shows the frame", || {
+            until(&format!("the system's window shows the frame, on a screen of {} by {}", GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN)), || {
                 run();
                 let (w, h, pixels) = r.picture();
                 let dc = GetDC(child);

@@ -109,6 +109,8 @@ pub(super) struct State {
     pub(in crate::session) loaded: BTreeMap<u32, load::Loaded>,
     /// engine.timing's last Performance open (session.h:844).
     pub(in crate::session) last_open: super::timing::Open,
+    /// What that open's workers have lost since it was published, by side (issue 865).
+    pub(in crate::session) open_loss: super::workers::OpenLoss,
     /// The last Performance's nodes ringing out (leaving_), in the graph beside this one's.
     pub(in crate::session) leaving: std::collections::BTreeSet<u32>,
     /// Nodes edited in their plugin's own editor since they opened (edited_).

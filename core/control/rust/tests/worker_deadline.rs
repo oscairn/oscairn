@@ -107,6 +107,44 @@ fn no_wait_passes_the_callbacks_deadline() -> Res {
     Ok(())
 }
 
+/// Issue 865: engine.timing's open counts what a change's workers lost since it was published, on the side that lost it.
+/// session.status's sums are since each worker loaded, over both sides.
+#[test]
+fn an_opens_lost_blocks_are_its_own_by_side() -> Res {
+    let Some([fixture, worker]) = fixtures(["OSCAIRN_TEST_FIXTURE_V1", "OSCAIRN_VERSIONS_WORKER"]) else { return Ok(()) };
+    let home = Home::new("open-loss")?;
+    place(&worker, 0);
+    set("KICK_FIXTURE_WORK_US", Some("3000")); // every block past its allowance
+    set("OSCAIRN_WORKER_BUDGET_US", Some("1000"));
+    let mut s = chain(&fixture, 1)?;
+    let play = |s: &mut Rig| {
+        for _ in 0..40 {
+            callback(s, None);
+            let _ = s.service();
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    };
+    let read = |s: &mut Rig| {
+        let (status, lost) = (s.session_status(), s.engine_timing(false).open.lost);
+        (status.late_blocks + status.silent_blocks, lost.map(|l| l.late + l.silent))
+    };
+    play(&mut s);
+    let saved = home.0.join("a").to_string_lossy().into_owned();
+    s.save_performance(&saved)?;
+    s.load_performance(&saved, false)?; // its plugin loads afresh; the one before rings out, as slow
+    set("KICK_FIXTURE_WORK_US", None);
+    set("OSCAIRN_WORKER_BUDGET_US", None);
+    let (before, lost) = read(&mut s);
+    assert!(before >= 10, "the premise: the blocks before the change were lost: {before}");
+    assert_eq!(lost, [0, 0], "none of them is the change's");
+    assert_eq!(s.leaving().len(), 1, "the premise: the last one's plugin rings out");
+    play(&mut s);
+    let (all, [incoming, outgoing]) = read(&mut s);
+    assert!(incoming >= 10 && outgoing >= 10, "each side's lost blocks since the change: {incoming} and {outgoing}");
+    assert!(incoming + outgoing <= all - before, "and only those: {incoming} and {outgoing} of {all}, {before} before");
+    Ok(())
+}
+
 #[derive(Clone, Debug)]
 struct Paced {
     silent: u64,

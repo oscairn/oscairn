@@ -3828,6 +3828,7 @@ impl Session {
         self.performance.notices = std::mem::take(&mut p.notices); // this Performance's notices in place of the last one's
         // engine.timing: the change's first blocks count as startup, the callback's and each worker's.
         self.warm_up_timing();
+        self.begin_open_loss();
         Ok(())
     }
 
@@ -4072,6 +4073,7 @@ impl Session {
     /// The Performance's part of Session::service: what rang out of the last Performance gone (ringOut), and outgoing
     /// sounds retired (retireSounds).
     pub(in crate::session) fn tend_performance(&mut self) {
+        self.tally_open_loss(); // before ring_out lets a worker go
         self.fade();
         self.ring_out();
         self.retire_sounds();

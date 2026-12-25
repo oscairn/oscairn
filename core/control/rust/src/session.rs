@@ -59,7 +59,7 @@ mod trust;
 mod undo;
 mod versions;
 mod workers;
-pub use workers::{EngineTiming, InstanceTiming, WorkerFailure, WorkerStatus, WorkerTimingReport};
+pub use workers::{EngineTiming, InstanceTiming, Lost, WorkerFailure, WorkerStatus, WorkerTimingReport};
 pub(crate) use assets::store as asset_store;
 pub use assets::{AssetCollection, AssetFolder, AssetLibrary, ImportedAsset};
 pub use item_choice::{ChoiceError, ItemChoice};

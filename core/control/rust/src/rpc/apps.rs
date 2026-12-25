@@ -233,8 +233,9 @@ fn timing_json(t: &crate::session::EngineTiming) -> String {
         })
         .collect();
     let o = &t.open;
+    let lost = |l: &crate::session::Lost| format!(r#"{{"late":{},"silent":{},"busy":{},"controlSilences":{}}}"#, l.late, l.silent, l.busy, l.control_silences);
     let open = format!(
-        r#"{{"name":{},"reused":{},"loaded":{},"kept":{},"total":{},"read":{},"load":{},"restore":{},"reset":{},"save":{},"beside":{},"publish":{},"callbackMax":{{"read":{},"publish":{},"after":{}}}}}"#,
+        r#"{{"name":{},"reused":{},"loaded":{},"kept":{},"total":{},"read":{},"load":{},"restore":{},"reset":{},"save":{},"beside":{},"publish":{},"callbackMax":{{"read":{},"publish":{},"after":{}}},"lost":{{"incoming":{},"outgoing":{}}}}}"#,
         quote(&o.name),
         o.reused,
         o.loaded,
@@ -249,7 +250,9 @@ fn timing_json(t: &crate::session::EngineTiming) -> String {
         encode(o.publish),
         encode(o.callback_max.read),
         encode(o.callback_max.publish),
-        encode(o.callback_max.after)
+        encode(o.callback_max.after),
+        lost(&o.lost[0]),
+        lost(&o.lost[1])
     );
     format!(
         r#"{{"warmupBlocks":{WARMUP_BLOCKS},"bucketBounds":[{}],"callback":{},"lateness":{},"workers":[{}],"instances":[{}],"cores":{},"open":{}}}"#,

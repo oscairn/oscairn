@@ -443,12 +443,13 @@ struct Wide {
     nodes: BTreeMap<String, u32>,
     normal: String,
     paced: bool,
+    stopped: libc::pid_t, // a worker stopped for the next block's audio, or 0
 }
 impl Wide {
     fn new(normal: &str) -> Wide {
         let outputs = (0..PORTS).map(|id| Port { id, channels: 2 }).collect();
         let (graph, audio) = Graph::with_layout(RATE, FRAMES as u32, vec![Port { id: 0, channels: 2 }], outputs).map_err(|r| r.0).unwrap();
-        Wide { graph, audio, buffer: vec![0.0; 2 * PORTS as usize * FRAMES], input: vec![0.0; 2 * FRAMES], groups: BTreeMap::new(), nodes: BTreeMap::new(), normal: normal.into(), paced: false }
+        Wide { graph, audio, buffer: vec![0.0; 2 * PORTS as usize * FRAMES], input: vec![0.0; 2 * FRAMES], groups: BTreeMap::new(), nodes: BTreeMap::new(), normal: normal.into(), paced: false, stopped: 0 }
     }
     /// Groups from the shape's wires, as a Performance's nodes take them from a document.
     fn plan(&mut self, names: &[&str], audio: &[(&str, &str)]) {
@@ -485,6 +486,7 @@ impl Wide {
     fn host(&self, n: &str) -> Arc<Host> {
         self.graph.node(self.nodes[n]).unwrap().host.clone()
     }
+    #[allow(unsafe_code)] // SIGCONT of a worker
     fn play(&mut self, block: u32, events: &[Event]) {
         for i in 0..FRAMES {
             let v = (0.2 * (0.013 * f64::from(block * FRAMES as u32 + i as u32)).sin()) as f32;
@@ -498,6 +500,12 @@ impl Wide {
         self.audio.set_callback_deadline(if self.paced { steady_now() + (PERIOD.as_nanos() as f64 * 0.85) as i64 } else { 0 });
         self.audio.process_with_listener(&ins, &outs, FRAMES as u32, None, events, None, None);
         self.audio.set_callback_deadline(0);
+        if self.stopped > 0 {
+            // Before the service, which would wait for the stopped worker until it counts as hung.
+            // SAFETY: the pid of a worker process of ours.
+            unsafe { libc::kill(self.stopped, libc::SIGCONT) };
+            self.stopped = 0;
+        }
         self.graph.service();
     }
     fn peak(&self, port: u32) -> f32 {
@@ -507,14 +515,12 @@ impl Wide {
 
 /// Sick tines: one shared Basic Synth playing five parts (sound contexts on buses 0 to 4), each part a serial chain of four effects,
 /// all five into one Master EQ with the part's level and pan and two sends tapped after the last insert.
-struct Tines {
-    instrument: i64,
-}
+struct Tines;
 fn chain_of(p: usize) -> Vec<String> {
     ["chorus", "rotary", "eq3", "eq2"].iter().map(|e| format!("p{p}{e}")).collect()
 }
 impl Tines {
-    fn build(&mut self, w: &mut Wide, synth: &str) {
+    fn build(&self, w: &mut Wide, synth: &str) {
         let mut names = vec!["fm".to_owned()];
         let mut audio: Vec<(String, String)> = Vec::new();
         for p in 0..5 {
@@ -536,7 +542,6 @@ impl Tines {
         };
         let engine = Engine::new(host.clone(), SoundContext::bus_parameter(&host).expect("the Basic Synth has an output bus parameter"));
         host.set_active_outputs(0b11111);
-        self.instrument = host.workers().first().map_or(0, |x| x.worker_pid());
         for p in 0..5usize {
             // Each part its own sound (its Output bus is the sound's), as a Session prepares them.
             let sustain = if cfg!(target_arch = "aarch64") { 0.1f64.mul_add(p as f64, 0.3) } else { 0.3 + 0.1 * p as f64 }; // as the C++ compilers rounded it: to the recorded vectors' bit
@@ -680,7 +685,7 @@ fn every_policy_renders_as_a_worker_for_each_plugin_and_places_by_its_rule() -> 
     fixture_env("OSCAIRN_WORKER_BUDGET_US", Some("200000"));
     type Build = Box<dyn Fn(&mut Wide, &str)>;
     type Events = Box<dyn Fn(u32) -> Vec<Event>>;
-    let tines_build: Build = Box::new(|w, s| Tines { instrument: 0 }.build(w, s));
+    let tines_build: Build = Box::new(|w, s| Tines.build(w, s));
     let shapes: Vec<(&str, Build, Events, usize)> = vec![
         ("Sick tines", tines_build, Box::new(keys), 4), // its five sound contexts one instance
         ("two instruments sharing an effect bus", Box::new(two_on_a_bus), Box::new(notes), 0),
@@ -700,7 +705,7 @@ fn every_policy_renders_as_a_worker_for_each_plugin_and_places_by_its_rule() -> 
         }
     }
     // What shares a process and a round trip.
-    let tines_under = |p: Policy| run(&worker, &normal, &synth, p, &|w, s| Tines { instrument: 0 }.build(w, s), &keys, &[]);
+    let tines_under = |p: Policy| run(&worker, &normal, &synth, p, &|w, s| Tines.build(w, s), &keys, &[]);
     let (chain, pool) = (tines_under(Policy::Chain), tines_under(Policy::Pool));
     let (mut chains, mut round) = (true, true);
     for p in 0..5 {
@@ -782,16 +787,15 @@ fn every_policy_renders_as_a_worker_for_each_plugin_and_places_by_its_rule() -> 
 /// kill only if no plugin on that part's path missed its deadline from the block before to the one after, and part 3's loudness is
 /// compared only if no plugin on its path missed one around the blocks compared, and the instrument missed none from the strike before
 /// a compared one on. Off CI every silent block counts, and the loudness is always compared.
-/// stall: the instrument's worker stopped for two blocks as part 3 comes back, as a busy runner stops it: relaxed, and the loudness
-/// must not be compared.
-#[allow(unsafe_code)] // kill(2) of a worker, SIGSTOP and SIGCONT of the instrument's
+/// stall: the instrument's worker stopped for a block as part 3 comes back, as a busy runner stops it: relaxed, and the loudness must
+/// not be compared.
+#[allow(unsafe_code)] // kill(2) of a worker, SIGSTOP of the instrument's
 #[allow(clippy::too_many_lines)]
 fn kill_one_chain(worker: &str, normal: &str, synth: &str, policy: Policy, stall: bool) {
     place_policy(worker, policy, &[]);
-    let mut tines = Tines { instrument: 0 };
     let mut w = Wide::new(normal);
     w.paced = true;
-    tines.build(&mut w, synth);
+    Tines.build(&mut w, synth);
     let chain = chain_of(2);
     for (k, c) in chain.iter().enumerate() {
         w.host(c).set_parameter(7, 0.9 - 0.1 * k as f64);
@@ -823,7 +827,7 @@ fn kill_one_chain(worker: &str, normal: &str, synth: &str, policy: Policy, stall
     let (mut before, mut after) = (0f32, 0f32); // part 3's loudest held block before the kill, and in the first whole stretch after it came back
     let mut compared: Vec<u32> = Vec::new();
     let mut again = u32::MAX;
-    let mut stalled: Option<std::thread::JoinHandle<()>> = None;
+    let mut stalled = false; // the instrument missed a block since it was first stopped
     realtime(PERIOD);
     let mut next = Instant::now();
     let mut b = 0u32;
@@ -849,6 +853,7 @@ fn kill_one_chain(worker: &str, normal: &str, synth: &str, policy: Policy, stall
         missed.push(row);
         let n = instrument_misses(&instrument);
         skipped.push(n != skips);
+        stalled |= back && n != skips;
         skips = n;
         if b == 350 && pid > 0 {
             // SAFETY: the pid of a worker process of ours.
@@ -869,21 +874,14 @@ fn kill_one_chain(worker: &str, normal: &str, synth: &str, policy: Policy, stall
         if b > 350 && silent && held && w.peak(3) > 1e-4 && !back {
             back = true;
             again = (b / 100 + 1) * 100;
-            // Held until a block is seen missed, not for a fixed 6 ms: a machine that pauses the paced blocks as long as it pauses the
-            // instrument meets no stall at all (issue 350).
-            if stall && tines.instrument > 0 {
-                let (inst, hosts) = (tines.instrument as libc::pid_t, instrument.clone());
-                stalled = Some(std::thread::spawn(move || {
-                    let was = missed_by(&hosts.0) + missed_by(&hosts.1);
-                    // SAFETY: the pid of the instrument's worker, ours.
-                    unsafe { libc::kill(inst, libc::SIGSTOP) };
-                    let until = Instant::now() + Duration::from_secs(1);
-                    while missed_by(&hosts.0) + missed_by(&hosts.1) == was && Instant::now() < until {
-                        std::thread::sleep(Duration::from_millis(1));
-                    }
-                    // SAFETY: as above.
-                    unsafe { libc::kill(inst, libc::SIGCONT) };
-                }));
+        }
+        // From this thread, before the next block, until one is missed: a thread of its own can run only after the last block on a busy
+        // machine (issue 350). The pid is asked now, as a worker restarted since has another.
+        if stall && back && !stalled {
+            w.stopped = instrument.0.workers().first().map_or(0, |x| x.worker_pid()) as libc::pid_t;
+            if w.stopped > 0 { // 0 while it restarts, and kill(0) is this process
+                // SAFETY: the pid of the instrument's worker, ours.
+                unsafe { libc::kill(w.stopped, libc::SIGSTOP) };
             }
         }
         if b < 300 && held {
@@ -895,9 +893,6 @@ fn kill_one_chain(worker: &str, normal: &str, synth: &str, policy: Policy, stall
             compared.push(b);
         }
         b += 1;
-    }
-    if let Some(t) = stalled {
-        t.join().unwrap();
     }
     // A miss is counted in the block it happened in, or as its answer is collected in the next.
     let near = |b: u32, p: usize| (b.saturating_sub(1)..=b + 1).any(|x| missed.get(x as usize).is_some_and(|m| m[p]));

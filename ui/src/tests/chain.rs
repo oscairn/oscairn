@@ -236,7 +236,10 @@ fn the_chain_walked_from_home_by_panel_moves_only() {
             let result = match method.as_str() {
                 "performance.info" => json!({"id": "p1", "name": "Grand", "unsaved": false}),
                 "graph.get" => graph.borrow().clone(),
-                "graph.add" => json!({"node": 99}),
+                "graph.add" => json!({"node": 99, "notice": "Its init Sound did not load"}),
+                "performance.contents" => super::chain_import::contents(),
+                "performance.importBlock" => json!({"node": 98, "notes": [], "missingItems": []}),
+                "library.query" if r["params"]["kind"] == "performance" => json!({"items": [{"id": "p4", "kind": "performance", "name": "Brass Corner", "path": "/library/p4"}], "total": 1}),
                 "graph.commit" | "graph.remove" | "parts.insert" | "graph.replace" => json!({}),
                 "window.info" => json!({"available": r["params"]["node"].as_u64() == Some(2)}),
                 "presets.list" => json!({"presets": []}),
@@ -360,6 +363,29 @@ fn the_chain_walked_from_home_by_panel_moves_only() {
     assert_eq!(ui.get_screen(), 5, "its Cancel returns to the chain");
     chain_to_list(&ui, &mut mover, 8);
     handled.insert("Scene controls...".into());
+    // "Replace with a block...": the Library to choose from, whose Cancel returns with nothing asked; a Performance chosen, its
+    // blocks listed with the scene they come with; one chosen is one request, and the chain again.
+    chain_press(&ui, 1, "Replace with a block...", &mut mover);
+    assert_eq!((ui.get_screen(), title(&ui)), (13, "Library › Import a block from".to_string()));
+    mover("cancel", 1);
+    assert_eq!(ui.get_screen(), 5, "the Library's Cancel returns to the chain");
+    assert!(!saw.borrow().iter().any(|(m, _)| m == "performance.contents"));
+    chain_press(&ui, 1, "Replace with a block...", &mut mover);
+    mover("move", 1);
+    mover("confirm", 1);
+    assert!(saw.borrow().contains(&("performance.contents".into(), json!({"directory": "/library/p4", "blocks": true}))), "{saw:?}");
+    assert_eq!((ui.get_screen(), chain_labels(&ui)), (5, ["Settings from scene", "Low", "org.oscairn.delay"].map(String::from).to_vec()));
+    chain_mv(&ui, 0, &mut mover, 8);
+    mover("confirm", 1); // the dial changes the scene
+    mover("move", 2);
+    assert_eq!(rows(&ui)[0].value.as_str(), "Loud");
+    mover("confirm", 1);
+    chain_mv(&ui, 1, &mut mover, 8);
+    mover("confirm", 1);
+    let asked = json!({"directory": "/library/p4", "block": "node-1", "part": 10, "scene": 9, "replace": 2});
+    assert!(saw.borrow().contains(&("performance.importBlock".into(), asked)), "{saw:?}");
+    assert_eq!((message(&ui).as_str(), chain_list(&ui)), ("Imported “Low”", true));
+    handled.insert("Replace with a block...".into());
     // "Open plugin window": window.info said this node has a window, so the menu offers the row; it
     // asks the engine to show the window and stays on the chain.
     chain_press(&ui, 1, "Open plugin window", &mut mover);
@@ -379,6 +405,7 @@ fn the_chain_walked_from_home_by_panel_moves_only() {
     chain_mv(&ui, choose, &mut mover, 80);
     mover("confirm", 1);
     assert!(saw.borrow().iter().any(|(m, p)| m == "graph.add" && p["name"] == "Chorus 2" && p["pluginId"] == "org.chorus"), "choosing a plugin adds the node: {saw:?}");
+    assert_eq!(ui.global::<Bar>().get_notice().as_str(), "Its init Sound did not load", "a block without its engine's init says why");
     assert!(saw.borrow().iter().any(|(m, p)| m == "parts.insert" && p["node"] == 99 && p["part"] == 10), "the add is followed by parts.insert: {saw:?}");
     assert!(saw.borrow().iter().any(|(m, _)| m == "graph.commit"), "inserting commits");
     // "Remove": the plugin's node leaves the part (parts.removeNode), the graph's wires reconnected,

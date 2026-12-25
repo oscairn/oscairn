@@ -263,6 +263,7 @@ const GRANTS: &[(&str, u32)] = &[
     ("performance.setInfo", LIBRARY),
     ("performance.contents", LIBRARY),
     ("performance.import", LIBRARY),
+    ("performance.importBlock", LIBRARY),
     ("budget.estimate", LIBRARY),
     ("audition.start", LIBRARY),
     ("audition.stop", LIBRARY),
@@ -371,6 +372,7 @@ const PATHS: &[(&str, &str)] = &[
     ("budget.estimate", "directory"),
     ("performance.contents", "directory"),
     ("performance.import", "directory"),
+    ("performance.importBlock", "directory"),
     ("performance.export", "file"),
     ("library.export", "file"),
     ("library.exportLibrary", "file"),
@@ -432,7 +434,7 @@ fn permitted(session: &Session, granted: u32, method: &str, p: &Value) -> Result
         }
     }
     let reads =
-        matches!(method, "performance.load" | "performance.prepare" | "performance.warmth" | "budget.estimate" | "performance.contents" | "performance.import");
+        matches!(method, "performance.load" | "performance.prepare" | "performance.warmth" | "budget.estimate" | "performance.contents" | "performance.import" | "performance.importBlock");
     let web = method.starts_with("packages.") && (text.starts_with("https://") || text.starts_with("http://"));
     let preset = method == "sounds.prepare" && p.member("preset").is_some(); // a preset's URI may name a file
     let path_type = method == "properties.set" && matches!(p.member("value").and_then(|v| v.member("type")), Some(Value::String(t)) if t == "path");
@@ -686,8 +688,14 @@ fn invoke(session: &mut Session, client: &mut JsonRpc, relay: Option<&mut (dyn A
             if !name.is_empty() && session.node_id(name).is_some() {
                 return Err(invalid(&format!("duplicate node name: {name}")));
             }
-            let id = session.add(name, path, plugin).map_err(|e| Failure::new(-32004, &e))?;
-            Ok(format!(r#"{{"node":{id}}}"#))
+            let new = session.add_block(name, path, plugin).map_err(|e| Failure::new(-32004, &e))?;
+            let mut out = format!(r#"{{"node":{}"#, new.node);
+            for (field, said) in [("init", &new.init), ("notice", &new.notice)] {
+                if !said.is_empty() {
+                    out += &format!(r#","{field}":{}"#, json::quote(said));
+                }
+            }
+            Ok(out + "}")
         }
         "instruments.share" => {
             fields(p, &["name", "source"])?;
@@ -1052,6 +1060,7 @@ fn invoke(session: &mut Session, client: &mut JsonRpc, relay: Option<&mut (dyn A
         "performance.warmth" => performance::warmth(session, p),
         "performance.contents" => performance::contents(session, p),
         "performance.import" => performance::import(session, p),
+        "performance.importBlock" => performance::import_block(session, p),
         "performance.reopen" => performance::reopen(session, p),
         "performance.export" => export::performance_export(session, p),
         "audition.start" => audition::start(session, p),
@@ -3108,6 +3117,20 @@ mod tests {
         assert!(call(&mut rpc, r#"{"jsonrpc":"2.0","id":1,"method":"presets.list"}"#).unwrap().contains("-32602"));
         rpc.restrict(1023);
         assert!(call(&mut rpc, r#"{"jsonrpc":"2.0","id":1,"method":"graph.add","params":{"path":"/x"}}"#).unwrap().contains("takes no file path"));
+        // A block comes only out of the library's own folders (#17).
+        let block = |rpc: &mut JsonRpc, at: &str| {
+            let params = format!(r#"{{"directory":{},"block":"node-1","part":1,"index":0}}"#, json::quote(at));
+            call(rpc, &format!(r#"{{"jsonrpc":"2.0","id":1,"method":"performance.importBlock","params":{params}}}"#)).unwrap()
+        };
+        assert!(block(&mut rpc, "/etc").contains("takes no file path"));
+        let home = crate::files::data_home().unwrap();
+        for folder in ["Performances", "Sounds"] {
+            let answer = block(&mut rpc, &home.join(folder).join("none").to_string_lossy());
+            assert!(answer.contains("-32005"), "{folder}: {answer}");
+        }
+        rpc.restrict(EDIT);
+        assert!(block(&mut rpc, "/etc").contains("performance.importBlock needs the library permission"));
+        rpc.restrict(1023);
         for method in ["library.install", "packages.install", "packages.addPart"] {
             let asked = format!(r#"{{"jsonrpc":"2.0","id":1,"method":"{method}","params":{{"file":"x.olib","source":"https://x","grant":{{"a":["system"]}}}}}}"#);
             assert!(call(&mut rpc, &asked).unwrap().contains("takes no grant from an app"), "{method}");

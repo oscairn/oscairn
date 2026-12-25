@@ -7,6 +7,7 @@ use super::load::{
     apart_sibling_host, off_main, parameter_refs, part_source_from, read_document, read_lock, saved_sound, scene_moves, scene_scope, scene_tempo, sibling_stand_in, sound_of,
     stand_in, text, wire_ref, zones_from, Fault, MAX_AUDIO_CHANNELS, MAX_AUDIO_CONNECTIONS,
 };
+use super::blocks::{blocks_of, read_source, BlockEntry};
 use super::super::controls::control_paths;
 use super::super::parts::{bus_ways, check_room, split_paths, BUS_VISITS, SPLIT_VISITS};
 use super::super::{
@@ -25,12 +26,14 @@ use std::sync::Arc;
 
 const CONTROL_VISITS: usize = 4096;
 
-/// One part listed by `performance.contents`.
+/// One part listed by `performance.contents`: a Sound's only one has no ID (0).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PartEntry {
     pub id: u32,
     pub name: String,
     pub bus: bool,
+    /// Its engine blocks in signal order.
+    pub blocks: Vec<BlockEntry>,
 }
 
 /// One scene listed by `performance.contents`.
@@ -45,6 +48,8 @@ pub struct SceneEntry {
 pub struct PerformanceContents {
     pub parts: Vec<PartEntry>,
     pub scenes: Vec<SceneEntry>,
+    /// The scene it was saved in, 0 for none.
+    pub scene: u32,
 }
 
 /// Result of `performance.import` (`Control::Imported`).
@@ -54,6 +59,11 @@ pub struct Imported {
     pub notes: Vec<String>,
     /// As `Installed::missing_items` (RFC 0052).
     pub missing_items: Vec<ItemDependency>,
+}
+
+/// A saved node's key, `node-` and up to seven digits: it names the folder its state is in.
+pub(super) fn valid_node_key(key: &str) -> bool {
+    key.len() <= 12 && key.strip_prefix("node-").is_some_and(|k| !k.is_empty() && k.bytes().all(|c| c.is_ascii_digit()))
 }
 
 fn next_free(name: &str, taken: impl Fn(&str) -> bool) -> String {
@@ -74,7 +84,7 @@ fn next_free(name: &str, taken: impl Fn(&str) -> bool) -> String {
     }
 }
 
-fn merge_lock(existing: &mut Vec<LockEntry>, incoming: Vec<LockEntry>) {
+pub(super) fn merge_lock(existing: &mut Vec<LockEntry>, incoming: Vec<LockEntry>) {
     for e in incoming {
         if !existing.iter().any(|x| x.format == e.format && x.id == e.id && x.version == e.version && x.platform == e.platform) {
             existing.push(e);
@@ -92,30 +102,29 @@ fn collect_keys(list: &Value, keys: &mut BTreeSet<String>) -> Result<(), String>
 }
 
 impl Session {
-    /// `Session::performanceContents`: lists the parts and scenes of a saved Performance folder.
-    pub fn performance_contents(&self, directory: &str) -> Result<PerformanceContents, String> {
-        if directory.is_empty() || directory.contains('\0') {
-            return Err(bad("invalid directory"));
-        }
-        let at = Path::new(directory);
-        let root = std::fs::canonicalize(at).map_err(|e| state::std_fs_error("canonical", &e, &[at, Path::new("")]).message)?;
-        let doc = read_document(&root)?;
-        if text(doc.member("format"))? != "oscairn.performance" || integer(field(&doc, "version")?, u32::MAX)? != 14 {
-            return Err(bad("unsupported format version"));
-        }
-        check_item_dependencies(&doc)?;
+    /// `Session::performanceContents`: lists the parts, their engine blocks and the scenes of a saved Performance's folder,
+    /// or the one part of a Sound's. The blocks only when asked for: the parts are listed of a document whose nodes are damaged.
+    pub fn performance_contents(&self, directory: &str, blocks: bool) -> Result<PerformanceContents, String> {
+        let (_, doc) = read_source(directory)?;
+        let listed = |part: &Value| if blocks { blocks_of(&doc, part) } else { Ok(Vec::new()) };
         let mut out = PerformanceContents::default();
+        if let Some(part) = doc.member("part") {
+            let name = text(Some(field(field(&doc, "info")?, "name")?))?.to_owned();
+            out.parts.push(PartEntry { id: 0, name, bus: false, blocks: listed(part)? });
+            return Ok(out);
+        }
         for p in array(field(&doc, "parts")?, 256)? {
             let id = integer(field(p, "id")?, u32::MAX)?;
             let name = text(Some(field(p, "name")?))?.to_owned();
             let bus = text(Some(field(field(p, "input")?, "kind")?))? == "bus";
-            out.parts.push(PartEntry { id, name, bus });
+            out.parts.push(PartEntry { id, name, bus, blocks: listed(p)? });
         }
         for s in array(field(&doc, "scenes")?, 256)? {
             let id = integer(field(s, "id")?, u32::MAX)?;
             let name = text(Some(field(s, "name")?))?.to_owned();
             out.scenes.push(SceneEntry { id, name });
         }
+        out.scene = doc.member("scene").map_or(Ok(0), |s| integer(s, u32::MAX))?;
         Ok(out)
     }
 
@@ -368,7 +377,7 @@ impl Session {
     }
 
     /// Session::adopt: a host made here as a node.
-    fn adopt(&mut self, name: &str, host: Arc<Host>) -> Result<u32, String> {
+    pub(super) fn adopt(&mut self, name: &str, host: Arc<Host>) -> Result<u32, String> {
         let n = self.graph.add_host(host)?;
         self.nodes.insert(n, name.to_owned());
         self.observe(n);
@@ -376,8 +385,30 @@ impl Session {
         Ok(n)
     }
 
+    /// Every sound asset a saved node requires must resolve; an optional one that does not is a notice.
+    pub(super) fn check_assets(&mut self, node: &Value) -> Result<(), String> {
+        let Some(assets) = node.member("assets") else { return Ok(()) };
+        for asset in array(assets, 65536)? {
+            fields(asset, &["library", "path", "sha256", "optional"])?;
+            let of = |k: &str| text(Some(field(asset, k)?));
+            let (library, path, sha256) = (of("library")?, of("path")?, of("sha256")?);
+            let optional = asset.member("optional").is_some() && boolean(field(asset, "optional")?)?;
+            if item_dependency(library, path, sha256, optional)?.is_some() {
+                continue; // the load rule reports model items
+            }
+            if let Err(e) = self.resolve_asset(library, path, sha256) {
+                if !optional {
+                    return Err(bad(format!("missing sound asset: {e}")));
+                }
+                let name = text(Some(field(node, "name")?))?;
+                self.performance.notices.push(format!("{name}: optional {path} unavailable, so it plays without it: {e}"));
+            }
+        }
+        Ok(())
+    }
+
     /// The import's nodes, a plugin version not here played by a newer one that sounds the same, as `read_value` has it.
-    fn add_imported_nodes(
+    pub(super) fn add_imported_nodes(
         &mut self,
         d: &Value,
         root: &Path,
@@ -435,23 +466,7 @@ impl Session {
             if only.is_some() && !keep.contains(text(Some(field(node, "key")?))?) {
                 continue;
             }
-            let Some(assets) = node.member("assets") else { continue };
-            for asset in array(assets, 65536)? {
-                fields(asset, &["library", "path", "sha256", "optional"])?;
-                let of = |k: &str| text(Some(field(asset, k)?));
-                let (library, path, sha256) = (of("library")?, of("path")?, of("sha256")?);
-                let optional = asset.member("optional").is_some() && boolean(field(asset, "optional")?)?;
-                if item_dependency(library, path, sha256, optional)?.is_some() {
-                    continue; // the load rule reports model items
-                }
-                if let Err(e) = self.resolve_asset(library, path, sha256) {
-                    if !optional {
-                        return Err(bad(format!("missing sound asset: {e}")));
-                    }
-                    let name = text(Some(field(node, "name")?))?;
-                    self.performance.notices.push(format!("{name}: optional {path} unavailable, so it plays without it: {e}"));
-                }
-            }
+            self.check_assets(node)?;
         }
         let result = (|| -> Result<(), String> {
             for siblings in [false, true] {
@@ -469,8 +484,7 @@ impl Session {
                     if only.is_some() && !keep.contains(key) {
                         continue;
                     }
-                    let digits = key.get(5..).is_some_and(|k| k.bytes().all(|c| c.is_ascii_digit()));
-                    if key.len() < 6 || key.len() > 12 || !key.starts_with("node-") || !digits || !seen.insert(key.to_owned()) {
+                    if !valid_node_key(key) || !seen.insert(key.to_owned()) {
                         return Err(bad("invalid or duplicate node key"));
                     }
                     let plugin = field(node, "plugin")?;

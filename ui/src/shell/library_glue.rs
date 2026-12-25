@@ -109,6 +109,10 @@ impl App {
                 self.go_picker_return();
                 self.on_params(|p| p.choose_item(&picker, &id, &sha256));
             }
+            library::Outcome::Source(name, path) => {
+                self.go(Screen::Chain);
+                self.on_chain(|c| c.source(&name, &path));
+            }
             library::Outcome::Reload => {
                 self.go(self.library_from.unwrap_or(Screen::Home));
                 self.send(super::Request::ReloadCheck, "performance.info", serde_json::json!({}));

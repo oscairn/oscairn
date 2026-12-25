@@ -125,6 +125,9 @@ impl Request {
     fn waited_on(&self) -> bool {
         match self {
             Request::Reopen | Request::Reload => true,
+            // A plugin loaded with its samples.
+            Request::Chain(r) => r.waited(),
+            Request::Routing(routing::Request::Add) => true,
             Request::Setlist(r) => setlist::Screen::waits(r),
             Request::LibraryApp(r) => library::Screen::waits(r),
             Request::SettingsApp(c) => settings_app::Screen::waits(c),
@@ -1455,6 +1458,12 @@ impl App {
         if let (true, Ok(answer)) = (is_meters(&request), &result) {
             let signal = answer["meters"].as_array().is_some_and(|m| m.iter().any(|x| x["peak"].as_f64().unwrap_or(0.) > 0.001));
             self.meters_answered(signal);
+        }
+        // A block added without its engine's init Sound says why, on whichever screen added it (#17).
+        if let (Request::Chain(chain::Request::Add(_) | chain::Request::Zone) | Request::Routing(routing::Request::Add), Ok(answer)) = (&request, &result) {
+            if let Some(notice) = answer["notice"].as_str() {
+                self.say(notice);
+            }
         }
         let request = match request {
             Request::Lamps => return self.lamps.answered(result.as_ref().map_err(|_| ())),
@@ -3265,6 +3274,11 @@ impl App {
                 self.scene_from = Screen::Chain;
                 self.go(Screen::Scene);
             }
+            chain::Outcome::Source => {
+                self.library.source();
+                self.go(Screen::Library);
+                self.library_from = Some(Screen::Chain);
+            }
             chain::Outcome::Stay => {}
         }
     }
@@ -3626,9 +3640,9 @@ impl App {
     }
 
     fn go_inner(&mut self, screen: Screen, picker_return: bool) {
-        // Multi-window mode: another app's screen shows in that app's window (a picker stays over the page or the Setlist).
+        // Multi-window mode: another app's screen shows in that app's window (one opened to choose for this one stays over it).
         let for_slot = self.library.picking_for_slot();
-        let picker = screen == Screen::Library && (for_slot || self.library.picking().is_some());
+        let picker = screen == Screen::Library && (for_slot || self.library.picking().is_some() || self.library.sourcing());
         if !picker && crate::windows::elsewhere(self.id, screen) {
             return;
         }

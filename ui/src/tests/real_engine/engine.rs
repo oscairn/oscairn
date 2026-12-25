@@ -43,7 +43,7 @@ pub fn refuse_supplied_socket(supplied: Option<OsString>) -> Result<(), String> 
 /// Every string a request names as a path, by the keys the engine's own table of path arguments uses.
 fn path_arguments(method: &str, params: &Value) -> Vec<String> {
     let key = match method {
-        "performance.save" | "performance.load" | "performance.prepare" | "budget.estimate" | "performance.contents" | "performance.import" | "state.save" => "directory",
+        "performance.save" | "performance.load" | "performance.prepare" | "budget.estimate" | "performance.contents" | "performance.import" | "performance.importBlock" | "state.save" => "directory",
         "performance.export" | "library.export" | "library.exportLibrary" | "library.contents" | "library.install" | "assets.import" => "file",
         "library.addFolder" | "assets.register" => "folder",
         "plugins.addBuild" | "graph.add" | "graph.replace" => "path",

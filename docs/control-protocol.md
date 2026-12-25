@@ -145,7 +145,7 @@ request members.
 | `graph.role` | `node`, `role`: one of `insertion-a`, `insertion-b`, `part-eq`, `reverb`, `variation`, `master-effect`, `master-eq`, `arpeggiator` ([RFC 0016's node roles](rfcs/0016-effects-suite.md#where-the-effects-go)), or `null` for none; `graph.get` gives each node's `role` (or `null`). An edit, saved with the node | `{"accepted":true}`; an unknown role or node is refused |
 | `graph.enable` | `node`, `enabled`: switches a plugin off or on, as scenes do. Off, it takes no new notes and no sound: notes it holds play on until released, its sound rings out and then stops (`ringing` until then). What it does with what reached it is its `offMode` (`graph.offMode`): by default what reached it passes around it in a series chain, so an effect off is bypassed, and nothing passes in a split lane, on a bus or send, or on a user wire branch. An edit, staged until commit | `{"accepted":true}` |
 | `graph.offMode` | `node`, `mode`: what the plugin does when off (issue 477), one of `bypassTrails` (what reached it passes around it, it gets silence as its input, and its tail rings out on top), `bypassNoTrails` (what reached it passes around and its output is cut at once, over a 5 ms fade) or `silent` (nothing passes and its tail rings out); `graph.get` gives each node's effective `offMode`, its own or the default where it is placed (`bypassTrails` in a series chain, `silent` in a split lane, on a bus or send, and on a user wire branch). Scenes switch a plugin off and on and leave the mode alone. An edit, staged until commit | `{"accepted":true}`; an unknown mode or node is refused |
-| `graph.add` | `path`, optional `name` and `pluginId` | numeric `node` |
+| `graph.add` | `path`, optional `name` and `pluginId` | numeric `node`; `init`, the library ID of the init Sound it started from, where its package has one; `notice`, why that Sound did not load, when it did not |
 | `graph.remove` | `node`, optional `userWires` (`remove`, the default, or `reconnect`) | `{"accepted":true}` |
 | `graph.connect`, `graph.disconnect` | `kind` (`audio` or `notes`), `from`, `to`; optional explicit audio route fields below | `{"accepted":true}` |
 | `graph.map` | `from`, `lane`, `to`, `param` | `{"accepted":true}` |
@@ -288,7 +288,10 @@ when nonempty; unnamed nodes use their numeric IDs. With sharing asked for (`OSC
 by default not, [below](#parts-sharing-one-instance)), a plugin that can share its instance between
 parts (the Basic Synth), where this Performance plays one with room, is not loaded again: the new
 node plays a new sound of that instance, as `instruments.share` makes one
-([below](#parts-sharing-one-instance)); `graph.get` lists it `shared`. IDs are not reused. Audio ports include
+([below](#parts-sharing-one-instance)); `graph.get` lists it `shared`. The node starts from its
+engine's init Sound: state, parameters, sound and samples ([which Sound that is](plugin-porting.md#the-init-sound)).
+Where that Sound does not load, the plugin starts as it does by itself and `notice` says why; one
+the device has no memory for refuses the request, as any load does. IDs are not reused. Audio ports include
 IDs, names, channel counts and flags; note ports are currently represented by counts, matching
 the graph's whole-node routing. The `input` endpoint accepts external notes and `output`
 collects audio. Connections use node names or numeric IDs; the endpoints use the numeric
@@ -839,14 +842,14 @@ listing those that would do (empty for a method apps may not call at all):
 
 A `subscribe` naming a topic outside the grant is refused whole. **No file paths from apps:** a
 method given a path on the engine's filesystem is refused (`-32008`, "takes no file path from an
-app"): `performance.save`, `.load`, `.prepare`, `.warmth`, `.contents`, `.import` and `.export`,
+app"): `performance.save`, `.load`, `.prepare`, `.warmth`, `.contents`, `.import`, `.importBlock` and `.export`,
 `budget.estimate`, `library.export`, `.exportLibrary`, `.contents`, `.install`, `.addFolder` and `.removeFolder`, `record.export`,
 `packages.list`, `.install` and `.addRepository`, `plugins.addBuild`,
 `assets.register` and `.import`, `state.save`, `sounds.prepare`'s `state` and `preset`,
 `graph.add`, `graph.replace`, a `path` value in `properties.set` and a folder's path as an
 `address` in `packages.setDeviceRepositories`' `repositories`. Nor may an app give
 `packages.install` `replace: true`: replacing what is installed is the user's choice. Allowed are a Performance's
-folder in the library (as `library.query` gives it, links and `..` resolved) to the methods that
+or Sound's folder in the library (as `library.query` gives it, links and `..` resolved) to the methods that
 read one, and a repository's `https://` or `http://` address. Items are named by their store
 identities (`library.load {id}`).
 
@@ -1407,8 +1410,11 @@ fader or name in the Performance, nor wires to or from the rest of the graph.
   a graph change, so clients refresh); undoing a model step clears it again. Preset and state
   loads, which are not undoable steps yet, do not set it. Its seat (input, output, sends,
   fader) is not the Sound's and does not. `library.query` items carry their `revision` and content `hash` (as recorded at their last save), and `version`, their document's version (RFC 0052).
-- `performance.contents` takes `{directory}` and returns `{parts,scenes}`: each part of that
-  Performance folder with its `id` there, `name` and `bus`, and each scene's `id` and `name`.
+- `performance.contents` takes `{directory}` and optional `blocks` and returns `{parts,scenes}`: each part of that
+  Performance folder with its `id` there, `name` and `bus`, and each scene's `id` and `name`. A Sound's folder is
+  taken too: one part, its `id` 0, and no scenes. With `blocks` true each part also has `blocks`, its engine blocks
+  in signal order (those in its splits' lanes included), each `{id,name,plugin,version}`, and the answer has `scene`,
+  the ID of the scene it was saved in.
   `performance.import` takes `{directory}` and optional `parts` and `scenes` (IDs from
   `performance.contents`; both absent or empty for all of it; otherwise at least one part,
   and one scene when it has any) and returns `{parts,notes,missingItems}`: the new parts' IDs, each rename or remapped port,
@@ -1416,6 +1422,16 @@ fader or name in the Performance, nor wires to or from the rest of the graph.
   and how scenes and names are handled, is in
   [RFC 0021](rfcs/0021-sounds-performances-and-library.md#importing-a-performance). One step
   to undo; refused while graph edits are staged.
+- `performance.importBlock` takes `{directory,block,part}` (a Performance's or a Sound's folder, a block's `id` from
+  `performance.contents` with `blocks`, and a part of the open Performance), optional `scene`, and one place in that part:
+  `index` (its chain's length appends), with `split` and `lane` for a lane's chain, or `replace`, the node it takes the
+  place of. It returns `{node,notes,missingItems}`: the new node, what went with the one replaced (the user's wires on it,
+  control targets on its parameters), and `missingItems` as `performance.import`'s. The block is a plain copy with no link back: its plugin at the
+  version it was saved with, its state, parameters, sound item and samples, as saved or, with `scene`, with the parameter
+  values that scene recalls, the same in every scene here. Its controls, mappings, wires, sends, role and scenes do not come,
+  and it is on whether or not it was. A block that played a sound of a shared instance comes alone, with its own sound. One
+  step to undo. Refused, with nothing changed, while graph edits are staged and for a block, scene or place that is not there, a
+  plugin or version not installed, samples missing, or no memory for it.
 - `budget.set` takes `{cpu}` and optional `memory`: the device's budget ([RFC 0025](rfcs/0025-resource-budgets.md)),
   `cpu` the share of the audio thread's time the plugins may take (0 checks nothing), `memory` in
   bytes (0 or absent: not checked). `budget.estimate` takes an optional `{directory}` (absent: the

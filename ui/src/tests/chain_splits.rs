@@ -89,7 +89,7 @@ fn a_split_is_inserted_with_its_split_and_join_plugins() {
     sent(&mut c.out);
     // A layer split needs no plugin: one request, and the commit when it answers.
     press_at(&mut c, ui, 0);
-    assert_eq!(labels(ui), ["Split here: layers", "Split here: left / right", "Split here: mid / side", "Split here: frequency bands", "Reverb"], "Split and Join are not boxes of their own");
+    assert_eq!(labels(ui), ["Split here: layers", "Split here: left / right", "Split here: mid / side", "Split here: frequency bands", "Import block...", "Reverb"], "Split and Join are not boxes of their own");
     assert!(rows(ui)[..4].iter().all(|r| r.kind == 2));
     press_at(&mut c, ui, 0);
     assert_eq!(sent(&mut c.out), [("parts.addSplit", json!({"part": 10, "index": 0, "kind": "copy"}))]);
@@ -257,8 +257,8 @@ fn lanes_and_splits_are_added_and_removed() {
     press_row(&mut c, ui, "Band 2");
     sent(&mut c.out);
     press_at(&mut c, ui, 2); // between the Pad and the split inside the lane
-    assert_eq!(labels(ui), ["Reverb"], "a lane offers no split of its own");
-    press_at(&mut c, ui, 0);
+    assert_eq!(labels(ui), ["Import block...", "Reverb"], "a lane offers no split of its own");
+    press_at(&mut c, ui, 1);
     assert_eq!(sent(&mut c.out), [("graph.add", json!({"name": "Reverb 2", "path": "/p/Reverb.clap", "pluginId": "org.verb"}))]);
     c.reply(Request::Add(1), Ok(json!({"node": 40})));
     assert_eq!(sent(&mut c.out), [("parts.insert", json!({"part": 10, "index": 1, "node": 40, "split": 5, "lane": 1}))]);
@@ -266,14 +266,14 @@ fn lanes_and_splits_are_added_and_removed() {
     // The Pad's actions: it is the first of two, so it can move later, not earlier.
     press_row(&mut c, ui, "1. Pad");
     assert_eq!(sent(&mut c.out), [("window.info", json!({"node": 4}))]);
-    assert_eq!(labels(ui), ["Parameters", "Turn off", "Presets...", "Move later", "Remove", "Routing...", "Scene controls..."]);
+    assert_eq!(labels(ui), ["Parameters", "Turn off", "Presets...", "Move later", "Remove", "Routing...", "Scene controls...", "Replace with a block..."]);
     press_row(&mut c, ui, "Move later");
     assert_eq!(sent(&mut c.out), [("parts.move", json!({"part": 10, "from": 0, "to": 1, "split": 5, "lane": 1})), ("graph.commit", json!({}))]);
     // The engine's graph now has it moved; the Pad is the second.
     let mut moved = split_graph("bands", 3);
     moved["parts"][0]["splits"][0]["lanes"][1]["chain"] = json!([{"split": 6}, 4]);
     c.graph(&moved);
-    assert_eq!(labels(ui), ["Parameters", "Turn off", "Presets...", "Move earlier", "Remove", "Routing...", "Scene controls..."], "the last of the lane cannot move later");
+    assert_eq!(labels(ui), ["Parameters", "Turn off", "Presets...", "Move earlier", "Remove", "Routing...", "Scene controls...", "Replace with a block..."], "the last of the lane cannot move later");
     press_row(&mut c, ui, "Remove");
     assert_eq!(
         sent(&mut c.out),

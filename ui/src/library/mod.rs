@@ -120,6 +120,8 @@ pub enum Outcome {
     Prompt(String, String),
     /// The picker's choice (pick.rs): an item's id and hash, both empty for the built-in.
     Picked(String, String),
+    /// The Performance or Sound a block is to be imported from (`source`): its title and folder.
+    Source(String, String),
     /// The open Performance is to be loaded again, its missing plugins installed; its screen is the one that asked.
     Reload,
 }
@@ -274,6 +276,8 @@ pub struct Screen {
     pick: Option<Pick>,
     /// Open over the Setlist to choose a Performance for a slot (issue #353): the kind the Library showed before.
     for_slot: Option<Kind>,
+    /// The chain's "Import block...": a press on an item names it as the source, and nothing else is done to it (#17).
+    sourcing: bool,
     items: Vec<Item>,
     #[cfg(test)]
     pub row_builds: std::cell::Cell<usize>,
@@ -380,6 +384,7 @@ impl Screen {
             answered: 0,
             pick: None,
             for_slot: None,
+            sourcing: false,
             items: vec![],
             #[cfg(test)]
             row_builds: Default::default(),
@@ -479,6 +484,18 @@ impl Screen {
         self.forget_list();
         self.pick = Some(pick);
         self.b.turns = true;
+    }
+
+    /// The Library opened to choose what a block is imported from: `open` then lists the Performances or the Sounds.
+    pub fn source(&mut self) {
+        self.sourcing = true;
+        if self.kind == Kind::Inactive {
+            self.kind = Kind::Performance;
+        }
+    }
+
+    pub fn sourcing(&self) -> bool {
+        self.sourcing
     }
 
     /// Whether the screen is a plugin's item picker.
@@ -584,7 +601,7 @@ impl Screen {
     /// The kinds with a tab: the inactive items' only while there are some.
     fn kinds(&self) -> &'static [Kind] {
         const WITH_INACTIVE: [Kind; 3] = [Kind::Performance, Kind::Sound, Kind::Inactive];
-        if self.inactive { &WITH_INACTIVE } else { &Kind::ALL }
+        if self.inactive && !self.sourcing { &WITH_INACTIVE } else { &Kind::ALL }
     }
 
     /// How many plugin packages are installed (`packages.installed`), as Home's line counts them.
@@ -655,6 +672,10 @@ impl Screen {
             path.push(format!("Choose {}", p.label));
             return path;
         }
+        if self.sourcing {
+            path.push("Import a block from".into());
+            return path;
+        }
         match &self.mode {
             Mode::List => path.push(self.kind.plural().to_string()),
             Mode::Edit(d) => path.extend([self.kind.plural().to_string(), format!("Edit {}", if d.name.is_empty() { "Untitled" } else { &d.name })]),
@@ -682,6 +703,7 @@ impl Screen {
         self.stack.clear();
         self.asker = false;
         self.waiting_menu = None;
+        self.sourcing = false;
         let for_slot = self.for_slot.take();
         if self.pick.take().is_some() || for_slot.is_some() {
             self.b.turns = false;
@@ -726,13 +748,18 @@ impl Screen {
         self.tag_colors.iter().find(|(t, _)| t == tag).and_then(|(_, c)| color(c))
     }
 
+    /// Whether the list is empty with nothing narrowing it, and its one row leads to the Catalog.
+    fn offers_catalog(&self) -> bool {
+        self.total == 0 && !self.filters.narrowed() && !self.sourcing
+    }
+
     /// The number of rows without constructing any of their contents.
     fn row_count(&self) -> usize {
         if self.mode == Mode::List {
             if self.pick.is_some() {
                 return 1 + if self.answered != self.generation { 1 } else { self.items.len() };
             }
-            return self.items.len() + usize::from(self.total == 0 && !self.filters.narrowed() && self.for_slot.is_none());
+            return self.items.len() + usize::from(self.offers_catalog() && self.for_slot.is_none());
         }
         self.rows().len()
     }
@@ -770,7 +797,7 @@ impl Screen {
             return Some((Row::Item(at), SettingData { tint: tint.unwrap_or_default(), tinted: tint.is_some(), detail: item.description.as_str().into(), warn: !item.unfit.is_empty(), star: item.favorite, off: item.inactive(), accessible: if item.inactive() { format!("{}, {}", item.title(), item::NEEDS_PLUGIN).into() } else { Default::default() }, reason: item.unfit.as_str().into(), fluid: true, busy: self.opening_name().is_some() && self.job.as_ref().is_some_and(|j| j.id == item.id), ..row(item.title().into(), self.detail(item), 2) }));
         }
         // Nothing of the kind and nothing narrowing it: a way to the Catalog (LibraryPane.cpp: "Browse the Catalog").
-        (at == self.items.len() && self.total == 0 && !self.filters.narrowed()).then(|| (Row::Browse, row("Browse the Catalog".into(), String::new(), 2)))
+        (at == self.items.len() && self.offers_catalog()).then(|| (Row::Browse, row("Browse the Catalog".into(), String::new(), 2)))
     }
 
     fn row_kind(&self, at: usize) -> Option<Row> {
@@ -972,7 +999,7 @@ impl Screen {
         let set = match &self.mode {
             Mode::List if self.pick.is_some() => 3,
             Mode::List if self.for_slot.is_some() => 5,
-            Mode::List if self.inactive => 4,
+            Mode::List if self.inactive && !self.sourcing => 4,
             Mode::List => 1,
             Mode::Catalog(_) => 2,
             _ => 0,
@@ -1095,7 +1122,7 @@ impl Screen {
     /// The screen's actions on the top bar.
     pub fn bar_tools(&self) -> Vec<Tool> {
         // A picker has no actions: nothing is auditioned, edited or installed from it.
-        if self.mode != Mode::List || self.pick.is_some() || self.for_slot.is_some() {
+        if self.mode != Mode::List || self.pick.is_some() || self.for_slot.is_some() || self.sourcing {
             return vec![];
         }
         let target = self.target().is_some() || self.tag_under_cursor().is_some();
@@ -1114,7 +1141,7 @@ impl Screen {
 
     /// Does bar action `i`.
     pub fn tool(&mut self, i: usize) -> Outcome {
-        let Some(act) = self.acts().get(i).copied().filter(|_| self.pick.is_none() && self.for_slot.is_none()) else { return Outcome::Stay };
+        let Some(act) = self.acts().get(i).copied().filter(|_| self.pick.is_none() && self.for_slot.is_none() && !self.sourcing) else { return Outcome::Stay };
         match act {
             Act::Audition => self.audition_toggle(),
             Act::Keep => self.stop_audition(true),
@@ -1276,6 +1303,7 @@ impl Screen {
         let Some(row) = self.row_kind(at) else { return Outcome::Stay };
         match row {
             Row::Item(i) if self.pick.is_some() || self.for_slot.is_some() => return self.items.get(i).map_or(Outcome::Stay, |i| Outcome::Picked(i.id.clone(), i.hash.clone())),
+            Row::Item(i) if self.sourcing => return self.items.get(i).map_or(Outcome::Stay, |i| Outcome::Source(i.title().to_string(), i.path.clone())),
             Row::Builtin => return Outcome::Picked(String::new(), String::new()),
             Row::Loading => {}
             Row::Item(i) => return self.item_pressed(i),

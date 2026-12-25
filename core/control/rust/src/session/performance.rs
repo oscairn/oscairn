@@ -74,6 +74,7 @@ struct Digest {
     checked: Option<Instant>,
 }
 
+mod blocks;
 mod import;
 mod load;
 mod loading;
@@ -83,6 +84,7 @@ mod prepare;
 mod sounds;
 pub(super) use load::in_room;
 
+pub use blocks::{BlockEntry, BlockPlace, ImportedBlock, NewBlock};
 pub use import::{Imported, PartEntry, PerformanceContents, SceneEntry};
 pub use loading::Loading;
 pub use missing::Missing;

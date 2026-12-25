@@ -742,7 +742,7 @@ pub(in crate::session) fn in_room<T, E>(host: &Host, room: u64, prepare: impl Fn
 
 /// `joinEngine`: prepare one node's snapshot beside an engine, discard sounds it cannot use, and
 /// reserve its first free channel and bus. A snapshot selecting more than one sound is refused.
-fn join_engine(
+pub(super) fn join_engine(
     engine: &Arc<Engine>,
     folder: &Path,
     later: bool,
@@ -970,10 +970,12 @@ fn same_tree(a: &Path, b: &Path) -> bool {
 /// stateRefusal and stateFileMissing: what a stand-in would take the place of (#331).
 /// Reads and parses `root/performance.json` with the same bounds and preflight depth as `performance.cpp`'s `document`.
 pub(super) fn read_document(root: &Path) -> Result<Value, String> {
-    let file = root.join("performance.json");
+    read_document_file(&root.join("performance.json"))
+}
+pub(super) fn read_document_file(file: &Path) -> Result<Value, String> {
     // A missing document in the C++'s own words (its file_size, MSVC's on Windows); state::read says the rest.
-    std::fs::metadata(&file).map_err(|e| state::std_fs_error("file_size", &e, &[&file]).message)?;
-    let bytes = state::read(&file, MAX_DOCUMENT).map_err(|f| f.message)?;
+    std::fs::metadata(file).map_err(|e| state::std_fs_error("file_size", &e, &[file]).message)?;
+    let bytes = state::read(file, MAX_DOCUMENT).map_err(|f| f.message)?;
     if let Some(error) = json::preflight(&bytes, 32) {
         return Err(bad(error));
     }
@@ -4747,7 +4749,7 @@ mod tests {
         );
         std::fs::write(&file, cap).unwrap();
         let session = Session::new(48000.0, 256).unwrap();
-        let error = session.performance_contents(&folder.path.to_string_lossy()).err().unwrap();
+        let error = session.performance_contents(&folder.path.to_string_lossy(), false).err().unwrap();
         assert!(error.contains("too many entries"), "{error}");
         let mut loader = Session::new(48000.0, 256).unwrap();
         let error = loader.load_performance(&folder.path.to_string_lossy(), false).unwrap_err();

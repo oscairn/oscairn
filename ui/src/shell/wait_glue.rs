@@ -135,6 +135,9 @@ impl App {
         if let Some(method) = busy {
             return Some(if crate::client::is_load(method) { ("Loading a Performance".into(), "Opening a Performance".into()) } else { ("Working".into(), "What the engine is doing".into()) });
         }
+        if self.client.waiting(|r| matches!(r, Request::Chain(r) if r.waited()) || matches!(r, Request::Routing(routing::Request::Add))).is_some() {
+            return Some(("Loading the plugin".into(), "Loading the plugin".into()));
+        }
         self.client.waiting(Request::expected).map(|_| ("Working".into(), "What the engine is doing".into()))
     }
 

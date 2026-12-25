@@ -425,7 +425,7 @@ mod tests {
             "library.exportLibrary", "library.favorite", "library.folders", "library.install",
             "library.libraries", "library.load", "library.query", "library.removeFolder",
             "library.rescan", "library.save", "library.tag", "library.types",
-            "library.uninstall", "performance.contents", "performance.export", "performance.import",
+            "library.uninstall", "performance.contents", "performance.export", "performance.import", "performance.importBlock",
             "performance.info", "performance.load", "performance.prepare", "performance.reload",
             "performance.save", "performance.setInfo", "performance.warmth", "record",
             "record.delete", "record.export", "record.exportCancel", "record.exportJob",

@@ -111,6 +111,7 @@ pub use parts::{
 };
 pub(crate) use library::asset_items_of;
 pub use library::{AssetItems, LibraryError, LibraryQueryItem, LibraryQueryResult, LibraryType};
+pub use performance::{BlockEntry, BlockPlace, ImportedBlock, NewBlock};
 pub use performance::{info_span, numeric, sha256_file, Imported, ItemDependency, Loading, LockEntry, Missing, Origin, PartEntry, PerformanceContents, PerformanceInfo, SceneEntry, SoundSaved};
 pub use plugins::{InstalledPlugin, KeptBy, UnusedPlugin};
 pub use recording::{Overrun, RecordError, RecordFrom, RecordTap, RecordUntil, RecordWhen, Take, TapKind};
@@ -1131,7 +1132,7 @@ impl Session {
         }
         let Some(at) = performance::weakly_canonical(std::path::Path::new(path)) else { return false; };
         let Some(home) = self.library.as_ref().map(|l| l.home().to_path_buf()).or_else(|| crate::files::data_home().ok()) else { return false; };
-        for root in [home.join("Performances"), home.join("Libraries")] {
+        for root in [home.join("Performances"), home.join("Sounds"), home.join("Libraries")] {
             let Some(root) = performance::weakly_canonical(&root) else { continue; };
             if at != root && at.strip_prefix(&root).is_ok() {
                 return true;

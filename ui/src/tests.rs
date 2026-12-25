@@ -1888,6 +1888,7 @@ mod pages;
 mod chain;
 mod chain_splits;
 mod chain_presets;
+mod chain_import;
 mod sounds_filters;
 mod library_fake;
 mod library;

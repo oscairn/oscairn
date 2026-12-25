@@ -107,7 +107,7 @@ are `build`, `assets`, `library`, `licenses` and `app`; a plugin package uses th
 | The plugin, one bundle per platform | `build`, required | `--build <platform>=<bundle>` | `builds` |
 | Its `Layouts/` | inside each `build` part, beside the bundle | `--layouts <folder>` | `layouts` (`layouts.zip`) |
 | The item types it declares, `Types/<package id>/*.json` | `library`, **required** | `--library <id> <version> <name> <folder>` | `examples`, or the `init` library |
-| Its init library: the Sound it starts from | `library`, required | `--library ...` | `init` |
+| Its init library: [the Sound a new block starts from](#the-init-sound) | `library`, required | `--library ...` | `init` |
 | Example Sounds and Performances | `library`, optional: the user may leave it out | `--library ... --optional` | `examples` |
 | Files the plugin reads that are not items | `assets`, required | `--assets <id> <version> <name> <folder>` | `assets` |
 | License texts and notices | `licenses` | `--license-file <file>` | `licenseFiles` |
@@ -122,6 +122,18 @@ any other an optional one.
   part of the plugin's own package, or by a package it depends on. The part may hold only `Types/`, no items.
 - **An instrument that is silent without content** ships an init library, so there is a Sound to check it with
   ([Testing](#testing)).
+
+### The init Sound
+
+A block added with the plugin starts from its init Sound (`graph.add`, issue 17). Nothing in the plugin or the package's
+manifest names it; it is found by where it is:
+
+- The library part's ID is **the package's ID and `.init`** (`org.example.synth.init` in `org.example.synth`), and the part is **required**.
+- In it, a Sound whose part holds **that plugin alone**. Of several, the one named `Init` is used, else the first by name.
+- The package has to be the one that installed the plugin, at the version that is loaded. The Sound is loaded as saved, so
+  save it again with a version whose state changed.
+
+Ship one with every engine, simple and audible (a sampler's is one waveform). A plugin without one starts as it does by itself.
 
 ### Item types and folders
 

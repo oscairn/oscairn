@@ -6,7 +6,9 @@
 //! has a window of its own, on a computer, "Open plugin window", which sends `window.show`); a press on an
 //! insert row lists what can go there: the four kinds of split (on the part's own chain only, as `insertMenu`)
 //! and the plugins the isolated scanner found (scan.rs, without Split and Join, which belong to splits), and
-//! choosing one adds it there.
+//! choosing one adds it there. "Import block..." there, and "Replace with a block..." among a plugin's actions, open the
+//! Library to choose a Performance or a Sound; its blocks are then listed (`performance.contents` with `blocks`), with the
+//! scene whose settings they come with, and choosing one copies it (`performance.importBlock`, one undo step; #17).
 //!
 //! A split is a row of the chain; a press on it lists its lanes (a lane is named Left and Right, Mid and Side,
 //! Band n, or Lane n for the layers of a copy, with its keys, level and mute or solo as the reference writes
@@ -74,6 +76,17 @@ pub enum Request {
     Presets(u64),
     /// graph.replace of a node with one of its presets.
     Replace,
+    /// performance.contents of the Performance or Sound in this folder.
+    Held(String),
+    /// performance.importBlock of the block with this name.
+    Import(String),
+}
+
+impl Request {
+    /// It loads a plugin with its sound: a wait the shell names.
+    pub fn waited(&self) -> bool {
+        matches!(self, Request::Add(_) | Request::Zone | Request::Import(_))
+    }
 }
 
 pub type Out = (Request, &'static str, Value);
@@ -89,6 +102,8 @@ pub enum Outcome {
     Routing(u64),
     /// The parameters of a plugin that scenes leave alone.
     SceneControls(u64),
+    /// The Library, to choose what a block is imported from: `source` takes it.
+    Source,
 }
 
 /// Where a chain is: the part's own, or a lane of a split.
@@ -96,6 +111,16 @@ pub enum Outcome {
 enum Place {
     Part,
     Lane(u64, usize),
+}
+
+impl Place {
+    /// The mode that lists this chain.
+    fn list(self) -> Mode {
+        match self {
+            Place::Part => Mode::List,
+            Place::Lane(s, k) => Mode::Lane(s, k),
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -112,6 +137,8 @@ enum Mode {
     Plugins(Place, usize),
     /// The presets of the plugin at this place in a chain.
     Presets(Place, usize),
+    /// The blocks of the Performance or Sound chosen (`importing`), for this chain.
+    Blocks(Place),
 }
 
 impl Mode {
@@ -119,7 +146,7 @@ impl Mode {
     fn place(self) -> Place {
         match self {
             Mode::Lane(s, l) => Place::Lane(s, l),
-            Mode::Actions(p, _) | Mode::Plugins(p, _) | Mode::Presets(p, _) => p,
+            Mode::Actions(p, _) | Mode::Plugins(p, _) | Mode::Presets(p, _) | Mode::Blocks(p) => p,
             _ => Place::Part,
         }
     }
@@ -156,6 +183,11 @@ enum Row {
     View,
     NewSplit(&'static str),
     Choose(usize),
+    ImportBlock,
+    ReplaceBlock,
+    SourceScene,
+    /// Block `1` of part `0` of the source.
+    Block(usize, usize),
     Nothing,
 }
 
@@ -172,6 +204,21 @@ struct Pending {
     kind: &'static str,
     splitter: u64,
     joiner: u64,
+}
+
+/// A block being imported: where it goes, and what it comes from once the Library said.
+#[derive(Clone, Debug, PartialEq)]
+struct Importing {
+    place: Place,
+    index: usize,
+    /// The plugin it takes the place of.
+    old: Option<u64>,
+    name: String,
+    path: String,
+    /// `performance.contents`' answer, or its refusal; null until it comes.
+    held: Result<Value, String>,
+    /// 0: as it was saved, else the place (from 1) of the scene whose settings it comes with.
+    scene: usize,
 }
 
 /// A zone being added (`add_zone`): its instrument's node, the key it starts at (None: a layer), and once its lane is made,
@@ -197,6 +244,11 @@ pub(crate) fn lane_params(part: u64, split: u64, lane: usize, l: &Value) -> Valu
         "level": l["level"].as_f64().unwrap_or(1.), "pan": l["pan"].as_f64().unwrap_or(0.),
         "mute": l["mute"].as_bool().unwrap_or(false), "solo": l["solo"].as_bool().unwrap_or(false),
     })
+}
+
+/// A block's name, or its plugin's ID where it has none.
+fn block_name(block: &Value) -> &str {
+    block["name"].as_str().filter(|n| !n.is_empty()).or_else(|| block["plugin"].as_str()).unwrap_or_default()
 }
 
 /// What a split of that kind is called.
@@ -262,6 +314,7 @@ pub struct Screen {
     /// The presets of the plugin whose presets show (uri and name), or why they could not be listed.
     presets: Vec<(String, String)>,
     presets_error: String,
+    importing: Option<Importing>,
     /// A finger on the lane's key strip, and the window's state it draws on.
     drag: Option<crate::keystrip::Drag>,
     ui: slint::Weak<Shell>,
@@ -294,6 +347,7 @@ impl Screen {
             crossovers: HashMap::new(),
             presets: vec![],
             presets_error: String::new(),
+            importing: None,
             drag: None,
             new_zone: None,
             ui: ui.as_weak(),
@@ -392,6 +446,66 @@ impl Screen {
         self.graph = graph.clone();
         self.ask_crossovers();
         self.show();
+    }
+
+    /// The Library's answer to `Outcome::Source`: what a block is imported from. Its blocks are asked for and listed.
+    pub fn source(&mut self, name: &str, path: &str) {
+        let Some(i) = self.importing.as_mut() else { return };
+        (i.name, i.path, i.held, i.scene) = (name.into(), path.into(), Ok(Value::Null), 0);
+        self.mode = Mode::Blocks(i.place);
+        self.b.reset_cursor();
+        self.out.push((Request::Held(path.into()), "performance.contents", json!({"directory": path, "blocks": true})));
+        self.show();
+    }
+
+    /// The rows of the source's blocks, each with its part's name, after the scene they come with.
+    fn block_rows(&self) -> Vec<(Row, SettingData)> {
+        let row = |label: &str, value: &str, kind: i32| SettingData { label: label.into(), value: value.into(), kind, ..Default::default() };
+        let Some(i) = &self.importing else { return vec![] };
+        let held = match &i.held {
+            Err(why) => return vec![(Row::Nothing, row(why, "", 4))],
+            Ok(Value::Null) => return vec![(Row::Nothing, SettingData { busy: true, ..row("Reading its blocks...", "", 4) })],
+            Ok(held) => held,
+        };
+        let mut rows = vec![];
+        if held["scenes"].as_array().is_some_and(|s| !s.is_empty()) {
+            let scene = i.scene.checked_sub(1).map_or("As saved", |n| held["scenes"][n]["name"].as_str().unwrap_or_default());
+            rows.push((Row::SourceScene, row("Settings from scene", scene, 0)));
+        }
+        for (p, part) in held["parts"].as_array().into_iter().flatten().enumerate() {
+            for (b, block) in part["blocks"].as_array().into_iter().flatten().enumerate() {
+                rows.push((Row::Block(p, b), row(block_name(block), part["name"].as_str().unwrap_or_default(), 2)));
+            }
+        }
+        if !rows.iter().any(|r| matches!(r.0, Row::Block(..))) {
+            rows.push((Row::Nothing, row("No blocks in it", "", 4)));
+        }
+        rows
+    }
+
+    /// `performance.importBlock` for the block chosen, into the place kept for it.
+    fn import_block(&mut self, part: usize, block: usize) {
+        let Some(i) = self.importing.take() else { return };
+        let Ok(held) = &i.held else { return };
+        let block = &held["parts"][part]["blocks"][block];
+        let mut params = json!({"directory": i.path, "block": block["id"], "part": self.id});
+        if let Some(n) = i.scene.checked_sub(1) {
+            params["scene"] = held["scenes"][n]["id"].clone();
+        }
+        match (i.old, i.place) {
+            (Some(old), _) => params["replace"] = json!(old),
+            (None, Place::Part) => params["index"] = json!(i.index),
+            (None, Place::Lane(split, lane)) => {
+                params["index"] = json!(i.index);
+                params["split"] = json!(split);
+                params["lane"] = json!(lane);
+            }
+        }
+        let name = block_name(block).to_string();
+        self.say(&format!("Importing “{name}”..."));
+        self.out.push((Request::Import(name), "performance.importBlock", params));
+        self.mode = i.place.list();
+        self.b.reset_cursor();
     }
 
     /// The scanner's answer: the plugins there are to insert.
@@ -745,6 +859,7 @@ impl Screen {
                 rows.push((Row::Remove, row("Remove".into(), String::new(), 2)));
                 rows.push((Row::Routing, row("Routing...".into(), "›".into(), 2)));
                 rows.push((Row::SceneControls, row("Scene controls...".into(), "›".into(), 2)));
+                rows.push((Row::ReplaceBlock, row("Replace with a block...".into(), "›".into(), 2)));
                 if self.windows_offered && self.windows.get(&n).copied().unwrap_or(false) {
                     rows.push((Row::View, row("Open plugin window".into(), String::new(), 2)));
                 }
@@ -759,6 +874,7 @@ impl Screen {
                 }
                 self.presets.iter().enumerate().map(|(i, (_, name))| (Row::Preset(i), row(name.clone(), String::new(), 2))).collect()
             }
+            Mode::Blocks(_) => self.block_rows(),
             Mode::Plugins(place, _) => {
                 let mut rows = Vec::new();
                 if place == Place::Part {
@@ -772,6 +888,7 @@ impl Screen {
                         }
                     }
                 }
+                rows.push((Row::ImportBlock, row("Import block...".into(), "›".into(), 2)));
                 if self.plugins.is_empty() {
                     rows.push((Row::Nothing, row(if self.scanning { "Finding plugins..." } else { "No plugins found" }.into(), String::new(), 4)));
                 }
@@ -901,6 +1018,10 @@ impl Screen {
                 lines.extend([head("Plugin"), plain(self.node(*n).and_then(|x| x["plugin"]["name"].as_str()).unwrap_or_default().to_string())]);
             }
         }
+        if let (Mode::Blocks(_), Some(i)) = (self.mode, &self.importing) {
+            lines.push(head(&format!("Import from {}", i.name)));
+            lines.extend(["The plugin comes as a copy with its", "settings and sounds; its controls,", "sends and scenes stay there."].map(|t| plain(t.into())));
+        }
         if matches!(self.mode, Mode::Presets(..)) {
             // The reference's hint over its preset button.
             lines.push(head("Reload with a preset"));
@@ -919,7 +1040,7 @@ impl Screen {
             Mode::Split(s) if self.split(s).is_none() => Mode::List,
             Mode::Lane(s, _) if self.split(s).is_none() => Mode::List,
             Mode::Lane(s, k) if self.lane(s, k).is_none() => Mode::Split(s),
-            Mode::Actions(p, _) | Mode::Plugins(p, _) | Mode::Presets(p, _) if gone(self, p) => Mode::List,
+            Mode::Actions(p, _) | Mode::Plugins(p, _) | Mode::Presets(p, _) | Mode::Blocks(p) if gone(self, p) => Mode::List,
             m => m,
         };
         if let (Mode::Actions(p, i) | Mode::Presets(p, i), Some(n)) = (self.mode, self.acting) {
@@ -950,6 +1071,7 @@ impl Screen {
                 _ => String::new(),
             },
             Mode::Plugins(..) => "Insert: choose a plugin".to_string(),
+            Mode::Blocks(_) => "Import: choose a block".to_string(),
             Mode::Presets(place, i) => match self.entries_at(place).get(i) {
                 Some(Entry::Node(n)) => format!("{}: presets", self.name_of(*n)),
                 _ => String::new(),
@@ -965,6 +1087,7 @@ impl Screen {
             Mode::Actions(..) => "Actions",
             Mode::Plugins(..) => "Plugins",
             Mode::Presets(..) => "Presets",
+            Mode::Blocks(_) => "Blocks",
         };
         self.b.show(&name, &title, noun, rows, info);
         self.show_strip();
@@ -1072,6 +1195,23 @@ impl Screen {
                 self.say(&crate::client::refusal(&e));
                 return true;
             }
+            (Request::Held(path), held) => {
+                if let Some(i) = self.importing.as_mut().filter(|i| i.path == path) {
+                    i.held = held.map_err(|e| crate::client::refusal(&e));
+                    self.show();
+                }
+            }
+            (Request::Import(name), Ok(r)) => {
+                let mut said = vec![format!("Imported “{name}”")];
+                said.extend(r["notes"].as_array().into_iter().flatten().filter_map(Value::as_str).map(String::from));
+                said.extend(r["missingItems"].as_array().filter(|m| !m.is_empty()).map(|m| format!("{} of the library items it uses not installed", m.len())));
+                self.say(&said.join("; "));
+                return true;
+            }
+            (Request::Import(_), Err(e)) => {
+                self.say(&crate::client::refusal(&e));
+                return true;
+            }
             (Request::Crossovers, Ok(r)) => {
                 for v in r["values"].as_array().into_iter().flatten() {
                     if let (Some(node), Some(param), Some(value)) = (v["node"].as_u64(), v["param"].as_u64(), v["value"].as_f64()) {
@@ -1165,6 +1305,12 @@ impl Screen {
                     self.send_lane(s, k);
                 }
             }
+            (Row::SourceScene, _) => {
+                if let Some(i) = self.importing.as_mut() {
+                    let scenes = i.held.as_ref().ok().and_then(|h| h["scenes"].as_array()).map_or(0, Vec::len);
+                    i.scene = (i.scene as i64).saturating_add(by).clamp(0, scenes as i64) as usize;
+                }
+            }
             (Row::Crossover(k), Mode::Split(s)) => {
                 let Some(at) = self.crossover_of(s, k) else { return };
                 let was = self.crossovers.get(&at).copied().unwrap_or(CROSSOVER.2);
@@ -1206,7 +1352,7 @@ impl Screen {
                 self.mode = Mode::Lane(s, k);
                 self.b.reset_cursor();
             }
-            (Row::LowKey | Row::HighKey | Row::Level | Row::Pan | Row::Crossover(_), _) => self.b.editing = !self.b.editing,
+            (Row::LowKey | Row::HighKey | Row::Level | Row::Pan | Row::Crossover(_) | Row::SourceScene, _) => self.b.editing = !self.b.editing,
             (Row::Mute | Row::Solo, Mode::Lane(s, k)) => {
                 let key = if row == Row::Mute { "mute" } else { "solo" };
                 let on = !self.lane_flag(s, k, key);
@@ -1325,6 +1471,16 @@ impl Screen {
                 self.mode = Mode::List;
                 self.b.reset_cursor();
             }
+            (Row::ImportBlock, Mode::Plugins(place, index)) | (Row::ReplaceBlock, Mode::Actions(place, index)) => {
+                let old = match entries.get(index) {
+                    Some(Entry::Node(n)) if row == Row::ReplaceBlock => Some(*n),
+                    _ => None,
+                };
+                self.importing = Some(Importing { place, index, old, name: String::new(), path: String::new(), held: Ok(Value::Null), scene: 0 });
+                self.say("");
+                return Outcome::Source;
+            }
+            (Row::Block(p, b), Mode::Blocks(_)) => self.import_block(p, b),
             (Row::Choose(p), Mode::Plugins(place, index)) => {
                 if let Some(plugin) = self.plugins.get(p).cloned() {
                     let name = self.unique_name(&plugin.name);
@@ -1371,7 +1527,7 @@ impl Screen {
                     self.mode = match self.mode {
                         Mode::Lane(s, _) => Mode::Split(s),
                         Mode::Presets(p, i) => Mode::Actions(p, i),
-                        Mode::Actions(Place::Lane(s, k), _) | Mode::Plugins(Place::Lane(s, k), _) => Mode::Lane(s, k),
+                        Mode::Actions(p, _) | Mode::Plugins(p, _) | Mode::Blocks(p) => p.list(),
                         _ => Mode::List,
                     };
                     self.b.reset_cursor();

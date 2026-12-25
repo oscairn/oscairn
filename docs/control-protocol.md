@@ -1592,7 +1592,9 @@ fader or name in the Performance, nor wires to or from the rest of the graph.
   opens in place of the open one, which stays loaded and silent while its held notes and tails
   ring out. Stopping puts back what was there, the same plugins with their state, and the tried
   plugins ring out; `keep` makes the tried item the change (a Sound's load is then one step to
-  undo). Edits made meanwhile go with the tried item. Starting another stops the one before;
+  undo). Edits made meanwhile go with the tried item, and so does a save: while a Performance is tried,
+  `library.save` writes the tried one, and stopping gives the open one back its own files. While a Sound is tried,
+  a save writes the open Performance with it, so what stopping puts back is `unsaved`. Starting another stops the one before;
   opening a Performance keeps it. With a budget set, a Performance that would not fit beside the
   open one is refused.
 - Comparing versions ([RFC 0043](rfcs/0043-moving-sounds-to-newer-plugin-versions.md#comparing-old-against-new)):
@@ -1607,7 +1609,8 @@ fader or name in the Performance, nor wires to or from the rest of the graph.
   together is refused before anything loads, naming both versions and the memory short ("needs
   both loaded at once, 4 MiB more than is free"); nothing is evicted for it. Refused (`-32602`)
   for an item that does not play `id` at `from`, a version not newer or not installed, or without
-  the claim; `audition.switch` with no compare running. A refused compare leaves nothing
+  the claim; `audition.switch` with no compare running. While side `a` plays, `library.save` and
+  `performance.save` are refused (`-32005`): they would write what was set aside as the item compared. A refused compare leaves nothing
   auditioned. A compared Performance's info, tempo and scene are side `b`'s on both sides.
 - **Exports are packages with parts** ([RFC 0050](rfcs/0050-packages-with-multiple-part-types.md#exports)):
   `performance.export`, `library.export` and `library.exportLibrary` write format 4. The export's own

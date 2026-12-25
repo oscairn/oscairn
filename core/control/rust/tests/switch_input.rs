@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! An audio input that sounds through a Performance switch (#880): what the switch begins, ends or turns up or down ramps over
 //! 5 ms, sample for sample from the last one before it, on the way straight to the outputs and through a plugin that stays.
+#![allow(clippy::indexing_slicing)]
 mod common;
 use common::*;
 use oscairn_control::session::{InputKind, PartInput, SessionAudio};

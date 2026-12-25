@@ -267,8 +267,8 @@ export component Shell inherits Window {
         visible: root.screen == 12;
     }
     grid := Grid {
-        // Part Edit's pane puts a plugin's tabs along the bottom, by the screen knobs (RFC 0051).
-        context: root.part-edit ? TabPlacement.bottom : TabPlacement.auto;
+        // A plugin's tabs go along the bottom in Part Edit's pane and wherever the device's knobs are under the screen (RFC 0051, #907).
+        context: root.part-edit || (ScreenKnobs.count > 0 && ScreenKnobs.edge == KnobEdge.bottom) ? TabPlacement.bottom : TabPlacement.auto;
         x: pane.x;
         y: root.content-top + root.edit-note-h;
         width: pane.width;

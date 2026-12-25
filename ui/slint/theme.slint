@@ -1205,7 +1205,7 @@ export component TabPages inherits Rectangle {
     in property <int> tab-place: -1;
     in property <int> sub-place: -1;
     in property <length> reserve;
-    // Where the screen puts the tabs when neither the person nor the theme says (RFC 0051): `bottom` in Part Edit's pane.
+    // Where the screen puts the tabs when neither the person nor the theme says (RFC 0051): `bottom` in Part Edit's pane and over knobs under the screen.
     in property <TabPlacement> context: TabPlacement.auto;
     callback page-picked(int);
     callback tab-picked(int);

@@ -901,8 +901,8 @@ the UI. A plugin with a layout file is drawn from the file instead. The rules:
 The fields and rules in full:
 [ui](https://github.com/oscairn/oscairn-clap/blob/main/docs/ui.md#pages-and-tabs-tab_count-tab-param_tab-draft-6-each-may-be-null).
 
-By default, where the pages and tabs go is the host's: along the bottom in Part Edit's pane, strips or rails
-elsewhere by the room there is, with the person's Tab placement setting considered
+By default, where the pages and tabs go is the host's: along the bottom in Part Edit's pane and on a
+device with its knobs under the screen, strips or rails elsewhere by the room there is, with the person's Tab placement setting considered
 ([RFC 0051](rfcs/0051-layout-widgets-and-tabs.md#the-hosts-placement-step-2)). A version 2 layout can instead declare each level's placement with `tabs.levels`
 ([Tabs](#tabs)); the plugin still says which pages and tabs it has.
 
@@ -961,8 +961,8 @@ panel plays at that moment has nothing to take up, and the page says so.
 
 ### Tabs
 
-The pages of a layout are tabs. By default the host places them: along the bottom in Part Edit's pane, and according to the
-person's Tab placement setting elsewhere. A version 2 layout can instead declare `tabs.levels` for its page levels, with
+The pages of a layout are tabs. By default the host places them: where the person's Tab placement setting
+says, and with that on Automatic along the bottom in Part Edit's pane and on a device with its knobs under the screen. A version 2 layout can instead declare `tabs.levels` for its page levels, with
 `top`, `bottom`, `left`, `right` or `host` placement; nested `pages` add the next level. The host keeps the themed tab style
 and uses its own placement when a requested one does not fit. See [Tabs in the layout format](layout-file.md#tabs). Pages can
 also draw [custom widgets](layout-widgets.md), each with a fallback.

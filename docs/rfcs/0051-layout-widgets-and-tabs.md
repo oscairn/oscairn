@@ -114,7 +114,8 @@ paths or from draft 6's `tab_count`, `tab` and `param_tab`, as now. The host dec
 | --- | --- | --- |
 | Part Edit's pane (#531) | `bottom` | the chain column is at the left and the top bar above; tabs along the bottom keep the editor's top edge in line with the column and sit by the screen knobs that play them |
 | A plugin's own desktop window | `auto` (the larger content area of `top` and `side`) | the person sizes the window; a tall narrow one wants rails, a wide one strips |
-| A full-screen plugin page on a device | `auto`, at the profile's size | as today ([ui/TABS.md](../../ui/TABS.md#placement-the-two-forms-on-the-keyboards-screen-2026-11-16)) |
+| A full-screen plugin page on a device with its knobs under the screen (`screenKnobs` at the `bottom` edge: the FANTOM-07) | `bottom` (#907) | by the screen knobs, and the same place as in Part Edit's pane |
+| A full-screen plugin page on another device | `auto`, at the profile's size | as today ([ui/TABS.md](../../ui/TABS.md#placement-the-two-forms-on-the-keyboards-screen-2026-11-16)) |
 | The DAW plugin's editor | as a desktop window | it is one ([RFC 0047](0047-daw-plugin.md)) |
 
 `bottom` is new: `TabPages` in `ui/slint/theme.slint` today draws `top` (two strips over the content) and `side`
@@ -123,9 +124,10 @@ knobs), the tabs' strip above it; `auto` stays the choice between `top` and `sid
 own, since only a context does.
 
 The context's choice is a function of the screen: the shell's `Grid` is told its context (`bottom` while Part Edit's
-chain column is beside it, else `auto`) and `params::Screen` reads the placement drawn (`grid-layout`), so every screen
+chain column is beside it or the device's knobs are under the screen, else `auto`) and `params::Screen` reads the placement drawn (`grid-layout`), so every screen
 that shows parameter pages gets it without code of its own. (Built so in #622; a plugin's own desktop window does not
-exist yet, and a page outside Part Edit's pane gets `auto`, as that window will.)
+exist yet, and a page outside Part Edit's pane gets `auto`, as that window will, but on a device with its knobs
+under the screen, #907.)
 
 **The override.** Settings, Appearance (the look page), "Tab placement": **Automatic** (the default), `top`, `side`,
 `bottom`, kept in the configuration folder's `tab-placement.txt` ([ui/SETTINGS-APP.md](../../ui/SETTINGS-APP.md) A8).

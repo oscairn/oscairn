@@ -150,7 +150,7 @@ details and their visibility rules are a page of elements' own, at whatever leve
 
 The `tabs` block is version 2's. Nothing in it is required: a file without it, or a level without a `placement`, gets the host's
 placement, which follows the person's Tab placement setting (Settings, Appearance) and otherwise the
-screen (along the bottom in Part Edit's pane; strips on top or rails at the left, whichever leaves the
+screen (along the bottom in Part Edit's pane and on a device with its knobs under the screen; strips on top or rails at the left, whichever leaves the
 controls more room, elsewhere). `levels` names the levels in order, the first the pages: at most
 three, and no more than the file's pages have. A level's `placement` is `top`, `bottom`, `left`,
 `right` or `host`, and a layout that places a level itself takes it over the person's setting

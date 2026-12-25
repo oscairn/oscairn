@@ -968,7 +968,7 @@ export component Grid inherits Rectangle {
     // The sections' gap (none in a theme whose sections join); a heading's height (ParameterGrid's).
     property <length> gap: Theme.gap-between(Theme.gap);
     property <length> heading: 28px;
-    // Where the screen is (RFC 0051): Part Edit's pane says `bottom`; elsewhere `auto`.
+    // Where the screen is (RFC 0051): Part Edit's pane and a device with its knobs under the screen say `bottom`; elsewhere `auto`.
     in property <TabPlacement> context: TabPlacement.auto;
     // The tabs' placement: the person's or the theme's choice, else the context's, else the one that leaves the content the
     // larger area (TabPages).

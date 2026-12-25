@@ -53,7 +53,8 @@ So the family has three users today: the parameter pages (two levels), and Play'
 - The arrangement (RFC 0051 step 2, #622): the person's Tab placement (Settings, Appearance: Automatic, Top, Side, Bottom;
   `Theme.tab-placement-setting`) when it is not Automatic, else the theme's `tabPlacement` (THEME.md) when it is not `auto`,
   else the screen's context (`TabPages.context`): **`bottom` in Part Edit's pane** (the shell's Grid is told so while the
-  chain column is beside it), `auto` elsewhere (a full page, a desktop window). `top` two strips, `side` two rails, `auto`
+  chain column is beside it) **and on a device with its knobs under the screen** (the profile's `screenKnobs` at the `bottom`
+  edge, as the FANTOM-07's, #907), `auto` elsewhere (a desktop window, a full page on another device). `top` two strips, `side` two rails, `auto`
   whichever of the two leaves the content the larger area at the size at hand (two strips where they are equal: a plugin of
   one page; `auto` never picks `bottom`). `bottom` docks two strips flush along the bottom of the area, each the full width
   and 0.77 of a touch target tall, the pages' lowest (nearest the screen knobs) and the tabs' over it, the joined docked

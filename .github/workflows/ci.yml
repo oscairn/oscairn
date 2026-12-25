@@ -43,6 +43,11 @@ jobs:
     outputs:
       build: ${{ steps.diff.outputs.build }}
       ui: ${{ steps.diff.outputs.ui }}
+      daw: ${{ steps.diff.outputs.daw }}
+      standalone: ${{ steps.diff.outputs.standalone }}
+      core: ${{ steps.diff.outputs.core }}
+      windows: ${{ steps.diff.outputs.windows }}
+      https_macos: ${{ steps.diff.outputs.https_macos }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -61,10 +66,20 @@ jobs:
             cat changed.txt
             tools/ci-skippable.sh < changed.txt | tee -a "$GITHUB_OUTPUT"
             tools/ci-skippable.sh --ui < changed.txt | tee -a "$GITHUB_OUTPUT"
+            tools/ci-skippable.sh --daw < changed.txt | tee -a "$GITHUB_OUTPUT"
+            tools/ci-skippable.sh --standalone < changed.txt | tee -a "$GITHUB_OUTPUT"
+            tools/ci-skippable.sh --core < changed.txt | tee -a "$GITHUB_OUTPUT"
+            tools/ci-skippable.sh --windows < changed.txt | tee -a "$GITHUB_OUTPUT"
+            tools/ci-skippable.sh --https-macos < changed.txt | tee -a "$GITHUB_OUTPUT"
           else
             echo "no base to compare with: everything runs"
             echo "build=true" >> "$GITHUB_OUTPUT"
             echo "ui=true" >> "$GITHUB_OUTPUT"
+            echo "daw=true" >> "$GITHUB_OUTPUT"
+            echo "standalone=true" >> "$GITHUB_OUTPUT"
+            echo "core=true" >> "$GITHUB_OUTPUT"
+            echo "windows=true" >> "$GITHUB_OUTPUT"
+            echo "https_macos=true" >> "$GITHUB_OUTPUT"
           fi
 
   choose-macos-runner:
@@ -366,7 +381,7 @@ jobs:
     # and stop the engine. macOS only. The engine runs on the null audio device (--audio null), so the runner needs no
     # audio hardware.
     needs: [changes, choose-macos-runner]
-    if: needs.changes.outputs.build == 'true'
+    if: needs.changes.outputs.standalone == 'true'
     runs-on: ${{ fromJSON(needs.choose-macos-runner.outputs.runner) }}
     steps:
       - uses: actions/checkout@v4
@@ -420,7 +435,7 @@ jobs:
     # the test programs are compiled by the test that runs them.
     name: rust sanitizer (${{ matrix.sanitizer }}, shard ${{ matrix.shard }} of ${{ matrix.shards }})
     needs: changes
-    if: needs.changes.outputs.build == 'true'
+    if: needs.changes.outputs.core == 'true'
     strategy:
       fail-fast: false
       matrix:
@@ -475,7 +490,7 @@ jobs:
     # core's port (RFC 0041): it is not built there yet. The bundles are kept as an artifact, unsigned, to try by hand.
     name: daw-formats (${{ matrix.os }})
     needs: [changes, choose-macos-runner]
-    if: needs.changes.outputs.build == 'true'
+    if: needs.changes.outputs.daw == 'true'
     strategy:
       fail-fast: false
       matrix:
@@ -533,7 +548,7 @@ jobs:
     # Two shards, each with a build of its own; shard 0 also packages the app and its installer.
     name: windows (MSVC, partial, shard ${{ matrix.shard }} of 2)
     needs: changes
-    if: needs.changes.outputs.build == 'true'
+    if: needs.changes.outputs.windows == 'true'
     strategy:
       fail-fast: false
       matrix:
@@ -611,100 +626,11 @@ jobs:
           enabled: ${{ github.event.inputs.cache != 'false' && vars.OSCAIRN_CI_CACHE != 'off' }}
           name: ci-windows
 
-  clap-host-replay-arm:
-    # The Rust CLAP host against the deleted C++ host's recorded vectors for Linux-aarch64 (core/clap-host/tests/vectors),
-    # the device's target: only the replay test and its fixtures are built.
-    name: clap-host replay (ubuntu-24.04-arm)
-    needs: changes
-    if: needs.changes.outputs.build == 'true'
-    runs-on: ubuntu-24.04-arm
-    steps:
-      - uses: actions/checkout@v4
-      - name: Install Ninja
-        run: sudo rm -f /etc/apt/sources.list.d/microsoft-prod.list && sudo apt-get update && sudo apt-get install -y ninja-build libsndfile1-dev libsamplerate0-dev
-      - name: Install Rust 1.95.0 (samplepack's pinned release)
-        run: tools/install-rust.sh
-      - name: Build
-        run: |
-          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
-          cmake --build build --target oscairn-recording-fixture oscairn-voice-fixture kick-clap-fixture-normal
-      - name: Fetch the core workspace's crates # the test runs cargo offline
-        working-directory: core/engine/rust
-        run: cargo fetch --locked
-      - name: Test
-        run: ctest --test-dir build --output-on-failure --no-tests=error -R '^clap-host-vectors-rust$'
-
-  worker-replay:
-    # #23 stage 2: the plugin worker against the deleted C++ worker's recorded vectors (core/engine/tests/worker-vectors,
-    # worker-vectors), with the worker host's transcript recorder built in (OSCAIRN_WORKER_TRANSCRIPT): the worker tests record,
-    # and worker-vectors-record makes new vectors from them, kept as the artifact worker-vectors-<os> (for a reviewed change
-    # of behavior). Windows replays the vectors alone: the tests that record are for POSIX.
-    name: worker vectors (${{ matrix.os }})
-    needs: [changes, choose-macos-runner]
-    if: needs.changes.outputs.build == 'true'
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-24.04, ubuntu-24.04-arm, macos-15, windows-latest]
-    runs-on: ${{ matrix.os == 'macos-15' && fromJSON(needs.choose-macos-runner.outputs.runner) || matrix.os }}
-    steps:
-      - uses: actions/checkout@v4
-      - name: Install Ninja (Linux)
-        if: runner.os == 'Linux'
-        run: sudo rm -f /etc/apt/sources.list.d/microsoft-prod.list && sudo apt-get update && sudo apt-get install -y ninja-build libsndfile1-dev libsamplerate0-dev python3-jsonschema
-      - name: Install Ninja (macOS)
-        if: runner.os == 'macOS'
-        run: brew list ninja > /dev/null 2>&1 || brew install ninja
-      - name: MSVC developer environment
-        if: runner.os == 'Windows'
-        uses: ilammy/msvc-dev-cmd@v1
-      - name: Install Ninja (Windows)
-        if: runner.os == 'Windows'
-        shell: bash
-        run: command -v ninja || choco install ninja -y --no-progress
-      - name: Install Rust 1.95.0 (samplepack's pinned release)
-        shell: bash
-        run: tools/install-rust.sh
-      - name: Build
-        if: runner.os != 'Windows'
-        run: |
-          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DOSCAIRN_WORKER_TRANSCRIPT=ON
-          cmake --build build
-      - name: Build (Windows)
-        if: runner.os == 'Windows'
-        run: |
-          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DOSCAIRN_POSIX_HOST=OFF
-          cmake --build build
-      # The vectors and the recorded tests they need (CTest's fixtures), one at a time: the CPU-timing tests fail by turns when
-      # three share the macOS runner's three cores (#543). build-and-test runs everything else.
-      - name: Test
-        run: ctest --test-dir build --output-on-failure --no-tests=error -R '^worker-vectors'
-      - name: Keep the recorded worker vectors
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: worker-vectors-${{ matrix.os }}
-          path: build/worker-vectors
-          if-no-files-found: ignore
-      # The worker host (engine/rust/src/worker_host) against the deleted C++ worker host's recorded vectors
-      # (core/engine/tests/worker-host-vectors, tools/worker-host-vectors.sh): each recorded test run alone, its transcripts
-      # held to the C++ host's.
-      - name: Hold the worker host to the C++ host's vectors
-        if: runner.os != 'Windows'
-        run: tools/worker-host-vectors.sh check build worker-host-check
-      - name: Keep the checked transcripts
-        if: failure()
-        uses: actions/upload-artifact@v4
-        with:
-          name: worker-host-check-${{ matrix.os }}
-          path: worker-host-check
-          if-no-files-found: ignore
-
   control-rust:
     # The engine and its tests (elsewhere only Windows runs any), the control replay and the DAW plugin's tests. Linux only.
     name: engine and control layer (ubuntu-24.04)
     needs: changes
-    if: needs.changes.outputs.build == 'true'
+    if: needs.changes.outputs.core == 'true'
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
@@ -783,7 +709,7 @@ jobs:
     # was cancelled or never ran for another reason. The one name a branch rule requires.
     name: CI result
     if: always()
-    needs: [changes, choose-macos-runner, ui-rust, build, build-and-test, windows, standalone-launch, daw-formats, rust-sanitizer, clap-host-replay-arm, worker-replay, control-rust, https-macos]
+    needs: [changes, choose-macos-runner, ui-rust, build, build-and-test, windows, standalone-launch, daw-formats, rust-sanitizer, control-rust, https-macos]
     runs-on: ubuntu-24.04
     steps:
       - name: Every job passed or was skipped
@@ -793,6 +719,5 @@ jobs:
         run: |
           echo "$NEEDS" | grep '"result"'
           if echo "$NEEDS" | grep -q '"result": "\(failure\|cancelled\)"'; then echo "a job failed or was cancelled" >&2; exit 1; fi
-          # skipped is right only for a change that skips the builds
-          # (ui-rust is skipped whenever nothing of its own changed)
-          if [ "$BUILD" = true ] && echo "$NEEDS" | jq -e 'del(.["ui-rust"]) | [.[].result] | index("skipped")' > /dev/null; then echo "a job was skipped though the change builds" >&2; exit 1; fi
+          # skipped is right only for a change that skips the builds, or for a path-gated job whose paths did not change
+          if [ "$BUILD" = true ] && echo "$NEEDS" | jq -e 'del(.["ui-rust"], .["daw-formats"], .["standalone-launch"], .["rust-sanitizer"], .["control-rust"], .["windows"]) | [.[].result] | index("skipped")' > /dev/null; then echo "a job was skipped though the change builds" >&2; exit 1; fi

@@ -8,6 +8,11 @@
 #   tools/ci-skippable.sh            names on stdin: build=true|false (the core builds)
 #   tools/ci-skippable.sh --ui       names on stdin: ui=true|false (the ui-rust job: ui/, what ui/build.rs embeds
 #                                    from hosts/common/profiles and themes, hosts/standalone/icons, and .github/, the workflow itself)
+#   tools/ci-skippable.sh --daw      names on stdin: daw=true|false (daw-formats: hosts/plugin-*, core/, build system)
+#   tools/ci-skippable.sh --standalone names on stdin: standalone=true|false (standalone-launch: ui/, hosts/standalone/, hosts/common/, core/, build system)
+#   tools/ci-skippable.sh --core     names on stdin: core=true|false (rust-sanitizer & control-rust: core/, hosts/audio/, docs/*.json, build system)
+#   tools/ci-skippable.sh --windows  names on stdin: windows=true|false (windows MSVC: skips Linux/FANTOM-only, ui-only, and docs-only changes)
+#   tools/ci-skippable.sh --https-macos names on stdin: https_macos=true|false (macOS trusted-cert HTTPS: HTTP/TLS/repository code and Cargo manifests)
 #   tools/ci-skippable.sh --self-test
 set -eu
 
@@ -28,10 +33,59 @@ decide_ui() {
     END { print (n == 0 || ui) ? "ui=true" : "ui=false" }'
 }
 
-if [ "${1:-}" = "--ui" ]; then decide_ui; exit; fi
+decide_daw() {
+  awk 'BEGIN { n = 0; v = 0 }
+    NF == 0 { next }
+    { n++ }
+    $0 ~ /^hosts\/plugin-/ || $0 ~ /^core\// || $0 ~ /^CMakeLists\.txt$/ || $0 ~ /^cmake\// || $0 ~ /^tools\// || $0 ~ /^\.github\// { v = 1 }
+    END { print (n == 0 || v) ? "daw=true" : "daw=false" }'
+}
+
+decide_standalone() {
+  awk 'BEGIN { n = 0; v = 0 }
+    NF == 0 { next }
+    { n++ }
+    $0 ~ /^ui\// || $0 ~ /^hosts\/(standalone|common)\// || $0 ~ /^core\// || $0 ~ /^CMakeLists\.txt$/ || $0 ~ /^cmake\// || $0 ~ /^tools\// || $0 ~ /^\.github\// { v = 1 }
+    END { print (n == 0 || v) ? "standalone=true" : "standalone=false" }'
+}
+
+decide_core() {
+  awk 'BEGIN { n = 0; v = 0 }
+    NF == 0 { next }
+    { n++ }
+    $0 ~ /^core\// || $0 ~ /^hosts\/audio\// || $0 ~ /^docs\/.*\.json$/ || $0 ~ /^CMakeLists\.txt$/ || $0 ~ /^cmake\// || $0 ~ /^tools\// || $0 ~ /^\.github\// { v = 1 }
+    END { print (n == 0 || v) ? "core=true" : "core=false" }'
+}
+
+decide_windows() {
+  awk 'BEGIN { n = 0; v = 0 }
+    NF == 0 { next }
+    { n++ }
+    $0 ~ /\.md$/ || $0 ~ /^notes\// || $0 ~ /^\.trail\// || $0 ~ /^docs\/images\// || $0 ~ /^os\// || $0 ~ /^hosts\/(fantom|linux)/ || $0 ~ /^ui\// { next }
+    { v = 1 }
+    END { print (n == 0 || v) ? "windows=true" : "windows=false" }'
+}
+
+decide_https_macos() {
+  awk 'BEGIN { n = 0; v = 0 }
+    NF == 0 { next }
+    { n++ }
+    $0 ~ /^core\/control\/rust\/src\/files\/web/ || $0 ~ /^core\/control\/rust\/src\/rpc\/repo/ || $0 ~ /^core\/(control\/rust\/)?Cargo\.(toml|lock)$/ || $0 ~ /^hosts\/audio\/rust\// || $0 ~ /^\.github\/workflows\/ci\.yml$/ { v = 1 }
+    END { print (n == 0 || v) ? "https_macos=true" : "https_macos=false" }'
+}
+
+case "${1:-}" in
+  --ui) decide_ui; exit ;;
+  --daw) decide_daw; exit ;;
+  --standalone) decide_standalone; exit ;;
+  --core) decide_core; exit ;;
+  --windows) decide_windows; exit ;;
+  --https-macos) decide_https_macos; exit ;;
+esac
 
 if [ "${1:-}" = "--self-test" ]; then
-  checkui() { [ "$(printf '%s\n' "$2" | decide_ui)" = "ui=$1" ] || { echo "self-test failed (ui): $2 gave the wrong answer" >&2; exit 1; }; }
+  check_fn() { [ "$(printf '%s\n' "$3" | "$1")" = "$2" ] || { echo "self-test failed ($1): $3 gave $(printf '%s\n' "$3" | "$1"), expected $2" >&2; exit 1; }; }
+  checkui() { check_fn decide_ui "ui=$1" "$2"; }
   checkui true 'ui/src/main.rs'
   checkui true 'hosts/common/themes/default/theme.json'
   checkui true '.github/workflows/ci.yml'
@@ -39,7 +93,27 @@ if [ "${1:-}" = "--self-test" ]; then
   checkui true 'hosts/standalone/icons/undo-2.svg'
   checkui false 'docs/releasing.md'
   checkui true ''
-  check() { [ "$(printf '%s\n' "$2" | decide)" = "build=$1" ] || { echo "self-test failed: $2 gave the wrong answer" >&2; exit 1; }; }
+  check_fn decide_daw 'daw=true' 'hosts/plugin-clap/rust/src/lib.rs'
+  check_fn decide_daw 'daw=true' 'core/engine/rust/src/graph.rs'
+  check_fn decide_daw 'daw=false' 'ui/src/main.rs'
+  check_fn decide_daw 'daw=false' 'os/fantom/go.sh'
+  check_fn decide_standalone 'standalone=true' 'ui/src/main.rs'
+  check_fn decide_standalone 'standalone=true' 'hosts/standalone/main.rs'
+  check_fn decide_standalone 'standalone=false' 'hosts/plugin-clap/rust/src/lib.rs'
+  check_fn decide_standalone 'standalone=false' 'os/fantom/go.sh'
+  check_fn decide_core 'core=true' 'core/engine/rust/src/graph.rs'
+  check_fn decide_core 'core=true' 'hosts/audio/rust/src/lib.rs'
+  check_fn decide_core 'core=false' 'ui/src/main.rs'
+  check_fn decide_core 'core=false' 'hosts/plugin-clap/rust/src/lib.rs'
+  check_fn decide_windows 'windows=true' 'core/engine/rust/src/graph.rs'
+  check_fn decide_windows 'windows=false' 'ui/src/main.rs'
+  check_fn decide_windows 'windows=false' 'os/fantom/go.sh'
+  check_fn decide_windows 'windows=false' 'hosts/fantom/panel.rs'
+  check_fn decide_https_macos 'https_macos=true' 'core/control/rust/src/files/web.rs'
+  check_fn decide_https_macos 'https_macos=true' 'core/Cargo.lock'
+  check_fn decide_https_macos 'https_macos=false' 'ui/src/main.rs'
+  check_fn decide_https_macos 'https_macos=false' 'core/engine/rust/src/graph.rs'
+  check() { check_fn decide "build=$1" "$2"; }
   check false 'docs/releasing.md'
   check false 'README.md
 .trail/cache/x.md

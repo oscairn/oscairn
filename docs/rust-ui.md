@@ -264,7 +264,7 @@ At its right end the bar also has (#68):
 
 `switcher.rs`, `slint/switcher.slint`, `shell/switcher_glue.rs` (#274): the open apps as a list over the screen, the one
 used last first, opened by the icon beside Back on every screen's bar, Home's included, and by a panel button whose map says
-`navigate` `apps` (a second press puts it away; no FANTOM button is mapped to it yet). The list is `memory.state`'s `recent`,
+`navigate` `apps` (a second press puts it away; on the FANTOM it is MENU, which the engine counts itself, as it is not on the panel's bus). The list is `memory.state`'s `recent`,
 with `running`'s `reason` and `locked`, read as it opens, after each thing done in it, and with every later `memory.state`.
 
 | Row | Drawn |

@@ -1492,8 +1492,9 @@ The app passes it to the engine it starts, and `engine-args.py` to the headless 
 (`--input-keys gpio-keys --input-key-map 139=menu,152=tempo,157=write`). What they do, in the
 Rust control layer: **TEMPO** opens the Rust UI's tempo popup and taps the tempo there
 ([control protocol](control-protocol.md), `controllers.get`'s `tempo`), and its lamp blinks on the beat while the
-transport plays; **SHIFT + WRITE** reloads the open Performance from its saved files, asking first when it has
-unsaved edits (Reload fresh, `performance.reload`). WRITE alone and MENU play nothing yet
+transport plays; **MENU** opens the [app switcher](rust-ui.md#the-app-switcher) and puts it away
+(`controllers.get`'s `apps`); **SHIFT + WRITE** reloads the open Performance from its saved files, asking first when it has
+unsaved edits (Reload fresh, `performance.reload`). WRITE alone plays nothing yet
 ([What it does not do yet](#what-it-does-not-do-yet)). Tested
 on `struct input_event` records through a pipe (`input_keys.rs` in `devices-bmc-link-rust`, Linux; the unit's kernel
 has no uinput); not yet run on the unit. MENU held at power-on is still read on its own, by
@@ -1898,7 +1899,7 @@ on the display; `--engine-only` the engine alone.
 4. **The panel and the slider without the app:** `./oscairn-fantom-start --engine-only`, hold a
    key and move slider 1 to the top, then down: the Synth part's level follows from the top on.
    The engine's log should say `control groups from the profile fantom-07`. Press WRITE, MENU
-   and TEMPO: nothing is played by them yet, and nothing about them should be logged. Run
+   and TEMPO: nothing about them should be logged. Run
    `oscairn-panel-dump` beside the engine and stop it: the holder's log
    (`var/oscairn/log/oscairn-panel-holder.log`) should show one reader attaching and, as it
    stops, `a reader detached` at once, not at the next message. Push E1 to E6 in the dump: each

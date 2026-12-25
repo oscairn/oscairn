@@ -1565,6 +1565,9 @@ impl Session {
                 c.navigation.insert("tempoAt".to_owned(), at);
             }
             "tempo" => {}
+            // The app switcher (#274): not on the panel's bus, so no panel map gives it a `navigate`.
+            "menu" if press => *c.navigation.entry("apps".to_owned()).or_insert(0) += 1,
+            "menu" => {}
             // Back to what was written: the UI reloads the Performance, asking first when there are unsaved edits (#333).
             "write" if c.shift && press => *c.navigation.entry("reload".to_owned()).or_insert(0) += 1,
             "shift" => {
@@ -2349,6 +2352,20 @@ mod tests {
         session.controller_control("shift", switch(0.0));
         assert!(!session.controller_control("write", switch(1.0)), "SHIFT let go");
         assert_eq!(get(&session, "reload"), Some(1));
+        Ok(())
+    }
+
+    /// MENU opens the app switcher (#274): each press is counted, in list mode too, and a release is not.
+    #[test]
+    fn menu_is_counted_as_the_app_switchers_button() -> Result<(), String> {
+        let mut session = Session::new(48_000.0, 128)?;
+        let switch = |value| ControlInput { kind: InputKind::Switch, value };
+        for (lists, presses) in [(false, 1), (true, 2)] {
+            session.set_control_view(ControlView { lists: Some(lists), ..ControlView::default() })?;
+            assert!(session.controller_control("menu", switch(1.0)));
+            assert!(!session.controller_control("menu", switch(0.0)), "a release does nothing");
+            assert_eq!(session.controller_state().navigation.get("apps"), Some(&presses));
+        }
         Ok(())
     }
 

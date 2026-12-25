@@ -68,6 +68,7 @@ mod settings_app;
 mod settings_apps;
 mod settings_audio;
 mod settings_backup;
+mod settings_link;
 mod settings_controllers;
 mod settings_diagnostics;
 mod settings_keys;

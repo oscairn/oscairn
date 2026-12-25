@@ -154,6 +154,15 @@ screen and the other way round.
 | C9 | 1 | U | A Clock out switch per MIDI output, after the inputs: on, the output sends the transport's tempo, Start, Stop and Song Position (the engine sends them together, RFC 0012); a press is one `transport.set {clockOutputs: [...]}` of the outputs' device rules (as a part's MIDI out picks them), shown as the engine keeps them; the output list comes in `status` `midiOutputs` | `Session` (`transport.set` `clockOutputs`) | `transport.get` `clockOutputs`, `transport.set {clockOutputs}`, `status` `midiOutputs` | press toggles | [x] src/settings_controllers.rs; tests/settings.rs `a_clock_out_switch_turns_an_output_in_the_clocks_set`, tests/settings_controllers.rs `outputs_read_the_status_and_the_clocks_set` |
 | C10 | 1 | U | Keep the tempo (#471), the last row, with no port connected too: on, opening another Performance keeps the tempo that plays; faint until the engine says which it is, a refusal said beside it | none (new) | `settings.keepTempo {}`, `settings.keepTempo {keep}` | press toggles | [x] tests/settings.rs `keep_the_tempo_is_turned_on_the_last_row` |
 
+## L. Ableton Link (kind U; RFC 0012 step 3, RFC 0039)
+
+| # | Cut | Kind | Item | Ref | Request or file | No touch | Status |
+|---|---|---|---|---|---|---|---|
+| L1 | 2 | U | A switch per network interface, all off at first; the loopback is "This device's own apps"; one chosen that is not there now stays listed and says so | RFC 0039, "Per interface" | `link.get`; `link.set {interfaces}` | press toggles | [x] src/settings_link.rs; tests/settings.rs `link_is_turned_on_per_interface` |
+| L2 | 2 | U | Share start and stop: a switch, off | RFC 0012 | `link.set {startStopSync}` | press toggles | [x] tests/settings.rs `link_is_turned_on_per_interface` |
+| L3 | 2 | U | Others connected: how many, read when the page opens, once two seconds after a change, and by a press; nothing at rest | `link.get` `peers` | `link.get` | a press reads again | [x] tests/settings.rs `link_is_turned_on_per_interface`; tests/settings_shell.rs `every_page_by_panel_moves_is_idle_at_rest` |
+| L4 | 2 | U | The panel says that Link has no password and anyone on the network can change the tempo; a refusal is said in the danger color, an engine without Link is one faint row | RFC 0039, "Unauthenticated services are labeled so" | - | - | [x] tests/settings.rs `link_is_turned_on_per_interface`, `an_engine_without_link_says_so` |
+
 ## R. Package repositories (kind U)
 
 | # | Cut | Kind | Item | Ref | Request or file | No touch | Status |

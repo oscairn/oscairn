@@ -167,7 +167,9 @@ Any Link peer on a network can change the session's tempo, and every peer follow
 Wi-Fi that means any phone running a Link app. Link stays off by default and is chosen per
 interface like the rest; the setting says that any device on that network can change the tempo.
 Whether Oscairn offers a "follow only on this network, lead on that one" choice is
-[open](#open-questions).
+[open](#open-questions). Built that way in
+[RFC 0012 step 3](0012-sync-external-midi-and-multi-device.md#step-3-status), without the firewall rule and
+the top bar's indicator, which wait for steps 2 and 5.
 
 ### The OSC bridge and RFC 0026
 

@@ -309,6 +309,7 @@ impl AudioSink for Player {
             if offset == 0 && panic {
                 session.panic_input();
             }
+            session.set_heard_at(start.saturating_add((f64::from(offset) * 1e9 / rate + latency) as i64));
             // A panic in the graph costs its block, silent, never the device's thread.
             let played = catch_unwind(AssertUnwindSafe(|| {
                 session.process_with(from, to, frames, &state.events[..count], &state.clocks[..clocks], &notes.sources[..count])

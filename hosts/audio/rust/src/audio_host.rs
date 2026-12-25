@@ -100,6 +100,7 @@ impl AudioEngine {
         let midi = Midi::new(player.shared.clone(), session.controller_midi_input(), surfaces.input(), readers::keyboard_inputs(&config), raw)?;
         devices.start().map_err(|e| format!("the audio device did not start: {e}"))?;
         devices.settle(&mut session);
+        session.open_link();
         let midi_generation = if midi_ports { devices.backend.midi_generation() } else { 0 };
         let devices = Arc::new(Mutex::new(devices));
 

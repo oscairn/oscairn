@@ -275,6 +275,66 @@ mod unix {
         Ok(count)
     }
 
+    /// The network interfaces that are up with an IPv4 address: each one's name and address.
+    pub fn interfaces() -> io::Result<Vec<(String, std::net::Ipv4Addr)>> {
+        let mut first = std::ptr::null_mut();
+        // SAFETY: getifaddrs makes a list, or fails and makes none.
+        if unsafe { libc::getifaddrs(&mut first) } != 0 {
+            return Err(io::Error::last_os_error());
+        }
+        let (mut found, mut at) = (Vec::new(), first);
+        // SAFETY: a node of the list, which lives until freeifaddrs below; its name is a C string and its address, where it
+        // has one, is as long as its family says.
+        while let Some(i) = unsafe { at.as_ref() } {
+            at = i.ifa_next;
+            let running = i.ifa_flags & libc::IFF_RUNNING as libc::c_uint != 0;
+            if running && !i.ifa_addr.is_null() && unsafe { i32::from((*i.ifa_addr).sa_family) } == libc::AF_INET {
+                let address = unsafe { i.ifa_addr.cast::<libc::sockaddr_in>().read_unaligned() }.sin_addr.s_addr;
+                let name = unsafe { std::ffi::CStr::from_ptr(i.ifa_name) };
+                found.push((name.to_string_lossy().into_owned(), std::net::Ipv4Addr::from(address.to_ne_bytes())));
+            }
+        }
+        // SAFETY: the list made above, freed once.
+        unsafe { libc::freeifaddrs(first) };
+        Ok(found)
+    }
+
+    fn option(socket: Raw, level: libc::c_int, name: libc::c_int, value: u32) -> io::Result<()> {
+        // SAFETY: `socket` is open; every option set here takes four bytes.
+        let set = unsafe { libc::setsockopt(socket, level, name, (&value as *const u32).cast(), 4) };
+        if set == 0 { Ok(()) } else { Err(io::Error::last_os_error()) }
+    }
+
+    /// Multicast from `socket` leaves by the interface at `address`.
+    pub fn multicast_from(socket: &std::net::UdpSocket, address: std::net::Ipv4Addr) -> io::Result<()> {
+        option(raw(socket), libc::IPPROTO_IP, libc::IP_MULTICAST_IF, u32::from_ne_bytes(address.octets()))
+    }
+
+    /// A UDP socket at `port` of every address, which other programs may listen at too; of multicast, only of the groups it
+    /// joins itself.
+    pub fn shared_udp(port: u16) -> io::Result<std::net::UdpSocket> {
+        // SAFETY: socket has no preconditions; the descriptor is new and becomes the socket's own.
+        let socket: std::net::UdpSocket = unsafe {
+            let fd = libc::socket(libc::AF_INET, libc::SOCK_DGRAM, 0);
+            if fd < 0 {
+                return Err(io::Error::last_os_error());
+            }
+            std::os::fd::FromRawFd::from_raw_fd(fd)
+        };
+        close_on_exec(raw(&socket));
+        option(raw(&socket), libc::SOL_SOCKET, libc::SO_REUSEADDR, 1)?;
+        #[cfg(not(any(target_os = "linux", target_os = "android")))]
+        option(raw(&socket), libc::SOL_SOCKET, libc::SO_REUSEPORT, 1)?; // the BSDs' name for the same
+        #[cfg(any(target_os = "linux", target_os = "android"))]
+        option(raw(&socket), libc::IPPROTO_IP, libc::IP_MULTICAST_ALL, 0)?;
+        // SAFETY: all zeros is a sockaddr_in, of any address.
+        let mut at: libc::sockaddr_in = unsafe { std::mem::zeroed() };
+        (at.sin_family, at.sin_port) = (libc::AF_INET as libc::sa_family_t, port.to_be());
+        // SAFETY: the address is a sockaddr_in of the length given.
+        let bound = unsafe { libc::bind(raw(&socket), (&at as *const libc::sockaddr_in).cast(), std::mem::size_of::<libc::sockaddr_in>() as libc::socklen_t) };
+        if bound == 0 { Ok(socket) } else { Err(io::Error::last_os_error()) }
+    }
+
     /// kill(pid, 0) failing with ESRCH: no process has that ID (removeStaleStaging's check).
     /// Ends the process at once, as C's _Exit: no atexit handlers, no static destructors.
     pub fn exit_now(code: i32) -> ! {
@@ -688,6 +748,89 @@ mod windows {
             return Err(io::Error::last_os_error());
         }
         Ok(pid)
+    }
+
+    /// The network interfaces that are up with an IPv4 address: each one's name and address.
+    pub fn interfaces() -> io::Result<Vec<(String, std::net::Ipv4Addr)>> {
+        use windows_sys::Win32::NetworkManagement::IpHelper::{GetAdaptersAddresses, IP_ADAPTER_ADDRESSES_LH};
+        use windows_sys::Win32::NetworkManagement::Ndis::IfOperStatusUp;
+        use windows_sys::Win32::Networking::WinSock::{AF_INET, SOCKADDR_IN};
+        const ERROR_BUFFER_OVERFLOW: u32 = 111;
+        const ERROR_NO_DATA: u32 = 232;
+        let mut size = 16 * 1024u32;
+        for _ in 0..4 {
+            let mut buffer = vec![0u64; size as usize / 8 + 1]; // aligned for the structures
+            let first = buffer.as_mut_ptr().cast::<IP_ADAPTER_ADDRESSES_LH>();
+            // SAFETY: the buffer is at least `size` bytes; on success it holds a list of adapters, all of it inside the buffer.
+            match unsafe { GetAdaptersAddresses(u32::from(AF_INET), 0, std::ptr::null(), first, &mut size) } {
+                ERROR_SUCCESS => {
+                    let (mut found, mut at) = (Vec::new(), first.cast_const());
+                    // SAFETY: a node of the list, in the buffer; the name ends in a NUL and the address is of the family asked for.
+                    while let Some(i) = unsafe { at.as_ref() } {
+                        at = i.Next;
+                        if i.OperStatus != IfOperStatusUp {
+                            continue;
+                        }
+                        let name = unsafe {
+                            let length = (0..).take_while(|&n| *i.FriendlyName.add(n) != 0).count();
+                            String::from_utf16_lossy(std::slice::from_raw_parts(i.FriendlyName, length))
+                        };
+                        let mut address = i.FirstUnicastAddress.cast_const();
+                        while let Some(a) = unsafe { address.as_ref() } {
+                            address = a.Next;
+                            let ip = unsafe { a.Address.lpSockaddr.cast::<SOCKADDR_IN>().read_unaligned().sin_addr.S_un.S_addr };
+                            found.push((name.clone(), std::net::Ipv4Addr::from(ip.to_ne_bytes())));
+                        }
+                    }
+                    return Ok(found);
+                }
+                ERROR_NO_DATA => return Ok(Vec::new()),
+                ERROR_BUFFER_OVERFLOW => {} // `size` is what it needs now
+                error => return Err(io::Error::from_raw_os_error(error as i32)),
+            }
+        }
+        Err(io::ErrorKind::OutOfMemory.into())
+    }
+
+    fn option(socket: Raw, level: i32, name: i32, value: u32) -> io::Result<()> {
+        use windows_sys::Win32::Networking::WinSock::{setsockopt, WSAGetLastError};
+        // SAFETY: `socket` is open; every option set here takes four bytes.
+        if unsafe { setsockopt(socket, level, name, (&value as *const u32).cast(), 4) } == 0 {
+            return Ok(());
+        }
+        // SAFETY: the calling thread's last error.
+        Err(io::Error::from_raw_os_error(unsafe { WSAGetLastError() }))
+    }
+
+    /// Multicast from `socket` leaves by the interface at `address`.
+    pub fn multicast_from(socket: &std::net::UdpSocket, address: std::net::Ipv4Addr) -> io::Result<()> {
+        use windows_sys::Win32::Networking::WinSock::{IPPROTO_IP, IP_MULTICAST_IF};
+        option(raw(socket), IPPROTO_IP, IP_MULTICAST_IF, u32::from_ne_bytes(address.octets()))
+    }
+
+    /// A UDP socket at `port` of every address, which other programs may listen at too.
+    pub fn shared_udp(port: u16) -> io::Result<std::net::UdpSocket> {
+        use windows_sys::Win32::Networking::WinSock::{bind, WSAGetLastError, WSASocketW, AF_INET, INVALID_SOCKET, SOCKADDR, SOCKADDR_IN, SOCK_DGRAM, SOL_SOCKET, SO_REUSEADDR, WSA_FLAG_NO_HANDLE_INHERIT, WSA_FLAG_OVERLAPPED};
+        // Winsock is started by std's first socket.
+        drop(std::net::UdpSocket::bind((std::net::Ipv4Addr::LOCALHOST, 0))?);
+        // SAFETY: no protocol structure is given; the socket is new and becomes the UdpSocket's own.
+        let socket: std::net::UdpSocket = unsafe {
+            let socket = WSASocketW(i32::from(AF_INET), SOCK_DGRAM, 0, std::ptr::null(), 0, WSA_FLAG_OVERLAPPED | WSA_FLAG_NO_HANDLE_INHERIT);
+            if socket == INVALID_SOCKET {
+                return Err(io::Error::from_raw_os_error(WSAGetLastError()));
+            }
+            std::os::windows::io::FromRawSocket::from_raw_socket(socket as std::os::windows::io::RawSocket)
+        };
+        option(raw(&socket), SOL_SOCKET, SO_REUSEADDR, 1)?;
+        // SAFETY: all zeros is a SOCKADDR_IN, of any address.
+        let mut at: SOCKADDR_IN = unsafe { std::mem::zeroed() };
+        (at.sin_family, at.sin_port) = (AF_INET, port.to_be());
+        // SAFETY: the address is a SOCKADDR_IN of the length given.
+        if unsafe { bind(raw(&socket), (&at as *const SOCKADDR_IN).cast::<SOCKADDR>(), std::mem::size_of::<SOCKADDR_IN>() as i32) } == 0 {
+            return Ok(socket);
+        }
+        // SAFETY: the calling thread's last error.
+        Err(io::Error::from_raw_os_error(unsafe { WSAGetLastError() }))
     }
 
     /// posix_win32.h's kill(pid, 0) failing with ESRCH: no process has that ID, or it has ended.

@@ -17,7 +17,7 @@ Backward compatibility is required from the first public product release onward.
 | Sample-accurate event routing; renders identical at different block sizes (tested in CI) | Persistent session recovery |
 | JUCE-free session and typed local/remote Control interface, including host/device status; undo (not yet for preset and state loads) | Gesture ownership |
 | JSON-RPC graph editing, parameter coalescing/gestures, notifications and bounded Unix sockets; default engine/UI separation with startup, reattachment and explicit recovery | UI engine shutdown and automatic session recovery |
-| Transport: internal tempo or external MIDI clock | Ableton Link, DAW and CV clock sync |
+| Transport: internal tempo, external MIDI clock or an Ableton Link session | DAW and CV clock sync |
 | Parameter events between plugins (`oscairn.param-target`, [RFC 0002](rfcs/0002-param-target.md)); [versioned Performance save/reopen](performance-format.md), including prepared contexts/pools and collected state assets; Sounds, the library, [library archives](library-archive.md) and [setlists](setlist-format.md) ([RFC 0021](rfcs/0021-sounds-performances-and-library.md)) | Dependency acquisition and automatic session recovery |
 | Two-track A/B step sequencer and Basic Synth plugins | Swing, further tracks/lanes, scenes and crash recovery |
 | Basic Synth and one-region SFZ sampler prepared sound contexts, channel parts and held-note ownership; typed/JSON/remote controls ([RFC 0005](rfcs/0005-sound-contexts.md)); prepared-instance pools for ordinary CLAP/LV2 instruments; desktop picker; native Delay contexts and per-sound buses ([RFC 0007](rfcs/0007-effect-contexts.md)) | Automatic effect-chain transitions, multisample/streaming sampler patches and general graph-editing UI |

@@ -39,7 +39,7 @@ const REQUEST: &str = "factory-reset";
 
 /// What a settings reset removes, in whichever of the two folders has it. A new setting's file belongs here. Not here:
 /// what the user made or installed (the themes too), and repositories.json and trust.json, which installed packages update by.
-const SETTINGS: [&str; 22] = [
+const SETTINGS: [&str; 23] = [
     // The UI's (ui/src/settings.rs, settings_look.rs, windows.rs, apps/mod.rs, shell/home_glue.rs, apps/host.rs, which measures apps).
     "app-memory.json",
     "appearance.txt",
@@ -63,6 +63,7 @@ const SETTINGS: [&str; 22] = [
     "capture-buffer",
     "keep-tempo",
     "library/last.json",
+    "link.json",
     "measurements.json",
     "scene-select",
 ];
@@ -306,7 +307,7 @@ mod tests {
         let read = |f: &str| std::fs::read_to_string(root.join(f)).unwrap();
         let ui = read("ui/src/settings.rs");
         let code: String = ["ui/src/settings_look.rs", "ui/src/windows.rs", "ui/src/apps/mod.rs", "ui/src/apps/host.rs", "ui/src/shell/home_glue.rs", "hosts/audio/rust/src/audio_host/devices.rs", "hosts/audio/rust/src/controller_ports.rs", "hosts/common/rust/src/session_setup.rs",
-            "core/control/rust/src/session/assignments.rs", "core/control/rust/src/session/recording.rs", "core/control/rust/src/session/performance.rs", "core/control/rust/src/session/performance/prepare.rs", "core/control/rust/src/session/budget.rs"]
+            "core/control/rust/src/session/assignments.rs", "core/control/rust/src/session/recording.rs", "core/control/rust/src/session/performance.rs", "core/control/rust/src/session/performance/prepare.rs", "core/control/rust/src/session/budget.rs", "core/control/rust/src/session/link.rs"]
             .iter().map(|f| read(f)).collect::<String>() + &ui;
         for name in SETTINGS {
             let file = name.rsplit('/').next().unwrap();

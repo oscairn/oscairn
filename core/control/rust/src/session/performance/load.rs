@@ -3797,7 +3797,7 @@ impl Session {
         self.staged = false;
         // The Performance's tempo is the default; with keep-tempo (issue #471) a switch keeps the tempo now.
         if !self.performance.keep_tempo {
-            self.shared.tempo.store(p.tempo, SeqCst);
+            self.open_tempo(p.tempo);
         }
         self.set_clock_source(p.clock);
         self.shared.playing.store(false, SeqCst);

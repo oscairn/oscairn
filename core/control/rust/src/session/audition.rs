@@ -274,7 +274,7 @@ impl Session {
         if a.what.kind == "performance" {
             self.performance.info = a.info;
             self.performance.opens += 1;
-            self.shared.tempo.store(a.tempo, SeqCst);
+            self.open_tempo(a.tempo);
             self.set_clock_source(a.clock);
             self.scenes.selected = a.scene;
             self.scenes.mapping = a.mapping_scene;

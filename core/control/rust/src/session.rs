@@ -32,6 +32,7 @@ mod export;
 mod hosts;
 mod install_undo;
 mod item_choice;
+mod link;
 mod meters;
 pub use meters::{PartMeter, WireMeter};
 pub mod timing;
@@ -369,6 +370,7 @@ struct Shared {
     ramp_length: AtomicF64,
     ramp_curve: AtomicU8,
     clock_source: AtomicU8,
+    link: Arc<crate::link::Clock>,
     status_playing: AtomicBool,
     status_tempo: AtomicF64,
     status_beat: AtomicF64,
@@ -710,6 +712,7 @@ pub struct Session {
     clock_outputs: Vec<DeviceRule>,
     /// Whether the panel's TEMPO lamp was last set lit; none before the first service.
     tempo_lamp: Option<bool>,
+    link: link::State,
     // Each node's stored mode when off (graph.offMode, issue 477); absent: the default where it is placed (off_mode).
     off_modes: BTreeMap<u32, OffMode>,
     // Plugins switched off (graph.enable, scenes), and those of them that have rung out since (Session::disabled_,
@@ -815,6 +818,8 @@ pub struct SessionAudio {
     max_frames: u32,
     following: ClockSource,
     following_tempo: f64,
+    link: crate::link::Follower,
+    heard_at: i64,
     ramp_taken: u32,
     merged: Box<[Event]>,
     merged_sources: Box<[u8]>,
@@ -951,6 +956,7 @@ impl Session {
             ramp_length: AtomicF64::new(0.0),
             ramp_curve: AtomicU8::new(0),
             clock_source: AtomicU8::new(0),
+            link: Arc::default(),
             status_playing: AtomicBool::new(false),
             status_tempo: AtomicF64::new(120.0),
             status_beat: AtomicF64::new(0.0),
@@ -988,6 +994,8 @@ impl Session {
             max_frames: frames,
             following: ClockSource::Internal,
             following_tempo: 120.0,
+            link: crate::link::Follower::new(shared.link.clone()),
+            heard_at: 0,
             ramp_taken: 0,
             merged: vec![Event::default(); capacity].into_boxed_slice(),
             merged_sources: vec![0; capacity].into_boxed_slice(),
@@ -1044,6 +1052,7 @@ impl Session {
             host_ignored: Vec::new(),
             clock_outputs: Vec::new(),
             tempo_lamp: None,
+            link: link::State::default(),
             off_modes: BTreeMap::new(),
             disabled: BTreeSet::new(),
             rung_out: BTreeSet::new(),
@@ -1766,6 +1775,7 @@ impl Session {
         self.graph.service();
         self.service_recording();
         self.service_tempo_lamp();
+        self.tend_link();
         self.tend_performance(); // instances kept warm, the last Performance ringing out, its sounds beside
         self.tend_residents();
         self.guard_load();
@@ -2145,6 +2155,7 @@ impl Session {
     /// A stop also ends what note effects hold (stop_note_effects), whether or not the transport was playing.
     pub fn set_playing(&mut self, playing: bool) {
         set_playing(&self.shared, playing);
+        self.tell_link(playing);
     }
     pub fn set_clock_source(&mut self, source: ClockSource) {
         self.shared.clock_source.store(u8::from(source == ClockSource::MidiClock), SeqCst);
@@ -2760,6 +2771,8 @@ impl SessionAudio {
             }
             self.transport.set_playing(s.playing.load(Relaxed));
         }
+        // A Link session's tempo and bars, over the internal tempo (a ramp's target applies at once).
+        self.link.block(&mut self.transport, source == ClockSource::Internal, std::mem::take(&mut self.heard_at), frames);
         // The queued notes. The overflow flag is taken before the queue's head, so the burst dropped holds every note
         // published before it. After a lost one, or a panic: the burst is dropped and the graph input's destinations
         // released (Graph::panicInput); a panic resets every plugin that takes notes too (Graph::panicNotes).
@@ -2856,6 +2869,11 @@ impl SessionAudio {
         self.shared.frames_processed.fetch_add(u64::from(frames), Relaxed);
         self.shared.block_frames.store(frames, Relaxed);
         ok
+    }
+
+    /// When the next block is heard, in `steady_ns`'s time, for an Ableton Link session to be followed to it (audio thread).
+    pub fn set_heard_at(&mut self, ns: i64) {
+        self.heard_at = ns;
     }
 
     /// A DAW's reset (audio thread): as `Session::all_notes_off`, and the effects' tails cut too. The next block does it,

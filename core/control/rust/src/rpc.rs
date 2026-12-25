@@ -500,6 +500,21 @@ fn invoke(session: &mut Session, client: &mut JsonRpc, relay: Option<&mut (dyn A
             Ok(transport(session))
         }
         "transport.set" => transport_set(session, p),
+        // Ableton Link (RFC 0012 step 3). No app's: it opens a port on the network.
+        "link.get" => {
+            fields(p, &[])?;
+            Ok(session.link_json())
+        }
+        "link.set" => {
+            fields(p, &["interfaces", "startStopSync"])?;
+            let (interfaces, sync) = (p.member("interfaces"), p.member("startStopSync"));
+            if interfaces.is_none() && sync.is_none() {
+                return Err(invalid("No Link fields supplied"));
+            }
+            let sync = if sync.is_some() { Some(boolean(sync)?) } else { None };
+            session.set_link(interfaces, sync).map_err(|e| Failure::new(-32005, e))?;
+            Ok(session.link_json())
+        }
         "notes.send" => notes_send(session, client, p),
         "notes.panic" => {
             fields(p, &[])?;

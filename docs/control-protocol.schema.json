@@ -578,6 +578,59 @@
       ],
       "additionalProperties": false
     },
+    "LinkState": {
+      "type": "object",
+      "properties": {
+        "available": {
+          "type": "boolean",
+          "description": "Whether this host can follow a Link session"
+        },
+        "interfaces": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "name": {
+                "type": "string"
+              },
+              "address": {
+                "type": "string",
+                "description": "IPv4; empty for one chosen that is not there now"
+              },
+              "thisComputer": {
+                "type": "boolean",
+                "description": "The loopback, for other apps on the same computer"
+              },
+              "chosen": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "name",
+              "address",
+              "thisComputer",
+              "chosen"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "startStopSync": {
+          "type": "boolean"
+        },
+        "peers": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "The others in the session"
+        }
+      },
+      "required": [
+        "available",
+        "interfaces",
+        "startStopSync",
+        "peers"
+      ],
+      "additionalProperties": false
+    },
     "Accepted": {
       "type": "object",
       "properties": {
@@ -1066,6 +1119,74 @@
               },
               "required": [],
               "additionalProperties": false
+            }
+          },
+          "required": [
+            "jsonrpc",
+            "method",
+            "params"
+          ],
+          "additionalProperties": true
+        },
+        {
+          "type": "object",
+          "properties": {
+            "jsonrpc": {
+              "const": "2.0"
+            },
+            "id": {
+              "$ref": "#/$defs/Id"
+            },
+            "method": {
+              "const": "link.get"
+            },
+            "params": {
+              "type": "object",
+              "properties": {},
+              "required": [],
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "jsonrpc",
+            "method"
+          ],
+          "additionalProperties": true
+        },
+        {
+          "type": "object",
+          "properties": {
+            "jsonrpc": {
+              "const": "2.0"
+            },
+            "id": {
+              "$ref": "#/$defs/Id"
+            },
+            "method": {
+              "const": "link.set"
+            },
+            "params": {
+              "type": "object",
+              "properties": {
+                "interfaces": {
+                  "type": "array",
+                  "maxItems": 16,
+                  "uniqueItems": true,
+                  "items": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 256
+                  },
+                  "description": "The network interfaces Ableton Link is on, by the names link.get gives, replacing the last (RFC 0012 step 3); empty: off"
+                },
+                "startStopSync": {
+                  "type": "boolean",
+                  "description": "Whether Play and Stop are shared with the Link session"
+                }
+              },
+              "required": [],
+              "additionalProperties": false,
+              "minProperties": 1
             }
           },
           "required": [
@@ -9447,6 +9568,9 @@
                 },
                 {
                   "$ref": "#/$defs/MidiPorts"
+                },
+                {
+                  "$ref": "#/$defs/LinkState"
                 }
               ]
             }

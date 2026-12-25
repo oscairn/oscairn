@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! The platform clock (core/engine/src/transport.cpp): tempo, time signature and play position, from its own tempo or
 //! following an external MIDI clock (its tempo from the pulse intervals, its position from the pulse count), or a DAW's
-//! (HostTransport), over both. Every plugin in a graph gets the same transport for a block. Audio thread; nothing here
-//! allocates.
+//! (HostTransport), over both. Its own tempo and bars can be an Ableton Link session's (LinkTime). Every plugin in a graph
+//! gets the same transport for a block. Audio thread; nothing here allocates.
 
 use clap_sys::events::*;
 use clap_sys::fixedpoint::{CLAP_BEATTIME_FACTOR, CLAP_SECTIME_FACTOR};
@@ -56,6 +56,21 @@ pub struct HostTransport {
 /// an i32 holds it.
 const FARTHEST: f64 = 16_777_216.0;
 
+/// An Ableton Link session at a block's first sample (RFC 0012 step 3).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct LinkTime {
+    pub tempo: f64,
+    /// Beats since the session's beat 0, from which everyone counts bars.
+    pub beats: f64,
+    /// Whether anyone else is there: alone, the session's bars follow the transport's instead.
+    pub peers: bool,
+}
+
+/// The bars this far from the session's (seconds) jump to them; closer, they drift there, by this part of the time that
+/// passes. The drift is more than two devices' clocks differ, and too little to move a note.
+const LINK_JUMP: f64 = 0.0005;
+const LINK_DRIFT: f64 = 2e-4;
+
 /// The host's transport as followed: sound values, moving on between what the host says.
 #[derive(Clone, Copy)]
 struct Followed {
@@ -89,6 +104,8 @@ pub struct Transport {
     interval_count: usize,
     interval_next: usize,
     host: Option<Followed>, // over the source while there is one
+    linked: bool,
+    waiting: bool, // started, but not until its place in the bar comes round in the Link session
 }
 
 impl Transport {
@@ -113,6 +130,8 @@ impl Transport {
             interval_count: 0,
             interval_next: 0,
             host: None,
+            linked: false,
+            waiting: false,
         }
     }
 
@@ -220,6 +239,7 @@ impl Transport {
         self.last_pulse = self.now;
         self.interval_count = 0;
         self.interval_next = 0;
+        self.waiting = self.linked;
         self.end_ramp();
     }
     pub fn set_playing(&mut self, playing: bool) {
@@ -246,7 +266,7 @@ impl Transport {
         if self.source == ClockSource::MidiClock {
             self.clock_running && self.pulses >= 0
         } else {
-            self.playing
+            self.playing && !self.waiting
         }
     }
 
@@ -308,6 +328,46 @@ impl Transport {
     /// Whether a host is followed and plays.
     pub fn host_playing(&self) -> bool {
         self.host.is_some_and(|h| h.playing)
+    }
+
+    /// The Link session as the next `frames` start, before every block that follows it; none: Link is not followed. The
+    /// tempo is the session's. With peers a start waits for the transport's place in the bar to come round in the session, and
+    /// what plays keeps its bar, moved to the session's downbeat the nearest way.
+    pub fn follow_link(&mut self, link: Option<LinkTime>, frames: u32) {
+        let link = link.filter(|l| l.tempo.is_finite() && l.tempo > 0.0 && l.beats.is_finite());
+        self.linked = link.is_some();
+        let Some(l) = link else {
+            self.waiting = false;
+            return;
+        };
+        self.set_tempo(l.tempo); // and no ramp
+        if !self.playing {
+            self.waiting = true;
+            return;
+        }
+        let bar = f64::from(self.tsig_num) * 4.0 / f64::from(self.tsig_den);
+        let block = f64::from(frames) / self.rate * self.tempo / 60.0;
+        let beats = self.beats_now();
+        if self.waiting {
+            if l.peers {
+                let until = (beats - l.beats).rem_euclid(bar);
+                // A block early, just before its place, rather than past it when the next one comes a little late.
+                if until >= 2.0 * block {
+                    return;
+                }
+                self.move_to(beats - until);
+            }
+            self.waiting = false;
+        } else if l.peers {
+            let off = l.beats - beats;
+            let off = off - (off / bar).round() * bar;
+            let most = if off.abs() * 60.0 / self.tempo > LINK_JUMP { bar } else { block * LINK_DRIFT };
+            self.move_to(beats + off.clamp(-most, most));
+        }
+    }
+    fn move_to(&mut self, beats: f64) {
+        self.anchor_beats = beats;
+        self.anchor_sample = self.position;
     }
 
     /// The CLAP transport for a block starting now.
@@ -378,7 +438,7 @@ impl Transport {
         if self.source != ClockSource::Internal {
             return;
         }
-        if self.playing {
+        if self.playing() {
             if self.ramping {
                 // The beats the block adds at the tempo it starts at; the anchor moves to the block's end.
                 self.anchor_beats += f64::from(frames) / self.rate * self.tempo / 60.0;
@@ -577,5 +637,108 @@ mod tests {
             stepped(&mut t, 10);
             assert!((t.tempo() - 240.0).abs() <= 1e-9 && t.current().tempo_inc.abs() <= 1e-12, "a ramp cut short ({cut}) is {} BPM with tempo_inc {}", t.tempo(), t.current().tempo_inc);
         }
+    }
+    fn link(tempo: f64, beats: f64) -> Option<LinkTime> {
+        Some(LinkTime { tempo, beats, peers: true })
+    }
+    /// A beat's place in the bar less another's, the nearest way.
+    fn off(a: f64, b: f64) -> f64 {
+        (a - b + 2.0).rem_euclid(4.0) - 2.0
+    }
+
+    #[test]
+    fn a_start_waits_for_its_place_in_the_link_sessions_bar() {
+        for (rate, frames, at) in [(48000.0, 128, 9.3), (44100.0, 1024, -2.5), (96000.0, 1, 3.9), (48000.0, 4096, 1e6 + 0.1)] {
+            let mut t = Transport::new(rate, 90.0);
+            t.set_playing(false);
+            t.follow_link(link(120.0, at), frames);
+            t.set_playing(true);
+            let block = f64::from(frames) / rate * 2.0;
+            let mut s = at;
+            let mut waited = 0.0;
+            loop {
+                t.follow_link(link(120.0, s), frames);
+                assert_eq!(t.current().tempo, 120.0);
+                if playing(&t) {
+                    break;
+                }
+                assert_eq!(beats(&t), 0.0, "held at the start");
+                t.advance(frames);
+                s += block;
+                waited += block;
+                assert!(waited < 4.0, "no longer than a bar");
+            }
+            assert!(beats(&t) <= 0.0 && beats(&t) > -2.0 * block - 1e-9, "{} just before the start", beats(&t));
+            assert!(off(beats(&t), s).abs() < 1e-6 && waited > (4.0 - at.rem_euclid(4.0)) - 3.0 * block, "{waited}");
+        }
+    }
+
+    #[test]
+    fn a_start_alone_in_a_link_session_is_at_once() {
+        let mut t = Transport::new(48000.0, 120.0);
+        t.set_playing(false);
+        let alone = |beats| Some(LinkTime { tempo: 100.0, beats, peers: false });
+        t.follow_link(alone(1.7), 128);
+        t.set_playing(true);
+        t.follow_link(alone(1.8), 128);
+        assert!(playing(&t) && beats(&t) == 0.0 && t.tempo() == 100.0);
+        t.advance(28800); // a beat
+        t.follow_link(alone(3.3), 128);
+        assert!((beats(&t) - 1.0).abs() < 1e-9, "its bars are not moved: the session's follow them");
+    }
+
+    #[test]
+    fn what_plays_keeps_to_the_link_sessions_bar() {
+        let mut t = Transport::new(48000.0, 120.0);
+        t.advance(48000 * 5); // ten beats, playing
+        t.follow_link(link(120.0, 101.0), 128); // the session is at 1 of its bar: 9 or 13, and 9 is nearer
+        assert!(playing(&t) && (beats(&t) - 9.0).abs() < 1e-6, "{}", beats(&t));
+        // Another tempo from here: the beat goes on.
+        t.follow_link(link(60.0, 101.0), 128);
+        assert!((beats(&t) - 9.0).abs() < 1e-6 && t.tempo() == 60.0);
+        // A device clock 100 ppm fast, and blocks heard a tenth of a millisecond early or late: neither is played.
+        let (mut s, mut last) = (101.0, beats(&t));
+        for i in 0..20_000 {
+            t.advance(128);
+            s += 128.0 / 48000.0 * 1.0001;
+            t.follow_link(link(60.0, s + if i % 2 == 0 { 1e-4 } else { -1e-4 }), 128);
+            let now = beats(&t);
+            assert!((now - last - 128.0 / 48000.0).abs() < 1e-6, "a step of {}", now - last);
+            last = now;
+        }
+        assert!(off(last, s).abs() < 3e-4, "{} beats off", off(last, s));
+        // A new Performance waits for the bar; let go, it is the transport's own again.
+        t.rewind();
+        t.follow_link(link(60.0, 102.0), 128);
+        assert!(!playing(&t));
+        t.follow_link(None, 128);
+        assert!(playing(&t) && beats(&t) == 0.0);
+        t.rewind();
+        assert!(playing(&t), "and a rewind waits for nothing");
+    }
+
+    #[test]
+    fn a_link_sessions_nonsense_is_not_followed() {
+        let mut t = Transport::new(48000.0, 120.0);
+        for (tempo, at) in [(f64::NAN, 0.0), (f64::INFINITY, 0.0), (0.0, 0.0), (-5.0, 0.0), (90.0, f64::NAN), (90.0, f64::INFINITY)] {
+            t.follow_link(link(tempo, at), 128);
+            assert!(playing(&t) && t.tempo() == 120.0 && beats(&t) == 0.0, "{tempo} {at}");
+        }
+        for at in [f64::MAX, f64::MIN, 1e18] {
+            t.follow_link(link(90.0, at), u32::MAX);
+            t.advance(128);
+            assert!(beats(&t).abs() < 1e6, "{at}");
+        }
+        t.follow_link(link(90.0, 1.0), 0);
+    }
+
+    #[test]
+    fn a_tempo_ramp_ends_where_a_link_session_is_followed() {
+        let mut t = Transport::new(48000.0, 120.0);
+        t.ramp_tempo(60.0, 10.0, TempoCurve::Linear);
+        t.advance(48000);
+        t.follow_link(link(100.0, 0.0), 128);
+        t.advance(48000);
+        assert_eq!((t.tempo(), t.current().tempo_inc), (100.0, 0.0));
     }
 }

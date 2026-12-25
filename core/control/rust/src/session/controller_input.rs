@@ -1745,7 +1745,8 @@ impl Session {
             AssignmentKind::Scene => self.select_scene(t.id)?,
             AssignmentKind::SendLevel => self.play_send(t.id, t.param, value)?,
             AssignmentKind::Bypass => self.play_bypass(t.node, value >= 0.5)?,
-            AssignmentKind::None | AssignmentKind::Panic | AssignmentKind::Transport => {} // played at once
+            AssignmentKind::Transport => self.tell_link(value >= 0.5), // played at once, told here
+            AssignmentKind::None | AssignmentKind::Panic => {} // a panic was played at once
         }
         Ok(())
     }

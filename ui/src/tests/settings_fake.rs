@@ -176,6 +176,8 @@ pub struct Settings {
     pub midi_outputs: Vec<Value>,
     /// What `transport.get` answers for `clockOutputs`: the device rules the clock goes to.
     pub clock_outputs: Vec<Value>,
+    /// What `link.get` answers: Ableton Link's interfaces, its start/stop switch and how many others are there.
+    pub link: Value,
     /// Backup jobs (json_rpc.cpp `system.backup*`): the passphrase that opens the backup's keys, what `system.restoreRead`
     /// answers, what a job in place of its result fails with, and the ones asked for with how far each is.
     pub backup_passphrase: String,
@@ -247,6 +249,11 @@ impl Settings {
             midi_list: 1,
             midi_outputs: vec![],
             clock_outputs: vec![],
+            link: json!({"available": true, "startStopSync": false, "peers": 0, "interfaces": [
+                {"name": "lo0", "address": "127.0.0.1", "thisComputer": true, "chosen": false},
+                {"name": "en0", "address": "192.0.2.7", "thisComputer": false, "chosen": false},
+                {"name": "stage wifi", "address": "", "thisComputer": false, "chosen": false},
+            ]}),
             backup_passphrase: String::new(),
             backup_encrypted: false,
             restored_packages: vec![],
@@ -832,6 +839,24 @@ impl Settings {
                         Ok(json!({"accepted": true, "keep": self.keep_tempo}))
                     }
                 }
+            }
+            // link.get and link.set (rpc.rs, session/link.rs).
+            "link.get" => {
+                self.fields(p, &[])?;
+                Ok(self.link.clone())
+            }
+            "link.set" => {
+                self.fields(p, &["interfaces", "startStopSync"])?;
+                if let Some(names) = p.get("interfaces") {
+                    let names = names.as_array().ok_or_else(|| refused(-32005, "interfaces are up to 16 different names"))?;
+                    for i in self.link["interfaces"].as_array_mut().into_iter().flatten() {
+                        i["chosen"] = json!(names.contains(&i["name"]));
+                    }
+                }
+                if let Some(sync) = p.get("startStopSync") {
+                    self.link["startStopSync"] = sync.clone();
+                }
+                Ok(self.link.clone())
             }
             "transport.get" => {
                 self.fields(p, &[])?;

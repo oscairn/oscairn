@@ -25,6 +25,8 @@ pub const HEADING: f32 = 30.;
 /// The touch target's least height (`Theme.touch`, RFC 0019).
 pub const TOUCH: f32 = 44.;
 pub const LINE: f32 = TOUCH;
+/// A patch-jack (#906): its name over what it is connected to.
+pub const JACK: f32 = 56.;
 /// The views' heights in touch mode (ParameterGrid.cpp build): envelope, LFO, filter, key map.
 const ENVELOPE: f32 = 180.;
 const LFO: f32 = 140.;
@@ -169,6 +171,8 @@ pub enum Control {
     Keys = 13,
     /// The learn button at an end of a key range (its `learn`, #531), drawn as a `Button`.
     Learn = 14,
+    /// A patch jack (a layout file's `patch-jack`, #906): a ring, its name and what is plugged in; a press opens its list.
+    Jack = 15,
 }
 
 /// Off and On (or 0 and 1, a plugin without names for them): a switch, not two buttons.
@@ -193,6 +197,8 @@ pub fn control(p: &Param, labels: &[String], params: &[Param]) -> Control {
         "buttons" if count <= 8 => Control::Buttons,
         "buttons" | "list" if count <= MAX_LISTED => Control::List,
         "buttons" | "list" => Control::Slider,
+        "patch-jack" if p.stepped && count <= MAX_LISTED => Control::Jack,
+        "patch-jack" => Control::Slider,
         "switch" => Control::Switch,
         "range" => Control::Range,
         "picker" => Control::Picker,
@@ -262,6 +268,8 @@ pub struct Laid {
     pub height: f32,
     /// Each widget of the page's rectangle (`LayoutPage::widgets` order), where it or its fallback is drawn.
     pub widgets: Vec<Rect>,
+    /// The page's LEDs where they are drawn (#906): each one's rectangle, label and feed.
+    pub leds: Vec<(Rect, String, String)>,
 }
 
 /// How many columns a width holds: two to six, a tile about 210 across.

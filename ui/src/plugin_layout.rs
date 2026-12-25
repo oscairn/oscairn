@@ -9,6 +9,14 @@ use crate::grid::Param;
 use crate::tabs::{Model, Page, Placed};
 pub use oscairn_layout::{pick, Knob, Layout, Picker, Place, Selection, Widget};
 
+/// A plugin's feed's numbers (`widgets.data`), shared: a page's widgets, their shadows and the page hold the same ones.
+pub type Numbers = std::rc::Rc<[f64]>;
+
+/// The most feeds a widget is given, a plugin's own most (widget-data.h's OSCAIRN_WIDGET_DATA_MAX_FEEDS), and the most
+/// numbers in one (its OSCAIRN_WIDGET_DATA_MAX_LENGTH).
+pub const MOST_FEEDS: usize = 16;
+pub const MOST_NUMBERS: usize = 4096;
+
 /// The layout files beside a plugin's build: `*.json` in `Layouts/<id>/` when the bundle has a folder for the plugin's
 /// id, else in `Layouts/`, in the build folder or in the folder holding a build file (docs/layout-file.md "Where the
 /// files live"; oscairn_layout::files, which follows no link), by name. None readable: none.

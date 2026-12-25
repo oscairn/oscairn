@@ -1948,6 +1948,7 @@ mod palette;
 mod fm_cost;
 mod grid;
 mod tab_placement;
+mod jacks;
 mod tabs;
 mod tabs_model;
 mod vertical_tabs;

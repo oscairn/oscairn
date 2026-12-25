@@ -243,10 +243,12 @@
             "drawbar",
             "switch",
             "list",
+            "patch-jack",
             "stepper",
             "button",
             "range",
             "keyboard",
+            "led",
             "label",
             "image",
             "view",
@@ -326,7 +328,10 @@
             "properties": {
               "element": {
                 "not": {
-                  "const": "selection"
+                  "enum": [
+                    "selection",
+                    "led"
+                  ]
                 }
               }
             }
@@ -431,6 +436,35 @@
             }
           },
           "description": "Show items whose fits.<field> contains the current plain value of this stepped parameter."
+        },
+        "groups": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 64,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "label",
+              "first"
+            ],
+            "properties": {
+              "label": {
+                "type": "string",
+                "minLength": 1
+              },
+              "first": {
+                "type": "integer",
+                "description": "The parameter's value the group begins at."
+              }
+            }
+          },
+          "description": "A patch-jack's groups of what can be plugged in, in ascending order of first (#906)."
+        },
+        "feed": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The plugin-computed feed whose first number lights an led, from 0 to 1 (#906)."
         }
       },
       "allOf": [
@@ -713,6 +747,78 @@
               "filter": false
             }
           }
+        },
+        {
+          "if": {
+            "properties": {
+              "element": {
+                "const": "patch-jack"
+              }
+            },
+            "required": [
+              "element"
+            ]
+          },
+          "then": {
+            "required": [
+              "parameter"
+            ],
+            "properties": {
+              "id": false,
+              "text": false,
+              "source": false,
+              "name": false,
+              "rows": false,
+              "from": false,
+              "high": false,
+              "learn": false,
+              "icon": false,
+              "columns": false,
+              "elements": false
+            }
+          },
+          "else": {
+            "properties": {
+              "groups": false
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "element": {
+                "const": "led"
+              }
+            },
+            "required": [
+              "element"
+            ]
+          },
+          "then": {
+            "required": [
+              "feed",
+              "place"
+            ],
+            "properties": {
+              "id": false,
+              "text": false,
+              "source": false,
+              "name": false,
+              "rows": false,
+              "from": false,
+              "parameter": false,
+              "high": false,
+              "learn": false,
+              "icon": false,
+              "columns": false,
+              "elements": false
+            }
+          },
+          "else": {
+            "properties": {
+              "feed": false
+            }
+          }
         }
       ]
     },
@@ -897,6 +1003,7 @@
             "drawbar",
             "switch",
             "list",
+            "patch-jack",
             "stepper",
             "button",
             "range",

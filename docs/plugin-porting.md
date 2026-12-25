@@ -507,7 +507,7 @@ development; rebuild against the current headers.
 | Harmony (`oscairn.harmony`, `oscairn.harmony/draft`) | For harmonizers, chord memories and scripts: the part's key, scale and held chord | [harmony](https://github.com/oscairn/oscairn-clap/blob/main/docs/harmony.md) | Test fixture (`follower_fixture.cpp`) |
 | Sound assets (`oscairn.assets/draft-5`, `oscairn.asset-dependencies/draft-2`, `oscairn.item-choice/draft-1`) | For samplers and model plugins: the host resolves sample files, and Performances list their samples so they can be checked and moved between machines; draft 4 adds samples in Oscairn Sample Packs and waveforms by id (`sample:<id>`, `waveform:<id>`), a sample resolved to its pack and record offset by `resolve_sample` ([library archive](library-archive.md#samples-and-waveforms)); draft 5 lists the installed library items of a type (`item_count`, `item_get`: [models as library items](#models-as-library-items)); `oscairn.item-choice/draft-1` lets the host's picker hand a chosen item (or NULL for the built-in choice) to the plugin per picker on the main thread while audio runs (`set_item`, `get_item`) | [assets](https://github.com/oscairn/oscairn-clap/blob/main/docs/assets.md) | Legacy Sampler; asset libraries' preset providers (Oscairn Analog's factory patches); the sample fixture (`core/engine/tests/sample_fixture.cpp`) for draft 4; the stepped fixture (`core/clap-host/tests/Fixture.cpp`) for `item-choice` |
 | Hardware backends (`oscairn.hardware/draft`) | A backend of your own for a device's DSP, FPGA region or sound chip, with your CPU path for every other device, offline rendering and failures. Draft | The header, `core/clap-ext/include/oscairn-clap/hardware.h`; [below](#hardware-backends-draft) | Test fixture (`core/hardware/tests/hardware_fixture.cpp`) |
-| Data feeds for widgets (`oscairn.widget-data/draft-1`) | Numbers only the plugin can compute (a curve through its own law, a filter's response) for the custom widgets of its layout files | [widget-data](https://github.com/oscairn/oscairn-clap/blob/main/docs/widget-data.md); [below](#data-feeds-for-widgets) | Stepped fixture (`core/clap-host/tests/Fixture.cpp`) |
+| Data feeds for widgets (`oscairn.widget-data/draft-1`) | Numbers only the plugin can compute (a curve through its own law, a filter's response) for the custom widgets and the LEDs of its layout files | [widget-data](https://github.com/oscairn/oscairn-clap/blob/main/docs/widget-data.md); [below](#data-feeds-for-widgets) | Stepped fixture (`core/clap-host/tests/Fixture.cpp`) |
 | CLAP preset discovery | Presets listed in Oscairn's sound lists and prepared as instant-switch sounds | SDK [preset-discovery-plugin](https://github.com/oscairn/oscairn-clap/blob/main/docs/preset-discovery-plugin.md) | Basic Synth |
 
 The sections below are what the host does around them, which no single extension's page covers.
@@ -978,7 +978,8 @@ allow list and limits, testing, checklist, example and upstreaming: [Writing a w
 
 A widget draws; it does not know the plugin's laws. `oscairn.widget-data/draft-1`
 (`core/clap-ext/include/oscairn-clap/widget-data.h`) lets the plugin compute numbers for it: named lists of floats, which a
-layout's `widget` element names in `data` and the widget reads as `data[0]`, `data[1]`...
+layout's `widget` element names in `data` and the widget reads as `data[0]`, `data[1]`... A layout's
+[`led`](layout-file.md#patch-jacks-and-leds) names one in `feed` and is lit by its first number, without any widget.
 
 ```cpp
 static const oscairn_plugin_widget_data_t feeds{
@@ -1005,7 +1006,7 @@ static const oscairn_plugin_widget_data_t feeds{
   follows the state is read again only after `feed_changed(host, id)` (from `clap_host.get_extension`), which any
   thread may call, `process()` included: it sets a flag.
 - **It costs nothing unseen.** The host reads a feed at most 30 times a second and only while something asks for it: a page
-  showing a widget that names it.
+  showing a widget or an `led` that names it.
 - **Be quick.** A plugin in a worker has 50 ms for a read. Past that the widget keeps its last numbers, and other
   main-thread requests to the plugin wait for the read to end; the sound goes on. Compute what is slow elsewhere and hand over the result.
 - **Not for state or for positions.** What a Performance must keep is a parameter or in the state. A voice's place on

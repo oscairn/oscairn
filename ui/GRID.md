@@ -128,6 +128,7 @@ Control kinds:
 - [x] drawbar (vertical, fills from the top; widget only: no data selects it, nor does the reference's)
 - [x] switch (tap; press)
 - [x] list / dropdown (opens a list; dial moves, press chooses, cancel closes)
+- [x] patch jack (a list with its groups' names, which the dial steps over; the ring in its cable's color) and LEDs (lit by a feed)
 - [x] buttons / split button (one stop per value; dial steps the stops)
 - [x] range (two-sided; dial moves the low end, a second press the high end)
 - [x] value display: read-only and every tile's plugin text

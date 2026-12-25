@@ -157,8 +157,7 @@ pub enum Request {
     View,
     /// assets.chosen: what each item picker of the layout plays (RFC 0052).
     Chosen(ChosenRequest),
-    /// widgets.data of this node: the feeds the page's widgets draw (RFC 0051).
-    #[cfg(feature = "widgets")]
+    /// widgets.data of this node: the feeds the page's widgets (RFC 0051) and LEDs (#906) draw.
     Data(u64),
     /// assets.choose for one picker, scoped to the page and layout generation that asked for it.
     Choose(ChooseRequest),
@@ -384,14 +383,10 @@ pub struct Screen {
     #[cfg(feature = "widgets")]
     waits: Vec<Option<(crate::widgets::Key, std::path::PathBuf)>>,
     /// The plugin's feeds as last answered (`widgets.data`): each one's revision and numbers.
-    #[cfg(feature = "widgets")]
-    feeds: HashMap<String, (u64, crate::widgets::Numbers)>,
+    feeds: HashMap<String, (u64, plugin_layout::Numbers)>,
     /// The next time the feeds are asked for (while a request is out, when it is given up as lost), and how long after an answer.
-    #[cfg(feature = "widgets")]
     feed_timer: slint::Timer,
-    #[cfg(feature = "widgets")]
     feed_out: bool,
-    #[cfg(feature = "widgets")]
     feed_wait: std::time::Duration,
     /// The grid's own tests: the generated pages drawn on the grid a layout file's flowed elements use (`on_grid`).
     #[cfg(test)]
@@ -410,13 +405,11 @@ const TEXTS_PASSING: usize = 1024;
 
 /// How soon the feeds the page's widgets draw are asked for again after an answer that brought new numbers (at most 30 a
 /// second, RFC 0051). An answer that brought none doubles it, up to `FEED_LATE`; a value that moves makes it soon again.
+/// A page with an LED (#906) always asks this soon: a blink can come at any time and be shorter than `FEED_LATE`.
 /// shortcut: the feeds are polled, four times a second at rest; a notification from the engine if that shows on a device.
-#[cfg(feature = "widgets")]
 const FEED_SOON: std::time::Duration = std::time::Duration::from_millis(34);
-#[cfg(feature = "widgets")]
 const FEED_LATE: std::time::Duration = std::time::Duration::from_millis(250);
 /// A request for the feeds with no answer this long is taken for lost (one the engine's full queue dropped has none).
-#[cfg(feature = "widgets")]
 const FEED_LOST: std::time::Duration = std::time::Duration::from_secs(5);
 
 /// A heading and the parameters under it.
@@ -556,13 +549,9 @@ impl Screen {
             epoch: 0,
             #[cfg(feature = "widgets")]
             waits: vec![],
-            #[cfg(feature = "widgets")]
             feeds: HashMap::new(),
-            #[cfg(feature = "widgets")]
             feed_timer: slint::Timer::default(),
-            #[cfg(feature = "widgets")]
             feed_out: false,
-            #[cfg(feature = "widgets")]
             feed_wait: FEED_SOON,
             #[cfg(test)]
             grid: false,
@@ -1088,16 +1077,20 @@ impl Screen {
             .and_then(|k| self.layouts[k].pages.get(page))
             .filter(|_| self.search.is_empty())
             .map_or(vec![], |p| p.labels.iter().enumerate().filter(|(k, l)| l.2 == tab && !drawn(*k)).map(|(_, l)| (l.0.clone(), l.1)).collect());
-        let Some(l) = self.picked.map(|k| &self.layouts[k]).filter(|_| !placed.is_empty() || !widgets.is_empty()) else { return flowed };
+        let leds = self
+            .picked
+            .filter(|_| self.search.is_empty())
+            .map_or(vec![], |k| self.layouts[k].leds(page, tab, &|q| self.value(&self.params[q]), &|t| self.selected_row(t)));
+        let Some(l) = self.picked.map(|k| &self.layouts[k]).filter(|_| !placed.is_empty() || !widgets.is_empty() || !leds.is_empty()) else { return flowed };
         let columns = l.grid.0 as f32;
         let column = ((width - self.gap * (columns - 1.)) / columns).max(1.);
         // Each row of cells as high as the controls on it need (a tile, a knob's tile, a drawbar two tiles, each shared
         // over the rows it spans; a heading's height where only a placed heading is; a tile where none is).
         // The rows down to the last one the page uses: a page shorter than the file's grid is not padded to it.
-        let rows = placed.iter().map(|(_, at)| at.y + at.h).chain(labels.iter().map(|(_, at)| at.y + at.h)).chain(widgets.iter().map(|w| w.place.y + w.place.h)).max().unwrap_or(1).min(l.grid.1) as usize;
+        let rows = placed.iter().map(|(_, at)| at.y + at.h).chain(labels.iter().map(|(_, at)| at.y + at.h)).chain(widgets.iter().map(|w| w.place.y + w.place.h)).chain(leds.iter().map(|l| l.place.y + l.place.h)).max().unwrap_or(1).min(l.grid.1) as usize;
         let mut row_h = vec![0f32; rows];
         let mut headed = vec![false; rows];
-        for (_, at) in &labels {
+        for at in labels.iter().map(|l| l.1).chain(leds.iter().map(|l| l.place)) {
             headed[at.y as usize] = true;
             row_h[at.y as usize] = row_h[at.y as usize].max(grid::HEADING);
         }
@@ -1107,6 +1100,7 @@ impl Screen {
                 Control::Knob => grid::TILE + grid::KNOB_EXTRA,
                 Control::Drawbar => 2. * grid::TILE,
                 Control::Button | Control::Value | Control::Picker => grid::LINE,
+                Control::Jack => grid::JACK,
                 _ => grid::TILE,
             } / at.h as f32;
             for r in &mut row_h[at.y as usize..(at.y + at.h) as usize] {
@@ -1120,7 +1114,10 @@ impl Screen {
             }
         }
         // A row whose controls are all hidden by their rules takes no room, nor the gap under it.
-        let ruled = |r: usize| l.pages.get(page).is_some_and(|p| p.items.iter().any(|x| x.tab == tab && x.place.is_some_and(|at| (at.y as usize..(at.y + at.h) as usize).contains(&r))));
+        let ruled = |r: usize| {
+            let on = |at: plugin_layout::Place| (at.y as usize..(at.y + at.h) as usize).contains(&r);
+            l.pages.get(page).is_some_and(|p| p.items.iter().any(|x| x.tab == tab && x.place.is_some_and(on)) || p.leds.iter().any(|x| x.tab == tab && on(x.place)))
+        };
         let gone: Vec<bool> = (0..rows).map(|r| row_h[r] == 0. && ruled(r)).collect();
         let live = gone.iter().filter(|g| !**g).count().max(1) as f32;
         for (h, gone) in row_h.iter_mut().zip(&gone).filter(|(h, _)| **h == 0.) {
@@ -1200,16 +1197,16 @@ impl Screen {
             tiles.splice(at..at, stop_tiles);
         }
         // A heading sits at the foot of its row, over the controls under it.
-        let headings: Vec<(grid::Rect, String)> = labels
-            .iter()
-            .map(|(text, at)| {
-                let r = at.y as usize;
-                (grid::Rect { x: at.x as f32 * (column + self.gap), y: row_y[r] + row_h[r] + spare[r] - grid::HEADING, w: at.w as f32 * column + (at.w - 1) as f32 * self.gap, h: grid::HEADING }, text.clone())
-            })
-            .collect();
-        let bottom = tiles.iter().map(|t| t.rect).chain(widget_rects.iter().copied()).map(|r| r.y + r.h).fold(0., f32::max);
+        let foot = |at: plugin_layout::Place| {
+            let r = at.y as usize;
+            grid::Rect { x: at.x as f32 * (column + self.gap), y: row_y[r] + row_h[r] + spare[r] - grid::HEADING, w: at.w as f32 * column + (at.w - 1) as f32 * self.gap, h: grid::HEADING }
+        };
+        let headings: Vec<(grid::Rect, String)> = labels.iter().map(|(text, at)| (foot(*at), text.clone())).collect();
+        // An LED sits as a heading does, so one beside a heading is on its line.
+        let leds: Vec<(grid::Rect, String, String)> = leds.iter().map(|l| (foot(l.place), l.label.clone(), l.feed.clone())).collect();
+        let bottom = tiles.iter().map(|t| t.rect).chain(widget_rects.iter().copied()).chain(leds.iter().map(|l| l.0)).map(|r| r.y + r.h).fold(0., f32::max);
         if flowed.tiles.is_empty() && flowed.panels.is_empty() && flowed.headings.is_empty() {
-            return grid::Laid { tiles, placed_headings: headings, height: bottom.max(1.), widgets: widget_rects, ..Default::default() };
+            return grid::Laid { tiles, placed_headings: headings, height: bottom.max(1.), widgets: widget_rects, leds, ..Default::default() };
         }
         // What the page flows goes under the placed controls.
         let down = bottom + self.gap;
@@ -1220,6 +1217,7 @@ impl Screen {
         flowed.tiles.iter_mut().for_each(|t| t.rect.y += down);
         flowed.height += down;
         flowed.widgets = widget_rects;
+        flowed.leds = leds;
         flowed.tiles.splice(0..0, tiles);
         flowed
     }
@@ -1327,9 +1325,9 @@ impl Screen {
         if let Some(knobs) = self.page_knobs() {
             return knobs.iter().map(|k| k.param).collect();
         }
-        // A button is pressed, not turned: no knob plays it.
+        // A button is pressed, not turned, and a jack is plugged: no knob plays them.
         // A selection is the host's own (no screen knob plays it: the engine does not know it).
-        let mut shown: Vec<usize> = self.laid.tiles.iter().filter(|t| !matches!(t.control, Control::Button | Control::Learn) && t.param < self.own).map(|t| t.param).collect();
+        let mut shown: Vec<usize> = self.laid.tiles.iter().filter(|t| !matches!(t.control, Control::Button | Control::Learn | Control::Jack) && t.param < self.own).map(|t| t.param).collect();
         by_priority(&self.params, &mut shown);
         // A layout's selected table row and its detail come first, so the knobs play the row in view.
         let mut first: Vec<usize> = Vec::new();
@@ -1547,7 +1545,6 @@ impl Screen {
                 self.out.push(next);
             }
         }
-        #[cfg(feature = "widgets")]
         if let Request::Data(node) = request {
             self.data_arrived(node, result.ok());
             return false;
@@ -1637,7 +1634,6 @@ impl Screen {
             return;
         }
         let moved = self.values.insert(param, value) != Some(value);
-        #[cfg(feature = "widgets")]
         if moved {
             self.data_soon();
         }
@@ -1782,6 +1778,11 @@ impl Screen {
                 _ => 0,
             });
         }
+        // A jack's cable: 0 unpatched (the parameter's least value), else the color of the group its source is in, from 1.
+        if t.control == Control::Jack && v > p.min {
+            let at = (v - p.min).round() as usize;
+            symbol = 1 + self.jack_groups(t.param).iter().rposition(|g| g.1 <= at).unwrap_or(0) as i32;
+        }
         let accessible: slint::SharedString = if t.control == Control::Picker {
             let state = match symbol {
                 1 => ", Changed: a different version plays",
@@ -1859,6 +1860,24 @@ impl Screen {
             ghost: if is_stop { -1. } else { self.waiting.iter().find(|w| w.0 == self.node && w.1 == p.id).map_or(-1., |w| w.2 as f32) },
             modulated: self.modulated_by(t).into(),
         }
+    }
+
+    /// The groups of a patch-jack's list (#906): each one's label and the place in the list of the value it begins at.
+    fn jack_groups(&self, param: usize) -> Vec<(String, usize)> {
+        let p = &self.params[param];
+        let jack = self.picked.and_then(|k| self.layouts[k].jacks.iter().find(|j| j.param == param));
+        jack.map_or(vec![], |j| j.groups.iter().map(|(label, first)| (label.clone(), (*first as f64 - p.min).max(0.) as usize)).filter(|g| g.1 < p.values()).collect())
+    }
+
+    /// The groups of the list open over tile `k`: a jack's, none for a dropdown.
+    fn list_groups(&self, k: usize) -> Vec<(String, usize)> {
+        self.laid.tiles.get(k).filter(|t| t.control == Control::Jack).map_or(vec![], |t| self.jack_groups(t.param))
+    }
+
+    /// The page's LEDs as drawn: each lit by its feed's first number, in eighths so that a slow swing repaints only when it shows.
+    fn leds(&self) -> Vec<crate::GridLed> {
+        let level = |feed: &str| self.feeds.get(feed).and_then(|f| f.1.first()).map_or(0., |v| (v.clamp(0., 1.) * 8.).round() as f32 / 8.);
+        self.laid.leds.iter().map(|(r, label, feed)| crate::GridLed { x: r.x, y: r.y, w: r.w, h: r.h, text: label.as_str().into(), level: level(feed) }).collect()
     }
 
     /// The learn button lit, while the page has it (a page laid out anew may not).
@@ -2079,11 +2098,11 @@ impl Screen {
         let mut headings: Vec<GridHeading> = self.laid.headings.iter().map(|(y, t)| GridHeading { x: 0., y: *y, w: -1., text: t.as_str().into() }).collect();
         headings.extend(self.laid.placed_headings.iter().map(|(r, t)| GridHeading { x: r.x, y: r.y, w: r.w, text: t.as_str().into() }));
         put!(get_headings, set_headings, headings);
+        put!(get_leds, set_leds, self.leds());
         let panels: Vec<GridPanel> = (0..self.laid.panels.len()).map(|k| self.panel_data(k)).collect();
         if let Some(m) = sync_panels(g.get_panels(), panels) {
             g.set_panels(m);
         }
-        #[cfg(feature = "widgets")]
         if !self.feed_timer.running() {
             self.ask_data();
         }
@@ -2104,14 +2123,31 @@ impl Screen {
         match self.edit {
             Edit::List(k) => {
                 let p = &self.params[self.laid.tiles[k].param];
-                let labels = self.labels(p).0;
-                // The view moves the least that keeps the cursor's value wholly in it.
-                self.list_scroll = Cursor { at: Some(self.list_cursor).filter(|_| self.list_follow), ..self.list_scroll }.fitted(labels.len(), g.get_list_per_view().max(1) as usize, g.get_list_view().max(1) as usize);
-                put!(get_list_icons, set_list_icons, grid::icons_for(p, &labels));
+                let mut labels = self.labels(p).0;
+                let jack = self.laid.tiles[k].control == Control::Jack;
+                let icons = if jack { vec![] } else { grid::icons_for(p, &labels) };
+                // A jack's list has a row for each group's name over its values.
+                let groups = self.list_groups(k);
+                let mut heads = vec![false; labels.len()];
+                for (label, at) in groups.iter().rev() {
+                    labels.insert(*at, label.clone());
+                    heads.insert(*at, true);
+                }
+                let row = list_row(&groups, self.list_cursor);
+                // The view moves the least that keeps the cursor's value wholly in it, with the group's name over its first.
+                let (count, per, view) = (labels.len(), g.get_list_per_view().max(1) as usize, g.get_list_view().max(1) as usize);
+                // A list just opened is not measured yet: it begins with the name.
+                let measured = g.get_list_open();
+                for at in [row - usize::from(row > 0 && heads[row - 1]), row].into_iter().take(1 + usize::from(measured)) {
+                    self.list_scroll = Cursor { at: Some(at).filter(|_| self.list_follow), ..self.list_scroll }.fitted(count, per, view);
+                }
+                let title = if jack { self.tile_data(k).name } else { p.name.as_str().into() };
+                put!(get_list_icons, set_list_icons, icons);
+                put!(get_list_heads, set_list_heads, heads);
                 let list: Vec<slint::SharedString> = labels.into_iter().map(Into::into).collect();
                 put!(get_list, set_list, list);
-                g.set_list_title(p.name.as_str().into());
-                g.set_list_cursor(self.list_cursor as i32);
+                g.set_list_title(title);
+                g.set_list_cursor(row as i32);
                 g.set_list_offset(self.list_scroll.offset() as i32);
                 g.set_list_open(true);
             }
@@ -2219,7 +2255,7 @@ impl Screen {
             let focused = self.cursor.and_then(|c| self.laid.tiles.get(c)?.stop).filter(|s| s.0 == w).map_or(-1, |s| s.1 as i32);
             // The entry of the selection it shares, from 0 (-1: it shares none).
             let selected = widget.selection.as_deref().map_or(-1, |id| self.selected_row(id) as i32 - 1);
-            let data: Vec<crate::widgets::Numbers> = widget.data.iter().take(crate::widgets::MOST_FEEDS).map(|f| self.feeds.get(f).map_or_else(|| Rc::new([]) as _, |f| f.1.clone())).collect();
+            let data: Vec<plugin_layout::Numbers> = widget.data.iter().take(plugin_layout::MOST_FEEDS).map(|f| self.feeds.get(f).map_or_else(|| Rc::new([]) as _, |f| f.1.clone())).collect();
             live.update(&values, &texts, &steps, &waiting, &data, focused, selected);
         }
     }
@@ -2234,9 +2270,8 @@ impl Screen {
         moved
     }
 
-    /// `widgets.data` asked for the feeds the page's drawn widgets name: only while the page is shown, and never while a
+    /// `widgets.data` asked for the feeds the page's LEDs and drawn widgets name: only while the page is shown, and never while a
     /// request is out.
-    #[cfg(feature = "widgets")]
     pub fn ask_data(&mut self) {
         self.feed_out = false;
         self.feed_timer.stop();
@@ -2244,11 +2279,12 @@ impl Screen {
             return;
         }
         let mut names: Vec<String> = vec![];
-        for (widget, _) in self.page_widgets().into_iter().zip(&self.lives).filter(|(_, l)| l.is_some()) {
-            for name in widget.data {
-                if names.len() < crate::widgets::MOST_FEEDS && !names.contains(&name) {
-                    names.push(name);
-                }
+        let named = self.laid.leds.iter().map(|l| l.2.clone());
+        #[cfg(feature = "widgets")]
+        let named = named.chain(self.page_widgets().into_iter().zip(&self.lives).filter(|(_, l)| l.is_some()).flat_map(|(w, _)| w.data));
+        for name in named {
+            if names.len() < plugin_layout::MOST_FEEDS && !names.contains(&name) {
+                names.push(name);
             }
         }
         if names.is_empty() {
@@ -2261,7 +2297,6 @@ impl Screen {
     }
 
     /// The feeds' numbers arrived. One left out (its plugin did not answer in time), or no answer at all, keeps its last.
-    #[cfg(feature = "widgets")]
     fn data_arrived(&mut self, node: u64, answer: Option<Value>) {
         if node != self.node {
             return; // an answer for a page left
@@ -2269,30 +2304,38 @@ impl Screen {
         let mut new = false;
         for f in answer.iter().flat_map(|r| r["feeds"].as_array().into_iter().flatten()) {
             if let (Some(name), Some(revision), Some(values)) = (f["name"].as_str(), f["revision"].as_u64(), f["values"].as_array()) {
-                let values = values.iter().take(crate::widgets::MOST_NUMBERS).map(|v| v.as_f64().unwrap_or(0.)).collect();
+                let values = values.iter().take(plugin_layout::MOST_NUMBERS).map(|v| v.as_f64().unwrap_or(0.)).collect();
                 self.feeds.insert(name.to_string(), (revision, values));
                 new = true;
             }
         }
         self.feed_out = false;
-        self.feed_wait = if new { FEED_SOON } else { (self.feed_wait * 2).min(FEED_LATE) };
+        self.feed_wait = if new || !self.laid.leds.is_empty() { FEED_SOON } else { (self.feed_wait * 2).min(FEED_LATE) };
         self.data_later(self.feed_wait);
         if new {
-            self.feed_widgets();
-            if self.restop() {
-                self.show();
+            if let Some(ui) = self.ui.upgrade() {
+                let g = ui.global::<GridState>();
+                if let Some(leds) = sync(g.get_leds(), self.leds(), |a, b| a == b) {
+                    g.set_leds(leds);
+                }
+            }
+            #[cfg(feature = "widgets")]
+            {
+                self.feed_widgets();
+                if self.restop() {
+                    self.show();
+                }
             }
         }
     }
 
     /// How long after an answer the feeds are asked for again.
-    #[cfg(all(test, feature = "widgets"))]
+    #[cfg(test)]
     pub fn data_wait(&self) -> std::time::Duration {
         self.feed_wait
     }
 
     /// A value moved: a feed that follows it is asked for soon.
-    #[cfg(feature = "widgets")]
     fn data_soon(&mut self) {
         if self.feed_wait > FEED_SOON {
             self.feed_wait = FEED_SOON;
@@ -2302,7 +2345,6 @@ impl Screen {
         }
     }
 
-    #[cfg(feature = "widgets")]
     fn data_later(&self, wait: std::time::Duration) {
         self.feed_timer.start(slint::TimerMode::SingleShot, wait, crate::shell::later(|a| a.on_params(|p| p.ask_data())));
     }
@@ -2332,7 +2374,6 @@ impl Screen {
             return;
         }
         self.values.insert(p.id, to);
-        #[cfg(feature = "widgets")]
         self.data_soon();
         self.message.clear();
         self.out.push((Request::Set, "params.set", json!({"values": [{"node": self.node, "param": p.id, "value": to}]})));
@@ -2404,7 +2445,7 @@ impl Screen {
                 let to = if self.value(&p) > p.min { p.min } else { p.max };
                 self.set_once(&p, to);
             }
-            Control::List => {
+            Control::List | Control::Jack => {
                 self.ask_labels(&p);
                 self.edit = Edit::List(k);
                 self.list_cursor = (self.value(&p) - p.min).round().max(0.) as usize;
@@ -3043,11 +3084,13 @@ impl Screen {
         self.show();
     }
 
-    /// A dropdown's value tapped, or -1: closed.
+    /// A dropdown's row tapped, or -1: closed. A group's name is no value: the list stays open.
     pub fn choose(&mut self, k: i32) {
         if let (Edit::List(tile), true) = (self.edit, k >= 0) {
             let p = self.params[self.laid.tiles[tile].param].clone();
-            self.set_once(&p, p.min + k as f64);
+            let groups = self.list_groups(tile);
+            let Some(value) = (0..p.values()).find(|&v| list_row(&groups, v) == k as usize) else { return };
+            self.set_once(&p, p.min + value as f64);
         }
         self.edit = Edit::None;
         self.show();
@@ -3111,7 +3154,9 @@ impl Screen {
         let total = g.get_list().row_count();
         let c = Cursor { at: None, ..self.list_scroll }.fitted(total, g.get_list_per_view().max(1) as usize, g.get_list_view().max(1) as usize);
         self.list_scroll = c.scrolled(offset.max(0) as usize);
-        self.list_cursor = (self.list_scroll.first + usize::from(self.list_scroll.shift > 0)).min(total.saturating_sub(1));
+        let row = (self.list_scroll.first + usize::from(self.list_scroll.shift > 0)).min(total.saturating_sub(1));
+        let groups = if let Edit::List(k) = self.edit { self.list_groups(k) } else { vec![] };
+        self.list_cursor = (0..total - groups.len().min(total)).find(|&v| list_row(&groups, v) >= row).unwrap_or(0);
         self.list_follow = false;
         self.show();
     }
@@ -3198,6 +3243,11 @@ impl Screen {
             }
         }
     }
+}
+
+/// The row of a list's value `at` where each group's name has a row over its first value.
+fn list_row(groups: &[(String, usize)], at: usize) -> usize {
+    at + groups.iter().filter(|g| g.1 <= at).count()
 }
 
 /// The nth level of a module path, or "".

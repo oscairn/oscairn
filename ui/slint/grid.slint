@@ -19,6 +19,7 @@ export struct GridTile {
     kind: int, // 0 slider, 1 knob, 2 buttons, 3 switch, 4 list, 5 range, 6 value, 7 upright slider, 8 drawbar, 9 stepper, 10 button,
               // 11 a widget's focus stop (the widget draws it: the tile is its cursor and its accessible node),
               // 13 the keyboard with the page's key ranges tinted (`chosen` the key a learned end would take, -1 none),
+              // 15 a patch jack (`symbol` its cable's color: 0 unpatched, else from 1 the group of what is plugged in),
               // 12 an item picker (the Library's item row: its label and what it plays; `symbol` its mark)
     name: string,
     value: string,
@@ -55,6 +56,16 @@ export struct GridHeading {
     y: length,
     w: length, // below 0: the page's width
     text: string,
+}
+
+// An LED (a layout's `led`, #906): its light from 0 to 1, and its name beside it.
+export struct GridLed {
+    x: length,
+    y: length,
+    w: length,
+    h: length,
+    text: string,
+    level: float,
 }
 
 // A handle of a view (an envelope's node): where it is, whether the cursor's tile sets it, whether a touch holds it.
@@ -141,6 +152,7 @@ export global GridState {
     in property <[int]> key-tints;
     in property <[GridCard]> cards;
     in property <[GridHeading]> headings;
+    in property <[GridLed]> leds;
     in property <[GridPanel]> panels;
     in property <length> scroll; // how far the tiles are scrolled up
     in property <length> content; // how high the page is in all: a mark at the right edge says where the view is when it is more
@@ -155,6 +167,7 @@ export global GridState {
     in property <string> list-title;
     in property <[string]> list;
     in property <[int]> list-icons;
+    in property <[bool]> list-heads; // a row that is a group's name, not a value (a patch jack's list)
     in property <int> list-cursor;
     in property <int> list-offset; // how far the values are scrolled, in thousandths of a value
     // The tiles' area, set by the screen: what grid.rs lays out for and scrolls within.
@@ -446,7 +459,7 @@ component Tile inherits Rectangle {
     // On one line (a layout's row that would not fit as tiles): the name at the left as wide as it needs (at most 45%,
     // 60% beside a switch or a stepper, whose value is short),
     // the control beside it, a slider's or range's value at the right; a button has no name line either way.
-    property <bool> line: data.line && data.kind != 10 && data.kind != 12 && data.kind != 13;
+    property <bool> line: data.line && data.kind != 10 && data.kind != 12 && data.kind != 13 && data.kind != 15;
     property <length> name-w: root.line ? min(name-measure.preferred-width, self.width * (data.kind == 3 || data.kind == 9 ? 0.6 : 0.45)) : 0px;
     property <length> value-w: root.line && (data.kind == 0 || data.kind == 5) ? min(value-measure.preferred-width, self.width * 0.3) + Theme.pad-narrow : 0px;
     property <length> pad: Theme.pad;
@@ -517,7 +530,7 @@ component Tile inherits Rectangle {
         vertical-alignment: center;
         overflow: elide;
     }
-    if !root.line && data.kind != 10 && data.kind != 11 && data.kind != 12 && data.kind != 13: Text {
+    if !root.line && data.kind != 10 && data.kind != 11 && data.kind != 12 && data.kind != 13 && data.kind != 15: Text {
         x: root.pad;
         y: root.name-y;
         width: (data.kind == 2 && !root.says) || data.kind == 3 || data.kind == 4 || data.kind == 9 || root.upright || root.stacked ? parent.width - 2 * root.pad : parent.width - 2 * root.pad - root.beside-w;
@@ -529,7 +542,7 @@ component Tile inherits Rectangle {
         overflow: elide;
     }
     // The value as the plugin writes it (the control says it for lists, switches and buttons).
-    if ((data.kind != 2 && data.kind != 3 && data.kind != 4 && data.kind != 9 && data.kind != 10 && data.kind != 11 && data.kind != 12 && data.kind != 13) || root.says) && !root.line && !root.upright && !root.stacked: Text {
+    if ((data.kind != 2 && data.kind != 3 && data.kind != 4 && data.kind != 9 && data.kind != 10 && data.kind != 11 && data.kind != 12 && data.kind != 13 && data.kind != 15) || root.says) && !root.line && !root.upright && !root.stacked: Text {
         x: parent.width - root.pad - root.beside-w;
         y: root.name-y;
         width: root.beside-w;
@@ -771,7 +784,54 @@ component Tile inherits Rectangle {
         };
         tapped => { root.tap(root.index, -1); }
     }
-    if data.ghost >= 0 && (data.kind == 2 || data.kind == 3 || data.kind == 4): GhostStrip {
+    // A patch jack (#906): the socket's ring, hollow while nothing is plugged in, else in its cable's color; the jack's
+    // name over what it is connected to.
+    if data.kind == 15: jack := Rectangle {
+        property <bool> patched: data.symbol > 0;
+        property <int> cable-of: mod(data.symbol - 1, 4);
+        property <color> cable: self.cable-of == 0 ? Theme.accent : self.cable-of == 1 ? Theme.wire-audio : self.cable-of == 2 ? Theme.wire-control : Theme.wire-notes;
+        property <length> ring: min(Theme.icon, parent.height - 2 * Theme.pad-tight);
+        accessible-role: button;
+        accessible-label: data.name;
+        accessible-value: data.value;
+        accessible-action-default => { root.tap(root.index, -1); }
+        Rectangle {
+            x: root.pad;
+            y: (parent.height - self.height) / 2;
+            width: jack.ring;
+            height: jack.ring;
+            border-radius: self.width / 2;
+            border-width: self.width * 0.14;
+            border-color: jack.patched ? jack.cable : Theme.muted.with-alpha(0.6);
+            background: Theme.background;
+            if jack.patched: Rectangle {
+                width: parent.width * 0.45;
+                height: self.width;
+                border-radius: self.width / 2;
+                background: jack.cable;
+            }
+        }
+        VerticalLayout {
+            x: root.pad + jack.ring + Theme.pad-narrow;
+            width: max(0px, parent.width - self.x - Theme.pad-tight);
+            alignment: center;
+            FitText {
+                height: Theme.small * 1.35;
+                text: data.name;
+                size: Theme.small;
+                bold: true;
+                align: TextHorizontalAlignment.left;
+            }
+            FitText {
+                height: Theme.small * 1.35;
+                text: data.value;
+                ink: jack.patched ? jack.cable : Theme.muted;
+                size: Theme.small;
+                align: TextHorizontalAlignment.left;
+            }
+        }
+    }
+    if data.ghost >= 0 && (data.kind == 2 || data.kind == 3 || data.kind == 4 || data.kind == 15): GhostStrip {
         x: root.pad;
         y: min(root.control-y + root.control-h + Theme.pad-tight, parent.height - self.height - Theme.hair);
         width: parent.width - 2 * root.pad;
@@ -807,7 +867,7 @@ component Tile inherits Rectangle {
             }
         }
         clicked => {
-            if (data.kind == 3 || data.kind == 4 || data.kind == 10) { root.tap(root.index, -1); }
+            if (data.kind == 3 || data.kind == 4 || data.kind == 10 || data.kind == 15) { root.tap(root.index, -1); }
         }
     }
     // A parameter whose value differs from its default: one edited mark in the padding at the left, clear of the name,
@@ -1076,6 +1136,43 @@ export component Grid inherits Rectangle {
             font-weight: 700;
             overflow: elide;
         }
+        for l in GridState.leds: Rectangle {
+            property <length> dot: Theme.small * 0.7;
+            x: l.x;
+            y: l.y - GridState.scroll;
+            width: l.w;
+            height: root.heading;
+            accessible-role: text;
+            accessible-label: l.text;
+            accessible-value: l.level >= 0.5 ? "On" : "Off";
+            // The glow round the light, then the light, over the dark lens.
+            Rectangle {
+                x: 0px;
+                width: 2 * parent.dot;
+                height: self.width;
+                border-radius: self.width / 2;
+                background: Theme.positive.with-alpha(0.3 * l.level);
+            }
+            Rectangle {
+                x: parent.dot / 2;
+                width: parent.dot;
+                height: self.width;
+                border-radius: self.width / 2;
+                border-width: Theme.hair;
+                border-color: Theme.border;
+                background: Theme.positive.mix(Theme.raised, l.level);
+            }
+            Text {
+                x: 2 * parent.dot + Theme.pad-tight;
+                width: max(0px, parent.width - self.x);
+                height: parent.height;
+                text: l.text;
+                color: Theme.muted;
+                font-size: Theme.small;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+        }
         for p[i] in GridState.panels: ViewPanel {
             x: p.x;
             y: p.y - GridState.scroll;
@@ -1235,6 +1332,7 @@ export component Grid inherits Rectangle {
             height: Theme.touch + root.list-view-h + Theme.margin;
             Text {
                 x: Theme.pad-wide;
+                y: 0px;
                 height: Theme.touch;
                 vertical-alignment: center;
                 text: GridState.list-title;
@@ -1260,13 +1358,16 @@ export component Grid inherits Rectangle {
               height: root.list-view-h;
               clip: true;
             for v[k] in GridState.list: Section {
+                property <bool> head: k < GridState.list-heads.length && GridState.list-heads[k];
                 property <length> press-y: 0px;
                 property <bool> armed: false;
                 property <bool> dragging: false;
                 y: k * root.list-pitch - GridState.list-offset * root.list-pitch / 1000;
                 width: parent.width;
                 height: Theme.touch;
-                fill: k == GridState.list-cursor ? Theme.wash-color : Theme.raised;
+                fill: self.head ? transparent : k == GridState.list-cursor ? Theme.wash-color : Theme.raised;
+                divider: !self.head && Theme.sections == SectionStyle.joined;
+                border-width: self.head || self.divider ? 0px : Theme.edge-width;
                 TouchArea {
                     pointer-event(e) => {
                         if (e.button == PointerEventButton.left && e.kind == PointerEventKind.down) {
@@ -1304,6 +1405,9 @@ export component Grid inherits Rectangle {
                     icon: k < GridState.list-icons.length ? GridState.list-icons[k] : 0;
                     room: self.width;
                     left: true;
+                    bold: parent.head;
+                    ink: parent.head ? Theme.muted : Theme.text;
+                    size: parent.head ? Theme.small : Theme.button;
                 }
                 Cursor {
                     shown: k == GridState.list-cursor;

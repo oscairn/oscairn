@@ -173,7 +173,8 @@ as the controls on it need, and share the height left: a row of drawbars or upri
 share, any other at most a fifth of a tile, so a tall window does not stretch them. A row of buttons and read-only values is one line high. When a
 page's rows do not fit the screen, every row of one-row controls (no knob, drawbar or upright slider)
 is drawn as a line: each control's name at its left and the control beside it, a slider's or range's
-value at the right. A page that still does not fit scrolls. A row whose controls are all hidden by their
+value at the right; a switch's button is one size at the right edge, whatever the length of its name. A page that still
+does not fit scrolls. A row whose controls are all hidden by their
 `visible` rules takes no room; a row the page puts nothing in is a gap one control high. A `label` with a `place` is a heading at
 its cells; without one it heads the flowed controls after it.
 

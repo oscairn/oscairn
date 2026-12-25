@@ -226,4 +226,5 @@ yet meet the rule; not refactored now, to be scheduled:
   and falls back to the name rule for a parameter that declares none.
 - The switch tile: the JUCE grid draws a toggle `TextButton` at most 110 wide, left in the control row
   (ParameterGrid.cpp:1544). The Rust grid fills the control row's width instead, on the owner's remark that a pill
-  floating in the tile looked wrong; a divergence from the reference to settle in both UIs.
+  floating in the tile looked wrong; a divergence from the reference to settle in both UIs. On a one-line row (`Tile.line`)
+  the button is one size at the right edge (`switch-w`), whatever the name's length (#908).

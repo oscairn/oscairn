@@ -655,3 +655,51 @@ fn a_message_line_does_not_refuse_a_layout_that_fits_part_edit() {
         }
     }
 }
+
+// #908: On/Off buttons on one-line rows are one size and in one place in their tiles, whatever the names' lengths.
+#[test]
+fn switch_buttons_are_one_size_whatever_the_names() {
+    fit_to_window();
+    let stops = ["Oboe", "Contra Violone Celeste 16'", "Principal 8'"];
+    let mut ps: Vec<_> = (0..36u64).map(|k| param(k as u32 + 1, stops[((k + k / 3) % 3) as usize], &format!("S{k}"), "", 0, 1., true)).collect();
+    ps.iter_mut().for_each(|p| p["defaultValue"] = json!(1.0)); // no edited mark, which has the accent too
+    let tiles: Vec<_> = (0..36u64).map(|k| json!({"element": "switch", "parameter": {"id": k + 1}, "place": {"x": k % 3 * 4, "y": k / 3, "w": 4, "h": 1}})).collect();
+    let layout = json!({"format": "oscairn.layout", "version": 1, "screen": {"mode": "full", "min": {"width": 600, "height": 300}, "grid": {"columns": 12, "rows": 12}}, "pages": [{"id": "s", "title": "Stops", "elements": tiles}]}).to_string();
+    let mut s = Screen::new();
+    let mut p = open_list(&mut s, vec![layout], json!({"parameters": ps}));
+    let on: Vec<_> = (1..=36).map(|id| json!({"node": 2, "param": id, "value": 1.0})).collect();
+    p.reply(Request::Values, Ok(json!({"values": on})));
+    p.shown();
+    s.frame();
+    png(&s, "switch-tiles");
+    let ui = &s.ui;
+    let g = ui.global::<crate::GridState>();
+    assert!(g.get_tiles().iter().all(|t| t.line && t.kind == 3 && t.on), "rows of lit switches, on a line each");
+    // Where a picture row has the accent, from its first to its last pixel within each of the three columns.
+    let accent = ui.global::<crate::Theme>().get_accent();
+    let lit = |x: usize, y: usize| {
+        let c = s.pixels[y * s.w + x];
+        (c.r, c.g, c.b) == (accent.red(), accent.green(), accent.blue())
+    };
+    let tiles: Vec<_> = g.get_tiles().iter().collect();
+    let left = (s.w as f32 - g.get_view_width()) / 2.;
+    let mut spans = std::collections::BTreeMap::new();
+    for y in 100..s.h {
+        let row: Vec<Option<(usize, usize)>> = tiles[..3]
+            .iter()
+            .map(|t| {
+                let from = (left + t.x).round() as usize;
+                let on: Vec<usize> = (0..t.w as usize).filter(|dx| lit(from + dx, y)).collect();
+                Some((*on.first()?, *on.last()?))
+            })
+            .collect();
+        if row.iter().any(Option::is_some) {
+            *spans.entry(row).or_insert(0) += 1;
+        }
+    }
+    assert!(!spans.is_empty(), "no lit button found");
+    for row in spans.keys() {
+        let ends: Vec<(i32, i32)> = row.iter().map(|r| r.map_or((-99, -99), |(a, b)| (a as i32, b as i32))).collect();
+        assert!(ends.iter().all(|e| (e.0 - ends[0].0).abs() <= 1 && (e.1 - ends[0].1).abs() <= 1), "the three columns differ: {row:?}");
+    }
+}

@@ -457,10 +457,13 @@ component Tile inherits Rectangle {
     callback tap(int, int);
     // A tile's insides (ParameterGrid's): the name line, the control under it, a knob at most 76 wide, a drag of 150 for the whole range.
     // On one line (a layout's row that would not fit as tiles): the name at the left as wide as it needs (at most 45%,
-    // 60% beside a switch or a stepper, whose value is short),
+    // 60% beside a stepper, whose value is short, and beside a switch all its button leaves),
     // the control beside it, a slider's or range's value at the right; a button has no name line either way.
     property <bool> line: data.line && data.kind != 10 && data.kind != 12 && data.kind != 13 && data.kind != 15;
-    property <length> name-w: root.line ? min(name-measure.preferred-width, self.width * (data.kind == 3 || data.kind == 9 ? 0.6 : 0.45)) : 0px;
+    // A switch's button on a line is one size at the right edge, whatever the name's length (#908).
+    property <length> switch-w: min(Theme.button * 6, (self.width - 2 * root.pad) * 0.4);
+    property <length> name-most: data.kind == 3 ? self.width - 2 * root.pad - Theme.pad-narrow - root.switch-w : self.width * (data.kind == 9 ? 0.6 : 0.45);
+    property <length> name-w: root.line ? min(name-measure.preferred-width, root.name-most) : 0px;
     property <length> value-w: root.line && (data.kind == 0 || data.kind == 5) ? min(value-measure.preferred-width, self.width * 0.3) + Theme.pad-narrow : 0px;
     property <length> pad: Theme.pad;
     property <length> name-y: Theme.pad-narrow;
@@ -625,9 +628,9 @@ component Tile inherits Rectangle {
     }
     // A switch is a button, on in the accent.
     if data.kind == 3: Button {
-        x: root.cx;
+        x: root.line ? parent.width - root.pad - root.switch-w : root.cx;
         y: root.control-y;
-        width: root.cw;
+        width: root.line ? root.switch-w : root.cw;
         height: root.control-h;
         text: data.value;
         on: data.on;

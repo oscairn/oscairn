@@ -816,6 +816,25 @@ fn sealed_blobs_open_only_whole_in_order_and_as_the_file_they_are() {
     assert_eq!(open(&[], &sha256(b""), usize::MAX), None);
 }
 
+// The bytes docs/library-archive.md, "Encrypted", gives, made here from its words.
+#[test]
+fn a_sealed_blob_is_as_the_format_says() {
+    use chacha20poly1305::aead::{Aead, KeyInit};
+    let bytes = vec![7u8; (1 << 16) + 3];
+    let sha = sha256(&bytes);
+    let of = |label: &str| Sha256::digest([&crate::signing::unhex::<32>(SEED).unwrap()[..], label.as_bytes(), sha.as_bytes()].concat());
+    let cipher = chacha20poly1305::XChaCha20Poly1305::new(&of("blob"));
+    let (mut first, mut last) = ([0u8; 24], [0u8; 24]);
+    (first[0], last[0], last[8]) = (0, 1, 1);
+    let expected = [cipher.encrypt(&first.into(), &bytes[..1 << 16]).unwrap(), cipher.encrypt(&last.into(), &bytes[1 << 16..]).unwrap()].concat();
+    let key = Key::from_hex(SEED).unwrap();
+    let (mut sealer, mut out) = (key.sealer(&sha), Vec::new());
+    sealer.write(&bytes, &mut out).unwrap();
+    sealer.finish(&mut out).unwrap();
+    assert!(out == expected);
+    assert_eq!(key.name(&sha), crate::hex(&of("name")));
+}
+
 #[test]
 fn a_damaged_or_hostile_encrypted_backup_is_refused_and_never_panics() {
     let w = World::new();

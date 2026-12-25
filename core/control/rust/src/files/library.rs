@@ -418,7 +418,11 @@ impl Extraction {
     fn new(helper: String) -> Self {
         let shared = Arc::new(Shared::default());
         let s = shared.clone();
-        let worker = std::thread::Builder::new().name("oscairn-extract".into()).spawn(move || extract(&helper, &s)).ok();
+        let worker = std::thread::Builder::new().name("oscairn-extract".into()).spawn(move || {
+            oscairn_engine_core::process::unlock_stack();
+            extract(&helper, &s)
+        });
+        let worker = worker.ok();
         Extraction { shared, worker }
     }
 

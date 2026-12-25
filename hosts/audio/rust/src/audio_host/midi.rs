@@ -100,7 +100,7 @@ impl Midi {
         let (outputs, stopping) = (Outputs::default(), Arc::<AtomicBool>::default());
         let sender = {
             let (shared, outputs, stopping) = (shared.clone(), outputs.clone(), stopping.clone());
-            std::thread::Builder::new().name("oscairn-midi-out".into()).spawn(move || send(&shared, &outputs, &stopping))
+            std::thread::Builder::new().name("oscairn-midi-out".into()).stack_size(512 << 10).spawn(move || send(&shared, &outputs, &stopping))
         }
         .map_err(|e| format!("the MIDI output thread did not start: {e}"))?;
         let (mut input_numbers, output_numbers) = Default::default();

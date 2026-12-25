@@ -495,7 +495,7 @@ fn signature() -> String {
 pub fn generation() -> u64 {
     static POLL: OnceLock<()> = OnceLock::new();
     POLL.get_or_init(|| {
-        let _ = std::thread::Builder::new().name("oscairn audio devices".into()).spawn(|| {
+        let _ = std::thread::Builder::new().name("oscairn audio devices".into()).stack_size(512 << 10).spawn(|| {
             let mut last = signature();
             loop {
                 std::thread::sleep(Duration::from_secs(1));

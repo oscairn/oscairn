@@ -17,7 +17,7 @@ use std::os::unix::fs::MetadataExt;
 use std::os::unix::io::RawFd;
 use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
-use std::thread::{self, JoinHandle};
+use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use crate::{PanelEvent, PanelMap, PanelStream, StreamStats};
@@ -1059,7 +1059,7 @@ impl PanelReader
             unknown: AtomicU64::new(0),
         });
         let run_shared = Arc::clone(&shared);
-        let thread = thread::spawn(move || run(path, true, run_shared, Box::new(sink), Box::new(log)));
+        let thread = crate::reader_thread(move || run(path, true, run_shared, Box::new(sink), Box::new(log)));
         PanelReader { shared, thread: Some(thread), owned: true }
     }
 
@@ -1082,7 +1082,7 @@ impl PanelReader
             unknown: AtomicU64::new(0),
         });
         let run_shared = Arc::clone(&shared);
-        let thread = thread::spawn(move || run(String::new(), false, run_shared, Box::new(sink), Box::new(log)));
+        let thread = crate::reader_thread(move || run(String::new(), false, run_shared, Box::new(sink), Box::new(log)));
         PanelReader { shared, thread: Some(thread), owned: false }
     }
 

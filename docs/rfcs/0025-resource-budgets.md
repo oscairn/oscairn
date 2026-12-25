@@ -863,6 +863,16 @@ stay resident too, so a sampler or a reverb never takes a page fault from disk w
   each fixture worker 0.5 MB less. `control-memory-lock` checks that no page fault reaches the
   thread rendering or a worker's audio thread across 2,000 blocks with notes, a held note struck
   again among them, counted from the first block.
+- Thread stacks in Rust (2026-12-25, #912). Rust gives a thread 2 MiB unless it is told otherwise and never asks for the
+  process's default, so after the port the FANTOM-07's engine held 13 live stacks of 2 MiB, each using 6 to 27 KiB, and
+  the workers' supervisors no longer let go of theirs. Now `process::unlock_stack` does what `ServiceThread` did, on the
+  supervisors, the log readers, the library extractor and the control socket's two threads. The threads that carry notes
+  (MIDI in and out, a device's panel and keys) stay locked at 512 KiB, and so do the two that look for devices. A thread that becomes real-time locks
+  256 KiB of its stack itself, in case glibc handed it an ended thread's that was let go. Jobs that end (an install, an
+  export) keep Rust's 2 MiB while they run.
+- Ended threads' stacks (2026-12-25, #912): glibc keeps up to 40 MiB of them for the next thread and gives their pages back
+  with `MADV_DONTNEED`, which the kernel refuses for locked memory. The FANTOM-07's engine held about 33 MiB so.
+  The engine is started with `GLIBC_TUNABLES=glibc.pthread.stack_cache_size=0`, and its workers inherit it.
 - Locked is not yet written (2026-11-14). Locking maps a shared page (a worker's block, its
   doorbell) on a read, clean, and the first write to it faults to mark it dirty where the CPU does
   not track dirty pages itself (ARMv8.0, the FANTOM-07's Cortex-A53, has no hardware dirty bits).
@@ -892,6 +902,17 @@ stay resident too, so a sampler or a reverb never takes a page fault from disk w
   (the seven on the FANTOM-07 cost no resident memory), but what other threads freed stays in its
   arena, locked. At `instrument` and above a process has at most two (`M_ARENA_MAX`); the audio
   threads do not allocate, so the control threads share them.
+- glibc's heap (2026-12-25, #912). Since 2.43 (the bundle has 2.44) glibc grows each heap to the next 2 MiB on AArch64,
+  for huge pages that Oscairn turns off: locked, up to 2 MiB unused in each of a process's two heaps (an effect's worker: 855 KiB
+  used of 2,240). `glibc.malloc.hugetlb=0`, in the same variable, ends that. And glibc raises the size from which a block is
+  mapped apart with each large block freed, so later ones went into the heap: 21 of the engine's 60 MiB were holes, which
+  a locked process cannot give back. `apply_memory_policy` now fixes that size at 128 KiB, glibc's own first value.
+- Locking does not keep memory out of the kernel's CMA reserve (2026-12-25, #912, read on the FANTOM-07, Linux 4.19). Locked
+  anonymous pages are movable, and 18.9 MB of them were in the reserve. The kernel takes a movable page from the reserve only
+  once no other movable page is free (`__rmqueue`), while a kernel allocation can never use it. So the memory outside runs
+  out first, and at each out-of-memory kill the reserve still had about 180 MB free. Unlocking more would not
+  change that order; using less memory does help, since what is saved is nearly all outside the reserve. Linux 5.8
+  and later take from the reserve once it holds half of what is free (not tried here).
 - The sample file cache is page cache, not mapped by a locked process, so it stays reclaimable.
 - The image raises `RLIMIT_MEMLOCK` to unlimited for the engine and workers: `oscairn-session`
   sets it before starting the app, and they inherit it (RFC 0028). Desktop Linux usually

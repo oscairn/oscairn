@@ -74,7 +74,7 @@ static GENERATION: AtomicU64 = AtomicU64::new(0);
 pub fn generation() -> u64 {
     static POLL: OnceLock<()> = OnceLock::new();
     POLL.get_or_init(|| {
-        let _ = std::thread::Builder::new().name("oscairn midi ports".into()).spawn(|| {
+        let _ = std::thread::Builder::new().name("oscairn midi ports".into()).stack_size(512 << 10).spawn(|| {
             let connections = |input| ports(input).into_iter().map(move |(identifier, name)| (connected(&identifier, input), identifier, name)).collect::<Vec<_>>();
             let signature = || (connections(true), connections(false));
             let mut last = signature();

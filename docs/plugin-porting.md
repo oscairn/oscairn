@@ -1557,7 +1557,8 @@ What changes for the plugin:
   has real-time priority; yours run at normal priority. Their memory counts toward the worker's
   memory limit. Thread-check reports them as neither the main nor the audio thread, so call the
   host from them only through CLAP's thread-safe functions (such as `request_callback`), and
-  stop them by `destroy`. A restart ends the process and them with it. `process` must not wait
+  stop them by `destroy`. On a device each one's stack is locked whole, so give it a size: Rust's own
+  2 MiB (`std::thread::spawn`) costs 2 MiB of the worker's memory. A restart ends the process and them with it. `process` must not wait
   for them: a block that does is late like any other.
 - **Locked memory and large files:** on a device (the instrument and pass-through levels, Linux)
   the worker locks its memory before it loads a plugin: `mlockall(MCL_CURRENT | MCL_FUTURE)`,

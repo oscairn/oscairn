@@ -547,6 +547,8 @@ fn own_memory() -> Vec<(usize, usize)> {
     }
     found
 }
+/// Linux's: nothing is locked here once the process has started.
+pub fn unlock_stack() {}
 /// plugin_host.cpp's applyMemoryPolicy: at reliability instrument and above, the memory there is now locked. What could not
 /// be done: Windows has no MCL_FUTURE and no out-of-memory order. The engine and each worker call this once at their start,
 /// so `fine_timer` is here, whatever the level.

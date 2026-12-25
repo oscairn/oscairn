@@ -33,7 +33,7 @@ impl RawMidiReader {
         let (stopping, stop) = pipe()?;
         let sources = sources.into_iter().map(|source| Some((source, MidiStream::new()))).collect();
         let run = move || run(&stopping, sources, message, &seen, scan, changed, rescan);
-        let thread = std::thread::Builder::new().name("oscairn-raw-midi".into()).spawn(run)?;
+        let thread = std::thread::Builder::new().name("oscairn-raw-midi".into()).stack_size(512 << 10).spawn(run)?;
         Ok(RawMidiReader { stop: Some(stop), thread: Some(thread) })
     }
 }

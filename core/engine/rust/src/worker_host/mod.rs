@@ -624,7 +624,7 @@ impl Process {
         let (socket, pid, output) = os::spawn(&self.program, &self.policy_limit.to_string(), &self.slot.load(Relaxed).to_string(), self.user, &self.records, LOG.is_some())?;
         if let (Some(folder), Some(output)) = (&*LOG, output) {
             let name = self.log_name.clone();
-            oscairn_log::capture_worker(folder, Box::new(move || lock(&name.0).clone()), pid as u32, output);
+            oscairn_log::capture_worker(folder, Box::new(move || lock(&name.0).clone()), pid as u32, output, sys::unlock_stack);
         }
         self.ctl().socket = socket;
         self.ctl().owed = 0; // the worker before's
@@ -1484,6 +1484,7 @@ impl Process {
         let p = Ptr(Arc::as_ptr(self));
         let thread = std::thread::Builder::new().name("oscairn-supervisor".into()).stack_size(crate::worker::THREAD_STACK).spawn(move || {
             let p = p;
+            sys::unlock_stack();
             // SAFETY: as Ptr.
             unsafe { &*p.0 }.supervise();
         });

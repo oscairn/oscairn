@@ -13,7 +13,7 @@
 use std::ffi::{CStr, CString};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
-use std::thread::{self, JoinHandle};
+use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use crate::{Frame, LinkRouter, Parser, LOCAL_OFF, PANEL_START, PANEL_START_WAITS, SELECTOR3};
@@ -193,7 +193,7 @@ impl LinkReader {
         let shared = Arc::new(Shared::new());
         let thread_shared = Arc::clone(&shared);
         let path = path.into();
-        let thread = thread::spawn(move || run(path, message, log, settle, local_off, cold, thread_shared));
+        let thread = crate::reader_thread(move || run(path, message, log, settle, local_off, cold, thread_shared));
         LinkReader { shared, thread: Some(thread) }
     }
 

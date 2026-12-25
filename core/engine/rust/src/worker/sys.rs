@@ -551,9 +551,62 @@ pub fn keep_to_cores(mask: u64) -> c_int {
                                                                    // SAFETY: this thread, our set.
     unsafe { pthread_setaffinity_np(pthread_self(), 128, set.as_ptr()) }
 }
-/// This thread at SCHED_FIFO's `priority`; the error's number, 0 if none.
+/// This process's memory is locked (apply_memory_policy), so an audio thread's stack must be too.
+#[cfg(target_os = "linux")]
+static LOCKED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// An audio thread's stack locked and faulted in below this frame: glibc may have given it the stack of an ended thread that
+/// unlocked its own. 256 KiB: the deepest stack measured is 96 (RFC 0025), and every audio thread's is 512 or more.
+#[cfg(target_os = "linux")]
+fn lock_stack() {
+    extern "C" {
+        fn mlock(address: *const c_void, length: usize) -> c_int;
+    }
+    const BELOW: usize = 256 << 10;
+    const ABOVE: usize = 16 << 10; // the thread's first frames; apart, as the stack may end sooner, which fails the whole call
+    let mark = 0u8;
+    let here = std::ptr::from_ref(std::hint::black_box(&mark)) as usize;
+    // SAFETY: mlock only pins pages, and refuses those that are not there.
+    unsafe {
+        mlock((here - BELOW) as *const c_void, BELOW);
+        mlock(here as *const c_void, ABOVE);
+    }
+}
+/// A thread off the audio path, as it starts: its stack unlocked, and what lies below this frame given back, so it costs the
+/// pages it touches and not its whole size (RFC 0025, "Locking"). Never on a thread that renders or carries notes.
+pub fn unlock_stack() {
+    #[cfg(target_os = "linux")]
+    {
+        extern "C" {
+            fn munlock(address: *const c_void, length: usize) -> c_int;
+            fn madvise(address: *mut c_void, length: usize, advice: c_int) -> c_int;
+            fn pthread_getattr_np(thread: usize, attributes: *mut [u64; 16]) -> c_int;
+            fn pthread_attr_getstack(attributes: *const [u64; 16], lowest: *mut *mut c_void, size: *mut usize) -> c_int;
+            fn pthread_attr_destroy(attributes: *mut [u64; 16]) -> c_int;
+        }
+        let (mut attributes, mut lowest, mut size) = ([0u64; 16], std::ptr::null_mut(), 0usize); // a pthread_attr_t's room, and more
+        // SAFETY: this thread's own attributes and stack; only pages 32 KiB and more below this frame, which hold nothing, are
+        // given back (MADV_DONTNEED, 4), and the kernel refuses that for pages still locked.
+        unsafe {
+            if pthread_getattr_np(pthread_self(), &mut attributes) != 0 {
+                return;
+            }
+            let known = pthread_attr_getstack(&attributes, &mut lowest, &mut size) == 0;
+            pthread_attr_destroy(&mut attributes);
+            let page = getpagesize() as usize;
+            let unused = (std::ptr::from_ref(&attributes) as usize).saturating_sub(32 << 10) & !(page - 1);
+            if known && unused > lowest as usize {
+                munlock(lowest, size);
+                madvise(lowest, unused - lowest as usize, 4);
+            }
+        }
+    }
+}
+/// This thread at SCHED_FIFO's `priority`, its stack locked where the process's memory is; the error's number, 0 if none.
 #[cfg(target_os = "linux")]
 pub fn set_fifo(priority: c_int) -> c_int {
+    if LOCKED.load(Relaxed) {
+        lock_stack();
+    }
     // SAFETY: SCHED_FIFO (1) for this thread, a sched_param of one int.
     unsafe { pthread_setschedparam(pthread_self(), 1, &priority) }
 }
@@ -729,7 +782,8 @@ pub fn disable_transparent_huge_pages(who: &str) {
     let _ = who;
 }
 /// plugin_host.cpp's applyMemoryPolicy: at reliability instrument and above, the memory locked (Linux), thread stacks of
-/// 512 KiB, two malloc arenas, the libraries no audio thread calls unlocked, and oom_score_adj set. What could not be done.
+/// 512 KiB, two malloc arenas, large blocks mapped apart, the libraries no audio thread calls unlocked, and oom_score_adj set.
+/// What could not be done.
 pub fn apply_memory_policy(oom_score_adj: i32) -> String {
     let _ = steady_ns(); // the vDSO's clock page mapped now, not at the audio thread's first read
     let level = std::env::var("OSCAIRN_RELIABILITY").unwrap_or_default();
@@ -753,21 +807,25 @@ pub fn apply_memory_policy(oom_score_adj: i32) -> String {
         // SAFETY: RLIMIT_MEMLOCK (8), our limits.
         let unlimited = unsafe { getrlimit(8, &mut memlock) } == 0 && memlock[0] == u64::MAX;
         let mut stack = [0u64; 16]; // a pthread_attr_t's room, and more
-                                    // SAFETY: our attributes, set as the process's default; M_ARENA_MAX (-8).
+                                    // SAFETY: our attributes, set as the process's default; M_ARENA_MAX (-8); M_MMAP_THRESHOLD (-3).
         let sized = unsafe {
             let sized = pthread_attr_init(&mut stack) == 0 && pthread_attr_setstacksize(&mut stack, 512 << 10) == 0 && pthread_setattr_default_np(&stack) == 0;
             pthread_attr_destroy(&mut stack);
             mallopt(-8, 2);
+            // glibc's own first value, set so that it stays: it grows with each block freed, and the large blocks then in the
+            // heap leave holes that a locked process cannot give back.
+            mallopt(-3, 128 << 10);
             sized
         };
         // SAFETY: MCL_CURRENT (1), and MCL_FUTURE (2) where the limit cannot be reached.
         if unsafe { mlockall(1 | if unlimited { 2 } else { 0 }) } != 0 {
             missed += &format!("memory not locked ({}; RLIMIT_MEMLOCK too low?)", error_text(errno()));
         } else {
+            LOCKED.store(true, Relaxed);
             if !unlimited {
                 missed += &format!("future memory not locked: RLIMIT_MEMLOCK is {}", memlock[0]);
             }
-            const OFF_PATH: [&str; 25] = [
+            const OFF_PATH: [&str; 30] = [
                 "libcurl",
                 "libssl",
                 "libcrypto",
@@ -793,6 +851,11 @@ pub fn apply_memory_policy(oom_score_adj: i32) -> String {
                 "libssh",
                 "libnghttp2",
                 "libbrotli",
+                "libmbedtls",
+                "libmbedx509",
+                "libmbedcrypto",
+                "libeverest",
+                "libp256m",
             ];
             for line in std::fs::read_to_string("/proc/self/maps").unwrap_or_default().lines() {
                 let Some(slash) = line.rfind('/') else { continue };

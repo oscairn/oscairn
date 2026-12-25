@@ -460,7 +460,9 @@ impl Screen {
     }
 
     /// The boxes stomped by the switch at `to`, and by no other: each switch that changes is written again, with what else
-    /// it plays. Assignments are not steps of the undo and need no commit.
+    /// it plays. Assignments need no commit.
+    /// shortcut: a switch playing several targets is several requests, so an engine tick between them makes several undo
+    /// steps; one request for the whole list when that is noticed.
     pub(super) fn choose_switch(&mut self, boxes: Boxes, to: Option<usize>) {
         let nodes = self.boxes_nodes(boxes);
         self.say("");

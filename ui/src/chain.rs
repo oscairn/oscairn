@@ -507,6 +507,9 @@ impl Screen {
     pub fn graph(&mut self, graph: &Value) {
         self.graph = graph.clone();
         self.ask_crossovers();
+        if matches!(self.mode, Mode::Pedals | Mode::Switches(_)) {
+            self.ask_switches(); // another Performance, or an undo
+        }
         self.show();
     }
 

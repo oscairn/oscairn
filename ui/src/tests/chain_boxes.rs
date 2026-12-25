@@ -159,6 +159,7 @@ fn the_pedal_view_stomps() {
     let mut off = graph();
     off["nodes"][1]["enabled"] = json!(false);
     c.graph(&off);
+    assert_eq!(sent(&mut c.out), [("assignments.controls", json!({}))], "an undo may have changed them");
     assert_eq!((value_of(ui, "2. Dirt").as_str(), rows(ui)[1].on), ("Bypassed", false));
     press_row(&mut c, ui, "2. Dirt");
     assert_eq!(sent(&mut c.out), [("graph.enable", json!({"node": 2, "enabled": true})), ("graph.enable", json!({"node": 3, "enabled": true})), commit()]);

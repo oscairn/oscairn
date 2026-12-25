@@ -17,7 +17,7 @@ Checked when built and tested; the sections below say how.
 - [x] Input device selectors on parts ([selectors](#choosing-devices-selectors))
 - [x] 1. MIDI out ([status](#step-1-status); the Part page's control built; output nodes, latency offsets and the loopback gate not yet)
 - [x] 2. Clock out ([status](#step-2-status); clock, Start, Stop, Continue and Song Position out, chosen beside the transport on the desktop; the gate's drum machine not yet)
-- [x] 3. Link ([status](#step-3-status); the gate measured on one machine, not yet between devices on a network) (#66)
+- [ ] 3. Link ([status](#step-3-status); built, its gate measured between programs on one machine, not yet between devices on a network) (#66)
 - [ ] 4. External instruments (#67)
 - [ ] 5. Setlist cues (#69)
 - [ ] 6. Network ensemble (#71)
@@ -223,14 +223,15 @@ atomics, so nothing on the network can hold up a block.
 - **Each block's time** is when it is heard: the callback's start and the device's output latency, smoothed.
   A host that has none, such as the DAW plugin or the renderer, has no Link.
 
-The gate, measured 2026-12-24 with two Oscairn Sessions and a program on Ableton's own Link library
-(5.0b4, commit fd3cc12), three processes on one Linux machine over its loopback,
-with Oscairn and with Ableton's founding the session, late joins and four tempo changes: tempo, start and stop
-went every way, and no compared point was 1 ms off (0.55 ms at worst between Oscairn and Ableton's, 0.15 ms
-between the two Oscairns). The blocks were a timer's, not a sound card's.
+Measured 2026-12-25, not yet as the gate asks: two Oscairn Sessions and a program on Ableton's own Link
+library (5.0b4, commit fd3cc12), three processes on one Linux machine over its loopback, once with Oscairn
+and once with Ableton's founding the session, with late joins and four tempo changes. Tempo, start and stop
+went every way, and of 2895 points compared with Ableton's (all but the moments a new tempo was on its way)
+none was 1 ms off: 0.59 ms at worst, and 0.21 ms between the two Oscairns. That includes how late the test's timer, standing for a sound card, woke: 0.3 to
+0.5 ms on average.
 
-Not yet: the gate between separate machines on a real network, heard at their outputs; Link over IPv6 only; the firewall rule and the top bar's network indicator (RFC 0039 steps 2
-and 5).
+Not yet: the gate between separate machines on a real network, measured at their outputs; networks with
+IPv6 only; the firewall rule and the top bar's network indicator (RFC 0039 steps 2 and 5).
 
 ## Multi-device setlists
 

@@ -33,6 +33,7 @@ TRANSPORT = 104  # sizeof(clap_event_transport_t)
 CONTEXT = 16     # sizeof(oscairn_voice_budget_context_t)
 FUSED = 36       # sizeof(oscairn_worker_fused)
 SERVICE = 2      # OSCAIRN_WORKER_SERVICE
+RECONFIGURE = 28 # OSCAIRN_WORKER_RECONFIGURE: a node, the rate and, for a change of the rendering mode, that (14 bytes in all)
 
 
 def processes(folder):
@@ -123,7 +124,21 @@ def records(data):
             out.append((kind, node, f, events, bytes(block)))
         else:
             raise ValueError(f'unknown record {kind!r} at byte {at - 1}')
-    return out
+    return started_offline(out)
+
+
+def started_offline(rs):
+    """A real-time worker told before its first block to render offline, as one started offline: the C++ host started an offline
+    graph's workers so, and the engine now tells them once the plugin is loaded, as a DAW changes the mode (#301). The request
+    goes, with the answers to the worker's own requests during it (a plugin that has clap.render activates again and reserves
+    its memory again)."""
+    told = next((i for i, r in enumerate(rs) if r[0] == b'B' or r[0] == b'S' and r[1][:1] == bytes([RECONFIGURE]) and len(r[1]) == 14), None)
+    if told is None or rs[told][0] == b'B' or rs[told][1][-1:] != b'\1' or not realtime(rs):
+        return rs
+    after = told + 1
+    while after < len(rs) and rs[after][0] == b'A':
+        after += 1
+    return [(r[0], r[1][:-1] + b'\1') if r[0] == b'I' else r for r in rs[:told]] + rs[after:]
 
 
 def realtime(rs):

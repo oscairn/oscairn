@@ -14,6 +14,7 @@ use crate::bindings::*;
 use crate::budget::Activity;
 pub use crate::edit::Port; // kick::clap::Port's ID and channels: a port of the audio layout
 use crate::edit::{self, Facts, Route as AudioRoute, Routes};
+pub use crate::edit::{INPUT_IN, INPUT_OUT};
 use crate::edit_notes::{self, Hold, Note, Notes as NoteTable};
 use crate::event::Event;
 use crate::math;
@@ -358,6 +359,7 @@ pub struct Graph {
     // Control thread: see grouped().
     grouped: Vec<u32>,
     settle_at: u64,                          // the frame a played change's ramp is over by, or 0 (settled)
+    inputs_until: u64,                       // the frame the last Performance's input routes have faded out by, or 0
     assets: Option<oscairn_clap_assets>,     // where its plugins resolve sound assets (Graph::assets_): the Session's store
     offline: bool,                           // Graph::mode_: the plugins it loads render offline
 }
@@ -468,7 +470,7 @@ impl Graph {
             retired: std::array::from_fn(|_| AtomicPtr::new(null_mut())),
             head: AtomicUsize::new(0),
             tail: AtomicUsize::new(0),
-            live: std::array::from_fn(|_| AtomicU64::new(live_word(1.0, LIVE_TAKEN))),
+            live: std::array::from_fn(|i| AtomicU64::new(live_word(if i == usize::from(INPUT_OUT) { 0.0 } else { 1.0 }, LIVE_TAKEN))),
             live_ramp_from: std::array::from_fn(|_| AtomicU32::new(1f32.to_bits())),
             live_playing: std::array::from_fn(|_| AtomicU32::new(1f32.to_bits())),
             queued: std::array::from_fn(|_| std::array::from_fn(|_| AtomicU64::new(0))),
@@ -530,6 +532,7 @@ impl Graph {
             planned: BTreeMap::new(),
             grouped: Vec::new(),
             settle_at: 0,
+            inputs_until: 0,
             assets: None,
             offline: false,
         };
@@ -1093,6 +1096,9 @@ impl Graph {
         unsafe { edit::committed(self.routes) };
         ramp = ramp || ending;
         self.settle_at = if ramp { until } else { 0 };
+        if now >= self.inputs_until {
+            self.inputs_until = 0;
+        }
         plan.ramp_gains = ramp;
         self.grouped.clone_from(&plan.grouped);
         self.collect();
@@ -1105,9 +1111,11 @@ impl Graph {
         Ok(())
     }
 
-    /// Graph::settled: false once a played change's ramp is over (then a commit leaves its faded routes out).
+    /// Graph::settled: false once a played change's ramp, or a switch's fade of the input, is over (then a commit leaves its faded
+    /// routes out).
     pub fn settled(&self) -> bool {
-        self.settle_at == 0 || self.exchange.frames.load(Relaxed) < self.settle_at
+        let now = self.exchange.frames.load(Relaxed);
+        [self.settle_at, self.inputs_until].iter().all(|&at| at == 0 || now < at)
     }
     /// Graph::rampFrames: a played change's ramp, 5 ms.
     fn ramp_frames(&self) -> u32 {
@@ -1400,6 +1408,14 @@ impl Graph {
             return Err(Refused("Replacement device layout mismatch"));
         }
         next.replacement = self.replacement + 1;
+        // What the input plays here fades out as what it plays there fades in, a plugin in both hearing one turn into the other.
+        let until = self.exchange.frames.load(Relaxed) + 2 * u64::from(self.max_frames) + u64::from(self.ramp_frames());
+        let to = |node: u32| {
+            let was = &self.hosts.get(&node)?.host;
+            next.hosts.iter().find(|(_, n)| Arc::ptr_eq(&n.host, was)).map(|(&id, _)| id)
+        };
+        // SAFETY: both graphs' tables.
+        let leaving = unsafe { edit::leave_inputs(next.routes, self.routes, &self.live_gains(), until, to) };
         let plan = next.compile()?;
         self.grouped.clone_from(&plan.grouped);
         let staying: Vec<*const Host> = next.hosts.values().map(|n| Arc::as_ptr(&n.host)).collect();
@@ -1412,6 +1428,7 @@ impl Graph {
         // The parameter mappings and the controls' targets are the replacement's, as the plan it compiled them into.
         std::mem::swap(&mut self.param_targets, &mut next.param_targets);
         std::mem::swap(&mut self.control_targets, &mut next.control_targets);
+        self.inputs_until = if leaving { until } else { 0 };
         self.next_id = next.next_id;
         self.replacement = next.replacement;
         self.planned = self.hosts.iter().map(|(&id, n)| (id, Arc::as_ptr(&n.host))).collect(); // Graph::notePlanned
@@ -2245,6 +2262,14 @@ impl GraphAudio {
                 slot.store(self.current, Relaxed);
             }
             x.head.store(head + 1, Release);
+        }
+        if replacement && !self.current.is_null() {
+            // Its input routes begin at nothing; the last one's go on from where they were.
+            let (into, out) = (usize::from(INPUT_IN), usize::from(INPUT_OUT));
+            self.live_to[out] = self.live_to[into];
+            self.live_to[into] = 0.0;
+            self.live_remaining[out] = ((self.rate * 0.005) as u32).max(1);
+            self.live_remaining[into] = self.live_remaining[out];
         }
         self.current = plan;
         if let Err(panic) = adopted {

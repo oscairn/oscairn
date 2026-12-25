@@ -2130,7 +2130,7 @@ impl Session {
         self.send_slots.retain(|(part, bus), _| {
             parts.iter().any(|p| p.id == *part && p.sends.iter().any(|s| s.bus == *bus))
         });
-        let mut used: BTreeSet<u8> = [RETIRING_SLOT, RELEASE_SLOT].into();
+        let mut used: BTreeSet<u8> = [RETIRING_SLOT, RELEASE_SLOT, graph::INPUT_IN, graph::INPUT_OUT].into();
         used.extend(self.fader_slots.values());
         used.extend(self.pan_slots.values().flatten());
         used.extend(self.send_slots.values());

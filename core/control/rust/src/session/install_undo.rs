@@ -35,7 +35,8 @@ impl InstallUndo {
         let (home, folder) = (data_home()?, staging_folder("install")?);
         fs::create_dir_all(&folder).map_err(|e| format!("{}: {e}", folder.display()))?;
         let at = folder.join(UNDO_LIST);
-        let list = OpenOptions::new().append(true).create_new(true).open(&at).map_err(|e| format!("{}: {e}", at.display()))?;
+        // read(true): Windows locks no file opened for appending alone
+        let list = OpenOptions::new().read(true).append(true).create_new(true).open(&at).map_err(|e| format!("{}: {e}", at.display()))?;
         if list.try_lock().is_err() || !at.exists() {
             return Err(format!("cannot lock {}", at.display()));
         }

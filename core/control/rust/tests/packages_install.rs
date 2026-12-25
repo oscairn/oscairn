@@ -2271,7 +2271,7 @@ fn an_install_cut_short_is_taken_back_whole_at_the_next_start() -> Result<(), St
             oscairn_control::files::library::remove_stale_staging(&home.path);
             assert_eq!(undo_lists(&home.path), lists, "{what}: the copies are still needed");
             // A list held is of an install still running, in this process or another.
-            let held = fs::OpenOptions::new().append(true).open(list).map_err(|e| e.to_string())?;
+            let held = fs::OpenOptions::new().read(true).append(true).open(list).map_err(|e| e.to_string())?;
             held.try_lock().map_err(|e| e.to_string())?;
             drop(Session::new(48000.0, 256)?);
             assert_eq!(undo_lists(&home.path), lists, "{what}: a running install is left alone");

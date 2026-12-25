@@ -733,12 +733,13 @@ jobs:
           cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DOSCAIRN_ENGINE=ON
           cmake --build build --target oscairn-engine_build oscairn_package_sign oscairn_basic_synth kick-clap-fixture-normal
       - name: Trust a test authority
+        # macOS 15 refuses to let `security authorizationdb` drop the password (-60005), so should the trust ask for one, this ends.
+        timeout-minutes: 5
         run: |
           test "$RUNNER_ENVIRONMENT" = github-hosted # the keychain of no machine that is kept
           ca="$RUNNER_TEMP/test-ca" && mkdir "$ca"
           openssl req -x509 -newkey rsa:2048 -nodes -days 2 -subj '/CN=Oscairn test authority' -addext basicConstraints=critical,CA:TRUE \
             -addext keyUsage=critical,keyCertSign -keyout "$ca/ca.key" -out "$ca/ca.pem"
-          sudo security authorizationdb write com.apple.trust-settings.admin allow # else the next asks for a password in a window
           sudo security add-trusted-cert -d -r trustRoot -k /Library/Keychains/System.keychain "$ca/ca.pem"
           echo "OSCAIRN_TEST_CA=$ca" >> "$GITHUB_ENV"
       - name: Test fetching over HTTPS

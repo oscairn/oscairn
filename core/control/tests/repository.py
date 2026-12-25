@@ -271,8 +271,9 @@ with tempfile.TemporaryDirectory(prefix='oscairn-repository-') as temporary:
 
         def authority(folder):
             folder.mkdir()
+            # basicConstraints comes from openssl's own settings: OpenSSL 1.1.1 writes one given here as a second, which is refused.
             run(openssl, 'req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-days', '2', '-subj', '/CN=Oscairn test authority',
-                '-addext', 'basicConstraints=critical,CA:TRUE', '-addext', 'keyUsage=critical,keyCertSign',
+                '-addext', 'keyUsage=critical,keyCertSign',
                 '-keyout', folder / 'ca.key', '-out', folder / 'ca.pem')
             return folder
 
@@ -512,6 +513,8 @@ with tempfile.TemporaryDirectory(prefix='oscairn-repository-') as temporary:
             def mirror(to=temp / 'mirrored'):
                 state['log'].clear()
                 out = subprocess.run([sys.executable, '-I', builder.parents[2] / 'mirror.py', '--oscairn-sign', tool, '--out', to, '--repository', base, '--root-key', keys['root'][1]],
+                                     # Homebrew's Python does not read the macOS keychain.
+                                     env={**os.environ, **({'SSL_CERT_FILE': str(trusted / 'ca.pem')} if trusted else {})},
                                      capture_output=True, text=True, timeout=300)
                 return out, to
             made, mirrored = mirror()

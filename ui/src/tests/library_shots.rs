@@ -286,8 +286,8 @@ fn pictures_of_the_second_cut() {
     }
 }
 
-// The Library's item rows are the compact list row, not a touch target: at the FANTOM's size about twice the rows are in
-// view, the cursor stays in view to the end of a long list, and a touch-primary device keeps the touch-size rows.
+// The Library's item rows are the compact list row, not a touch target: at the FANTOM's size about a quarter more rows are
+// in view, the cursor stays in view to the end of a long list, and a touch-primary device keeps the touch-size rows.
 #[test]
 fn the_librarys_rows_are_compact() {
     fit_to_window();
@@ -296,7 +296,7 @@ fn the_librarys_rows_are_compact() {
     s.f.screen.resize(1280, 720);
     s.f.screen.set_scale(1.55);
     theme::apply(&ui, &theme::chosen(&theme::Places::default(), "oscairn-dark", ""));
-    let per = || ui.global::<PartState>().get_rows_per_view();
+    let per = || ui.global::<PartState>().get_rows_view() as f32 / 1000.;
     let t = ui.global::<crate::Theme>();
     s.e.items = big(500);
     shell::goto(shell::Screen::Home);
@@ -310,7 +310,7 @@ fn the_librarys_rows_are_compact() {
     t.set_touch_primary(false);
     s.f.screen.frame();
     eprintln!("library at FANTOM size: row {} -> {}, rows in view {touch} -> {compact}", t.get_touch(), t.get_list_row());
-    assert!(compact as f32 >= 1.7 * touch as f32, "about twice the rows in view ({touch} to {compact})");
+    assert!((1.2..1.5).contains(&(compact / touch)), "more rows in view, each one and a half times its text (#894) ({touch} to {compact})");
     shell::act(Action::Move { pane: None, by: 1 });
     serve_and_draw(&mut s, "dense-library-top");
     shell::act(Action::Move { pane: None, by: 30 });

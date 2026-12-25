@@ -146,7 +146,7 @@ fn search_is_reached_typed_and_cleared() {
     s.serve();
     assert_eq!(ui.global::<LibraryState>().get_search().as_str(), "bright");
     assert_eq!(s.e.called("library.query").last().unwrap()["text"], "bright");
-    assert_eq!(footer(&ui).1, "Performances 1–9 of 9", "the one without it in its name is gone");
+    assert_eq!(footer(&ui).1, "Performances 1–7 of 9", "the one without it in its name is gone");
     s.f.screen.frame();
     s.f.screen.frame();
     lib_png(&s, "lib-B-search");
@@ -156,7 +156,7 @@ fn search_is_reached_typed_and_cleared() {
     shell::act(Action::Confirm(None));
     s.serve();
     assert_eq!(ui.global::<LibraryState>().get_search().as_str(), "");
-    assert_eq!(footer(&ui).1, "Performances 1–10 of 10");
+    assert_eq!(footer(&ui).1, "Performances 1–7 of 10");
     assert!(ui.global::<LibraryState>().get_search_cursor(), "the cursor stays by the box");
 }
 

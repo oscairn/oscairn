@@ -64,6 +64,7 @@ pub struct Layout {
 pub struct Jack {
     pub param: usize,
     pub groups: Vec<(String, i64)>,
+    pub dead: Option<i64>,
 }
 
 /// An `led` element (#906): a light as bright as its feed's first number, from 0 to 1.
@@ -691,6 +692,14 @@ fn visible(v: Option<&Value>, file: &str, path: &str, ps: &[Param], tables: &Tab
 
 const CONTROLS: [&str; 8] = ["knob", "slider", "drawbar", "switch", "list", "patch-jack", "stepper", "button"];
 
+/// A patch-jack's optional dead-patch value (#906): plugged in with no signal.
+fn jack_dead(el: &Value, file: &str, here: &str) -> Check<Option<i64>> {
+    if el.member("dead").is_none() {
+        return Ok(None);
+    }
+    Ok(Some(whole_member(el, "dead", file, here)?))
+}
+
 /// A patch-jack's groups (#906): each a label and the value it begins at, in ascending order.
 fn jack_groups(el: &Value, file: &str, here: &str) -> Check<Vec<(String, i64)>> {
     let Some(v) = el.member("groups") else { return Ok(vec![]) };
@@ -769,7 +778,7 @@ impl Walk<'_, '_> {
             match kind {
                 "knob" | "slider" | "drawbar" | "switch" | "list" | "stepper" => allowed.push("parameter"),
                 "button" => allowed.extend(["parameter", "icon"]),
-                "patch-jack" => allowed.extend(["parameter", "groups"]),
+                "patch-jack" => allowed.extend(["parameter", "groups", "dead"]),
                 "led" => allowed.push("feed"),
                 "range" => allowed.extend(["parameter", "high", "learn"]),
                 "keyboard" => {}
@@ -857,6 +866,7 @@ impl Walk<'_, '_> {
                     }
                     if kind == "patch-jack" {
                         jack_groups(el, file, &here)?;
+                        jack_dead(el, file, &here)?;
                     }
                 }
                 "range" => {
@@ -1420,7 +1430,7 @@ impl Drawn<'_> {
                 _ if CONTROLS.contains(&kind) => {
                     let param = self.param(e.member("parameter"), None)?;
                     if kind == "patch-jack" {
-                        self.jacks.push(Jack { param, groups: jack_groups(e, "", "")? });
+                        self.jacks.push(Jack { param, groups: jack_groups(e, "", "")?, dead: jack_dead(e, "", "")? });
                     }
                     let (text, icon) = if kind == "button" { (text_of(e, "label").map(String::from), icon(e)) } else { (None, 0) };
                     let item = Item {
@@ -1596,7 +1606,7 @@ impl Drawn<'_> {
                                 _ => continue, // shortcut: a detail's other elements are not drawn yet
                             };
                             if kind == "patch-jack" {
-                                self.jacks.push(Jack { param, groups: jack_groups(c, "", "")? });
+                                self.jacks.push(Jack { param, groups: jack_groups(c, "", "")?, dead: jack_dead(c, "", "")? });
                             }
                             let item = Item {
                                 heading: title.clone(),

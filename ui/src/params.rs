@@ -1778,10 +1778,15 @@ impl Screen {
                 _ => 0,
             });
         }
-        // A jack's cable: 0 unpatched (the parameter's least value), else the color of the group its source is in, from 1.
-        if t.control == Control::Jack && v > p.min {
-            let at = (v - p.min).round() as usize;
-            symbol = 1 + self.jack_groups(t.param).iter().rposition(|g| g.1 <= at).unwrap_or(0) as i32;
+        // A jack's cable: 0 unpatched (the parameter's least value), -1 dead-patched (plugged, no signal), else the color of
+        // the group its source is in, from 1.
+        if t.control == Control::Jack {
+            if self.jack_dead(t.param).is_some_and(|d| (v - d as f64).abs() < 0.5) {
+                symbol = -1;
+            } else if v > p.min {
+                let at = (v - p.min).round() as usize;
+                symbol = 1 + self.jack_groups(t.param).iter().rposition(|g| g.1 <= at).unwrap_or(0) as i32;
+            }
         }
         let accessible: slint::SharedString = if t.control == Control::Picker {
             let state = match symbol {
@@ -1867,6 +1872,11 @@ impl Screen {
         let p = &self.params[param];
         let jack = self.picked.and_then(|k| self.layouts[k].jacks.iter().find(|j| j.param == param));
         jack.map_or(vec![], |j| j.groups.iter().map(|(label, first)| (label.clone(), (*first as f64 - p.min).max(0.) as usize)).filter(|g| g.1 < p.values()).collect())
+    }
+
+    /// A patch-jack's optional dead-patch value (#906).
+    fn jack_dead(&self, param: usize) -> Option<i64> {
+        self.picked.and_then(|k| self.layouts[k].jacks.iter().find(|j| j.param == param)).and_then(|j| j.dead)
     }
 
     /// The groups of the list open over tile `k`: a jack's, none for a dropdown.

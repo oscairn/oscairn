@@ -214,3 +214,33 @@ fn an_led_blinks_with_its_feed() {
     p.ask_data();
     assert!(levels(&ui).is_empty() && asked(&mut p).is_empty(), "another page");
 }
+
+#[test]
+fn dead_patch_jack_uses_dead_symbol_and_distinct_visual() {
+    let params = json!({"parameters": [param(11, "Cutoff 1", 3, 0, true)]});
+    let doc = json!({
+        "format": "oscairn.layout",
+        "version": 1,
+        "screen": {"mode": "full", "min": {"width": 300, "height": 150}, "grid": {"columns": 16, "rows": 8}},
+        "pages": [{"id": "p", "title": "Patch", "elements": [
+            {"element": "patch-jack", "label": "Cutoff 1 In", "parameter": {"id": 11}, "dead": 1,
+             "groups": [{"label": "LFO", "first": 2}], "place": {"x": 0, "y": 0, "w": 4, "h": 1}}
+        ]}]
+    }).to_string();
+    let label = |_id: u32, v: f64| match v as usize { 0 => "Normalled", 1 => "Dead Patch", 2 => "LFO Wave Out", _ => "Other" }.to_string();
+    let (mut s, mut p) = open_with(&params, vec![doc], FANTOM, true, &label);
+    assert_eq!(jacks(&s.ui)[0].symbol, 0, "unpatched");
+    s.frame();
+    let unpatched = s.pixels.clone();
+    p.changed(&json!({"changes": [{"node": 2, "param": 11, "kind": "value", "value": 1.0}]}));
+    p.settle();
+    assert_eq!(jacks(&s.ui)[0].symbol, -1, "dead patch");
+    s.frame();
+    let dead = s.pixels.clone();
+    assert_ne!(unpatched, dead, "dead patch draws a filled muted dot distinct from unpatched");
+    p.changed(&json!({"changes": [{"node": 2, "param": 11, "kind": "value", "value": 2.0}]}));
+    p.settle();
+    assert_eq!(jacks(&s.ui)[0].symbol, 1, "live cable");
+    s.frame();
+    assert_ne!(dead, s.pixels, "live cable color differs from dead patch");
+}

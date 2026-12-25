@@ -461,6 +461,10 @@
           },
           "description": "A patch-jack's groups of what can be plugged in, in ascending order of first (#906)."
         },
+        "dead": {
+          "type": "integer",
+          "description": "A patch-jack's dead-patch value: plugged in with no signal, drawn as a muted filled dot (#906)."
+        },
         "feed": {
           "type": "string",
           "minLength": 1,
@@ -779,7 +783,8 @@
           },
           "else": {
             "properties": {
-              "groups": false
+              "groups": false,
+              "dead": false
             }
           }
         },

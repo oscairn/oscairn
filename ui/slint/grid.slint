@@ -19,7 +19,7 @@ export struct GridTile {
     kind: int, // 0 slider, 1 knob, 2 buttons, 3 switch, 4 list, 5 range, 6 value, 7 upright slider, 8 drawbar, 9 stepper, 10 button,
               // 11 a widget's focus stop (the widget draws it: the tile is its cursor and its accessible node),
               // 13 the keyboard with the page's key ranges tinted (`chosen` the key a learned end would take, -1 none),
-              // 15 a patch jack (`symbol` its cable's color: 0 unpatched, else from 1 the group of what is plugged in),
+              // 15 a patch jack (`symbol` its cable's color: 0 unpatched, -1 dead-patched, else from 1 the group of what is plugged in),
               // 12 an item picker (the Library's item row: its label and what it plays; `symbol` its mark)
     name: string,
     value: string,
@@ -788,6 +788,7 @@ component Tile inherits Rectangle {
     // name over what it is connected to.
     if data.kind == 15: jack := Rectangle {
         property <bool> patched: data.symbol > 0;
+        property <bool> dead: data.symbol < 0;
         property <int> cable-of: mod(data.symbol - 1, 4);
         property <color> cable: self.cable-of == 0 ? Theme.accent : self.cable-of == 1 ? Theme.wire-audio : self.cable-of == 2 ? Theme.wire-control : Theme.wire-notes;
         property <length> ring: min(Theme.icon, parent.height - 2 * Theme.pad-tight);
@@ -804,11 +805,11 @@ component Tile inherits Rectangle {
             border-width: self.width * 0.14;
             border-color: jack.patched ? jack.cable : Theme.muted.with-alpha(0.6);
             background: Theme.background;
-            if jack.patched: Rectangle {
+            if jack.patched || jack.dead: Rectangle {
                 width: parent.width * 0.45;
                 height: self.width;
                 border-radius: self.width / 2;
-                background: jack.cable;
+                background: jack.patched ? jack.cable : Theme.muted;
             }
         }
         VerticalLayout {

@@ -24,12 +24,12 @@ fn led(extra: &str) -> String {
 
 #[test]
 fn a_patch_jack_is_a_stepped_parameter_with_its_groups() {
-    let text = jack(r#","groups":[{"label":"LFO","first":1},{"label":"Envelopes","first":4}]"#);
+    let text = jack(r#","dead":1,"groups":[{"label":"LFO","first":2},{"label":"Envelopes","first":4}]"#);
     let l = read(text.as_bytes(), "l", &params()).unwrap();
     let item = &l.pages[0].items[0];
     assert_eq!((item.widget, item.param, item.label.as_deref(), item.place.map(|p| (p.w, p.h))), ("patch-jack", 0, Some("Cutoff 1 In"), Some((4, 1))));
-    assert_eq!(l.jacks, [Jack { param: 0, groups: vec![("LFO".into(), 1), ("Envelopes".into(), 4)] }]);
-    assert_eq!(read(jack("").as_bytes(), "l", &params()).unwrap().jacks, [Jack { param: 0, groups: vec![] }], "groups are optional");
+    assert_eq!(l.jacks, [Jack { param: 0, groups: vec![("LFO".into(), 2), ("Envelopes".into(), 4)], dead: Some(1) }]);
+    assert_eq!(read(jack("").as_bytes(), "l", &params()).unwrap().jacks, [Jack { param: 0, groups: vec![], dead: None }], "groups and dead are optional");
     // A detail's jacks, one for each row.
     let rows = file(r#"{"element":"table","id":"t","rows":2,"columns":[]},{"element":"detail","from":"t","elements":[{"element":"patch-jack","parameter":{"module":"Jack {i}","field":"","index":0}}]}"#);
     let l = read(rows.as_bytes(), "l", &params()).unwrap();
@@ -51,6 +51,8 @@ fn a_bad_patch_jack_is_refused() {
         (jack(r#","groups":[{"label":"","first":1}]"#), "/groups/0/label is empty"),
         (jack(r#","groups":[{"label":"LFO","first":1.5}]"#), "/groups/0"),
         (jack(r#","groups":[{"label":"A","first":4},{"label":"B","first":4}]"#), "/groups/1/first is not after the group before it"),
+        (jack(r#","dead":1.5"#), "/dead"),
+        (file(r#"{"element":"knob","parameter":{"id":1},"dead":1}"#), "is a field the format does not define for a knob"),
         (file(r#"{"element":"knob","parameter":{"id":1},"groups":[]}"#), "is a field the format does not define for a knob"),
     ] {
         let said = check(text.as_bytes(), "l", &params()).unwrap_err();

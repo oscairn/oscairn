@@ -90,11 +90,12 @@ place = {'x': 0, 'y': 0, 'w': 4, 'h': 1}
 jack = {'element': 'patch-jack', 'label': 'Cutoff 1 In', 'parameter': {'id': 1}, 'place': place,
         'groups': [{'label': 'LFO', 'first': 1}, {'label': 'Envelopes', 'first': 3}]}
 led = {'element': 'led', 'label': 'LFO', 'feed': 'lfo', 'place': place}
-for good in (jack, led, {'element': 'patch-jack', 'parameter': {'id': 1}},
+for good in (jack, {**jack, 'dead': 1}, led, {'element': 'patch-jack', 'parameter': {'id': 1}},
              {'element': 'detail', 'from': 't', 'elements': [jack]}):
     assert refused(picker_file(good)) == [], refused(picker_file(good))
 for bad in ({'element': 'patch-jack'}, {**jack, 'groups': []}, {**jack, 'groups': [{'label': '', 'first': 1}]},
             {**jack, 'groups': [{'label': 'LFO'}]}, {**jack, 'groups': [{'label': 'LFO', 'first': 1.5}]},
+            {**jack, 'dead': 1.5}, {**jack, 'dead': 1, 'element': 'list'},
             {**jack, 'icon': 'edit'}, {**jack, 'element': 'list'}, {**jack, 'feed': 'lfo'},
             {'element': 'led', 'feed': 'lfo'}, {'element': 'led', 'place': place}, {**led, 'feed': ''},
             {**led, 'parameter': {'id': 1}}, {'element': 'detail', 'from': 't', 'elements': [led]}):

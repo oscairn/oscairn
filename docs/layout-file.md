@@ -212,7 +212,7 @@ plugin declares.
 | `button` | `parameter` (+ optional `label`, `icon`) | a two-valued whole-number parameter as one button, lit while on; a press (a tap, or the dial's press) switches it, so a plugin's toggle or an action it takes when the value is set. Its text is `label`, or the parameter's value text when there is none; `icon` (`power` or `edit`) is drawn before the text, alone when `label` is `""`, and a lit `power` button takes the theme's positive color. No screen knob plays a button |
 | `range` | `parameter` (the low end), `high` (the high end) (+ optional `label`, `learn`) | one thin lane with two draggable ends for a parameter pair (a key range, a velocity range); the dial moves the end a press chose, and neither a drag nor the dial takes one end past the other (a screen knob turns the low end alone, stopped at the high end); its text at the right reads the pair, keys as notes (`C-1–G9`) and other pairs as plain numbers. `learn` (`true` or `false`; a range of keys with a `place` only) puts a learn button at each end: a press lights it, and the next key played sets that end alone, as does a key tapped on the page's `keyboard`, or the key the dial moves to and a press sets; Cancel leaves the end as it was |
 | `keyboard` | `place` (+ optional `label`) | the 128 keys, those in the page's key ranges tinted: the range on the cursor's row (else the first) in the accent, the others fainter. While a range's end is learned the key that would be set is lit, and a tap on a key sets it. It sets nothing otherwise, and no screen knob plays it |
-| `patch-jack` | `parameter` (+ optional `label`, `groups`) | a jack of a semi-modular synth, compact enough for four across: what is plugged into it is a whole-number parameter's value ([Patch jacks and LEDs](#patch-jacks-and-leds)) |
+| `patch-jack` | `parameter` (+ optional `label`, `groups`, `dead`) | a jack of a semi-modular synth, compact enough for four across: what is plugged into it is a whole-number parameter's value ([Patch jacks and LEDs](#patch-jacks-and-leds)) |
 | `led` | `feed`, `place` (+ optional `label`) | a light a plugin-computed feed drives, an LFO's rate or a gate ([Patch jacks and LEDs](#patch-jacks-and-leds)) |
 | `label` | (optional `text`) | static text |
 | `image` | `source` | an image from the package |
@@ -277,6 +277,8 @@ cable's color. Give it a `place` 4 cells wide and 1 high on a grid of 16 columns
 - `groups` is optional: 1 to 64 entries, each a `label` and the value it begins at (`first`), in ascending order. The list
   shows each label over its values, and the dial steps over it. The cable's color is its group's: four of the theme's colors,
   in turn. Values before the first group have no heading. A group that begins past the parameter's last value is not shown.
+- `dead` is optional: a whole-number value that represents a dead patch (a cable plugged in carrying no signal), drawn with a
+  muted gray ring, filled dot and text instead of a live cable color.
 - The list holds up to 64 values; a parameter with more is drawn as a slider.
 - In a `detail`, a jack is bound to the selected row with `{i}`, as any control.
 
@@ -464,7 +466,7 @@ the JSON path and the problem, when:
 - a `range`'s `learn` is not `true` or `false`, or is `true` on a range that is not of keys or has no `place`,
   or a `keyboard` has no `place`;
 - a `patch-jack`'s `groups` is not 1 to 64 entries of a `label` that is not empty and a whole `first`, each `first` after the
-  one before it;
+  one before it, or its `dead` is not a whole number;
 - an `led` lacks a `feed` or a `place`, or is inside a `detail`;
 - a `view` names a rich view other than `fm`, `envelope`, `keymap` or `waveform`;
 - a `table` lacks `id`, `rows` (a whole number of one or more) or `columns`, two tables or selections of a page share

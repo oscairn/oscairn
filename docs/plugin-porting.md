@@ -1319,7 +1319,8 @@ stepped, hidden and read-only flags. How the editors use them:
 - a mode or algorithm (a reverb's Hall, Room and Plate) is best a stepped parameter with its
   names as value texts, first by priority. When a mode changes which controls matter, hide
   the others (`CLAP_PARAM_IS_HIDDEN`; a layout file may still name them:
-  [Hidden parameters](layout-file.md#hidden-parameters)) or change names or modules, and call
+  [Hidden parameters](layout-file.md#hidden-parameters)) or change names or modules (a layout page with
+  `titleFromModule` [takes its title from them](layout-file.md#pages)), and call
   `clap_host_params.rescan(CLAP_PARAM_RESCAN_INFO)` from the main thread: the host takes the
   new info in place, without deactivating the plugin, so the sound does not stop, and the
   editors redraw their pages within half a second. Adding or removing parameters still needs

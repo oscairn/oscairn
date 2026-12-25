@@ -1541,8 +1541,11 @@ impl Screen {
             }
         }
         self.declared = tabs::declared_in(list);
+        // A layout reads the plugin's own module paths, not those `editor_parameters` makes from the names.
+        let mut modules: HashMap<u32, String> = grid::parse(list).into_iter().map(|p| (p.id, p.module)).collect();
+        let given: Vec<Param> = self.params.iter().map(|p| Param { module: modules.remove(&p.id).unwrap_or_default(), ..p.clone() }).collect();
         // A file that does not read against these parameters is left out: its mode gets the generated editor.
-        self.layouts = self.layout_texts.iter().filter_map(|t| plugin_layout::parse(t, &self.params).inspect_err(|e| eprintln!("oscairn-ui: {}: layout file left out: {e}", self.name)).ok()).filter(|l| !l.pages.is_empty()).collect();
+        self.layouts = self.layout_texts.iter().filter_map(|t| plugin_layout::parse(t, &given).inspect_err(|e| eprintln!("oscairn-ui: {}: layout file left out: {e}", self.name)).ok()).filter(|l| !l.pages.is_empty()).collect();
         let (was, entry) = (std::mem::take(&mut self.model), self.entry);
         self.picked = None;
         self.pick_layout();

@@ -111,7 +111,21 @@ element's `source` are paths within the plugin's package.
 ```
 
 `id` and `title` name the page for the host (a page is a tab: one page shows at a time); `elements`
-is the page's contents. A page has one other field, `knobs`: a visibility rule belongs on an element.
+is the page's contents. A page has two other fields, `titleFromModule` and `knobs`: a visibility rule belongs on an element.
+
+`titleFromModule` (optional, true or false, false by default; on a page at any level) takes the page's title from the plugin
+in place of `title`: the last part of the CLAP module path of the page's first parameter that is not
+[hidden](#hidden-parameters), so `Great` for `Stops/Great`. A plugin whose models name their parts differently (an organ's
+divisions) lays the pages out once, and each model's names show.
+
+```json
+{ "id": "div-0", "title": "Division 1", "titleFromModule": true, "elements": [ /* the division's stops, by id */ ] }
+```
+
+The first is in the order of the file, a widget's `parameters` among them; for a page of `pages` it is the first of all under it.
+A `visible` rule does not count: a title does not change with a value. The `title` shows where that parameter has no module path or
+the page has no such parameter, so give one still. Name the parameters by `id`: a reference by `module` resolves to nothing
+once the module has another name. When the modules change, the plugin rescans as for hidden parameters.
 
 `knobs` (optional, version 2, on a page of `elements`) says what the device's screen knobs play while the page shows,
 first to last: one to 64 entries, each a `parameter` and an optional `label` that names it on the bar of what the knobs do
@@ -377,7 +391,7 @@ not have. Neither the check nor the host refuses the file for it, and nothing in
   `visible` rule do. A page the file itself gives no controls stays. With no page left the host draws the generated editor.
 
 When the plugin hides or shows parameters it calls `clap_host_params.rescan(CLAP_PARAM_RESCAN_INFO)`; the pages are laid out
-again, and the page shown, by its title, stays the one shown.
+again, and the page shown, by its title, stays the one shown; where no page has that title now, the one in its place is.
 
 ## The rich views
 

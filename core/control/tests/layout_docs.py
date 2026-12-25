@@ -29,6 +29,12 @@ for line in table.splitlines():
 schema_elements = set(schema['$defs']['element']['properties']['element']['enum'])
 assert named == schema_elements, f'docs name {sorted(named)}, the schema {sorted(schema_elements)}'
 
+# The Pages section names every field a page has, at each level.
+pages_doc = doc.split('### Pages', 1)[1].split('###', 1)[0]
+for level in ('page', 'page2', 'page3'):
+    for field in schema['$defs'][level]['properties']:
+        assert f'`{field}`' in pages_doc, f'docs/layout-file.md "Pages" does not name the {level} field {field}'
+
 try:
     import jsonschema
 except ImportError:
@@ -182,5 +188,15 @@ assert refused({**base, 'pages': [own]}), 'a version 1 page with knobs is refuse
 assert refused({**v2, 'pages': [{'id': 'a', 'pages': [leaf], 'knobs': own['knobs']}]}), 'knobs on a page of pages are refused'
 for bad in ([], own['knobs'] * 33, [{'label': 'Key'}], [{**own['knobs'][0], 'at': 1}]):
     assert refused({**v2, 'pages': [{**leaf, 'knobs': bad}]}), bad
+
+# A page titled by its first parameter's module (#909): at every level, in either version, true or false.
+titled = {**leaf, 'titleFromModule': True}
+assert refused({**base, 'pages': [titled]}) == [], refused({**base, 'pages': [titled]})
+deep = {**v2, 'pages': [{'id': 'a', 'titleFromModule': True, 'pages': [{'id': 'b', 'titleFromModule': False, 'pages': [titled]}]}]}
+assert refused(deep) == [], refused(deep)
+for bad in (1, 'true', None):
+    for pages in ([{**leaf, 'titleFromModule': bad}], [{'id': 'a', 'pages': [{**leaf, 'titleFromModule': bad}]}],
+                  [{'id': 'a', 'pages': [{'id': 'b', 'pages': [{**leaf, 'titleFromModule': bad}]}]}]):
+        assert refused({**v2, 'pages': pages}), f'titleFromModule {bad!r} is refused'
 
 print('PASSED')

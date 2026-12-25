@@ -763,6 +763,40 @@ fn a_tab_of_hidden_controls_alone_goes_and_the_page_shown_stays() {
     assert_eq!((pages(ui), g.get_message().to_string()), (vec!["Out".into(), "Filter".into(), "OP2".to_string()], String::new()));
 }
 
+// #909: tabs named by their parameters' modules follow the model's: the plugin lists its parameters again and the tabs are
+// renamed; the tab shown stays by its title, or by its place where that title is gone.
+#[test]
+fn tabs_titled_from_the_module_follow_it() {
+    fit_to_window();
+    let page = |id: u64| json!({"id": format!("div-{id}"), "title": format!("Division {id}"), "titleFromModule": true, "elements": [{"element": "switch", "parameter": {"id": id}}]});
+    let layout = json!({"format": "oscairn.layout", "version": 2, "screen": {"mode": "full", "min": {"width": 600, "height": 300}},
+        "pages": [{"id": "stops", "title": "Stops", "pages": [page(1), page(2), page(3)]}]})
+    .to_string();
+    let stops = |modules: [&str; 3]| {
+        let ps: Vec<_> = modules.iter().zip(1..).map(|(m, id)| param(id, &format!("Stop {id}"), m, "", 0, 1., true)).collect();
+        json!({"parameters": ps})
+    };
+    let tabs = |ui: &Shell| ui.global::<crate::GridState>().get_tabs().iter().map(|t| t.to_string()).collect::<Vec<_>>();
+    let mut s = Screen::new();
+    let ui = &s.ui.clone_strong();
+    let mut p = open_list(&mut s, vec![layout.clone()], stops(["Stops/Great", "Stops/Swell", ""]));
+    assert_eq!(tabs(ui), ["Great", "Swell", "Division 3"]);
+    p.act(Action::Page(1));
+    assert_eq!(names(ui), ["Stop 2"]);
+    let relist = |p: &mut crate::params::Screen, list: serde_json::Value| {
+        p.reply(Request::List, Ok(list));
+        p.shown();
+    };
+    relist(&mut p, stops(["Stops/Grand-Orgue", "Stops/Récit", "Stops/Pédale"]));
+    assert_eq!((tabs(ui), names(ui)), (vec!["Grand-Orgue".into(), "Récit".into(), "Pédale".to_string()], vec!["Stop 2".to_string()]));
+    relist(&mut p, stops(["Stops/Récit", "Stops/Positif", "Stops/Pédale"]));
+    assert_eq!(names(ui), ["Stop 1"], "Récit is the first now");
+    // A plugin of many parameters that gives no modules: those the generated editor makes from the names are not the plugin's.
+    let many: Vec<_> = (1..=30).map(|id| param(id, &format!("Osc {id}"), "", "", u64::from(id), 1., true)).collect();
+    let _p = open_list(&mut s, vec![layout], json!({"parameters": many}));
+    assert_eq!(tabs(ui), ["Division 1", "Division 2", "Division 3"]);
+}
+
 // A row of cells whose controls are all hidden takes no room, as one hidden by its rules.
 #[test]
 fn a_placed_row_of_hidden_controls_takes_no_room() {

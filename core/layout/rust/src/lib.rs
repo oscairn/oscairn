@@ -104,6 +104,7 @@ pub struct Selection {
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct LayoutPage {
+    /// Its `title`, or its first shown parameter's module (`titleFromModule`, #909), as `tabs` and `groups` are named too.
     pub title: String,
     /// The headings placed at their cells (`label` elements with a `place`), with the nested page they are on.
     pub labels: Vec<(String, Place, Option<usize>)>,
@@ -1146,7 +1147,10 @@ fn pages_of(pages: Option<&Value>, file: &str, path: &str, level: usize, depth: 
         if !matches!(page, Value::Object(_)) {
             return Err(problem(file, &here, "is not a page object"));
         }
-        only_keys(page, &["id", "title", "elements", "pages", "knobs"], file, &here)?;
+        only_keys(page, &["id", "title", "titleFromModule", "elements", "pages", "knobs"], file, &here)?;
+        if !matches!(page.member("titleFromModule"), None | Some(Value::Bool(_))) {
+            return Err(problem(file, &format!("{here}/titleFromModule"), "is not true or false"));
+        }
         let (kids, elements) = (page.member("pages"), page.member("elements"));
         if kids.is_some() && elements.is_some() {
             return Err(problem(file, &here, "has both \"elements\" and \"pages\""));
@@ -1347,11 +1351,11 @@ impl Drawn<'_> {
     /// A first-level page: its elements, or its nested pages as its tabs (the second level's names its groups where a
     /// third level is under it). None: every control on it is hidden.
     fn page(&mut self, page: &Value, grid: Grid) -> Check<Option<LayoutPage>> {
-        let title = |p: &Value| text_of(p, "title").unwrap_or_default().to_owned();
-
-        let mut out = LayoutPage { title: title(page), labels: vec![], items: vec![], tabs: vec![], groups: vec![], widgets: vec![], knobs: vec![], leds: vec![] };
+        let mut out = LayoutPage { title: String::new(), labels: vec![], items: vec![], tabs: vec![], groups: vec![], widgets: vec![], knobs: vec![], leds: vec![] };
         let Some(second) = nested(page) else {
-            return Ok(self.leaf(page, None, &mut out, grid)?.then_some(out));
+            let shown = self.leaf(page, None, &mut out, grid)?;
+            out.title = self.title(page, &out, 0);
+            return Ok(shown.then_some(out));
         };
         let mut third = false;
         for entry in second {
@@ -1359,21 +1363,21 @@ impl Drawn<'_> {
             match nested(entry) {
                 None => {
                     if self.leaf(entry, Some(start), &mut out, grid)? {
-                        out.tabs.push(title(entry));
+                        out.tabs.push(self.title(entry, &out, start));
                     }
                 }
                 Some(list) => {
                     for p in list {
                         let tab = out.tabs.len();
                         if self.leaf(p, Some(tab), &mut out, grid)? {
-                            out.tabs.push(title(p));
+                            out.tabs.push(self.title(p, &out, tab));
                         }
                     }
                     third |= out.tabs.len() > start;
                 }
             }
             if out.tabs.len() > start {
-                out.groups.push((title(entry), start..out.tabs.len()));
+                out.groups.push((self.title(entry, &out, start), start..out.tabs.len()));
             }
         }
         if out.tabs.is_empty() {
@@ -1382,11 +1386,28 @@ impl Drawn<'_> {
         if !third {
             out.groups.clear(); // no third level under this page: the tabs are the second
         }
+        out.title = self.title(page, &out, 0);
         Ok(Some(out))
     }
 
+    /// A page's title, its nested pages those of `out` from `tab` on: its `title`, or with `titleFromModule` the last part of
+    /// the module path of its first parameter that is not hidden, where that has one.
+    fn title(&self, page: &Value, out: &LayoutPage, tab: usize) -> String {
+        let given = text_of(page, "title").unwrap_or_default();
+        if !matches!(page.member("titleFromModule"), Some(Value::Bool(true))) {
+            return given.to_owned();
+        }
+        let on = |t: Option<usize>| t.is_none_or(|t| t >= tab);
+        // The host's own items are numbered apart from the parameters until `read` ends; a widget comes before its fallback.
+        let widgets = out.widgets.iter().filter(|w| on(w.tab)).flat_map(|w| w.params.iter().map(|&p| (w.items.start, p)));
+        let items = out.items.iter().enumerate().filter(|(_, i)| on(i.tab) && i.widget != "picker" && i.widget != "keyboard").map(|(k, i)| (k, i.param));
+        let first = widgets.chain(items).filter_map(|(k, p)| Some((k, self.ps.get(p).filter(|p| !p.hidden)?))).min_by_key(|(k, _)| *k);
+        first.and_then(|(_, p)| p.module.rsplit('/').find(|part| !part.is_empty())).unwrap_or(given).to_owned()
+    }
+
     /// Whether these items and widgets of one page are controls of hidden parameters and nothing else. The host's own
-    /// selections and keyboards, and a light, only serve the others; an item picker is a control, and so is a widget that binds nothing.
+    /// selections and keyboards, and a light, only serve the others; an item picker is a control, and so is a widget that
+    /// binds nothing.
     fn all_hidden(&self, items: &[Item], widgets: &[Widget]) -> bool {
         let hidden = |i: usize| self.ps.get(i).is_some_and(|p| p.hidden);
         let mut controls = items.iter().filter(|i| i.widget != "keyboard" && (i.widget == "picker" || i.param < self.ps.len())).peekable();

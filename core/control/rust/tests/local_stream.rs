@@ -546,8 +546,8 @@ fn controller_process() {
     std::thread::sleep(60 * SECOND);
 }
 
-/// A controller in another process is killed: its held note plays on, its connection is collected, and a new controller
-/// finds the state and releases the note.
+/// A controller in another process is killed: the note it held is let go (#328), a note played after it sounds, its connection is
+/// collected, and a new controller finds the state and plays.
 #[test]
 fn a_controller_that_dies() {
     let Some(plugin) = std::env::var("OSCAIRN_TEST_CONTROL").ok().filter(|p| !p.is_empty()) else {
@@ -586,6 +586,8 @@ fn a_controller_that_dies() {
     controller.kill().unwrap();
     assert_eq!(controller.wait().unwrap().signal(), Some(9), "it died abruptly");
     assert!(r.session.transport_state().playing, "the controller made its edits");
+    assert_eq!(render(&mut r), 0.0, "the note it held is let go");
+    r.session.note(true, 64, 1.0, 0).unwrap();
     for i in 0..100 {
         let level = render(&mut r);
         assert!(level > 0.82, "audio plays on, block {i}: {level}");
@@ -596,12 +598,13 @@ fn a_controller_that_dies() {
     let _ = std::fs::remove_dir_all(&folder);
     assert!(r.call(&mut next, "params.get", r#"{"values":[{"node":"synth","param":1}]}"#).contains("0.83"));
     assert!(r.call(&mut next, "transport.get", "{}").contains(r#""playing":true"#));
-    r.call(&mut next, "notes.send", r#"{"on":false,"key":60}"#);
+    r.call(&mut next, "notes.send", r#"{"on":false,"key":64}"#);
     assert_eq!(render(&mut r), 0.0, "the note is released");
 }
 
 /// A controller that disconnects cleanly (local_socket.cpp's clientAndReconnect): its replies come with notifications between,
-/// its held note plays on with its value, and a controller that connects after finds the state and releases the note.
+/// the note it held is let go (#328), a note played after it sounds with its value, and a controller that connects then finds the
+/// state and plays.
 #[test]
 fn a_controller_that_disconnects_cleanly() {
     let Some(plugin) = std::env::var("OSCAIRN_TEST_CONTROL").ok().filter(|p| !p.is_empty()) else {
@@ -628,7 +631,10 @@ fn a_controller_that_disconnects_cleanly() {
     r.call(&mut client, "transport.get", "{}");
     client.read().unwrap();
     assert!(!client.heard.is_empty(), "notifications interleaved with replies");
+    assert!(render(&mut r) > 0.69, "its note plays");
     drop(client);
+    assert_eq!(render(&mut r), 0.0, "the note it held is let go");
+    r.session.note(true, 64, 1.0, 0).unwrap();
     for i in 0..100 {
         let level = render(&mut r);
         assert!(level > 0.69, "audio continues when the controller disconnects, block {i}: {level}");
@@ -636,6 +642,6 @@ fn a_controller_that_disconnects_cleanly() {
     assert_eq!(r.server.clients(), 0, "its connection is collected");
     let mut next = r.client();
     assert!(r.call(&mut next, "params.get", r#"{"values":[{"node":"synth","param":1}]}"#).contains("0.7"), "a reconnected client sees the existing state");
-    r.call(&mut next, "notes.send", r#"{"on":false,"key":60}"#);
+    r.call(&mut next, "notes.send", r#"{"on":false,"key":64}"#);
     assert_eq!(render(&mut r), 0.0, "the reconnected controller releases the held note");
 }

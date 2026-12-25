@@ -2316,3 +2316,332 @@ fn an_undo_list_never_reaches_outside_the_data_folder() -> Result<(), String> {
     }
     Ok(())
 }
+
+/// A signed library package at `<id>-<version>.olib`: `files` as its part's, `items` as the manifest's JSON, needing `needs`.
+fn library_file(s: &Shelf, id: &str, version: &str, needs: &[(&str, &str)], files: &[(&str, &[u8])], items: &str, key: &Key) -> Result<PathBuf, String> {
+    let src = s.home.path.join(format!("src-{id}-{version}"));
+    for (path, bytes) in files {
+        write_file(&src.join(path), bytes)?;
+    }
+    let needs: Vec<String> = needs.iter().map(|(id, v)| format!(r#"{{"id":"{id}","version":"{v}"}}"#)).collect();
+    let manifest = format!(
+        concat!(
+            r#"{{"format":"oscairn.package","version":4,"id":"{id}","name":"{id}","release":"{v}","license":"MIT","dependencies":{{"packages":[{needs}]}},"plugins":[],"#,
+            r#""parts":[{{"kind":"library","role":"required","id":"{id}","version":"{v}","name":"{id}","listing":{{"sha256":"{z}","size":1}},"installed":1,"items":[{items}]}}]}}"#,
+        ),
+        id = id,
+        v = version,
+        needs = needs.join(","),
+        z = "1".repeat(64),
+        items = items,
+    );
+    let olib = s.home.path.join(format!("{id}-{version}.olib"));
+    let _ = oscairn_package::write::write(&olib, &Manifest::parse(manifest.as_bytes()).map_err(|e| e.to_string())?, &[src], Some(key)).map_err(|e| e.to_string())?;
+    Ok(olib)
+}
+
+/// A library package that holds one Sound named after it.
+fn sound_file(s: &Shelf, id: &str, version: &str, needs: &[(&str, &str)], key: &Key) -> Result<PathBuf, String> {
+    let doc = format!(
+        r#"{{"format":"oscairn.sound","version":9,"info":{{"id":"{id}","name":"{id}","description":"","tags":[],"color":"","revision":"r","parent":"","hash":"","origin":null}},"dependencies":{{"items":[]}},"nodes":[]}}"#
+    );
+    let item = format!(r#"{{"kind":"sound","id":"{id}","name":"{id}","path":"Sounds/{id}","signatures":[]}}"#);
+    library_file(s, id, version, needs, &[(&format!("Sounds/{id}/sound.json"), doc.as_bytes())], &item, key)
+}
+
+/// A waveform as `org.oscairn.sample-types` keeps it: its path in a package, and its bytes.
+fn a_waveform(seed: u8) -> Result<(String, Vec<u8>), String> {
+    use samplepack::waveform::{build, KeyBank, Waveform};
+    let bank = KeyBank { key_lo: 0, key_hi: 127, vel_lo: 1, vel_hi: 127, root: 60, sample: 0, ..KeyBank::default() };
+    let mut out = vec![0u8; 8192];
+    let len = build(&[bank], &[[seed; 32]], &mut out).map_err(|e| format!("{e:?}"))?;
+    out.truncate(len);
+    let id: String = Waveform::parse(&out).map_err(|e| format!("{e:?}"))?.id().iter().map(|b| format!("{b:02x}")).collect();
+    Ok((format!("Items/org.oscairn.sample-types.waveform/{id}.owf"), out))
+}
+
+const FACTORY: &str = "org.example.factory";
+
+/// The packages of #892's fresh unit, published: the sample types, a synth, its model pack (which needs both) and a second
+/// synth. Returns the factory library's file, not published: it needs the model pack and the second synth, and holds a
+/// waveform, whose type only the sample types declare.
+fn fresh_unit(s: &mut Shelf, key: &Key) -> Result<PathBuf, String> {
+    let types = Path::new(env!("CARGO_MANIFEST_DIR")).join("../types/org.oscairn.sample-types");
+    let read = |f: &str| fs::read(types.join(f)).map_err(|e| e.to_string());
+    let (sample, waveform) = (read("sample.json")?, read("waveform.json")?);
+    let declared: [(&str, &[u8]); 2] = [("Types/org.oscairn.sample-types/sample.json", &sample), ("Types/org.oscairn.sample-types/waveform.json", &waveform)];
+    let types = library_file(s, "org.oscairn.sample-types", "1.0.0", &[], &declared, "", key)?;
+    let (model, model_bytes) = a_waveform(1)?;
+    let model = library_file(s, "org.example.fm.yamaha", "1.0.0", &[("org.oscairn.sample-types", "1.0.0"), ("org.example.fm", "0.4.0")], &[(&model, &model_bytes)], "", key)?;
+    let pkgs = [
+        publish_olib_to_repo(&s.repo, &types, key)?,
+        one_plugin(s, "org.example.fm", "org.example.fm", "0.4.1", b"an FM synth", key)?.0,
+        publish_olib_to_repo(&s.repo, &model, key)?,
+        one_plugin(s, "org.example.arp", "org.example.arp", "0.3.2", b"an arpeggiator", key)?.0,
+    ];
+    let (own, own_bytes) = a_waveform(2)?;
+    let factory = library_file(s, FACTORY, "0.2.0", &[("org.example.fm.yamaha", "1.0.0"), ("org.example.arp", "0.3.2")], &[(&own, &own_bytes)], "", key)?;
+    let mut all = pkgs.into_iter().collect::<Vec<_>>();
+    all.push(publish_olib_to_repo(&s.repo, &factory, key)?);
+    s.publish(1, &all)?;
+    trust_plugins(s, key)?;
+    Ok(factory)
+}
+
+fn trust_plugins(s: &mut Shelf, key: &Key) -> Result<(), String> {
+    let r = s.call("trust.set", &format!(r#"{{"key":"{}","name":"T","scope":["plugins"],"revoked":false}}"#, key.public_key()))?;
+    assert!(r.member("result").is_some(), "{r:?}");
+    Ok(())
+}
+
+impl Shelf {
+    /// Each package installed, `id version`, sorted.
+    fn installed(&mut self) -> Result<Vec<String>, String> {
+        let r = self.call("packages.installed", "{}")?;
+        let mut out = Vec::new();
+        for p in as_array(r.member("result").and_then(|r| r.member("packages")))? {
+            out.push(format!("{} {}", as_str(p.member("id"))?, as_str(p.member("version"))?));
+        }
+        out.sort();
+        Ok(out)
+    }
+
+    fn install_file(&mut self, file: &Path, rest: &str) -> Result<Value, String> {
+        self.job("library.install", &format!(r#"{{"file":{},"asLibrary":true{rest}}}"#, json::quote(&file.to_string_lossy())))
+    }
+}
+
+/// The packages a finished job says it installed first, in order, and its notes as one text.
+fn first_and_notes(job: &Value) -> Result<(Vec<String>, String), String> {
+    let i = job.member("installed").ok_or_else(|| format!("no installed: {job:?}"))?;
+    let mut first = Vec::new();
+    for d in as_array(i.member("dependencies"))? {
+        first.push(format!("{} {}", as_str(d.member("id"))?, as_str(d.member("version"))?));
+    }
+    let notes: Result<Vec<&str>, String> = as_array(i.member("notes"))?.iter().map(|n| as_str(Some(n))).collect();
+    Ok((first, notes?.join("\n")))
+}
+
+const FRESH: [&str; 5] = ["org.example.arp 0.3.2", "org.example.factory 0.2.0", "org.example.fm 0.4.1", "org.example.fm.yamaha 1.0.0", "org.oscairn.sample-types 1.0.0"];
+const FIRST: [&str; 4] = ["org.oscairn.sample-types 1.0.0", "org.example.fm 0.4.1", "org.example.fm.yamaha 1.0.0", "org.example.arp 0.3.2"];
+
+/// #892: on a blank device a package whose files are of a type only a package it needs declares installs, after that one.
+#[test]
+fn a_package_brings_what_it_needs_to_a_blank_device() -> Result<(), String> {
+    let _guard = ENV_LOCK.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let mut s = Shelf::new("fresh-package")?;
+    fresh_unit(&mut s, &Key::from_seed(&[32u8; 32]))?;
+    let at = json::quote(&s.repo.to_string_lossy());
+    let done = s.job("packages.install", &format!(r#"{{"source":{at},"id":"{FACTORY}"}}"#))?;
+    assert_eq!(as_str(done.member("state"))?, "done", "{done:?}");
+    assert_eq!(first_and_notes(&done)?, (FIRST.map(str::to_owned).to_vec(), String::new()));
+    assert_eq!(s.installed()?, FRESH);
+    assert_eq!(fs::read_dir(s.home.path.join("assets/waveforms")).map_err(|e| e.to_string())?.count(), 2, "both waveforms are kept");
+    Ok(())
+}
+
+/// #892: so does an archive installed from a file, from the repositories the device knows; again, there is nothing to fetch.
+#[test]
+fn an_archive_brings_what_it_needs_from_the_repositories() -> Result<(), String> {
+    let _guard = ENV_LOCK.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let mut s = Shelf::new("fresh-archive")?;
+    let factory = fresh_unit(&mut s, &Key::from_seed(&[32u8; 32]))?;
+    let done = s.install_file(&factory, "")?;
+    assert_eq!(as_str(done.member("state"))?, "done", "{done:?}");
+    assert_eq!((as_str(done.member("package"))?, as_str(done.member("version"))?), (FACTORY, "0.2.0"));
+    assert_eq!(first_and_notes(&done)?, (FIRST.map(str::to_owned).to_vec(), String::new()));
+    assert_eq!(s.installed()?, FRESH);
+    let record = fs::read_to_string(s.home.path.join("packages.json")).map_err(|e| e.to_string())?;
+    assert_eq!(record.matches(&json::quote(&s.repo.to_string_lossy())).count(), 4, "each package fetched is recorded from its repository: {record}");
+
+    let again = s.call("library.install", &format!(r#"{{"file":{},"asLibrary":true}}"#, json::quote(&factory.to_string_lossy())))?;
+    assert!(again.member("result").is_some_and(|r| r.member("job").is_none() && r.member("added").is_some()), "answered at once: {again:?}");
+    Ok(())
+}
+
+/// An older one here is updated; what two packages need at different versions is refused when the repository has none new enough.
+#[test]
+fn an_archives_older_packages_are_updated_and_too_new_a_need_is_named() -> Result<(), String> {
+    let _guard = ENV_LOCK.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let mut s = Shelf::new("need-versions")?;
+    let key = Key::from_seed(&[32u8; 32]);
+    let olds = sound_file(&s, "org.example.base", "1.9.0", &[], &key)?;
+    let news = sound_file(&s, "org.example.base", "1.10.0", &[], &key)?;
+    // It needs a base newer than the one the archive's first need already planned.
+    let greedy = sound_file(&s, "org.example.greedy", "1.0.0", &[("org.example.base", "2.0.0")], &key)?;
+    let pkgs = [publish_olib_to_repo(&s.repo, &olds, &key)?, publish_olib_to_repo(&s.repo, &news, &key)?, publish_olib_to_repo(&s.repo, &greedy, &key)?];
+    s.publish(1, &pkgs)?;
+    let r = s.call("library.install", &format!(r#"{{"file":{},"asLibrary":true}}"#, json::quote(&olds.to_string_lossy())))?;
+    assert!(r.member("result").is_some(), "{r:?}");
+
+    let mine = sound_file(&s, "org.example.mine", "1.0.0", &[("org.example.base", "1.10.0"), ("org.example.greedy", "1.0.0")], &key)?;
+    let done = s.install_file(&mine, "")?;
+    assert_eq!(as_str(done.member("state"))?, "done", "{done:?}");
+    let (first, notes) = first_and_notes(&done)?;
+    assert_eq!(first, ["org.example.base 1.10.0"], "1.9.0 is older than 1.10.0");
+    assert!(notes.contains("org.example.greedy 1.0.0 or later, which is not installed") && notes.contains("org.example.base 2.0.0 or later, which Shelf does not have"), "{notes}");
+    assert_eq!(s.installed()?, ["org.example.base 1.10.0", "org.example.mine 1.0.0"]);
+
+    let at = json::quote(&s.repo.to_string_lossy());
+    let both = sound_file(&s, "org.example.both", "1.0.0", &[("org.example.base", "1.0.0"), ("org.example.greedy", "1.0.0")], &key)?;
+    let mut pkgs = pkgs.into_iter().collect::<Vec<_>>();
+    pkgs.push(publish_olib_to_repo(&s.repo, &both, &key)?);
+    s.publish(2, &pkgs)?;
+    let _ = s.call("packages.uninstall", r#"{"id":"org.example.base","evenIfUsed":true}"#)?;
+    let refused = s.job("packages.install", &format!(r#"{{"source":{at},"id":"org.example.both"}}"#))?;
+    assert_eq!(as_str(refused.member("state"))?, "failed", "{refused:?}");
+    assert!(as_str(refused.member("error"))?.contains("org.example.base 2.0.0 or later"), "{refused:?}");
+    Ok(())
+}
+
+/// Offline, an archive installs as before, its notes naming what it needs and why it was not fetched; one that cannot go in
+/// without a type it lacks is refused, naming the same. With no repository on, that is said at once.
+#[test]
+fn an_archive_installs_without_its_repositories_and_says_what_it_needs() -> Result<(), String> {
+    let _guard = ENV_LOCK.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let mut s = Shelf::new("need-offline")?;
+    let key = Key::from_seed(&[32u8; 32]);
+    let factory = fresh_unit(&mut s, &key)?;
+    let mine = sound_file(&s, "org.example.mine", "1.0.0", &[("org.example.fm", "0.4.0"), ("org.example.arp", "0.3.2")], &key)?;
+    fs::rename(&s.repo, s.home.path.join("away")).map_err(|e| e.to_string())?;
+
+    let done = s.install_file(&mine, "")?;
+    assert_eq!(as_str(done.member("state"))?, "done", "{done:?}");
+    let (first, notes) = first_and_notes(&done)?;
+    assert!(first.is_empty(), "{first:?}");
+    for said in ["org.example.fm 0.4.0 or later, which is not installed", "org.example.arp 0.3.2 or later, which is not installed", "Shelf could not be read"] {
+        assert!(notes.contains(said), "no {said:?}: {notes}");
+    }
+    let refused = s.install_file(&factory, "")?;
+    assert_eq!(as_str(refused.member("state"))?, "failed", "{refused:?}");
+    let error = as_str(refused.member("error"))?;
+    assert!(error.contains("org.example.fm.yamaha 1.0.0 or later, org.example.arp 0.3.2 or later") && error.contains("Shelf could not be read"), "{error}");
+    assert_eq!(s.installed()?, ["org.example.mine 1.0.0"]);
+
+    let off = format!(r#"{{"address":{},"enabled":false}}"#, json::quote(&s.repo.to_string_lossy()));
+    let _ = s.call("packages.enableRepository", &off)?;
+    let _ = s.call("packages.uninstall", r#"{"id":"org.example.mine"}"#)?;
+    let at_once = s.call("library.install", &format!(r#"{{"file":{},"asLibrary":true}}"#, json::quote(&mine.to_string_lossy())))?;
+    let r = at_once.member("result").ok_or_else(|| format!("{at_once:?}"))?;
+    assert_eq!(as_array(r.member("notes"))?.len(), 2, "each package it needs: {r:?}");
+    Ok(())
+}
+
+/// Packages that need each other, or the archive itself, and a chain too deep end the search: named, none of them installed.
+#[test]
+fn a_cycle_or_too_deep_a_chain_of_needs_is_named_and_not_installed() -> Result<(), String> {
+    let _guard = ENV_LOCK.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let mut s = Shelf::new("need-cycle")?;
+    let key = Key::from_seed(&[32u8; 32]);
+    let deep = |n: usize| format!("org.example.deep-{n}");
+    let mut files = vec![
+        sound_file(&s, "org.example.loop-a", "1.0.0", &[("org.example.loop-b", "1.0.0")], &key)?,
+        sound_file(&s, "org.example.loop-b", "1.0.0", &[("org.example.loop-a", "1.0.0")], &key)?,
+        sound_file(&s, "org.example.back", "1.0.0", &[("org.example.mine", "1.0.0")], &key)?,
+        sound_file(&s, "org.example.good", "1.0.0", &[], &key)?,
+    ];
+    for n in 0..20 {
+        files.push(sound_file(&s, &deep(n), "1.0.0", &[(&deep(n + 1), "1.0.0")], &key)?);
+    }
+    files.push(sound_file(&s, &deep(20), "1.0.0", &[], &key)?);
+    let pkgs = files.iter().map(|f| publish_olib_to_repo(&s.repo, f, &key)).collect::<Result<Vec<_>, _>>()?;
+    s.publish(1, &pkgs)?;
+    let needs = [("org.example.loop-a", "1.0.0"), ("org.example.back", "1.0.0"), ("org.example.deep-0", "1.0.0"), ("org.example.good", "1.0.0")];
+    let mine = sound_file(&s, "org.example.mine", "1.0.0", &needs, &key)?;
+    let done = s.install_file(&mine, "")?;
+    assert_eq!(as_str(done.member("state"))?, "done", "{done:?}");
+    let (first, notes) = first_and_notes(&done)?;
+    assert_eq!(first, ["org.example.good 1.0.0"], "the one that can be is installed");
+    for said in ["org.example.loop-a -> org.example.loop-b -> org.example.loop-a", "org.example.mine -> org.example.back -> org.example.mine", "nested deeper than 16"] {
+        assert!(notes.contains(said), "no {said:?}: {notes}");
+    }
+    assert_eq!(s.installed()?, ["org.example.good 1.0.0", "org.example.mine 1.0.0"]);
+    let left: Vec<_> = fs::read_dir(&s.home.path).map_err(|e| e.to_string())?.flatten().filter(|e| e.file_name().to_string_lossy().starts_with(".install-")).collect();
+    assert!(left.is_empty(), "nothing staged is left: {left:?}");
+    Ok(())
+}
+
+/// The yes to an archive's own code is not one to a package's nobody was shown: that one and what needs it stay out.
+#[test]
+fn an_archives_yes_does_not_cover_the_code_of_the_packages_it_needs() -> Result<(), String> {
+    let _guard = ENV_LOCK.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let mut s = Shelf::new("need-code")?;
+    let (key, stranger) = (Key::from_seed(&[32u8; 32]), Key::from_seed(&[33u8; 32]));
+    trust_plugins(&mut s, &key)?;
+    let models = sound_file(&s, "org.example.models", "1.0.0", &[("org.example.odd", "1.0.0")], &key)?;
+    let pkgs = [
+        one_plugin(&s, "org.example.odd", "org.example.odd", "1.0.0", b"a stranger's", &stranger)?.0,
+        publish_olib_to_repo(&s.repo, &models, &key)?,
+        one_plugin(&s, "org.example.arp", "org.example.arp", "0.3.2", b"an arpeggiator", &key)?.0,
+    ];
+    s.publish(1, &pkgs)?;
+    let mine = sound_file(&s, "org.example.mine", "1.0.0", &[("org.example.models", "1.0.0"), ("org.example.arp", "0.3.2")], &key)?;
+    let done = s.install_file(&mine, r#","acceptUnsignedCode":true"#)?;
+    assert_eq!(as_str(done.member("state"))?, "done", "{done:?}");
+    let (first, notes) = first_and_notes(&done)?;
+    assert_eq!(first, ["org.example.arp 0.3.2"]);
+    assert!(notes.contains("org.example.odd 1.0.0") && notes.contains("unknown key"), "{notes}");
+    assert_eq!(s.installed()?, ["org.example.arp 0.3.2", "org.example.mine 1.0.0"]);
+    Ok(())
+}
+
+/// A canceled one installs neither the archive nor what it needs, and a refused archive brings nothing with it.
+#[test]
+fn a_canceled_or_refused_archive_brings_nothing() -> Result<(), String> {
+    let _guard = ENV_LOCK.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let mut s = Shelf::new("need-cancel")?;
+    let (key, stranger) = (Key::from_seed(&[32u8; 32]), Key::from_seed(&[33u8; 32]));
+    let factory = fresh_unit(&mut s, &key)?;
+    let r = s.call("library.install", &format!(r#"{{"file":{},"asLibrary":true}}"#, json::quote(&factory.to_string_lossy())))?;
+    let job = as_u64(r.member("result").and_then(|r| r.member("job"))).map_err(|e| format!("{e}: {r:?}"))?;
+    let _ = s.call("packages.cancel", &format!(r#"{{"job":{job}}}"#))?;
+    let ended = poll_job(&mut s.rpc, &mut s.session, job)?;
+    assert_eq!((as_str(ended.member("state"))?, as_str(ended.member("reason"))?), ("failed", "canceled"), "{ended:?}");
+    assert_eq!(s.installed()?, Vec::<String>::new());
+
+    // Its own plugin is a stranger's, and nobody said yes.
+    let _ = one_plugin(&s, "org.example.odd", "org.example.odd", "1.0.0", b"a stranger's", &stranger)?;
+    let odd = s.home.path.join("org.example.odd-1.0.0.olib");
+    let container = oscairn_package::container::Container::open(&odd).map_err(|e| e.to_string())?;
+    let mut manifest = Manifest::parse(container.manifest()).map_err(|e| e.to_string())?;
+    manifest.dependencies.push(oscairn_package::manifest::Dependency { id: "org.example.arp".into(), version: "0.3.2".into(), repository: String::new() });
+    let needy = s.home.path.join("odd-needy.olib");
+    let _ = oscairn_package::write::write(&needy, &manifest, &[s.home.path.join("src-org.example.odd-1.0.0")], Some(&stranger)).map_err(|e| e.to_string())?;
+    let refused = s.install_file(&needy, "")?;
+    assert_eq!((as_str(refused.member("state"))?, as_str(refused.member("reason"))?), ("failed", "unknown-source"), "{refused:?}");
+    assert_eq!(as_array(refused.member("installed").and_then(|i| i.member("code")))?.len(), 1, "its signer, to ask about: {refused:?}");
+    assert_eq!(s.installed()?, Vec::<String>::new());
+    Ok(())
+}
+
+/// A need comes from the repository its entry names when that one is on here; another named is never asked, and the first
+/// repository that has the package is.
+#[test]
+fn a_need_comes_from_the_repository_it_names_else_the_first_that_has_it() -> Result<(), String> {
+    let _guard = ENV_LOCK.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let mut s = Shelf::new("need-named")?;
+    let key = Key::from_seed(&[32u8; 32]);
+    const NAMED: &str = "https://named.example/r";
+    let r = s.call("packages.addRepository", &format!(r#"{{"address":"{NAMED}","key":"{}","name":"Named"}}"#, Key::from_seed(&[34u8; 32]).public_key()))?;
+    assert!(r.member("result").is_some(), "{r:?}");
+    let base = sound_file(&s, "org.example.base", "1.0.0", &[], &key)?;
+    s.publish(1, &[publish_olib_to_repo(&s.repo, &base, &key)?])?;
+    let mine = sound_file(&s, "org.example.mine", "1.0.0", &[("org.example.base", "1.0.0")], &key)?;
+    let container = oscairn_package::container::Container::open(&mine).map_err(|e| e.to_string())?;
+    let mut manifest = Manifest::parse(container.manifest()).map_err(|e| e.to_string())?;
+    let mut naming = |at: &str, file: &str| -> Result<PathBuf, String> {
+        manifest.dependencies.iter_mut().for_each(|d| d.repository = at.to_owned());
+        let olib = s.home.path.join(file);
+        let _ = oscairn_package::write::write(&olib, &manifest, &[s.home.path.join("src-org.example.mine-1.0.0")], Some(&key)).map_err(|e| e.to_string())?;
+        Ok(olib)
+    };
+    let (named, unknown) = (naming(NAMED, "named.olib")?, naming("https://unknown.example/r", "unknown.olib")?);
+
+    // Nothing answers at the named one's address: Shelf has the package too, but it is not the publisher's repository.
+    let done = s.install_file(&named, "")?;
+    let (first, notes) = first_and_notes(&done)?;
+    assert!(first.is_empty() && notes.contains("Named could not be read") && !notes.contains("Shelf"), "{done:?}");
+    let done = s.install_file(&unknown, "")?;
+    assert_eq!(first_and_notes(&done)?, (vec!["org.example.base 1.0.0".to_owned()], String::new()));
+    Ok(())
+}

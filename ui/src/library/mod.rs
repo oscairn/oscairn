@@ -1562,7 +1562,10 @@ impl Screen {
 
     /// Whether `request` is a long one: the engine may take seconds, and the musician waits on it.
     pub fn waits(request: &Request) -> bool {
-        matches!(request, Request::Open(open::Step::Prepare | open::Step::Load | open::Step::Estimate | open::Step::Save) | Request::Audition(open::Aud::Start | open::Aud::Stop(_)) | Request::Do(Do::NewPart(_)) | Request::Job(_))
+        match request {
+            Request::Job(job) => !matches!(job.kind, jobs::Kind::InstallPoll(_)), // a question while a download runs, which Cancel ends
+            _ => matches!(request, Request::Open(open::Step::Prepare | open::Step::Load | open::Step::Estimate | open::Step::Save) | Request::Audition(open::Aud::Start | open::Aud::Stop(_)) | Request::Do(Do::NewPart(_))),
+        }
     }
 
     /// The menu the screen has ready, to open over it.
@@ -1660,6 +1663,7 @@ mod tests {
         for r in [
             Request::Query(0), Request::Inactive, Request::Libraries, Request::Plugins, Request::Setup, Request::Open(open::Step::Info),
             Request::Audition(open::Aud::Get),
+            Request::Job(jobs::Job { kind: jobs::Kind::InstallPoll(1), method: "library.install", params: json!({}) }),
             Request::Setlist(setlist::Step::Find(setlist::Add { id: "a".into(), name: "A".into(), current: None })),
             Request::Lib(libraries::Req::Folders),
             Request::Pkg(catalog_flow::Req::Installed(0)), Request::Do(Do::Favorite), Request::Do(Do::Edit("x".into())),

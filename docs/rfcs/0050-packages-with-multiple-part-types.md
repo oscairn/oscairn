@@ -513,7 +513,8 @@ build to be added is judged against the trust store (the `checkOnly` pass, as no
 - **Models for a plugin:** a package of model items for another package's plugin names it in
   `modelsFor`, not in `dependencies.packages`; its install never fetches that package and warns when
   it is missing ([RFC 0052](0052-models-as-library-items.md#model-packages)).
-- **From a file,** missing dependencies install as now, their names in the notes.
+- **From a file,** missing dependencies come from the repositories that are on, before the archive;
+  those that cannot are named in the notes ([package dependencies](../library-archive.md#package-dependencies), #892).
 
 ### The repository index
 

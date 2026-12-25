@@ -4481,7 +4481,7 @@
             },
             "method": {
               "const": "library.install",
-              "description": "Installs an archive, all of it or the chosen items: as a locked library, or into the user's own Sounds and Performances under new IDs"
+              "description": "Installs an archive, all of it or the chosen items: as a locked library, or into the user's own Sounds and Performances under new IDs. A whole archive that needs packages this device lacks returns {job}, followed with packages.job"
             },
             "params": {
               "type": "object",

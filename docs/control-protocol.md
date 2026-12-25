@@ -1678,7 +1678,17 @@ or a plugin package (`kind` `plugin`: plugin builds and no items).
   for all) and `acceptUnsignedCode`, and returns `{added,skipped,notes,code,missingItems}`.
   `missingItems` ([RFC 0052](rfcs/0052-models-as-library-items.md#exports-and-imports)) is each
   `{type,id,sha256}` the installed Performances' and Sounds' `dependencies.items` name that no item
-  here has with that hash once the archive is in, sorted, each once, at most 4096. When a plugin
+  here has with that hash once the archive is in, sorted, each once, at most 4096.
+  A whole archive (no `items` or `programs`) that needs packages this device lacks, or has older than
+  it needs ([package dependencies](library-archive.md#package-dependencies)), returns `{job}` instead
+  while a repository is on: the job fetches them, each with what it needs in turn, then installs them
+  and the archive. It is followed with `packages.job`, whose `installed` is the answer above, and ended
+  with `packages.cancel`. The archive's code is judged before anything goes in; a refusal for it is the
+  job's `reason` and `installed.code`. `acceptUnsignedCode` covers the archive's own code alone: a
+  needed package with code from an unknown source is left out. What could not be fetched is named in
+  `notes` with why, and the archive installs without it, unless it holds files of a type only a missing
+  package declares: the job then fails naming them. Another job running refuses it with reason `busy`.
+  When a plugin
   build the items use, not already in the store, is unsigned or by an unknown key, the install is
   refused, naming each, unless `acceptUnsignedCode` is true: the user saw `library.contents`'
   `code` and said yes. A refusal for its code carries `reason` `unknown-source` or `permissions` in
@@ -1971,12 +1981,13 @@ or a plugin package (`kind` `plugin`: plugin builds and no items).
   (a copy of a known repository uses that repository's address). An install's
   `package` and `version` say what it chose and `installed` is what `library.install`
   returns, for it and the packages it needs together, with `dependencies`: each package it
-  installed first because the package needs it, `{id,version}`, in the order installed. An install refused for code from an unknown source has `installed.code` too: each
+  installed first because the package needs it, `{id,version}`, in the order installed, and for an archive's
+  job (`library.install`) `missingItems` when there are any. An install refused for code from an unknown source has `installed.code` too: each
   build's signer, with the `publicKey` to show the user and trust with `trust.set`. A listing's
   `publisherKey` is the key's ID only, as the index carries no public keys; the public key is
   in the package's signatures, which a listing does not fetch. An install unpacks off the
   control thread; asking about it once it has unpacked moves it into place.
-- `packages.cancel` (`{job}`) stops an install (`packages.install`, `packages.addPart`) the user canceled and returns
+- `packages.cancel` (`{job}`) stops an install (`packages.install`, `packages.addPart`, `library.install`'s job) the user canceled and returns
   `{accepted:true}`: nothing is installed, what it staged and downloaded is removed, and `packages.job` then says `failed`
   with reason `canceled`. A job that ended already is left as it ended, and so is a listing; one the device does not know
   is `-32602`.

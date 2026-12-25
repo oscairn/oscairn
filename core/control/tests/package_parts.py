@@ -372,6 +372,8 @@ with tempfile.TemporaryDirectory(prefix='oscairn-parts-') as temporary:
               'on a device with the package, an export adds only its items: ' + json.dumps(result))
         # Where it is not: the plugin's build and the init library come with it, locked, and the Performance plays.
         start()
+        # No repository on, so the package it names is not looked for (#892).
+        rpc('packages.enableRepository', {'address': 'https://packages.oscairn.org', 'enabled': False})
         result = rpc('library.install', {'file': str(export), 'asLibrary': False, 'acceptUnsignedCode': True})
         build_b = home / 'Plugins' / 'clap' / f'{synth}@1' / here / 'Organ.clap'
         check(result['added'] >= 1 and build_b.is_file() and libraries() == ['com.example.organ.init'] and asset_libraries() == {},

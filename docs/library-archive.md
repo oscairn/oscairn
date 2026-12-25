@@ -426,8 +426,8 @@ for the starter library of Performances that comes with Oscairn and any library 
 the VA or another published plugin; widened 2026-11-14 to every kind, so that a plugin package can
 need a types package (the Sampler needs `org.oscairn.sample-types`), a sample package the types package,
 and a Performance pack a sample package. **Built 2026-11-14:** reading, installing from a
-repository, recording and removal, below; `repository` is read and not used yet (a dependency comes
-from the repository the install is from), and an export does not write it yet. No format version
+repository, recording and removal, below (a dependency comes from the repository the install is from,
+`repository` or not). **Built 2026-12-24:** a file's install fetches them too, by `repository` (#892). No format version
 change: an older reader passes over it.
 
 Any package, of any kind, names the packages it needs, plugin packages, asset libraries, libraries
@@ -459,12 +459,20 @@ finds every package the chosen one needs that it lacks (or has older than named)
 need in turn, depth first, in the same repository, each at its newest stable version this device
 can install that is at least the one named. One the repository does not have, a cycle (named:
 `a -> b -> a`) or a chain deeper than 16 refuses the install with nothing installed. Then each is
-installed after the ones it needs, the chosen one last, and each recorded at its own version. A
+installed after the ones it needs, the chosen one last, and each recorded at its own version. An
+item type one of them declares counts for those after it, before any is installed (#892). A
 package recorded without a version (a library installed from a file, whose manifest has none)
 counts as any version.
 
-**Installed from a file**, a package whose dependencies are missing installs as before and its
-notes name each missing one. An entry in a folder of no item type this device knows is refused as
+**Installed from a file** (`library.install` of a whole archive), a package brings the ones it needs
+that the device lacks (or has older than named), found and checked as above and installed before it
+(#892). Each comes from the repository its `repository` names when the device has that one on, and
+from no other; else from the first repository that is on, in `packages.repositories`' order, that
+has it. A repository the device does not know is never asked. Any that cannot come is left out with
+what only it needs, and the archive installs all the same: its notes name each missing one and why
+(the repository could not be read or lacks it, a cycle, a chain too deep). Code from an unknown source
+keeps its package out, whatever the user said of the archive's own code. A choice of items or
+programs fetches nothing: the archive does not say which of its packages an item needs. An entry in a folder of no item type this device knows is refused as
 before, the refusal naming the packages the archive needs, which may declare that type.
 
 **Removing one.** `packages.json` records what each installed package needs. A package another
@@ -495,12 +503,8 @@ still named in the items, as now.
 
 **Installing with it.** `library.contents` lists the entries, each with the version installed
 here, if any (`packages.installed`; a plugin package at that version or later, an asset library at
-that version or later). `library.install` installs the items as now, whatever is missing, which
-open as stand-ins until it is there, and its notes name each missing package. Nothing more is
-installed on its own: the install dialog offers each missing one ("Needs Oscairn FM 0.4.8 or later
-from Oscairn: Install"), which is a `packages.install` from the named repository, or the first
-known one whose index has the ID, at the newest stable version that is at least the one named, its
-own asset libraries coming with it as now. A package repository's index builder writes the entries
+that version or later). `library.install` of the whole archive brings what is missing (above); what
+could not come opens as a stand-in until it is there. A package repository's index builder writes the entries
 into the release's `requires.packages`, so the Catalog shows what a library needs before it is
 installed and the Dependencies check covers it. In a preinstalled snapshot the starter library's
 packages are in the same snapshot, and libraries are installed after the packages they need.

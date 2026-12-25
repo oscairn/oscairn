@@ -100,6 +100,8 @@ pub struct Library {
     pub fail: Vec<(String, String)>,
     /// A refusal for `library.install` with its own data, before the normal handler.
     pub install_error: Option<Error>,
+    /// Whether an archive needs packages this device lacks: `library.install` then answers a job.
+    pub fetches: bool,
     /// The setlists' documents, by their info's id.
     pub docs: Vec<Value>,
     /// Archives that can be read, by their file: what `library.contents` says of each.
@@ -149,6 +151,7 @@ impl Library {
             notifications: vec![],
             fail: vec![],
             install_error: None,
+            fetches: false,
             docs: vec![],
             archives: vec![],
             folders: vec![],
@@ -282,6 +285,10 @@ impl Library {
         }
         if let Some((_, why)) = self.fail.iter().find(|f| f.0 == method) {
             return Err(refused(-32005, why));
+        }
+        if method == "library.install" && self.fetches {
+            self.jobs.push((json!({"method": method, "params": p}), 0));
+            return Ok(json!({"job": self.jobs.len()}));
         }
         if method == "library.install" {
             if let Some(e) = self.install_error.clone() {
@@ -438,6 +445,22 @@ impl Library {
                     return Ok(doc);
                 }
                 let params = what["params"].clone();
+                if what["method"] == "library.install" {
+                    // Its install, as at once; what was asked of the engine stays the one request.
+                    let asked = self.calls.len();
+                    self.fetches = false;
+                    let result = self.handle("library.install", &params);
+                    self.fetches = true;
+                    self.calls.truncate(asked);
+                    match result {
+                        Ok(r) => (doc["state"], doc["installed"]) = (json!("done"), r),
+                        Err(e) => {
+                            (doc["state"], doc["error"], doc["reason"]) = (json!("failed"), json!(e.message), e.data["reason"].clone());
+                            doc["installed"]["code"] = e.data["code"].clone();
+                        }
+                    }
+                    return Ok(doc);
+                }
                 let source = params["source"].as_str().unwrap_or_default().to_string();
                 let listed = self.repo_packages.iter().find(|r| r.0 == source).map(|r| r.1.clone());
                 if what["method"] == "packages.list" {

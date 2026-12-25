@@ -450,15 +450,15 @@ export component Mark inherits Rectangle {
 }
 
 // Where something differs from its reference (a parameter's default, #511; a Performance's unsaved edits, #531):
-// one small accent asterisk, at no other size. No text. The glyph is the background, so it reads on the accent.
+// one small asterisk in the accent, at no other size, on whatever is under it: no box, no other text (#905).
 export component EditedMark inherits Rectangle {
-    background: Theme.edited-mark;
     Text {
         text: "*";
-        color: Theme.background;
+        color: Theme.edited-mark;
         font-size: Theme.small;
-        horizontal-alignment: center;
-        vertical-alignment: center;
+        x: (parent.width - self.width) / 2;
+        // A font holds its asterisk high in the line: Inter's ink has its middle 0.16 em above the line's.
+        y: (parent.height - self.height) / 2 + self.font-size * 0.16;
     }
 }
 

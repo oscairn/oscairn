@@ -33,6 +33,24 @@ fn marks(s: &mut Screen) -> usize {
     n
 }
 
+/// The pixels tile `row` draws only because of `edit`'s field, as the box around them (left, top, right, bottom, all
+/// inclusive) and whether each pixel of the screen is one: the frame with the field as it is against the frame without.
+fn drawn_by(s: &mut Screen, row: usize, edit: impl Fn(&mut crate::GridTile)) -> ((usize, usize, usize, usize), Vec<bool>) {
+    let model = s.ui.global::<crate::GridState>().get_tiles();
+    let with = s.pixels.clone();
+    let was = model.row_data(row).unwrap();
+    let mut without = was.clone();
+    edit(&mut without);
+    model.set_row_data(row, without);
+    s.frame();
+    let drawn: Vec<bool> = with.iter().zip(s.pixels.iter()).map(|(a, b)| a != b).collect();
+    model.set_row_data(row, was);
+    s.frame();
+    let at = || drawn.iter().enumerate().filter(|(_, d)| **d).map(|(i, _)| (i % s.w, i / s.w));
+    let (left, right) = (at().map(|p| p.0).min().expect("something drawn"), at().map(|p| p.0).max().unwrap());
+    ((left, at().map(|p| p.1).min().unwrap(), right, at().map(|p| p.1).max().unwrap()), drawn)
+}
+
 /// The FM layout opened at `scale` with every parameter at the default the plugin reported: the pages, the tiles of the
 /// first page with any (Voice), and the screen shown once.
 fn open_at(scale: f32) -> (Screen, crate::params::Screen) {
@@ -246,4 +264,32 @@ fn the_edited_mark_at_the_fantom() {
     f.screen.set_scale(1.55);
     f.screen.frame();
     png(&f.screen, "edited-mark-play-fantom");
+}
+
+// The edited mark is the glyph alone, in the mark's color, with no box behind it, and its ink (not its line of text,
+// which holds an asterisk high) is centered on the tile (#905).
+#[test]
+fn the_edited_mark_is_a_centered_glyph_without_a_box() {
+    for scale in [1.0, 1.55] {
+        let (mut s, mut p) = open_at(scale);
+        let row = tiles(&s).iter().position(|t| t.name == "Speed").expect("a tile Speed");
+        walk(&mut s, &mut p, "Speed");
+        p.act(Action::Confirm(None));
+        p.act(Action::Move { pane: None, by: 1 });
+        p.act(Action::Confirm(None));
+        s.frame();
+        assert!(tiles(&s)[row].default && tiles(&s)[row].cursor, "{scale}: the tile is marked and has the cursor");
+        let ((left, top, right, bottom), ink) = drawn_by(&mut s, row, |t| t.default = false);
+        for (x, y) in [(left, top), (right, top), (left, bottom), (right, bottom)] {
+            assert!(!ink[y * s.w + x], "{scale}: a box is drawn behind the glyph, at {x},{y}");
+        }
+        let color = s.ui.global::<crate::Theme>().get_edited_mark();
+        let off = |p: &slint::Rgb8Pixel| p.r.abs_diff(color.red()).max(p.g.abs_diff(color.green())).max(p.b.abs_diff(color.blue()));
+        let nearest = s.pixels.iter().zip(&ink).filter(|(_, i)| **i).map(|(p, _)| off(p)).min().unwrap();
+        assert!(nearest < 32, "{scale}: the glyph is not in the mark's color, {nearest} away");
+        // The cursor's border runs around the tile, so its box is the tile's.
+        let ((_, above, _, below), _) = drawn_by(&mut s, row, |t| t.cursor = false);
+        let away = ((top + bottom) as f32 - (above + below) as f32) / 2.;
+        assert!(away.abs() <= 1., "{scale}: the glyph's middle is {away} px from the tile's");
+    }
 }

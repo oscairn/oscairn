@@ -123,7 +123,7 @@
 < {"jsonrpc":"2.0","id":55,"result":{"undo":"Add echo","redo":""}}
 # assignments.set refuses what it cannot read, in the C++'s order, and targets that are not there.
 > {"jsonrpc":"2.0","id":56,"method":"assignments.set","params":{"control":"knob:1","kind":"knob"}}
-< {"jsonrpc":"2.0","id":56,"error":{"code":-32602,"message":"kind is none, parameter, control, partLevel, partMute, scene or panic","data":null}}
+< {"jsonrpc":"2.0","id":56,"error":{"code":-32602,"message":"kind is none, parameter, control, partLevel, partMute, sendLevel, bypass, scene, transport or panic","data":null}}
 > {"jsonrpc":"2.0","id":57,"method":"assignments.set","params":{"control":"knob:1"}}
 < {"jsonrpc":"2.0","id":57,"error":{"code":-32602,"message":"Expected a string","data":null}}
 > {"jsonrpc":"2.0","id":58,"method":"assignments.set","params":{"control":"knob:1","kind":"parameter","node":9,"param":1}}

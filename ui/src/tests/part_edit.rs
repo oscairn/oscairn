@@ -391,7 +391,10 @@ fn part_edit_assigns_a_value_to_a_control_by_the_dial() {
     assert_eq!(menu_rows(&ui).into_iter().map(|r| r.0).collect::<Vec<_>>(), ["Knob 1: Swell", "Knob 2: Nothing"]);
     shell::act(Action::Move { pane: None, by: 1 });
     shell::act(Action::Confirm(None));
-    let sent: Vec<_> = serve(&mut f).into_iter().filter(|(m, _)| m == "assignments.set").map(|(_, p)| p).collect();
+    let mut sent = serve(&mut f);
+    assert!(sent.iter().any(|(m, _)| m == "graph.get"), "the engine announces no assignment, so Play is read again");
+    sent.retain(|(m, _)| m == "assignments.set");
+    let sent: Vec<_> = sent.into_iter().map(|(_, p)| p).collect();
     assert_eq!(sent.len(), 1);
     assert_eq!((&sent[0]["control"], &sent[0]["kind"], &sent[0]["node"]), (&json!("knob:2"), &json!("parameter"), &json!(1)));
     assert_eq!(ui.global::<crate::GridState>().get_message(), "Assigned");

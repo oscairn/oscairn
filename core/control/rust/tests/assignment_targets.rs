@@ -46,10 +46,18 @@ fn rig(name: &str) -> Res<Option<Rig>> {
 
 impl Rig {
     fn tick(&mut self) -> Res {
-        let (mut left, mut right) = (vec![0f32; 64], vec![0f32; 64]);
         self.session.service()?;
-        self.audio.process(&[left.as_mut_ptr(), right.as_mut_ptr()], 64);
+        self.block();
         self.session.service()
+    }
+    fn block(&mut self) -> f32 {
+        let (mut left, mut right) = (vec![0f32; 64], vec![0f32; 64]);
+        self.audio.process(&[left.as_mut_ptr(), right.as_mut_ptr()], 64);
+        left.iter().fold(0f32, |peak, x| peak.max(x.abs()))
+    }
+    /// The peak of a held note over blocks enough for a few of its periods, the control thread at rest.
+    fn heard(&mut self) -> f32 {
+        (0..100).fold(0f32, |peak, _| peak.max(self.block()))
     }
     fn press(&mut self, control: &str) -> Res {
         for value in [1.0, 0.0] {
@@ -92,8 +100,17 @@ fn a_knob_plays_a_send_a_switch_a_bypass_and_the_transport() -> Res {
     r.turn("knob:1", 0.9)?;
     assert_eq!(r.send(), 0.25, "not picked up yet");
     r.turn("knob:1", 0.25)?;
-    r.turn("knob:1", 0.6)?;
-    assert_eq!(r.send(), 0.6);
+    r.session.note(true, 60, 1.0, 0)?;
+    r.session.service()?;
+    r.heard(); // past its attack
+    let before = r.heard();
+    r.session.controller_control("knob:1", ControlInput { kind: ControlInputKind::Absolute, value: 1.0 });
+    let after = r.heard(); // before the control thread takes the move
+    r.session.service()?;
+    assert_eq!(r.send(), 1.0);
+    // The part itself beside its send, 1 + 0.25, then 1 + 1.
+    assert!(before > 0.0 && (after / before - 1.6).abs() < 0.1, "the send is heard at the knob's level: {before}, then {after}");
+    r.session.note(false, 60, 0.0, 0)?;
 
     r.press("button:1")?;
     assert!(!r.session.enabled(r.delay) && r.session.enabled(r.synth), "a press bypasses the plugin");

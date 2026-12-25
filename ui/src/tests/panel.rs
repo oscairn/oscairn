@@ -394,7 +394,10 @@ fn a_control_is_learned_on_the_shell_without_touch() {
     assert_eq!(menu.get_title(), "Button 1");
     shell::act(Action::End(1)); // the last choice: Panic
     shell::act(Action::Confirm(None));
-    let sent: Vec<_> = serve(&mut f).into_iter().filter(|(m, _)| m == "assignments.set").map(|(_, p)| p).collect();
+    let mut sent = serve(&mut f);
+    assert!(sent.iter().any(|(m, _)| m == "graph.get"), "the engine announces no assignment, so Play is read again");
+    sent.retain(|(m, _)| m == "assignments.set");
+    let sent: Vec<_> = sent.into_iter().map(|(_, p)| p).collect();
     assert_eq!(sent, [json!({"control": "button:1", "kind": "panic", "id": 0})]);
     assert_eq!(message(&ui), "Assigned");
 }

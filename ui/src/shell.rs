@@ -1544,6 +1544,7 @@ impl App {
                     params::Request::Choose(request) => result.is_ok() && self.params.choose_request_current(request),
                     _ => false,
                 };
+                let assigned = matches!(r, params::Request::Assign | params::Request::TakeUp(_)) && result.is_ok(); // no graph.changed says so
                 // The Library keeps its own picker open while this answer arrives; refresh its playing rows too.
                 let chosen = match (&r, &result) {
                     (params::Request::Chosen(request), Ok(answer)) => self.library.picking().and_then(|pick| {
@@ -1568,7 +1569,7 @@ impl App {
                     }),
                     _ => None,
                 };
-                if self.on_params(|c| c.reply(r, result)) {
+                if self.on_params(|c| c.reply(r, result)) || assigned {
                     self.ask_performance();
                 }
                 if let Some((id, sha256, filter_value)) = chosen {
@@ -1587,7 +1588,9 @@ impl App {
                 return;
             }
             Request::Panel(r) => {
-                let play_changed = r == panel::Request::SetSceneSelect && result.is_ok(); // no edit, so no graph.changed says so
+                // The scene select is no edit and an assignment compiles nothing, so no graph.changed says so.
+                use panel::Request::{Assign, Reset, SetSceneSelect, TakeUp};
+                let play_changed = matches!(r, SetSceneSelect | Assign | Reset | TakeUp) && result.is_ok();
                 self.on_panel(|p| p.reply(r, result));
                 if play_changed {
                     self.ask_performance();

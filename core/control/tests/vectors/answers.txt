@@ -1488,7 +1488,7 @@ physical_controls.txt
   64 ["Expected named parameters"]
   110 ["Integer outside permitted range"]
   112 ["Unknown or duplicate parameter field"]
-  116 ["kind is none, parameter, control, partLevel, partMute, scene or panic"]
+  116 ["kind is none, parameter, control, partLevel, partMute, sendLevel, bypass, scene, transport or panic"]
   118 ["Expected a string"]
   120 ["Unknown node"]
   122 ["Expected a number"]

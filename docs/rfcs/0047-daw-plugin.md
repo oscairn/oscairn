@@ -24,7 +24,7 @@ Checked when built and tested; the sections below say how.
 - [ ] 10. Output buses and routing (#302): built and tested in the Rust core and CLAP shell; choosing a part's out waits for the editor (step 12), a run in a real host is left
 - [ ] 11. Out-of-process workers and shared samples (#303): built and tested in the Rust core and CLAP shell, the worker ships in the bundles; the editor shows a crashed plugin (step 12), a run in a real host, a sandboxed one too, is left
 - [ ] 12. Embedded UI (#304): built in the Rust CLAP shell and tested in a host's window on macOS and X11, where a Performance is picked in it, and a plugin's own window opens on X11. Left: a plugin's own window on macOS, from its worker (step 11), not tried yet; Windows, which waits for the core's port (RFC 0041), its view written; a run in real hosts, VST3's and AU's too
-- [ ] 13. Host tempo and transport (#305): built and tested in the Rust core and CLAP shell; the C++ ones, deleted in RFC 0049's step 5, did not follow the host; a run in a real host is left
+- [ ] 13. Host tempo and transport (#305): built and tested in the Rust core and CLAP shell, and through VST3 and AU, whose test hosts tell tempo, position, play and stop as those formats do; a run in a real host is left
 - [ ] 14. CI and release builds of the formats (#306): the macOS dmg and the Linux tarballs carry them, each checked ([releasing](../releasing.md#the-daw-plugin)); signing and notarization are written and wait for the owner's secrets, so not tried; Windows waits for the core's port (RFC 0041), the installer is #292
 
 ## Problem
@@ -138,7 +138,9 @@ saved in the plugin and opened on the device, plays to the first one, and the lo
   the Performance's tempo before any. The host's stop ends what note effects hold, as the panel's
   STOP does, and a scene set to wait for the bar waits for the host's. A host with no transport
   leaves the Performance at its own tempo, stopped. The Performance's saved tempo is not changed.
-  The host's loop range and its tempo's change per sample are not passed to the plugins.
+  The host's loop range and its tempo's change per sample are not passed to the plugins. A VST3
+  host may give a plugin only what it asks for, and clap-wrapper asks for nothing, so the build
+  patches it to ask (`hosts/plugin-clap/clap-wrapper-transport.patch`).
 - Every event of a block plays, however many the host sends in one. A reset cuts every voice and
   tail at once, and the notes and transport that come after it play from their first frame.
 - Of several loads asked for in a row, the status tells the last one's end: loading until then.

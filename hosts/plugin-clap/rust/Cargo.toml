@@ -34,6 +34,11 @@ x11rb = "0.13.2"
 name = "clap_transport"
 path = "tests/clap_transport.rs"
 
+# The transport through the built Oscairn.vst3 and Oscairn.component (ctest plugin-vst3-transport, plugin-auv2-transport).
+[[example]]
+name = "formats_transport"
+path = "tests/formats_transport.rs"
+
 # A host's calls on the built Oscairn.clap (ctest plugin-clap-shell-rust).
 [[example]]
 name = "clap_shell"

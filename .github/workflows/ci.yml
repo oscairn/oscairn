@@ -486,7 +486,8 @@ jobs:
   daw-formats:
     # The DAW plugin as VST3 and, on macOS, AU (RFC 0047 steps 3 and 4), built through clap-wrapper (OSCAIRN_DAW_FORMATS),
     # then checked without a DAW: Steinberg's validator on Oscairn.vst3 (the plugin-vst3 tests), auval on Oscairn.component,
-    # and a test host of our own that plays a Performance through each (plugin-vst3-host, plugin-auv2-host). Windows waits for the plugin
+    # and a test host of our own that plays a Performance through each (plugin-vst3-host, plugin-auv2-host), and one that
+    # tells them a DAW's transport (plugin-vst3-transport, plugin-auv2-transport). Windows waits for the plugin
     # core's port (RFC 0041): it is not built there yet. The bundles are kept as an artifact, unsigned, to try by hand.
     name: daw-formats (${{ matrix.os }})
     needs: [changes, choose-macos-runner]

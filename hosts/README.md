@@ -34,7 +34,7 @@ Programs built on the core: a file renderer, a live audio/MIDI engine and a desk
 - `plugin-clap/rust/`: its CLAP shell, which makes `Oscairn.clap` and the VST3 and AU around it (`plugin-core-rust`,
   `plugin-core-workers-rust`, `plugin-clap-shell-rust`, and with `OSCAIRN_DAW_FORMATS` `plugin-vst3-host` and
   `plugin-auv2-host`). It follows the DAW's tempo and transport, plays every event of a dense block and resets
-  (`plugin-clap-transport`).
+  (`plugin-clap-transport`; through the other formats `plugin-vst3-transport` and `plugin-auv2-transport`).
 - The Rust UI, `oscairn-ui`, is in [`ui/`](../ui) and is not built by default ([Rust UI](../docs/rust-ui.md)).
 - `common/`: what the engine and the apps share, apart from any UI, in `common/rust`: device profiles (`profile.rs`, `profiles/`),
   session setup (`session_setup.rs`), app manifests (`app_manifest.rs`), `executable.rs`, the built-in themes (`themes/`,

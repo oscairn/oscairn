@@ -429,8 +429,8 @@ add_test(NAME control-plugin-check-note-effect COMMAND "${OSCAIRN_PLUGIN_CHECK}"
 add_test(NAME control-plugin-check-note-effect-edit COMMAND "${OSCAIRN_PLUGIN_CHECK}" $<TARGET_FILE:oscairn_transpose> org.oscairn.transpose effect --param 1=5)
 # A sequencer makes its own notes from the transport (#827); one of its steps' notes edited changes them, and a step's lock,
 # which is no note, does not: every render starts at the same beat.
-add_test(NAME control-plugin-check-sequencer COMMAND "${OSCAIRN_PLUGIN_CHECK}" $<TARGET_FILE:oscairn-test-sequencer> org.oscairn.step-sequencer effect --param 200=50)
-add_test(NAME control-plugin-check-sequencer-same COMMAND "${OSCAIRN_PLUGIN_CHECK}" $<TARGET_FILE:oscairn-test-sequencer> org.oscairn.step-sequencer effect --param 300=0.5)
+add_test(NAME control-plugin-check-sequencer COMMAND "${OSCAIRN_PLUGIN_CHECK}" $<TARGET_FILE:oscairn_step_sequencer> org.oscairn.step-sequencer effect --param 200=50)
+add_test(NAME control-plugin-check-sequencer-same COMMAND "${OSCAIRN_PLUGIN_CHECK}" $<TARGET_FILE:oscairn_step_sequencer> org.oscairn.step-sequencer effect --param 300=0.5)
 set_tests_properties(control-plugin-check-sequencer-same PROPERTIES PASS_REGULAR_EXPRESSION "FAIL: the edit changes the notes it sends" FAIL_REGULAR_EXPRESSION ": 0 note ons out")
 # clap.render: a plugin that renders differently unless told offline (KICK_FIXTURE_RENDER_DRIFT) passes because the check tells it
 # offline, and says so; one with a hard real-time requirement is rendered in real time, and says so.

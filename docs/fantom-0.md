@@ -479,15 +479,18 @@ stay off the repository.
   E1 to E6 pushed are not yet seen. `inputKeys` names WRITE, MENU and TEMPO on `gpio-keys`
   ([WRITE, MENU and TEMPO](#write-menu-and-tempo)).
 - **The audio device** (the profile's `audio.device`, [RFC 0024](rfcs/0024-device-profiles.md#what-a-profile-holds)):
-  `{ "name": "hw:1,0", "channels": 6, "rate": 48000, "outputs": { "main": [0, 1] } }`, what
-  played on the unit: the engine opens `hw:1,0` with six channels, as Roland's app does, at
+  `{ "name": "hw:1,0", "channels": 6, "rate": 48000, "outputs": { "main": [0, 1] }, "inputs": { "main": [0, 1] } }`,
+  its outputs what played on the unit: the engine opens `hw:1,0` with six channels, as Roland's app does, at
   48 kHz (refusing to start at another rate), plays main left and right on channels 0 and 1 and
   keeps the other four silent. JUCE, which opens it, takes S32_LE when the device offers no
   float format. Heard on the unit: the device, the rate, the six channels and main on 0 and 1
   ([With Roland's app stopped](#with-rolands-app-stopped)), and 0 and 1 as left and right on
   PHONES, where all three pairs are mixed by default. No channel reaches SUB OUT by default, so
-  `sub` stays unmapped until routing on Roland's side is found; MAIN OUT is not yet measured, and
-  no inputs are mapped until capture is checked. To try another pair, copy the
+  `sub` stays unmapped until routing on Roland's side is found; MAIN OUT is not yet measured.
+  **The A/D input** (MIC/LINE) is main in, left and right on capture channels 0 and 1, the two Roland's
+  app samples from: the graph's input, so an effect's side input, the Vocoder or a part can take it (#883).
+  Not yet tried on a unit: that the jacks arrive there, on which side and at what level. When
+  capture does not open, the outputs play on and the input is silent, which `audio.devices` says. To try another pair, copy the
   profile, change `main` (for example to `[2, 3]`), start the app with `--profile` and the copy's
   path (the built-in one is compiled in), and listen at a low level; or run `oscairn-engine` with
   `--output-device hw:1,0 --device-channels 6 --sample-rate 48000 --audio-outputs 2,3`; the SUB

@@ -394,6 +394,35 @@ fn a_progress_fills_the_bar_and_stops_the_sweep() {
     assert!(!f.screen.animating());
 }
 
+// The fill grows from the track's left end (#899), not from its middle: a quarter done starts where a full one does.
+#[test]
+fn a_progress_fills_from_the_left() {
+    let mut f = on_setlist("loading-left");
+    f.screen.frame();
+    f.screen.frame(); // settled, as above
+    let ui = f.screen.ui.clone_strong();
+    let bar = ui.global::<Bar>();
+    let ink = ui.global::<crate::Theme>().get_loading_text();
+    bar.set_loading("Installing Dawn Pads".into());
+    // Where each row of the top bar has the fill's color: its first pixel and how many.
+    let rows = |f: &mut Fixture, progress: f32| -> Vec<(usize, usize)> {
+        bar.set_loading_progress(progress);
+        f.screen.frame();
+        f.screen.frame();
+        let inked = |row: &[Rgb8Pixel]| {
+            let at: Vec<usize> = (0..row.len()).filter(|&x| (row[x].r, row[x].g, row[x].b) == (ink.red(), ink.green(), ink.blue())).collect();
+            (at.first().copied().unwrap_or(0), at.len())
+        };
+        f.screen.pixels.chunks(f.screen.w).take(56).map(inked).collect()
+    };
+    let full = rows(&mut f, 1.);
+    let y = (0..full.len()).max_by_key(|&y| full[y].1).unwrap(); // the bar's row: no row of the text has as much
+    let ((start, track), (first, filled)) = (full[y], rows(&mut f, 0.25)[y]);
+    assert!(track > 40, "the full bar is drawn: {track} pixels");
+    assert!(filled.abs_diff(track / 4) <= 3, "a quarter is filled: {filled} of {track}");
+    assert!(first.abs_diff(start) <= 1, "the fill starts at {first}, its track at {start}");
+}
+
 // The wait component is the theme's: no length, color or time of its own in the .slint that draws it.
 #[test]
 fn the_wait_component_has_no_literals() {

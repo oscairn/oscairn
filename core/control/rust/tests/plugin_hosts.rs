@@ -323,9 +323,11 @@ fn too_slow(f: &Fixtures, worker: &str) {
 }
 
 /// Three plugins of 110 ms a block in one host: each waits longer than the 250 ms hang limit for the others' blocks, but the host
-/// finishes one after another, so it is not hung (RFC 0045 step 5).
+/// finishes one after another, so it is not hung (RFC 0045 step 5). Asleep, not computing: a busy Mac can hold a real-time thread that
+/// computes this long back past the limit itself, which is a hang by the rule.
 fn crawling(f: &Fixtures, worker: &str) {
     fixture_env("OSCAIRN_FIXTURE_BLOCK_US", Some("110000")); // read in the host's process, started here
+    fixture_env("OSCAIRN_FIXTURE_ASLEEP", Some("1"));
     place_in(worker, 1, 6 << 30); // a host apart from the other cases'
     let mut p = Player::new(Vec::new());
     let nodes: Vec<u32> = (0..3).map(|_| p.add(&f.voices, "org.oscairn.test.voices", 0, 2)).collect();
@@ -339,6 +341,7 @@ fn crawling(f: &Fixtures, worker: &str) {
         p.play_unbounded(&[]);
     }
     fixture_env("OSCAIRN_FIXTURE_BLOCK_US", None);
+    fixture_env("OSCAIRN_FIXTURE_ASLEEP", None);
     for n in nodes {
         let (st, failure) = (p.host(n).worker_statistics(), p.host(n).failure());
         assert!(st.restarts == 0 && failure.is_empty(), "a host finishing blocks, each late past the hang limit, is not restarted: {} restarts, {} blocks, \"{failure}\"; this thread's longest wait between blocks {held_up:?}", st.restarts, st.blocks);

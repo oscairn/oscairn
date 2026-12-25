@@ -8,6 +8,7 @@
 
 import { Theme, Section, Button, Cursor } from "theme.slint";
 import { ScrollBar } from "part.slint";
+import { SubWindow } from "subwindow.slint";
 
 export struct MenuRow {
     label: string,
@@ -112,18 +113,19 @@ component Entry inherits Section {
     }
 }
 
-export component Menu inherits Rectangle {
+export component Menu inherits SubWindow {
     property <length> gap: Theme.gap-between(Theme.gap);
-    property <length> header: Theme.touch;
+    // Taking the screen, the top bar has the title and Back.
+    property <length> header: root.full ? 0px : Theme.touch;
     property <length> footer: Theme.small + 2 * Theme.pad-tight;
-    property <length> panel-width: min(Theme.overlay-width, self.width - 2 * Theme.margin);
-    property <length> available: self.height - 2 * Theme.margin - header - footer - 2 * Theme.gap;
+    panel-width: min(Theme.overlay-width, self.width - 2 * Theme.margin);
+    property <length> available: self.height - (root.full ? 0px : 2 * Theme.margin) - header - footer - 2 * Theme.gap;
     property <int> per-view: max(1, floor((available + gap) / (Theme.touch + gap)));
     property <length> pitch: Theme.touch + gap;
     // The view: the whole list while it fits, else all the room, the rows scrolled continuously through it.
     property <length> view-h: max(Theme.touch, min(available, MenuState.total * pitch - gap));
     property <int> view: round((view-h + gap) / pitch * 1000);
-    property <length> panel-height: header + footer + 2 * Theme.gap + view-h;
+    panel-height: header + footer + 2 * Theme.gap + view-h;
     // The scroll bar's lane at the list's right edge, when the list is longer than the view; the rows are narrower by it.
     property <bool> long: MenuState.total * 1000 > view;
     property <length> lane: long ? Theme.scroll-lane + Theme.scroll-gap : 0px;
@@ -145,91 +147,79 @@ export component Menu inherits Rectangle {
         MenuState.held = false; // a menu closed under a finger
         MenuState.resized();
     }
-    background: Theme.scrim;
-    // A tap outside the list closes it; one inside is the list's own.
-    TouchArea {
-        clicked => { MenuState.close(); }
+    close => { MenuState.close(); }
+    if !root.full: Button {
+        x: Theme.pad-tight;
+        y: Theme.pad-tight;
+        width: Theme.touch * 1.6;
+        height: root.header - 2 * Theme.pad-tight;
+        text: MenuState.up ? "‹ Back" : "Close";
+        clicked => { MenuState.back(); }
     }
-    Section {
-        x: (parent.width - root.panel-width) / 2;
-        y: (parent.height - root.panel-height) / 2;
-        width: root.panel-width;
-        height: root.panel-height;
-        fill: Theme.raised;
-        TouchArea { }
-        Button {
-            x: Theme.pad-tight;
-            y: Theme.pad-tight;
-            width: Theme.touch * 1.6;
-            height: root.header - 2 * Theme.pad-tight;
-            text: MenuState.up ? "‹ Back" : "Close";
-            clicked => { MenuState.back(); }
+    if !root.full: Text {
+        x: Theme.touch * 1.6 + Theme.pad;
+        y: 0;
+        width: root.inner-width - self.x - Theme.pad - (MenuState.more ? 2 * (Theme.touch + Theme.pad-tight) : 0px);
+        height: root.header;
+        text: MenuState.title;
+        color: Theme.muted;
+        font-size: Theme.body;
+        overflow: elide;
+        vertical-alignment: center;
+    }
+    if MenuState.more && !root.full: Button {
+        x: root.inner-width - 2 * Theme.touch - Theme.pad-tight;
+        y: Theme.pad-tight;
+        width: Theme.touch;
+        height: root.header - 2 * Theme.pad-tight;
+        text: "▲";
+        clicked => { MenuState.turn(-1); }
+    }
+    if MenuState.more && !root.full: Button {
+        x: root.inner-width - Theme.touch - Theme.pad-tight;
+        y: Theme.pad-tight;
+        width: Theme.touch;
+        height: root.header - 2 * Theme.pad-tight;
+        text: "▼";
+        clicked => { MenuState.turn(1); }
+    }
+    // The rows near the view (the model starts at `first`), each placed by the pixel offset and cut at the view's edges.
+    Rectangle {
+        x: Theme.pad-tight;
+        y: root.header + root.gap;
+        width: root.inner-width - 2 * Theme.pad-tight - root.lane;
+        height: root.view-h;
+        clip: true;
+        for row[i] in MenuState.rows: Entry {
+            y: i * root.pitch - MenuState.shift * root.pitch / 1000;
+            width: parent.width;
+            height: Theme.touch;
+            data: row;
+            tapped => { MenuState.tapped(i); }
+            drag-move(dy) => { root.dz-move(dy); }
+            drag-end() => { root.dz-end(); }
         }
-        Text {
-            x: Theme.touch * 1.6 + Theme.pad;
-            y: 0;
-            width: parent.width - self.x - Theme.pad - (MenuState.more ? 2 * (Theme.touch + Theme.pad-tight) : 0px);
-            height: root.header;
-            text: MenuState.title;
-            color: Theme.muted;
-            font-size: Theme.body;
-            overflow: elide;
-            vertical-alignment: center;
-        }
-        if MenuState.more: Button {
-            x: parent.width - 2 * Theme.touch - Theme.pad-tight;
-            y: Theme.pad-tight;
-            width: Theme.touch;
-            height: root.header - 2 * Theme.pad-tight;
-            text: "▲";
-            clicked => { MenuState.turn(-1); }
-        }
-        if MenuState.more: Button {
-            x: parent.width - Theme.touch - Theme.pad-tight;
-            y: Theme.pad-tight;
-            width: Theme.touch;
-            height: root.header - 2 * Theme.pad-tight;
-            text: "▼";
-            clicked => { MenuState.turn(1); }
-        }
-        // The rows near the view (the model starts at `first`), each placed by the pixel offset and cut at the view's edges.
-        Rectangle {
-            x: Theme.pad-tight;
-            y: root.header + root.gap;
-            width: parent.width - 2 * Theme.pad-tight - root.lane;
-            height: root.view-h;
-            clip: true;
-            for row[i] in MenuState.rows: Entry {
-                y: i * root.pitch - MenuState.shift * root.pitch / 1000;
-                width: parent.width;
-                height: Theme.touch;
-                data: row;
-                tapped => { MenuState.tapped(i); }
-                drag-move(dy) => { root.dz-move(dy); }
-                drag-end() => { root.dz-end(); }
-            }
-        }
-        bar := ScrollBar {
-            visible: root.long;
-            x: parent.width - Theme.scroll-lane - Theme.pad-tight;
-            y: root.header + root.gap;
-            width: Theme.scroll-lane;
-            height: root.view-h;
-            total: MenuState.total;
-            offset: MenuState.first * 1000 + MenuState.shift;
-            view: root.view;
-            scrolled(to) => { MenuState.scrolled(to); }
-        }
-        Text {
-            x: Theme.pad;
-            y: parent.height - root.footer;
-            width: parent.width - 2 * Theme.pad;
-            height: root.footer;
-            text: MenuState.view;
-            color: Theme.muted;
-            font-size: Theme.small;
-            overflow: elide;
-            vertical-alignment: center;
-        }
+    }
+    bar := ScrollBar {
+        visible: root.long;
+        x: root.inner-width - Theme.scroll-lane - Theme.pad-tight;
+        y: root.header + root.gap;
+        width: Theme.scroll-lane;
+        height: root.view-h;
+        total: MenuState.total;
+        offset: MenuState.first * 1000 + MenuState.shift;
+        view: root.view;
+        scrolled(to) => { MenuState.scrolled(to); }
+    }
+    Text {
+        x: Theme.pad;
+        y: root.inner-height - root.footer;
+        width: root.inner-width - 2 * Theme.pad;
+        height: root.footer;
+        text: MenuState.view;
+        color: Theme.muted;
+        font-size: Theme.small;
+        overflow: elide;
+        vertical-alignment: center;
     }
 }

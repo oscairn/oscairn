@@ -4,7 +4,7 @@
 // map changes, malformed streams and socket lifecycle through both, every event field, log line and count
 // compared. The C++'s answers are recorded (tests/recorded/panel_reader.txt); nothing touches a device.
 //
-// The shipped map (panels/fantom-07.json) is the map both read. The reader differential keeps
+// The map shipped then (tests/recorded/fantom-07.json) is the map both read. The reader differential keeps
 // at most ten unknown messages so every one is logged without the rate limit's suffix, and its
 // only same-direction encoder turns are two back-to-back messages in one write, read in
 // microseconds by both readers (well inside kTurnFastGap), so the real steady clock cannot make
@@ -23,17 +23,18 @@ mod recorded;
 /// What the C++ answered (tests/recorded/panel_reader.txt, core/test-support/recorded.rs).
 static CPP: recorded::Recorded = recorded::Recorded::new(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/recorded/panel_reader.txt"));
 
+/// The shipped map, by which the C++ was asked.
 fn map_path() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../panels/fantom-07.json")
 }
 
 fn shipped_map() -> PanelMap {
-    let text = std::fs::read_to_string(map_path()).expect("reads the shipped map");
-    PanelMap::parse(&text).expect("parses the shipped map")
+    PanelMap::parse(&shipped_json()).expect("parses the shipped map")
 }
 
+/// The map as it was when the C++ answered: the shipped one may change.
 fn shipped_json() -> String {
-    std::fs::read_to_string(map_path()).expect("reads the shipped map")
+    include_str!("recorded/fantom-07.json").to_owned()
 }
 
 /// The custom map used for a mid-stream map replacement: the shipped layout, a different

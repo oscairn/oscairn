@@ -566,8 +566,8 @@ fn channels(device: &Value, key: &str, end: i32) -> Result<Channels, String> {
 }
 
 fn screen(v: &Value) -> Result<Screen, String> {
-    // frameRate, topBar and rotation are the Rust UI's and the start script's (docs/rust-ui.md).
-    fields(v, &["width", "height", "touch", "diagonal", "surface", "layout", "theme", "textEntry", "frameRate", "topBar", "rotation"], "a screen")?;
+    // frameRate, topBar, rotation and subWindows are the Rust UI's and the start script's (docs/rust-ui.md).
+    fields(v, &["width", "height", "touch", "diagonal", "surface", "layout", "theme", "textEntry", "frameRate", "topBar", "rotation", "subWindows"], "a screen")?;
     let s = Screen {
         width: count(v, "width", 16384)?,
         height: count(v, "height", 16384)?,
@@ -579,6 +579,9 @@ fn screen(v: &Value) -> Result<Screen, String> {
         text_entry: if v.has("textEntry") { text(v, "textEntry", true)? } else { "keyboard".into() },
     };
     one_of(&s.text_entry, &["keyboard", "onScreen"], "a screen's textEntry is keyboard or onScreen")?;
+    if v.has("subWindows") {
+        one_of(&text(v, "subWindows", true)?, &["small", "medium", "large"], "a screen's subWindows is small, medium or large")?;
+    }
     require(s.theme.bytes().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == b'-'), "a screen's theme is a theme's ID")?;
     require(s.width > 0 && s.height > 0, "a screen has a size")?;
     one_of(&s.surface, &["desktop", "panel"], "surface is desktop or panel")?;

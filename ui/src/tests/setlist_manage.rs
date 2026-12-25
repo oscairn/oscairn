@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! Managing setlists in the Setlist app (issue #41; the Library's Setlists tab is gone): the top bar's Manage opens the menu of
-//! Setlist (new, rename, tags, description, color, duplicate, delete), Bank (new, rename, earlier, later, delete) and Slots (add a Performance,
-//! add an empty slot, up, down, remove, move to the end of another bank). Each is reached with panel moves only (the bar's cursor by the third pane, the dial in the
-//! menus, the keys of the typing keyboard) and asserted by the request the engine received.
+//! The setlist chooser (issue #353; what issue #41's Manage menu did with a setlist has its place there): every setlist over the
+//! slots, and New, Rename, Description, Tags, Color, Duplicate, Export, Import and Delete. Each is reached with panel moves only
+//! (the dial over the chooser's lines, the keys of the typing keyboard) and by touch, and asserted by the request the engine
+//! received. And what holds for every edit: the slot playing, opening and waiting followed, a refused save.
 
 use super::setlist_bar::*;
 use super::*;
@@ -84,12 +84,81 @@ fn offered(f: &Fixture) -> Vec<(String, bool)> {
     menu(f).get_rows().iter().map(|r| (r.label.to_string(), r.enabled)).collect()
 }
 
-/// Manage, then the submenu and the entry: `Manage` > `group` > `entry`.
-pub(super) fn manage(f: &mut Fixture, group: &str, entry: &str) {
-    bar_press(f, "Manage");
-    assert!(menu(f).get_open(), "Manage opens its menu");
-    choose(f, group);
-    choose(f, entry);
+pub(super) fn panel(f: &Fixture) -> crate::SetlistPanelState<'_> {
+    f.screen.ui.global::<crate::SetlistPanelState>()
+}
+
+/// The lines of the open panel the window has (the list's near its view): what each says, its value, whether it can be pressed,
+/// and whether the cursor is on it.
+pub(super) fn lines(f: &Fixture) -> Vec<(String, String, bool, bool)> {
+    let p = panel(f);
+    let row = |r: crate::SettingData| (r.label.to_string(), r.value.to_string(), !r.off, r.cursor);
+    p.get_items().iter().map(row).chain(p.get_buttons().iter().map(|b| (b.label.to_string(), b.text.to_string(), b.enabled, b.cursor))).chain(p.get_side().iter().map(row)).collect()
+}
+
+pub(super) fn line(f: &Fixture, label: &str) -> (String, String, bool, bool) {
+    lines(f).into_iter().find(|l| l.0 == label).unwrap_or_else(|| panic!("no {label} in {:?}", lines(f)))
+}
+
+/// The dial to the open panel's line `label`, and ENTER.
+pub(super) fn dial_line(f: &mut Fixture, label: &str) {
+    shell::act(Action::Move { pane: None, by: -1000 });
+    for _ in 0..200 {
+        if lines(f).iter().any(|l| l.0 == label && l.3) {
+            shell::act(Action::Confirm(None));
+            f.screen.frame();
+            return;
+        }
+        shell::act(Action::Move { pane: None, by: 1 });
+    }
+    panic!("the dial never reached {label}: {:?}", lines(f));
+}
+
+/// A tap on the open panel's line `label`, which its list's view shows.
+pub(super) fn tap_line(f: &mut Fixture, label: &str) {
+    let p = panel(f);
+    let near = p.get_items().row_count();
+    let at = lines(f).iter().position(|l| l.0 == label).unwrap_or_else(|| panic!("no {label} in {:?}", lines(f)));
+    let at = if at < near { p.get_offset() as usize / 1000 + at } else { p.get_total() as usize + at - near };
+    p.invoke_tapped(at as i32);
+    f.screen.frame();
+}
+
+/// The chooser, opened by the dial (the setlist bar's first stop) if it is not open, and its line `label` pressed.
+pub(super) fn chooser(f: &mut Fixture, label: &str) {
+    if !panel(f).get_open() {
+        shell::act(Action::Move { pane: Some(0), by: -10 });
+        shell::act(Action::Confirm(None));
+        f.screen.frame();
+    }
+    assert!(panel(f).get_open() && panel(f).get_modal(), "the chooser is open over the slots");
+    dial_line(f, label);
+}
+
+/// The top bar's Edit tapped: editor mode on, or off.
+fn edit(f: &mut Fixture) {
+    let at = f.screen.ui.global::<Bar>().get_actions().iter().position(|a| a.label == "Edit").expect("Edit is on the bar");
+    f.screen.ui.global::<Bar>().invoke_action(at as i32);
+    f.screen.frame();
+}
+
+/// The editor bar's `label` tapped, with the slot `row` selected.
+fn edit_slot(f: &mut Fixture, row: i32, label: &str) {
+    state(f).invoke_tapped_slot(row);
+    let at = state(f).get_editor().iter().position(|s| s.text == label).expect("on the editor bar");
+    state(f).invoke_tapped_editor(at as i32);
+}
+
+/// Editor mode, and the banks screen's line `label` tapped.
+fn edit_bank(f: &mut Fixture, label: &str) {
+    if !state(f).get_editing() {
+        edit(f);
+    }
+    if !panel(f).get_open() {
+        state(f).invoke_tapped_stop(2);
+        f.screen.frame();
+    }
+    tap_line(f, label);
 }
 
 pub(super) fn type_text(f: &Fixture, text: &str) {
@@ -131,25 +200,110 @@ fn fixture(name: &str, banks: usize) -> Fixture {
     f
 }
 
-// Manage is a second action of the top bar after Play, and its menu is the three groups; nothing is asked of the engine by
-// opening it, and Cancel closes it.
+// The first stop of the setlist bar opens the chooser over the slots: every setlist, the one open ticked and under the cursor, and
+// what can be done; nothing is asked of the engine by it, and EXIT and Back close it with the cursor on the stop it was opened
+// from. The top bar has no Manage.
 #[test]
-fn manage_is_a_bar_action_with_three_groups() {
-    let mut f = fixture("manage-menu", 2);
+fn the_chooser_lists_the_setlists_and_what_is_done_with_one() {
+    let mut f = fixture("choose-open", 2);
     let labels: Vec<String> = f.screen.ui.global::<Bar>().get_actions().iter().map(|a| a.label.to_string()).collect();
-    assert!(labels.iter().position(|l| l == "Play") < labels.iter().position(|l| l == "Manage"), "{labels:?}");
-    bar_press(&mut f, "Manage");
-    assert_eq!(offered(&f), [("Setlist".to_string(), true), ("Bank".to_string(), true), ("Slots".to_string(), true)]);
+    assert!(labels.contains(&"Play".into()) && labels.contains(&"Edit".into()) && !labels.contains(&"Manage".into()), "{labels:?}");
+    shell::act(Action::Move { pane: Some(0), by: -10 });
+    assert!(!panel(&f).get_open(), "the cursor opens nothing");
+    shell::act(Action::Confirm(None));
+    f.screen.frame();
+    assert!(panel(&f).get_open() && panel(&f).get_modal() && !menu(&f).get_open());
+    let said: Vec<_> = lines(&f).into_iter().map(|l| l.0).collect();
+    assert_eq!(said, ["Night 1", "Night 2", "Go to...", "New setlist...", "Rename...", "Description...", "Tags...", "Color...", "Duplicate", "Export...", "Import...", "Delete...", "Close"]);
+    assert_eq!((line(&f, "Night 1").1.as_str(), line(&f, "Night 1").3, line(&f, "Night 2").1.as_str()), ("✓", true, ""));
+    assert!(lines(&f).iter().all(|l| l.2), "a setlist is open: everything can be done");
     shell::act(Action::Cancel(None));
-    assert!(!menu(&f).get_open() && f.screen.ui.get_screen() == 1, "Cancel closes the menu and stays");
-    asks_nothing(&mut f, "opening and closing Manage");
+    assert!(!panel(&f).get_open() && f.screen.ui.get_screen() == 1 && stops(&f)[0].cursor, "EXIT closes the chooser and stays");
+    shell::act(Action::Confirm(None));
+    f.screen.ui.global::<Bar>().invoke_back_tapped();
+    assert!(!panel(&f).get_open() && f.screen.ui.get_screen() == 1, "and so does Back");
+    asks_nothing(&mut f, "opening and closing the chooser");
+}
+
+// By touch: a tap on the stop, on a setlist (opened, the chooser gone), and beside the panel (closed, nothing opened).
+#[test]
+fn the_chooser_by_touch() {
+    let mut f = fixture("choose-touch", 2);
+    state(&f).invoke_tapped_stop(0);
+    f.screen.frame(); // the list's view is measured
+    tap_line(&mut f, "Night 2");
+    let get = f.engine.request();
+    assert_eq!((get["method"].as_str(), get["params"]["id"].as_str()), (Some("setlists.get"), Some("choose-touch-2")));
+    f.reply(&get, json!({"result": {"setlist": doc("choose-touch-2", "Night 2", "list", 1, 3)}}));
+    quiet(&mut f);
+    assert!(!panel(&f).get_open() && stops(&f)[0].text == "Night 2");
+    state(&f).invoke_tapped_stop(0);
+    for _ in 0..3 {
+        f.screen.frame();
+    }
+    touch(&f, 6., 400.); // the dimmed edge
+    assert!(!panel(&f).get_open(), "a touch beside the panel closes it");
+    state(&f).invoke_tapped_stop(0);
+    for _ in 0..3 {
+        f.screen.frame();
+    }
+    let margin = f.screen.ui.global::<crate::Theme>().get_margin();
+    touch(&f, 2. * margin + 4., f.screen.ui.get_content_top() + 2. * margin + 4.); // the panel's own margin
+    assert!(panel(&f).get_open(), "a touch on the panel itself does not");
+    asks_nothing(&mut f, "touching beside the lines");
+}
+
+/// A finger down and up at (x, y) of the window.
+pub(super) fn touch(f: &Fixture, x: f32, y: f32) {
+    use slint::platform::{PointerEventButton, WindowEvent};
+    let (position, button) = (slint::LogicalPosition::new(x, y), PointerEventButton::Left);
+    f.screen.ui.window().dispatch_event(WindowEvent::PointerPressed { position, button });
+    f.screen.ui.window().dispatch_event(WindowEvent::PointerReleased { position, button });
+}
+
+// Import starts the Library's own file chooser for a package or an archive, and nothing of the Setlist's; Back out of it is the
+// Setlist, whose lists are read again: what came in shows.
+#[test]
+fn import_is_the_librarys_and_what_came_shows() {
+    let mut f = fixture("choose-import", 2);
+    chooser(&mut f, "Import...");
+    assert_eq!(f.screen.ui.get_screen(), 13, "the Library");
+    assert_eq!(title(&f.screen.ui).split(" › ").next(), Some("Library"));
+    assert!(super::library::labels(&f.screen.ui)[0].contains("Up"), "its file chooser: {:?}", super::library::labels(&f.screen.ui));
+    quiet(&mut f);
+    f.screen.ui.global::<Bar>().invoke_back_tapped();
+    assert_eq!(f.screen.ui.get_screen(), 1, "back on the Setlist, not Home");
+    read_again(&mut f, &[doc("choose-import-1", "Night 1", "list", 2, 4), doc("new", "From a friend", "list", 1, 2)]);
+    chooser(&mut f, "From a friend");
+    assert_eq!(f.engine.request()["params"]["id"], "new");
+    // The Library opened from Home goes back Home, as ever.
+    shell::goto(shell::Screen::Library);
+    f.screen.ui.global::<Bar>().invoke_back_tapped();
+    assert_eq!(f.screen.ui.get_screen(), 0);
+}
+
+// More setlists than the chooser's view: the dial scrolls to the last, and a drag moves the list and lets the cursor go.
+#[test]
+fn a_long_list_of_setlists_scrolls() {
+    let mut f = on_setlist("choose-long", 30, "list", 1, 4);
+    state(&f).invoke_tapped_stop(0);
+    for _ in 0..3 {
+        f.screen.frame();
+    }
+    let p = panel(&f);
+    assert!(p.get_total() == 30 && p.get_view() < 30_000 && (p.get_items().row_count() as i32) < 30, "only the rows near the view are made");
+    p.invoke_scrolled(4500);
+    assert_eq!(panel(&f).get_offset(), 4500, "half a row is a place too");
+    assert!(lines(&f).iter().any(|l| l.3 && l.0 == "New setlist..."), "the cursor waits off the list: {:?}", lines(&f));
+    dial_line(&mut f, "Night 30");
+    assert_eq!(f.engine.request()["params"]["id"], "choose-long-30");
 }
 
 // A new setlist is named on the keyboard and saved as a document of one empty bank; it is the one shown after.
 #[test]
 fn a_new_setlist_is_named_and_saved() {
     let mut f = fixture("manage-new", 2);
-    manage(&mut f, "Setlist", "New setlist...");
+    chooser(&mut f, "New setlist...");
     assert_eq!(f.screen.ui.global::<KeyboardState>().get_title(), "New setlist");
     type_text(&f, "Opening Night");
     let sent = saved(&mut f, "made-1");
@@ -159,11 +313,11 @@ fn a_new_setlist_is_named_and_saved() {
     assert_eq!(stops(&f)[0].text, "Opening Night", "the new setlist is shown");
     assert!(slots(&f).is_empty());
     // Nothing typed: nothing made, and said.
-    manage(&mut f, "Setlist", "New setlist...");
+    chooser(&mut f, "New setlist...");
     type_text(&f, "");
     asks_nothing(&mut f, "a new setlist with no name");
     // The keyboard canceled: nothing made.
-    manage(&mut f, "Setlist", "New setlist...");
+    chooser(&mut f, "New setlist...");
     shell::act(Action::Cancel(None));
     asks_nothing(&mut f, "a new setlist canceled");
 }
@@ -173,7 +327,7 @@ fn a_new_setlist_is_named_and_saved() {
 fn a_setlist_is_renamed_tagged_and_colored() {
     let mut f = fixture("manage-info", 2);
     let was = doc("manage-info-1", "Night 1", "list", 2, 4);
-    manage(&mut f, "Setlist", "Rename...");
+    chooser(&mut f, "Rename...");
     assert_eq!(f.screen.ui.global::<KeyboardState>().get_before(), "Night 1", "it starts with the name");
     type_text(&f, "Friday");
     let sent = saved(&mut f, "manage-info-1");
@@ -181,12 +335,12 @@ fn a_setlist_is_renamed_tagged_and_colored() {
     assert_eq!(sent["info"]["id"], "manage-info-1", "saved over the same setlist");
     assert_eq!(sent["pages"], was["pages"], "the banks are as they were");
     assert_eq!(stops(&f)[0].text, "Friday");
-    manage(&mut f, "Setlist", "Tags...");
+    chooser(&mut f, "Tags...");
     type_text(&f, "live, club, live");
     let sent = saved(&mut f, "manage-info-1");
     assert_eq!(sent["info"]["tags"], json!(["live", "club"]), "each once, trimmed");
     assert_eq!(sent["info"]["name"], "Friday", "the name kept by the first save");
-    manage(&mut f, "Setlist", "Color");
+    chooser(&mut f, "Color...");
     choose(&mut f, "Blue");
     let sent = saved(&mut f, "manage-info-1");
     assert_eq!(sent["info"]["color"], "#3e63dd");
@@ -198,7 +352,7 @@ fn a_setlist_is_renamed_tagged_and_colored() {
 fn a_setlist_description_is_saved() {
     let mut f = fixture("manage-description", 2);
     let was = doc("manage-description-1", "Night 1", "list", 2, 4);
-    manage(&mut f, "Setlist", "Description...");
+    chooser(&mut f, "Description...");
     assert_eq!(f.screen.ui.global::<KeyboardState>().get_before(), "", "it starts with no description");
     type_text(&f, "Two sets at the Crown");
     let sent = saved(&mut f, "manage-description-1");
@@ -212,7 +366,7 @@ fn a_setlist_description_is_saved() {
 #[test]
 fn a_setlist_is_duplicated_and_deleted() {
     let mut f = fixture("manage-copy", 2);
-    manage(&mut f, "Setlist", "Duplicate");
+    chooser(&mut f, "Duplicate");
     let copy = f.engine.request();
     assert_eq!((copy["method"].as_str(), copy["params"].clone()), (Some("library.copy"), json!({"id": "manage-copy-1"})));
     f.reply(&copy, json!({"result": {"id": "manage-copy-9"}}));
@@ -221,13 +375,13 @@ fn a_setlist_is_duplicated_and_deleted() {
     read_again(&mut f, &[doc("manage-copy-1", "Night 1", "list", 2, 4), second]);
     assert_eq!(stops(&f)[0].text, "Night 1 copy", "the copy is shown");
     // Delete, then Cancel: no request.
-    manage(&mut f, "Setlist", "Delete...");
+    chooser(&mut f, "Delete...");
     assert!(f.screen.ui.global::<NoticeState>().get_open());
     assert!(f.screen.ui.global::<NoticeState>().get_title().contains("Night 1 copy"), "{}", f.screen.ui.global::<NoticeState>().get_title());
     shell::act(Action::Cancel(None));
     asks_nothing(&mut f, "a delete canceled");
     // Delete, then the first choice.
-    manage(&mut f, "Setlist", "Delete...");
+    chooser(&mut f, "Delete...");
     let choices: Vec<_> = f.screen.ui.global::<NoticeState>().get_choices().iter().map(|c| c.to_string()).collect();
     assert_eq!(choices[0], "Delete");
     shell::act(Action::Move { pane: None, by: 1 });
@@ -237,8 +391,8 @@ fn a_setlist_is_duplicated_and_deleted() {
     f.reply(&delete, json!({"result": {"accepted": true}}));
     read_again(&mut f, &[doc("manage-copy-1", "Night 1", "list", 2, 4)]);
     assert_eq!(stops(&f)[0].text, "Night 1", "the one left is shown");
-    // The last one deleted: nothing to show, and the rest of Manage is off.
-    manage(&mut f, "Setlist", "Delete...");
+    // The last one deleted: nothing to show, and what needs a setlist is off.
+    chooser(&mut f, "Delete...");
     shell::act(Action::Move { pane: None, by: 1 });
     shell::act(Action::Confirm(None));
     let delete = f.engine.request();
@@ -246,180 +400,27 @@ fn a_setlist_is_duplicated_and_deleted() {
     f.reply(&delete, json!({"result": {"accepted": true}}));
     read_again(&mut f, &[]);
     assert_eq!((stops(&f)[0].text.as_str(), slots(&f).len()), ("No setlist", 0));
-    bar_press(&mut f, "Manage");
-    choose(&mut f, "Setlist");
-    assert_eq!(offered(&f).iter().filter(|r| r.1).map(|r| r.0.as_str()).collect::<Vec<_>>(), ["New setlist...", "Import..."], "only one made or brought in");
+    let on: Vec<_> = lines(&f).into_iter().filter(|l| l.2).map(|l| l.0).collect();
+    assert_eq!(on, ["New setlist...", "Import...", "Close"], "a new one can be made or brought in");
+    tap_line(&mut f, "Delete...");
+    assert!(!f.screen.ui.global::<NoticeState>().get_open(), "what is off does nothing");
+    asks_nothing(&mut f, "a line that is off");
 }
 
-// Banks: new, renamed, moved earlier and later, deleted (asked first when it holds slots).
-#[test]
-fn banks_are_made_renamed_moved_and_deleted() {
-    let mut f = fixture("manage-banks", 2);
-    manage(&mut f, "Bank", "New bank");
-    let sent = saved(&mut f, "manage-banks-1");
-    assert_eq!(sent["pages"].as_array().map(Vec::len), Some(3));
-    assert_eq!(sent["pages"][2]["slots"].as_array().map(Vec::len), Some(0));
-    assert_eq!(stops(&f)[1].text, "Bank 3  3/3", "the new bank is the one shown");
-    manage(&mut f, "Bank", "Rename...");
-    type_text(&f, "Encore");
-    let sent = saved(&mut f, "manage-banks-1");
-    assert_eq!(sent["pages"][2]["name"], "Encore");
-    assert_eq!(sent["pages"][0]["name"], "Set 1", "the others kept");
-    assert_eq!(stops(&f)[1].text, "Encore  3/3");
-    manage(&mut f, "Bank", "Move earlier");
-    let sent = saved(&mut f, "manage-banks-1");
-    assert_eq!([sent["pages"][1]["name"].as_str(), sent["pages"][2]["name"].as_str()], [Some("Encore"), Some("")], "the bank before it is now after it");
-    assert_eq!(stops(&f)[1].text, "Encore  2/3", "the moved bank is still the one shown");
-    manage(&mut f, "Bank", "Move later");
-    let sent = saved(&mut f, "manage-banks-1");
-    assert_eq!(sent["pages"][2]["name"], "Encore");
-    // The last bank is empty: deleted at once, no question.
-    manage(&mut f, "Bank", "Delete...");
-    assert!(!f.screen.ui.global::<NoticeState>().get_open(), "an empty bank is deleted without asking");
-    let sent = saved(&mut f, "manage-banks-1");
-    assert_eq!(sent["pages"].as_array().map(Vec::len), Some(2));
-    // The first bank has slots: asked first.
-    leave_bar(&f);
-    shell::act(Action::Move { pane: Some(0), by: 1 });
-    shell::act(Action::Move { pane: Some(0), by: 2 });
-    shell::act(Action::Confirm(None)); // Previous
-    assert_eq!(stops(&f)[1].text, "Set 1  1/2");
-    manage(&mut f, "Bank", "Delete...");
-    assert!(f.screen.ui.global::<NoticeState>().get_open());
-    shell::act(Action::Cancel(None));
-    asks_nothing(&mut f, "a bank delete canceled");
-    manage(&mut f, "Bank", "Delete...");
-    shell::act(Action::Move { pane: None, by: 1 });
-    shell::act(Action::Confirm(None));
-    let sent = saved(&mut f, "manage-banks-1");
-    assert_eq!(sent["pages"].as_array().map(Vec::len), Some(1), "one bank left");
-    assert_eq!(sent["pages"][0]["name"], "", "the second bank is the one that stays");
-    // The last bank cannot be deleted, and Move earlier and later are off with one bank.
-    bar_press(&mut f, "Manage");
-    choose(&mut f, "Bank");
-    assert!(offered(&f).iter().filter(|r| r.0 == "Delete..." || r.0.starts_with("Move")).all(|r| !r.1), "{:?}", offered(&f));
-}
-
-// Slots: a Performance from the library added by its name to the bank shown, an empty slot, moved up and down, removed.
-#[test]
-fn slots_are_added_moved_and_removed() {
-    let mut f = fixture("manage-slots", 2);
-    manage(&mut f, "Slots", "Add a Performance...");
-    assert_eq!(menu(&f).get_title(), "Add a Performance");
-    choose(&mut f, &song(30));
-    let sent = saved(&mut f, "manage-slots-1");
-    let want = song(30);
-    assert_eq!(names_of(&sent, 0).last(), Some(&want), "the last slot of the bank shown");
-    assert_eq!(sent["pages"][0]["slots"].as_array().unwrap().last().unwrap()["id"], "p30");
-    assert_eq!(names_of(&sent, 1), names_of(&doc("manage-slots-1", "Night 1", "list", 2, 4), 1), "the other bank is as it was");
-    assert!(slots(&f).last().is_some_and(|s| s.cursor && s.title == want), "the cursor is on the new slot: {:?}", titles(&f));
-    // An empty slot.
-    manage(&mut f, "Slots", "Add an empty slot");
-    let sent = saved(&mut f, "manage-slots-1");
-    assert!(sent["pages"][0]["slots"].as_array().unwrap().last().unwrap().is_null());
-    // The slot under the cursor moves up: before the one above it, the cursor going with it.
-    let first = titles(&f);
-    cursor_on(&f, &first[2]);
-    manage(&mut f, "Slots", "Move up");
-    let sent = saved(&mut f, "manage-slots-1");
-    assert_eq!(names_of(&sent, 0)[..3], [first[0].clone(), first[2].clone(), first[1].clone()]);
-    assert!(slots(&f)[1].cursor, "the cursor moved with it");
-    manage(&mut f, "Slots", "Move down");
-    let sent = saved(&mut f, "manage-slots-1");
-    assert_eq!(names_of(&sent, 0)[..3], [first[0].clone(), first[1].clone(), first[2].clone()], "back where it was");
-    // Move up is off at the first slot, Move down at the last.
-    cursor_on(&f, &first[0]);
-    bar_press(&mut f, "Manage");
-    choose(&mut f, "Slots");
-    assert!(offered(&f).iter().any(|r| r.0 == "Move up" && !r.1) && offered(&f).iter().any(|r| r.0 == "Move down" && r.1), "{:?}", offered(&f));
-    shell::act(Action::Cancel(None)); // up to the groups
-    shell::act(Action::Cancel(None)); // closed
-    assert!(!menu(&f).get_open());
-    leave_bar(&f);
-    // Remove: the slot under the cursor goes and the cursor stays on the place.
-    cursor_on(&f, &first[1]);
-    manage(&mut f, "Slots", "Remove");
-    let sent = saved(&mut f, "manage-slots-1");
-    assert!(!names_of(&sent, 0).contains(&first[1]), "{:?}", names_of(&sent, 0));
-    assert_eq!(names_of(&sent, 0)[..2], [first[0].clone(), first[2].clone()]);
-    assert!(slots(&f)[1].cursor && slots(&f)[1].title == first[2], "the cursor is on what took its place");
-}
-
-// The slot under the cursor moves to the end of another bank, saved whole; with one bank there is no Move to bank.
-#[test]
-fn a_slot_moves_to_another_bank() {
-    let mut f = fixture("manage-move", 2);
-    manage(&mut f, "Slots", "Add a Performance...");
-    assert_eq!(menu(&f).get_title(), "Add a Performance");
-    choose(&mut f, &song(30));
-    let sent = saved(&mut f, "manage-move-1");
-    let want = song(30);
-    assert_eq!(names_of(&sent, 0).last(), Some(&want), "the slot is in the first bank");
-    // The setlist's other bank is offered by name; choosing it moves the slot under the cursor to its end.
-    manage(&mut f, "Slots", "Move to bank...");
-    choose(&mut f, "Bank 2");
-    let sent = saved(&mut f, "manage-move-1");
-    assert!(!names_of(&sent, 0).contains(&want), "gone from the first bank: {:?}", names_of(&sent, 0));
-    assert_eq!(names_of(&sent, 1).last(), Some(&want), "last slot of the other bank");
-    assert_eq!(stops(&f)[1].text, "Bank 2  2/2", "the bank the slot moved to is shown");
-    // With one bank there are no other banks: the action is absent.
-    let mut f = fixture("manage-move-one", 1);
-    bar_press(&mut f, "Manage");
-    choose(&mut f, "Slots");
-    assert!(offered(&f).iter().all(|r| r.0 != "Move to bank..."), "{:?}", offered(&f));
-}
-
-// A bank turn leaves the slot the cursor was on behind (issue #490): the cursor drops, and Manage's Slots act on the bank
-// shown, never on a slot of another bank nothing shows. The cursor on the second slot of the first bank, Next shows the
-// second, and Remove (by touch, which does not need the row to be enabled) removes nothing and asks the engine nothing.
-#[test]
-fn manage_slots_act_on_the_bank_shown_after_a_turn() {
-    let mut f = fixture("manage-turn", 2);
-    cursor_on(&f, "Song 1");
-    let first = titles(&f);
-    state(&f).invoke_tapped_stop(3); // Next: the second bank
-    let shown = titles(&f);
-    assert_eq!(stops(&f)[1].text, "Bank 2  2/2", "the second bank is shown");
-    assert!(!shown.contains(&"Song 1".to_string()), "the first bank is not shown: {shown:?}");
-    manage_touch(&mut f, "Slots", "Remove");
-    asks_nothing(&mut f, "Remove with the cursor left in another bank");
-    assert_eq!(titles(&f), shown, "the bank shown is unchanged: {:?}", titles(&f));
-    state(&f).invoke_tapped_stop(2); // Previous: the first bank again
-    assert_eq!(titles(&f), first, "the first bank is as it was: {:?}", titles(&f));
-}
-
-// The Manage Edit by touch (a tap on the bar's Manage, then the group and entry): unlike the panel's bar cursor, the touch
-// path leaves the top bar's cursor clear, so a Page after it reaches the slots (the panel's cursor would swallow it).
-fn manage_touch(f: &mut Fixture, group: &str, entry: &str) {
-    let at = f.screen.ui.global::<Bar>().get_actions().iter().position(|a| a.label == "Manage").expect("Manage is on the bar");
-    f.screen.ui.global::<Bar>().invoke_action(at as i32);
-    f.screen.frame();
-    let tap = |f: &mut Fixture, label: &str| {
-        let row = menu(f).get_rows().iter().position(|r| r.label == label).unwrap_or_else(|| panic!("{label} is not a row: {:?}", offered(f)));
-        menu(f).invoke_tapped(row as i32);
-        f.screen.frame();
-    };
-    tap(f, group);
-    for e in entry.split('>') {
-        tap(f, e); // a submenu's entry after its parent: "Move to bank...>Bank 2"
-    }
-}
-
-// Plays slot 1 (p1) to make it the slot being stepped from (`current`), performs the Manage edit `group`>`entry` (which saves
-// the document and reads it again), then a forward step; the step is the one past where the edit left the slot, proving
-// Previous/Next stepped from the right slot after the document changed (issue #338).
-fn plays_then(f: &mut Fixture, id: &str, group: &str, entry: &str, want: &str) {
-    plays_then_step(f, id, group, entry, 1, want);
-}
-
-fn plays_then_step(f: &mut Fixture, id: &str, group: &str, entry: &str, by: i32, want: &str) {
+// Plays slot 1 (p1) to make it the slot being stepped from (`current`), makes the edit `change` in editor mode (saved and read
+// again), leaves editor mode, then steps `by`: the step is the one past where the edit left the slot, proving Previous/Next
+// stepped from the right slot after the document changed (issue #338).
+fn plays_then(f: &mut Fixture, id: &str, change: impl FnOnce(&mut Fixture), by: i32, want: &str) {
     state(f).invoke_tapped_slot(1);
     let load = f.engine.request();
     assert_eq!(load["params"]["id"], "p1", "{load}");
     f.reply(&load, json!({"result": {}}));
     quiet(f);
-    manage_touch(f, group, entry); // the edit: saved and read again, the slot followed
+    edit(f);
+    change(f);
     saved(f, id);
+    edit(f);
+    assert!(!state(f).get_editing());
     shell::act(Action::Page(by)); // Next (or Previous): what follows the slot `current` points at
     let next = f.engine.request();
     assert_eq!(next["params"]["id"], want, "stepped from the slot that was playing: {next}");
@@ -427,28 +428,39 @@ fn plays_then_step(f: &mut Fixture, id: &str, group: &str, entry: &str, by: i32,
     quiet(f);
 }
 
-// Reordering, moving or removing the slot being stepped from through Manage re-maps `current` to where that slot is now (or,
-// if it is gone, to where the engine's open Performance is, else none): Previous/Next do not step from a stale position until
-// the engine reasserts the open Performance.
+// Moving or deleting the slot being stepped from re-maps `current` to where that slot is now (or, if it is gone, to where the
+// engine's open Performance is, else none): Previous/Next do not step from a stale position until the engine reasserts the
+// open Performance.
 #[test]
 fn step_follows_a_slot_moved_removed_or_banked() {
+    let to = |row: i32| {
+        move |f: &mut Fixture| {
+            edit_slot(f, 1, "Move");
+            state(f).invoke_tapped_slot(row);
+        }
+    };
     let mut f = fixture("remap-down", 1);
-    plays_then(&mut f, "remap-down-1", "Slots", "Move down", "p3"); // p1 down one: the slot after where it came from
+    plays_then(&mut f, "remap-down-1", to(2), 1, "p3"); // p1 down one: the slot after where it came from
     let mut f = fixture("remap-up", 1);
-    plays_then(&mut f, "remap-up-1", "Slots", "Move up", "p0"); // p1 up one: the slot that was before it
+    plays_then(&mut f, "remap-up-1", to(0), 1, "p0"); // p1 up one: the slot that was before it
     let mut f = fixture("remap-remove", 1);
-    plays_then(&mut f, "remap-remove-1", "Slots", "Remove", "p0"); // p1 gone: none to step from, the first slot
+    plays_then(&mut f, "remap-remove-1", |f| edit_slot(f, 1, "Delete"), 1, "p0"); // p1 gone: none to step from, the first slot
     let mut f = fixture("remap-bank", 2);
-    plays_then(&mut f, "remap-bank-1", "Bank", "Move later", "p2"); // p1 now in the second bank: the slot after it there
+    plays_then(&mut f, "remap-bank-1", |f| edit_bank(f, "Move down"), 1, "p2"); // p1 now in the second bank: the slot after it there
     let mut f = fixture("remap-to-bank", 2);
-    plays_then_step(&mut f, "remap-to-bank-1", "Slots", "Move to bank...>Bank 2", -1, "p7"); // p1 at the end of the second bank: Previous is the slot before it there
+    let across = |f: &mut Fixture| {
+        edit_slot(f, 1, "Move");
+        state(f).invoke_tapped_stop(4); // Next: the second bank
+        state(f).invoke_tapped_slot(3);
+    };
+    plays_then(&mut f, "remap-to-bank-1", across, -1, "p6"); // p1 last of the second bank: Previous is the slot before it there
 }
 
-// A slot tapped while another opens is queued by index, and the opening slot is named by index: a Manage edit that changes
-// the document moves both with the slot they pointed at, so the queued load opens the Performance chosen and the loading
-// chip names it, not whatever slot now sits at the old index (issue #489).
+// A slot tapped while another opens is queued by index, and the opening slot is named by index: an edit that changes the
+// document moves both with the slot they pointed at, so the queued load opens the Performance chosen and the loading chip
+// names it, not whatever slot now sits at the old index (issue #489).
 #[test]
-fn a_queued_slot_follows_a_manage_edit() {
+fn a_queued_slot_follows_an_edit() {
     let mut f = on_setlist("queue-edit", 2, "list", 1, 6);
     shell::set_text_on_screen(false);
     // Slot 5 (p4) is tapped twice: it opens, and the second tap queues it.
@@ -456,10 +468,11 @@ fn a_queued_slot_follows_a_manage_edit() {
     let load = f.engine.request();
     assert_eq!(load["params"]["id"], "p4", "{load}");
     state(&f).invoke_tapped_slot(4);
-    // A slot before it is removed while the load is still unanswered.
-    cursor_on(&f, &song(1));
-    manage_touch(&mut f, "Slots", "Remove");
-    saved(&mut f, "queue-edit-1");
+    // A slot before it is emptied, then removed, while the load is still unanswered.
+    edit(&mut f);
+    for left in [6, 5] {
+        edit_slot_delete(&mut f, left);
+    }
     assert_eq!(f.screen.ui.global::<Bar>().get_loading(), "Loading Song 4", "the chip names the slot opening");
     // The load answers: the queued slot opens, which is p4, not the slot that took its index (p5).
     f.reply(&load, json!({"result": {}}));
@@ -469,11 +482,24 @@ fn a_queued_slot_follows_a_manage_edit() {
     quiet(&mut f);
 }
 
+/// Delete on the second slot, which leaves `left` slots in the bank.
+fn edit_slot_delete(f: &mut Fixture, left: usize) {
+    if left == slots(f).len() {
+        edit_slot(f, 1, "Delete");
+    } else {
+        // The empty slot is still the one selected: a tap on it would open the picker.
+        let at = state(f).get_editor().iter().position(|s| s.text == "Delete").expect("on the editor bar");
+        state(f).invoke_tapped_editor(at as i32);
+    }
+    saved(f, "queue-edit-1");
+    assert_eq!(slots(f).len(), left);
+}
+
 // A refusal of the save is said in the top bar and nothing else changes.
 #[test]
 fn a_refused_save_is_said() {
     let mut f = fixture("manage-refused", 2);
-    manage(&mut f, "Bank", "New bank");
+    edit_bank(&mut f, "Add bank");
     let save = f.engine.request();
     f.reply(&save, json!({"error": {"code": -32602, "message": "a setlist holds at most 1000 slots"}}));
     assert!(f.screen.ui.global::<Bar>().get_notice().contains("1000"), "{}", f.screen.ui.global::<Bar>().get_notice());
@@ -511,12 +537,13 @@ fn a_refused_save_keeps_the_playing_slot_when_read_again() {
     let mut f = fixture("manage-refused-remap", 1);
     plays(&mut f, 1, "p1"); // slot 2 plays
     assert_eq!(playing(&f), [2]);
-    manage(&mut f, "Bank", "New bank"); // the engine refuses it
+    edit_bank(&mut f, "Add bank"); // the engine refuses it
     let save = f.engine.request();
     f.reply(&save, json!({"error": {"code": -32602, "message": "a setlist holds at most 1000 slots"}}));
+    edit(&mut f); // editor mode left
     plays(&mut f, 2, "p2"); // slot 3 plays
     assert_eq!(playing(&f), [3]);
-    // The same setlist read again (the dropdown, a reconnect): `current` stays on the slot playing.
+    // The same setlist read again (chosen again, a reconnect): `current` stays on the slot playing.
     state(&f).invoke_tapped_stop(0);
     shell::act(Action::Confirm(None));
     let get = f.engine.request();
@@ -526,43 +553,7 @@ fn a_refused_save_keeps_the_playing_slot_when_read_again() {
     assert_eq!(playing(&f), [3], "the playing mark stays on the slot playing");
 }
 
-// By touch: a tap on Manage in the bar, a tap on a group and on an entry (the menu's rows); a slot tapped (which opens it) is the
-// one the slot entries act on.
-#[test]
-fn manage_by_touch() {
-    let mut f = fixture("manage-touch", 2);
-    let manage_at = f.screen.ui.global::<Bar>().get_actions().iter().position(|a| a.label == "Manage").expect("Manage is on the bar");
-    f.screen.ui.global::<Bar>().invoke_action(manage_at as i32);
-    f.screen.frame();
-    let tap = |f: &mut Fixture, label: &str| {
-        let row = menu(f).get_rows().iter().position(|r| r.label == label).unwrap_or_else(|| panic!("{label} is not a row: {:?}", offered(f)));
-        menu(f).invoke_tapped(row as i32);
-        f.screen.frame();
-    };
-    tap(&mut f, "Bank");
-    tap(&mut f, "New bank");
-    let sent = saved(&mut f, "manage-touch-1");
-    assert_eq!(sent["pages"].as_array().map(Vec::len), Some(3));
-    assert!(titles(&f).is_empty(), "the new bank is empty: {:?}", titles(&f));
-    state(&f).invoke_tapped_stop(2);
-    state(&f).invoke_tapped_stop(2);
-    state(&f).invoke_tapped_stop(2); // back to the first bank
-    let first = titles(&f);
-    assert!(first.len() > 1, "{first:?}");
-    state(&f).invoke_tapped_slot(1);
-    let load = f.engine.request();
-    assert_eq!(load["method"], "library.load");
-    f.reply(&load, json!({"result": {}}));
-    quiet(&mut f);
-    f.screen.ui.global::<Bar>().invoke_action(manage_at as i32);
-    f.screen.frame();
-    tap(&mut f, "Slots");
-    tap(&mut f, "Remove");
-    let sent = saved(&mut f, "manage-touch-1");
-    assert!(!names_of(&sent, 0).contains(&first[1]) && names_of(&sent, 0).len() == first.len() - 1, "the tapped slot is the one removed: {:?}", names_of(&sent, 0));
-}
-
-// Export is the engine's library.export of the setlist open: Manage > Setlist > Export... opens the file chooser over the
+// Export is the engine's library.export of the setlist open: the chooser's Export... opens the file chooser over the
 // screen (the folder it starts in set for the test), a name is typed on the keyboard, and "Save here" asks the engine for the
 // archive to that file, as the Library's chooser does.
 #[test]
@@ -572,7 +563,7 @@ fn a_setlist_is_exported_from_the_file_chooser() {
     std::fs::create_dir_all(&dir).unwrap();
     let mut f = fixture("manage-export", 2);
     crate::shell::setlist_files_dir(dir.clone());
-    manage(&mut f, "Setlist", "Export..."); // the file chooser: Up, then what a save asks for
+    chooser(&mut f, "Export..."); // the file chooser: Up, then what a save asks for
     assert_eq!(offered(&f).iter().map(|r| r.0.as_str()).collect::<Vec<_>>(), ["‹ Up", "Name", "Save here"]);
     // A name, on the keyboard; the chooser shows it is a name to save as.
     choose(&mut f, "Name");
@@ -588,7 +579,7 @@ fn a_setlist_is_exported_from_the_file_chooser() {
     assert!(stops(&f)[0].text == "Night 1", "the setlist is still the one shown");
 }
 
-// A read of the same setlist with no edit (the dropdown, a reconnect) leaves the queued slot waiting: it opens once the
+// A read of the same setlist with no edit (chosen again, a reconnect) leaves the queued slot waiting: it opens once the
 // load opening answers (issue #489's remap must not drop it).
 #[test]
 fn a_queued_slot_survives_a_read_with_no_edit() {

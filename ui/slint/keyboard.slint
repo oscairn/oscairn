@@ -41,9 +41,9 @@ export component Keyboard inherits Rectangle {
     // (a whole screen, the top row only) a touch target.
     property <length> caption: KeyboardState.keys-shown ? Theme.body + Theme.pad-narrow : Theme.touch;
     property <length> top: (KeyboardState.keys-shown ? Theme.pad-narrow : Theme.margin) + root.caption + root.gutter;
-    // A touch target tall each, as the reference's; with a typing keyboard as tall as the screen allows.
-    property <length> key-height: KeyboardState.keys-shown ? Theme.touch : min(2 * Theme.touch, (self.height - 2 * Theme.margin - Theme.touch - 6 * gutter) / 5);
-    background: Theme.surface;
+    // A touch target tall each, as the reference's.
+    property <length> key-height: Theme.touch;
+    background: KeyboardState.keys-shown ? Theme.surface : transparent; // as a short form, its sub window's
     // Takes every tap while it is open, so nothing under it is pressed.
     TouchArea { }
     Text {

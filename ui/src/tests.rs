@@ -58,6 +58,21 @@ pub fn set_title(ui: &Shell, parts: &[&str]) {
     bar.set_home_button(true);
 }
 
+/// The data and configuration folders of the tests' own, never the user's: the shell
+/// keeps the Setlist's state and reads the user's choices there. Set once, before any
+/// test reads them.
+pub fn own_folders() {
+    static FOLDERS: std::sync::Once = std::sync::Once::new();
+    FOLDERS.call_once(|| {
+        // Folders already given (ui/target/test.sh gives the worktree's own) are kept.
+        if std::env::var_os("OSCAIRN_DATA_HOME").is_none() || std::env::var_os("OSCAIRN_CONFIG_HOME").is_none() {
+            let root = std::env::temp_dir().join(format!("oscairn-ui-tests-{}", std::process::id()));
+            std::env::set_var("OSCAIRN_DATA_HOME", root.join("data"));
+            std::env::set_var("OSCAIRN_CONFIG_HOME", root.join("config"));
+        }
+    });
+}
+
 /// A rectangle in the window's pixels: x, y, width, height.
 pub type Rect = (i32, i32, i32, i32);
 
@@ -81,18 +96,7 @@ impl Screen {
 
     /// A window of `w` x `h` physical pixels (a desktop window's, say).
     pub fn sized(w: usize, h: usize) -> Screen {
-        // The data and configuration folders of the tests' own, never the user's: the shell
-        // keeps the Setlist's state and reads the user's choices there. Set once, before any
-        // test reads them.
-        static FOLDERS: std::sync::Once = std::sync::Once::new();
-        FOLDERS.call_once(|| {
-            // Folders already given (ui/target/test.sh gives the worktree's own) are kept.
-            if std::env::var_os("OSCAIRN_DATA_HOME").is_none() || std::env::var_os("OSCAIRN_CONFIG_HOME").is_none() {
-                let root = std::env::temp_dir().join(format!("oscairn-ui-tests-{}", std::process::id()));
-                std::env::set_var("OSCAIRN_DATA_HOME", root.join("data"));
-                std::env::set_var("OSCAIRN_CONFIG_HOME", root.join("config"));
-            }
-        });
+        own_folders();
         let _ = slint::platform::set_platform(Box::new(Headless)); // once per test thread
         let ui = Shell::new().unwrap();
         theme::attach(&ui);
@@ -371,12 +375,17 @@ impl Fixture {
 
     /// As `on`, for a test that already holds `ROUTING_FILE` while it rewrites a file the shell reads as it starts.
     fn on_held(name: &str, profile: Option<&str>) -> Fixture {
+        Fixture::with(name, &crate::profile::Profile::load(profile).unwrap())
+    }
+
+    /// The shell on a profile no built-in is.
+    fn with(name: &str, profile: &crate::profile::Profile) -> Fixture {
         let screen = Screen::new();
         let path = std::env::temp_dir().join(format!("oscairn-ui-shell-{name}-{}.sock", std::process::id()));
         let _ = std::fs::remove_file(&path);
         let listener = UnixListener::bind(&path).unwrap();
         let (tx, events) = mpsc::channel();
-        shell::start(0, &screen.ui, path, &crate::profile::Profile::load(profile).unwrap(), move |e| {
+        shell::start(0, &screen.ui, path, profile, move |e| {
             let _ = tx.send(e);
         })
         .unwrap();
@@ -807,7 +816,7 @@ pub fn joined_theme() -> theme::Loaded {
 }
 
 /// The built-in themes and the two odd ones: what every screen is drawn in.
-/// The app's own default theme, as main.rs applies it. A screen is made with the toolkit's defaults, whose eight operator
+/// The app's own default theme, as lib.rs applies it. A screen is made with the toolkit's defaults, whose eight operator
 /// colors are all the accent: a picture of an operator view wants this (the layout pictures, fm_layout_check).
 pub fn app_theme(s: &Screen) {
     theme::apply(&s.ui, &theme::chosen(&theme::Places::default(), crate::profile::THEMES[0].0, ""));
@@ -1083,7 +1092,8 @@ fn setlist_by_panes_pages_and_the_last_one_chosen() {
     let again = f.engine.request();
     assert_eq!(again["params"]["id"], next["params"]["id"]);
     f.reply(&again, json!({"result": {}}));
-    assert_eq!(f.engine.request()["method"], "performance.prepare", "the next one prepared");
+    let prepare = f.engine.request();
+    assert_eq!((prepare["method"].as_str(), &prepare["params"]), (Some("performance.prepare"), &json!({"directories": ["/lib/p6"]})), "the next one prepared");
     assert!(rows(&f)[4].playing);
     // E1 (pane 0): the setlist bar's cursor, on the setlists' dropdown, which names the one open; the slots' is gone (one cursor).
     f.navigation(nav(2, 2, pv, 1, 0));
@@ -1227,6 +1237,9 @@ fn setlist_walked_with_panel_moves_only() {
     fn menu(f: &Fixture) -> crate::MenuState<'_> {
         f.screen.ui.global::<crate::MenuState>()
     }
+    fn chooser(f: &Fixture) -> crate::SetlistPanelState<'_> {
+        f.screen.ui.global::<crate::SetlistPanelState>()
+    }
     let bank_shown = |f: &Fixture| setlist_bar::shown(f).0;
     let silent = |f: &mut Fixture, what: &str| assert!(f.engine.try_request(std::time::Duration::from_millis(60)).is_none(), "{what} asked the engine for something");
     let n_stops = stops(&f).len();
@@ -1237,28 +1250,28 @@ fn setlist_walked_with_panel_moves_only() {
         let stop = stops(&f)[i].clone();
         assert!(stop.cursor && stops(&f).iter().filter(|s| s.cursor).count() == 1, "the cursor is on stop {i} alone");
         if stop.drop && i == 0 {
-            // The setlists' dropdown: every setlist of its list (the list's own count) pressed opens that setlist, the
+            // The setlist chooser: every setlist of its list (the list's own count) pressed opens that setlist, the
             // last first (so the switch is real), the first last. Nothing is read until the press; Cancel closes it unchanged.
             shell::act(Action::Confirm(None));
-            f.screen.frame(); // the list is drawn: it holds the rows that fit
-            let n_sets = menu(&f).get_rows().row_count();
-            assert!(menu(&f).get_open() && n_sets >= 2, "the dropdown lists the setlists: {n_sets}");
+            f.screen.frame(); // the list is drawn
+            let n_sets = chooser(&f).get_total();
+            assert!(chooser(&f).get_open() && n_sets >= 2, "the chooser lists the setlists: {n_sets}");
             shell::act(Action::Move { pane: None, by: 1 });
             shell::act(Action::Cancel(None));
-            assert!(!menu(&f).get_open() && f.screen.ui.get_screen() == 1, "Cancel closes the dropdown and stays");
-            silent(&mut f, "a dropdown opened, walked and closed");
+            assert!(!chooser(&f).get_open() && f.screen.ui.get_screen() == 1, "Cancel closes the chooser and stays");
+            silent(&mut f, "a chooser opened, walked and closed");
             for set in (0..n_sets).rev() {
                 shell::act(Action::Confirm(None));
                 shell::act(Action::End(-1)); // the list opens on the one open: from its first row
-                shell::act(Action::Move { pane: None, by: set as i32 });
-                silent(&mut f, "moving in the dropdown");
+                shell::act(Action::Move { pane: None, by: set });
+                silent(&mut f, "moving in the chooser");
                 shell::act(Action::Confirm(None));
                 let (id, name, slots) = if set == 0 { ("s1", "Friday", &friday_slots) } else { ("s2", "Saturday", &saturday_slots) };
-                let get = ask(&mut f, "open a setlist: confirm on a row of the dropdown");
+                let get = ask(&mut f, "open a setlist: confirm on a row of the chooser");
                 assert_eq!((get["method"].as_str(), get["params"]["id"].as_str()), (Some("setlists.get"), Some(id)));
                 f.reply(&get, json!({"result": {"setlist": doc(id, name, slots.clone())}}));
                 settle(&mut f, id, slots);
-                assert_eq!((f.screen.ui.global::<SetlistState>().get_name().as_str(), stops(&f)[0].text.as_str(), menu(&f).get_open()), (name, name, false), "row {set} of the dropdown opened {name}");
+                assert_eq!((f.screen.ui.global::<SetlistState>().get_name().as_str(), stops(&f)[0].text.as_str(), chooser(&f).get_open()), (name, name, false), "row {set} of the chooser opened {name}");
             }
         } else if stop.drop {
             // The banks' dropdown: every bank of its list pressed shows that bank, the last first; nothing is asked.
@@ -1860,6 +1873,7 @@ mod library_list;
 mod library_open;
 mod library_items;
 mod library_setlist;
+mod setlist_ahead;
 mod setlist_bar;
 mod setlist_manage;
 mod setlist_edit;
@@ -1895,6 +1909,8 @@ mod search;
 mod shots;
 mod loading;
 mod overlays;
+mod sub_windows;
+mod tempo;
 // shortcut: POSIX only (its proxy, guard and engine helpers use Unix sockets, modes and process groups); port with the
 // Windows real-engine runs (RFC 0041). The RealEngine tests above run on Windows.
 #[cfg(unix)]

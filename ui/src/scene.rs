@@ -3,7 +3,8 @@
 //! `sceneEditMenu`), as a list on the Part screen's component: Store (capture the whole state into the
 //! scene again, `scenes.store`), Rename (`scenes.name`, the name asked on the keyboard), its scope, the
 //! kinds of state selecting it applies, each switched on or off (`scenes.scope`), and its transition: the
-//! glide time, the curve and when it launches while playing (`scenes.transition`); and "Parameters left alone", the
+//! glide time, the curve and when it launches while playing (`scenes.transition`); then whether it sets the tempo, to
+//! what, over how long and on which curve (`scenes.tempo`, #471; not in the JUCE menu); and "Parameters left alone", the
 //! list of what no scene recalls (aside.rs, `scenes.untouched`). The JUCE menu has no
 //! remove: neither does this (the engine has `scenes.remove`; nothing in the JUCE app calls it).
 //! Without touch: the left knob or the dial moves the cursor, a press does a row or starts changing
@@ -13,6 +14,7 @@
 use crate::aside::{Act, Aside, Level};
 use crate::browser::{Browser, Nav};
 use crate::nav::{Action, Cursor};
+use crate::tempo::{self, Change};
 use crate::{InfoLine, SettingData, Shell};
 use serde_json::{json, Value};
 
@@ -72,9 +74,14 @@ enum Row {
     Glide,
     Curve,
     Launch,
+    SetsTempo,
+    Tempo,
+    TempoLength,
+    TempoCurve,
 }
 
-const ROWS: [Row; 12] = [Row::Store, Row::Name, Row::Scope(0), Row::Scope(1), Row::Scope(2), Row::Scope(3), Row::Aside, Row::Scope(4), Row::Scope(5), Row::Glide, Row::Curve, Row::Launch];
+/// The last three are shown while the scene sets the tempo.
+const ROWS: [Row; 16] = [Row::Store, Row::Name, Row::Scope(0), Row::Scope(1), Row::Scope(2), Row::Scope(3), Row::Aside, Row::Scope(4), Row::Scope(5), Row::Glide, Row::Curve, Row::Launch, Row::SetsTempo, Row::Tempo, Row::TempoLength, Row::TempoCurve];
 
 /// The scene's own words from graph.get.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -85,6 +92,9 @@ struct Scene {
     glide: u64,
     curve: usize,
     launch: usize,
+    /// The tempo it sets, None: it leaves the tempo alone; and how it changes to it.
+    tempo: Option<f64>,
+    change: Change,
     parts: usize,
     values: usize,
 }
@@ -101,6 +111,8 @@ fn read(s: &Value) -> Scene {
         glide: s["glide"].as_u64().unwrap_or(0),
         curve: index(&CURVES, s["curve"].as_str()),
         launch: index(&LAUNCHES, s["launch"].as_str()),
+        tempo: s["tempo"].as_f64(),
+        change: Change { length: s["tempoLength"].as_f64().unwrap_or(0.), curve: tempo::curve_named(s["tempoCurve"].as_str()) },
         parts: s["parts"].as_array().map_or(0, Vec::len),
         values: s["values"].as_array().map_or(0, Vec::len),
     }
@@ -119,6 +131,8 @@ pub struct Screen {
     shows: Option<Shows>,
     /// The setup's cursor while they are.
     setup_cursor: Cursor,
+    /// The transport's tempo, which a scene made to set one starts with.
+    pub now: Option<f64>,
     pub out: Vec<Out>,
 }
 
@@ -132,7 +146,7 @@ struct Shows {
 
 impl Screen {
     pub fn new(ui: &Shell) -> Screen {
-        Screen { b: Browser::new(ui), id: 0, scene: None, asking: false, unanswered: 0, aside: Aside::default(), shows: None, setup_cursor: Cursor::new(0, 1), out: vec![] }
+        Screen { b: Browser::new(ui), id: 0, scene: None, asking: false, unanswered: 0, aside: Aside::default(), shows: None, setup_cursor: Cursor::new(0, 1), now: None, out: vec![] }
     }
 
     pub fn at_top(&self) -> bool {
@@ -211,6 +225,12 @@ impl Screen {
         rows.push(row("Glide time", glide_text(s.glide), 0, false));
         rows.push(row("Curve", CURVES[s.curve].1.into(), 0, false));
         rows.push(row("While playing", LAUNCHES[s.launch].1.into(), 0, false));
+        rows.push(SettingData { switch: true, ..row("Sets the tempo", if s.tempo.is_some() { "On" } else { "Off" }.into(), 1, s.tempo.is_some()) });
+        if let Some(bpm) = s.tempo {
+            rows.push(row("Tempo", format!("{} BPM", tempo::bpm_text(bpm)), 0, false));
+            rows.push(row("Tempo changes over", tempo::length_text(s.change.length), 0, false));
+            rows.push(row("Tempo curve", tempo::CURVES[s.change.curve].1.into(), 0, false));
+        }
         rows
     }
 
@@ -285,6 +305,21 @@ impl Screen {
         }
     }
 
+    /// The tempo the scene sets, None for none, and how it changes to it.
+    fn tempo(&mut self, bpm: Option<f64>, change: Change) {
+        let mut params = json!({"scene": self.id});
+        if let Some(bpm) = bpm {
+            params["tempo"] = json!(bpm);
+            if let Some(Value::Object(members)) = change.members() {
+                members.into_iter().for_each(|(k, v)| params[k] = v);
+            }
+        }
+        self.edit("scenes.tempo", params);
+        if let Some(s) = self.scene.as_mut() {
+            (s.tempo, s.change) = (bpm, change); // shown now; graph.get confirms
+        }
+    }
+
     /// The dial (or − and +) on a value row: the glide through the menu's times, the curve and the launch through their choices.
     fn step(&mut self, row: Row, by: i64) {
         let Some(s) = self.scene.clone() else { return };
@@ -306,6 +341,24 @@ impl Screen {
                 let to = (s.launch as i64 + by.signum()).clamp(0, LAUNCHES.len() as i64 - 1) as usize;
                 if to != s.launch {
                     self.transition(s.glide, s.curve, to);
+                }
+            }
+            Row::Tempo => {
+                let to = s.tempo.map(|t| tempo::held(t + by as f64));
+                if to != s.tempo {
+                    self.tempo(to, s.change);
+                }
+            }
+            Row::TempoLength => {
+                let length = tempo::length_step(s.change.length, by.signum());
+                if length != s.change.length {
+                    self.tempo(s.tempo, Change { length, ..s.change });
+                }
+            }
+            Row::TempoCurve if s.change.length != 0. => {
+                let curve = (s.change.curve as i64 + by.signum()).clamp(0, tempo::CURVES.len() as i64 - 1) as usize;
+                if curve != s.change.curve {
+                    self.tempo(s.tempo, Change { curve, ..s.change });
                 }
             }
             _ => {}
@@ -340,7 +393,12 @@ impl Screen {
                 self.read_aside();
             }
             Row::Curve if s.glide == 0 => self.b.say("The curve applies when there is a glide time"),
-            Row::Glide | Row::Curve | Row::Launch => self.b.editing = true,
+            Row::SetsTempo => match s.tempo {
+                Some(_) => self.tempo(None, Change::default()),
+                None => self.tempo(Some(tempo::held(self.now.unwrap_or(120.))), crate::settings::tempo_change()),
+            },
+            Row::TempoCurve if s.change.length == 0. => self.b.say("The curve applies when the tempo changes over time"),
+            Row::Glide | Row::Curve | Row::Launch | Row::Tempo | Row::TempoLength | Row::TempoCurve => self.b.editing = true,
         }
         Outcome::Stay
     }
@@ -426,6 +484,11 @@ impl Screen {
         };
         self.show();
         outcome
+    }
+
+    /// What the screen's first and last knobs do here (issue #473).
+    pub fn knobs(&self) -> [&'static str; 2] {
+        self.b.knobs()
     }
 
     pub fn act(&mut self, action: Action) -> Outcome {

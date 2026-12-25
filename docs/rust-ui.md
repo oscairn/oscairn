@@ -157,7 +157,7 @@ the screens' .slint for one). The bar's left side is Home, Back, the open apps (
 Performance's name and scene in a field on Play, where a tap is Save As New; "Keys", "Keys › Insert effects › Chorus",
 "Parts › Mixer" below it), shortened from the left (`… › `), then its last part shrunk to 70% of the type, then cut. Then
 the screen's own actions (the parameter pages' Search, Routing's "+ Plugin", "Parts collapsed" and "Meters", the Mixer's
-strip and send pagers), then Undo, Redo, Save and the rest, then the recording mark, the tempo and the meters. "Reload fresh" (`performance.reload`; asked about first when `performance.info` says there are unsaved edits, the loading chip while it runs, the engine's refusal said as a notice) is menu-only: never a button, it is in "More", which a wide bar shows as a button after its actions. A narrow bar
+strip and send pagers), then Undo, Redo, Save and the rest, then the recording mark, the tempo and the meters. "Reload fresh" (`performance.reload`; asked about first when `performance.info` says there are unsaved edits, the loading chip while it runs, the engine's refusal said as a notice) is menu-only: never a button, it is in "More", which a wide bar shows as a button after its actions; on a panel SHIFT with WRITE (`navigation`'s `reload`) does the same from any screen, unless a question is open. A narrow bar
 folds all the actions to icons and then into one "More" before it cuts anything; Back and the recording mark stay. "More" is
 an icon button (the three dots, `ellipsis-vertical.svg`, labeled "More" for accessibility) at the right end of the action
 area, directly left of the meters, in the cursor's same order (after the title); the room it gives up goes to the title.
@@ -172,7 +172,8 @@ for its content.
 
 From the left: Home (not on Home itself), Back (the same), the open apps' icon, where the musician is, the open Performance and its
 scene (`performance.info`, `graph.get`, asked again on each `graph.changed`), the tempo
-(`transport.get`) and the resource section. Everything right of the Performance has a fixed
+(`transport.get`; a tap on it, or a press where the bar's cursor has its last stop, opens [the tempo popup](#the-tempo-popup))
+and the resource section. Everything right of the Performance has a fixed
 width, so a changing figure never moves anything.
 
 A narrow bar gives up, in this order, only as much as it must (`slint/topbar.slint`: the widths of the items are
@@ -311,13 +312,12 @@ normal wait (a fraction of a second to a few seconds; 4 to 20 s for a big one on
 `setlist.rs` and `slint/setlist.slint`, from the prototype, in the owner's layout (2026-11-21): no
 sidebar and no footer.
 
-- **The top bar** is the system's, with the screen's three actions: Play, which opens Play; Edit, which turns the editor
-  mode on and off; and Manage, which opens the setlist management (reached by the bar's cursor, `move:2` or Tab, like any
-  screen's actions).
+- **The top bar** is the system's, with the screen's two actions: Play, which opens Play, and Edit, which turns the editor
+  mode on and off (reached by the bar's cursor, `move:2` or Tab, like any screen's actions).
 - **The setlist bar** is one row directly under it, where the Library has its row but a quarter
   taller than a touch target (`Theme.tall-row`, the touch target times `tall-row-scale`). **Previous**
-  and **Next** are at its right end, the theme's small button each; the **setlists' dropdown** (it
-  names the setlist open; "No setlist" and off with none) and the **banks' dropdown** (a setlist's
+  and **Next** are at its right end, the theme's small button each; the **setlist chooser's stop** (it
+  names the setlist open; "No setlist" with none) and the **banks' dropdown** (a setlist's
   `pages` are its banks: the bank's name, or "Bank N" without one, and "n/m") share the rest equally.
   Nothing else is in the bar. The footer's texts: "Set 1 (1/2)" is the banks' dropdown's; "1–9 of 30"
   shows only when a bank has more slots than a view, as a line directly under the last row (where the
@@ -329,15 +329,33 @@ sidebar and no footer.
   shown, nothing is asked of the engine and the slot playing stays the one it was; a song opens only
   when it is chosen. At the first and last bank the button is off (no wrap). With one bank the banks'
   dropdown and both buttons are shown off, so the row never moves.
-- **A dropdown** opens the shared menu (`menu.rs`) over the screen: its list with a border cursor, the
-  one open ticked and the cursor on it; the dial moves, nothing is read or shown until the press (`setlists.get` for a
-  setlist; a bank asks nothing), Cancel closes it unchanged.
+- **The banks' dropdown** opens the shared menu (`menu.rs`) over the screen: its list with a border cursor, the
+  one shown ticked and the cursor on it; the dial moves, nothing is shown until the press (nothing is asked of the engine),
+  Cancel closes it unchanged.
+- **The setlist chooser** (`setlist/panel.rs`, `slint/setlist_panel.slint`, issue #353) is a panel over the slots, which show
+  dimmed at its edges: at the left every setlist, the one open ticked and under the cursor (a press opens it, `setlists.get`,
+  and closes the chooser); at the right Go to... ([quick access](#quick-access)) and what is done with the one open: New setlist..., Rename..., Description..., Tags...,
+  Color..., Duplicate, Export... (the file chooser, then `library.export`), Import..., Delete... (asked first) and Close. What
+  needs a setlist is off with none. Import opens the Library's own file chooser and nothing of the Setlist's; Back from the
+  Library is then the Setlist, whose lists are read again. The dial and the arrows walk the list and then the lines at the
+  right; EXIT, Back and a tap beside the panel close it. A longer list scrolls continuously, only the rows near its view made.
 - **The slots** of the bank shown have all the room under the bar, a view at a time (the setlist's
   grid, or as many list rows as fit), scrolled continuously by the row's pixels (a row may show in part at an edge); the cursor leaving the view scrolls it the least that shows the cursor's row whole, and past the
   bank's end goes on to the next bank. Confirm or a tap opens a slot (`library.load`); a slot
   chosen while one opens waits and opens next, the last chosen winning, as the JUCE engine client
   queues library loads; a load refused as busy (`-32009`, another client's long request) is tried
-  again as the next; the next slot is prepared (`performance.prepare`).
+  again as the next.
+- **The neighbors are loaded ahead** (`setlist/ahead.rs`, issue #475), so going to one only switches. After each switch the
+  engine is asked for the next slot, then the previous, then outward, up to three each way: slots that open, each Performance
+  once. Each `performance.prepare` names one more folder than the last (`directories`, nearest first), so a slot pressed
+  meanwhile waits behind one of them at most; asking stops at the first that does not fit beside what plays. An edit that
+  changes the neighbors, and a Performance of the setlist opened elsewhere, do the same. The engine decides what it can hold
+  and gives the farthest up first; the open Performance never pays for a neighbor.
+- **The warm icon**, a small flame in a slot's upper right corner (a list row's right end) in the box's ink or the theme's
+  secondary color, says the engine holds that Performance ready; the one playing has it too. It shows what the engine reports
+  (`held`, and `performance.warmth` once when the UI connects and whenever `memory.state` says the prepared entries take
+  another amount), so nothing is asked at rest. A give-up shows with the next status whose worker memory changed: plugins in
+  the engine's own process report none, and theirs shows at the next switch.
 - **A slot's color** (its own, else its Performance's) is its whole box, in the grid and in the list,
   whatever the theme's `rows` says; its number, name and note are white on it, black only on a color
   too light for white (`theme::white_first`: white while it is 3 to 1, the large-text threshold). A slot without a color is the theme's
@@ -375,18 +393,30 @@ sidebar and no footer.
   the first). While a slot opens here the report of the Performance before it is not followed. The
   screen opens on the bank of that slot when there is one, else on the bank last shown.
 
-- **Manage** (`setlist/manage.rs`; setlist management was the Library's Setlists tab, moved here by issue #41) opens the shared
-  menu of three submenus: **Setlist** (New setlist..., Rename..., Tags..., Color, Duplicate, Delete...), **Bank** (New bank,
-  Rename..., Move earlier, Move later, Delete...) and **Slots** (Go to... ([quick access](#quick-access)), Add a Performance..., Add an empty slot, Move up, Move down,
-  Remove). Names and tags are asked on the keyboard, a delete of a setlist or of a bank that holds slots is asked first. Slot
-  entries act on the slot under the cursor, else the last one the cursor or a tap was on in the bank shown (a bank turn leaves
-  it behind, and no slot of another bank is acted on); Add puts the Performance (chosen by name from the library's) last in the
-  bank shown. An edit changes the document `setlists.get` gave (so nothing the screen does not
+- **Editor mode** (`setlist/edit.rs`, issue #353), the top bar's Edit: a tap or ENTER on a slot selects it and opens nothing,
+  and the editor bar along the bottom has Add slot (an empty one at the bank's end), Delete (a filled slot is emptied, so the
+  others keep their numbers; an empty one is removed), Move and Copy (armed, then the slot to go to, on any bank: Move swaps
+  with a taken one, Copy asks before it replaces one), Color, Title and Done. They act on the slot under the cursor, else the
+  last one the cursor or a tap was on in the bank shown (a bank turn leaves it behind). ENTER on a filled slot goes on to the
+  editor bar; the dial down past the last slot reaches it too. EXIT leaves one step at a time: the banks screen, an armed Move
+  or Copy, editor mode.
+- **The Performance picker**: an empty slot chosen in editor mode opens the Library over the Setlist, a
+  [sub window](design-language.md#sub-windows) that takes a medium screen whole and is a panel on a large one
+  (`library/mod.rs` `pick_for_slot`, `LibraryState.popup`): its list, search, Details and sidebar (Favorites, Recent, the
+  libraries, the tags) as they are, the Performances alone, none of its own actions, and a press chooses. The slot takes the one
+  chosen; Back, EXIT and a tap beside the panel leave it empty. The bank and editor mode stay, and the Library's own tab is
+  there again after it.
+- **The banks screen**, the setlist bar's Edit in editor mode: the banks at the left, scrolling as the chooser's list does, with
+  **+**, **−**, **▲** and **▼** under them (a bank added after the one selected, the selected one deleted, asked first when it holds
+  slots, and moved); at the right the selected bank's Name and the display settings, Display (list, scroll, grid), Columns and
+  Rows (1 to 8; left and right step them, a press steps up), which are one setting for the whole setlist as the format stores
+  them, and Done.
+- **An edit** (`setlist/manage.rs`) changes the document `setlists.get` gave (so nothing the screen does not
   show is lost), saves it whole with `setlists.save`, then asks for the setlists and the setlist again and shows it with the cursor
   where the edit left it; a new setlist is a save of a document with no id and one empty bank, a duplicate is `library.copy`, a
-  delete `library.delete`; an engine refusal is said in the top bar. Adding a Performance to a setlist from the Library
-  (an action on a Performance) stays in the Library. Not here: exporting one setlist, a setlist's description, moving a slot to
-  another bank, the stepping position (`current`) is not re-mapped when slots or banks move.
+  delete `library.delete`; an engine refusal is said in the top bar. The slot stepped from, the one opening and the one waiting
+  follow their Performances through the change. Adding a Performance to a setlist from the Library (an action on a
+  Performance) stays in the Library.
 
 ### Quick access
 
@@ -399,8 +429,8 @@ number, on the screen and here, is its place in its bank, from 1, so it starts a
   slot. A Performance that assigns such a button plays it instead, except on a screen with lists.
 - They work on every screen, which stays shown. Away from the Setlist and Play the engine is asked first
   (`performance.info`) whether the Performance has unsaved edits: with any, the slot does not open and the bar says so.
-  Under a menu, a question or a keyboard, and in the setlist's editor, they do nothing.
-- **Typed**: Manage's Go to (Slots) asks for the number on the on-screen keyboard, open on its digits; with a computer's
+  Under a menu, a question or a keyboard, in the setlist chooser and in the setlist's editor, they do nothing.
+- **Typed**: the setlist chooser's Go to asks for the number on the on-screen keyboard, open on its digits; with a computer's
   keyboard a digit typed on the Setlist or Play starts it. `5` is a slot of the bank shown, `2.5` (or `2 5`, `2-5`) the second
   bank's fifth slot; Return opens it, Escape does not. This reaches banks and slots past 16.
 - The slot opens as one chosen on the screen does: one at a time, the last chosen winning. A number with nothing there
@@ -450,8 +480,8 @@ opened from); Edit, the last action of the top bar, opens the Parts list (below)
   ui/REAL-ENGINE.md). A note shorter than a status interval (a quarter of a second) that is in no `status` is not
   metered until the next wake; an engine push of the levels would remove that. No new engine request.
 - **In Play now** (ui/PERFORMANCE-APP.md): the "+ Scene" tile (`scenes.add`) and, from the top bar's
-  Scene action, the Scene screen (`scene.rs`: store, rename, the scope's six kinds, glide, curve and
-  launch); the master as the last stop of the right pane, a press then the dial moving its fader; the
+  Scene action, the Scene screen (`scene.rs`: store, rename, the scope's six kinds, glide, curve,
+  launch and its tempo); the master as the last stop of the right pane, a press then the dial moving its fader; the
   "No MIDI device" line with its two links (the keyboard, Dismiss, kept in the JUCE app's
   `keyboard.txt`), shown where the profile offers the on-screen keyboard; a take recording, in the
   top bar only (the JUCE Launcher draws it once over every app).
@@ -806,12 +836,33 @@ press; Del, Left and Right repeat while held. Where the profile's `screens[].tex
 `keyboard` (the default, a computer) the rows of keys are left out and typed keys, Backspace, the
 arrows, Return and Escape do the typing. Added for use without touch: a border cursor on a key
 (the dial or left knob steps along the keys, the arrows move across and down, End finds Done, a
-press types), the right knob moves the caret. Changed from the JUCE one: keys are as tall as the
-screen allows (up to twice a touch target) and the text, Cancel and Done are in the first row
-as proportions of the width, not fixed pixels.
+press types), the right knob moves the caret. Changed from the JUCE one: the text, Cancel
+and Done are in the first row as proportions of the width, not fixed pixels. With a typing keyboard the field
+is a short form, a [sub window](design-language.md#sub-windows); the on-screen keys are along the foot.
 - **Missing from the engine:** nothing found that the JUCE page uses in process and has no
   request: every setting above has one. (The sound picker and plugin insertion go through the
   JUCE app's own scanner and library views, not tried here.)
+
+## The tempo popup
+
+`tempo.rs`, `shell/tempo_glue.rs`, `slint/tempo.slint` (#471): a [sub window](design-language.md#sub-windows) over any
+screen, opened from the bar's tempo or by the panel's TEMPO button, whose first press is also the first tap. Its rows:
+
+- **BPM**: the tempo that plays or, while it glides, the one it goes to, with "Now 97.3" beside it; "Following MIDI clock"
+  when a clock leads. - and + and the dial move it by 1, the screen's last knob by a tenth.
+- **Tap** and **Type**: a press of Tap or TEMPO is a tap. The tempo is the time over the beats of the last eight, to a tenth;
+  a pause of over two seconds starts again. TEMPO's presses are timed by the engine's clock (`navigation`'s `tempoAt`), so a
+  slow frame does not move the tempo. Type opens the text entry on its numbers.
+- **Change over** and **Curve**: at once, seconds or beats, on the curve `transport.set`'s `ramp` takes. Kept in
+  `tempo-change.txt` in the configuration folder, and what a scene's own tempo starts with.
+
+One `transport.set` is out at a time and the newest tempo asked meanwhile follows it; a refusal is said in the engine's words.
+A scene sets a tempo of its own in its setup (below Launch: "Sets the tempo", "Tempo", "Tempo changes over", "Tempo curve";
+`scenes.tempo`), a control has "Tempo" among its targets, and Settings, MIDI controllers, has "Keep the tempo" (`settings.keepTempo`).
+Tests: `src/tests/tempo.rs`.
+
+While a window is over the screen (this one, a menu, a question, the text entry, the open apps) the engine is told that lists
+show (`controllers.view` `lists`), so the panel's navigating knobs move in the window even over Play and a plugin's page.
 
 ## The bar of what the screen's knobs do
 
@@ -825,14 +876,17 @@ border cursor. The screens end where it begins (the shell's `content-bottom` and
 it hides no footer: along the foot it is one compact line of its type (`Theme.footer(true)`), down the
 right edge a touch target wide.
 
-Each screen fills it: the Library, the Settings lists, the Setlist and the Controls show the up and
-down arrows above the knobs that scroll their lists and nothing above the unused ones; a parameter
-page (the generated editor) names the parameter each knob would change and the value it has now,
-live; a screen with nothing for the knobs to do leaves every knob blank (never a dash). The bar is
-drawn from the theme (its surface, rule, muted ink and small type), one style everywhere.
+The panel maps give the first screen knob the left pane and the last one the right (E1 and E6 on the FANTOM-07), and the rest
+none, so where the knobs navigate the bar names those two (`moving_knobs` in `shell.rs`, each screen's `knobs`): `↕` over
+rows, `↔` along them, "Value" while a value is being changed, "Info" for a panel beside the list that is longer than its view,
+and nothing where the knob moves nothing. A window over the screen has its own (the tempo popup "Tempo" and "Fine", the text
+entry "Keys" and "Caret", the piano "Octave" and "Keys"). A parameter page and Play's knob row name what each knob plays and
+the value it has now, live; on the generated list the first and the last move the cursor and change its row instead. A layout
+file may name its page's knobs itself (`knobs`, [layout files](layout-file.md#pages)). A knob with nothing to do is blank,
+never a dash. The bar is drawn from the theme (its surface, rule, muted ink and small type), one style everywhere.
 
-Tests: `src/tests/knobbar.rs` (the profile's count and edge, the bar's rectangle at both placements,
-the labels per screen at both placements, and a parameter page's name and live value).
+Tests: `src/tests/knobbar.rs` (the profile's count and edge, the bar's rectangle at both placements, the labels per screen and
+window at both placements, a parameter page's name and live value, a layout file's own knobs).
 
 ## Library
 
@@ -887,7 +941,7 @@ whole and **Home's tile opens it** (the JUCE Library app and the `OSCAIRN_UI_LIB
 - Tests: `src/tests/library*.rs` against `library_fake.rs`, a fake engine that answers as the real handlers do
   (`ui/LIBRARY-APP.md` "Verified shapes").
 
-The second cut: a file chooser over the local file system (`files.rs`: Up, folders, files with sizes, Save here, Choose
+The second cut: a file chooser over the local file system (`files.rs`: Up, a row for each USB drive, folders, files with sizes, Save here, Choose
 this folder); installing an archive (`install.rs`: signer, own or locked, which items, the plugin builds, the warning for
 code from an unknown source and the refusal for a revoked key, Install anyway); exporting an item and the library
 (`export.rs`: edited parts' Sounds, signature or a new key, written beside and renamed over an old file); the Libraries
@@ -1028,7 +1082,7 @@ the todo list, including window structure"); none of this is built:
    one Dock icon, that Cmd-Q reaches the quit question (the window system's own Quit may end the Rust UI without it, leaving
    its engine running for the next launch), and the banner after an engine is given up.
 4. **Native scaling verified** on a Retina and a non-Retina display, and a window moved between
-   them (main.rs sets `SLINT_SCALE_FACTOR` only from a profile's screen); not yet checked.
+   them (lib.rs sets `SLINT_SCALE_FACTOR` only from a profile's screen); not yet checked.
 5. **Resizable and responsive**: every Rust screen at small and large window sizes, and its least
    size. Each computer window is titled with its app and has a least size of 900 by 620 (the JUCE main window's least;
    `windows::dress`); every app's first screen and the Performance app's Parts, Mixer and Routing are drawn at it in the
@@ -1051,6 +1105,24 @@ the todo list, including window structure"); none of this is built:
 12. **Screens still JUCE**: Recordings and the Plugins window (above), handed over. (The JUCE Groovebox was removed, #358.)
 13. **Quitting**: the Rust UI has no question about unsaved changes of its own; the JUCE window
     asks it when the Rust window closes.
+
+## In a DAW
+
+The DAW plugin's editor ([RFC 0047](rfcs/0047-daw-plugin.md#ui)) is this UI in a window of the DAW's: the crate is a library
+(`lib.rs`) with the program on it (`main.rs`), and `embed.rs` (feature `embed`, which the plugin has without a windowing backend)
+gives a DAW's main thread an `Editor` to make, put in a window, size, show, hide and drop.
+
+- **A thread for each editor**, with a Slint platform of its own (one window, a buffer, 60 frames a second at most, asleep at
+  rest). The shell's state is the thread's own, so editors are apart, and nothing the UI does holds up the DAW. Another thread's
+  answer (a plugin scan) goes back through `shell::poster()`: Slint has one event loop for a process, and here it is not ours.
+- **A view for each system** shows the picture and hands on the pointer and the keys: an NSView (`embed/mac.rs`), a child HWND
+  (`embed/win.rs`) and an X11 window on a connection of its own (`embed/x11.rs`).
+- **The end is waited for**: dropping the editor ends its thread and its connection (`Client::stop`) and takes the view out of the
+  window. A plugin scan it began may run on, so the module stays loaded.
+- **Not there**: the clipboard, other pointer shapes, plugins' own `.slint` widgets (their check runs this program, which in a DAW
+  is the DAW; their fallbacks show), and Undo by a key, which is the DAW's.
+- **Tests**: `embed/tests.rs` with no window; ctest `plugin-clap-gui`, a host that opens the built Oscairn.clap's editor in an
+  NSWindow never on the screen, or on an Xvfb.
 
 ## The device's compositor
 

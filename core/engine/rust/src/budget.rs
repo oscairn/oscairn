@@ -708,6 +708,15 @@ impl Budget {
         }
         Some(&self.entries.get(k)?.cost)
     }
+    /// The budget no longer runs: the limits and caps its blocks left are gone, as for an offline render (RFC 0047, #301).
+    pub fn let_go(&mut self) {
+        for l in &mut self.lanes {
+            l.limit = 0.0;
+        }
+        for e in &mut self.entries {
+            (e.cap, e.ceiling, e.calm, e.probes) = (0, 0, 0, 0);
+        }
+    }
     /// Before a note into route `me` at `time` passes on: under its lane's soft limit, notes fade to
     /// make room for it; only what would miss the lane's block is choked.
     pub fn admit(&mut self, rs: &mut Routes, me: Route, time: u32) {

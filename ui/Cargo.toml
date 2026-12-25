@@ -6,10 +6,17 @@ edition = "2021"
 license = "AGPL-3.0-or-later"
 publish = false
 
+[lib]
+doctest = false
+
 [features]
 default = ["desktop"]
 # A window on a computer (winit, with its window reached for the place, the displays and the focus: src/windows.rs).
-desktop = ["slint/backend-winit", "slint/unstable-winit-030"]
+desktop = ["slint/backend-winit", "slint/unstable-winit-030", "embed"]
+# The UI inside another program's window (src/embed.rs): the DAW plugin's editor, which has this alone.
+embed = ["dep:x11rb", "dep:i-slint-core", "i-slint-core/image-decoders", "i-slint-core/svg", "i-slint-core/unicode"]
+# Linux: fontconfig looked for as the UI runs, not linked: a plugin opens where it is not, and builds without its headers.
+fontconfig-dlopen = ["dep:fontique"]
 # A device's: a client of its compositor (compositor/), and straight to the display (DRM dumb buffers, else /dev/fb),
 # touch and keys through libinput, where that cannot run. SLINT_BACKEND says which, winit-software or linuxkms-software.
 kms = ["slint/backend-winit-wayland", "slint/backend-linuxkms-noseat"]
@@ -37,6 +44,7 @@ oscairn-factory-reset = { path = "../core/factory-reset/rust" }
 # The `widgets` feature: Slint's run-time compiler, at the UI's Slint version. `internal` for create_embedded, which a
 # ComponentContainer's factory needs (hidden API in 1.18.1; tested by src/widgets.rs's tests at every upgrade).
 slint-interpreter = { version = "=1.18.1", default-features = false, features = ["std", "compat-1-2", "internal"], optional = true }
+# The `embed` feature: images and line breaks, which a backend brings elsewhere.
 # The `widgets` feature: the item tree of a widget's trial instance, to count its elements (the limit of about 1,000);
 # already in Cargo.lock (slint's own core) at this version.
 i-slint-core = { version = "=1.18.1", default-features = false, optional = true }
@@ -52,7 +60,13 @@ objc2 = "0.5"
 [target.'cfg(windows)'.dependencies]
 uds_windows = "1"
 # Windows: the runtime folder's DACL and the stop events (src/desktop.rs), the widget check's memory limit (a job), at the version uds_windows already brings.
-windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Security", "Win32_Security_Authorization", "Win32_Storage_FileSystem", "Win32_System_JobObjects", "Win32_System_ProcessStatus", "Win32_System_Threading"] }
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Graphics_Gdi", "Win32_Security", "Win32_Security_Authorization", "Win32_Storage_FileSystem", "Win32_System_JobObjects", "Win32_System_LibraryLoader", "Win32_System_ProcessStatus", "Win32_System_Threading", "Win32_UI_HiDpi", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_WindowsAndMessaging"] }
+
+# Linux: the editor's window inside a DAW's (src/embed/x11.rs); already in Cargo.lock (winit's) at this version.
+[target.'cfg(all(unix, not(target_os = "macos")))'.dependencies]
+x11rb = { version = "0.13.2", optional = true }
+# Slint's own, for its feature alone (`fontconfig-dlopen`); already in Cargo.lock at this version.
+fontique = { version = "0.11.1", default-features = false, features = ["fontconfig-dlopen"], optional = true }
 
 [build-dependencies]
 slint-build = "=1.18.1"

@@ -36,7 +36,7 @@ fn the_synth_plays_220_hz_at_every_rate_in_the_engine_and_in_a_worker_and_keeps_
         place(&worker, hosts);
         // Offline: a worker's block waits for it, so a loaded machine cannot silence one.
         let mut g = GraphRig::new(48000.0, BLOCK as u32)?;
-        g.graph.set_offline();
+        g.graph.set_offline(true)?;
         let node = g.plug(&synth, "", &[])?;
         assert_eq!(g.host(node).in_worker(), name == "workers", "{name}: placed as asked");
         g.host(node).set_parameter(BEND_RANGE, 12.0);

@@ -27,6 +27,7 @@
 use crate::menu::Item;
 use crate::nav::Action;
 use crate::setlist::update;
+use crate::tempo;
 use crate::{ControlRowData, ControlToolData, ControlsState, Shell, TableCellData, TableRowData};
 use serde_json::{json, Value};
 use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
@@ -70,6 +71,8 @@ pub enum Kind {
     SendLevel(u32, u32),
     Control(u32),
     Morph(u32, u32),
+    /// The transport's tempo (#471): 0 to 1 is `tempo::RANGE`.
+    Tempo,
 }
 
 impl Kind {
@@ -81,12 +84,13 @@ impl Kind {
             Kind::SendLevel(..) => "sendLevel",
             Kind::Control(_) => "control",
             Kind::Morph(..) => "morph",
+            Kind::Tempo => "tempo",
         }
     }
 
     /// The kinds whose value the summing rule adds up (`MacroTarget::sums`).
     fn sums(&self) -> bool {
-        !matches!(self, Kind::Control(_) | Kind::Morph(..))
+        !matches!(self, Kind::Control(_) | Kind::Morph(..) | Kind::Tempo)
     }
 }
 
@@ -197,6 +201,7 @@ impl Target {
             Some("sendLevel") => Kind::SendLevel(id("part") as u32, id("bus") as u32),
             Some("morph") => Kind::Morph(id("from") as u32, id("to") as u32),
             Some("control") => Kind::Control(id("control") as u32),
+            Some("tempo") => Kind::Tempo,
             _ => Kind::Parameter(id("node"), id("param")),
         };
         Target {
@@ -219,6 +224,7 @@ impl Target {
             Kind::SendLevel(p, b) => (part, bus) = (u64::from(p), u64::from(b)),
             Kind::Control(c) => control = u64::from(c),
             Kind::Morph(a, b) => (from, to) = (u64::from(a), u64::from(b)),
+            Kind::Tempo => {}
         }
         json!({"kind": self.kind.name(), "node": node, "param": param, "part": part, "bus": bus, "control": control, "from": from, "to": to,
                "start": self.start, "end": self.end, "curve": self.curve.json(), "relative": self.relative, "offIn": self.off_in})
@@ -302,6 +308,20 @@ fn stepped(was: f64, by: i64) -> f64 {
     ((was + 0.025 * by as f64).clamp(0., 1.) * 1000.).round() / 1000.
 }
 
+/// A place in a tempo target's range as BPM, and back.
+fn bpm(place: f64) -> f64 {
+    let (low, high) = tempo::RANGE;
+    tempo::held(low + place * (high - low))
+}
+
+fn bpm_place(bpm: f64) -> f64 {
+    let (low, high) = tempo::RANGE;
+    (tempo::held(bpm) - low) / (high - low)
+}
+
+/// What a new tempo target covers: the tempos most music has, not all of `tempo::RANGE`.
+const NEW_TEMPO: (f64, f64) = (60., 180.);
+
 fn thousandths(v: f64) -> f64 {
     (v * 1000.).round() / 1000.
 }
@@ -356,6 +376,8 @@ pub struct Screen {
     off: f32,
     col_first: usize,
     said: String,
+    /// The transport's tempo, for a tempo target's Now.
+    pub tempo: Option<f64>,
     /// The slider a finger is on: the control, its target (None the fader) and the cell. The engine's own values for it wait.
     held: Option<(u32, Option<usize>, usize)>,
     /// The control being renamed.
@@ -397,6 +419,7 @@ impl Screen {
             off: 0.,
             col_first: 0,
             said: String::new(),
+            tempo: None,
             held: None,
             renaming: None,
             picks: vec![],
@@ -614,6 +637,7 @@ impl Screen {
                 format!("{node} · {param}")
             }
             Kind::Morph(a, b) => format!("Morph {} → {}", self.scene_name(*a), self.scene_name(*b)),
+            Kind::Tempo => format!("Tempo, {} to {} BPM", tempo::bpm_text(bpm(t.start)), tempo::bpm_text(bpm(t.end))),
         }
     }
 
@@ -983,7 +1007,9 @@ impl Screen {
     }
 
     fn set_range(&mut self, ci: usize, ti: usize, end: bool, value: f64) {
-        let value = thousandths(value.clamp(0., 1.));
+        let tempo = self.controls.get(ci).and_then(|c| c.targets.get(ti)).is_some_and(|t| t.kind == Kind::Tempo);
+        // A tempo to a whole BPM, as a thousandth of the range is one.
+        let value = if tempo { bpm_place(bpm(value.clamp(0., 1.)).round()) } else { thousandths(value.clamp(0., 1.)) };
         if self.controls.get(ci).and_then(|c| c.targets.get(ti)).is_none_or(|t| (if end { t.end } else { t.start }) == value) {
             return;
         }
@@ -1037,6 +1063,10 @@ impl Screen {
             Kind::PartMute(p) => self.parts.iter().find(|x| x.id == *p).map_or(0., |x| f64::from(u8::from(x.mute))),
             Kind::SendLevel(p, b) => self.parts.iter().find(|x| x.id == *p).and_then(|x| x.sends.iter().find(|s| s.0 == *b)).map_or(0., |s| s.1),
             Kind::Control(m) => self.controls.iter().find(|x| x.id == *m).map_or(0., |x| x.value),
+            Kind::Tempo => match self.tempo {
+                Some(now) => bpm_place(now),
+                None => return,
+            },
             Kind::Morph(..) => return,
         }
         .clamp(0., 1.);
@@ -1119,6 +1149,7 @@ impl Screen {
                 Item::sub(format!("{name} →"), to)
             })
             .collect();
+        let tempo = Item::choice("Tempo", pick(Pick::Add(control, Kind::Tempo), &mut picks));
         self.picks = picks;
         let items = vec![
             Item::sub("Plugin parameter", parameters),
@@ -1127,6 +1158,7 @@ impl Screen {
             Item::sub("Part send", sends),
             Item::sub("Another control", others),
             Item::sub("Morph between scenes", if self.scenes.len() >= 2 { morphs } else { vec![] }),
+            tempo,
         ];
         let name = self.controls.iter().find(|c| c.id == control).map_or(String::new(), |c| c.name.clone());
         (format!("Target of {name}"), items)
@@ -1196,7 +1228,11 @@ impl Screen {
         match pick {
             Pick::Add(control, kind) => {
                 if let Some(ci) = self.controls.iter().position(|c| c.id == control) {
-                    self.set_targets(ci, |ts| ts.push(Target::new(kind)));
+                    let mut target = Target::new(kind);
+                    if target.kind == Kind::Tempo {
+                        (target.start, target.end) = (bpm_place(NEW_TEMPO.0), bpm_place(NEW_TEMPO.1));
+                    }
+                    self.set_targets(ci, |ts| ts.push(target));
                 }
             }
             Pick::Curve(control, ti, k) => {
@@ -1280,6 +1316,7 @@ impl Screen {
                 Some(Entry::Target(ci, ti)) => match cell {
                     0 | 1 => self.editing = !self.editing,
                     2 => self.ready_menu = self.curve_menu(ci, ti),
+                    3 if self.controls[ci].targets[ti].kind == Kind::Tempo => self.said = "A control sets the tempo itself: there is no Relative.".into(),
                     3 => self.set_targets(ci, |ts| {
                         if let Some(t) = ts.get_mut(ti) {
                             t.relative = !t.relative;
@@ -1326,10 +1363,16 @@ impl Screen {
             Some(Entry::Target(ci, ti)) if cell <= 1 => {
                 let t = &self.controls[ci].targets[ti];
                 let was = if cell == 1 { t.end } else { t.start };
-                self.set_range(ci, ti, cell == 1, stepped(was, by));
+                let to = if t.kind == Kind::Tempo { bpm_place(bpm(was) + by as f64) } else { stepped(was, by) };
+                self.set_range(ci, ti, cell == 1, to);
             }
             _ => {}
         }
+    }
+
+    /// What the screen's first and last knobs do here (issue #473).
+    pub fn knobs(&self) -> [&'static str; 2] {
+        if self.editing { ["Value", ""] } else { ["↔", "↕"] }
     }
 
     /// A navigation action. The dial and the keys' up and down go through the page, the left knob
@@ -1653,6 +1696,7 @@ mod tests {
             Kind::SendLevel(5, 2),
             Kind::Control(6),
             Kind::Morph(1, 3),
+            Kind::Tempo,
         ];
         // The field a kind drives is in its id place, the fields it does not use are 0.
         for kind in kinds {
@@ -1664,6 +1708,7 @@ mod tests {
                 Kind::SendLevel(x, b) => (0, 0, x, b, 0, 0, 0),
                 Kind::Control(x) => (0, 0, 0, 0, x, 0, 0),
                 Kind::Morph(a, b) => (0, 0, 0, 0, 0, a, b),
+                Kind::Tempo => (0, 0, 0, 0, 0, 0, 0),
             });
             assert_eq!(json["curve"], json!("linear"));
             assert!(!json["relative"].as_bool().unwrap());

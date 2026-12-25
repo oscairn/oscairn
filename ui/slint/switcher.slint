@@ -6,6 +6,7 @@
 
 import { Theme, Section, Button, Cursor } from "theme.slint";
 import { ScrollBar } from "part.slint";
+import { SubWindow } from "subwindow.slint";
 
 export struct AppRow {
     name: string,
@@ -184,12 +185,14 @@ component Entry inherits Section {
     }
 }
 
-export component Switcher inherits Rectangle {
+export component Switcher inherits SubWindow {
     property <length> gap: Theme.gap-between(Theme.gap);
-    property <length> header: Theme.touch;
+    // Taking the screen, the top bar has the title.
+    property <length> header: root.full ? Theme.pad-tight : Theme.touch;
     property <length> pitch: Theme.tall-row + gap;
-    property <length> panel-width: min(1.6 * Theme.overlay-width, self.width - 2 * Theme.margin);
-    property <length> available: self.height - 2 * Theme.margin - header - 2 * Theme.pad-tight;
+    panel-width: min(1.6 * Theme.overlay-width, self.width - 2 * Theme.margin);
+    panel-height: root.header + root.view-h + 2 * Theme.pad-tight;
+    property <length> available: self.height - (root.full ? 0px : 2 * Theme.margin) - header - 2 * Theme.pad-tight;
     // The view: the whole list while it fits, else all the room, the rows scrolled continuously through it.
     property <length> view-h: max(Theme.tall-row, min(available, SwitcherState.total * pitch - gap));
     property <int> view: round((view-h + gap) / pitch * 1000);
@@ -206,64 +209,52 @@ export component Switcher inherits Rectangle {
     }
     changed view => { SwitcherState.rows-view = view; SwitcherState.resized(); }
     init => { SwitcherState.rows-view = view; SwitcherState.resized(); }
-    background: Theme.scrim;
-    // A tap outside the panel closes it; one inside is the panel's own.
-    TouchArea {
-        clicked => { SwitcherState.close(); }
+    close => { SwitcherState.close(); }
+    if !root.full: Text {
+        x: Theme.pad;
+        y: 0;
+        width: root.inner-width - 2 * Theme.pad;
+        height: root.header;
+        text: "Open apps";
+        color: Theme.text;
+        font-size: Theme.body;
+        font-weight: 700;
+        overflow: elide;
+        vertical-alignment: center;
     }
-    Section {
-        x: (parent.width - self.width) / 2;
-        y: (parent.height - self.height) / 2;
-        width: root.panel-width;
-        height: root.header + root.view-h + 2 * Theme.pad-tight;
-        fill: Theme.raised;
-        TouchArea { }
-        Text {
-            x: Theme.pad;
-            y: 0;
-            width: parent.width - 2 * Theme.pad;
-            height: root.header;
-            text: "Open apps";
-            color: Theme.text;
-            font-size: Theme.body;
-            font-weight: 700;
-            overflow: elide;
-            vertical-alignment: center;
+    if SwitcherState.empty: Text {
+        y: root.header;
+        height: root.view-h;
+        text: "No apps are open";
+        color: Theme.muted;
+        font-size: Theme.body;
+        vertical-alignment: center;
+    }
+    Rectangle {
+        x: Theme.pad-tight;
+        y: root.header;
+        width: root.inner-width - 2 * Theme.pad-tight - root.lane;
+        height: root.view-h;
+        clip: true;
+        for row[i] in SwitcherState.rows: Entry {
+            y: i * root.pitch - SwitcherState.shift * root.pitch / 1000;
+            width: parent.width;
+            height: Theme.tall-row;
+            data: row;
+            tapped(stop) => { SwitcherState.tapped(i, stop); }
+            drag-move(dy) => { root.dz-move(dy); }
+            drag-end() => { root.dz-on = false; }
         }
-        if SwitcherState.empty: Text {
-            y: root.header;
-            height: root.view-h;
-            text: "No apps are open";
-            color: Theme.muted;
-            font-size: Theme.body;
-            vertical-alignment: center;
-        }
-        Rectangle {
-            x: Theme.pad-tight;
-            y: root.header;
-            width: parent.width - 2 * Theme.pad-tight - root.lane;
-            height: root.view-h;
-            clip: true;
-            for row[i] in SwitcherState.rows: Entry {
-                y: i * root.pitch - SwitcherState.shift * root.pitch / 1000;
-                width: parent.width;
-                height: Theme.tall-row;
-                data: row;
-                tapped(stop) => { SwitcherState.tapped(i, stop); }
-                drag-move(dy) => { root.dz-move(dy); }
-                drag-end() => { root.dz-on = false; }
-            }
-        }
-        ScrollBar {
-            visible: root.long;
-            x: parent.width - Theme.scroll-lane - Theme.pad-tight;
-            y: root.header;
-            width: Theme.scroll-lane;
-            height: root.view-h;
-            total: SwitcherState.total;
-            offset: root.offset;
-            view: root.view;
-            scrolled(to) => { SwitcherState.scrolled(to); }
-        }
+    }
+    ScrollBar {
+        visible: root.long;
+        x: root.inner-width - Theme.scroll-lane - Theme.pad-tight;
+        y: root.header;
+        width: Theme.scroll-lane;
+        height: root.view-h;
+        total: SwitcherState.total;
+        offset: root.offset;
+        view: root.view;
+        scrolled(to) => { SwitcherState.scrolled(to); }
     }
 }

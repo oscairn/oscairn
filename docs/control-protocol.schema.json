@@ -208,7 +208,7 @@
         },
         "navigation": {
           "type": "object",
-          "description": "Totals since the engine started, by key: move, move:N (steps summed), confirm, confirm:N, cancel, cancel:N, bank, number:N (presses); N a list pane from the left, number:N's the number of the button, from 1",
+          "description": "Totals since the engine started, by key: move, move:N (steps summed), confirm, confirm:N, cancel, cancel:N, bank, number:N (presses); tempo and reload (presses of the TEMPO button, and of WRITE with SHIFT held); N a list pane from the left, number:N's the number of the button, from 1. tempoAt is no total: when the last TEMPO press was, in milliseconds since the engine started",
           "additionalProperties": {
             "type": "integer"
           }
@@ -11710,7 +11710,8 @@
             "partMute",
             "sendLevel",
             "control",
-            "morph"
+            "morph",
+            "tempo"
           ]
         },
         "node": {
@@ -11913,7 +11914,8 @@
             "partMute",
             "sendLevel",
             "control",
-            "morph"
+            "morph",
+            "tempo"
           ]
         },
         "node": {

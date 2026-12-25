@@ -1738,10 +1738,10 @@ fn layouts_drawn(folder: &Path, cases: &[(String, Vec<u8>)], sets: &HashMap<Stri
             (false, Err(_)) => refused_now += 1,
             (false, Ok(mut l)) => {
                 // What version 2 added is empty in every file the old reader drew (no nested pages, no tabs block, no widgets, no
-                // selections), and so is what came after it: item pickers (RFC 0052), learn and keyboards (#531). The `palette`,
+                // selections), and so is what came after it: item pickers (RFC 0052), learn and keyboards (#531), knobs (#473). The `palette`,
                 // which such a file may have, the old reader did not keep (#624).
                 l.palette.clear();
-                let new = format!("{l:?}").replace(", tab: None", "").replace(", tabs: [], groups: []", "").replace(", widgets: []", "").replace(", places: [-1, -1, -1]", "").replace(", selections: []", "").replace(", pickers: []", "").replace(", learn: false", "").replace(", keyboards: 0", "").replace(", palette: []", "").replace(" }, None)", " })");
+                let new = format!("{l:?}").replace(", tab: None", "").replace(", tabs: [], groups: []", "").replace(", widgets: []", "").replace(", places: [-1, -1, -1]", "").replace(", selections: []", "").replace(", pickers: []", "").replace(", learn: false", "").replace(", keyboards: 0", "").replace(", knobs: []", "").replace(", palette: []", "").replace(" }, None)", " })");
                 if new == old {
                     continue;
                 }

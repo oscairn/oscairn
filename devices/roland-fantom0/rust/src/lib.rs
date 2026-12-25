@@ -264,6 +264,11 @@ pub const LOCAL_OFF: [u8; 24] =
 /// What a cold start (Roland's app not run since power-on) sends first, before Local Switch off: the
 /// panel's start word (BmcLink.h's `bmcPanelStart`, as traced on 2026-11-25).
 pub const PANEL_START: [u8; 12] = [0x0c, 0x00, 0x75, 0x00, 0x80, 0x30, 0x00, 0x00, 0x01, 0x00, 0x00, 0x04];
+/// The waits before a cold start sends `PANEL_START` again, each
+/// from the send before it: 1, 3 and 6 s after the open. After a power-on the panel may still be
+/// starting at the open and miss the first.
+pub const PANEL_START_WAITS: [std::time::Duration; 3] =
+    [std::time::Duration::from_secs(1), std::time::Duration::from_secs(2), std::time::Duration::from_secs(3)];
 
 /// What a cold start also sends, after Local Switch off (BmcLink.h's `bmcLinuxUp`): selector 2, "the Linux
 /// side is up", carrying the 32-bit word at offset 16 of Roland's KY019.ADJ, low byte first.

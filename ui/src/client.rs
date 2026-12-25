@@ -15,7 +15,7 @@ use std::io::{BufRead, BufReader, Read, Write};
 #[cfg(unix)]
 use std::os::unix::net::UnixStream;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{sync_channel, SyncSender, TrySendError};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
@@ -79,6 +79,10 @@ pub struct Client<R> {
     writer: Mutex<Option<SyncSender<String>>>,
     pending: Mutex<HashMap<u64, Pending<R>>>,
     next: AtomicU64,
+    stopping: AtomicBool,
+    /// The connection, for `stop` to end, and the reader thread.
+    stream: Mutex<Option<UnixStream>>,
+    thread: Mutex<Option<std::thread::JoinHandle<()>>>,
 }
 
 // A poisoned lock only means another thread panicked holding it; the map and stream are still whole.
@@ -89,20 +93,40 @@ fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
 impl<R: Send + 'static> Client<R> {
     /// Starts the reader thread; `on_event` is called on it.
     pub fn start(path: PathBuf, on_event: impl Fn(Event<R>) + Send + 'static) -> std::io::Result<Arc<Client<R>>> {
-        let client = Arc::new(Client { writer: Mutex::new(None), pending: Mutex::new(HashMap::new()), next: AtomicU64::new(1) });
+        let client = Arc::new(Client { writer: Mutex::new(None), pending: Mutex::new(HashMap::new()), next: AtomicU64::new(1), stopping: AtomicBool::new(false), stream: Mutex::new(None), thread: Mutex::new(None) });
         let me = client.clone();
-        std::thread::Builder::new().name("engine-reader".into()).spawn(move || me.run(path, on_event))?;
+        let thread = std::thread::Builder::new().name("engine-reader".into()).spawn(move || me.run(path, on_event))?;
+        *lock(&client.thread) = Some(thread);
         Ok(client)
     }
 
+    /// Ends the connection and both threads before it returns, for a UI that ends before its program (embed.rs). Not called
+    /// on the reader thread.
+    #[cfg(any(feature = "embed", test))]
+    pub fn stop(&self) {
+        self.stopping.store(true, Ordering::SeqCst);
+        if let Some(stream) = lock(&self.stream).take() {
+            let _ = stream.shutdown(std::net::Shutdown::Both);
+        }
+        if let Some(thread) = lock(&self.thread).take() {
+            thread.thread().unpark();
+            let _ = thread.join();
+        }
+    }
+
     fn run(&self, path: PathBuf, on_event: impl Fn(Event<R>)) {
-        loop {
-            match crate::apps::connect(&path).and_then(|s| s.try_clone().map(|w| (s, w))) {
-                Ok((read, mut write)) => {
+        while !self.stopping.load(Ordering::SeqCst) {
+            match crate::apps::connect(&path).and_then(|s| Ok((s.try_clone()?, s.try_clone()?, s))) {
+                Ok((read, mut write, stream)) => {
+                    *lock(&self.stream) = Some(stream);
+                    // Stopped as it connected: `stop` may have looked for the connection before it was there.
+                    if self.stopping.load(Ordering::SeqCst) {
+                        return;
+                    }
                     let (queue, docs) = sync_channel::<String>(QUEUE);
                     // A write that blocks (the engine not reading) just waits: a request cut part way would break the frame, and the
                     // connection is only ever ended by the socket closing, or here by a write that failed.
-                    let _ = std::thread::Builder::new().name("engine-writer".into()).spawn(move || {
+                    let writer = std::thread::Builder::new().name("engine-writer".into()).spawn(move || {
                         for doc in docs {
                             if write.write_all(doc.as_bytes()).is_err() {
                                 let _ = write.shutdown(std::net::Shutdown::Both);
@@ -114,6 +138,12 @@ impl<R: Send + 'static> Client<R> {
                     let hello = self.write(0, "session.hello", json!({}));
                     let why = if hello { self.read(read, &on_event) } else { "session.hello not sent".into() };
                     *lock(&self.writer) = None;
+                    if let Some(stream) = lock(&self.stream).take() {
+                        let _ = stream.shutdown(std::net::Shutdown::Both); // a write that waits ends too
+                    }
+                    if let Ok(writer) = writer {
+                        let _ = writer.join();
+                    }
                     // What was out gets no answer now: each is heard as failed.
                     let lost: Vec<Pending<R>> = lock(&self.pending).drain().map(|(_, p)| p).collect();
                     for p in lost {
@@ -123,7 +153,9 @@ impl<R: Send + 'static> Client<R> {
                 }
                 Err(e) => on_event(Event::Lost(format!("cannot connect to {}: {e}", path.display()))),
             }
-            std::thread::sleep(Duration::from_secs(1));
+            if !self.stopping.load(Ordering::SeqCst) {
+                std::thread::park_timeout(Duration::from_secs(1));
+            }
         }
     }
 
@@ -365,8 +397,11 @@ pub mod tests {
         assert!(client.send("cut", "library.load", json!({"id":"x"})));
         let id = engine.request()["id"].clone();
         engine.send(&format!("{{\"jsonrpc\":\"2.0\",\"id\":{id},\"resu"));
+        engine.writer.shutdown(std::net::Shutdown::Both).unwrap(); // the drop's error is not heard
         drop(engine);
-        assert_eq!(rx.recv_timeout(Duration::from_secs(20)).unwrap(), "cut:0"); // a loaded runner's time, not the client's
+        // A loaded runner's time, not the client's. On Windows runners it has not come in 20 s, cause not known: which side waits is said.
+        let cut = rx.recv_timeout(Duration::from_secs(20)).unwrap_or_else(|e| panic!("{e}: the client {} the close", if client.connected() { "has not seen" } else { "has seen" }));
+        assert_eq!(cut, "cut:0");
         assert_eq!(rx.recv_timeout(WAIT).unwrap(), "lost");
         assert!(!client.send("none", "library.load", json!({})));
         let mut engine = FakeEngine::new(listener.accept().unwrap().0);

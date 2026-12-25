@@ -1,0 +1,156 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// The tempo popup (src/tempo.rs, #471): a small sub window of four rows, the tempo with − and +, Tap and Type, how long a
+// change takes, and its curve. It fits a small screen whole, so it has no scroll bar.
+
+import { Theme, Button, Cursor } from "theme.slint";
+import { SubWindow } from "subwindow.slint";
+
+export global TempoState {
+    in property <bool> open;
+    in property <string> bpm;
+    in property <string> note; // the tempo now while it glides, the MIDI clock, a refusal
+    in property <string> length;
+    in property <string> curve;
+    in property <bool> curves; // a change over time has a curve
+    in property <int> cursor; // 0 the tempo, 1 Tap, 2 Type, 3 the length, 4 the curve
+    in property <bool> editing; // the dial changes the row's value
+    callback pressed(int);
+    callback step(int, int); // a row's − (-1) or + (1)
+    callback close();
+}
+
+// A value between − and +: a press on it is ENTER's.
+component ValueRow inherits Rectangle {
+    in property <string> label;
+    in property <string> value;
+    in property <int> stop; // the cursor's stop it is
+    in property <length> size: Theme.body;
+    in property <bool> enabled: true;
+    height: Theme.touch;
+    opacity: root.enabled ? 1 : Theme.disabled;
+    Rectangle {
+        border-radius: Theme.section-radius;
+        background: Theme.surface;
+    }
+    TouchArea {
+        enabled: root.enabled;
+        clicked => { TempoState.pressed(root.stop); }
+    }
+    Text {
+        x: Theme.touch + Theme.pad;
+        height: parent.height;
+        text: root.label;
+        color: Theme.muted;
+        font-size: Theme.small;
+        vertical-alignment: center;
+    }
+    Text {
+        x: parent.width / 3;
+        width: parent.width * 2 / 3 - Theme.touch - Theme.pad;
+        height: parent.height;
+        text: root.value;
+        color: Theme.text;
+        font-size: root.size;
+        font-weight: 700;
+        horizontal-alignment: right;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+    Button {
+        x: 0;
+        width: Theme.touch;
+        text: "−";
+        enabled: root.enabled;
+        clicked => { TempoState.step(root.stop, -1); }
+    }
+    Button {
+        x: parent.width - self.width;
+        width: Theme.touch;
+        text: "+";
+        enabled: root.enabled;
+        clicked => { TempoState.step(root.stop, 1); }
+    }
+    Cursor {
+        shown: TempoState.cursor == root.stop;
+        editing: TempoState.cursor == root.stop && TempoState.editing;
+        always: true;
+    }
+}
+
+component PressButton inherits Rectangle {
+    in property <string> text;
+    in property <int> stop; // the cursor's stop it is
+    Button {
+        text: root.text;
+        clicked => { TempoState.pressed(root.stop); }
+    }
+    Cursor {
+        shown: TempoState.cursor == root.stop;
+        always: true;
+        corner: Theme.button-radius(parent.height);
+    }
+}
+
+export component TempoPopup inherits SubWindow {
+    property <length> gap: Theme.gap-between(Theme.gap);
+    property <length> head: Theme.touch;
+    property <length> note-h: Theme.small * 1.4;
+    panel-width: min(Theme.overlay-width, self.width - 2 * Theme.margin);
+    panel-height: min(root.height, 2 * Theme.pad + root.head + 4 * Theme.touch + 4 * root.gap + root.note-h);
+    close => { TempoState.close(); }
+    if !root.full: Button {
+        x: Theme.pad;
+        y: Theme.pad;
+        width: 2 * Theme.touch;
+        height: root.head - Theme.pad-tight;
+        text: "Close";
+        clicked => { TempoState.close(); }
+    }
+    if !root.full: Text {
+        x: 2 * Theme.touch + 2 * Theme.pad;
+        y: Theme.pad;
+        height: root.head - Theme.pad-tight;
+        text: "Tempo";
+        color: Theme.muted;
+        font-size: Theme.body;
+        vertical-alignment: center;
+    }
+    VerticalLayout {
+        x: Theme.pad;
+        y: Theme.pad + (root.full ? 0px : root.head);
+        width: root.inner-width - 2 * Theme.pad;
+        height: self.preferred-height;
+        spacing: root.gap;
+        ValueRow {
+            stop: 0;
+            label: "BPM";
+            value: TempoState.bpm;
+            size: Theme.title;
+        }
+        Text {
+            height: root.note-h;
+            text: TempoState.note;
+            color: Theme.muted;
+            font-size: Theme.small;
+            horizontal-alignment: center;
+            overflow: elide;
+        }
+        HorizontalLayout {
+            height: Theme.touch;
+            spacing: root.gap;
+            PressButton { text: "Tap"; stop: 1; }
+            PressButton { text: "Type"; stop: 2; }
+        }
+        ValueRow {
+            stop: 3;
+            label: "Change over";
+            value: TempoState.length;
+        }
+        ValueRow {
+            stop: 4;
+            label: "Curve";
+            value: TempoState.curve;
+            enabled: TempoState.curves;
+        }
+    }
+}

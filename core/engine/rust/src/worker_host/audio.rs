@@ -3,7 +3,7 @@
 //! restart). The audio thread allocates nothing, takes no lock, touches no file and logs nothing here: every buffer is
 //! made with the node.
 use super::node::{Node, Param, MAX_IDS};
-use super::{calls, record, AUDIO_THREADS, CORES, WORKER_REST};
+use super::{calls, record, AUDIO_THREADS, CORES, OFFLINE_NS, WORKER_REST};
 use crate::bindings::{
     clap_event_transport, oscairn_voice_budget_context_t, oscairn_voice_budget_importance_t, oscairn_worker_fused as Fused, oscairn_worker_shared as Shared,
 };
@@ -986,7 +986,7 @@ impl Node {
             unsafe { std::ptr::copy_nonoverlapping(transport, &mut s.transport, 1) };
         }
         // The worker spins for the next block only while every worker's audio thread and this one have a core each.
-        s.spinNs = if !p.offline && AUDIO_THREADS.load(Relaxed) < *CORES { p.spin_ns.load(Relaxed) as u32 } else { 0 };
+        s.spinNs = if !self.offline() && AUDIO_THREADS.load(Relaxed) < *CORES { p.spin_ns.load(Relaxed) as u32 } else { 0 };
         a.sent = sys::steady_ns();
         self.requested_at.store(a.sent, Release);
         a.sequence = a.sequence.wrapping_add(1);
@@ -1029,10 +1029,16 @@ impl Node {
         };
         // The budget counts from the request, however long the caller did other work since; with the extra block, from the
         // request a call earlier, so a period more.
-        let mut budget = if a.extra { p.budget() + (1e9 * f64::from(p.block.load(Relaxed)) / p.rate()) as i64 } else { p.budget() };
+        let mut budget = if self.offline() {
+            OFFLINE_NS
+        } else if a.extra {
+            p.budget() + (1e9 * f64::from(p.block.load(Relaxed)) / p.rate()) as i64
+        } else {
+            p.budget()
+        };
         // RFC 0045: never past the wave's deadline, the callback's own at the latest; with step 6, for the extra block's
         // block in flight, and in a plugin host, that deadline in place of the allowance.
-        if a.deadline != 0 && !p.offline {
+        if a.deadline != 0 && !self.offline() {
             let to_deadline = a.deadline - sent;
             budget = if collect {
                 0
@@ -1048,7 +1054,7 @@ impl Node {
         // RFC 0045's spin: polled for up to the spin window (within the allowance) before sleeping, only while every worker's
         // audio thread and this one have a core each.
         let mut spun = false;
-        if !ready && !p.offline && !a.extra && AUDIO_THREADS.load(Relaxed) < *CORES {
+        if !ready && !self.offline() && !a.extra && AUDIO_THREADS.load(Relaxed) < *CORES {
             let until = checked + p.spin_ns.load(Relaxed).min(budget - (checked - sent));
             loop {
                 spun = s.done.load(Acquire) == sequence;

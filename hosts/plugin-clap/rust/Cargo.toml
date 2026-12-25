@@ -14,6 +14,8 @@ crate-type = ["staticlib"]
 
 [dependencies]
 oscairn-plugin-core = { path = "../../plugin-core/rust" }
+# The editor: the UI, drawn into the DAW's window (src/gui.rs).
+oscairn-ui = { path = "../../../ui", default-features = false, features = ["embed", "fontconfig-dlopen"] }
 clap-sys = { path = "../../../core/clap-host/rust/vendor/clap-sys-0.5.0" }
 
 [features]
@@ -21,6 +23,11 @@ lv2 = ["oscairn-plugin-core/lv2"] # LV2 plugins in a Performance, as in the engi
 
 [dev-dependencies]
 oscairn-control = { path = "../../../core/control/rust" } # the Performance the test host plays
+oscairn-engine-core = { path = "../../../core/engine/rust" }
+[target.'cfg(target_os = "macos")'.dev-dependencies]
+objc2 = "0.5" # clap_gui's window
+[target.'cfg(not(target_os = "macos"))'.dev-dependencies]
+x11rb = "0.13.2"
 
 # Built as an example, as plugin-core's: at a path of its own, run by ctest without cargo on the built Oscairn.clap.
 [[example]]
@@ -31,6 +38,11 @@ path = "tests/clap_transport.rs"
 [[example]]
 name = "clap_shell"
 path = "tests/clap_shell.rs"
+
+# The editor in a host's window, on macOS and X11.
+[[example]]
+name = "clap_gui"
+path = "tests/clap_gui.rs"
 
 [lints.rust]
 unsafe_op_in_unsafe_fn = "deny"

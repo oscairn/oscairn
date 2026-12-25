@@ -34,6 +34,7 @@ def linux(scratch):
     write(data)
     write(other)
     app, clap, vst3 = home / ".local/opt/oscairn", home / ".clap/Oscairn.clap", home / ".vst3/Oscairn.vst3"
+    worker = home / ".clap/oscairn-plugin-worker"
     entry, link = home / ".local/share/applications/oscairn.desktop", home / ".local/bin/oscairn-ui"
     env = {"HOME": str(home), "PATH": os.environ["PATH"]}
 
@@ -44,9 +45,10 @@ def linux(scratch):
     run(tree)  # without plugins in it: the app alone
     assert app.exists() and not clap.exists() and not vst3.exists()
     write(tree / "daw-plugins/Oscairn.clap", "clap")
+    write(tree / "daw-plugins/oscairn-plugin-worker", "worker")
     write(tree / "daw-plugins/Oscairn.vst3/Contents/x86_64-linux/Oscairn.so", "vst3")
     run(tree)
-    assert clap.read_text() == "clap" and (vst3 / "Contents/x86_64-linux/Oscairn.so").read_text() == "vst3"
+    assert clap.read_text() == "clap" and worker.read_text() == "worker" and (vst3 / "Contents/x86_64-linux/Oscairn.so").read_text() == "vst3"
     assert link.resolve() == (app / "bin/oscairn-ui").resolve() and (app / "bin/oscairn-ui").exists()
     assert re.findall("^Exec=.*", entry.read_text(), re.M) == [f'Exec="{app}/bin/oscairn-ui"']
 
@@ -56,18 +58,18 @@ def linux(scratch):
     assert not (app / "bin/left-over").exists()
     shutil.rmtree(tree)
     run(app, "--formats", "vst3")
-    assert not clap.exists() and vst3.exists() and app.exists()
+    assert not clap.exists() and not worker.exists() and vst3.exists() and app.exists()
     for wrong in (["--formats", "aax"], ["--formats", "clap,aax"], ["--formats", ""], ["--formats"], ["--help"]):
         run(app, *wrong, ok=False)
         assert not clap.exists() and vst3.exists(), wrong
     run(app, "--formats", "clap")
-    assert clap.exists() and not vst3.exists()
+    assert clap.exists() and worker.exists() and not vst3.exists()
     run(app, "--formats", "none")
     assert not clap.exists() and not vst3.exists() and app.exists()
 
     run(app)
     run(app, "--remove")
-    assert not any(p.exists() or p.is_symlink() for p in (app, clap, vst3, entry, link))
+    assert not any(p.exists() or p.is_symlink() for p in (app, clap, worker, vst3, entry, link))
     assert data.exists() and other.exists()
 
 

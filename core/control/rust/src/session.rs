@@ -108,7 +108,7 @@ pub use parts::{
 };
 pub(crate) use library::asset_items_of;
 pub use library::{AssetItems, LibraryError, LibraryQueryItem, LibraryQueryResult, LibraryType};
-pub use performance::{info_span, numeric, sha256_file, Imported, ItemDependency, Loading, LockEntry, Origin, PartEntry, PerformanceContents, PerformanceInfo, SceneEntry, SoundSaved};
+pub use performance::{info_span, numeric, sha256_file, Imported, ItemDependency, Loading, LockEntry, Missing, Origin, PartEntry, PerformanceContents, PerformanceInfo, SceneEntry, SoundSaved};
 pub use plugins::{InstalledPlugin, KeptBy, UnusedPlugin};
 pub use recording::{Overrun, RecordError, RecordFrom, RecordTap, RecordUntil, RecordWhen, Take, TapKind};
 pub use repositories::RepoError;
@@ -686,6 +686,8 @@ pub struct Session {
     ignored_inputs: Vec<String>,
     host_ignored: Vec<String>,
     clock_outputs: Vec<DeviceRule>,
+    /// Whether the panel's TEMPO lamp was last set lit; none before the first service.
+    tempo_lamp: Option<bool>,
     // Each node's stored mode when off (graph.offMode, issue 477); absent: the default where it is placed (off_mode).
     off_modes: BTreeMap<u32, OffMode>,
     // Plugins switched off (graph.enable, scenes), and those of them that have rung out since (Session::disabled_,
@@ -1014,6 +1016,7 @@ impl Session {
             ignored_inputs: Vec::new(),
             host_ignored: Vec::new(),
             clock_outputs: Vec::new(),
+            tempo_lamp: None,
             off_modes: BTreeMap::new(),
             disabled: BTreeSet::new(),
             rung_out: BTreeSet::new(),
@@ -1121,11 +1124,6 @@ impl Session {
 
     pub fn graph(&self) -> &Graph {
         &self.graph
-    }
-
-    /// ProcessingMode::Offline for the plugins this Session loads from now on (clap.render's mode).
-    pub fn set_offline(&mut self) {
-        self.graph.set_offline();
     }
 
     /// The host's name for an audio layout input port, as graph.get reports it.
@@ -1728,6 +1726,7 @@ impl Session {
         self.service_record_button();
         self.graph.service();
         self.service_recording();
+        self.service_tempo_lamp();
         self.tend_performance(); // instances kept warm, the last Performance ringing out, its sounds beside
         self.tend_residents();
         self.guard_load();
@@ -1977,7 +1976,7 @@ impl Session {
     }
     /// Session::applyParameter: clamped to its range and stepped, then queued; not an edit. False: the queue is full.
     /// Also the value applied.
-    fn apply_parameter(&mut self, node: u32, param: u32, value: f64) -> Result<(bool, f64), String> {
+    pub fn apply_parameter(&mut self, node: u32, param: u32, value: f64) -> Result<(bool, f64), String> {
         self.apply_value(node, param, value, true)
     }
     /// applyParameter with `bounded`: false takes a value past the pending commands' limit.
@@ -2063,6 +2062,17 @@ impl Session {
         self.publish_ramp(0.0, 0.0, TempoCurve::Linear);
         self.shared.tempo.store(bpm, SeqCst);
         Ok(())
+    }
+    /// The panel's TEMPO lamp (#471): lit for the first quarter of each beat while the transport plays; set off once on
+    /// startup, as the record lamp is, and sent only when it changes.
+    fn service_tempo_lamp(&mut self) {
+        let t = &self.shared;
+        let lit = t.status_playing.load(SeqCst) && t.status_beat.load(SeqCst).rem_euclid(1.0) < 0.25;
+        if self.tempo_lamp.replace(lit) != Some(lit) {
+            if let Err(e) = self.set_lamps(&[Lamp { control: "tempo".into(), on: lit, ..Lamp::default() }]) {
+                eprintln!("oscairn: the tempo lamp: {e}");
+            }
+        }
     }
     /// Session::rampTempo: a glide over `length` seconds, or beats when negative.
     pub fn ramp_tempo(&mut self, bpm: f64, length: f64, curve: TempoCurve) -> Result<(), String> {

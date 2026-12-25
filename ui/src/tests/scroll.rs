@@ -101,9 +101,9 @@ fn the_cursor_one_row_past_the_foot_scrolls_by_that_rows_overflow() {
 }
 
 // The Playback page's Menu (More, with the actions Undo to Capture) holds more rows than a view at the keyboard's size: scrolled to
-// the end it shows a partial list, Undo cut at the top and Capture whole at the bottom, not a page with Capture alone.
+// the end its last row is whole at the bottom, not a page with that row alone.
 #[test]
-fn the_playback_menu_scrolled_to_the_end_shows_undo_in_part_and_capture_whole() {
+fn the_playback_menu_scrolls_by_parts_of_a_row_to_its_very_end() {
     let mut f = play_on_the_shell("scroll-menu", json!({"id": "p1", "name": "Grand", "unsaved": false}), play_graph());
     f.screen.resize(1280, 720);
     f.screen.set_scale(1.55);
@@ -121,12 +121,13 @@ fn the_playback_menu_scrolled_to_the_end_shows_undo_in_part_and_capture_whole() 
     let labels = || ms.get_rows().iter().map(|r| r.label.to_string()).collect::<Vec<_>>();
     let (total, view) = (ms.get_total(), ms.get_rows_view());
     assert!(total * 1000 > view, "more actions than fit: {total} rows in a view of {view}");
-    // Between the ends the view is anywhere: half a row down, Undo is cut at the top and Capture at the bottom.
+    // Between the ends the view is anywhere: half a row down, Undo is cut at the top and Record at the bottom (the menu ends
+    // at the bar of what the knobs do, #473).
     ms.invoke_scrolled(500);
     f.screen.frame();
     let ms = ui.global::<MenuState>();
     assert_eq!((ms.get_first(), ms.get_shift()), (0, 500), "half a row down");
-    assert!(labels()[0].starts_with("Undo") && labels().last().map(String::as_str) == Some("Capture"), "Undo cut at the top, Capture at the bottom: {:?}", labels());
+    assert!(labels()[0].starts_with("Undo") && labels().last().map(String::as_str) == Some("Record"), "Undo cut at the top, Record at the bottom: {:?}", labels());
     // Scrolled to the end by the scroll bar's request: the last row's foot is the view's foot, so Undo is the row that left.
     ms.invoke_scrolled(total * 1000);
     f.screen.frame();
@@ -158,8 +159,9 @@ fn a_finger_scrolls_the_menu_and_the_notice_from_any_row() {
     let ui = f.screen.ui.clone_strong();
     let t = ui.global::<crate::Theme>();
     let (margin, touch) = (t.get_margin(), t.get_touch());
-    let (x, top, bottom) = (1280. / 1.55 / 2., ui.get_content_top(), 690. / 1.55);
-    f.screen.resize(1280, 690); // a view of six and a half rows of the menu
+    let (x, top) = (1280. / 1.55 / 2., ui.get_content_top());
+    f.screen.resize(1280, 720);
+    let bottom = ui.get_content_bottom(); // the dialogs end at the bar of what the knobs do
     super::part_edit::settle(&mut f, &graph);
     // The menu: "+ Add", Effect, thirty of them.
     let plugin = |i: usize| crate::scan::Plugin { id: format!("org.fx{i}"), name: format!("Effect {i}"), path: String::new(), vendor: String::new(), features: vec!["audio-effect".into()] };

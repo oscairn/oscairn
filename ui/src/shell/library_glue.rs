@@ -56,17 +56,17 @@ impl App {
             return;
         }
         crate::widgets::set_checking(true);
-        let (weak, id) = (self.ui.clone(), me());
+        let (post, id) = (poster(), me());
         std::thread::spawn(move || {
             let (refused, passed) = crate::widgets::check_installed(&data, &program);
-            let _ = weak.upgrade_in_event_loop(move |_| {
+            post(Box::new(move || {
                 crate::widgets::set_checking(false);
                 crate::widgets::precompile(passed);
                 if !refused.is_empty() {
                     let message = format!("These widgets are shown as plain controls:\n{}", refused.join("\n"));
                     with_app(id, |a| a.open_notice(a.screen, "Widgets", &message, &["OK"]));
                 }
-            });
+            }));
         });
     }
 
@@ -86,11 +86,10 @@ impl App {
             self.library.scanned(Default::default());
             return;
         }
-        let weak = self.ui.clone();
-        let id = me();
+        let (post, id) = (poster(), me());
         std::thread::spawn(move || {
             let found: std::collections::BTreeMap<String, String> = crate::scan::scan_versions(&dir, &helper, crate::scan::TIMEOUT).into_iter().collect();
-            let _ = weak.upgrade_in_event_loop(move |_| with_app(id, |a| a.on_library(|l| l.scanned(found))));
+            post(Box::new(move || with_app(id, |a| a.on_library(|l| l.scanned(found)))));
         });
     }
 
@@ -99,6 +98,12 @@ impl App {
         match self.on_library(f) {
             // An item picker closes onto its plugin's page: Back with nothing changed, a choice with one assets.choose.
             library::Outcome::Back if self.library.picking().is_some() => self.go_picker_return(),
+            // Over the Setlist: back to it, with the Performance chosen for its slot or none.
+            library::Outcome::Back if self.library.picking_for_slot() => self.slot_picked(None),
+            library::Outcome::Picked(id, _) if self.library.picking_for_slot() => {
+                let name = self.library.name_of(&id);
+                self.slot_picked(Some((id, name)));
+            }
             library::Outcome::Picked(id, sha256) => {
                 let picker = self.library.picking().map(|p| p.picker.clone()).unwrap_or_default();
                 self.go_picker_return();
@@ -114,14 +119,21 @@ impl App {
         }
     }
 
-    /// One of the Library's flows (`open`: importing, the missing plugins), opened from `from` and closed back onto it.
+    /// One of the Library's flows (`open`: importing, the missing plugins), opened from `from` and closed back onto it; in
+    /// separate windows, in the Library's own.
     pub(super) fn library_for(&mut self, from: Screen, open: impl FnOnce(&mut library::Screen)) {
         self.go(Screen::Library);
-        // shortcut: in separate windows the Library's own window comes forward on its list; pass the flow on if that is missed.
         if self.screen == Screen::Library {
             self.library_from = Some(from);
             self.on_library(open);
+        } else {
+            with_app(crate::windows::window_of(Screen::Library), |a| a.on_library(open));
         }
+    }
+
+    fn slot_picked(&mut self, chosen: Option<(String, String)>) {
+        self.go(Screen::Setlist);
+        self.on_setlist(|s| s.performance_chosen(chosen));
     }
 
     /// A question over `screen`, which gets the answer.

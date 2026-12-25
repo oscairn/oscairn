@@ -77,6 +77,7 @@ struct Digest {
 mod import;
 mod load;
 mod loading;
+mod missing;
 mod pool;
 mod prepare;
 mod sounds;
@@ -84,6 +85,7 @@ pub(super) use load::in_room;
 
 pub use import::{Imported, PartEntry, PerformanceContents, SceneEntry};
 pub use loading::Loading;
+pub use missing::Missing;
 
 /// How each switch's outgoing notes went, counted since the engine started (`SessionStatus::RingOut`, control.h).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -144,6 +146,7 @@ pub(super) struct State {
     pub(in crate::session) prepared_more: Vec<load::Prepared>,
     /// While auditioning a Performance: take over none of the set-aside instances and do not remember/update open_root (keepInstances_).
     pub(in crate::session) keep_instances: bool,
+    pub(in crate::session) opens: u64, // `Session::opens`
     /// Refused loads count, latest refusal message, and notices recorded by reopenPerformance (Session::refusedLoads_, refusal_, notices_).
     pub(in crate::session) refused_loads: u64,
     pub(in crate::session) refusal: String,
@@ -790,6 +793,12 @@ impl Session {
         PerformanceInfo { unsaved: self.unsaved(), ..self.performance.info.clone() }
     }
 
+    /// Says whether another Performance took the place of what was open, or it was read again, between two calls: the two
+    /// differ then. A save, which may give what is open another ID, is none.
+    pub fn opens(&self) -> u64 {
+        self.performance.opens
+    }
+
     /// Session::setPerformanceInfo: its name, description, tags and color; the ID, revisions and origin stay.
     /// Session::setKeepTempo: a Settings-level option (issue #471), kept in the engine's data folder so an engine restart
     /// keeps it.
@@ -1354,6 +1363,7 @@ fn target_text(t: &MacroTarget, keys: &BTreeMap<u32, String>, include_off_in: bo
         TargetKind::Morph => "morph",
         TargetKind::SendLevel => "sendLevel",
         TargetKind::Macro => "control",
+        TargetKind::Tempo => "tempo",
     };
     let curve = match t.curve {
         Curve::Db => format!(r#"{{"kind":"db","min":{},"max":{}}}"#, numeric(t.low)?, numeric(t.high)?),
@@ -1373,6 +1383,7 @@ fn target_text(t: &MacroTarget, keys: &BTreeMap<u32, String>, include_off_in: bo
         TargetKind::Morph => format!(r#","from":{},"to":{}"#, t.scene_from, t.scene_to),
         TargetKind::SendLevel => format!(r#","part":{},"bus":{}"#, t.part, t.bus),
         TargetKind::PartLevel | TargetKind::PartMute => format!(r#","part":{}"#, t.part),
+        TargetKind::Tempo => String::new(),
     };
     let off_in: Vec<String> = if include_off_in { t.off_in.iter().map(u32::to_string).collect() } else { Vec::new() };
     Ok(format!(

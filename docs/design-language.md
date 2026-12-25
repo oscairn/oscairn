@@ -27,6 +27,8 @@ Changing either must not change the audio graph, parameters, MIDI assignments or
   any side (issue #269). Its width is the theme's `scrollWidth` (default 32). Spacing belongs to the containers: a list leaves
   a tight gap between its rows and the bar, a dialog's or menu's padding is the same on both sides of the list and its bar,
   the Library's columns are apart by the container gap only, and a list at the screen's edge has the bar at the edge.
+- A window over the screen (a menu, a question, a form, a picker) is one shared component and follows
+  [Sub windows](#sub-windows); no screen chooses its own form for one.
 - Distinguish browsing from applying. **Replace instrument/effect** explicitly changes the
   loaded engine; **Use sound** switches a prepared sound. Replacement ends the old slot's
   notes, tails and prepared sounds. It is not a seamless sound transition.
@@ -39,6 +41,24 @@ look-and-feel and semantic palette they came from (`hosts/standalone/Theme.h`, t
 third-party generated parameter pages inherit the same styling. A vendor's own native plugin
 GUI is outside this theme contract; future declarative plugin pages will use these tokens, and
 optional plugin branding must leave system navigation/transport consistent.
+
+## Sub windows
+
+Whether a menu, question, form or picker is a panel over the screen behind (dimmed) or takes the whole screen follows the
+size class of the screen and the kind of window, never a choice of each window (`ui/slint/subwindow.slint`, #356). The class
+is the screen's shorter side in layout units, so a denser screen of the same physical size has the same one: large from
+640, medium from 360, small below it. The profile's `screens[].subWindows` says another class for a device.
+
+| Class | Screens | Panel over the screen | Takes the screen |
+| --- | --- | --- | --- |
+| large | a desktop window, a tablet | all | none |
+| medium | the FANTOM's, the KICK's | menus, questions, short forms, the open apps | pickers (a long list to choose from) |
+| small | a phone's, a module's | none | all |
+
+A panel has its title and Close, and a tap beside it closes it. Taking the screen, a window has neither: the top bar says
+its title and its Back closes it, as on any screen. EXIT (Escape) closes both forms, and the screen behind is as it was
+left. Either form ends at the bar of what the screen's knobs do. The on-screen keys stay along the foot in every class, as
+they need the screen's width.
 
 ## Install and apply
 

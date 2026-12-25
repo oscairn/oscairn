@@ -566,7 +566,7 @@ On the unit, as root, in the directory it was unpacked in:
 ```
 
 `start-chroot.sh` mounts the system's `/proc`, `/sys`, `/dev`, `/dev/pts` and `/dev/shm` under
-the bundle, and a tmpfs of its own on its `/run` and `/tmp`, then runs the command (a shell
+the bundle, and a tmpfs of its own on its `/run` and `/tmp`, and the system's USB drives ([USB flash drives](#usb-flash-drives)), then runs the command (a shell
 without one) in the bundle with an environment of its own. Running it again keeps the mounts
 already there. `stop-chroot.sh` unmounts them, once nothing in the bundle runs. Nothing outside
 the bundle's directory changes but those mounts. Programs in the bundle use Roland's devices
@@ -599,6 +599,32 @@ then `oscairn-fantom-start` puts it on the bundle's own X server instead ([The d
 `start-chroot.sh` also binds the system's `/run/udev` on the bundle's, where the X server's
 libinput reads the touch screen's properties (without it libinput refused the device: "udev
 device never initialized").
+
+### USB flash drives
+
+A flash drive in **USB MEMORY** is for importing and exporting `.olib` archives, as on
+[every device with a USB port](../os/README.md#usb-flash-drives). Roland's system mounts one under
+`/run/media`, by its device's name (`/run/media/sda1`, as an
+update's log on the unit has it). `start-chroot.sh` mounts that folder on the bundle's `/run/media`
+with `--rbind` and makes it a slave (`--make-rslave`): a drive plugged in or pulled out while
+Oscairn runs comes and goes in the bundle too, and unmounting in the bundle never unmounts the
+system's. Roland's system has the internal storage's partitions there as well
+(`/run/media/mmcblk2p1`, the boot partition), so the script unmounts, in the bundle only,
+everything there that is not a USB disk (`/dev/sd*`). `stop-chroot.sh` unmounts the drives, then
+the folder. If the mount fails the script says so and Oscairn starts without the drives.
+
+In the app the drive is the **USB Drive** row of the file chooser: Library, Install, File; or an
+item's Export. The cursor buttons or the dial reach it like any other row, and ENTER goes into the
+drive.
+
+`devices/roland-fantom0/tests/fantom_chroot.sh` tests both scripts with stand-ins for `mount` and
+`umount`. On December 23 they also ran in Docker (BusyBox, real mounts, tmpfs in place of the
+drives): a mount made after the start showed in the bundle, one removed went from it, and after the
+stop the system's own mounts were as before. **Not yet run on the unit:** whether Roland's
+system mounts a drive by itself while its application is not running, and whether it mounts it
+writable, are unknown. There is no Eject yet
+([#133](https://github.com/oscairn/oscairn/issues/133)): wait for "Exported." and a few seconds
+more before pulling a drive out.
 
 ## Starting Oscairn on the unit
 
@@ -1090,7 +1116,8 @@ instrument; notes/w27/unit-changes.md):
    00 01 00 00 04` (kind 6 to the panel, 0x75), one 12-byte write, sent by the engine first as
    it opens the link, before Local Switch off. Without it the knobs, buttons, dial and sustain
    pedal stay dead; after it they work (proven on the unit the same day). What byte 8 means is
-   not known.
+   not known. The engine sends the word again 1, 3 and 6 s after the open: after a power-on the
+   panel may still be starting when the link opens, and misses the first (issue 841).
 2. **The audio port's receive side.** The SoC's SAI sends in step with its receiver, whose frame
    the driver sets up only when capture opens (the BMCs are the clock master); left at reset
    values, nothing reaches the DACs. `oscairn-fantom-start` (step 5b) runs one short `arecord`
@@ -1435,8 +1462,12 @@ one that fails. The profile's `inputKeys` says which:
 ```
 
 The app passes it to the engine it starts, and `engine-args.py` to the headless one
-(`--input-keys gpio-keys --input-key-map 139=menu,152=tempo,157=write`). Like the other fixed
-controls, they play nothing yet ([What it does not do yet](#what-it-does-not-do-yet)). Tested
+(`--input-keys gpio-keys --input-key-map 139=menu,152=tempo,157=write`). What they do, in the
+Rust control layer: **TEMPO** opens the Rust UI's tempo popup and taps the tempo there
+([control protocol](control-protocol.md), `controllers.get`'s `tempo`), and its lamp blinks on the beat while the
+transport plays; **SHIFT + WRITE** reloads the open Performance from its saved files, asking first when it has
+unsaved edits (Reload fresh, `performance.reload`). WRITE alone and MENU play nothing yet
+([What it does not do yet](#what-it-does-not-do-yet)). Tested
 on `struct input_event` records through a pipe (`devices-input-keys`, Linux; the unit's kernel
 has no uinput); not yet run on the unit. MENU held at power-on is still read on its own, by
 `oscairn-key-held`, before the engine starts ([Starting at power-on](#starting-at-power-on)).
@@ -1530,7 +1561,8 @@ reading and writing, and **writes these only:** with the profile's `keyboard.loc
 the two Local Switch off frames (The message link), once, the first time the device is
 open and raw; on a cold start (`OSCAIRN_BMC_COLD` set) the panel's start word before them and the sound
 engine's two start messages after them ([The cold start's audio](#the-cold-starts-audio)), each logged
-(`cold start: ...`), all before any lamp frame; and the lamp frames `panel.lamps` asks for
+(`cold start: ...`), all before any lamp frame, then the panel's start word alone again 1, 3 and 6 s
+after the open; and the lamp frames `panel.lamps` asks for
 (Lamps), each whole, from the engine's control thread under a lock the reader holds
 while it opens or closes the device (a lamp asked for while the device is not open is not sent,
 and is sent at the next request that names it). A failed write is

@@ -458,6 +458,12 @@ fn midi_controllers_reachable_from_home_by_panel_moves() {
     assert!(n >= 4, "the page shows a row per port's profile and its Ignore switch: {n}");
     for step in 0..n {
         assert_eq!(rows(&ui).iter().position(|r| r.cursor), Some(step), "the dial reached row {step}");
+        if step == n - 1 {
+            nav(&mut s, "confirm", 1);
+            s.serve();
+            assert!(s.e.keep_tempo, "the last row, Keep the tempo, turned on");
+            break;
+        }
         let name = s.e.ports[step / 2].name.clone();
         if rows(&ui)[step].switch {
             nav(&mut s, "confirm", 1);
@@ -542,7 +548,7 @@ fn a_clock_out_switch_works_from_home_by_panel_moves() {
     to_page(&mut s, &mut nav, "MIDI controllers");
     assert_eq!(title(&ui), "Settings › MIDI controllers");
     s.e.calls.clear();
-    assert_eq!(labels(&ui), ["Clock out: Volca Drum", "Clock out: Controller"], "a Clock out switch per MIDI output, after the inputs");
+    assert_eq!(labels(&ui), ["Clock out: Volca Drum", "Clock out: Controller", "Keep the tempo"], "a Clock out switch per MIDI output, after the inputs");
     assert_eq!(value_of(&ui, "Clock out: Volca Drum"), "Off", "the clock goes out neither yet");
     assert_eq!(value_of(&ui, "Clock out: Controller"), "Off");
     // Onto the Volca Drum's switch: a press turns it on — one transport.set with the clock's rules, the row shows it.

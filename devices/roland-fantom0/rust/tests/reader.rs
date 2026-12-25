@@ -7,7 +7,7 @@
 
 #![cfg(unix)]
 
-use oscairn_fantom_link::{lamp, linux_up, open_keyboard, panel_lamps, LampSet, LampsSet, LinkReader, LOCAL_OFF, PANEL_START, SELECTOR3};
+use oscairn_fantom_link::{lamp, linux_up, open_keyboard, panel_lamps, LampSet, LampsSet, LinkReader, LOCAL_OFF, PANEL_START, PANEL_START_WAITS, SELECTOR3};
 use std::ffi::CStr;
 use std::fs::File;
 use std::io::{Read, Write};
@@ -284,7 +284,7 @@ fn readerx_args(settle_ms: u64, local_off: bool, cold: Option<u32>, open_delay_m
     ]
 }
 
-/// What the Rust reader prints for the same scenario, in the oracle's format.
+/// What the Rust reader prints for the same scenario, in the oracle's format, and what it wrote after the open ("later").
 fn readerx_rust(settle_ms: u64, local_off: bool, cold: Option<u32>, open_delay_ms: u64, between_ms: u64, records: &[Vec<u8>]) -> String {
     let mut pty = Pty::open();
     let path = pty.path.clone();
@@ -320,6 +320,7 @@ fn readerx_rust(settle_ms: u64, local_off: bool, cold: Option<u32>, open_delay_m
     }
     wait_quiet(&reader);
     let lines: Vec<String> = logs.lock().unwrap().clone();
+    out.push_str(&format!("later {}\n", hex(&pty.drain())));
     pty.close();
     wait_quiet(&reader);
     let heard = messages.lock().unwrap().clone();
@@ -338,7 +339,8 @@ fn readerx_rust(settle_ms: u64, local_off: bool, cold: Option<u32>, open_delay_m
 fn readerx_differential(name: &str, settle_ms: u64, local_off: bool, cold: Option<u32>, open_delay_ms: u64, between_ms: u64, records: &[Vec<u8>]) -> String {
     let args = readerx_args(settle_ms, local_off, cold, open_delay_ms, between_ms);
     let expected = run_oracle(&args, &record_bytes(records));
-    let want = readerx_rust(settle_ms, local_off, cold, open_delay_ms, between_ms, records);
+    // The records are from before the start word was sent again: nothing may be written after the open here.
+    let want = readerx_rust(settle_ms, local_off, cold, open_delay_ms, between_ms, records).replace("later \n", "");
     assert!(expected == want, "{name}:\n--- C++\n{expected}\n--- Rust\n{want}");
     expected
 }
@@ -461,6 +463,58 @@ fn the_reader_writes_a_cold_start_without_local_off_as_the_cpp() {
         assert!(out.contains(line), "the C++ reader did not produce {line:?}:\n{out}");
     }
     assert!(!out.contains("Local Switch"), "no Local Switch frame or log:\n{out}");
+}
+
+/// The panel's start word again after each wait, alone, while the link is read; no more after the
+/// last. Without a cold start it is never written.
+#[test]
+fn a_cold_start_sends_the_panels_start_word_again() {
+    let records = vec![key_frame(true, 60, 100, 0), key_frame(false, 60, 40, 0)];
+    let out = readerx_rust(0, true, Some(1), 200, 7500, &records);
+    assert!(out.contains(&format!("\nlater {}\n", hex(&PANEL_START.repeat(PANEL_START_WAITS.len())))), "the start word again:\n{out}");
+    assert_eq!(out.matches("log cold start: the panel's start word sent again\n").count(), PANEL_START_WAITS.len(), "a line each:\n{out}");
+    assert!(out.contains("message 0 903c64\nmessage 0 803c28\n"), "the keys are heard:\n{out}");
+}
+
+#[test]
+fn a_warm_start_never_sends_the_panels_start_word() {
+    let records = vec![key_frame(true, 60, 100, 0), key_frame(false, 60, 40, 0)];
+    let out = readerx_rust(0, true, None, 200, 1500, &records);
+    assert!(out.contains(&format!("wrote {}\nlater \n", hex(&LOCAL_OFF))), "Local Switch off and nothing else:\n{out}");
+}
+
+/// The Rust reader's own timing: the start word 1, 3 and 6 s after the open, a key heard at once
+/// after each, and a prompt stop while one is still to come.
+#[test]
+fn the_start_word_again_blocks_neither_keys_nor_stopping() {
+    let mut pty = Pty::open();
+    let (heard, keys) = std::sync::mpsc::channel();
+    let start = Instant::now();
+    let reader = LinkReader::new(pty.path.clone(), move |_, bytes| heard.send(bytes.to_vec()).unwrap(), |_| {}, Duration::ZERO, false, Some(1));
+    wait_open(&reader);
+    pty.drain();
+    pty.make_raw();
+    let mut due = Duration::ZERO;
+    for wait in PANEL_START_WAITS {
+        due += wait;
+        let mut got = Vec::new();
+        while got.len() < PANEL_START.len() && start.elapsed() < due + Duration::from_secs(2) {
+            sleep_ms(5);
+            got.extend(pty.drain());
+        }
+        assert!(start.elapsed() >= due, "the start word came {:?} after the open, not {due:?}", start.elapsed());
+        assert_eq!(hex(&got), hex(&PANEL_START), "the start word alone, {due:?} after the open");
+        // A status frame after the key: the parser takes its place only once it sees the next header.
+        pty.write_all(&join(&[&key_frame(true, 60, 100, 0), &long_frame(0, 0)]));
+        assert_eq!(keys.recv_timeout(Duration::from_millis(500)), Ok(vec![0x90, 60, 100]), "a key is heard at once");
+    }
+    drop(reader);
+
+    let reader = LinkReader::new(pty.path.clone(), |_, _| {}, |_| {}, Duration::ZERO, false, Some(1));
+    wait_open(&reader);
+    let stopping = Instant::now();
+    drop(reader);
+    assert!(stopping.elapsed() < Duration::from_millis(300), "stopping took {:?}", stopping.elapsed());
 }
 
 /// Local Switch off alone: one write, its log line, and nothing else.

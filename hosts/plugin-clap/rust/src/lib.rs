@@ -8,23 +8,31 @@
 //!  - The main thread does not wait for a load: load_state and activate (while a load runs) return at once. State save
 //!    waits for the control thread, except while a load runs: it then writes the state that load came from. init waits for
 //!    the engine to start; destroy for a load in progress to end.
+//!  - Outputs: the main stereo port, then 16 a part can be routed to, declared up front (VST3 and AU mostly cannot change them);
+//!    a host may give buffers for the first ones alone.
 //!  - Notes are played as MIDI by channel, as on the device; note expressions are not used yet.
-//!  - Parameters: the core's fixed list (the universal controls), automatable, IDs stable. Only their values are rescanned,
-//!    after a state load. A value from process() or flush() is played by the core's control thread at its next tick (5 ms),
+//!  - Parameters: the core's fixed list (the universal controls, then the slots learned), automatable, IDs stable. Rescanned:
+//!    their values after a state load, and the names and values when the learned slots change (a learn, a switch). A value from process() or flush() is played by the core's control thread at its next tick (5 ms),
 //!    not at its frame.
+//!  - Offline (clap.render, which clap-wrapper sets from VST3's process mode and AU's OfflineRender): no voice is shed, and
+//!    a block waits for loads, parameters and plugins (#301). A mode change cuts what sounds.
 //!  - Every event of a block plays, however many come: past what a core block takes, the block is cut in more of them, and
 //!    those left at its last frame, or in a block of no frames, play in frames of their own that no one hears.
 //!  - reset cuts every voice and tail at once, and tells the host of no note's end.
 //!  - The transport is followed (#305): the block's, and each transport event at its frame, where the block is cut in two.
 //!    The loop's range and the tempo's change per sample are not passed on: the position and tempo of each block are.
-//!  - Temporary, until the GUI (#304): OSCAIRN_CLAP_PERFORMANCE (a library ID) names the Performance picked at init, and a
-//!    state loaded after that replaces it. OSCAIRN_BUNDLED_PLUGINS is the plugin folder (Config::bundled_plugins).
+//!  - The editor (gui.rs) is Oscairn's UI, on the instance's Session through its control thread. What is changed there marks
+//!    the state dirty; a state save, and an activate, wait for a load begun there.
+//!  - For the test hosts: OSCAIRN_CLAP_PERFORMANCE (a library ID) names the Performance picked at init, and a state loaded
+//!    after that replaces it. OSCAIRN_BUNDLED_PLUGINS is the plugin folder (Config::bundled_plugins).
 #![cfg(unix)] // as the core
+
+mod gui;
 
 use clap_sys::{
     entry::clap_plugin_entry,
     events::*,
-    ext::{audio_ports::*, latency::*, note_ports::*, params::*, state::*, tail::*},
+    ext::{audio_ports::*, gui::CLAP_EXT_GUI, latency::*, note_ports::*, params::*, render::*, state::*, tail::*},
     fixedpoint::{CLAP_BEATTIME_FACTOR, CLAP_SECTIME_FACTOR},
     factory::plugin_factory::{clap_plugin_factory, CLAP_PLUGIN_FACTORY_ID},
     host::clap_host,
@@ -35,13 +43,14 @@ use clap_sys::{
     stream::{clap_istream, clap_ostream},
     version::CLAP_VERSION,
 };
-use oscairn_plugin_core::{Config, HostTransport, Instance, Load, MidiEvent, Parameter, MAX_EVENTS};
+use oscairn_plugin_core::{Config, HostTransport, Instance, Load, MidiEvent, Parameter, MAX_EVENTS, OUTPUTS};
 use std::cell::UnsafeCell;
 use std::ffi::{c_char, c_void, CStr};
 use std::iter::Peekable;
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::ptr::{null, null_mut};
-use std::sync::OnceLock;
+use std::sync::atomic::{AtomicBool, Ordering::*};
+use std::sync::{Arc, OnceLock};
 
 /// The most frames one core block takes: a longer host block is played in slices of it.
 const SLICE: u32 = 1024;
@@ -80,7 +89,9 @@ static DESCRIPTOR: clap_plugin_descriptor = clap_plugin_descriptor {
 struct Shell {
     plugin: clap_plugin,
     host: *const clap_host,
+    editor: UnsafeCell<Option<oscairn_ui::embed::Editor>>, // main thread: the GUI, before the instance whose client it is
     ready: OnceLock<Ready>, // from init on
+    edited: Arc<AtomicBool>, // in the GUI: the host is still to be told
     main: UnsafeCell<Vec<u8>>, // main thread: the state a load in progress came from
     audio: UnsafeCell<Audio>,
 }
@@ -92,6 +103,30 @@ struct Audio {
 struct Ready {
     instance: Instance,
     host_params: *const clap_host_params, // asked for at init: CLAP allows no host calls in create
+    changed: Arc<AtomicBool>, // the learned slots, since the host was last told
+}
+impl Ready {
+    /// Asks the host to read this of the parameters again; on its main thread.
+    fn rescan(&self, host: *const clap_host, what: clap_param_rescan_flags) {
+        // SAFETY: the host's extension, alive as long as it.
+        if let Some(rescan) = unsafe { self.host_params.as_ref() }.and_then(|h| h.rescan) {
+            // SAFETY: the host's call on its main thread.
+            unsafe { rescan(host, what) };
+        }
+    }
+}
+/// The host, for the one call CLAP lets any thread make. It outlives the instance, whose thread makes it.
+struct Callback(*const clap_host);
+// SAFETY: request_callback is thread-safe by CLAP's word.
+unsafe impl Send for Callback {}
+impl Callback {
+    fn request(&self) {
+        // SAFETY: the host outlives the instance.
+        if let Some(request) = unsafe { (*self.0).request_callback } {
+            // SAFETY: as above.
+            unsafe { request(self.0) };
+        }
+    }
 }
 
 /// # Safety
@@ -222,6 +257,35 @@ unsafe fn end_notes(events: *const clap_input_events, out: *const clap_output_ev
     }
 }
 
+/// The worker program that ships beside this module's own binary, in its bundle or folder (#303); empty: none there, so
+/// plugins run in the DAW's process.
+#[cfg(unix)]
+fn worker_beside() -> String {
+    #[repr(C)]
+    struct Found {
+        file: *const c_char,
+        base: *const c_void,
+        name: *const c_char,
+        at: *const c_void,
+    }
+    unsafe extern "C" {
+        fn dladdr(at: *const c_void, found: *mut Found) -> std::ffi::c_int;
+    }
+    let mut found = Found { file: null(), base: null(), name: null(), at: null() };
+    // SAFETY: an address in this module, and the struct dladdr fills.
+    if unsafe { dladdr(std::ptr::from_ref(&DESCRIPTOR).cast(), &mut found) } == 0 || found.file.is_null() {
+        return String::new();
+    }
+    // SAFETY: the loader's own string, as long as the module is loaded.
+    let file = std::path::PathBuf::from(unsafe { CStr::from_ptr(found.file) }.to_string_lossy().into_owned());
+    let beside = std::fs::canonicalize(file).ok().and_then(|f| Some(f.parent()?.join("oscairn-plugin-worker")));
+    beside.filter(|w| w.is_file()).and_then(|w| w.to_str().map(str::to_owned)).unwrap_or_default()
+}
+#[cfg(not(unix))]
+fn worker_beside() -> String {
+    String::new() // the plugin is not built there yet (RFC 0041)
+}
+
 unsafe extern "C" fn init(p: *const clap_plugin) -> bool {
     // SAFETY: the host's plugin, its host alive as long.
     let s = unsafe { shell(p) };
@@ -229,11 +293,21 @@ unsafe extern "C" fn init(p: *const clap_plugin) -> bool {
         // SAFETY: as above.
         let host_params = unsafe { (*s.host).get_extension.map_or(null(), |get| get(s.host, CLAP_EXT_PARAMS.as_ptr())) }.cast();
         let bundled_plugins = std::env::var_os("OSCAIRN_BUNDLED_PLUGINS").unwrap_or_default().into();
-        let instance = Instance::new(Config { max_frames: SLICE, bundled_plugins, ..Config::default() })?;
+        // Set, the engine takes it from there; set but empty, plugins run in the DAW's process.
+        let worker = if std::env::var_os("OSCAIRN_PLUGIN_WORKER").is_some() { String::new() } else { worker_beside() };
+        let changed = Arc::new(AtomicBool::new(false));
+        let tell = |news: &Arc<AtomicBool>| -> Option<Box<dyn Fn() + Send>> {
+            let (host, news) = (Callback(s.host), news.clone());
+            Some(Box::new(move || {
+                news.store(true, Release);
+                host.request();
+            }))
+        };
+        let instance = Instance::new(Config { max_frames: SLICE, bundled_plugins, worker, changed: tell(&changed), edited: tell(&s.edited), ..Config::default() })?;
         if let Some(id) = std::env::var("OSCAIRN_CLAP_PERFORMANCE").ok().filter(|id| !id.is_empty()) {
             instance.pick(&id);
         }
-        s.ready.set(Ready { instance, host_params }).map_err(|_| "initialized twice".into())
+        s.ready.set(Ready { instance, host_params, changed }).map_err(|_| "initialized twice".into())
     })
 }
 unsafe extern "C" fn destroy(p: *const clap_plugin) {
@@ -257,6 +331,23 @@ unsafe extern "C" fn start_processing(_: *const clap_plugin) -> bool {
     true
 }
 unsafe extern "C" fn nothing(_: *const clap_plugin) {}
+/// The callback the core's `changed` or `edited` asked for.
+unsafe extern "C" fn on_main_thread(p: *const clap_plugin) {
+    // SAFETY: the host's plugin, its host alive as long.
+    let s = unsafe { shell(p) };
+    if s.edited.swap(false, AcqRel) {
+        // SAFETY: the host's extension, on its main thread.
+        unsafe {
+            let state: *const clap_host_state = (*s.host).get_extension.map_or(null(), |get| get(s.host, CLAP_EXT_STATE.as_ptr())).cast();
+            if let Some(mark) = state.as_ref().and_then(|h| h.mark_dirty) {
+                mark(s.host);
+            }
+        }
+    }
+    if let Some(ready) = s.ready.get().filter(|r| r.changed.swap(false, AcqRel)) {
+        ready.rescan(s.host, CLAP_PARAM_RESCAN_INFO | CLAP_PARAM_RESCAN_TEXT | CLAP_PARAM_RESCAN_VALUES);
+    }
+}
 unsafe extern "C" fn reset(p: *const clap_plugin) {
     // SAFETY: the host's plugin, on its audio thread between blocks.
     if let Some(i) = unsafe { instance(p) } {
@@ -268,11 +359,19 @@ unsafe extern "C" fn reset(p: *const clap_plugin) {
 unsafe extern "C" fn process(p: *const clap_plugin, block: *const clap_process) -> clap_process_status {
     // SAFETY: the host's plugin and block, on its audio thread.
     let (s, Some(block)) = (unsafe { shell(p) }, unsafe { block.as_ref() }) else { return CLAP_PROCESS_ERROR };
-    // SAFETY: as many output ports as the block says.
-    let out = if block.audio_outputs_count < 1 { None } else { unsafe { block.audio_outputs.as_ref() } };
-    let (Some(ready), Some(out)) = (s.ready.get(), out.filter(|o| o.channel_count >= 2 && !o.data32.is_null())) else { return CLAP_PROCESS_ERROR };
-    // SAFETY: two channels or more (checked).
-    let main = unsafe { [*out.data32, *out.data32.add(1)] };
+    // Each port's two channels, null where the host has none.
+    let mut buses = [[null_mut::<f32>(); 2]; OUTPUTS];
+    if !block.audio_outputs.is_null() {
+        for (at, bus) in buses.iter_mut().enumerate().take(block.audio_outputs_count as usize) {
+            // SAFETY: as many output ports as the block says.
+            let port = unsafe { &*block.audio_outputs.add(at) };
+            if port.channel_count >= 2 && !port.data32.is_null() {
+                // SAFETY: two channels or more (checked).
+                *bus = unsafe { [*port.data32, *port.data32.add(1)] };
+            }
+        }
+    }
+    let (Some(ready), true) = (s.ready.get(), buses.first().is_some_and(|main| main.iter().all(|c| !c.is_null()))) else { return CLAP_PROCESS_ERROR };
     // SAFETY: the audio thread's alone, one block at a time.
     let Audio { slice, transports } = unsafe { &mut *s.audio.get() };
     // SAFETY: null, or the host's for the call; the audio thread's one call at a time.
@@ -314,17 +413,17 @@ unsafe extern "C" fn process(p: *const clap_plugin, block: *const clap_process) 
         if let Some(m) = left.peek().filter(|m| m.frame < start + n) {
             n = m.frame.saturating_sub(start).max(1); // those taken at its frame play one before it
         }
-        let at = main.map(|c| if c.is_null() { c } else { c.wrapping_add(start as usize) });
+        let at = buses.map(|bus| bus.map(|c| if c.is_null() { c } else { c.wrapping_add(start as usize) }));
         // False (silence written): not active yet, behind a load that began before activate.
         // SAFETY: the audio thread's one call at a time; the host's channels of `frames` samples.
-        unsafe { ready.instance.process(at, n, slice.get(..in_slice).unwrap_or_default()) };
+        unsafe { ready.instance.process(&at, n, slice.get(..in_slice).unwrap_or_default()) };
         start += n;
     }
     while left.peek().is_some() {
         let in_slice = take(&mut left, slice, 0, u32::MAX);
         let mut unheard = [0f32; 2];
         // SAFETY: as above; two channels of one frame.
-        unsafe { ready.instance.process(unheard.each_mut().map(std::ptr::from_mut), 1, slice.get(..in_slice).unwrap_or_default()) };
+        unsafe { ready.instance.process(&[unheard.each_mut().map(std::ptr::from_mut)], 1, slice.get(..in_slice).unwrap_or_default()) };
     }
     CLAP_PROCESS_CONTINUE
 }
@@ -347,14 +446,15 @@ fn put(out: &mut [c_char], text: &str) {
 }
 
 unsafe extern "C" fn audio_port_count(_: *const clap_plugin, input: bool) -> u32 {
-    u32::from(!input)
+    if input { 0 } else { OUTPUTS as u32 }
 }
 unsafe extern "C" fn audio_port_get(_: *const clap_plugin, index: u32, input: bool, info: *mut clap_audio_port_info) -> bool {
-    if input || index != 0 {
+    if input || index >= OUTPUTS as u32 {
         return false;
     }
-    let mut port = clap_audio_port_info { id: 0, name: [0; 256], flags: CLAP_AUDIO_PORT_IS_MAIN, channel_count: 2, port_type: CLAP_PORT_STEREO.as_ptr(), in_place_pair: CLAP_INVALID_ID };
-    put(&mut port.name, "Main");
+    let (flags, name) = if index == 0 { (CLAP_AUDIO_PORT_IS_MAIN, "Main".to_owned()) } else { (0, format!("Out {index}")) };
+    let mut port = clap_audio_port_info { id: index, name: [0; 256], flags, channel_count: 2, port_type: CLAP_PORT_STEREO.as_ptr(), in_place_pair: CLAP_INVALID_ID };
+    put(&mut port.name, &name);
     // SAFETY: the host's struct to fill.
     unsafe { info.write(port) };
     true
@@ -383,7 +483,9 @@ fn parameter(id: u32) -> Option<&'static Parameter> {
 unsafe extern "C" fn param_count(_: *const clap_plugin) -> u32 {
     Instance::parameters().len() as u32
 }
-unsafe extern "C" fn param_info(_: *const clap_plugin, index: u32, info: *mut clap_param_info) -> bool {
+unsafe extern "C" fn param_info(p: *const clap_plugin, index: u32, info: *mut clap_param_info) -> bool {
+    // SAFETY: the host's plugin.
+    let name = unsafe { instance(p) }.and_then(|i| i.parameter_name(index));
     let Some(p) = parameter(index) else { return false };
     let mut out = clap_param_info {
         id: p.id,
@@ -395,7 +497,7 @@ unsafe extern "C" fn param_info(_: *const clap_plugin, index: u32, info: *mut cl
         max_value: p.max,
         default_value: p.default,
     };
-    put(&mut out.name, &p.name);
+    put(&mut out.name, name.as_ref().unwrap_or(&p.name));
     put(&mut out.module, p.group);
     // SAFETY: the host's struct to fill.
     unsafe { info.write(out) };
@@ -466,6 +568,14 @@ static LATENCY: clap_plugin_latency = clap_plugin_latency { get: Some(latency) }
 unsafe extern "C" fn tail(_: *const clap_plugin) -> u32 {
     u32::MAX
 }
+unsafe extern "C" fn hard_realtime(_: *const clap_plugin) -> bool {
+    false
+}
+unsafe extern "C" fn render_set(p: *const clap_plugin, mode: clap_plugin_render_mode) -> bool {
+    // SAFETY: the host's plugin.
+    done(|| unsafe { instance(p) }.ok_or("not initialized")?.set_offline(mode == CLAP_RENDER_OFFLINE))
+}
+static RENDER: clap_plugin_render = clap_plugin_render { has_hard_realtime_requirement: Some(hard_realtime), set: Some(render_set) };
 static TAIL: clap_plugin_tail = clap_plugin_tail { get: Some(tail) };
 
 unsafe extern "C" fn state_save(p: *const clap_plugin, stream: *const clap_ostream) -> bool {
@@ -506,10 +616,8 @@ unsafe extern "C" fn state_load(p: *const clap_plugin, stream: *const clap_istre
         i.set_state(&bytes)?; // returns at once; for bytes that are not a state nothing changes
         // SAFETY: the main thread's, which this is.
         unsafe { *s.main.get() = bytes };
-        // SAFETY: the host's extension, alive as long as it.
-        if let Some(rescan) = s.ready.get().and_then(|r| unsafe { r.host_params.as_ref() }).and_then(|h| h.rescan) {
-            // SAFETY: the host's call on its main thread; set_state set the values at once.
-            unsafe { rescan(s.host, CLAP_PARAM_RESCAN_VALUES) };
+        if let Some(ready) = s.ready.get() {
+            ready.rescan(s.host, CLAP_PARAM_RESCAN_VALUES); // set_state set them at once
         }
         Ok(())
     })
@@ -532,6 +640,8 @@ unsafe extern "C" fn extension(_: *const clap_plugin, id: *const c_char) -> *con
         (CLAP_EXT_PARAMS, at(&PARAMS)),
         (CLAP_EXT_LATENCY, at(&LATENCY)),
         (CLAP_EXT_TAIL, at(&TAIL)),
+        (CLAP_EXT_RENDER, at(&RENDER)),
+        (CLAP_EXT_GUI, at(&gui::GUI)),
     ];
     all.iter().find(|(name, _)| *name == id).map_or(null(), |(_, table)| *table)
 }
@@ -559,13 +669,13 @@ unsafe extern "C" fn factory_create(_: *const clap_plugin_factory, host: *const 
         reset: Some(reset),
         process: Some(process),
         get_extension: Some(extension),
-        on_main_thread: Some(nothing),
+        on_main_thread: Some(on_main_thread),
     };
     let audio = UnsafeCell::new(Audio {
         slice: [MidiEvent::default(); MAX_EVENTS],
         transports: [(0, HostTransport::default()); MAX_TRANSPORTS],
     });
-    let s = Box::into_raw(Box::new(Shell { plugin, host, ready: OnceLock::new(), main: UnsafeCell::default(), audio }));
+    let s = Box::into_raw(Box::new(Shell { plugin, host, editor: UnsafeCell::default(), ready: OnceLock::new(), edited: Arc::default(), main: UnsafeCell::default(), audio }));
     // SAFETY: just made, nothing else names it.
     unsafe {
         (*s).plugin.plugin_data = s.cast();

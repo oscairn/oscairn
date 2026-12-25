@@ -17,7 +17,7 @@ impl Chain {
     /// A stereo chain whose plugins render offline.
     pub fn new(rate: f64, block: u32) -> Result<Chain, String> {
         let (mut graph, audio) = Graph::new(rate, block).map_err(|e| e.0)?;
-        graph.set_offline();
+        graph.set_offline(true)?;
         Ok(Chain { graph, audio, nodes: Vec::new(), last_audio: None })
     }
 

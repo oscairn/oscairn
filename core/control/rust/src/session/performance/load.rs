@@ -668,6 +668,24 @@ fn check_ports(list: &Value, expected: &[(u32, u32, u32)]) -> Result<(), String>
     }
     Ok(())
 }
+/// The saved output ports this Session does not have, whose sound goes to the first port here: a Performance opens in the
+/// DAW plugin with its extra outputs (RFC 0047, #302) and one saved there anywhere else. The ports both have must be alike,
+/// and one moved as wide as the first.
+fn outputs_not_here(list: &Value, here: &[(u32, u32, u32)]) -> Result<BTreeSet<u32>, String> {
+    let mut gone = BTreeSet::new();
+    for e in array(list, MAX_AUDIO_CHANNELS)? {
+        fields(e, &["id", "channels", "flags"])?;
+        let (id, channels, flags) = (integer(field(e, "id")?, u32::MAX)?, integer(field(e, "channels")?, u32::MAX)?, integer(field(e, "flags")?, u32::MAX)?);
+        let same = here.iter().find(|p| p.0 == id).or(here.first());
+        if same.is_none_or(|p| (p.1, p.2) != (channels, flags)) {
+            return Err(bad("audio port layout changed"));
+        }
+        if here.iter().all(|p| p.0 != id) {
+            gone.insert(id);
+        }
+    }
+    Ok(gone)
+}
 pub(super) fn check_host_ports(node: &Value, h: &Host) -> Result<(), String> {
     let list = |input| h.ports(input, |p| p.iter().map(|p| (p.id, p.channels, p.flags)).collect::<Vec<_>>());
     check_ports(field(node, "inputs")?, &list(true))?;
@@ -1051,8 +1069,11 @@ fn engine_build(engine: &Engine, current: impl FnOnce() -> String) -> String {
 
 /// documentPlacement: RFC 0045's plugin groups, the group each node of a document is placed in, decided from its audio
 /// wires before any plugin loads (a part's instrument alone, its inserts together, each bus and the master their own);
-/// each load of a document its own groups.
-pub(super) fn document_placement(nodes: &[Value], wires: &[Value]) -> Result<BTreeMap<String, oscairn_engine_core::PlacementGroup>, String> {
+/// each load of a document its own groups. `share`: an instrument with sound assets goes with those of any load that are the
+/// same plugin with the same libraries, and the same samples that are in none (PlacementPolicy::share_samples).
+// shortcut: those of several instances in a DAW then share one worker's audio thread too, and shed together past its time;
+// when that is heard, share the samples' memory between workers instead.
+pub(super) fn document_placement(nodes: &[Value], wires: &[Value], share: bool) -> Result<BTreeMap<String, oscairn_engine_core::PlacementGroup>, String> {
     static LOADS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     let keys = nodes.iter().map(|n| text(n.member("key")).map(str::to_owned)).collect::<Result<Vec<_>, _>>()?;
     let mut audio = Vec::new();
@@ -1062,7 +1083,28 @@ pub(super) fn document_placement(nodes: &[Value], wires: &[Value]) -> Result<BTr
         }
     }
     let load = LOADS.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
-    Ok(oscairn_engine_core::placement_groups(&keys, &audio, &format!("load-{load}/")))
+    let mut groups = oscairn_engine_core::placement_groups(&keys, &audio, &format!("load-{load}/"));
+    for node in nodes.iter().filter(|_| share) {
+        let Some(group) = groups.get_mut(text(node.member("key"))?).filter(|g| g.alone) else { continue };
+        let Some(assets) = node.member("assets") else { continue };
+        let mut samples = BTreeSet::new();
+        for a in array(assets, 65536)? {
+            let (library, path) = (text(a.member("library"))?, text(a.member("path"))?);
+            if !library.is_empty() {
+                samples.insert((library, ""));
+            } else if path.starts_with("sample:") || path.starts_with("waveform:") {
+                samples.insert(("", path)); // by its content's ID; the rest are model items, no samples
+            }
+        }
+        if !samples.is_empty() {
+            use std::hash::{Hash, Hasher};
+            let mut hash = std::hash::DefaultHasher::new(); // of a list that can be long; two that meet share a worker for no gain
+            samples.hash(&mut hash);
+            let plugin = field(node, "plugin")?;
+            group.key = format!("samples/{}/{}/{:016x}", text(plugin.member("id"))?, text(plugin.member("version"))?, hash.finish());
+        }
+    }
+    Ok(groups)
 }
 /// standIn: a node's plugin that is not here, or refused its state, standing in its place (unavailable_plugin.h): its
 /// saved identity, ports, and the parameters the document (`refs`) and its saved snapshot name.
@@ -1271,7 +1313,10 @@ impl Session {
             } else if fades && outgoing.iter().any(|&n| heard(self, n)) {
                 cut = Some(format!("the last Performance's notes could not ring out: with them ringing beside this Performance the device's CPU would not keep up, so they faded out in {ms} ms"));
             }
+            self.let_neighbors_go(&root, keep);
             self.make_room_for(&sharing.estimate, seamless, &sharing.steps.released);
+        } else {
+            self.let_neighbors_go(&root, keep);
         }
         let fresh = self.performance.fresh;
         let mut prepared = None;
@@ -1682,7 +1727,9 @@ impl Session {
         read_ports(field(d, "audioInputs")?)?;
         // The outputs have no flags (as the save writes them).
         let outputs: Vec<(u32, u32, u32)> = self.graph.output_ports().iter().map(|p| (p.id, p.channels, 0)).collect();
-        check_ports(field(d, "audioOutputs")?, &outputs)?;
+        let gone = outputs_not_here(field(d, "audioOutputs")?, &outputs)?;
+        let first_output = outputs.first().map_or(0, |p| p.0);
+        let output_here = |port: u32| if gone.contains(&port) { first_output } else { port };
         // Every required sound asset must resolve before any plugin loads; report all that do not. An optional one missing
         // is a notice: the plugin loads, its resolve failing.
         let mut notices = Vec::new();
@@ -1866,7 +1913,7 @@ impl Session {
         holds.retain(|_, n| fed.contains(n));
         let mut holders = fed;
         // RFC 0045's plugin groups: the group each node's plugin loads in (compute.workers).
-        let placed = document_placement(nodes, array(field(d, "wires")?, MAX_AUDIO_CONNECTIONS)?)?;
+        let placed = document_placement(nodes, array(field(d, "wires")?, MAX_AUDIO_CONNECTIONS)?, self.placement_policy().share_samples)?;
         // The worker processes its loads may start, started together now instead of each at its load; as many fewer as
         // there are instances to take over. Those no load takes are ended with the read.
         struct Spares;
@@ -2662,13 +2709,18 @@ impl Session {
                 }
                 sends.push(send);
             }
+            let saved_output = integer(field(p, "output")?, u32::MAX)?;
+            let output = output_here(saved_output);
+            if output != saved_output {
+                notices.push(format!("{} plays to the first output: there is no output {saved_output} here", text(p.member("name"))?));
+            }
             parts.push(Part {
                 id,
                 name: text(p.member("name"))?.to_owned(),
                 input,
                 chain,
                 splits,
-                output: integer(field(p, "output")?, u32::MAX)?,
+                output,
                 bus,
                 level,
                 pan,
@@ -2784,6 +2836,13 @@ impl Session {
             if w.send != 0 && (w.owner != WireOwner::Part || !parts.iter().any(|p| p.id == w.send)) {
                 return Err(bad("a send wire of an unknown bus"));
             }
+            if w.to == GRAPH_OUTPUT && gone.contains(&w.to_port) {
+                w.to_port = first_output;
+                let same = |x: &Wire| (x.kind, x.owner, x.from, x.from_port, x.to, x.to_port) == (w.kind, w.owner, w.from, w.from_port, w.to, w.to_port);
+                if w.owner == WireOwner::User && wires.iter().any(same) {
+                    continue; // to the first output already
+                }
+            }
             wires.push(w);
         }
         let mut next_wire = 1;
@@ -2791,7 +2850,12 @@ impl Session {
             w.id = next_wire;
             next_wire += 1;
         }
-        let sections = self.read_sections(d, &mut next, &node_of, &parts)?;
+        let mut sections = self.read_sections(d, &mut next, &node_of, &parts)?;
+        for r in sections.scenes.iter_mut().flat_map(|s| s.off_wires.iter_mut().chain(s.wires.iter_mut().map(|m| &mut m.wire))) {
+            if r.to == GRAPH_OUTPUT {
+                r.to_port = output_here(r.to_port);
+            }
+        }
         // Last, once the whole document has been read: the playing instances taken over get their state, so a document
         // refused gives none of them another. One that refuses it, or whose state file is gone, stands in its place
         // silent, in place: the node keeps its ID (#331).
@@ -3118,6 +3182,13 @@ impl Session {
                             || target.scene_from == target.scene_to
                         {
                             return Err(bad("a morph between unknown scenes"));
+                        }
+                    }
+                    "tempo" => {
+                        fields(t, &with(&[]))?;
+                        target.kind = TargetKind::Tempo;
+                        if mc.part != 0 || boolean(field(t, "relative")?)? {
+                            return Err(bad("a tempo target is a Performance control's, and absolute"));
                         }
                     }
                     _ => return Err(bad("invalid control target kind")),
@@ -3726,6 +3797,7 @@ impl Session {
             self.staged = false;
         }
         self.performance.info = std::mem::take(&mut p.info);
+        self.performance.opens += 1;
         self.performance.lock = std::mem::take(&mut p.lock);
         self.clear_history(); // undo does not reach back into another Performance
         self.note_bases();
@@ -3841,12 +3913,55 @@ impl Session {
         }
     }
 
+    /// The entries prepared ahead that an open of `root` does not take go (issue 475): they were read for the Performance that
+    /// was, and the UI names the new neighbors. The instances they alone hold stay kept warm, the nearest the newest, so a
+    /// neighbor named again, or a jump to one, takes them over instead of loading them; memory lets the farthest go first.
+    fn let_neighbors_go(&mut self, root: &Path, keep: bool) {
+        let (now, fresh) = (stamp(root), self.performance.fresh);
+        let takes = |p: &Prepared| !fresh && !keep && p.root == root && p.stamp == now;
+        let mut gone = std::mem::take(&mut self.performance.prepared_more);
+        if !self.performance.prepared.as_deref().is_some_and(takes) {
+            if let Some(next) = self.performance.prepared.take() {
+                gone.insert(0, *next);
+            }
+            self.performance.prepared_opportunistic = false;
+            if let Some(at) = gone.iter().position(takes) {
+                self.performance.prepared_more.push(gone.remove(at));
+            }
+        }
+        let mut unused = Vec::new();
+        for mut p in gone.into_iter().rev() {
+            let mut origins = std::mem::take(&mut p.origins);
+            let hosts: Vec<(Arc<Host>, Option<Loaded>)> = p.next.nodes().map(|(n, x)| (x.host.clone(), origins.remove(&n))).collect();
+            drop(p); // what else holds them: its graph, and the sounds it prepared on playing engines
+            for (host, loaded) in hosts {
+                match loaded {
+                    // As keep_warm keeps a node: one of its own, working, whose engine others cannot be contexts of.
+                    Some(loaded) if Arc::strong_count(&host) == 1 && host.failure().is_empty() && host.effect_resources().is_none() => {
+                        self.performance.warm.push(Free { node: 0, host: Some(host), loaded, keep: false, idle: Instant::now() });
+                    }
+                    _ => unused.push(host),
+                }
+            }
+        }
+        self.end_later(unused);
+        if !self.memory_classes() {
+            let mut over = self.performance.warm.len().saturating_sub(WARM_LIMIT);
+            self.let_go(|_| over > 0 && { over -= 1; true }); // the oldest
+        }
+    }
+
     /// Session::letGo: the instances kept warm that `which` names, oldest first. A worker takes a while to end, so those in
     /// one go on a thread of their own.
     pub(in crate::session) fn let_go(&mut self, mut which: impl FnMut(&Free) -> bool) {
         let (gone, kept): (Vec<Free>, Vec<Free>) = std::mem::take(&mut self.performance.warm).into_iter().partition(|w| which(w));
         self.performance.warm = kept;
-        let later: Vec<Arc<Host>> = gone.into_iter().filter_map(|w| w.host).filter(|h| h.in_worker()).collect();
+        self.end_later(gone.into_iter().filter_map(|w| w.host).collect());
+    }
+
+    /// Instances nothing uses any more ended: those in a worker on a thread of their own.
+    fn end_later(&mut self, hosts: Vec<Arc<Host>>) {
+        let later: Vec<Arc<Host>> = hosts.into_iter().filter(|h| h.in_worker()).collect();
         self.performance.releasing.retain(|t| !t.is_finished());
         if !later.is_empty() {
             // One that cannot start ends them here, as the closure is dropped.
@@ -3942,6 +4057,11 @@ impl Session {
         self.fade();
         self.ring_out();
         self.retire_sounds();
+        // The plugins of the entries prepared ahead do their main-thread work while they wait (issue 475).
+        let performance = &mut self.performance;
+        for p in performance.prepared.as_deref_mut().into_iter().chain(&mut performance.prepared_more) {
+            p.next.service();
+        }
     }
 
     /// parts.cpp's Session::fade: a change over the CPU budget (open's `fades`): the last Performance's ways to the outputs fade
@@ -4046,6 +4166,27 @@ mod tests {
         let pad = r#"{"note":36,"channel":-1,"velocity":0,"pressure":"none"}"#;
         let bank = format!("[{}]", vec![pad; 16].join(","));
         format!(r#"{{"bank":0,"banks":[{}]}}"#, vec![bank; 8].join(","))
+    }
+    #[test]
+    fn instruments_with_the_same_samples_are_placed_together() {
+        let key = |id: &str, assets: &str, share: bool| {
+            let node = format!(r#"[{{"key":"node-1","plugin":{{"id":"{id}","version":"1"}}{assets}}}]"#);
+            let nodes = json::parse(node.as_bytes()).unwrap();
+            let placed = document_placement(array(&nodes, 1).unwrap(), &[], share).unwrap();
+            assert!(placed["node-1"].alone);
+            placed["node-1"].key.clone()
+        };
+        let library = |id: &str, path: &str| format!(r#","assets":[{{"library":"{id}","path":"{path}"}}]"#);
+        let same = |a: &str, b: &str| key("synth", a, true) == key("synth", b, true);
+        assert!(same(&library("piano", "a.wav"), &library("piano", "b.wav")), "one library, whichever of its files");
+        assert!(!same(&library("piano", "a.wav"), &library("drums", "a.wav")));
+        assert!(same(&library("", "sample:1"), &library("", "sample:1")), "a sample by its content's ID");
+        assert!(!same(&library("", "sample:1"), &library("", "sample:2")));
+        assert!(!same(&library("", "org.example.model:m"), &library("", "org.example.model:m")), "a model item is no sample");
+        assert!(!same("", "") && !same(r#","assets":[]"#, r#","assets":[]"#), "with no samples each load has its own");
+        let piano = library("piano", "a.wav");
+        assert_ne!(key("synth", &piano, true), key("other", &piano, true));
+        assert_ne!(key("synth", &piano, false), key("synth", &piano, false), "only where asked for");
     }
     #[test]
     fn shared_group_identity_uses_the_saved_root_path() {

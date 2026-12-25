@@ -174,6 +174,7 @@ pub struct Settings {
     pub backup_holds: Value,
     pub backup_fails: String,
     backup_jobs: Vec<(String, Value, u32, bool)>,
+    pub keep_tempo: bool,
     next_key: u32,
     /// `graph.get` and `performance.info`, for the support file.
     pub graph: Value,
@@ -233,6 +234,7 @@ impl Settings {
             backup_holds: json!({}),
             backup_fails: String::new(),
             backup_jobs: vec![],
+            keep_tempo: false,
             next_key: 1,
             graph: json!({"nodes": []}),
             performance: json!({"id": "", "name": "", "unsaved": false}),
@@ -759,6 +761,16 @@ impl Settings {
                 self.fields(p, &[])?;
                 let list: Vec<Value> = self.libraries.iter().map(|(id, name, items)| json!({"id": id, "name": name, "items": items})).collect();
                 Ok(json!({"libraries": list}))
+            }
+            "settings.keepTempo" => {
+                self.fields(p, &["keep"])?;
+                match p.get("keep") {
+                    None => Ok(json!({"keep": self.keep_tempo})),
+                    Some(to) => {
+                        self.keep_tempo = to.as_bool().ok_or_else(|| refused(-32602, "Expected a boolean"))?;
+                        Ok(json!({"accepted": true, "keep": self.keep_tempo}))
+                    }
+                }
             }
             "transport.get" => {
                 self.fields(p, &[])?;

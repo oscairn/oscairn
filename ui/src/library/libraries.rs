@@ -145,7 +145,8 @@ impl Screen {
     }
 
     pub(super) fn files_open(&mut self, want: Want, ext: &'static str, name: &str, after: After, title: &str, music: bool) {
-        let dir = self.files_dir.clone().unwrap_or_else(|| files::start_dir(music));
+        // The folder last chosen may have been on a drive that is no longer there.
+        let dir = self.files_dir.clone().filter(|d| d.is_dir()).unwrap_or_else(|| files::start_dir(music));
         self.enter(Mode::Files(Files::new(dir, want, ext, name, after, title)));
     }
 

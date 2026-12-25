@@ -52,6 +52,9 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     add_test(NAME devices-fantom-update COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/tests/fantom_update.sh ${CMAKE_CURRENT_SOURCE_DIR}/bundle
         ${PROJECT_SOURCE_DIR}/os/buildroot/board/fantom-bundle/overlay)
     set_tests_properties(devices-fantom-update PROPERTIES TIMEOUT 120)
+    # The system's USB drives in the bundle (#836).
+    add_test(NAME devices-fantom-chroot COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/tests/fantom_chroot.sh ${PROJECT_SOURCE_DIR}/os/buildroot/board/fantom-bundle/overlay)
+    set_tests_properties(devices-fantom-chroot PROPERTIES TIMEOUT 30)
 endif()
 
 if(OSCAIRN_ROLAND_FANTOM0)

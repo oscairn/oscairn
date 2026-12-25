@@ -4,6 +4,7 @@
 //! keyboard (a song opens when it is chosen). No sidebar of setlists and no footer: the bank's slots have all the room
 //! under the bar. Stepping to the previous or next song stays where it was: the page keys and Play's buttons.
 
+use super::setlist_manage::{lines, panel};
 use super::*;
 use crate::{MenuState, Theme};
 use std::time::Duration;
@@ -151,24 +152,23 @@ fn bank_previous_and_next_turn_the_bank_and_open_nothing() {
     assert_eq!((shown(&f), playing(&f)), ((1, 1), vec![3]), "its bank shows");
 }
 
-// A setlist chosen from the dropdown with panel moves only: the bar's cursor on the dropdown, a press opens its list
-// (the shared menu, a border cursor, the one open ticked), the dial moves, nothing is read until the press; Cancel
-// closes it with nothing changed.
+// A setlist chosen in the chooser with panel moves only: the bar's cursor on the first stop, a press opens it (a border
+// cursor, the one open ticked), the dial moves, nothing is read until the press; Cancel closes it with nothing changed.
 #[test]
-fn a_setlist_is_chosen_from_the_dropdown_by_panel_moves() {
+fn a_setlist_is_chosen_by_panel_moves() {
     let mut f = on_setlist("setlist-drop-sets", 12, "list", 1, 5);
     f.navigation(json!({"move:0": 0, "move": 0, "confirm": 0, "cancel": 0}));
     f.navigation(json!({"move:0": 1, "move": 0, "confirm": 0, "cancel": 0})); // E1: the cursor shows on the dropdown
-    assert!(stops(&f)[0].cursor && !menu(&f).get_open(), "the cursor opens nothing");
+    assert!(stops(&f)[0].cursor && !panel(&f).get_open(), "the cursor opens nothing");
     f.navigation(json!({"move:0": 1, "move": 0, "confirm": 1, "cancel": 0})); // ENTER
     f.screen.frame(); // the list is drawn: it holds the rows that fit
-    let rows: Vec<_> = menu(&f).get_rows().iter().collect();
-    assert!(menu(&f).get_open() && menu(&f).get_title() == "Setlist");
-    assert_eq!((rows[0].label.as_str(), rows[0].tick, rows[0].cursor, rows[1].tick), ("Night 1", 1, true, 0), "the one open is ticked, the cursor on the first");
+    let rows = lines(&f);
+    assert!(panel(&f).get_open());
+    assert_eq!((rows[0].0.as_str(), rows[0].1.as_str(), rows[0].3, rows[1].1.as_str()), ("Night 1", "✓", true, ""), "the one open is ticked, the cursor on the first");
     f.navigation(json!({"move:0": 1, "move": 2, "confirm": 1, "cancel": 0})); // the dial, two on
-    assert!(menu(&f).get_rows().row_data(2).unwrap().cursor);
+    assert!(lines(&f)[2].3);
     f.navigation(json!({"move:0": 1, "move": 2, "confirm": 1, "cancel": 1})); // EXIT: closed, the Setlist still shown
-    assert!(!menu(&f).get_open() && f.screen.ui.get_screen() == 1 && stops(&f)[0].text == "Night 1");
+    assert!(!panel(&f).get_open() && f.screen.ui.get_screen() == 1 && stops(&f)[0].text == "Night 1");
     asks_nothing(&mut f, "a dropdown opened, walked and closed");
     f.navigation(json!({"move:0": 1, "move": 2, "confirm": 2, "cancel": 1})); // opened again
     f.navigation(json!({"move:0": 1, "move": 4, "confirm": 2, "cancel": 1}));
@@ -178,10 +178,10 @@ fn a_setlist_is_chosen_from_the_dropdown_by_panel_moves() {
     assert_eq!((get["method"].as_str(), get["params"]["id"].as_str()), (Some("setlists.get"), Some("setlist-drop-sets-3")));
     f.reply(&get, json!({"result": {"setlist": doc("setlist-drop-sets-3", "Night 3", "list", 2, 3)}}));
     let texts: Vec<_> = stops(&f).iter().map(|s| s.text.to_string()).collect();
-    assert_eq!((texts[0].as_str(), texts[1].as_str(), menu(&f).get_open(), slots(&f).len()), ("Night 3", "Set 1  1/2", false, 3));
-    // The setlists past one view of the list are reached by the dial too: the list turns a view.
+    assert_eq!((texts[0].as_str(), texts[1].as_str(), panel(&f).get_open(), slots(&f).len()), ("Night 3", "Set 1  1/2", false, 3));
+    // The setlists past one view of the list are reached by the dial too: the list scrolls. The cursor starts on the one open.
     shell::act(Action::Confirm(None));
-    shell::act(Action::Move { pane: None, by: 11 });
+    shell::act(Action::Move { pane: None, by: 9 });
     shell::act(Action::Confirm(None));
     assert_eq!(f.engine.request()["params"]["id"], "setlist-drop-sets-12", "the last of twelve");
 }
@@ -224,7 +224,7 @@ fn a_bank_is_chosen_from_the_dropdown_by_panel_moves() {
     f.reply(&get, json!({"result": {"setlist": doc("setlist-drop-banks-2", "Night 2", "list", 1, 3)}}));
     shell::act(Action::Confirm(None));
     f.screen.frame();
-    assert_eq!(at(&f), [(false, false), (true, true)], "the setlists' list opens on the one open");
+    assert_eq!(lines(&f)[..2].iter().map(|l| (l.3, l.1 == "✓")).collect::<Vec<_>>(), [(false, false), (true, true)], "the chooser opens on the one open");
 }
 
 fn rgb(c: slint::Color) -> (u8, u8, u8) {
@@ -350,7 +350,7 @@ fn one_bank_and_one_setlist() {
     assert!(!menu(&f).get_open() && shown(&f) == (1, 1));
     shell::act(Action::Move { pane: Some(0), by: -1 });
     shell::act(Action::Confirm(None));
-    assert_eq!(menu(&f).get_rows().row_count(), 1, "one setlist: the dropdown lists it");
+    assert_eq!(panel(&f).get_total(), 1, "one setlist: the chooser lists it");
     asks_nothing(&mut f, "one bank");
 }
 
@@ -520,7 +520,7 @@ fn pictures_of_the_setlist() {
 }
 
 /// Slot `i`'s box in the window's pixels at `scale`: a tile of a grid of four across and `rows` down, or a list row (`rows` 0).
-fn slot_box(f: &Fixture, scale: f32, rows: usize, i: usize) -> (f32, f32, f32, f32) {
+pub(super) fn slot_box(f: &Fixture, scale: f32, rows: usize, i: usize) -> (f32, f32, f32, f32) {
     let t = f.screen.ui.global::<Theme>();
     let (margin, gap) = (t.get_margin(), t.get_gap());
     let top = 48. + margin + t.get_tall_row() + gap;
@@ -567,7 +567,7 @@ fn bands(f: &Fixture, (x, y, w, h): (f32, f32, f32, f32), down: bool) -> Vec<(us
 // the display size and one line, and no name's lines reach the number's chip (the per-tile loop of the test below).
 /// The ink inside a rectangle (x, y, w, h) that is not `fill`, skipping the pixels `skip` says, as its bounds
 /// (left, top, right, bottom; exclusive right and bottom): what is really drawn, not its font box.
-fn ink(f: &Fixture, (x, y, w, h): (f32, f32, f32, f32), fill: (u8, u8, u8), skip: impl Fn(usize, usize) -> bool) -> Option<(usize, usize, usize, usize)> {
+pub(super) fn ink(f: &Fixture, (x, y, w, h): (f32, f32, f32, f32), fill: (u8, u8, u8), skip: impl Fn(usize, usize) -> bool) -> Option<(usize, usize, usize, usize)> {
     let mut b: Option<(usize, usize, usize, usize)> = None;
     for py in y as usize..(y + h) as usize {
         for px in x as usize..(x + w) as usize {

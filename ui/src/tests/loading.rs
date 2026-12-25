@@ -101,6 +101,9 @@ fn a_switch_shows_the_chip_with_the_name_and_no_banner() {
     assert!(opening(&f).iter().all(|o| !o));
     let prepare = f.engine.request();
     assert_eq!(prepare["method"], "performance.prepare", "the next one prepared");
+    f.reply(&prepare, ok()); // it does not fit beside this one, nor does the previous
+    let prepare = f.engine.request();
+    assert_eq!(prepare["method"], "performance.prepare", "and the previous");
     f.reply(&prepare, ok());
     // Nothing moves any more: no frame, no animation, no request, not even a tick of the watchdog.
     f.screen.frame();
@@ -171,8 +174,8 @@ fn a_load_far_past_its_usual_says_so_in_plain_words() {
 fn a_request_nothing_explains_gets_the_slow_to_answer_banner() {
     let mut f = on_setlist("loading-silent");
     shell::wait_limits(Duration::from_secs(30), Duration::from_millis(300));
-    f.screen.ui.global::<SetlistState>().invoke_tapped_stop(0); // the setlists' dropdown
-    f.screen.ui.global::<crate::MenuState>().invoke_tapped(1); // Saturday
+    f.screen.ui.global::<SetlistState>().invoke_tapped_stop(0); // the setlist chooser
+    f.screen.ui.global::<crate::SetlistPanelState>().invoke_tapped(1); // Saturday
     let get = f.engine.request();
     assert_eq!(get["method"], "setlists.get");
     assert_eq!((loading(&f), banner(&f)), (String::new(), String::new()), "a read is no wait the player expects");

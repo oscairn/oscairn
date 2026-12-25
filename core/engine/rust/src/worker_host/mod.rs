@@ -70,6 +70,9 @@ pub struct PlacementPolicy {
     pub hosts: u32,
     pub chain: bool,
     pub own_host: std::collections::BTreeSet<String>,
+    /// With `chain`: the instruments of one plugin that use the same sample libraries or samples go to one worker, whichever Session
+    /// loads them, so that its cache holds the samples once (a DAW's instances, #303).
+    pub share_samples: bool,
 }
 
 impl Default for PlacementPolicy {
@@ -83,6 +86,7 @@ impl Default for PlacementPolicy {
             hosts: 0,
             chain: false,
             own_host: std::collections::BTreeSet::new(),
+            share_samples: false,
         }
     }
 }
@@ -348,6 +352,7 @@ struct Failure {
     blamed: u32,    // the worker's index of the node a crash or hang is put down to (u32::MAX: none), read as it failed
     text: String,   // failureText
     reason: String, // the supervisor's
+    count: u64,     // the times it failed
 }
 /// The supervisor's (superviseMutex).
 #[derive(Default)]
@@ -430,6 +435,8 @@ fn say(line: &str) {
     }
 }
 const MAX_RESTARTS: usize = 3;
+/// A block's time, and the hang limit, of what renders offline.
+const OFFLINE_NS: i64 = 10_000_000_000;
 const MIB64: u64 = 64 << 20;
 
 impl Process {
@@ -465,7 +472,7 @@ impl Process {
             bell_event,
             failure: Mutex::new(Failure { blamed: u32::MAX, ..Default::default() }),
             broken: AtomicBool::new(false),
-            hang_limit_ns: if offline { 10_000_000_000 } else { 250_000_000 },
+            hang_limit_ns: if offline { OFFLINE_NS } else { 250_000_000 },
             budget_ns: AtomicI64::new(0),
             block: AtomicU32::new(0),
             last_block: AtomicU32::new(0),
@@ -552,7 +559,7 @@ impl Process {
     pub fn retime(&self, n: u32) {
         self.block.store(n, SeqCst);
         if self.offline {
-            self.budget_ns.store(10_000_000_000, SeqCst);
+            self.budget_ns.store(OFFLINE_NS, SeqCst);
             return;
         }
         let o = self.allowance_override_ns.load(Relaxed);
@@ -660,6 +667,7 @@ impl Process {
             let mut f = lock(&self.failure);
             f.reason = why.clone();
             f.text = why.clone();
+            f.count += 1;
         }
         self.say_failed(&why);
         self.failed.store(true, SeqCst);
@@ -883,11 +891,17 @@ impl Process {
             f.text.clone()
         }
     }
+    /// The times it failed, and why the last time; kept when it plays again.
+    pub fn failures(&self) -> (u64, String) {
+        let f = lock(&self.failure);
+        (f.count, f.reason.clone())
+    }
     pub fn fail(&self, why: &str) {
         {
             let mut f = lock(&self.failure);
             f.reason = why.into();
             f.text = why.into();
+            f.count += 1;
         }
         self.say_failed(why);
         self.failed.store(true, SeqCst);
@@ -1370,11 +1384,17 @@ impl Process {
     fn move_out(&self, list: &mut Vec<NodePtr>, engine: &Arc<Engine>) {
         let Ok(own) = Process::new(&self.program, self.rate(), self.frames, self.offline, self.policy_limit) else { return };
         own.generation.store(self.generation.load(SeqCst) + 1, SeqCst); // its nodes start afresh, faded in
+        own.assets.store(self.assets.load(SeqCst), SeqCst); // or a sampler comes back with no samples
+        *lock(&own.items) = *lock(&self.items);
         {
-            let reason = lock(&self.failure).reason.clone();
+            let (reason, count) = {
+                let f = lock(&self.failure);
+                (f.reason.clone(), f.count)
+            };
             let mut f = lock(&own.failure);
             f.reason = reason.clone();
             f.text = reason;
+            f.count = count;
         }
         own.failed.store(true, SeqCst);
         {

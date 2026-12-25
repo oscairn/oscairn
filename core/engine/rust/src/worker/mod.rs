@@ -1469,8 +1469,14 @@ impl<const H: u8> Worker<H> {
             }
             RECONFIGURE => {
                 let rate = r.f64().map_err(f)?;
-                self.rate = rate; // and the plugins loaded later load at it
-                self.node(index)?.host.reconfigure(rate, self.frames)?;
+                // The rendering mode after the rate: a change of that alone.
+                if r.at < r.data.len() {
+                    let offline = r.u8().map_err(f)? != 0;
+                    self.node(index)?.host.set_offline(offline)?;
+                } else {
+                    self.rate = rate; // and the plugins loaded later load at it
+                    self.node(index)?.host.reconfigure(rate, self.frames)?;
+                }
             }
             _ => return Err(Failure::runtime("Unknown worker request")),
         }

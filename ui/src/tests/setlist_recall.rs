@@ -170,12 +170,23 @@ fn a_typed_bank_and_number_opens_the_slot() {
     asks_nothing(&mut f, "no number");
 }
 
-// Manage's Go to, by panel moves and presses alone: the keyboard opens on its digits, the cursor on 1.
+// The setlist chooser's Go to, by panel moves and presses alone: the keyboard opens on its digits, the cursor on 1.
 #[test]
 fn go_to_opens_a_slot_without_touch() {
     let mut f = on_setlist("recall-goto", 1, "grid", 3, 12);
     shell::set_text_on_screen(true);
-    super::setlist_manage::manage(&mut f, "Slots", "Go to...");
+    let mut panel = Panel::new(&mut f);
+    f.screen.ui.global::<SetlistState>().invoke_tapped_stop(0);
+    f.screen.frame();
+    assert!(super::setlist_manage::panel(&f).get_open());
+    for key in ["bank", "number:3"] {
+        panel.press(&mut f, key);
+    }
+    asks_nothing(&mut f, "a numbered button under the setlist chooser");
+    shell::key("1");
+    assert!(!f.screen.ui.global::<crate::KeyboardState>().get_open(), "a digit under the setlist chooser");
+    super::setlist_manage::chooser(&mut f, "Go to...");
+    assert!(!super::setlist_manage::panel(&f).get_open(), "the chooser closed");
     let label = |f: &Fixture| f.screen.ui.global::<crate::KeyboardState>().get_keys().iter().find(|k| k.cursor).map(|k| k.label.to_string());
     assert_eq!(label(&f).as_deref(), Some("1"));
     shell::act(Action::Move { pane: None, by: 1 });

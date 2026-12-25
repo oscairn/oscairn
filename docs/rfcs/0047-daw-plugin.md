@@ -13,17 +13,17 @@ of u-he and Bitwig. Oscairn is not affiliated with or endorsed by any of them.
 Checked when built and tested; the sections below say how.
 
 - [x] 1. Wrapper core around one Performance (#293)
-- [ ] 2. CLAP format (#294): built and tested in the build tree (Oscairn.clap: notes and MIDI, main stereo out, state, the universal controls as automatable parameters); clap-validator 0.4.1 passes (Linux); a run in a real CLAP host is left; learn waits for step 6, the editor for step 12, the Linux and macOS installs for step 14
+- [ ] 2. CLAP format (#294): built and tested in the build tree (Oscairn.clap: notes and MIDI, main stereo out, state, the universal controls as automatable parameters); clap-validator 0.4.1 passes (Linux); a run in a real CLAP host is left; learn waits for step 6, the Linux and macOS installs for step 14
 - [ ] 3. VST3 format (#295): Oscairn.vst3 through clap-wrapper (`OSCAIRN_DAW_FORMATS`) on macOS and Linux, around the C++ CLAP shell and the Rust one, passing the VST 3 SDK's validator and a test host that plays a Performance, automates it and restores its state; Windows waits for the core's port (RFC 0041); a run in a real VST3 host is left
 - [ ] 4. AU format (#296): Oscairn.component (AU v2) through clap-wrapper on macOS, around either shell, checked by auval in CI and by the same test host; a run in Logic Pro is left
 - [ ] 5. AAX format, after the first public release if need be (#297)
-- [ ] 6. Parameter slots and learn (#298)
-- [ ] 7. Performance switching with slot handling (#299)
-- [ ] 8. Project state save and collect (#300)
-- [ ] 9. Offline render without shedding (#301)
-- [ ] 10. Output buses and routing (#302)
-- [ ] 11. Out-of-process workers and shared samples (#303)
-- [ ] 12. Embedded UI (#304)
+- [ ] 6. Parameter slots and learn (#298): built and tested in the Rust core and CLAP shell; turning learn on waits for the editor (step 12)
+- [ ] 7. Performance switching with slot handling (#299): built and tested in the Rust core; the editor shows the warning (step 12)
+- [ ] 8. Project state save and collect (#300): built and tested in the Rust core; the editor shows what is missing and offers to collect (step 12), a run in a real host is left
+- [ ] 9. Offline render without shedding (#301): built and tested in the Rust core and CLAP shell, and through VST3's and AU's own offline flags on macOS; a bounce in a real host is left
+- [ ] 10. Output buses and routing (#302): built and tested in the Rust core and CLAP shell; choosing a part's out waits for the editor (step 12), a run in a real host is left
+- [ ] 11. Out-of-process workers and shared samples (#303): built and tested in the Rust core and CLAP shell, the worker ships in the bundles; the editor shows a crashed plugin (step 12), a run in a real host, a sandboxed one too, is left
+- [ ] 12. Embedded UI (#304): built in the Rust CLAP shell and tested in a host's window on macOS and X11, where a Performance is picked in it, and a plugin's own window opens on X11. Left: a plugin's own window on macOS, from its worker (step 11), not tried yet; Windows, which waits for the core's port (RFC 0041), its view written; a run in real hosts, VST3's and AU's too
 - [ ] 13. Host tempo and transport (#305): built and tested in the Rust core and CLAP shell; the C++ ones, which ship until RFC 0049's flip, do not follow the host; a run in a real host is left
 - [ ] 14. CI and release builds of the formats (#306): the macOS dmg and the Linux tarballs carry them, each checked ([releasing](../releasing.md#the-daw-plugin)); signing and notarization are written and wait for the owner's secrets, so not tried; Windows waits for the core's port (RFC 0041), the installer is #292
 
@@ -60,10 +60,17 @@ stable IDs:
   so reaching a plugin parameter from the DAW stays one step.
 - Learned slots are saved with the Performance.
 
-The pool size is fixed in step 6 (the first proposal was 256). Built so far (#294): 19 slots, IDs 0 to 18:
+The pool is 256 parameters, IDs 0 to 255, announced once. IDs 0 to 18 are the universal controls (#294):
 Knob 1 to 8, Slider 1 to 8 (the faders: part levels by default), the pitch and mod wheels, and Scene (stepped,
 0 for none, N for the Performance's Nth scene). The DAW's value plays at once, without the panel controls'
 pickup, and the values are saved in the state.
+
+IDs 19 to 255 are for learn (#298), named "Slot 20 (unassigned)" and on until learned, then "Slot 20: Lead Level" after
+the part and its parameter. While learn is on, a parameter whose gesture begins in a plugin (its editor's knob
+grabbed) takes the first slot free in every Performance of the project, so no slot plays two of them. A parameter
+that has a slot keeps it. The DAW's value plays the parameter without becoming an undo step, and a
+control moved in the plugin shows on its slot. A parameter a plugin changes without a gesture is not learned.
+The CLAP shell asks the host to read names and values again (a rescan of both); the IDs and ranges never change.
 
 ### Switching Performances
 
@@ -74,16 +81,35 @@ pickup, and the values are saved in the state.
   selected again.
 - The editor warns before a switch that would leave automated learned slots unassigned.
 
+The core keeps every Performance's learned slots in the project state, by Performance ID (#299). A slot counts as
+automated once the DAW has moved it. `Instance::unassigned_by` names the slots a pick would leave so, for
+the editor to ask with. After a switch back a slot has the Performance's value until the DAW moves it.
+
 ### What the project saves
 
 The project saves the whole Performance. Packages and samples are referenced by ID and version,
 not embedded. On load the plugin reports what is missing and offers to collect what the project
 uses into one place, like Kontakt's references, "save with samples" and missing-files search.
 
+The state keeps the version of each sample library beside the Performance, whose document has only the ID. After a load
+the status lists each plugin, sample library, sample and model item that is not here, by ID and version, why, and the
+name where the document has one. A plugin that is not here is silent and keeps its place and state; a sample a plugin
+cannot play without fails the load. The project's bytes are then kept and saved back as they came, so that opening a
+project on the wrong machine loses nothing.
+
+`Instance::collect` writes one new `.olib` file, the export the Library app makes and installs (RFC 0050): the
+Performance as it is now, its plugins' builds, its samples and sounds, and says what it had to leave out. Once that is
+installed, a project opened again finds everything by ID and content. The plugin installs nothing itself.
+
 ### Offline bounce
 
 When the DAW renders faster than real time, voice shedding and load limits are off, so a bounce
 sounds like playback on a machine that is not loaded.
+
+The host says so in each format's own way: CLAP's render extension, VST3's process mode, AU's OfflineRender. Until it
+says real time again, the voice budget and the load guard are off, the plugins are told they render offline, in the
+DAW's process and in workers, and a block waits for what it needs: a Performance still loading, a value the DAW just
+moved, a slow plugin. The change of mode cuts what sounds at that moment. An LV2 plugin keeps the mode it was loaded in.
 
 ### Outputs
 
@@ -91,10 +117,20 @@ MIDI comes in by part channel. Audio: a main stereo out plus a fixed set of 16 o
 outs, declared up front because VST3 and AU mostly cannot change ports after load. Each part can
 be routed to one of them.
 
+The Rust plugin declares Main and Out 1 to Out 16. A part routed to an out is heard there alone, and the
+Performance in the project keeps the routing. An out the host gives no buffer for is played and not heard.
+A Performance opens whatever outs it was saved with: a part whose out is not there, as in a Performance
+saved in the plugin and opened on the device, plays to the first one, and the load says so.
+
 ### Inside the DAW's process
 
-- Plugin workers stay out of process, so a crashing plugin cannot take the DAW down.
-- Sample loading is shared between instances, to save memory.
+- Plugin workers stay out of process, so a crashing plugin cannot take the DAW down. The worker program ships beside
+  the plugin's own binary; where it is not there, the plugins run in the DAW's process. A worker that fails is silent and
+  started again by itself, and the instance's status names its plugins and why.
+- Sample loading is shared between instances, to save memory: the instruments of one plugin and version that use the same
+  sample libraries or samples run in one worker process, whichever instance loaded them, and its cache holds each sample
+  once. They share that worker's audio thread and its crash too; the one that crashed it gets a worker of its own. With
+  no worker the plugin's own cache in the DAW's process does it.
 - The plugin follows the host's tempo and transport. Every plugin of the Performance gets the
   host's tempo, time signature, position and play state in place of the Performance's own, from
   the frame the host gives them at; between two of them the position moves on at the tempo. A
@@ -115,6 +151,20 @@ be routed to one of them.
 
 The Rust UI is embedded in the DAW's window, scaling with it ([RFC 0019](0019-adaptive-ui.md)).
 Plugins that draw their own editors open them in their own windows, as in the host.
+
+- It is the desktop's UI, with the Performance, Library and Settings apps ([rust-ui](../rust-ui.md#in-a-daw)),
+  one for each instance, a client of the instance's Session through a control socket in the instance's
+  private folder. The instance's control thread answers it; the audio thread has no part in it.
+- It opens on the Library until a Performance is picked, then on that Performance.
+- What is changed in it marks the DAW's project as changed; what the DAW automates does not. An open
+  Performance replaces a saved one that did not open, which the project otherwise keeps as it came.
+- The DAW's window sizes it freely, down to 900 by 620. macOS and Windows windows, and X11 on Linux: a
+  Wayland desktop shows it through its Xwayland, as CLAP embeds no Wayland windows.
+- The DAW keeps its keys, the space bar among them. The editor takes the ones that move through lists
+  (arrows, Page Up and Down, Home, End, Return, Escape, Backspace, Tab), and every key while a name is
+  typed or the keys play its piano. Command, and Control on Linux and Windows, are always the DAW's.
+- A plugin's own window is a plugin in the DAW's process's on Linux. On macOS only a plugin in a worker
+  has one: AppKit is the DAW's main thread's, which the engine is not on.
 
 ### Formats and licenses
 

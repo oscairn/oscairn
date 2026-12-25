@@ -50,7 +50,15 @@ check_linux() { # BINARY
 	exported=$(nm -D --defined-only "$1" | awk '{print $NF}')
 }
 
+sign() { # FILE... on macOS, ad hoc without an identity
+	if [ "${OSCAIRN_SIGN_IDENTITY:--}" = - ]; then codesign --force --sign - "$@"
+	else codesign --force --sign "$OSCAIRN_SIGN_IDENTITY" --options runtime --timestamp "$@"
+	fi
+}
+
 system=$(uname -s)
+worker=$build/core/oscairn-plugin-worker
+[ -x "$worker" ] || fail "the build left no $worker"
 [ ! -e "$out" ] || fail "$out is already there"
 mkdir -p "$out"
 case $system in
@@ -66,9 +74,11 @@ for format in $formats; do
 	cp -R "$built" "$plugin"
 	if [ "$system" = Darwin ]; then
 		check_macos "$plugin" "$format"
-		if [ "${OSCAIRN_SIGN_IDENTITY:--}" = - ]; then codesign --force --sign - "$plugin"
-		else codesign --force --sign "$OSCAIRN_SIGN_IDENTITY" --options runtime --timestamp "$plugin"
-		fi
+		# The worker its plugins run in, out of the DAW's process: the shell looks beside its own binary (#303). It loads
+		# other developers' plugins, so it has the app's entitlements.
+		cp "$worker" "$plugin/Contents/MacOS/"
+		sign --entitlements "$here/release-macos.entitlements" "$plugin/Contents/MacOS/oscairn-plugin-worker"
+		sign "$plugin"
 		codesign --verify --strict "$plugin"
 	else
 		binary=$plugin
@@ -76,6 +86,11 @@ for format in $formats; do
 		[ -f "$binary" ] || fail "$plugin has no $binary"
 		strip "$binary"
 		check_linux "$binary"
+		beside=$(dirname "$binary")/oscairn-plugin-worker # as above; Oscairn.clap is a file, so it ships beside it
+		cp "$worker" "$beside"
+		strip "$beside"
+		missing=$(ldd "$beside" | grep 'not found' || true)
+		[ -z "$missing" ] || fail "$beside needs a library that is not there: $missing"
 	fi
 	for entry in $(entries "$format"); do
 		echo "$exported" | grep -qx "$entry" || fail "$plugin does not export $entry"

@@ -61,7 +61,7 @@ fn sysex_arrives_in_order_byte_for_byte_at_its_sample_and_over_limit_messages_ar
         for block in [256usize, 37] {
             let at = format!("{name}, {block}-sample blocks: ");
             let mut g = GraphRig::new(48000.0, block as u32)?;
-            g.graph.set_offline();
+            g.graph.set_offline(true)?;
             g.sends = Some(Some(still_transport()));
             let (source, echo) = (g.graph.add(&fixture, "org.oscairn.test.sysex-source")?, g.graph.add(&fixture, "org.oscairn.test.sysex-echo")?);
             assert!([source, echo].iter().all(|n| g.host(*n).takes_sysex() && g.host(*n).emits_sysex()), "{at}plugins with MIDI note ports take and send SysEx");
@@ -107,7 +107,7 @@ fn a_pool_exists_only_where_sysex_can_go() -> Res {
     for (name, worker, hosts) in placements().into_iter().filter(|p| p.2 == 0) {
         place(&worker, hosts);
         let mut g = GraphRig::new(48000.0, 256)?;
-        g.graph.set_offline();
+        g.graph.set_offline(true)?;
         let (d, synth) = (g.graph.add(&delay, "org.oscairn.delay")?, g.graph.add(&kick, "org.kick.test.synth")?);
         assert!(!g.host(d).takes_sysex() && !g.host(d).emits_sysex(), "{name}: a plugin without a note port neither takes nor sends SysEx");
         assert!(g.host(synth).takes_sysex() && !g.host(synth).emits_sysex(), "{name}: one with a MIDI note input and no note output takes it and sends none");

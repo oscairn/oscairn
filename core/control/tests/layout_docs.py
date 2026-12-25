@@ -157,4 +157,14 @@ assert refused(knob_widget([[0], [-1]])), 'a negative knob parameter index is re
 assert refused(knob_widget([[0], [128]])), 'a knob parameter index past 127 is refused'
 assert refused(knob_widget([[0], [0]] * 33)), 'more than 64 knob entries is refused'
 
+# A page's own screen knobs (#473): parameters with an optional label, on a version 2 page of elements.
+own = {**leaf, 'knobs': [{'parameter': stepper['parameter'], 'label': 'Key'}, {'parameter': {'id': 3}}]}
+v2 = {**base, 'version': 2}
+assert refused({**v2, 'pages': [own]}) == [], refused({**v2, 'pages': [own]})
+assert refused({**v2, 'pages': [{'id': 'a', 'pages': [own]}]}) == [], 'a nested page has its own knobs'
+assert refused({**base, 'pages': [own]}), 'a version 1 page with knobs is refused'
+assert refused({**v2, 'pages': [{'id': 'a', 'pages': [leaf], 'knobs': own['knobs']}]}), 'knobs on a page of pages are refused'
+for bad in ([], own['knobs'] * 33, [{'label': 'Key'}], [{**own['knobs'][0], 'at': 1}]):
+    assert refused({**v2, 'pages': [{**leaf, 'knobs': bad}]}), bad
+
 print('PASSED')

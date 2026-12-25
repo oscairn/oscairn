@@ -580,36 +580,10 @@ impl Graph {
         while self.exchange.pause_inside.load(SeqCst) {
             std::thread::yield_now();
         }
-        let mut done = std::collections::BTreeSet::new();
-        let mut failed = String::new();
-        let mut follow = |host: &Arc<Host>| {
-            let host = host.context().map_or_else(|| host.clone(), |c| c.engine.host.clone());
-            if !done.insert(Arc::as_ptr(&host) as usize) {
-                return;
-            }
-            if let Err(e) = host.reconfigure(rate, self.max_frames) {
-                let name = host.descriptor(|d| d.name.to_string_lossy().into_owned());
-                if !failed.is_empty() {
-                    failed.push_str("; ");
-                }
-                failed.push_str(&name);
-                failed.push_str(": ");
-                failed.push_str(&e.message);
-            }
-        };
-        for node in self.hosts.values() {
-            follow(&node.host);
-        }
-        for host in &self.removed {
-            follow(host);
-        }
+        let failed = self.each_plugin(|host| host.reconfigure(rate, self.max_frames));
         self.rate = rate;
         self.exchange.rate.store(rate.to_bits(), Release);
-        if failed.is_empty() {
-            Ok(())
-        } else {
-            Err(format!("Not at the new sample rate: {failed}"))
-        }
+        failed.map_err(|failed| format!("Not at the new sample rate: {failed}"))
     }
     pub fn output_ports(&self) -> &[Port] {
         &self.outputs
@@ -1243,9 +1217,29 @@ impl Graph {
         Ok(next)
     }
 
-    /// ProcessingMode::Offline for the plugins it loads from now on.
-    pub fn set_offline(&mut self) {
-        self.offline = true;
+    /// Whether its plugins render offline (ProcessingMode), those it holds and those it loads from now on.
+    pub fn offline(&self) -> bool {
+        self.offline
+    }
+    /// Between blocks. On a failure the others follow, and what failed is named.
+    pub fn set_offline(&mut self, offline: bool) -> Result<(), String> {
+        self.offline = offline;
+        self.each_plugin(|host| host.set_offline(offline)).map_err(|failed| format!("Not in the new rendering mode: {failed}"))
+    }
+    /// `change` made to each plugin the graph holds, once however many nodes it plays; the failures by the plugins' names.
+    fn each_plugin(&self, change: impl Fn(&Host) -> Result<(), oscairn_clap_host::Failure>) -> Result<(), String> {
+        let mut done = std::collections::BTreeSet::new();
+        let mut failed = Vec::new();
+        for host in self.hosts.values().map(|n| &n.host).chain(&self.removed) {
+            let host = host.context().map_or_else(|| host.clone(), |c| c.engine.host.clone());
+            if !done.insert(Arc::as_ptr(&host) as usize) {
+                continue;
+            }
+            if let Err(e) = change(&host) {
+                failed.push(format!("{}: {}", host.descriptor(|d| d.name.to_string_lossy().into_owned()), e.message));
+            }
+        }
+        if failed.is_empty() { Ok(()) } else { Err(failed.join("; ")) }
     }
 
     /// Graph::setAssets: where the plugins it loads from now on resolve sound assets (none: they cannot), and those it

@@ -12,6 +12,7 @@ use super::{Part, Session, SPLIT_MARK};
 use clap_sys::ext::params::{CLAP_PARAM_IS_MODULATABLE, CLAP_PARAM_IS_READONLY, CLAP_PARAM_IS_STEPPED};
 use oscairn_engine_core::graph::{curve_shape, ControlCurve, ControlTarget, ControlTargets, Graph, Host, GAIN_MUTE, GRAPH_INPUT, GRAPH_OUTPUT};
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::atomic::Ordering::SeqCst;
 use std::sync::Weak;
 
 /// MacroTarget::Kind, as the control protocol names them (kindName).
@@ -24,7 +25,11 @@ pub enum TargetKind {
     Macro,
     Morph,
     SendLevel,
+    /// The transport's tempo, its range TEMPO_RANGE (#471): only a control of the Performance's own.
+    Tempo,
 }
+/// The BPM a tempo target's 0 and 1 are: every tempo the transport takes.
+pub const TEMPO_RANGE: (f64, f64) = (1.0, 1000.0);
 /// MacroTarget::Curve, in curveKinds' order.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub enum Curve {
@@ -269,7 +274,7 @@ pub(super) fn lane_faders(macros: &[Macro]) -> BTreeSet<(u32, u32)> {
                 TargetKind::Macro => pending.push(t.macro_id),
                 TargetKind::PartLevel | TargetKind::PartMute => _ = out.insert((t.part, 0)),
                 TargetKind::SendLevel => _ = out.insert((t.part, t.bus)),
-                TargetKind::Parameter | TargetKind::Morph => {}
+                TargetKind::Parameter | TargetKind::Morph | TargetKind::Tempo => {}
             }
         }
     }
@@ -520,6 +525,10 @@ impl Drive for SessionDrive<'_> {
                 }
             }
             TargetKind::Morph => s.morph_scenes(t.scene_from, t.scene_to, v)?,
+            TargetKind::Tempo => {
+                let (low, high) = TEMPO_RANGE;
+                s.set_tempo((((high - low).mul_add(v, low)) * 100.0).round() / 100.0)?; // hundredths of a BPM
+            }
             TargetKind::Macro => {} // drive's own
         }
         Ok(())
@@ -565,6 +574,7 @@ impl Session {
             }
             TargetKind::Macro => self.controls.list.iter().find(|m| m.id == t.macro_id).map_or(0.0, |m| m.value),
             TargetKind::Morph => 0.0,
+            TargetKind::Tempo => (self.shared.tempo.load(SeqCst) - TEMPO_RANGE.0) / (TEMPO_RANGE.1 - TEMPO_RANGE.0),
         })
     }
 
@@ -655,6 +665,14 @@ impl Session {
                     }
                     self.find_scene(t.scene_from)?;
                     self.find_scene(t.scene_to)?;
+                }
+                TargetKind::Tempo => {
+                    if owner != 0 {
+                        return Err("a part's control targets only the part's plugins, sends and controls".into());
+                    }
+                    if t.relative {
+                        return Err("a tempo target is absolute".into());
+                    }
                 }
                 TargetKind::Macro => {
                     if owner != 0 && self.find_macro(t.macro_id)?.part != owner {

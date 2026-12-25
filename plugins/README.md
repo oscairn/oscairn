@@ -7,7 +7,7 @@ for build commands and the contracts for a new plugin.
 | Plugin | Source | Demonstrates |
 | --- | --- | --- |
 | Basic Synth | [basic_synth.cpp](basic-synth/basic_synth.cpp) | Polyphonic instrument, sample-timed parameters/expression, native sound contexts, channel parts and per-voice output buses, pitch bend and the mod wheel, `oscairn.ui` hints with roles |
-| Step Sequencer | [step_sequencer.cpp](step-sequencer/step_sequencer.cpp) | Note-only source, transport timing, editable steps and parameter-lock lanes |
+| Step Sequencer | [lib.rs](step-sequencer/rust/src/lib.rs), in Rust | Note-only source, transport timing, editable steps and parameter-lock lanes |
 | LFO | [lfo.cpp](lfo/lfo.cpp) | A modulator with no sound: a MODULATE param-target lane to parameters and controls, free or transport-synced rate, `oscairn.ui` hints |
 | Motion Sequencer | [lib.rs](motion-sequencer/src/lib.rs) | One lane of a motion sequence, in Rust on the [SDK](../sdk/rust/README.md): a SET param-target lane to parameters and controls, at the tempo or free, starting with the notes |
 | Test Sampler | [test_sampler.cpp](../core/engine/tests/test_sampler.cpp), built for the tests, not installed or bundled | A stand-in for the Oscairn Sampler (its own repository): one WAV per sound named by an SFZ-shaped patch, resolved through the asset store, held in memory and played from its start, with the library, folder and file saved in its state |
@@ -93,9 +93,7 @@ normal audio routes. This preserves serial dependency ordering even when sibling
 an engine. `effects.resources` reports memory/capacity and whether history remains.
 See [RFC 0007](../docs/rfcs/0007-effect-contexts.md) for retirement and measurements.
 
-## Step Sequencer 0.2.0
-
-It is moving to a repository of its own (#441). The host's tests use a copy of it, `core/engine/tests/test_sequencer.cpp`.
+## Step Sequencer 0.2.1
 
 Two tracks and A/B patterns share transport; each pattern has a 1–16-step length per track.
 Tracks have separate MIDI channels and mutes. Track 2 defaults muted, channels default to
@@ -104,7 +102,7 @@ or selects immediately while stopped. Launch resets both cycle phases; stop/seek
 changes/mutes send matching note releases. Sound release tails continue in the instrument.
 Sixteenth-note steps use a half-step gate. Swing and variable gate length are not implemented.
 
-[`Parameters.h`](step-sequencer/Parameters.h) is the shared ID contract. All IDs below use
+[`params.rs`](step-sequencer/rust/src/params.rs) holds the IDs, ranges and defaults, and a test there holds this table to it. All IDs below use
 zero-based pattern `p`, track `t`, and step `i`:
 
 | ID | Meaning / values |
@@ -135,7 +133,8 @@ mapped to the same global parameter are ordered by track. The desktop Brightness
 control sets channel scope when enabling its lane. If two channels select the same native
 context, they share its patch edits; select distinct contexts for independent locks.
 
-`sequencer-tracks` checks different lengths/channels, mute/channel release identity,
+`step-sequencer-cargo` holds every output to what the C++ plugin this one replaced gave
+(`rust/tests/vectors.txt`). `sequencer-tracks` checks different lengths/channels, mute/channel release identity,
 inactive edits, launch cancellation and exact 3/4 and 4/4 boundaries across 37/512-frame
 blocks with allocation guards. Performance and sound-picker tests cover persistence and
 channel-specific sound/mapping selection. Audible acceptance is tracked separately.

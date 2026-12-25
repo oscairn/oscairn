@@ -13,6 +13,7 @@
 // middle frame, as a plugin gone wrong (or legitimately loud). OSCAIRN_FIXTURE_BLOCK_US: the microseconds
 // every block spends per 128 frames, sounding or not (default 0). OSCAIRN_FIXTURE_CPU_CLOCK=1: the time
 // spent is the thread's CPU time, not the clock's, so the cost is exact however the thread is scheduled.
+// OSCAIRN_FIXTURE_ASLEEP=1: the time spent is slept, not computed, so a busy machine does not hold a long block up.
 // OSCAIRN_FIXTURE_NO_END=1: it sends no NOTE_END, as a plugin that loses them. OSCAIRN_FIXTURE_MIDI=1: it takes
 // notes as MIDI only (its note port's one dialect), as a plugin of the MIDI world. OSCAIRN_FIXTURE_REPORT_ZERO=1 (with
 // OSCAIRN_FIXTURE_VOICE_BUDGET): it reports no voices and no cost, and keeps to no limit, as a plugin whose report is wrong.
@@ -39,6 +40,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <ctime>
+#include <thread>
 
 namespace {
 const char* features[]{CLAP_PLUGIN_FEATURE_INSTRUMENT,nullptr};
@@ -46,7 +48,7 @@ const clap_plugin_descriptor_t descriptor{CLAP_VERSION,"org.oscairn.test.voices"
 struct Voice { bool active=false,held=false,sustained=false; int32_t id=-1; int16_t channel=0,key=0; double velocity=0,volume=1,phase=0,level=1,layer=1; uint32_t chokeLeft=0; bool choking=false; uint64_t started=0,startedAt=0; };
 struct Plugin {
     clap_plugin_t api{};const clap_host_t* host;
-    double rate=48000,microseconds=0,blockMicroseconds=0,reportedMicroseconds=-1;bool cpuClock=false;uint32_t chokeFrames=144,layers=1,frames=128;
+    double rate=48000,microseconds=0,blockMicroseconds=0,reportedMicroseconds=-1;bool cpuClock=false,asleep=false;uint32_t chokeFrames=144,layers=1,frames=128;
     std::array<Voice,128> voices{};uint64_t started=0,calls=0;
     long spikeAt=0,spikeCalls=0;double spikeUs=0; // OSCAIRN_FIXTURE_SPIKE
     bool noEnd=false; // OSCAIRN_FIXTURE_NO_END
@@ -164,6 +166,7 @@ struct Plugin {
         if(const char* us=std::getenv("OSCAIRN_FIXTURE_VOICE_US"))microseconds=std::atof(us);
         if(const char* us=std::getenv("OSCAIRN_FIXTURE_BLOCK_US"))blockMicroseconds=std::atof(us);
         cpuClock=std::getenv("OSCAIRN_FIXTURE_CPU_CLOCK")!=nullptr;
+        asleep=std::getenv("OSCAIRN_FIXTURE_ASLEEP")!=nullptr;
         noEnd=std::getenv("OSCAIRN_FIXTURE_NO_END")!=nullptr;
         takesSustain=std::getenv("OSCAIRN_FIXTURE_SUSTAIN")!=nullptr;
         reportZero=std::getenv("OSCAIRN_FIXTURE_REPORT_ZERO")!=nullptr;
@@ -210,7 +213,8 @@ struct Plugin {
             const long call=long(++s.calls);
             const double extra=s.spikeCalls && call>=s.spikeAt && call<s.spikeAt+s.spikeCalls?s.spikeUs:0;
             const auto spend=std::chrono::duration<double,std::micro>((s.microseconds*sounding+s.channelMicroseconds*costly+s.blockMicroseconds)*b->frames_count/128.0+extra);
-            if(s.cpuClock)while(cpuNow()-cpuBegan<spend){}
+            if(s.asleep)std::this_thread::sleep_for(spend);
+            else if(s.cpuClock)while(cpuNow()-cpuBegan<spend){}
             else while(std::chrono::steady_clock::now()-began<spend){}
             s.framesDone+=b->frames_count;
             return CLAP_PROCESS_CONTINUE;

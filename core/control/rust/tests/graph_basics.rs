@@ -178,7 +178,7 @@ fn a_lane_mapped_to_a_parameter_applies_each_lock_from_its_steps_first_sample() 
     let Some([sequencer, fixture]) = fixtures(["OSCAIRN_TEST_SEQUENCER", "OSCAIRN_TEST_MEMORY"]) else { return Ok(()) };
     let _home = Home::new("graph-basics-param-target")?;
     place("", 0);
-    // The sequencer's Lock A values (plugins/step-sequencer/step_sequencer.cpp).
+    // The sequencer's Lock A values (plugins/step-sequencer/rust/src/lib.rs).
     let locks = [0.8, 0.2, 0.5, 0.35, 0.8, 0.2, 0.5, 0.35, 0.65, 0.15, 0.4, 0.25, 0.65, 0.15, 0.4, 0.25f64];
     let go = |block: usize, map: bool| -> Res<Vec<f32>> {
         let mut g = GraphRig::new(RATE, block as u32)?;

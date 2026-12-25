@@ -209,17 +209,23 @@ pub fn post_to(tx: Posted) {
     POST.with(|p| *p.borrow_mut() = Some(tx));
 }
 
-fn make(id: usize, socket: PathBuf, profile: &Profile) -> Result<(Shell, slint::Timer), String> {
-    let ui = Shell::new().map_err(|e| e.to_string())?;
+/// A window in the theme and with the look the settings choose, and the timer that follows them.
+pub fn themed(ui: &Shell, profile: &Profile) -> slint::Timer {
     let places = theme::Places::found();
-    dress(&ui, crate::home::APPS.iter().find(|a| a.id == APPS[id - 1].0).map_or("Oscairn", |a| a.name));
-    theme::attach(&ui);
+    theme::attach(ui);
     ui.global::<crate::Theme>().set_touch_primary(profile.touch_primary);
-    theme::apply(&ui, &theme::chosen(&places, &crate::settings::chosen_theme(), &profile.theme));
+    theme::apply(ui, &theme::chosen(&places, &crate::settings::chosen_theme(), &profile.theme));
     ui.global::<crate::Theme>().set_tab_placement_setting(crate::settings::tab_placement());
     let watch = slint::Timer::default();
-    theme::follow(&ui, places, profile.theme.clone(), &watch);
-    shell::show_settings(&ui, crate::settings::top_bar(profile.top_bar));
+    theme::follow(ui, places, profile.theme.clone(), &watch);
+    shell::show_settings(ui, crate::settings::top_bar(profile.top_bar));
+    watch
+}
+
+fn make(id: usize, socket: PathBuf, profile: &Profile) -> Result<(Shell, slint::Timer), String> {
+    let ui = Shell::new().map_err(|e| e.to_string())?;
+    dress(&ui, crate::home::APPS.iter().find(|a| a.id == APPS[id - 1].0).map_or("Oscairn", |a| a.name));
+    let watch = themed(&ui, profile);
     // The close box goes Back to Home, which hides the window; the program goes on.
     ui.window().on_close_requested(move || {
         shell::go_in(id, Screen::Home);

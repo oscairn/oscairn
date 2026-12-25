@@ -92,6 +92,18 @@ impl Browser {
         self.cursor.at == Some(0) && !self.editing
     }
 
+    /// What the screen's first and last knobs do here (issue #473).
+    pub fn knobs(&self) -> [&'static str; 2] {
+        let list = if self.editing {
+            "Value"
+        } else if self.count > 0 {
+            "↕"
+        } else {
+            ""
+        };
+        [list, if self.info_cursor.count > self.info_cursor.per_page { "Info" } else { "" }]
+    }
+
     /// Row `row` of the view as an index of the whole list.
     pub fn index(&self, row: i32) -> usize {
         self.cursor.first + row.max(0) as usize

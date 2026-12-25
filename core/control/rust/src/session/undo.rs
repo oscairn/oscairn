@@ -285,6 +285,12 @@ impl Session {
         self.undo.last().map_or(self.floor, |s| s.serial)
     }
 
+    /// Says whether an edit, an undo, a redo or a load came between two calls: the two differ then.
+    pub fn changes(&mut self) -> (u64, u64) {
+        self.record_edits();
+        (self.serial, self.state())
+    }
+
     /// Session::markSaved: a save or an open. What is there now is saved, and the next edit is a step of its own, so
     /// undoing it comes back to here.
     pub(super) fn mark_saved(&mut self) {

@@ -78,6 +78,8 @@ authoritative.
   `app-window.svg` `18ae537ec0ee4339aac93cec5bf43bfc12f87bc867e1068931eda1361d2c3b8f`,
   `layers.svg` `ac5db701628c809cb3176bfaff319e7ceac602be902c3e3d0a7693e3e9bf417b`,
   `lock.svg` `b0001b252d0bd91163b15bb3c87815622d93a7c245b93eaacdca1ce780d82650`.
+  [ui/slint/icons](ui/slint/icons) carries one more, unmodified from the same package:
+  `flame.svg` `bf6ad66347ac9072436062b9722eaf801ee10f9c205fb95aa341982bc2621a04`.
 
 ## The device's compositor
 

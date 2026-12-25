@@ -210,7 +210,7 @@ yet meet the rule; not refactored now, to be scheduled:
   whole window component) rather than their own component and a connection handed in.
 - Slint globals (GridState, PartState...) are per component instance, so several windows each need
   their own Shell instance; screens are not yet separable components.
-- The theme is applied to the window's Theme global (theme.rs) and the profile read in main.rs:
+- The theme is applied to the window's Theme global (theme.rs) and the profile read in lib.rs:
   passed in at start, but not per screen.
 - ui/src/tests.rs sets OSCAIRN_* environment variables process-wide (tests only).
 

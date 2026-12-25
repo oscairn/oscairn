@@ -345,7 +345,7 @@ fn main() {
     unsafe {
         let audio: &clap_plugin_audio_ports = a.extension(CLAP_EXT_AUDIO_PORTS).expect("audio ports");
         let notes: &clap_plugin_note_ports = a.extension(CLAP_EXT_NOTE_PORTS).expect("note ports");
-        check(audio.count.unwrap()(a.plugin, false) == 1 && audio.count.unwrap()(a.plugin, true) == 0, "one audio output, no input");
+        check(audio.count.unwrap()(a.plugin, false) == 17 && audio.count.unwrap()(a.plugin, true) == 0, "the main output and 16 more, no input");
         let mut port = std::mem::zeroed::<clap_audio_port_info>();
         check(
             audio.get.unwrap()(a.plugin, 0, false, &mut port)
@@ -354,7 +354,13 @@ fn main() {
                 && CStr::from_ptr(port.port_type) == CLAP_PORT_STEREO,
             "the output is the main stereo port",
         );
-        check(!audio.get.unwrap()(a.plugin, 1, false, &mut port), "no second audio output");
+        for i in 1..17 {
+            check(
+                audio.get.unwrap()(a.plugin, i, false, &mut port) && port.id == i && port.channel_count == 2 && port.flags & CLAP_AUDIO_PORT_IS_MAIN == 0 && text_of(&port.name) == format!("Out {i}"),
+                format!("optional stereo output {i}"),
+            );
+        }
+        check(!audio.get.unwrap()(a.plugin, 17, false, &mut port), "no more audio outputs");
         let mut note_port = std::mem::zeroed::<clap_note_port_info>();
         check(notes.count.unwrap()(a.plugin, true) == 1 && notes.count.unwrap()(a.plugin, false) == 0, "one note input, no note output");
         check(
@@ -369,7 +375,7 @@ fn main() {
 
         // Parameters: the universal controls, a fixed list with stable IDs.
         let params: &clap_plugin_params = a.extension(CLAP_EXT_PARAMS).unwrap();
-        check(params.count.unwrap()(a.plugin) == 19, "19 parameters: 8 knobs, 8 sliders, 2 wheels, the scene");
+        check(params.count.unwrap()(a.plugin) == 256, "the parameters: 8 knobs, 8 sliders, 2 wheels, the scene, and the slots to learn");
         let (names, ids) = (["Knob 1", "Knob 8", "Slider 1", "Slider 8", "Pitch Wheel", "Mod Wheel", "Scene"], [0u32, 7, 8, 15, 16, 17, 18]);
         let mut info = std::mem::zeroed::<clap_param_info>();
         for (name, id) in names.iter().zip(ids) {
@@ -379,9 +385,19 @@ fn main() {
             );
             check((info.flags & CLAP_PARAM_IS_STEPPED != 0) == (id == 18), format!("{name} is {}", if id == 18 { "stepped" } else { "continuous" }));
         }
-        check(!params.get_info.unwrap()(a.plugin, 19, &mut info), "no 20th parameter");
+        check(!params.get_info.unwrap()(a.plugin, 256, &mut info), "no parameter past them");
+        for i in 19..256 {
+            check(
+                params.get_info.unwrap()(a.plugin, i, &mut info)
+                    && info.id == i
+                    && text_of(&info.name) == format!("Slot {} (unassigned)", i + 1)
+                    && (info.min_value, info.max_value) == (0.0, 1.0)
+                    && info.flags == CLAP_PARAM_IS_AUTOMATABLE,
+                format!("slot {} waits to be learned", i + 1),
+            );
+        }
         check(
-            a.param(8) == Some(1.0) && a.param(16) == Some(0.5) && a.param(99).is_none(),
+            a.param(8) == Some(1.0) && a.param(16) == Some(0.5) && a.param(300).is_none(),
             "defaults: slider 1 up, the pitch wheel centered; an unknown ID has none",
         );
         let (mut text, mut value) = ([0 as c_char; 64], 0.0);
@@ -468,7 +484,7 @@ fn main() {
     a.block(128, vec![param_event(0, 8, 1.0)]);
     ticks(&mut a);
     check(a.play(&[128, 128, 128], false) > 0.01, "and up brings it back");
-    a.block(128, vec![param_event(0, 17, 0.7), param_event(1, 16, 0.9), param_event(2, 0, 0.3), param_event(3, 18, 2.0), param_event(4, 99, 1.0)]);
+    a.block(128, vec![param_event(0, 17, 0.7), param_event(1, 16, 0.9), param_event(2, 0, 0.3), param_event(3, 18, 2.0), param_event(4, 300, 1.0)]);
     ticks(&mut a);
     check(a.play(&[128, 128], false) > 0.01, "the wheels, a knob, a scene the Performance does not have and an unknown ID change nothing that silences it");
     a.block(128, vec![param_event(0, 16, 0.5), param_event(1, 17, 0.0)]);
@@ -502,7 +518,7 @@ fn main() {
     // Refused: states that are not ours change nothing and do not crash.
     check(!b.load(&[]) && !b.load(&[1, 2, 3]), "an empty state and bytes that are no state are refused");
     let mut newer = state.clone();
-    newer[4] = 3;
+    newer[4] = state[4] + 1;
     check(!b.load(&newer), "a state of a later version is refused");
     check(!b.load(&state[..state.len() / 2]), "a truncated state is refused");
     let noise: Vec<u8> = (0..100_000u32).map(|i| (i.wrapping_mul(2_654_435_761) >> 13) as u8).collect();

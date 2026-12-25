@@ -12,6 +12,7 @@ function(oscairn_shell_module target) # a static library, its clap_entry asked f
     target_link_options(${target} PRIVATE $<IF:$<PLATFORM_ID:Darwin>,-Wl$<COMMA>-u$<COMMA>_clap_entry,-Wl$<COMMA>-u$<COMMA>clap_entry>
         $<IF:$<PLATFORM_ID:Darwin>,-Wl$<COMMA>-dead_strip,-Wl$<COMMA>--gc-sections>)
     set_target_properties(${target} PROPERTIES LINKER_LANGUAGE CXX) # libm and the unwinder come with the C++ runtime
+    add_dependencies(${target} oscairn-plugin-worker) # ships with it (tools/release-daw-plugins.sh)
 endfunction()
 oscairn_shell_module(oscairn_clap)
 target_compile_options(oscairn_clap PRIVATE -Wall -Wextra)
@@ -30,11 +31,16 @@ endif()
 
 # It follows the DAW's transport (#305), plays every event of a dense block and resets (#813).
 add_test(NAME plugin-clap-transport COMMAND "${plugin_clap_transport_test}" $<TARGET_FILE:oscairn_clap>
-    $<TARGET_FILE:oscairn_basic_synth> $<TARGET_FILE:oscairn-test-sequencer> $<TARGET_FILE:oscairn-test-delay>)
+    $<TARGET_FILE:oscairn_basic_synth> $<TARGET_FILE:oscairn_step_sequencer> $<TARGET_FILE:oscairn-test-delay>
+    $<TARGET_FILE:oscairn-plugin-core-edited-synth> $<TARGET_FILE:oscairn-plugin-worker>)
 set_tests_properties(plugin-clap-transport PROPERTIES TIMEOUT 180)
 # As a host: the descriptor, ports, parameters, notes at many block sizes, automation, state
 add_test(NAME plugin-clap-shell-rust COMMAND "${plugin_clap_shell_test}" $<TARGET_FILE:oscairn_clap> $<TARGET_FILE:oscairn_basic_synth>)
 set_tests_properties(plugin-clap-shell-rust PROPERTIES TIMEOUT 180)
+# The editor in a host's window (#304), on macOS one never on the screen. X11 needs a display: 77, skipped, without.
+add_test(NAME plugin-clap-gui COMMAND "${plugin_clap_gui_test}" $<TARGET_FILE:oscairn_clap> $<TARGET_FILE:oscairn_basic_synth>
+    $<TARGET_FILE:kick-clap-fixture-normal>)
+set_tests_properties(plugin-clap-gui PROPERTIES TIMEOUT 180 SKIP_RETURN_CODE 77)
 if(OSCAIRN_LV2) # a Performance's LV2 plugins, the LV2 host's test bundle
     add_test(NAME plugin-clap-lv2 COMMAND "${plugin_clap_transport_test}" $<TARGET_FILE:oscairn_clap>
         "${PROJECT_BINARY_DIR}/core/lv2-host/tests/test fixture.lv2")
@@ -92,7 +98,7 @@ if(OSCAIRN_DAW_FORMATS)
         target_link_libraries(oscairn-daw-formats-test PRIVATE "-framework Cocoa" "-framework AudioToolbox")
     endif()
     set_source_files_properties(tests/daw_formats.cpp PROPERTIES COMPILE_OPTIONS "-Wall;-Wextra")
-    add_dependencies(oscairn-daw-formats-test oscairn_basic_synth oscairn_control_rust) # which builds oscairn-json-rpc
+    add_dependencies(oscairn-daw-formats-test oscairn_basic_synth oscairn-plugin-core-edited-synth oscairn_control_rust) # which builds oscairn-json-rpc
 
     # Each format's module carries the shell itself, linked from the Rust library; only the format's entry points and
     # clap_entry (the wrapper finds the plugin through it) are exported.
@@ -110,7 +116,7 @@ if(OSCAIRN_DAW_FORMATS)
             BUNDLE_IDENTIFIER org.oscairn.oscairn.component BUNDLE_VERSION ${PROJECT_VERSION}
             INSTRUMENT_TYPE aumu MANUFACTURER_NAME Oscairn MANUFACTURER_CODE Oscn SUBTYPE_CODE Oscr)
         target_link_options(oscairn_auv2 PRIVATE -Wl,-exported_symbol,_clap_entry -Wl,-exported_symbol,_*Factory)
-        add_test(NAME plugin-auv2-host COMMAND oscairn-daw-formats-test $<TARGET_BUNDLE_DIR:oscairn_auv2> $<TARGET_FILE:oscairn_basic_synth> "${CMAKE_BINARY_DIR}/control-cargo/release/oscairn-json-rpc")
+        add_test(NAME plugin-auv2-host COMMAND oscairn-daw-formats-test $<TARGET_BUNDLE_DIR:oscairn_auv2> $<TARGET_FILE:oscairn_basic_synth> "${CMAKE_BINARY_DIR}/control-cargo/release/oscairn-json-rpc" $<TARGET_FILE:oscairn-plugin-core-edited-synth>)
         set_tests_properties(plugin-auv2-host PROPERTIES TIMEOUT 180)
         # Each configure writes CMake's own Info.plist over the wrapper's, which names the Audio Unit and is copied at a link alone.
         add_custom_target(oscairn_auv2_plist ALL COMMAND ${CMAKE_COMMAND} -E copy_if_different
@@ -123,7 +129,7 @@ if(OSCAIRN_DAW_FORMATS)
     endif()
     add_test(NAME plugin-vst3 COMMAND ${CMAKE_BINARY_DIR}/validator-build/bin/Debug/validator ${vst3_path})
     set_tests_properties(plugin-vst3 PROPERTIES TIMEOUT 300)
-    add_test(NAME plugin-vst3-host COMMAND oscairn-daw-formats-test ${vst3_path} $<TARGET_FILE:oscairn_basic_synth> "${CMAKE_BINARY_DIR}/control-cargo/release/oscairn-json-rpc")
+    add_test(NAME plugin-vst3-host COMMAND oscairn-daw-formats-test ${vst3_path} $<TARGET_FILE:oscairn_basic_synth> "${CMAKE_BINARY_DIR}/control-cargo/release/oscairn-json-rpc" $<TARGET_FILE:oscairn-plugin-core-edited-synth>)
     set_tests_properties(plugin-vst3-host PROPERTIES TIMEOUT 180)
     add_dependencies(oscairn-daw-formats-test oscairn_vst3)
     add_dependencies(oscairn_vst3_validator vst3_validator)

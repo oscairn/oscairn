@@ -664,6 +664,14 @@
             "type": "string",
             "pattern": "^[a-z0-9-]{1,64}$"
           },
+          "subWindows": {
+            "description": "The size class the windows over the screen take (menus, questions, pickers; docs/design-language.md, Sub windows), in place of the one its size gives",
+            "enum": [
+              "small",
+              "medium",
+              "large"
+            ]
+          },
           "textEntry": {
             "description": "How text is typed on this screen (RFC 0019): keyboard, a typing keyboard is there (absent: this); onScreen, the app puts its own keyboard up when a text field takes focus",
             "enum": [

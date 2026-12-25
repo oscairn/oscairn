@@ -155,7 +155,7 @@ impl std::ops::DerefMut for Rig {
 fn new_session() -> Res<Rig> {
     let mut s = Session::with_layout(f64::from(RATE), BLOCK, vec![Port { id: 0, channels: 2 }, Port { id: SIDE_PORT, channels: 2 }], vec![Port { id: 0, channels: 2 }])?;
     if OFFLINE.load(SeqCst) {
-        s.set_offline();
+        s.set_offline(true)?;
     }
     #[cfg(unix)]
     s.use_own_assets(); // no host lends a sample store to this process

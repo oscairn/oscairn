@@ -264,8 +264,11 @@ impl Notes {
     /// the buses it sends to and theirs, at their last blocks' times), though never less than a quarter.
     pub fn begin(&mut self, t: Timing) {
         self.timing = t;
-        self.budgeting = t.budget != 0.0;
+        let before = std::mem::replace(&mut self.budgeting, t.budget != 0.0);
         if !self.budgeting {
+            if before {
+                self.budget.let_go();
+            }
             return;
         }
         self.total = (if t.budget > 0.0 { t.budget } else { LOAD_MARGIN * t.period }) * t.cores;

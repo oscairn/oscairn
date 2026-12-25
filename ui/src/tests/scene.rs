@@ -99,9 +99,9 @@ fn the_scene_screen_stores_renames_scopes_and_transitions() {
         f.reply(&r, json!({"result": result}));
     }
     let labels: Vec<String> = rows(&f).iter().map(|r| r.0.clone()).collect();
-    assert_eq!(labels, ["Store", "Rename", "Plugins and wires on or off", "Mutes and solos", "Levels, pans and sends", "Parameters and controls", "Parameters left alone", "Control mappings", "Part note zones", "Glide time", "Curve", "While playing"]);
+    assert_eq!(labels, ["Store", "Rename", "Plugins and wires on or off", "Mutes and solos", "Levels, pans and sends", "Parameters and controls", "Parameters left alone", "Control mappings", "Part note zones", "Glide time", "Curve", "While playing", "Sets the tempo"]);
     let values: Vec<String> = rows(&f).iter().map(|r| r.1.clone()).collect();
-    assert_eq!(values, ["capture the state now", "Chorus ›", "Off", "On", "On", "Off", "None ›", "Off", "Off", "At once", "Linear", "At once"]);
+    assert_eq!(values, ["capture the state now", "Chorus ›", "Off", "On", "On", "Off", "None ›", "Off", "Off", "At once", "Linear", "At once", "Off"]);
     f.screen.frame();
     f.screen.save("scene-setup");
     png(&f.screen, "scene-setup");
@@ -136,7 +136,7 @@ fn the_scene_screen_stores_renames_scopes_and_transitions() {
     f.reply(&r, done());
     // The curve needs a glide time: said, nothing to change.
     shell::act(Action::End(1));
-    shell::act(Action::Move { pane: None, by: -1 });
+    shell::act(Action::Move { pane: None, by: -2 });
     shell::act(Action::Confirm(None));
     assert!(ui.global::<crate::PartState>().get_message().contains("glide"));
     // The glide: a press, then the dial through the times; a press or Cancel ends it.
@@ -255,12 +255,13 @@ fn scenes_reachable_from_home_by_panel_moves() {
                 "presets.list" => json!({"presets": []}),
                 "record.get" => json!({"recording": 0, "retro": {"seconds": 30}, "takes": []}),
                 "parts.meters" => json!({"meters": []}),
-                "scenes.store" | "scenes.name" | "scenes.scope" | "scenes.transition" => {
+                "scenes.store" | "scenes.name" | "scenes.scope" | "scenes.transition" | "scenes.tempo" => {
                     sent.push((method.clone(), r["params"].clone()));
                     if let Some(s) = g["scenes"].as_array_mut().unwrap().iter_mut().find(|s| s["id"] == r["params"]["scene"]) {
                         match method.as_str() {
                             "scenes.name" => s["name"] = r["params"]["name"].clone(),
                             "scenes.scope" => s["scope"] = r["params"]["scope"].clone(),
+                            "scenes.tempo" => s["tempo"] = r["params"]["tempo"].clone(),
                             "scenes.transition" => {
                                 for k in ["glide", "curve", "launch"] {
                                     s[k] = r["params"][k].clone();
@@ -341,6 +342,13 @@ fn scenes_reachable_from_home_by_panel_moves() {
                     nav(&mut f, "cancel", 1, &mut total, &mut sent, &mut g); // EXIT: back in the setup, on the same row
                     assert_eq!(cursor_at(&ui), Some(at), "the setup again");
                 }
+                "Sets the tempo" => {
+                    // On and off again: the rows it brings are walked in tempo.rs.
+                    assert_eq!(ui.global::<crate::PartState>().get_total() as usize, n + 3);
+                    nav(&mut f, "confirm", 1, &mut total, &mut sent, &mut g);
+                    let two: Vec<_> = sent.iter().rev().take(2).map(|(m, p)| (m.as_str(), p["tempo"].is_null())).collect();
+                    assert_eq!(two, [("scenes.tempo", true), ("scenes.tempo", false)]);
+                }
                 kind if scenes(&ui)[at].switch => {
                     let (m, p) = sent.last().expect(kind);
                     assert_eq!(m.as_str(), "scenes.scope");
@@ -370,7 +378,7 @@ fn scenes_reachable_from_home_by_panel_moves() {
     assert_eq!(visited.len(), n, "the walk visited {visited:?}, the screen declares {n}");
     assert_eq!(visited.iter().collect::<std::collections::HashSet<_>>().len(), visited.len(), "a row visited twice: {visited:?}");
     // A value row the walk changed by the dial: the last transition carries the glide the dial set.
-    assert_eq!(sent.last().unwrap().1["glide"].as_u64(), Some(100), "the last transition carries the glide set");
+    assert_eq!(sent.iter().rfind(|s| s.0 == "scenes.transition").unwrap().1["glide"].as_u64(), Some(100), "the last transition carries the glide set");
     // Cancel is Back in one step: to Play, and the cursor left the list.
     nav(&mut f, "cancel", 1, &mut total, &mut sent, &mut g);
     assert_eq!(ui.get_screen(), 3, "the walk back out to Play");

@@ -1,17 +1,20 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! An instance's state for the DAW's project (plugin_core.cpp's): "OSPS", its version, the Performance's ID and name,
 //! then the files of the Performance's folder as Session::save_performance writes it, each by its path in the folder and
-//! its bytes, then the parameters' values, each by its ID and its value as a float's bits. Numbers are 32-bit
-//! little-endian; a string is its length and its bytes.
+//! its bytes, then the parameters' values, each by its ID and its value as a float's bits, then the learned slots of each
+//! Performance that has any, by its ID: each slot's ID, its plugin's name, its parameter's ID and name, and whether the DAW
+//! automates it (1 or 0), then the version of each sample library the Performance uses, by the library's ID. Numbers are
+//! 32-bit little-endian; a string is its length and its bytes.
 
-use super::Performance;
+use super::{Learned, Performance, SLOTS, UNIVERSAL};
+use std::collections::BTreeMap;
 use std::ffi::OsStr;
 use std::fs;
 use std::os::unix::ffi::OsStrExt;
 use std::path::Path;
 
 const MAGIC: &[u8; 4] = b"OSPS";
-const VERSION: u32 = 2;
+const VERSION: u32 = 3;
 const MAX_FILES: u32 = 65536;
 
 #[derive(Default)]
@@ -19,6 +22,8 @@ pub struct State {
     pub performance: Performance,
     pub files: Vec<(Vec<u8>, Vec<u8>)>, // path in the folder, contents
     pub values: Vec<(u32, f32)>,        // parameter ID, value
+    pub learned: BTreeMap<String, BTreeMap<u32, Learned>>, // by Performance ID, then parameter ID
+    pub libraries: BTreeMap<String, String>, // ID, version as last seen here
 }
 
 fn put(out: &mut Vec<u8>, s: &[u8]) -> Result<(), String> {
@@ -68,6 +73,23 @@ impl State {
             out.extend(id.to_le_bytes());
             out.extend(value.to_bits().to_le_bytes());
         }
+        out.extend((self.learned.len() as u32).to_le_bytes());
+        for (performance, slots) in &self.learned {
+            put(&mut out, performance.as_bytes())?;
+            out.extend((slots.len() as u32).to_le_bytes());
+            for (id, l) in slots {
+                out.extend(id.to_le_bytes());
+                put(&mut out, l.node.as_bytes())?;
+                out.extend(l.param.to_le_bytes());
+                put(&mut out, l.name.as_bytes())?;
+                out.extend(u32::from(l.automated).to_le_bytes());
+            }
+        }
+        out.extend((self.libraries.len() as u32).to_le_bytes());
+        for (id, version) in &self.libraries {
+            put(&mut out, id.as_bytes())?;
+            put(&mut out, version.as_bytes())?;
+        }
         Ok(out)
     }
 
@@ -97,6 +119,19 @@ impl State {
         }
         for _ in 0..values {
             state.values.push((r.number()?, f32::from_bits(r.number()?)));
+        }
+        for _ in 0..r.number()? { // each takes bytes, so what is left bounds them
+            let (performance, count, mut slots) = (r.text()?, r.number()?, BTreeMap::new());
+            for _ in 0..count {
+                let (id, node, param, name, automated) = (r.number()?, r.text()?, r.number()?, r.text()?, r.number()? != 0);
+                if !(UNIVERSAL..SLOTS).contains(&(id as usize)) || slots.insert(id, Learned { node, param, name, automated }).is_some() {
+                    return Err(bad("a learned slot that is none, or twice"));
+                }
+            }
+            state.learned.insert(performance, slots);
+        }
+        for _ in 0..r.number()? { // as above
+            state.libraries.insert(r.text()?, r.text()?);
         }
         if !r.0.is_empty() {
             return Err(bad("bytes after its end"));

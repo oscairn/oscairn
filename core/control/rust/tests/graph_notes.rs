@@ -96,7 +96,7 @@ fn the_free_running_beat_runs_while_stopped_the_same_for_plugins_added_at_differ
             let at = format!("{name}, {block}-sample blocks: ");
             let (later, length) = (4800usize, 30000usize); // 100 ms; past beat 1 at sample 24000
             let mut g = GraphRig::new(RATE, block as u32)?;
-            g.graph.set_offline();
+            g.graph.set_offline(true)?;
             let first = g.graph.add(&follower, "")?;
             g.graph.commit(true).map_err(|r| r.0.to_owned())?;
             let mut second = None;

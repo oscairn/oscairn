@@ -4,6 +4,7 @@
 //! dialog, and the files are this device's own, so it is a list of the folder's folders and files over the local
 //! file system (`std::fs`; no engine request): Up, then folders (a press goes into one) and files (a press
 //! chooses one); to choose a folder there is a row for the folder shown; to save, a name row and a row that saves here.
+//! In every folder a row for each USB drive goes straight to it.
 
 use super::*;
 use std::path::{Path, PathBuf};
@@ -54,6 +55,8 @@ pub struct Files {
     pub after: After,
     /// What this was opened to say: "Install an archive".
     pub title: String,
+    /// The USB drives plugged in when the folder was read.
+    drives: Vec<PathBuf>,
     entries: Vec<Entry>,
     /// Why the folder could not be read.
     error: String,
@@ -79,9 +82,90 @@ fn start_dir_at(home: &Path, music: bool) -> PathBuf {
     }
 }
 
+/// The USB drives in Linux's mount table (/proc/mounts): the disks (/dev/sd*, so never the FANTOM's own mmcblk
+/// partitions) mounted where a desktop or a device mounts what is plugged in; Roland's FANTOM-0 uses /run/media/sda1.
+#[cfg(any(target_os = "linux", test))]
+fn mounted_drives(mounts: &str) -> Vec<PathBuf> {
+    let mut drives: Vec<PathBuf> = mounts
+        .lines()
+        .filter_map(|l| {
+            let mut fields = l.split(' ');
+            let (device, at) = (fields.next()?, PathBuf::from(unescape(fields.next()?)));
+            (device.starts_with("/dev/sd") && ["/media", "/run/media", "/mnt"].iter().any(|r| at.starts_with(r))).then_some(at)
+        })
+        .collect();
+    drives.sort();
+    drives.dedup();
+    drives
+}
+
+/// A path as /proc/mounts writes it: a space there is \040.
+#[cfg(any(target_os = "linux", test))]
+fn unescape(path: &str) -> String {
+    let (bytes, mut out, mut i) = (path.as_bytes(), vec![], 0);
+    while i < bytes.len() {
+        let octal = bytes.get(i + 1..i + 4).filter(|_| bytes[i] == b'\\').and_then(|o| u8::from_str_radix(std::str::from_utf8(o).ok()?, 8).ok());
+        out.push(octal.unwrap_or(bytes[i]));
+        i += if octal.is_some() { 4 } else { 1 };
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+/// The volumes in macOS's /Volumes but the startup disk, which is a link there.
+/// shortcut: a disk image or a network volume counts as a USB drive too, until std or a crate here can tell them apart.
+#[cfg(any(target_os = "macos", test))]
+fn volumes_in(volumes: &Path) -> Vec<PathBuf> {
+    let hidden = |e: &std::fs::DirEntry| e.file_name().to_string_lossy().starts_with('.') || e.file_name().to_string_lossy().starts_with("com.apple.");
+    let mut drives: Vec<PathBuf> = std::fs::read_dir(volumes).into_iter().flatten().flatten().filter(|e| e.file_type().is_ok_and(|t| t.is_dir()) && !hidden(e)).map(|e| e.path()).collect();
+    drives.sort();
+    drives
+}
+
+/// The Windows drive letters whose GetDriveTypeW, asked with "D:\", is DRIVE_REMOVABLE.
+#[cfg(any(windows, test))]
+fn removable_letters(drive_type: impl Fn(&str) -> u32) -> Vec<PathBuf> {
+    const DRIVE_REMOVABLE: u32 = 2;
+    ('D'..='Z').map(|l| format!("{l}:\\")).filter(|root| drive_type(root) == DRIVE_REMOVABLE).map(PathBuf::from).collect()
+}
+
+/// The USB drives plugged in now.
+#[cfg(not(test))]
+fn drives() -> Vec<PathBuf> {
+    #[cfg(target_os = "linux")]
+    return std::fs::read("/proc/mounts").map(|m| mounted_drives(&String::from_utf8_lossy(&m))).unwrap_or_default();
+    #[cfg(target_os = "macos")]
+    return volumes_in(Path::new("/Volumes"));
+    #[cfg(windows)]
+    return removable_letters(|root| {
+        let root: Vec<u16> = root.encode_utf16().chain([0]).collect();
+        // SAFETY: a string ended by a zero, which the call only reads.
+        unsafe { windows_sys::Win32::Storage::FileSystem::GetDriveTypeW(root.as_ptr()) }
+    });
+}
+
+/// Tests: the drives the test plugged in, never this computer's.
+#[cfg(test)]
+fn drives() -> Vec<PathBuf> {
+    TEST_DRIVES.with_borrow(|d| d.clone())
+}
+
+#[cfg(test)]
+thread_local!(static TEST_DRIVES: std::cell::RefCell<Vec<PathBuf>> = const { std::cell::RefCell::new(vec![]) });
+
+/// Tests: the USB drives a chooser finds on this thread.
+#[cfg(test)]
+pub fn plug_in(drives: &[&Path]) {
+    TEST_DRIVES.set(drives.iter().map(|d| d.to_path_buf()).collect());
+}
+
+/// A folder's own name; a root's ("/", "D:\") is its path.
+fn name_of(dir: &Path) -> String {
+    dir.file_name().map_or_else(|| dir.display().to_string(), |n| n.to_string_lossy().into_owned())
+}
+
 impl Files {
     pub fn new(dir: PathBuf, want: Want, ext: &'static str, name: &str, after: After, title: &str) -> Files {
-        let mut f = Files { dir, want, ext, name: name.to_string(), after, title: title.to_string(), entries: vec![], error: String::new() };
+        let mut f = Files { dir, want, ext, name: name.to_string(), after, title: title.to_string(), drives: vec![], entries: vec![], error: String::new() };
         f.read();
         f
     }
@@ -93,6 +177,7 @@ impl Files {
 
     /// The folder's entries: folders first, then the files with the extension, by name, hidden ones left out.
     pub fn read(&mut self) {
+        self.drives = drives();
         self.entries.clear();
         self.error.clear();
         let read = match std::fs::read_dir(&self.dir) {
@@ -118,7 +203,7 @@ impl Files {
     }
 
     /// What a row does, by its number: the rows are Up, then what the want needs (the folder row; the name and Save
-    /// rows), then the entries.
+    /// rows), then the USB drives, then the entries.
     fn lead(&self) -> usize {
         match self.want {
             Want::Folder => 2,
@@ -139,6 +224,10 @@ impl Files {
             }
             _ => {}
         }
+        rows.extend(self.drives.iter().map(|d| match self.drives.len() {
+            1 => row("USB Drive".into(), format!("{} ›", name_of(d)), 2),
+            _ => row(format!("USB Drive: {}", name_of(d)), "›".into(), 2),
+        }));
         rows.extend(self.entries.iter().map(|e| {
             if e.folder && !self.bundle(e) {
                 row(e.name.clone(), "›".into(), 2)
@@ -165,9 +254,9 @@ impl Files {
         lines
     }
 
-    /// Up to the parent; false at the root.
+    /// Up to the parent; from a drive with none (Windows's D:\) to the user's own folder; false at the root.
     pub fn up(&mut self) -> bool {
-        match self.dir.parent().map(Path::to_path_buf) {
+        match self.dir.parent().map(Path::to_path_buf).or_else(|| self.drives.contains(&self.dir).then(|| start_dir(false))) {
             Some(p) => {
                 self.dir = p;
                 self.read();
@@ -196,7 +285,12 @@ impl Files {
             }
             _ => {}
         }
-        let Some(e) = self.entries.get(at - lead).cloned() else { return Pressed::Nothing };
+        if let Some(drive) = self.drives.get(at - lead) {
+            self.dir = drive.clone();
+            self.read();
+            return Pressed::Moved;
+        }
+        let Some(e) = self.entries.get(at - lead - self.drives.len()).cloned() else { return Pressed::Nothing };
         if e.folder && !self.bundle(&e) {
             self.dir = self.dir.join(&e.name);
             self.read();
@@ -332,6 +426,102 @@ mod tests {
     fn a_folder_that_cannot_be_read_says_so() {
         let f = Files::new(PathBuf::from("/nonexistent-oscairn-folder"), Want::File, "olib", "", After::Install, "Install");
         assert!(f.info().iter().any(|l| l.failed && l.text.starts_with("Cannot read")));
+    }
+
+    #[test]
+    fn a_usb_drive_is_a_row_in_every_folder() {
+        let (dir, stick) = (folder("usb-from"), folder("usb-stick"));
+        plug_in(&[&stick]);
+        let labels = |f: &Files| f.rows().into_iter().map(|r| r.label.to_string()).collect::<Vec<_>>();
+        let mut f = Files::new(dir.clone(), Want::File, "olib", "", After::Install, "Install");
+        assert_eq!(labels(&f), ["‹ Up", "USB Drive", "Plug.clap", "Songs", "a.olib", "b.olib"]);
+        assert_eq!(f.rows()[1].value.to_string(), format!("{} ›", name_of(&stick)));
+        assert_eq!(f.press(5), Pressed::Chosen(dir.join("b.olib")), "the entries come after the drive");
+        assert_eq!(f.press(1), Pressed::Moved);
+        assert_eq!(f.dir, stick);
+        assert_eq!(f.press(4), Pressed::Chosen(stick.join("a.olib")));
+        // To save and to choose a folder: after their own rows.
+        let mut f = Files::new(dir.clone(), Want::Save, "olib", "Evening", After::ExportItem("p".into()), "Export");
+        assert_eq!(labels(&f)[..4], ["‹ Up", "Name", "Save here", "USB Drive"]);
+        assert_eq!(f.press(3), Pressed::Moved);
+        assert_eq!(f.press(2), Pressed::Chosen(stick.join("Evening.olib")));
+        let mut f = Files::new(dir, Want::Folder, "", "", After::Folder, "Index");
+        assert_eq!(f.press(2), Pressed::Moved);
+        assert_eq!(f.press(1), Pressed::Chosen(stick));
+        plug_in(&[]);
+    }
+
+    #[test]
+    fn drives_are_named_when_several_and_found_again_with_each_folder() {
+        let (dir, a, b) = (folder("usb-two"), folder("usb-a"), folder("usb-b"));
+        let mut f = Files::new(dir.clone(), Want::File, "olib", "", After::Install, "Install");
+        assert_eq!(f.rows()[1].label.to_string(), "Plug.clap", "none plugged in");
+        plug_in(&[&a, &b]);
+        f.press(2);
+        assert_eq!(f.dir, dir.join("Songs"));
+        assert_eq!(f.rows()[1].label.to_string(), format!("USB Drive: {}", name_of(&a)));
+        assert_eq!(f.rows()[2].label.to_string(), format!("USB Drive: {}", name_of(&b)));
+        // Pulled out while its row shows: said, and Up still leaves.
+        std::fs::remove_dir_all(&b).unwrap();
+        plug_in(&[&a]);
+        assert_eq!(f.press(2), Pressed::Moved);
+        assert!(f.info().iter().any(|l| l.failed && l.text.starts_with("Cannot read")));
+        assert_eq!(f.rows().len(), 2);
+        assert!(f.up());
+        plug_in(&[]);
+    }
+
+    #[test]
+    fn up_from_a_drive_with_no_parent_is_the_users_folder() {
+        plug_in(&[Path::new("/")]); // as Windows's D:\
+        let mut f = Files::new(PathBuf::from("/"), Want::File, "olib", "", After::Install, "Install");
+        assert!(f.up());
+        assert_eq!(f.dir, start_dir(false));
+        plug_in(&[]);
+    }
+
+    #[test]
+    fn linuxs_drives_are_the_usb_disks_mounted_for_the_user() {
+        let mounts = "/dev/mmcblk2p2 / ext4 rw 0 0\n\
+            /dev/mmcblk2p1 /run/media/mmcblk2p1 vfat rw 0 0\n\
+            /dev/sdb1 /media/ana/Friday\\040Set exfat rw 0 0\n\
+            /dev/sda1 /run/media/sda1 vfat rw 0 0\n\
+            /dev/sda1 /run/media/sda1 vfat rw 0 0\n\
+            /dev/sdc1 /mnt ext4 rw 0 0\n\
+            /dev/sdd1 /home ext4 rw 0 0\n\
+            /dev/sdd2 /media-server ext4 rw 0 0\n\
+            tmpfs /media tmpfs rw 0 0\n\
+            nas:/music /mnt/nas nfs rw 0 0\n";
+        assert_eq!(mounted_drives(mounts), ["/media/ana/Friday Set", "/mnt", "/run/media/sda1"].map(PathBuf::from));
+    }
+
+    #[test]
+    fn a_broken_mount_table_does_no_harm() {
+        for m in ["", "\n\n", "/dev/sda1", "/dev/sda1 ", " /media/x", "/dev/sda1 /media/\\", "/dev/sda1 /media/\\04", "/dev/sda1 /media/\\777é\\é\\0é"] {
+            mounted_drives(m);
+        }
+        assert_eq!(unescape("a\\040b\\134\\777\\"), "a b\\\\777\\");
+        assert_eq!(unescape("\\303\\251"), "é");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn macoss_drives_are_the_volumes_but_the_startup_disk() {
+        let dir = folder("volumes"); // Plug.clap and Songs, a hidden folder and files
+        std::os::unix::fs::symlink("/", dir.join("Macintosh HD")).unwrap();
+        std::fs::create_dir(dir.join("com.apple.TimeMachine.localsnapshots")).unwrap();
+        assert_eq!(volumes_in(&dir), [dir.join("Plug.clap"), dir.join("Songs")]);
+        assert!(volumes_in(&dir.join("gone")).is_empty());
+    }
+
+    #[test]
+    fn windowss_drives_are_the_removable_letters() {
+        let kind = |root: &str| match root {
+            "D:\\" => 3, // fixed
+            "E:\\" | "Z:\\" => 2,
+            _ => 1,
+        };
+        assert_eq!(removable_letters(kind), ["E:\\", "Z:\\"].map(PathBuf::from));
     }
 
     #[test]

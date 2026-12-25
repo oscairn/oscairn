@@ -294,6 +294,15 @@ impl Instance {
             Err(Failure::runtime(h.message.with(|m| m.clone())))
         }
     }
+    /// Offline rendering or real time from now on (host::set_offline).
+    pub fn set_offline(&self, offline: bool) -> Result<(), Failure> {
+        let h = self.h();
+        if self.1.is_some() || set_offline(h, offline) {
+            Ok(())
+        } else {
+            Err(Failure::runtime(h.message.with(|m| m.clone())))
+        }
+    }
     pub fn set_memory_room(&self, bytes: u64) {
         self.0.memory_room.set(bytes)
     }

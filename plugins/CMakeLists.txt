@@ -13,14 +13,43 @@ function(oscairn_add_plugin target output source)
     install(TARGETS ${target} LIBRARY DESTINATION lib/clap)
 endfunction()
 
-oscairn_add_plugin(oscairn_step_sequencer oscairn-step-sequencer step-sequencer/step_sequencer.cpp)
-# The sequencer the host's tests use: a copy of the plugin above, which is moving to a repository of its own (#441), with the
-# ID and state the recorded transcripts hold. Not installed, and in a folder of its own: a folder is read for one plugin per ID.
-add_library(oscairn-test-sequencer MODULE ../core/engine/tests/test_sequencer.cpp)
-target_link_libraries(oscairn-test-sequencer PRIVATE oscairn_clap_headers)
-target_compile_options(oscairn-test-sequencer PRIVATE "$<IF:$<CXX_COMPILER_ID:MSVC>,/W4,-Wall;-Wextra>")
-set_target_properties(oscairn-test-sequencer PROPERTIES PREFIX "" SUFFIX ".clap" CXX_VISIBILITY_PRESET hidden VISIBILITY_INLINES_HIDDEN ON
-    LIBRARY_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/test-plugins")
+# The step sequencer is Rust (step-sequencer/rust, #441), on every system: a cdylib built by cargo for this build's targets with
+# the engine core's flags, as hosts/CMakeLists.txt's programs are. It has no crates.io crates.
+set(step_sequencer_env ${OSCAIRN_CORE_CARGO_ENV})
+if(CMAKE_CROSSCOMPILING)
+    string(ASCII 31 us) # CARGO_ENCODED_RUSTFLAGS separates flags with 0x1f
+    list(TRANSFORM step_sequencer_env APPEND "${us}-Clinker=${CMAKE_C_COMPILER}" REGEX "^CARGO_ENCODED_RUSTFLAGS=")
+endif()
+set(step_sequencer_file "${CMAKE_CURRENT_BINARY_DIR}/oscairn-step-sequencer.clap")
+set(step_sequencer_built "")
+set(step_sequencer_commands "")
+foreach(triple IN LISTS _sp_triples)
+    list(APPEND step_sequencer_commands COMMAND ${CMAKE_COMMAND} -E env ${step_sequencer_env} ${SAMPLEPACK_CARGO} build --release --locked --offline
+        --target ${triple} --target-dir "${CMAKE_BINARY_DIR}/step-sequencer-cargo")
+    list(APPEND step_sequencer_built
+        "${CMAKE_BINARY_DIR}/step-sequencer-cargo/${triple}/release/${CMAKE_SHARED_LIBRARY_PREFIX}oscairn_step_sequencer${CMAKE_SHARED_LIBRARY_SUFFIX}")
+endforeach()
+list(LENGTH step_sequencer_built architectures)
+if(architectures GREATER 1) # several macOS architectures: one universal plugin
+    list(APPEND step_sequencer_commands COMMAND lipo -create ${step_sequencer_built} -output "${step_sequencer_file}")
+else()
+    list(APPEND step_sequencer_commands COMMAND ${CMAKE_COMMAND} -E copy_if_different ${step_sequencer_built} "${step_sequencer_file}")
+endif()
+if(NOT CMAKE_CROSSCOMPILING AND NOT CMAKE_CXX_FLAGS MATCHES "-fsanitize")
+    # Its tests, compiled with the build so that ctest only runs them.
+    list(GET _sp_triples 0 triple)
+    set(step_sequencer_test ${CMAKE_COMMAND} -E env ${step_sequencer_env} ${SAMPLEPACK_CARGO} test --release --locked --offline
+        --target ${triple} --target-dir "${CMAKE_BINARY_DIR}/step-sequencer-cargo")
+    list(APPEND step_sequencer_commands COMMAND ${step_sequencer_test} --no-run)
+    add_test(NAME step-sequencer-cargo COMMAND ${step_sequencer_test} WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/step-sequencer/rust")
+    set_tests_properties(step-sequencer-cargo PROPERTIES TIMEOUT 300)
+endif()
+add_custom_target(oscairn_step_sequencer_build ALL ${step_sequencer_commands} BYPRODUCTS "${step_sequencer_file}"
+    WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/step-sequencer/rust" COMMENT "cargo build the step sequencer (${_sp_triples})" VERBATIM)
+add_library(oscairn_step_sequencer MODULE IMPORTED GLOBAL)
+set_target_properties(oscairn_step_sequencer PROPERTIES IMPORTED_LOCATION "${step_sequencer_file}")
+add_dependencies(oscairn_step_sequencer oscairn_step_sequencer_build)
+install(PROGRAMS "${step_sequencer_file}" DESTINATION lib/clap)
 oscairn_add_plugin(oscairn_basic_synth oscairn-basic-synth basic-synth/basic_synth.cpp)
 # Its layout file goes in Layouts/<its CLAP id>/ beside the build (docs/layout-file.md), so the plugins sharing the folder
 # do not read it, and is installed the same way.

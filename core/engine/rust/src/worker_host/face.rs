@@ -467,6 +467,10 @@ impl WorkerPlugin {
     pub fn failure(&self) -> String {
         self.node.failure()
     }
+    /// The times its worker failed, and why the last time; kept when it plays again.
+    pub fn failures(&self) -> (u64, String) {
+        self.node.failures()
+    }
     /// The store (the table's context, an AssetResolver for the answer set_answer gave) its worker's asset requests are answered
     /// from, and the table's items its list; none: neither.
     pub fn set_assets(&self, assets: Option<oscairn_clap_host::oscairn_clap_assets>) {
@@ -509,7 +513,10 @@ impl WorkerPlugin {
         self.snapshots
     }
     pub fn offline(&self) -> bool {
-        self.node.process().offline
+        self.node.offline()
+    }
+    pub fn set_offline(&self, offline: bool) -> Result<(), Failure> {
+        self.node.set_offline(offline).map_err(failure)
     }
     pub fn rings_out(&self) -> bool {
         self.ring_out

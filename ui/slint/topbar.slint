@@ -276,6 +276,8 @@ export global Bar {
     in property <string> performance;
     in property <string> scene;
     in property <string> tempo;
+    in property <bool> tempo-cursor;
+    callback tempo-tapped(); // opens the tempo popup
     in property <int> cpu;
     in property <bool> cpu-known;
     in property <int> cpu-level;
@@ -519,6 +521,16 @@ export component TopBar inherits Rectangle {
             font-size: Theme.small;
             color: Theme.muted;
             text: Bar.tempo;
+            TouchArea {
+                enabled: Bar.tempo != "";
+                clicked => { Bar.tempo-tapped(); }
+            }
+            Cursor {
+                x: -Theme.pad-tight;
+                width: parent.width + 2 * Theme.pad-tight;
+                shown: Bar.tempo-cursor;
+                always: true;
+            }
         }
         // Folded actions: one icon button at the right end of the action area, directly left of the meters.
         tail := HorizontalLayout {

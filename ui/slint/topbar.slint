@@ -586,11 +586,8 @@ export component TopBar inherits Rectangle {
                 clicked => { Bar.quick-tapped(); }
             }
             if root.res-now > 0px: Cursor {
-                x: -Theme.pad-tight / 2;
-                y: (parent.height - Columns.action) / 2;
-                width: parent.width + Theme.pad-tight;
-                height: Columns.action;
-                corner: Theme.button-radius(self.height);
+                x: -Theme.pad-tight;
+                width: parent.width + 2 * Theme.pad-tight;
                 shown: Bar.quick-cursor;
                 always: true;
             }

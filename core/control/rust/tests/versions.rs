@@ -1677,6 +1677,14 @@ fn a_version_not_here_is_played_by_a_newer_one_that_sounds_the_same() {
     assert_eq!(version_of(&mut s, &again), "2");
     let saved = text(&mut s, &again);
     assert!(!saved.contains("pinned"), "the reader's own mark is never written");
+    // What it is estimated to need is what version 2 needs, which plays it (#893, #895).
+    let mut cost = |id: &str| {
+        let at = item_path(&mut s, id);
+        s.estimate(at.to_str().unwrap()).unwrap().plugins
+    };
+    let (named, played) = (cost(&again), cost(&lead));
+    assert!(named.len() == 1 && named[0].memory > 0, "{named:?}");
+    assert_eq!(played, named);
 }
 
 #[test]

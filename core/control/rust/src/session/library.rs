@@ -5,12 +5,15 @@
 //! from `core/control/src/performance.cpp`, `budget.cpp` and `session.h`.
 
 use super::performance::{bad, check_info_fields, pick_item, saved_item_dependencies};
+use super::budget::SavedItem;
+use super::compat::Played;
 use super::{PerformanceInfo, RemovalWarning, Session};
 use crate::files::{info, item_types, library};
 use crate::files::library::{Library, LibraryItem};
 use crate::json::{self, Value};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
+use std::sync::Arc;
 
 /// RFC 0052 slice 8's removal warnings, over the same saved documents and load rule as `pick_item`.
 pub(crate) fn removal_warnings(lib: &Library, assets: &Path, removed: &[LibraryItem]) -> Vec<RemovalWarning> {
@@ -167,14 +170,9 @@ fn copy_tree(from: &Path, to: &Path) -> Result<(), String> {
     Ok(())
 }
 
-/// The plugins a saved Performance or Sound folder names that have no build in the store or bundled folders (`Session::missingPlugins`).
-fn missing_plugins(directory: &str, bundled: &[std::path::PathBuf]) -> BTreeSet<(String, String, String)> {
+/// The plugins a saved Performance or Sound names that `installed` (format, ID, version) says are not here (`Session::missingPlugins`).
+fn missing_plugins(doc: &Value, installed: &mut dyn FnMut(&str, &str, &str) -> bool) -> BTreeSet<(String, String, String)> {
     let mut missing = BTreeSet::new();
-    let dir = Path::new(directory);
-    let sound = dir.join("sound.json");
-    let file = if sound.exists() { sound } else { dir.join("performance.json") };
-    let Ok(bytes) = info::read_bounded(&file, info::MAX_FILE) else { return missing };
-    let Some(doc) = json::parse(&bytes) else { return missing };
     let Some(Value::Array(nodes)) = doc.member("nodes") else { return missing };
     if nodes.len() > 256 {
         return missing;
@@ -186,10 +184,7 @@ fn missing_plugins(directory: &str, bundled: &[std::path::PathBuf]) -> BTreeSet<
         else {
             return missing;
         };
-        if id.is_empty() {
-            continue;
-        }
-        if Session::stored_plugin(format, id, version).is_none() && super::hosts::bundled_plugin_in(bundled, format, id).is_none() {
+        if !id.is_empty() && !installed(format, id, version) {
             missing.insert((format.clone(), id.clone(), version.clone()));
         }
     }
@@ -264,10 +259,20 @@ impl Session {
     /// Why the item in `folder` does not fit this device's budget; empty when it does, no budget is set, or it cannot be read
     /// (opening it says why).
     pub(super) fn unfit(&mut self, folder: &str) -> String {
-        if self.budget().cpu <= 0.0 {
-            return String::new();
+        SavedItem::read(folder).map_or_else(|_| String::new(), |saved| self.unfit_item(&saved, &mut Played::new()))
+    }
+
+    /// What the list reads of an item's files, kept while its content hash (every file in its folder, at the last rescan) is
+    /// the same; none when they are not a Performance's or a Sound's.
+    fn saved_item(&mut self, item: &LibraryItem) -> Option<Arc<SavedItem>> {
+        if let Some((_, saved)) = self.saved_items.get(&item.path).filter(|(hash, _)| *hash == item.hash) {
+            return Some(saved.clone());
         }
-        self.estimate(folder).ok().filter(|e| !e.fits).map_or_else(String::new, |e| self.too_much(&e))
+        let saved = Arc::new(SavedItem::read(&item.path).ok()?);
+        if !item.hash.is_empty() {
+            self.saved_items.insert(item.path.clone(), (item.hash.clone(), saved.clone()));
+        }
+        Some(saved)
     }
 
     /// `Session::libraryQuery`.
@@ -277,21 +282,27 @@ impl Session {
         let result = lib.query(query);
         let types: Vec<String> =
             result.items.iter().map(|i| item_types::item_type(&lib.types, &i.kind).map_or_else(|| i.kind.clone(), |t| t.id.clone())).collect();
-        let (bundled, chosen) = (&self.hosts.bundled_plugins, Session::chosen_versions());
-        let mut items = result
-            .items
-            .into_iter()
-            .zip(types)
-            .map(|(item, type_id)| {
-                let absent = missing_plugins(&item.path, bundled);
-                let missing = !absent.is_empty() && !self.plays_whole(&item.path, &absent, &chosen);
-                LibraryQueryItem { item, type_id, unfit: String::new(), missing }
-            })
-            .collect::<Vec<_>>();
-        // What does not fit this device is shown before it is opened (RFC 0025 step 5).
-        // shortcut: each item's document is read on every query; keep the result in the library's index if libraries of thousands make it slow.
-        for i in &mut items {
-            i.unfit = self.unfit(&i.item.path);
+        let mut builds: BTreeMap<(String, String, String), bool> = BTreeMap::new(); // each plugin looked for once a query
+        let (chosen, mut played) = (Session::chosen_versions(), Played::new()); // and what plays in place of one not here (#893)
+        let mut items = Vec::with_capacity(result.items.len());
+        for (item, type_id) in result.items.into_iter().zip(types) {
+            let (mut missing, mut unfit) = (false, String::new());
+            if let Some(saved) = self.saved_item(&item) {
+                let bundled = &self.hosts.bundled_plugins;
+                let absent = missing_plugins(&saved.doc, &mut |format, id, version| {
+                    *builds.entry((format.to_owned(), id.to_owned(), version.to_owned())).or_insert_with(|| {
+                        Session::stored_plugin(format, id, version).is_some() || super::hosts::bundled_plugin_in(bundled, format, id).is_some()
+                    })
+                });
+                missing = !absent.is_empty() && !self.plays_whole(&item.path, &absent, &chosen, &mut played);
+                // What does not fit this device is shown before it is opened (RFC 0025 step 5).
+                unfit = self.unfit_item(&saved, &mut played);
+            }
+            items.push(LibraryQueryItem { item, type_id, unfit, missing });
+        }
+        if let Some(all) = self.library.as_ref().map(crate::files::library::Library::all_items).filter(|all| self.saved_items.len() > all.len()) {
+            let paths: BTreeSet<&str> = all.iter().map(|i| i.path.as_str()).collect();
+            self.saved_items.retain(|path, _| paths.contains(path.as_str())); // items gone
         }
         Ok(LibraryQueryResult { items, tags: result.tags, total: result.total, tag_colors: result.tag_colors, hidden_tags: result.hidden_tags })
     }
@@ -402,5 +413,107 @@ impl Session {
         lib.rescan();
         lib.forget_orphans();
         Ok(warnings)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::budget::Budget;
+    use super::super::hosts::{BINARIES_LOADED, BUNDLED_READS};
+    use super::*;
+    use std::path::PathBuf;
+
+    /// A data folder of this thread's own with `count` Performances of two nodes each, all naming `plugin` 9.0 (not in the store).
+    struct Folder(PathBuf);
+    impl Folder {
+        fn new(name: &str, count: usize, plugin: &str) -> Result<Folder, String> {
+            let root = std::env::temp_dir().join(format!("oscairn-list-{name}-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&root);
+            crate::files::TEST_DATA_HOME.set(Some(root.clone()));
+            let folder = Folder(root);
+            for n in 0..count {
+                folder.save(n, plugin)?;
+            }
+            Ok(folder)
+        }
+        fn save(&self, n: usize, plugin: &str) -> Result<(), String> {
+            let node = |key: &str| format!(r#"{{"key":"{key}","engine":"{key}","name":"{key}","sound":null,"outputs":[],"plugin":{{"format":"clap","id":"{plugin}","version":"9.0","pathHint":""}}}}"#);
+            let doc = format!(
+                r#"{{"format":"oscairn.performance","version":14,"info":{{"id":"p{n}","name":"P{n}","description":"","tags":[],"color":"","revision":"r","parent":"","hash":"h","origin":null}},"dependencies":{{"items":[]}},"nodes":[{},{}]}}"#,
+                node("a"),
+                node("b")
+            );
+            std::fs::create_dir_all(self.item(n)).and_then(|()| std::fs::write(self.item(n).join("performance.json"), doc)).map_err(|e| e.to_string())
+        }
+        fn item(&self, n: usize) -> PathBuf {
+            self.0.join(format!("Performances/P{n}.oscairn"))
+        }
+    }
+    impl Drop for Folder {
+        fn drop(&mut self) {
+            crate::files::TEST_DATA_HOME.set(None);
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn list(s: &mut Session) -> Result<Vec<(bool, String)>, String> {
+        let q = library::LibraryQuery { kind: "performance".into(), ..Default::default() };
+        Ok(s.library_query(&q)?.items.into_iter().map(|i| (i.missing, i.unfit)).collect())
+    }
+
+    // #895: opening the list read every document again, and the bundled plugins again for each node not in the store.
+    #[test]
+    fn a_list_looks_for_each_plugin_once_and_reads_an_item_again_only_when_it_changed() -> Result<(), String> {
+        let folder = Folder::new("once", 3, "org.example.absent")?;
+        let mut s = Session::new(48000.0, 256)?;
+        s.set_budget(Budget { cpu: 0.75, memory: 1 << 20, ..Budget::default() })?; // two unmeasured plugins are over the memory
+        let before = BUNDLED_READS.with(std::cell::Cell::get);
+        let first = list(&mut s)?;
+        assert_eq!(BUNDLED_READS.with(std::cell::Cell::get) - before, 1, "six nodes of one plugin: looked for once");
+        assert_eq!(first.len(), 3);
+        for (n, (missing, unfit)) in first.iter().enumerate() {
+            let estimate = s.estimate(&folder.item(n).to_string_lossy())?;
+            assert!(*missing && !estimate.fits);
+            assert_eq!(*unfit, s.too_much(&estimate), "the reason opening it gives");
+        }
+        // Gone behind the library's back: a second list still knows it, so it read no document.
+        std::fs::remove_file(folder.item(1).join("performance.json")).map_err(|e| e.to_string())?;
+        assert_eq!(list(&mut s)?, first);
+        assert_eq!(s.saved_items.len(), 3);
+        s.library_rescan()?;
+        assert_eq!(list(&mut s)?.len(), 2);
+        assert_eq!(s.saved_items.len(), 2, "what was read of an item gone is let go");
+        // Saved again with no plugin named: read again.
+        folder.save(0, "")?;
+        s.library_rescan()?;
+        assert_eq!(list(&mut s)?.iter().map(|i| i.0).collect::<Vec<_>>(), [false, true]);
+        Ok(())
+    }
+
+    #[test]
+    fn a_bundled_plugin_is_loaded_for_its_ids_once_until_it_is_written_again() -> Result<(), String> {
+        let Some(synth) = std::env::var("OSCAIRN_TEST_PLUGIN").ok().filter(|p| !p.is_empty()) else {
+            eprintln!("OSCAIRN_TEST_PLUGIN not set: skipped");
+            return Ok(());
+        };
+        let folder = Folder::new("ids", 0, "")?;
+        let plugins = folder.0.join("plugins");
+        copy_tree_or_file(Path::new(&synth), &plugins.join("synth.clap"))?;
+        let loads = || {
+            let before = BINARIES_LOADED.with(std::cell::Cell::get);
+            assert!(super::super::hosts::bundled_plugin_in(std::slice::from_ref(&plugins), "clap", "org.example.absent").is_none());
+            BINARIES_LOADED.with(std::cell::Cell::get) - before
+        };
+        assert_eq!((loads(), loads()), (1, 0));
+        copy_tree_or_file(Path::new(&synth), &plugins.join("other.clap"))?;
+        assert_eq!((loads(), loads()), (1, 0), "a new one alone");
+        Ok(())
+    }
+
+    fn copy_tree_or_file(from: &Path, to: &Path) -> Result<(), String> {
+        if from.is_dir() {
+            return copy_tree(from, to);
+        }
+        std::fs::create_dir_all(to.parent().unwrap_or(to)).and_then(|()| std::fs::copy(from, to)).map(|_| ()).map_err(|e| e.to_string())
     }
 }

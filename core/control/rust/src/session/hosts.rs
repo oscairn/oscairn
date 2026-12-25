@@ -7,8 +7,11 @@
 use super::{ChainPlace, InputKind, PartInput, Session};
 use oscairn_engine_core::graph::Port;
 pub use oscairn_engine_core::{PlacementMode, PlacementPolicy};
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering::Release;
+use std::sync::{Mutex, PoisonError};
+use std::time::SystemTime;
 
 /// One audio device offered by the host (`Control::AudioDevice`).
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -144,6 +147,8 @@ pub(super) struct Hosts {
 thread_local! {
     /// The bundled folders read on this thread, for the tests that a read reads them only when it must.
     pub(in crate::session) static BUNDLED_READS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    /// The plugin binaries loaded on this thread to read their IDs.
+    pub(in crate::session) static BINARIES_LOADED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 /// Finds a bundled plugin binary matching `format` and `id` under `roots` (`bundledPlugin` in `performance.cpp`).
@@ -157,13 +162,25 @@ pub(in crate::session) fn bundled_plugin_in(roots: &[PathBuf], format: &str, id:
     if valid.is_empty() {
         return None;
     }
-    for binary in oscairn_clap_host::discovery::find_binaries(&valid, ".clap") {
-        let scan = oscairn_clap_host::discovery::inspect(&binary, false, None);
-        if scan.plugins.iter().any(|d| d.id == id) {
-            return Some(binary);
-        }
+    oscairn_clap_host::discovery::find_binaries(&valid, ".clap").into_iter().find(|binary| plugin_ids(binary).iter().any(|d| d == id))
+}
+
+/// The IDs of the plugins in `binary`, which is loaded to read them only when it is new or was written since.
+fn plugin_ids(binary: &Path) -> Vec<String> {
+    type Read = BTreeMap<PathBuf, (Option<SystemTime>, Vec<String>)>;
+    static READ: Mutex<Read> = Mutex::new(BTreeMap::new());
+    let written = super::performance::newest(binary);
+    if let Some((_, ids)) = READ.lock().unwrap_or_else(PoisonError::into_inner).get(binary).filter(|(at, _)| written.is_some() && *at == written) {
+        return ids.clone();
     }
-    None
+    #[cfg(test)]
+    BINARIES_LOADED.with(|n| n.set(n.get() + 1));
+    let scan = oscairn_clap_host::discovery::inspect(binary, false, None);
+    let ids: Vec<String> = scan.plugins.into_iter().map(|d| d.id).collect();
+    if scan.failures.is_empty() {
+        READ.lock().unwrap_or_else(PoisonError::into_inner).insert(binary.to_path_buf(), (written, ids.clone()));
+    }
+    ids
 }
 
 impl Session {

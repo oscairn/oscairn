@@ -761,6 +761,7 @@ pub struct Session {
     audition: Option<audition::Auditioning>,
     trust: trust::State,
     library: Option<crate::files::library::Library>,
+    saved_items: BTreeMap<String, (String, Arc<budget::SavedItem>)>, // by folder: the content hash it was read at, and what library.query reads of it
     // What oscairn.assets draft 5's list answers plugins from (RFC 0052): never freed, since copies of the asset table may
     // outlive the session (a version move's workers); emptied when it drops.
     item_listing: &'static crate::files::library::ItemListing,
@@ -1074,6 +1075,7 @@ impl Session {
             recording: recording_state,
             trust: trust::State::default(),
             library: None,
+            saved_items: BTreeMap::new(),
             item_listing: Box::leak(Box::default()),
             exports: Default::default(),
             repositories: repositories::State::default(),

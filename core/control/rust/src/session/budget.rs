@@ -3,6 +3,7 @@
 //! RFC 0049 step 4 section 4), ported from `core/control/src/budget.cpp`, `busiest_load.h`,
 //! and the resident-memory helpers of `performance.cpp`.
 
+use super::compat::Played;
 use super::Session;
 use oscairn_engine_core::context::SoundContext;
 use crate::files::{self, repository::older};
@@ -14,6 +15,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{self, File};
 use std::io::Read;
 use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 /// Default guess for a plugin never measured here (budget.cpp's `unmeasuredCpu`, `workerFloor`).
@@ -191,6 +193,72 @@ pub(in crate::session) struct Sharing {
     pub share: bool,
     pub notice: String,
     pub steps: Steps,
+}
+
+/// What an estimate and the library's list read of a saved Performance or Sound.
+pub(in crate::session) struct SavedItem {
+    folder: PathBuf,
+    pub(in crate::session) doc: Value, // only the members named in SavedItem::READ
+    digests: OnceLock<BTreeMap<String, String>>, // each node's state digest by key, read when first asked for
+}
+impl SavedItem {
+    /// The members read of a document, at any depth: the rest (scenes, controls, sounds) is not kept, so a whole library's fit in memory.
+    const READ: [&str; 24] = [
+        "bus", "chain", "engine", "flags", "format", "from", "fromPort", "id", "input", "key", "kind", "lanes", "level", "maxNotes", "name", "nodes",
+        "outputs", "parts", "pathHint", "plugin", "sends", "splits", "version", "wires",
+    ];
+
+    pub(in crate::session) fn read(directory: &str) -> Result<SavedItem, String> {
+        let folder = PathBuf::from(directory);
+        let file = folder.join(if folder.join("sound.json").exists() { "sound.json" } else { "performance.json" });
+        // state_files::read's fs::file_size throws first for a missing file, as the C++ library words it.
+        std::fs::metadata(&file).map_err(|e| oscairn_clap_host::state::std_fs_error("file_size", &e, &[&file]).message)?;
+        let bytes = read_bounded(&file, MAX_DOCUMENT_BYTES).ok_or_else(|| format!("cannot read {}", file.display()))?;
+        let mut doc = json::parse(&bytes).ok_or_else(|| format!("not a Performance or a Sound: {directory}"))?;
+        if !matches!(doc.member("nodes"), Some(Value::Array(_))) {
+            return Err(format!("not a Performance or a Sound: {directory}"));
+        }
+        Self::keep_read(&mut doc);
+        Ok(SavedItem { folder, doc, digests: OnceLock::new() })
+    }
+
+    fn keep_read(value: &mut Value) {
+        match value {
+            Value::Object(members) => {
+                members.retain(|(name, _)| name == "sound" || Self::READ.contains(&name.as_str()));
+                for (name, v) in members {
+                    match v {
+                        Value::Object(inner) if name == "sound" => inner.clear(), // only whether it is null is read
+                        _ => Self::keep_read(v),
+                    }
+                }
+            }
+            Value::Array(items) => items.iter_mut().for_each(Self::keep_read),
+            _ => {}
+        }
+    }
+
+    fn digest(&self, key: &str) -> &str {
+        let read = || nodes_of(&self.doc).iter().map(|n| json_str(n.member("key"))).map(|key| (key.to_owned(), state_digest(&self.folder.join("nodes").join(key)))).collect();
+        self.digests.get_or_init(read).get(key).map_or("", String::as_str)
+    }
+}
+
+fn nodes_of(doc: &Value) -> &[Value] {
+    match doc.member("nodes") {
+        Some(Value::Array(nodes)) => nodes,
+        _ => &[],
+    }
+}
+
+/// How far an estimate of a saved item looks past the item itself.
+#[derive(Clone, Copy, PartialEq)]
+enum Look {
+    /// Whether it fits, alone: nothing of the open Performance is read, and `seamless` and `fades` say nothing.
+    Alone,
+    Beside,
+    /// And what a switch to it gives up.
+    Steps,
 }
 
 /// Per-plugin-build measurement (`Session::Measurement`, session.h).
@@ -2082,14 +2150,30 @@ impl Session {
     /// `Session::sharing`: the parts of one plugin apart (RFC 0045), or on shared instances where only so they fit the memory:
     /// a Performance must load. With `steps`, what a switch to it gives up of the outgoing one.
     pub(in crate::session) fn sharing(&mut self, directory: &str, steps: bool) -> Result<Sharing, String> {
+        let saved = if directory.is_empty() { None } else { Some(SavedItem::read(directory)?) };
+        let newer = saved.as_ref().and_then(|s| self.with_newer(&s.folder, &s.doc, &mut Played::new()).ok().flatten()); // what opening it loads (#893)
+        self.sharing_of(saved.as_ref(), newer.as_ref(), if steps { Look::Steps } else { Look::Beside })
+    }
+
+    /// Why a saved item does not fit this device's budget; empty when it does or no budget is set.
+    pub(super) fn unfit_item(&mut self, saved: &SavedItem, known: &mut Played) -> String {
+        if self.budget.budget.cpu <= 0.0 {
+            return String::new();
+        }
+        let newer = self.with_newer(&saved.folder, &saved.doc, known).ok().flatten(); // what opening it loads (#893)
+        self.sharing_of(Some(saved), newer.as_ref(), Look::Alone).ok().filter(|s| !s.estimate.fits).map_or_else(String::new, |s| self.too_much(&s.estimate))
+    }
+
+    /// `newer` is the item's document with the versions that play it, where they are not the saved ones (`with_newer`).
+    fn sharing_of(&mut self, saved: Option<&SavedItem>, newer: Option<&Value>, look: Look) -> Result<Sharing, String> {
         let share = Self::shares_parts();
-        let (estimate, plan) = self.estimate_with(directory, share, steps)?;
+        let (estimate, plan) = self.estimate_with(saved, newer, share, look)?;
         let apart = Sharing { estimate, share, notice: String::new(), steps: plan };
-        if share || directory.is_empty() || self.budget.budget.cpu <= 0.0 || self.memory_fits(&apart.estimate) {
+        if share || saved.is_none() || self.budget.budget.cpu <= 0.0 || self.memory_fits(&apart.estimate) {
             return Ok(apart);
         }
-        let (estimate, steps) = self.estimate_with(directory, true, steps)?;
-        if Self::keep_apart(share, false, self.memory_fits(&estimate), self.budget.budget.cpu, directory.is_empty()) {
+        let (estimate, steps) = self.estimate_with(saved, newer, true, look)?;
+        if Self::keep_apart(share, false, self.memory_fits(&estimate), self.budget.budget.cpu, saved.is_none()) {
             return Ok(apart);
         }
         let notice = format!(
@@ -2162,7 +2246,7 @@ impl Session {
         steps
     }
 
-    fn estimate_with(&mut self, directory: &str, share: bool, steps: bool) -> Result<(Estimate, Steps), String> {
+    fn estimate_with(&mut self, saved: Option<&SavedItem>, newer: Option<&Value>, share: bool, look: Look) -> Result<(Estimate, Steps), String> {
         if self.budget.budget.cpu > 0.0 {
             self.load_measurements();
         }
@@ -2170,7 +2254,7 @@ impl Session {
         let mut ringing = Vec::new();
         let mut playing = Vec::new();
         let mut playing_nodes = Vec::new(); // playing's, each its node
-        for (&node, name) in &self.nodes {
+        for (&node, name) in self.nodes.iter().filter(|_| look != Look::Alone) {
             let mut oc = self.node_cost(node, name, self.note_limit(node));
             let mut pc = self.ringing_cost(node, name);
             for p in &self.parts {
@@ -2189,7 +2273,7 @@ impl Session {
             playing.push(pc);
             playing_nodes.push(node);
         }
-        for &node in &self.performance.leaving {
+        for &node in self.performance.leaving.iter().filter(|_| look != Look::Alone) {
             if self.graph.node(node).is_some() {
                 let rc = self.ringing_cost(node, "");
                 ringing.push(rc.clone());
@@ -2209,19 +2293,11 @@ impl Session {
                 }
             }
         }
-        if directory.is_empty() {
+        let Some(saved) = saved else {
             return Ok((self.estimate_of(open, &ringing, &feeds, &Feeds::new()), Steps::default()));
-        }
-        let dir = Path::new(directory);
-        let file = dir.join(if dir.join("sound.json").exists() { "sound.json" } else { "performance.json" });
-        // state_files::read's fs::file_size throws first for a missing file, as the C++ library words it.
-        std::fs::metadata(&file).map_err(|e| oscairn_clap_host::state::std_fs_error("file_size", &e, &[&file]).message)?;
-        let bytes = read_bounded(&file, MAX_DOCUMENT_BYTES).ok_or_else(|| format!("cannot read {}", file.display()))?;
-        let doc = json::parse(&bytes).ok_or_else(|| format!("not a Performance or a Sound: {directory}"))?;
-        let doc = self.with_newer(dir, &doc).ok().flatten().unwrap_or(doc); // what opening it loads (#893)
-        let Some(Value::Array(nodes)) = doc.member("nodes") else {
-            return Err(format!("not a Performance or a Sound: {directory}"));
         };
+        let doc = newer.unwrap_or(&saved.doc);
+        let nodes = nodes_of(doc);
         let mut limits: BTreeMap<String, u32> = BTreeMap::new();
         let mut part_of: BTreeMap<String, String> = BTreeMap::new();
         let mut its: Feeds = BTreeMap::new();
@@ -2293,7 +2369,7 @@ impl Session {
         // Issue 330 (A): open nodes whose instance one of its nodes keeps as it is (holding, as read finds them): counted once,
         // on its side.
         let mut kept: BTreeSet<u32> = BTreeSet::new();
-        let root = fs::canonicalize(dir).ok();
+        let root = if look == Look::Alone { None } else { fs::canonicalize(&saved.folder).ok() };
         let kind_of = |e: &Value| ["id", "version", "pathHint"].map(|k| json_str(e.member("plugin").and_then(|p| p.member(k))).to_owned());
         let alone = |e: &Value| {
             let key = json_str(e.member("key"));
@@ -2318,8 +2394,7 @@ impl Session {
             let digest = if !path_hint.is_empty() && Path::new(path_hint).exists() { self.build_digest(path_hint, false) } else { String::new() };
             let measured_key = if digest.is_empty() { format!("{id}@{version}") } else { format!("{id}@{version} {digest}") };
             let mut own = measured_key.clone();
-            let sd = state_digest(&dir.join("nodes").join(key));
-            if let Some(mapped) = self.budget.states.get(&sd) {
+            if let Some(mapped) = self.budget.states.get(saved.digest(key)) {
                 if self.budget.measured.contains_key(mapped) {
                     let same_version = mapped.strip_prefix(&measured_key).and_then(|s| s.as_bytes().first().copied()).is_some_and(|b| b == b'#' || b == b' ');
                     let now = self.measurement_for(&measured_key);
@@ -2384,7 +2459,7 @@ impl Session {
             self.estimate_of(coming.clone(), &left, &its, &feeds)
         };
         let e = beside(&kept);
-        let steps = if !steps || self.budget.budget.cpu <= 0.0 {
+        let steps = if look != Look::Steps || self.budget.budget.cpu <= 0.0 {
             Steps::default()
         } else if !e.fits || e.seamless {
             Steps { kept, ..Steps::default() }
@@ -2542,7 +2617,7 @@ mod tests {
                 })
                 .collect();
             std::fs::write(dir.join("performance.json"), format!(r#"{{"nodes":[{}],"parts":[]}}"#, nodes.join(","))).map_err(|e| e.to_string())?;
-            Ok(s.estimate_with(&dir.to_string_lossy(), share, false)?.0.memory)
+            Ok(s.estimate_with(Some(&SavedItem::read(&dir.to_string_lossy())?), None, share, Look::Beside)?.0.memory)
         };
         let (apart, shared, sound) = (["node-1", "node-2", "node-3"], ["node-1"; 3], r#"{"channel":0,"bus":0}"#);
         assert_eq!(memory(apart, "null", false)?, 300 * MIB, "an instance each");

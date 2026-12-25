@@ -382,7 +382,7 @@ impl Session {
         added: &mut Vec<u32>,
         only: Option<&BTreeSet<String>>,
     ) -> Result<BTreeMap<String, u32>, String> {
-        let Some(newer) = self.with_newer(root, d)? else { return self.add_nodes_as_named(d, root, added, only) };
+        let Some(newer) = self.with_newer(root, d, &mut Default::default())? else { return self.add_nodes_as_named(d, root, added, only) };
         let notices = self.performance.notices.len();
         match self.add_nodes_as_named(&newer, root, added, only) {
             // Not a refusal for the budget ("adding ...": within_budget), which is the same answer either way.

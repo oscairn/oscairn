@@ -1681,7 +1681,7 @@ impl Session {
     /// A plugin version not here is played by a newer one that sounds the same (#893); where that does not open, the
     /// document is read as written, a stand-in in the plugin's place.
     pub(super) fn read_value(&mut self, root: &Path, free: &mut [Free], take_playing: bool, sharing: &Sharing, sound: bool, doc: Value) -> Result<Prepared, String> {
-        let Some(newer) = self.with_newer(root, &doc)? else { return self.read_as_named(root, free, take_playing, sharing, sound, doc) };
+        let Some(newer) = self.with_newer(root, &doc, &mut Default::default())? else { return self.read_as_named(root, free, take_playing, sharing, sound, doc) };
         match self.read_as_named(root, free, take_playing, sharing, sound, newer) {
             Err(e) if !memory_refusal(&e) => {
                 eprintln!("oscairn: {} does not open with newer plugin versions, so it is read with those it names: {e}", root.display());

@@ -629,7 +629,7 @@ fn bundle_digest(build: &Path) -> Result<String, String> {
 }
 
 /// The newest write to `path`, or to anything in its bundle.
-fn newest(path: &Path) -> Option<SystemTime> {
+pub(super) fn newest(path: &Path) -> Option<SystemTime> {
     let mut newest = std::fs::metadata(path).and_then(|m| m.modified()).ok();
     if path.is_dir() {
         let _ = walk(path, &mut |p, _| {

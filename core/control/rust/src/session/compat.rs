@@ -29,6 +29,9 @@ pub(super) struct Override {
     to: String,
 }
 
+/// What `version_played` said, by library, plugin and where it was saved from: each asked once for a whole list.
+pub(super) type Played = BTreeMap<(String, PluginKey, String), Option<String>>;
+
 /// An item of the library that names a plugin version.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct CompatItem {
@@ -233,24 +236,24 @@ impl Session {
         (!self.version_here(key, hint)).then_some(to)
     }
 
+    fn version_played_once(&self, key: &PluginKey, hint: &str, library: &str, chosen: &[Override], known: &mut Played) -> Option<String> {
+        known.entry((library.to_owned(), key.clone(), hint.to_owned())).or_insert_with(|| self.version_played(key, hint, library, chosen)).clone()
+    }
+
     /// `doc`, the Performance or Sound in the folder `root`, with each plugin that another version plays (`version_played`)
     /// named at that version, and as saved under the node's `pinned`; none when all play as saved.
-    pub(super) fn with_newer(&self, root: &Path, doc: &Value) -> Result<Option<Value>, String> {
+    pub(super) fn with_newer(&self, root: &Path, doc: &Value, known: &mut Played) -> Result<Option<Value>, String> {
         if fv::elements(doc.member("nodes")).iter().any(|n| n.member("pinned").is_some()) {
             return Err(bad("unknown or duplicate field")); // this reader's own, never a file's
         }
         let library = library_of(root);
         let chosen = if library.is_empty() { Vec::new() } else { overrides() };
-        let mut known: BTreeMap<(PluginKey, String), Option<(String, PathBuf)>> = BTreeMap::new();
         let mut with = Vec::new();
         for plugin in plugins_in(doc) {
-            with.push(plugin.and_then(|p| {
-                let found = known.entry(p).or_insert_with_key(|((format, id, version), hint)| {
-                    let to = self.version_played(&(format.clone(), id.clone(), version.clone()), hint, &library, &chosen)?;
-                    let build = Session::stored_plugin(format, id, &to)?;
-                    Some((to, build))
-                });
-                found.clone()
+            with.push(plugin.and_then(|(key, hint)| {
+                let to = self.version_played_once(&key, &hint, &library, &chosen, known)?;
+                let build = Session::stored_plugin(&key.0, &key.1, &to)?;
+                Some((to, build))
             }));
         }
         if with.iter().all(Option::is_none) {
@@ -282,9 +285,9 @@ impl Session {
     }
 
     /// Whether a plugin of the document has no build to play it, at its version or another (`library.query`'s `missing`).
-    pub(super) fn plays_whole(&self, root: &str, plugins: &BTreeSet<PluginKey>, chosen: &[Override]) -> bool {
+    pub(super) fn plays_whole(&self, root: &str, plugins: &BTreeSet<PluginKey>, chosen: &[Override], known: &mut Played) -> bool {
         let library = library_of(Path::new(root));
-        plugins.iter().all(|p| self.version_played(p, "", &library, chosen).is_some())
+        plugins.iter().all(|p| self.version_played_once(p, "", &library, chosen, known).is_some())
     }
 
     pub(super) fn chosen_versions() -> Vec<Override> {

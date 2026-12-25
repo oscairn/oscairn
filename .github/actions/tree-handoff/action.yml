@@ -70,4 +70,7 @@ runs:
           echo "moved=true" >> "$GITHUB_OUTPUT"
           exit 0
         fi
+        # The checkout's files are newer than the build made from the same commit, which cargo takes for changes: it would compile
+        # the project again in every test job. Older than the build, as they were when it ran, it compiles nothing.
+        git ls-files -z | xargs -0 touch -h -t 200001010000
         echo "unpacked ${{ inputs.dir }}: $(du -sh "${{ inputs.dir }}" | cut -f1)"

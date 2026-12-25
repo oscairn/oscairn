@@ -247,10 +247,20 @@ if(NOT CMAKE_CROSSCOMPILING)
         set(control_rust_only -- --skip local_socket::tests::)
         add_test(NAME control-rust-socket COMMAND ${control_rust_env} ${control_rust_patient} ${control_cargo} --offline --no-fail-fast -- local_socket::tests:: WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/rust")
     endif()
-    add_test(NAME control-rust COMMAND ${control_rust_env} ${control_rust_patient} ${control_cargo} --offline --no-fail-fast ${control_rust_only} WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/rust")
-    # When tree-handoff unpacks build/control-cargo on a test shard after actions/checkout, Cargo recompiles the
-    # 8 workspace crates (now including oscairn-hardware-timeline) + integration tests with release LTO (codegen-units=1)
-    # — ~1453s on macos-15.
+    set(control_rust_programs)
+    if(NOT OSCAIRN_RUST_SANITIZER)
+        # In two, or CI's test shards cannot balance (tools/ci-costs/release.txt): the longest test programs in control-rust-long,
+        # and in control-rust every other one, found here, so that a new one is never left out.
+        set(control_rust_long --test=files_vectors --test=shared_parts --test=switch_changes --test=switch_stress --test=versions)
+        file(GLOB control_rust_programs CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/rust/src/bin/*.rs" "${CMAKE_CURRENT_SOURCE_DIR}/rust/tests/*.rs"
+            "${PROJECT_SOURCE_DIR}/core/layout/rust/tests/*.rs" "${PROJECT_SOURCE_DIR}/core/private-file/rust/tests/*.rs")
+        list(TRANSFORM control_rust_programs REPLACE "^.*/(bin|test)s?/(.*)\\.rs$" "--\\1=\\2")
+        list(REMOVE_ITEM control_rust_programs ${control_rust_long} --bin=oscairn-graph-bench) # the bench has no tests (Cargo.toml)
+        list(PREPEND control_rust_programs --lib)
+        add_test(NAME control-rust-long COMMAND ${control_rust_env} ${control_rust_patient} ${control_cargo} --offline --no-fail-fast ${control_rust_long} WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/rust")
+        set_tests_properties(control-rust-long PROPERTIES TIMEOUT 2400)
+    endif()
+    add_test(NAME control-rust COMMAND ${control_rust_env} ${control_rust_patient} ${control_cargo} --offline --no-fail-fast ${control_rust_programs} ${control_rust_only} WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/rust")
     set_tests_properties(control-rust PROPERTIES TIMEOUT 2400)
     # The crate in rust/vendor is the samplepack the plugins link (rust/vendor/README.md).
     add_test(NAME control-samplepack-vendor COMMAND ${CMAKE_COMMAND} "-DA=${samplepack_SOURCE_DIR}/crates/samplepack/src"

@@ -89,7 +89,7 @@ steps, and `device`, its profile's ID, for the upgrade build.
 ## The build caches
 
 CI (`ci.yml`) and the desktop jobs of the release workflow (`macos-arm64`, `linux-arm64`, `linux-x86_64`) keep
-two things in the Actions cache between runs, through one composite action, `.github/actions/cache-build`:
+these in the Actions cache between runs, the first two through one composite action, `.github/actions/cache-build`:
 
 - **ccache** for the C++ (`CMAKE_{C,CXX,OBJC,OBJCXX}_COMPILER_LAUNCHER=ccache`, set in the job's environment, so the
   release scripts need no change). ccache keys each object on the compiler's bytes, its flags and every header it
@@ -105,6 +105,15 @@ two things in the Actions cache between runs, through one composite action, `.gi
   fingerprints decide what is stale inside it; the project's own crates always rebuild, since a fresh checkout's
   files are newer. The release scripts keep these folders when `OSCAIRN_KEEP_CARGO=1` (the workflow sets it)
   instead of deleting `build-release/`.
+
+- **The crates**, for the jobs that compile the core workspace from nothing (`build` on Linux, the engine and control layer,
+  both Rust sanitizers, Windows), through `.github/actions/cache-cargo`: cargo's downloads and the build folder's `*-cargo`
+  folders, without our own crates, which `cargo clean --workspace` takes out before saving. Keyed by the job, the OS and
+  CPU, the Rust release, the LTO setting and the lock files and workspace manifests of `core/` and `ui/`. Saved only when the job passed and
+  had no entry. The sanitizer jobs' entries hold the std they build; cargo takes `rust-src` for changed when its files are
+  newer than the entry, and rustup dates them at the install, so the job dates them back. Measured on macOS (Apple
+  silicon, 2026-12-24): 256 MB compressed, and 1117 s of CPU time for a cold build against 886 s with them.
+  Not for the worker vectors jobs, to stay inside the 10 GB.
 
 Not cached, and why: the FetchContent downloads (samplepack, and what carries the DAW plugin's formats) are part of the configure step, not
 worth an entry, and the checkout is not patched. The preinstalled packages (`tools/preinstalled.txt`): the fetch
@@ -168,9 +177,11 @@ commit touches.
 
 **CI test shards.** `ci.yml` builds its tree once an OS (`build`) and packs the build folder as an artifact (`.github/actions/tree-handoff`:
 a zstd tarball without the object files, kept a day; the folder holds absolute paths of the runner's workspace, which are the same on every
-runner of an OS). The test jobs unpack it into the same path and run one shard each: Linux 4, macOS 4. `tools/ci-ctest-shard.sh BUILD_DIR SHARDS SHARD EXCLUDE [COSTS [INCLUDE]]` deals the tests out
+runner of an OS). The test jobs unpack it into the same path and run one shard each: Linux 4, macOS 4. Unpacking dates the checkout's files
+before the build, or cargo would take them for changed and compile the control layer again in every shard (222 s in a Linux container; 0 so). `tools/ci-ctest-shard.sh BUILD_DIR SHARDS SHARD EXCLUDE [COSTS [INCLUDE]]` deals the tests out
 by cost, longest first to the shard with the least so far (`tools/ci-costs/*.txt`: seconds per test of 3 s or more, from
-CI logs; a test not named counts 1 s; the costs decide only the balance, never which tests run), and runs the shard's
+CI logs; a test not named counts 1 s; the costs decide only the balance, never which tests run; the control layer's Rust tests are two, `control-rust` and `control-rust-long`, since
+as one they took longer than a balanced shard), and runs the shard's
 tests by exact name. Before it runs, it lists every shard's tests with `ctest -N` and fails the job if a test of the
 full list is in no shard or in two, or if ctest selected more than a few fixture tests beyond a shard's own; a few
 cheap fixture setup tests (`test-home-*`) run in every shard. Shard 0 of an OS also runs the steps that need the build

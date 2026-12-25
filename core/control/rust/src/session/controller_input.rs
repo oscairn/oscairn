@@ -626,6 +626,7 @@ pub(super) struct ControllerMapping {
     pickup: BTreeMap<String, Pickup>,
     places: BTreeMap<String, f64>,   // each absolute control's last position, 0 to 1
     by_value: BTreeMap<String, u32>, // the scene each control assigned to scene 0 (by value) last chose
+    held_back: Option<String>,       // the control the last input moved, when it has yet to pick a target up
 }
 impl ControllerMapping {
     /// ControllerMapping::handle for a MIDI message: `positions` gains the row a message names; `value` reads a
@@ -780,6 +781,7 @@ impl ControllerMapping {
             }
             p.knob = x;
             if !p.caught {
+                self.held_back = Some(r.control.clone());
                 continue;
             }
             let n = p.sent.len();
@@ -1468,6 +1470,10 @@ impl Session {
                 let value = |a: &Assignment| value_of(values, macros, *scene, a);
                 mapping.handle(source, groups, *part, positions, device, *port, bytes, &value)
             };
+            if let Some(control) = c.mapping.held_back.take().filter(|_| actions.is_empty()) {
+                c.touched = control; // it moved, though it plays nothing until it picks up
+                c.touches += 1;
+            }
             for action in actions {
                 // An error stops the message, as the C++'s exception does; what it played so far stays.
                 if c.play(&reach, &panic, action).is_err() {
@@ -1583,7 +1589,7 @@ impl Session {
     /// built-in source, as a MIDI controller's own message reaches them, unless the Performance has reassigned the
     /// control itself. A Sound's own assignment of the control drives its target as well.
     fn played_control(&mut self, control: &str, input: ControlInput, physical: &str) -> bool {
-        let (mut played, mut mapped) = (false, false);
+        let (mut played, mut mapped, mut held_back) = (false, false, false);
         let (mut controller, mut function) = (-1, String::new());
         // input.controls off: the assignable control plays nothing; the standard function below still reaches the parts.
         if self.input_controls() {
@@ -1596,6 +1602,7 @@ impl Session {
                 let value = |a: &Assignment| value_of(values, macros, *scene, a);
                 mapping.handle_control(source, groups, *part, positions, control, input, &value)
             };
+            held_back = c.mapping.held_back.take().is_some();
             for action in actions {
                 // An error stops the control, as the C++'s exception does; what it played so far stays.
                 if c.play(&reach, &panic, action).is_err() {
@@ -1631,6 +1638,11 @@ impl Session {
             if !mapped && (controller >= 0 || !function.is_empty()) {
                 c.touches += 1;
             }
+        } else if held_back {
+            // It moved, though it plays nothing until it picks up.
+            let c = &mut self.controller;
+            physical.clone_into(&mut c.touched);
+            c.touches += 1;
         }
         played
     }

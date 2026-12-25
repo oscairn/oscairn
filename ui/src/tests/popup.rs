@@ -278,3 +278,54 @@ fn a_tap_inside_the_popup_does_not_hide_it() {
     tap(&mut f.screen, (x + w / 2., y + h / 2.));
     assert!(popup(&f.screen.ui).0, "a tap inside does not hide it");
 }
+
+/// The engine's `controllers`: `touches` moves so far, the last of knob 1, which waits at `at` to pick control 7 up (None: it has).
+/// A waiting control's parameters are listed after it (docs/control-protocol.md).
+fn knob(f: &mut Fixture, touches: u64, at: Option<f64>) {
+    let entry = |kind: &str, id: u64, at: f64| json!({"control": "knob:1", "kind": kind, "node": 0, "param": 0, "id": id, "position": at});
+    let waiting: Vec<serde_json::Value> = at.into_iter().flat_map(|at| [entry("control", 7, at), entry("parameter", 0, 1. - at)]).collect();
+    f.engine.send(&format!("{}\n", json!({"jsonrpc": "2.0", "method": "controllers", "params": {"positions": [], "touched": "knob:1", "touches": touches, "navigation": {}, "waiting": waiting}})));
+    f.pump();
+}
+
+fn ghost(ui: &Shell) -> f32 {
+    ui.global::<ControlPopupState>().get_ghost()
+}
+
+// Issue #897: a knob that has yet to reach its control's value shows the popup from its first move, the value where it is and a
+// hollow handle at the knob; they meet, the handle goes and the popup follows the value.
+#[test]
+fn a_knob_not_yet_picked_up_shows_the_popup_with_a_hollow_handle() {
+    let mut f = settled("popup-ghost");
+    moved(&mut f, 7, 0.6); // the first, not shown, but it is where the control stands
+    knob(&mut f, 4, Some(0.9));
+    assert!(!popup(&f.screen.ui).0, "what waited before the shell connected is no move");
+    knob(&mut f, 5, Some(0.1));
+    assert_eq!((popup(&f.screen.ui), ghost(&f.screen.ui)), ((true, "Space".to_string(), 0.6), 0.1), "shown at the knob's first move");
+    assert_eq!(f.screen.ui.global::<ControlPopupState>().get_text(), "60%", "the control's value, not the knob's");
+    app_theme(&f.screen);
+    f.screen.frame();
+    let far = f.screen.pixels.clone();
+    at_fantom_scale(&mut f.screen, "popup-ghost", || {});
+    knob(&mut f, 6, Some(0.4));
+    assert_eq!((popup(&f.screen.ui).2, ghost(&f.screen.ui)), (0.6, 0.4), "the handle follows the knob, the value stays");
+    f.screen.frame();
+    assert!(far != f.screen.pixels, "the handle is drawn where the knob is");
+    // They meet: the engine lists it no more, and the control moves with the knob.
+    knob(&mut f, 7, None);
+    moved(&mut f, 7, 0.62);
+    assert_eq!((popup(&f.screen.ui), ghost(&f.screen.ui)), ((true, "Space".to_string(), 0.62), -1.), "picked up");
+}
+
+// Only the knob's move shows it: a value changed by something else, with the knob where it was left, does not; nor does a control of
+// another name take the waiting knob's handle.
+#[test]
+fn a_waiting_knob_that_does_not_move_shows_no_popup() {
+    let mut f = settled("popup-ghost-still");
+    moved(&mut f, 3, 0.4); // the first, not shown
+    knob(&mut f, 4, None);
+    knob(&mut f, 4, Some(0.9)); // a scene moved the control off the knob
+    assert!(!popup(&f.screen.ui).0, "the knob did not move");
+    moved(&mut f, 3, 0.5);
+    assert_eq!((popup(&f.screen.ui).1, ghost(&f.screen.ui)), ("Overdrive".to_string(), -1.));
+}

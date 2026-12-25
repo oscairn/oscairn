@@ -311,3 +311,43 @@ fn a_controllers_table_curves() -> Res {
     }
     Ok(())
 }
+
+// #897: a knob that has yet to reach its target's value is the control moved last from its first move, so a screen can show where
+// it waits; it still plays nothing (the panel's list navigation has the move) until it picks the value up.
+#[test]
+fn a_knob_moved_before_it_picks_up_is_the_control_moved_last() -> Res {
+    let _home = Home::new("controller-held-back")?;
+    let mut s = session(FRAMES)?;
+    let id = s.add_part("A", PartInput::default(), None)?; // its level is 1
+    s.commit()?;
+    inputs(&mut s, &[(NAME, SMK)]);
+    s.set_controllers(vec![group("knobs", 2, &[20, 21])], vec![ControllerPort { input: NAME.into(), device: "smk".into(), port: 1 }])?;
+    s.assign("knob:1", Assignment { kind: AssignmentKind::PartLevel, node: 0, param: 0, id }, 0, false)?;
+    s.service()?;
+    let value = |s: &Rig| s.parts().iter().find(|p| p.id == id).map(|p| p.level);
+    let mut touches = s.controller_state().touches;
+    for (by_midi, at) in [(true, 10u8), (true, 20), (false, 30)] {
+        if by_midi {
+            cc(&mut s, 20, at, SMK);
+            s.take_controller_midi();
+        } else {
+            assert!(!s.controller_control("knob:1", ControlInput { kind: ControlInputKind::Absolute, value: f64::from(at) / 127.0 }), "it played nothing");
+        }
+        s.service()?;
+        let state = s.controller_state();
+        assert_eq!((state.touched.as_str(), state.touches), ("knob:1", touches + 1), "moved to {at}");
+        assert!(state.waiting.iter().any(|w| w.control == "knob:1" && w.target.id == id && near(w.position, f64::from(at) / 127.0)));
+        assert_eq!(value(&s), Some(1.0), "the level stays where it was");
+        touches = state.touches;
+    }
+    cc(&mut s, 20, 127, SMK); // at the value: picked up
+    s.take_controller_midi();
+    s.service()?;
+    let state = s.controller_state();
+    assert_eq!((state.touches, state.waiting.len()), (touches + 1, 0));
+    cc(&mut s, 20, 64, SMK);
+    s.take_controller_midi();
+    s.service()?;
+    assert!(value(&s).is_some_and(|v| near(v, 64.0 / 127.0)), "and it plays from then on");
+    Ok(())
+}

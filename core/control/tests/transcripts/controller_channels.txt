@@ -31,51 +31,51 @@
 # knob 1 on its channel 1
 ! midi 3 b01540
 > {"jsonrpc":"2.0","id":12,"method":"controllers.get","params":{}}
-< {"jsonrpc":"2.0","id":12,"result":{"positions":[0,0,0],"touched":"","touches":0,"navigation":{},"waiting":[{"control":"knob:1","kind":"parameter","node":1,"param":1,"id":0,"position":0.5039370078740157}]}}
+< {"jsonrpc":"2.0","id":12,"result":{"positions":[0,0,0],"touched":"knob:1","touches":1,"navigation":{},"waiting":[{"control":"knob:1","kind":"parameter","node":1,"param":1,"id":0,"position":0.5039370078740157}]}}
 # knob 1 on channel 2: nothing
 ! midi 3 b11540
 > {"jsonrpc":"2.0","id":13,"method":"controllers.get","params":{}}
-< {"jsonrpc":"2.0","id":13,"result":{"positions":[0,0,0],"touched":"","touches":0,"navigation":{},"waiting":[{"control":"knob:1","kind":"parameter","node":1,"param":1,"id":0,"position":0.5039370078740157}]}}
+< {"jsonrpc":"2.0","id":13,"result":{"positions":[0,0,0],"touched":"knob:1","touches":1,"navigation":{},"waiting":[{"control":"knob:1","kind":"parameter","node":1,"param":1,"id":0,"position":0.5039370078740157}]}}
 # knob 2 on its channel 4
 ! midi 3 b31640
 > {"jsonrpc":"2.0","id":14,"method":"controllers.get","params":{}}
-< {"jsonrpc":"2.0","id":14,"result":{"positions":[0,0,0],"touched":"","touches":0,"navigation":{},"waiting":[{"control":"knob:1","kind":"parameter","node":1,"param":1,"id":0,"position":0.5039370078740157},{"control":"knob:2","kind":"parameter","node":1,"param":2,"id":0,"position":0.5039370078740157}]}}
+< {"jsonrpc":"2.0","id":14,"result":{"positions":[0,0,0],"touched":"knob:2","touches":2,"navigation":{},"waiting":[{"control":"knob:1","kind":"parameter","node":1,"param":1,"id":0,"position":0.5039370078740157},{"control":"knob:2","kind":"parameter","node":1,"param":2,"id":0,"position":0.5039370078740157}]}}
 # knob 2 on channel 1: nothing
 ! midi 3 b01640
 > {"jsonrpc":"2.0","id":15,"method":"controllers.get","params":{}}
-< {"jsonrpc":"2.0","id":15,"result":{"positions":[0,0,0],"touched":"","touches":0,"navigation":{},"waiting":[{"control":"knob:1","kind":"parameter","node":1,"param":1,"id":0,"position":0.5039370078740157},{"control":"knob:2","kind":"parameter","node":1,"param":2,"id":0,"position":0.5039370078740157}]}}
+< {"jsonrpc":"2.0","id":15,"result":{"positions":[0,0,0],"touched":"knob:2","touches":2,"navigation":{},"waiting":[{"control":"knob:1","kind":"parameter","node":1,"param":1,"id":0,"position":0.5039370078740157},{"control":"knob:2","kind":"parameter","node":1,"param":2,"id":0,"position":0.5039370078740157}]}}
 # knob 3 on the group's channel 2
 ! midi 3 b11760
 > {"jsonrpc":"2.0","id":16,"method":"controllers.get","params":{}}
-< {"jsonrpc":"2.0","id":16,"result":{"positions":[0,0,0],"touched":"","touches":0,"navigation":{},"waiting":[{"control":"knob:1","kind":"parameter","node":1,"param":1,"id":0,"position":0.5039370078740157},{"control":"knob:2","kind":"parameter","node":1,"param":2,"id":0,"position":0.5039370078740157},{"control":"knob:3","kind":"parameter","node":1,"param":3,"id":0,"position":0.7559055118110236}]}}
+< {"jsonrpc":"2.0","id":16,"result":{"positions":[0,0,0],"touched":"knob:3","touches":3,"navigation":{},"waiting":[{"control":"knob:1","kind":"parameter","node":1,"param":1,"id":0,"position":0.5039370078740157},{"control":"knob:2","kind":"parameter","node":1,"param":2,"id":0,"position":0.5039370078740157},{"control":"knob:3","kind":"parameter","node":1,"param":3,"id":0,"position":0.7559055118110236}]}}
 # knob 3 on channel 1: nothing
 ! midi 3 b01760
 > {"jsonrpc":"2.0","id":17,"method":"controllers.get","params":{}}
-< {"jsonrpc":"2.0","id":17,"result":{"positions":[0,0,0],"touched":"","touches":0,"navigation":{},"waiting":[{"control":"knob:1","kind":"parameter","node":1,"param":1,"id":0,"position":0.5039370078740157},{"control":"knob:2","kind":"parameter","node":1,"param":2,"id":0,"position":0.5039370078740157},{"control":"knob:3","kind":"parameter","node":1,"param":3,"id":0,"position":0.7559055118110236}]}}
+< {"jsonrpc":"2.0","id":17,"result":{"positions":[0,0,0],"touched":"knob:3","touches":3,"navigation":{},"waiting":[{"control":"knob:1","kind":"parameter","node":1,"param":1,"id":0,"position":0.5039370078740157},{"control":"knob:2","kind":"parameter","node":1,"param":2,"id":0,"position":0.5039370078740157},{"control":"knob:3","kind":"parameter","node":1,"param":3,"id":0,"position":0.7559055118110236}]}}
 # the strip on its channel 3
 ! midi 3 e20050
 > {"jsonrpc":"2.0","id":18,"method":"controllers.get","params":{}}
-< {"jsonrpc":"2.0","id":18,"result":{"positions":[0,0,0],"touched":"","touches":0,"navigation":{},"waiting":[{"control":"knob:1","kind":"parameter","node":1,"param":1,"id":0,"position":0.5039370078740157},{"control":"knob:2","kind":"parameter","node":1,"param":2,"id":0,"position":0.5039370078740157},{"control":"knob:3","kind":"parameter","node":1,"param":3,"id":0,"position":0.7559055118110236}]}}
+< {"jsonrpc":"2.0","id":18,"result":{"positions":[0,0,0],"touched":"knob:3","touches":3,"navigation":{},"waiting":[{"control":"knob:1","kind":"parameter","node":1,"param":1,"id":0,"position":0.5039370078740157},{"control":"knob:2","kind":"parameter","node":1,"param":2,"id":0,"position":0.5039370078740157},{"control":"knob:3","kind":"parameter","node":1,"param":3,"id":0,"position":0.7559055118110236}]}}
 # the strip on channel 1: nothing
 ! midi 3 e00070
 > {"jsonrpc":"2.0","id":19,"method":"controllers.get","params":{}}
-< {"jsonrpc":"2.0","id":19,"result":{"positions":[0,0,0],"touched":"","touches":0,"navigation":{},"waiting":[{"control":"knob:1","kind":"parameter","node":1,"param":1,"id":0,"position":0.5039370078740157},{"control":"knob:2","kind":"parameter","node":1,"param":2,"id":0,"position":0.5039370078740157},{"control":"knob:3","kind":"parameter","node":1,"param":3,"id":0,"position":0.7559055118110236}]}}
+< {"jsonrpc":"2.0","id":19,"result":{"positions":[0,0,0],"touched":"knob:3","touches":3,"navigation":{},"waiting":[{"control":"knob:1","kind":"parameter","node":1,"param":1,"id":0,"position":0.5039370078740157},{"control":"knob:2","kind":"parameter","node":1,"param":2,"id":0,"position":0.5039370078740157},{"control":"knob:3","kind":"parameter","node":1,"param":3,"id":0,"position":0.7559055118110236}]}}
 # row A's first knob on channel 5
 ! midi 3 b41e30
 > {"jsonrpc":"2.0","id":20,"method":"controllers.get","params":{}}
-< {"jsonrpc":"2.0","id":20,"result":{"positions":[0,0,0],"touched":"","touches":0,"navigation":{},"waiting":[{"control":"knob:1","kind":"parameter","node":1,"param":1,"id":0,"position":0.5039370078740157},{"control":"knob:2","kind":"parameter","node":1,"param":2,"id":0,"position":0.5039370078740157},{"control":"knob:3","kind":"parameter","node":1,"param":3,"id":0,"position":0.7559055118110236}]}}
+< {"jsonrpc":"2.0","id":20,"result":{"positions":[0,0,0],"touched":"knob:3","touches":3,"navigation":{},"waiting":[{"control":"knob:1","kind":"parameter","node":1,"param":1,"id":0,"position":0.5039370078740157},{"control":"knob:2","kind":"parameter","node":1,"param":2,"id":0,"position":0.5039370078740157},{"control":"knob:3","kind":"parameter","node":1,"param":3,"id":0,"position":0.7559055118110236}]}}
 # row A's second knob on channel 6
 ! midi 3 b51f30
 > {"jsonrpc":"2.0","id":21,"method":"controllers.get","params":{}}
-< {"jsonrpc":"2.0","id":21,"result":{"positions":[0,0,0],"touched":"","touches":0,"navigation":{},"waiting":[{"control":"knob:1","kind":"parameter","node":1,"param":1,"id":0,"position":0.5039370078740157},{"control":"knob:2","kind":"parameter","node":1,"param":2,"id":0,"position":0.5039370078740157},{"control":"knob:3","kind":"parameter","node":1,"param":3,"id":0,"position":0.7559055118110236}]}}
+< {"jsonrpc":"2.0","id":21,"result":{"positions":[0,0,0],"touched":"knob:3","touches":3,"navigation":{},"waiting":[{"control":"knob:1","kind":"parameter","node":1,"param":1,"id":0,"position":0.5039370078740157},{"control":"knob:2","kind":"parameter","node":1,"param":2,"id":0,"position":0.5039370078740157},{"control":"knob:3","kind":"parameter","node":1,"param":3,"id":0,"position":0.7559055118110236}]}}
 # row A's second knob on channel 5: nothing
 ! midi 3 b41f30
 > {"jsonrpc":"2.0","id":22,"method":"controllers.get","params":{}}
-< {"jsonrpc":"2.0","id":22,"result":{"positions":[0,0,0],"touched":"","touches":0,"navigation":{},"waiting":[{"control":"knob:1","kind":"parameter","node":1,"param":1,"id":0,"position":0.5039370078740157},{"control":"knob:2","kind":"parameter","node":1,"param":2,"id":0,"position":0.5039370078740157},{"control":"knob:3","kind":"parameter","node":1,"param":3,"id":0,"position":0.7559055118110236}]}}
+< {"jsonrpc":"2.0","id":22,"result":{"positions":[0,0,0],"touched":"knob:3","touches":3,"navigation":{},"waiting":[{"control":"knob:1","kind":"parameter","node":1,"param":1,"id":0,"position":0.5039370078740157},{"control":"knob:2","kind":"parameter","node":1,"param":2,"id":0,"position":0.5039370078740157},{"control":"knob:3","kind":"parameter","node":1,"param":3,"id":0,"position":0.7559055118110236}]}}
 # row B's first knob on channel 5
 ! midi 3 b42050
 > {"jsonrpc":"2.0","id":23,"method":"controllers.get","params":{}}
-< {"jsonrpc":"2.0","id":23,"result":{"positions":[0,0,1],"touched":"","touches":0,"navigation":{},"waiting":[{"control":"knob:1","kind":"parameter","node":1,"param":1,"id":0,"position":0.5039370078740157},{"control":"knob:2","kind":"parameter","node":1,"param":2,"id":0,"position":0.5039370078740157},{"control":"knob:3","kind":"parameter","node":1,"param":3,"id":0,"position":0.7559055118110236},{"control":"knob:4","kind":"parameter","node":1,"param":1,"id":0,"position":0.6299212598425197}]}}
+< {"jsonrpc":"2.0","id":23,"result":{"positions":[0,0,1],"touched":"knob:4","touches":4,"navigation":{},"waiting":[{"control":"knob:1","kind":"parameter","node":1,"param":1,"id":0,"position":0.5039370078740157},{"control":"knob:2","kind":"parameter","node":1,"param":2,"id":0,"position":0.5039370078740157},{"control":"knob:3","kind":"parameter","node":1,"param":3,"id":0,"position":0.7559055118110236},{"control":"knob:4","kind":"parameter","node":1,"param":1,"id":0,"position":0.6299212598425197}]}}
 ! render 1 512
 < {"silent":true,"hash":"b43a063055adc383"}
 > {"jsonrpc":"2.0","id":24,"method":"params.get","params":{"values":[{"node":"synth","param":1},{"node":"synth","param":2},{"node":"synth","param":3}]}}

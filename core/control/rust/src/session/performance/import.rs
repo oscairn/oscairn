@@ -3,7 +3,7 @@
 //! (`performanceContents` and `importPerformance` in `core/control/src/performance.cpp`).
 
 use super::load::{
-    array, boolean, check_host_ports, check_note_ports, field, fields, has_param, in_room, input_from, integer, key_from, master_from, memory_refusal, midi_out_from, number,
+    array, assignment_from, boolean, check_host_ports, check_note_ports, field, fields, has_param, in_room, input_from, integer, key_from, master_from, memory_refusal, midi_out_from, number,
     apart_sibling_host, off_main, parameter_refs, part_source_from, read_document, read_lock, saved_sound, scene_moves, scene_scope, scene_tempo, sibling_stand_in, sound_of,
     stand_in, text, wire_ref, zones_from, Fault, MAX_AUDIO_CHANNELS, MAX_AUDIO_CONNECTIONS,
 };
@@ -11,7 +11,7 @@ use super::blocks::{blocks_of, read_source, BlockEntry};
 use super::super::controls::control_paths;
 use super::super::parts::{bus_ways, check_room, split_paths, BUS_VISITS, SPLIT_VISITS};
 use super::super::{
-    InputKind, Lane, LaneState, Macro, MacroTarget, OffMode, Part, PartState, Scene, Send, Session, Split, SplitKind, TargetKind, Wire, WireKind, WireMix,
+    AssignmentKind, AssignmentOverride, InputKind, Lane, LaneState, Macro, MacroTarget, OffMode, Part, PartState, Scene, Send, Session, Split, SplitKind, TargetKind, Wire, WireKind, WireMix,
     WireOwner, WireRef, GRAPH_INPUT, GRAPH_OUTPUT, SPLIT_MARK,
 };
 use super::{bad, check_item_dependencies, item_dependency, item_load_notices, lv2_path, missing_items_of, saved_item_dependencies, validate_tree, ItemDependency, LockEntry};
@@ -20,6 +20,7 @@ use crate::rpc;
 use oscairn_clap_host::state;
 use oscairn_engine_core::context::SoundContext;
 use oscairn_engine_core::graph::{Host, Mapping};
+use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::sync::Arc;
@@ -247,7 +248,7 @@ impl Session {
         ids.insert("output".to_owned(), GRAPH_OUTPUT);
 
         let parsed = self.parse_imported_body(d, part_list, scene_list, &taking, whole, chosen_scenes, &ids);
-        let (parts, users, mixes, mappings, macros, untouched, mut scenes, mut notes) = match parsed {
+        let (parts, users, mixes, mappings, macros, untouched, mut scenes, assignments, mut notes) = match parsed {
             Ok(v) => v,
             Err(e) => {
                 for &n in &added {
@@ -262,6 +263,7 @@ impl Session {
         let parts_before = self.parts.clone();
         let wires_before = self.wires.clone();
         let next_wire_before = self.next_wire;
+        let assignments_before = self.physical.assignments.clone();
         let applied = (|| -> Result<(), String> {
             check_room(self.parts.len() + parts.len(), self.controls.list.len() + macros.len())?;
             self.parts.extend(parts.iter().cloned());
@@ -270,6 +272,7 @@ impl Session {
                 self.next_wire = self.next_wire.saturating_add(1);
                 self.wires.push(w);
             }
+            self.physical.assignments.extend(assignments); // before the wires: a Sound's own turn its controllers off in its zones
             self.build_parts()?;
             for w in &mut self.wires {
                 if w.owner == WireOwner::Part && parts.iter().any(|p| p.id == w.part) {
@@ -287,6 +290,7 @@ impl Session {
             self.parts = parts_before;
             self.wires = wires_before;
             self.next_wire = next_wire_before;
+            self.physical.assignments = assignments_before;
             let _ = self.sync_wires();
             for &n in &added {
                 self.wires.retain(|w| w.from != n && w.to != n);
@@ -368,6 +372,7 @@ impl Session {
             self.scenes.next = self.scenes.next.max(s.id.saturating_add(1));
         }
         self.scenes.list.extend(scenes);
+        self.controller.invalidate();
         self.staged = true;
         self.commit()?;
         notes.shrink_to_fit();
@@ -631,7 +636,7 @@ impl Session {
         whole: bool,
         chosen_scenes: &[u32],
         ids: &BTreeMap<String, u32>,
-    ) -> Result<(Vec<Part>, Vec<Wire>, Vec<Wire>, Vec<Mapping>, Vec<Macro>, Vec<(u32, u32)>, Vec<Scene>, Vec<String>), String> {
+    ) -> Result<(Vec<Part>, Vec<Wire>, Vec<Wire>, Vec<Mapping>, Vec<Macro>, Vec<(u32, u32)>, Vec<Scene>, Vec<AssignmentOverride>, Vec<String>), String> {
         let has = |v: &Value| -> Result<bool, String> { Ok(ids.contains_key(text(Some(v))?)) };
         let node_of = |v: &Value| -> Result<u32, String> {
             let key = text(Some(v))?;
@@ -1151,6 +1156,43 @@ impl Session {
             scenes.push(scene);
         }
 
-        Ok((parts, users, mixes, mappings, macros, untouched, scenes, notes))
+        // The physical controls: a part's Sound's own come with it; the Performance's with a whole import, each control
+        // that plays nothing of this Performance's own already. What names something not taken is left out.
+        let mut assignments: Vec<AssignmentOverride> = Vec::new();
+        let mut kept = BTreeSet::new();
+        for a in array(field(d, "assignments")?, 4096)? {
+            let gone = Cell::new(false);
+            let mut o = assignment_from(a, &|n| if has(n)? { node_of(n) } else { gone.set(true); Ok(0) })?;
+            let own = o.part != 0;
+            if gone.get() || (!own && !whole) {
+                continue;
+            }
+            let t = &mut o.target;
+            let mapped = |ids: &BTreeMap<u32, u32>, id: u32| ids.get(&id).copied();
+            let to = match t.kind {
+                AssignmentKind::Parameter => {
+                    check_param(t.node, t.param)?;
+                    Some((0, t.param))
+                }
+                AssignmentKind::Control => mapped(&control_ids, t.id).map(|id| (id, 0)),
+                AssignmentKind::PartLevel | AssignmentKind::PartMute => mapped(&part_ids, t.id).map(|id| (id, 0)),
+                AssignmentKind::SendLevel => mapped(&part_ids, t.id).zip(mapped(&part_ids, t.param)),
+                AssignmentKind::Scene if t.id != 0 => mapped(&scene_ids, t.id).map(|id| (id, 0)),
+                _ => Some((t.id, t.param)),
+            };
+            let (Some(to), Some(part)) = (to, if own { mapped(&part_ids, o.part) } else { Some(0) }) else { continue };
+            ((t.id, t.param), o.part) = (to, part);
+            if !own && self.physical.assignments.iter().any(|x| x.part == 0 && x.control == o.control) {
+                if kept.insert(o.control.clone()) {
+                    notes.push(format!("{} plays what it did here", o.control));
+                }
+                continue;
+            }
+            if !assignments.iter().any(|x| x.control == o.control && x.part == o.part && (own || x.target == o.target)) {
+                assignments.push(o);
+            }
+        }
+
+        Ok((parts, users, mixes, mappings, macros, untouched, scenes, assignments, notes))
     }
 }

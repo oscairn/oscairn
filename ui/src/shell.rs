@@ -1293,6 +1293,9 @@ impl App {
                     }
                     self.popup_waiting(&params);
                     self.on_play(|p| p.controllers(&params)); // what the knobs follow, and the control moved last, for Learn
+                    if self.screen == Screen::Panel {
+                        self.on_panel(|p| p.controllers(&params));
+                    }
                     let shown = self.screen == Screen::Params;
                     self.on_params(|p| p.controllers(&params, shown)); // the hollow handles of controls waiting to pick up (#545)
                     let actions = self.totals.read(&params["navigation"]);
@@ -3063,6 +3066,12 @@ impl App {
                 if screen == Some(Screen::Controls) {
                     self.on_controls(|c| c.chosen(id));
                 }
+                if screen == Some(Screen::Panel) {
+                    self.on_panel(|p| p.chosen(id));
+                }
+                if screen == Some(Screen::Params) {
+                    self.on_params(|p| p.assign(id));
+                }
                 if screen == Some(Screen::Routing) {
                     self.on_routing(|r| r.chosen(id));
                 }
@@ -3220,6 +3229,9 @@ impl App {
         for (request, method, params) in std::mem::take(&mut self.params.out) {
             self.send(Request::Params(request), method, params);
         }
+        if let Some((title, items)) = self.params.take_menu() {
+            self.open_menu(Screen::Params, &title, items);
+        }
         // A press on an item picker: the Library's list for its type over the page (library/pick.rs).
         if let Some(pick) = self.params.take_pick() {
             self.library.pick(pick);
@@ -3315,6 +3327,9 @@ impl App {
         let r = f(&mut self.panel);
         for (request, method, params) in std::mem::take(&mut self.panel.out) {
             self.send(Request::Panel(request), method, params);
+        }
+        if let Some((title, items)) = self.panel.take_menu() {
+            self.open_menu(Screen::Panel, &title, items);
         }
         if self.screen == Screen::Panel {
             self.show_bar();

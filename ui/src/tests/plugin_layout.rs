@@ -458,7 +458,7 @@ fn the_bar_takes_the_plugins_panel_mapping_up() {
     let mut p = open(&mut s, vec![detailed()]);
     let message = || ui.global::<crate::GridState>().get_message().to_string();
     p.set_part(10);
-    assert_eq!(p.bar_tools().iter().map(|t| t.label.as_str()).collect::<Vec<_>>(), ["Generated editor", "Take up"]);
+    assert_eq!(p.bar_tools().iter().map(|t| t.label.as_str()).collect::<Vec<_>>(), ["Generated editor", "Take up", "Assign"]);
     p.out.clear();
     p.tool(1);
     assert_eq!(std::mem::take(&mut p.out), vec![(Request::TakeUp(2), "assignments.takeUp", json!({"part": 10, "node": 2}))]);
@@ -475,7 +475,40 @@ fn the_bar_takes_the_plugins_panel_mapping_up() {
     assert!(p.bar_tools()[0].on);
     p.open_local("PART", &detailed());
     p.set_part(10);
-    assert!(p.bar_tools().iter().all(|t| t.label != "Take up"));
+    assert!(p.bar_tools().iter().all(|t| t.label != "Take up" && t.label != "Assign"));
+}
+
+// The bar's Assign (#64): the cursor's parameter given to a control chosen in a menu of the device's.
+#[test]
+fn the_bar_assigns_the_cursors_parameter_to_a_control() {
+    let mut s = Screen::new();
+    let ui = &s.ui.clone_strong();
+    let mut p = open(&mut s, vec![detailed()]);
+    let message = || ui.global::<crate::GridState>().get_message().to_string();
+    p.set_part(10);
+    p.out.clear();
+    p.tool(2);
+    assert_eq!((p.out.len(), message().as_str()), (0, "Move the cursor to the value to assign"));
+    for _ in 0..4 {
+        p.act(crate::nav::Action::Move { pane: None, by: 1 }); // past the tabs, onto a tile
+    }
+    p.out.clear();
+    p.tool(2);
+    let (request, method, params) = std::mem::take(&mut p.out).pop().expect("the controls are asked for");
+    let Request::Assignable(2, param) = request else { panic!("{request:?}") };
+    assert_eq!((method, params), ("assignments.controls", json!({"part": 10})));
+    p.reply(Request::Assignable(7, param), Ok(json!({"controls": [{"control": "knob:9"}]})));
+    assert!(p.take_menu().is_none(), "another plugin's answer, come late");
+    p.reply(Request::Assignable(2, param), Ok(json!({"controls": [{"control": "screen:1", "label": "x"}, {"control": "knob:1", "status": "default", "label": "Swell"}, {"control": "fader:2"}]})));
+    let (_, items) = p.take_menu().expect("the menu");
+    assert_eq!(items.iter().map(|i| i.label.as_str()).collect::<Vec<_>>(), ["Knob 1: Swell", "Fader 2: Nothing"], "never a screen knob");
+    p.assign(1);
+    p.assign(7); // no such choice
+    assert_eq!(std::mem::take(&mut p.out), vec![(Request::Assign, "assignments.set", json!({"control": "fader:2", "kind": "parameter", "node": 2, "param": param}))]);
+    p.reply(Request::Assign, Ok(json!({"accepted": true})));
+    assert_eq!(message(), "Assigned");
+    p.reply(Request::Assignable(2, param), Ok(json!({"controls": []})));
+    assert_eq!((message().as_str(), p.take_menu().is_none()), ("This device has no controls to assign", true));
 }
 
 fn envelope_list() -> serde_json::Value {

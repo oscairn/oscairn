@@ -236,7 +236,9 @@
                   "parameter",
                   "control",
                   "partLevel",
-                  "partMute"
+                  "partMute",
+                  "sendLevel",
+                  "bypass"
                 ]
               },
               "node": {
@@ -250,6 +252,11 @@
               "id": {
                 "type": "integer",
                 "minimum": 0
+              },
+              "bus": {
+                "type": "integer",
+                "minimum": 0,
+                "description": "sendLevel: the bus the part sends to"
               },
               "position": {
                 "type": "number",
@@ -7511,7 +7518,10 @@
                     "control",
                     "partLevel",
                     "partMute",
+                    "sendLevel",
+                    "bypass",
                     "scene",
+                    "transport",
                     "panic"
                   ]
                 },
@@ -7528,6 +7538,11 @@
                 "id": {
                   "type": "integer",
                   "minimum": 0
+                },
+                "bus": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "description": "sendLevel: the bus the part `id` sends to"
                 },
                 "part": {
                   "type": "integer",

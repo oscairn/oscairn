@@ -450,6 +450,14 @@ fn all_notes_off(s: &Shared) {
     s.end_ringing.store(true, Release);
 }
 
+/// Atomic flags only: a controller's button plays it at once.
+fn set_playing(s: &Shared, playing: bool) {
+    s.playing.store(playing, SeqCst);
+    if !playing {
+        s.stopped.store(true, Release);
+    }
+}
+
 fn curve_number(c: TempoCurve) -> u8 {
     match c {
         TempoCurve::Linear => 0,
@@ -2130,10 +2138,7 @@ impl Session {
     }
     /// A stop also ends what note effects hold (stop_note_effects), whether or not the transport was playing.
     pub fn set_playing(&mut self, playing: bool) {
-        self.shared.playing.store(playing, SeqCst);
-        if !playing {
-            self.shared.stopped.store(true, Release);
-        }
+        set_playing(&self.shared, playing);
     }
     pub fn set_clock_source(&mut self, source: ClockSource) {
         self.shared.clock_source.store(u8::from(source == ClockSource::MidiClock), SeqCst);

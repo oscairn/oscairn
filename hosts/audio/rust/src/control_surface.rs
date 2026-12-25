@@ -23,6 +23,10 @@ pub enum AssignmentKind {
     PartMute,
     Scene,
     Panic,
+    /// The part by `id`, the bus by `param`.
+    SendLevel,
+    Bypass,
+    Transport,
 }
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct Assignment {

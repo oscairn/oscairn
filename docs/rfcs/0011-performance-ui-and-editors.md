@@ -24,7 +24,7 @@ Checked when built and tested; the sections below say how.
 - [ ] 5. Editors: knob pages for every plugin done through [RFC 0019](0019-adaptive-ui.md)'s
       generated editors, and what modulates each knob ([status](#step-5-status)); the Modular
       grid remains (#63)
-- [ ] 6. Physical controls: default layers, overrides, learn, banks (layers, banks, overrides saved, learn on a panel's knobs, plugin roles and screen knobs following the editor page done; [status](#step-6-status)) (#64)
+- [ ] 6. Physical controls: default layers, overrides, learn, banks (all built but MIDI CC learn from a controller no profile describes; [status](#step-6-status)) (#64)
   - [x] [instant controls](#instant-controls): live gains for part levels, mutes, pans, send levels, the master and scene glides ([status](#live-gains-status))
   - [x] a plugin's parameters played by a controller heard without the control thread ([status](#live-gains-status))
   - [x] morphs played by a controller heard without the control thread, what plays live ([status](#live-gains-status))
@@ -34,7 +34,8 @@ Checked when built and tested; the sections below say how.
   - [x] values pushed to clients (`controls.changed`), so the UI and devices follow without reading the graph ([status](#latency-status))
   - [x] faders and mutes edited on screen shown at once and sent without waiting ([status](#screen-edits-status))
   - [x] Play shows the controls the Performance assigns, beside the strips or in their place, with labels and a view it keeps ([rust-ui.md](../rust-ui.md#play), #513)
-  - [x] control targets on a part's send levels, as on its level ([status](#step-6-status)); bypass and the transport remain
+  - [x] control targets on a part's send levels, as on its level ([status](#step-6-status))
+  - [x] overrides that play a send, a plugin's bypass or the transport, chosen from a control's menu, by Learn or from a plugin's page; those this device lacks a control for listed; brought by an import ([status](#step-6-status))
 - [ ] 7. Groups, pedal view, move, copy and share (#65)
 - [x] Play: the Performance app's view for the stage ([design](#play-the-performance-apps-first-view), [status](#play-status))
 - [x] The full scene model (blocks and wires enabled per scene, what each scene saves),
@@ -1526,11 +1527,28 @@ send within one block; `control-sounds` a Sound saved without the target; `contr
 the protocol. A converter writes, for "controller X to the reverb send", a control with a
 `sendLevel` target on the part's send to its reverb bus, assigned to the controller.
 
-Not yet: name matching beyond exact names (per-oscillator levels, other spellings); the
-Legacy Sampler's roles; no panel layout binds faders, buttons or a row-switching group, so
-those resolve but are not yet played, and row buttons have no layout binding; targets for
-bypass and the transport; overrides in a Performance import; MIDI CC learn; reporting
-overrides a device could not apply.
+**Every override target, and ways to assign** (2026-12-24, #64):
+
+- An override may also play a part's send (`sendLevel`: the part's `id` and its `bus`), a plugin's bypass (`bypass`: its
+  `node`, off at half the control's travel or more, as a mute) or the transport (`transport`: play or stop on each press, a
+  button's or footswitch's only). A send is heard as a control's send target is; a bypass goes through a new plan, as in the
+  editor. They are the Performance's: a Sound's own assignments still play only its plugins and controls.
+- On the Rust UI's Panel screen a press on a control opens a menu of everything it may play, Default first when it has been
+  changed. The bar's **Learn** opens the same menu for the next control moved. On a plugin's page the bar's **Assign**
+  gives the value under the cursor to a control chosen from a menu. All three work by dial and buttons.
+- A control the Performance assigns and this device lacks has a row on the Panel screen, `Not on this device`, with what it
+  would play; the assignment is kept for a device that has it, or reset there.
+- An import of a whole Performance brings its overrides for the controls the open one assigns nothing, and notes each
+  control that plays what it did here; an import of parts brings only their Sounds' own.
+- A plugin that declares no roles has more of its parameters found by name: usual spellings (`Filt Freq`, `VCF Env Attack`)
+  and each source's level (`Osc 2 Level`, `Op 3 Volume`).
+
+`assignment_targets.rs` (core/control/rust/tests) checks the targets played, refused, falling through when what they name
+is gone, saved, damaged and imported; the UI's `panel`, `part_edit`, `plugin_layout` and `row` tests the menus, Learn, the
+missing controls and the tiles.
+
+Not yet: MIDI CC learn from a controller no profile describes, which has no control identities to assign; the Legacy Sampler's
+roles.
 
 ## Play status
 

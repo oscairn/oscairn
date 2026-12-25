@@ -649,6 +649,46 @@ pub(super) fn parameter_refs(d: &Value) -> Result<BTreeMap<String, BTreeSet<u32>
     each(d.member("assignments"), "node", "param")?;
     Ok(refs)
 }
+/// A saved assignment, its plugin found by `node`; that what it names by ID is there is the caller's to check.
+pub(super) fn assignment_from(a: &Value, node: &dyn Fn(&Value) -> Result<u32, String>) -> Result<AssignmentOverride, String> {
+    let control = text(Some(field(a, "control")?))?.to_owned();
+    let kind = text(Some(field(a, "kind")?))?;
+    let mut o = AssignmentOverride { control, target: Assignment::default(), part: integer(field(a, "part")?, u32::MAX)?, passes: false };
+    if let Some(f) = a.member("passes") {
+        o.passes = boolean(f)?;
+    }
+    if !valid_physical_control(&o.control) {
+        return Err(bad("invalid physical control"));
+    }
+    if o.part != 0 && kind != "parameter" && kind != "control" {
+        return Err(bad("a part's assignment plays its own plugins and controls"));
+    }
+    let named = match kind {
+        "parameter" => &["node", "param"][..],
+        "bypass" => &["node"],
+        "sendLevel" => &["id", "bus"],
+        _ => &["id"],
+    };
+    fields(a, &[&["control", "kind", "part", "passes"], named].concat())?;
+    o.target.kind = AssignmentKind::named(kind).filter(|k| *k != AssignmentKind::None).ok_or_else(|| bad("invalid assignment kind"))?;
+    if named.contains(&"node") {
+        o.target.node = node(field(a, "node")?)?;
+        if o.target.node == GRAPH_INPUT || o.target.node == GRAPH_OUTPUT {
+            return Err(bad("invalid assignment"));
+        }
+    } else {
+        o.target.id = integer(field(a, "id")?, u32::MAX)?;
+    }
+    match o.target.kind {
+        AssignmentKind::Parameter => o.target.param = integer(field(a, "param")?, u32::MAX)?,
+        AssignmentKind::SendLevel => o.target.param = integer(field(a, "bus")?, u32::MAX)?,
+        AssignmentKind::Panic | AssignmentKind::Transport if o.target.id != 0 || !press_control(&o.control) => {
+            return Err(bad(format!("{kind} is a button's or footswitch's, with id 0")));
+        }
+        _ => {}
+    }
+    Ok(o)
+}
 /// Whether the node in `graph` has parameter `param`.
 pub(super) fn has_param(graph: &Graph, node: u32, param: u32) -> bool {
     graph.node(node).is_some_and(|n| n.host.parameters(|ps| ps.iter().any(|p| p.id == param)))
@@ -3260,59 +3300,20 @@ impl Session {
         }
         // Physical controls' overrides (RFC 0011), by the control's logical identity.
         for a in array(field(d, "assignments")?, 4096)? {
-            let control = text(Some(field(a, "control")?))?.to_owned();
-            let kind = text(Some(field(a, "kind")?))?;
-            let mut o = AssignmentOverride { control, target: Assignment::default(), part: integer(field(a, "part")?, u32::MAX)?, passes: false };
-            if let Some(f) = a.member("passes") {
-                o.passes = boolean(f)?;
-            }
-            if !valid_physical_control(&o.control) {
-                return Err(bad("invalid physical control"));
-            }
-            if o.part != 0 && (!part_is(o.part) || (kind != "parameter" && kind != "control")) {
+            let o = assignment_from(a, node)?;
+            if o.part != 0 && !part_is(o.part) {
                 return Err(bad("a part's assignment plays its own plugins and controls"));
             }
-            if kind == "parameter" {
-                fields(a, &["control", "kind", "node", "param", "part", "passes"])?;
-                o.target.kind = AssignmentKind::Parameter;
-                (o.target.node, o.target.param) = (node(field(a, "node")?)?, integer(field(a, "param")?, u32::MAX)?);
-                if o.target.node == GRAPH_INPUT || o.target.node == GRAPH_OUTPUT {
-                    return Err(bad("invalid assignment"));
+            let id = o.target.id;
+            match o.target.kind {
+                AssignmentKind::Parameter if !has_param(next, o.target.node, o.target.param) => return Err(bad("unknown assigned parameter")),
+                AssignmentKind::Control if !out.macros.iter().any(|m| m.id == id) => return Err(bad("an assignment to an unknown control")),
+                AssignmentKind::PartLevel | AssignmentKind::PartMute if !part_is(id) => return Err(bad("an assignment to an unknown part")),
+                AssignmentKind::Scene if id != 0 && !scene_ids.contains(&id) => return Err(bad("an assignment to an unknown scene")),
+                AssignmentKind::SendLevel if !parts.iter().any(|p| p.id == id && p.sends.iter().any(|x| x.bus == o.target.param)) => {
+                    return Err(bad("an assignment to an unknown send"));
                 }
-                if !has_param(next, o.target.node, o.target.param) {
-                    return Err(bad("unknown assigned parameter"));
-                }
-            } else {
-                fields(a, &["control", "kind", "id", "part", "passes"])?;
-                o.target.id = integer(field(a, "id")?, u32::MAX)?;
-                let id = o.target.id;
-                match kind {
-                    "control" => {
-                        o.target.kind = AssignmentKind::Control;
-                        if !out.macros.iter().any(|m| m.id == id) {
-                            return Err(bad("an assignment to an unknown control"));
-                        }
-                    }
-                    "partLevel" | "partMute" => {
-                        o.target.kind = if kind == "partLevel" { AssignmentKind::PartLevel } else { AssignmentKind::PartMute };
-                        if !part_is(id) {
-                            return Err(bad("an assignment to an unknown part"));
-                        }
-                    }
-                    "scene" => {
-                        o.target.kind = AssignmentKind::Scene;
-                        if id != 0 && !scene_ids.contains(&id) {
-                            return Err(bad("an assignment to an unknown scene"));
-                        }
-                    }
-                    "panic" => {
-                        o.target.kind = AssignmentKind::Panic;
-                        if id != 0 || !press_control(&o.control) {
-                            return Err(bad("panic is a button's or footswitch's, with id 0"));
-                        }
-                    }
-                    _ => return Err(bad("invalid assignment kind")),
-                }
+                _ => {}
             }
             // One assignment per control for a part's Sound; the Performance's may stack, each target once.
             if out.assignments.iter().any(|x| x.control == o.control && x.part == o.part && (o.part != 0 || x.target == o.target)) {

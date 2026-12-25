@@ -80,7 +80,8 @@ pub fn knob_group(groups: &[Group]) -> Option<usize> {
     [Role::Screen, Role::Assign].into_iter().find_map(|role| groups.iter().position(|g| g.role == role && g.is_knobs()))
 }
 
-/// What a control plays: a parameter, a Performance or part control, a part's level or mute, a scene, or all notes off.
+/// What a control plays: a parameter, a Performance or part control, a part's level, mute or send, a plugin's bypass, a scene,
+/// the transport, or all notes off.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Target {
     #[default]
@@ -89,7 +90,10 @@ pub enum Target {
     Control(u32),
     PartLevel(u32),
     PartMute(u32),
+    SendLevel { part: u32, bus: u32 },
+    Bypass(u64),
     Scene(u32),
+    Transport,
     Panic,
 }
 
@@ -102,7 +106,10 @@ impl Target {
             Target::Control(id) => json!({"kind": "control", "id": id}),
             Target::PartLevel(id) => json!({"kind": "partLevel", "id": id}),
             Target::PartMute(id) => json!({"kind": "partMute", "id": id}),
+            Target::SendLevel { part, bus } => json!({"kind": "sendLevel", "id": part, "bus": bus}),
+            Target::Bypass(node) => json!({"kind": "bypass", "node": node}),
             Target::Scene(id) => json!({"kind": "scene", "id": id}),
+            Target::Transport => json!({"kind": "transport"}),
             Target::Panic => json!({"kind": "panic", "id": 0}),
         }
     }
@@ -114,7 +121,10 @@ impl Target {
             Some("control") => Target::Control(id),
             Some("partLevel") => Target::PartLevel(id),
             Some("partMute") => Target::PartMute(id),
+            Some("sendLevel") => Target::SendLevel { part: id, bus: a["bus"].as_u64().unwrap_or(0) as u32 },
+            Some("bypass") => Target::Bypass(a["node"].as_u64().unwrap_or(0)),
             Some("scene") => Target::Scene(id),
+            Some("transport") => Target::Transport,
             Some("panic") => Target::Panic,
             _ => Target::None,
         }
@@ -180,6 +190,8 @@ pub struct SPart {
     pub name: String,
     /// The chain's nodes in order, each split's lanes one after another.
     pub nodes: Vec<u64>,
+    /// The buses it sends to.
+    pub sends: Vec<u32>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -202,10 +214,42 @@ pub struct Source {
     pub scene_select: String,
 }
 
-/// The role a parameter's name suggests, for plugins that declare none (`roleFromName`): exact names only,
-/// and a filter's envelope only by its module.
+/// A parameter's name in the words the names of roles are written in: spellings such as `Filt Freq` and `VCF Env Attack`
+/// read as `filter frequency` and `filter attack`.
+fn plain_name(name: &str) -> String {
+    let name = name.to_ascii_lowercase();
+    let mut words: Vec<&str> = name
+        .split_whitespace()
+        .map(|w| match w {
+            "freq" => "frequency",
+            "vol" => "volume",
+            "filt" | "vcf" => "filter",
+            "vca" => "amp",
+            w => w,
+        })
+        .collect();
+    if matches!(words.last(), Some(&("attack" | "decay" | "sustain" | "release" | "hold"))) {
+        words.retain(|w| !matches!(*w, "env" | "envelope" | "eg"));
+    }
+    words.join(" ")
+}
+
+/// The role of one sound source's own level: `osc 2 level`, `op3 volume`.
+fn source_level(key: &str) -> Option<&'static str> {
+    const LEVELS: [&str; 8] = ["level1", "level2", "level3", "level4", "level5", "level6", "level7", "level8"];
+    let source = key.strip_suffix(" level").or_else(|| key.strip_suffix(" volume"))?;
+    let (kind, number) = source.split_at_checked(source.find(|c: char| c.is_ascii_digit())?)?;
+    matches!(kind.trim_end(), "osc" | "oscillator" | "op" | "operator" | "partial" | "element" | "layer" | "voice").then_some(())?;
+    LEVELS.get(number.parse::<usize>().ok()?.checked_sub(1)?).copied()
+}
+
+/// The role a parameter's name suggests, for plugins that declare none (`roleFromName`): the names and spellings
+/// known here, and a filter's envelope only by its module.
 pub fn role_from_name(name: &str, module: &str) -> &'static str {
-    let key = name.to_lowercase();
+    let key = plain_name(name);
+    if let Some(level) = source_level(&key) {
+        return level;
+    }
     let last = module.rsplit('/').next().unwrap_or(module).to_lowercase();
     let key = if last.contains("filter") && matches!(key.as_str(), "attack" | "decay" | "sustain" | "release") { format!("filter {key}") } else { key };
     match key.as_str() {
@@ -395,6 +439,12 @@ impl Source {
             Target::Control(id) => self.controls.iter().find(|m| m.id == id).map(|m| m.name.clone()).unwrap_or_default(),
             Target::PartLevel(id) => self.part(id).map(|p| format!("{} level", p.name)).unwrap_or_default(),
             Target::PartMute(id) => self.part(id).map(|p| format!("{} mute", p.name)).unwrap_or_default(),
+            Target::SendLevel { part, bus } => match (self.part(part), self.part(bus)) {
+                (Some(p), Some(b)) if p.sends.contains(&bus) => format!("{} to {}", p.name, b.name),
+                _ => String::new(),
+            },
+            Target::Bypass(node) => self.nodes.get(&node).map(|n| format!("{} bypass", n.name)).unwrap_or_default(),
+            Target::Transport => "Play / Stop".into(),
             Target::Scene(0) => "Scene by value".into(),
             Target::Scene(id) => self.scenes.iter().find(|s| s.0 == id).map(|s| s.1.clone()).unwrap_or_default(),
             Target::Panic => "Panic".into(),
@@ -500,7 +550,7 @@ impl Source {
                 let (i, o) = (channels("audioInputs"), channels("audioOutputs"));
                 s.nodes.insert(id, SNode { name: n.and_then(|n| n["name"].as_str()).unwrap_or("Plugin").into(), effect: i > 0 && o > 0, instrument: o > 0 && i == 0, params: params_of(id).unwrap_or_default() });
             }
-            s.parts.push(SPart { id: p["id"].as_u64().unwrap_or(0) as u32, name: p["name"].as_str().unwrap_or_default().into(), nodes });
+            s.parts.push(SPart { id: p["id"].as_u64().unwrap_or(0) as u32, name: p["name"].as_str().unwrap_or_default().into(), nodes, sends: p["sends"].as_array().into_iter().flatten().filter_map(|x| Some(x["bus"].as_u64()? as u32)).collect() });
         }
         s.controls = graph["controls"]
             .as_array()
@@ -554,7 +604,7 @@ mod tests {
                 p.role = roles(*id, p.id).into();
             }
         }
-        s.parts = vec![SPart { id: 10, name: "Keys".into(), nodes: vec![1, 2] }, SPart { id: 11, name: "Lead".into(), nodes: vec![3] }];
+        s.parts = vec![SPart { id: 10, name: "Keys".into(), nodes: vec![1, 2], sends: vec![11] }, SPart { id: 11, name: "Lead".into(), nodes: vec![3], sends: vec![] }];
         s.controls = vec![SControl { id: 20, name: "Super".into(), part: 0 }, SControl { id: 21, name: "Swell".into(), part: 0 }, SControl { id: 22, name: "Brightness".into(), part: 11 }];
         s.scenes = vec![(30, "Verse".into())];
         s
@@ -780,6 +830,30 @@ mod tests {
         assert_eq!(role_from_name("decay", "Osc/Filter 1"), "filterDecay", "a filter's envelope by its module");
         assert_eq!(role_from_name("Decay", "Amp"), "decay");
         assert_eq!(role_from_name("filter envelope", ""), "filterEnvelope");
+        // Other spellings, and each source's own level; the UI (ui/src/knobs.rs) and the engine (session/assignments.rs) agree.
+        for (name, module, role) in [
+            ("Filt Freq", "", "cutoff"),
+            ("VCF  Cutoff", "", "cutoff"),
+            ("Filter Env Attack", "", "filterAttack"),
+            ("Env Decay", "Filter", "filterDecay"),
+            ("Amp Envelope Release", "", "release"),
+            ("VCA Sustain", "", "sustain"),
+            ("Filter Env", "", "filterEnvelope"),
+            ("Pitch Env Attack", "", ""),
+            ("Master Vol", "", ""),
+            ("Vol", "", "level"),
+            ("Osc 1 Level", "", "level1"),
+            ("OP8 Volume", "", "level8"),
+            ("Oscillator 2 Vol", "", "level2"),
+            ("Osc 9 Level", "", ""),
+            ("Osc 0 Level", "", ""),
+            ("Osc 1é Level", "", ""),
+            ("Osc 99999999999999999999999 Level", "", ""),
+            ("Send 1 Level", "", ""),
+            ("1 Level", "", ""),
+        ] {
+            assert_eq!(role_from_name(name, module), role, "{name}");
+        }
     }
 
     #[test]
@@ -792,6 +866,13 @@ mod tests {
         assert_eq!(s.name_of(&Target::Scene(99)), "");
         assert_eq!(s.name_of(&Target::Panic), "Panic");
         assert_eq!(s.name_of(&parameter(1, 99)), "synth: Tune");
+        assert_eq!(s.name_of(&Target::SendLevel { part: 10, bus: 11 }), "Keys to Lead");
+        assert_eq!(s.name_of(&Target::SendLevel { part: 11, bus: 10 }), "", "a send it has not");
+        assert_eq!((s.name_of(&Target::Bypass(2)), s.name_of(&Target::Bypass(99))), ("fx bypass".into(), String::new()));
+        assert_eq!(s.name_of(&Target::Transport), "Play / Stop");
+        for t in [Target::SendLevel { part: 10, bus: 11 }, Target::Bypass(2), Target::Transport] {
+            assert_eq!(Target::from_json(&t.json()), t, "read back as written");
+        }
     }
 
     #[test]
@@ -816,7 +897,7 @@ mod tests {
         // A part the source does not know plays the Performance's own controls, as no part does.
         assert_eq!(s.resolve(&remote, 0, 3, 0)[0].target, Target::Control(20), "part 3 not among the parts");
         // A known part with nodes but no parameters fills a blank row.
-        let sparse = Source { parts: vec![SPart { id: 10, name: "Keys".into(), nodes: vec![1] }], nodes: HashMap::from([(1, SNode { name: "Silent".into(), effect: false, instrument: true, params: vec![] })]), ..Source::default() };
+        let sparse = Source { parts: vec![SPart { id: 10, name: "Keys".into(), nodes: vec![1], sends: vec![] }], nodes: HashMap::from([(1, SNode { name: "Silent".into(), effect: false, instrument: true, params: vec![] })]), ..Source::default() };
         let b = sparse.resolve(&remote, 0, 10, 0);
         assert_eq!((b[0].target, b[0].label.as_str(), b.len()), (Target::None, "", 4));
     }

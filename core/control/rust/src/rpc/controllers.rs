@@ -21,7 +21,9 @@ pub(super) fn view(session: &mut Session, p: &Value) -> Result<String> {
         let mut page = ScreenPage { name: string(s.member("name"))?.to_owned(), ..ScreenPage::default() };
         for a in array(s.member("params"), 64, 0)? {
             fields(a, &["kind", "node", "param", "id", "high"])?;
-            let kind = AssignmentKind::named(string(a.member("kind"))?).ok_or_else(|| invalid("kind is parameter, control, partLevel, partMute or scene"))?;
+            let kind = AssignmentKind::named(string(a.member("kind"))?)
+                .filter(|k| !matches!(k, AssignmentKind::SendLevel | AssignmentKind::Bypass | AssignmentKind::Transport)) // an editor page shows none
+                .ok_or_else(|| invalid("kind is parameter, control, partLevel, partMute or scene"))?;
             let mut t = Assignment { kind, ..Assignment::default() };
             let mut high = 0;
             if kind == AssignmentKind::Parameter {
@@ -56,18 +58,7 @@ pub(super) fn state(session: &Session) -> String {
     let waiting: Vec<String> = s
         .waiting
         .iter()
-        .map(|w| {
-            let t = &w.target;
-            format!(
-                r#"{{"control":{},"kind":"{}","node":{},"param":{},"id":{},"position":{}}}"#,
-                quote(&w.control),
-                t.kind.name(),
-                t.node,
-                t.param,
-                t.id,
-                encode(w.position)
-            )
-        })
+        .map(|w| format!(r#"{{"control":{},{},"position":{}}}"#, quote(&w.control), super::assignments::target_fields(&w.target), encode(w.position)))
         .collect();
     format!(
         r#"{{"part":{},"lists":{},"positions":{},"touched":{},"touches":{},"navigation":{{{}}},"waiting":{}}}"#,

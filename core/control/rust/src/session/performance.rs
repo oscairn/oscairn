@@ -1200,14 +1200,22 @@ impl Session {
                 }
                 continue;
             }
+            if t.kind == AssignmentKind::Bypass {
+                if let Some(k) = keys.get(&t.node) {
+                    assigned.push(format!(r#"{{"control":{},"kind":"bypass","node":{},"part":{}{passes}}}"#, quote(&o.control)?, quote(k)?, o.part));
+                }
+                continue;
+            }
             let here = match t.kind {
                 AssignmentKind::Control => self.macros().iter().any(|m| m.id == t.id),
                 AssignmentKind::Scene => t.id == 0 || self.scenes().iter().any(|x| x.id == t.id),
-                AssignmentKind::Panic => true,
+                AssignmentKind::Panic | AssignmentKind::Transport => true,
+                AssignmentKind::SendLevel => self.parts.iter().any(|p| p.id == t.id && p.sends.iter().any(|x| x.bus == t.param)),
                 _ => self.parts.iter().any(|p| p.id == t.id),
             };
             if here {
-                assigned.push(format!(r#"{{"control":{},"kind":{},"id":{},"part":{}{passes}}}"#, quote(&o.control)?, quote(t.kind.name())?, t.id, o.part));
+                let bus = if t.kind == AssignmentKind::SendLevel { format!(r#","bus":{}"#, t.param) } else { String::new() };
+                assigned.push(format!(r#"{{"control":{},"kind":{},"id":{}{bus},"part":{}{passes}}}"#, quote(&o.control)?, quote(t.kind.name())?, t.id, o.part));
             }
         }
         let mut unlinked = Vec::new();

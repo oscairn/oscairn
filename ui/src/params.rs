@@ -146,6 +146,9 @@ pub enum Request {
     TakeUp(u64),
     /// assignments.get: the physical controls assigned to the plugin's parameters, among what modulates them.
     Assignments,
+    /// assignments.controls, for the menu of the controls this parameter (of this plugin) may be given to; assignments.set of the one chosen.
+    Assignable(u64, u32),
+    Assign,
     /// session.status while a range's end is learned: the keys held (`heldNotes`).
     Held,
     /// params.text for this parameter and value.
@@ -310,6 +313,9 @@ pub struct Screen {
     /// A view's handle held by touch: the panel and the handle.
     view_held: Option<(usize, views::Held)>,
     message: String,
+    /// The menu of controls ready to open, and the parameter and the controls its choices give it to.
+    ready_menu: Option<(String, Vec<crate::menu::Item>)>,
+    assigning: (u64, u32, Vec<String>),
     /// The page last published to the screen knobs.
     published: Value,
     height: f32,
@@ -510,6 +516,8 @@ impl Screen {
             gestures: vec![],
             view_held: None,
             message: String::new(),
+            ready_menu: None,
+            assigning: Default::default(),
             published: Value::Null,
             height: 0.,
             room: 0.,
@@ -1596,11 +1604,23 @@ impl Screen {
                 return true;
             }
             (Request::TakeUp(node), _) if node != self.node => {} // another plugin's page by now
+            (Request::Assignable(node, _), _) if node != self.node => {}
+            (Request::Assignable(node, param), Ok(r)) => {
+                let (labels, controls): (Vec<_>, Vec<_>) = crate::panel::assignable(&r).into_iter().unzip();
+                if controls.is_empty() {
+                    self.message = "This device has no controls to assign".into();
+                } else {
+                    let name = self.params.iter().find(|p| p.id == param).map_or("", |p| p.name.as_str());
+                    self.ready_menu = Some((format!("{name} on"), labels.into_iter().enumerate().map(|(i, l)| crate::menu::Item::choice(l, i)).collect()));
+                    self.assigning = (node, param, controls);
+                }
+            }
+            (Request::Assign, Ok(_)) => self.message = "Assigned".into(),
             (Request::TakeUp(_), Ok(r)) => {
                 self.message = crate::panel::took_up(&r);
                 self.out.push((Request::Assignments, "assignments.get", json!({})));
             }
-            (Request::Set | Request::List | Request::TakeUp(_), Err(e)) if e.code != 0 => {
+            (Request::Set | Request::List | Request::TakeUp(_) | Request::Assignable(..) | Request::Assign, Err(e)) if e.code != 0 => {
                 self.message = crate::client::refusal(&e);
                 self.show();
                 return true;
@@ -2811,6 +2831,7 @@ impl Screen {
         // The panel's mapping of this plugin, kept for the Performance with the page closed (#287).
         if self.part != 0 && !self.local {
             tools.push(crate::topbar::Tool::new("Take up"));
+            tools.push(crate::topbar::Tool::new("Assign"));
         }
         tools
     }
@@ -2820,12 +2841,42 @@ impl Screen {
         if self.search_shown() && i == 0 {
             return self.search_tap();
         }
-        if self.part != 0 && !self.local && i + 1 == self.bar_tools().len() {
+        let from_end = self.bar_tools().len().checked_sub(i).filter(|_| self.part != 0 && !self.local);
+        if from_end == Some(1) {
+            self.ask_assignable();
+            return Outcome::Stay;
+        }
+        if from_end == Some(2) {
             self.out.push((Request::TakeUp(self.node), "assignments.takeUp", json!({"part": self.part, "node": self.node})));
             return Outcome::Stay;
         }
         self.toggle_view();
         Outcome::Stay
+    }
+
+    /// The bar's Assign: which control plays the cursor's parameter (#64), asked with what each plays now.
+    fn ask_assignable(&mut self) {
+        let param = self.cursor.and_then(|k| self.laid.tiles.get(k)).and_then(|t| self.params.get(t.param)).filter(|p| !p.readonly());
+        match param {
+            Some(p) => self.out.push((Request::Assignable(self.node, p.id), "assignments.controls", json!({"part": self.part}))),
+            None => {
+                self.message = "Move the cursor to the value to assign".into();
+                self.show();
+            }
+        }
+    }
+
+    /// The menu of controls, once: the shell opens it.
+    pub fn take_menu(&mut self) -> Option<(String, Vec<crate::menu::Item>)> {
+        self.ready_menu.take()
+    }
+
+    /// The control chosen in the menu plays the parameter from now on.
+    pub fn assign(&mut self, id: usize) {
+        let (node, param, controls) = &self.assigning;
+        if let Some(control) = controls.get(id) {
+            self.out.push((Request::Assign, "assignments.set", json!({"control": control, "kind": "parameter", "node": node, "param": param})));
+        }
     }
 
     /// The cursor is on the first stop, whichever it is: moving up leaves for the top bar.

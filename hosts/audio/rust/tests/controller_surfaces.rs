@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Unit tests for `ControllerSurfaces.cpp`, with an in-memory session and no MIDI device.
 
-use oscairn_audio_host::control_surface::{Assignment, GraphState, LiveValues, Part, SurfaceView};
+use oscairn_audio_host::control_surface::{Assignment, AssignmentKind, GraphState, LiveValues, Part, SurfaceView};
 use oscairn_audio_host::controller_ports::ControlGroup;
 use oscairn_audio_host::controller_surfaces::{Bank, ControllerSurfaces, Key, ParamInfo, ResolvedControl, Session, SessionError};
+use oscairn_audio_host::profile::MidiMessage;
 use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::rc::Rc;
@@ -15,6 +16,8 @@ struct State {
     live: LiveValues,
     playing: bool,
     parameters: BTreeMap<(u32, u32), (ParamInfo, f64)>,
+    sends: BTreeMap<(u32, u32), f64>,
+    bypassed: Vec<u32>,
     commits: usize,
     all_off: bool,
     banks: Vec<Bank>,
@@ -85,6 +88,12 @@ impl Session for TestSession {
     fn select_scene(&mut self, scene: u32) -> Result<(), SessionError> {
         self.0.borrow_mut().graph.scene = scene;
         Ok(())
+    }
+    fn send_level(&self, part: u32, bus: u32) -> f64 {
+        self.0.borrow().sends.get(&(part, bus)).copied().unwrap_or(0.0)
+    }
+    fn bypassed(&self, node: u32) -> bool {
+        self.0.borrow().bypassed.contains(&node)
     }
     fn all_notes_off(&mut self) {
         self.0.borrow_mut().all_off = true;
@@ -225,4 +234,33 @@ fn the_real_session_plays_the_surface_and_gives_the_level_back_to_the_controller
     play(&mut surfaces, &mut session, 5, &[0x90, 0x10, 127]);
     assert!(session.parts()[0].mute && sent.borrow().is_empty(), "unbound, the surface plays nothing and sends nothing");
     Ok(())
+}
+
+#[test]
+fn a_knob_given_a_send_or_a_bypass_shows_where_it_stands() {
+    let mut session = TestSession::with_part();
+    {
+        let mut state = session.0.borrow_mut();
+        let mut group = ControlGroup { count: 3, ..ControlGroup::default() };
+        group.midi.device = "box".into();
+        group.midi.message = MidiMessage::CC;
+        group.midi.numbers = vec![20, 21, 22];
+        group.midi.feedback = true;
+        state.view.groups.push(group);
+        state.sends.insert((3, 4), 1.0);
+        state.bypassed.push(9);
+        let kinds = [(AssignmentKind::SendLevel, 0, 4, 3), (AssignmentKind::Bypass, 9, 0, 0), (AssignmentKind::Bypass, 8, 0, 0)];
+        state.resolved = kinds
+            .into_iter()
+            .zip(0..)
+            .map(|((kind, node, param, id), index)| ResolvedControl { group: 0, index, target: Assignment { kind, node, param, id } })
+            .collect();
+    }
+    let mut surfaces = ControllerSurfaces::default();
+    let port = Key::new("mcu", 1);
+    surfaces.bind(BTreeMap::from([(5, port.clone())]), BTreeMap::from([(port, false)]), true);
+    let mut sent = Vec::new();
+    send(&mut surfaces, &mut session, 5, &[0xe0, 0x00, 0x40], &mut sent);
+    let shown: Vec<_> = sent.into_iter().filter(|(key, _)| *key == Key::new("box", 1)).map(|(_, bytes)| bytes).collect();
+    assert_eq!(shown, [[0xb0, 20, 127], [0xb0, 21, 127], [0xb0, 22, 0]]);
 }

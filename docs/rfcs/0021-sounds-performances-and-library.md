@@ -344,6 +344,9 @@ controls; mappings come with the scenes they are off in).
   plugins and controls. The open Performance's scenes keep the arriving parts, scene
   parameters and controls as they arrive; the arriving scenes keep the open Performance's as
   they are.
+- **Physical controls:** each part's Sound's own assignments come with the part. The imported Performance's overrides come
+  only with all of it, and only for controls the open Performance assigns nothing; a note names each control left as it was
+  here. Which controls are unlinked or momentary stays with the open Performance.
 - Pads, tempo, transport and the imported info block stay with the open Performance.
 - Notes held in the open Performance's parts carry on through an import (`control-import`).
 

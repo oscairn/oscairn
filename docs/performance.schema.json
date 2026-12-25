@@ -378,14 +378,85 @@
           },
           {
             "type": "object",
-            "description": "Panic: all notes off on every press, a button's or footswitch's, the Performance's own",
+            "description": "A part's send to a bus, the Performance's own",
+            "properties": {
+              "control": {
+                "$ref": "#/$defs/PhysicalControl"
+              },
+              "kind": {
+                "const": "sendLevel"
+              },
+              "id": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 4294967295,
+                "description": "The part"
+              },
+              "bus": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 4294967295,
+                "description": "The bus it sends to"
+              },
+              "part": {
+                "const": 0
+              },
+              "passes": {
+                "type": "boolean",
+                "description": "The control's own function (pitch bend, CC 1...) also reaches every part. Absent or false: this assignment replaces it"
+              }
+            },
+            "required": [
+              "control",
+              "kind",
+              "id",
+              "bus",
+              "part"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "description": "A plugin's bypass, the Performance's own: off at half the control's travel or more",
+            "properties": {
+              "control": {
+                "$ref": "#/$defs/PhysicalControl"
+              },
+              "kind": {
+                "const": "bypass"
+              },
+              "node": {
+                "$ref": "#/$defs/NodeKey"
+              },
+              "part": {
+                "const": 0
+              },
+              "passes": {
+                "type": "boolean",
+                "description": "The control's own function (pitch bend, CC 1...) also reaches every part. Absent or false: this assignment replaces it"
+              }
+            },
+            "required": [
+              "control",
+              "kind",
+              "node",
+              "part"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "description": "Panic (all notes off) or the transport (play or stop) on every press, a button's or footswitch's, the Performance's own",
             "properties": {
               "control": {
                 "type": "string",
                 "pattern": "^(button|footswitch):([1-9]|[1-9][0-9]|[1-9][0-9][0-9])$"
               },
               "kind": {
-                "const": "panic"
+                "enum": [
+                  "panic",
+                  "transport"
+                ]
               },
               "id": {
                 "const": 0

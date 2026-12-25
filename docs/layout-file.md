@@ -174,8 +174,8 @@ share, any other at most a fifth of a tile, so a tall window does not stretch th
 page's rows do not fit the screen, every row of one-row controls (no knob, drawbar or upright slider)
 is drawn as a line: each control's name at its left and the control beside it, a slider's or range's
 value at the right; a switch's button is one size at the right edge, whatever the length of its name. A page that still
-does not fit scrolls. A row whose controls are all hidden by their
-`visible` rules takes no room; a row the page puts nothing in is a gap one control high. A `label` with a `place` is a heading at
+does not fit scrolls. A row whose controls are all hidden, by their `visible` rules or as
+[hidden parameters](#hidden-parameters), takes no room; a row the page puts nothing in is a gap one control high. A `label` with a `place` is a heading at
 its cells; without one it heads the flowed controls after it.
 
 ### Elements
@@ -359,6 +359,25 @@ element is hidden. Or by the selected row of a table on the same page:
 
 shown only while the selected row of table `ops` is one of `rows` (each from 1 to the table's
 `rows`). An element shown for no row at all is a mistake the check refuses (`rows` is not empty).
+
+### Hidden parameters
+
+A file may refer to any parameter the plugin declares, one that is hidden now (`CLAP_PARAM_IS_HIDDEN`) too: a plugin whose
+models have different controls (an organ's stops) lays all of them out in one file and hides those the loaded model does
+not have. Neither the check nor the host refuses the file for it, and nothing in the file says it. While a parameter is hidden:
+
+- its control is not drawn, and no cursor, search or screen knob (a page's `knobs` too) reaches it. Flowed controls close up; a placed
+  one leaves its cells empty, and a row of cells with nothing else takes no room. A placed `label` stays while its page does;
+- a `range` whose `high` is hidden is a slider of its low end; one whose low end is hidden is not drawn;
+- a widget keeps its place in `parameters` and its value, but no focus stop is on it; a widget whose bound parameters are all
+  hidden is not drawn, nor is its fallback's heading;
+- a `visible` rule by its value still holds;
+- a page whose controls are all hidden this way, at any level, is not among the tabs, and a page left with no pages goes too. A
+  `selection`, a `keyboard` or an `led` alone does not keep a page; an `item-picker`, a widget that binds no parameters, and a control hidden only by its
+  `visible` rule do. A page the file itself gives no controls stays. With no page left the host draws the generated editor.
+
+When the plugin hides or shows parameters it calls `clap_host_params.rescan(CLAP_PARAM_RESCAN_INFO)`; the pages are laid out
+again, and the page shown, by its title, stays the one shown.
 
 ## The rich views
 

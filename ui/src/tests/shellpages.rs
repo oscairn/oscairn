@@ -310,8 +310,8 @@ let mut asked: Vec<usize> = Vec::new();
         }
     }
     assert!(!asked.is_empty(), "a session.resync with the page shown asked for its values again: nothing came");
-    let shown: usize = super::pages::param_list()["parameters"].as_array().unwrap().iter().filter(|p| p["flags"].as_u64().unwrap_or(0) & 4 == 0).count(); // FLAG_HIDDEN
-    assert_eq!(asked.iter().sum::<usize>(), shown, "every parameter of the page asked again");
+    let listed = super::pages::param_list()["parameters"].as_array().unwrap().len();
+    assert_eq!(asked.iter().sum::<usize>(), listed, "every parameter asked again, a hidden one too: a layout's rule or widget may read it");
     assert_eq!(tiles(&ui)[0], ("Resonance".to_string(), "0.75".to_string()), "the value read again is shown");
     // Back on the chain (the page gone, params.changed let go): a resync asks nothing.
     shell::act(Action::Cancel(None));

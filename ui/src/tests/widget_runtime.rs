@@ -455,6 +455,27 @@ fn the_loader_serves_only_the_folder_and_the_library() {
     std::fs::remove_dir_all(root).unwrap();
 }
 
+/// A bound parameter hidden now (#909): no stop of the drawn widget is on it; with all of them hidden neither the widget nor its
+/// fallback is there.
+#[test]
+#[cfg(feature = "widgets")]
+fn a_widgets_hidden_parameters_have_no_stops() {
+    let hiding = |ids: &[u64]| {
+        let mut l = list();
+        l["parameters"].as_array_mut().unwrap().iter_mut().filter(|p| ids.contains(&p["id"].as_u64().unwrap())).for_each(|p| p["flags"] = json!(crate::grid::FLAG_HIDDEN));
+        l
+    };
+    let mut s = Screen::sized(1280, 720);
+    let p = open_with(&mut s, &layouts(), "1.0", layout("adsr.slint", "Adsr", 1), true, hiding(&[2]));
+    idle(&mut s);
+    assert_eq!(stops(&s.ui), ["Attack", "Sustain", "Release"]);
+    p.borrow_mut().reply(Request::List, Ok(hiding(&[1, 2, 3, 4])));
+    p.borrow_mut().shown();
+    idle(&mut s);
+    assert_eq!(tiles(&s.ui).iter().map(|t| t.name.to_string()).collect::<Vec<_>>(), ["Level"]);
+    assert_eq!(s.ui.global::<crate::WidgetState>().get_places().row_count(), 0);
+}
+
 /// Without the `widgets` feature (or before the shell is idle) a layout's widget is its fallback, and the page works.
 #[test]
 fn a_widget_is_its_fallback_until_drawn() {

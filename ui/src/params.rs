@@ -26,7 +26,7 @@
 //! differs from it (#511). A layout page's tile is marked the same way, and Backspace puts the cursor's tile back at
 //! the defaults. The engine is told the screen shows a list, so those knobs navigate rather than play.
 
-use crate::grid::{self, by_priority, Control, Laid, Param, FLAG_HIDDEN};
+use crate::grid::{self, by_priority, Control, Laid, Param};
 use crate::knobs::Override;
 use crate::modulation::Wiring;
 use crate::nav::{Action, Cursor};
@@ -458,7 +458,7 @@ impl Screen {
     pub fn local(&mut self, list: &Value, values: &[(u32, f64)], texts: HashMap<(u32, u64), String>, edited: std::collections::HashSet<u32>, message: &str) {
         self.message = message.to_string();
         self.edited = edited;
-        if editor_parameters(grid::parse(list)) != self.params[..self.own] {
+        if listed_parameters(list) != self.params[..self.own] {
             let entry = self.entry;
             self.listed(list);
             self.out.clear();
@@ -565,7 +565,7 @@ impl Screen {
             let mut groups: Vec<(String, Vec<usize>)> = Vec::new();
             let query = self.search.to_lowercase();
             for (i, p) in self.params.iter().enumerate() {
-                if p.name.to_lowercase().contains(&query) || p.module.to_lowercase().contains(&query) {
+                if !p.hidden() && (p.name.to_lowercase().contains(&query) || p.module.to_lowercase().contains(&query)) {
                     let heading = if p.module.is_empty() { "Main".to_string() } else { p.module.clone() };
                     match groups.iter_mut().find(|g| g.0 == heading) {
                         Some(g) => g.1.push(i),
@@ -580,7 +580,7 @@ impl Screen {
         if let Some(l) = self.picked.map(|k| &self.layouts[k]) {
             for g in &mut groups {
                 let heading = g.0.clone();
-                g.1.retain(|&i| l.shown(e.page, e.tab, &heading, i, &|q| self.value(&self.params[q]), &|t| self.selected_row(t)));
+                g.1.retain(|&i| !self.params[i].hidden() && l.shown(e.page, e.tab, &heading, i, &|q| self.value(&self.params[q]), &|t| self.selected_row(t)));
             }
             groups.retain(|g| !g.1.is_empty());
         }
@@ -605,9 +605,14 @@ impl Screen {
     fn page_widgets(&self) -> Vec<plugin_layout::Widget> {
         let (page, tab) = self.entries.get(self.entry).map_or((0, None), |e| (e.page, e.tab));
         match (self.picked, self.search.is_empty()) {
-            (Some(k), true) => self.layouts[k].pages.get(page).map_or(vec![], |p| p.widgets.iter().filter(|w| w.tab == tab).cloned().collect()),
+            (Some(k), true) => self.layouts[k].pages.get(page).map_or(vec![], |p| p.widgets.iter().filter(|w| w.tab == tab && !self.widget_hidden(w)).cloned().collect()),
             _ => vec![],
         }
+    }
+
+    /// Whether every parameter a widget binds is hidden: it is not drawn, nor its fallback's heading.
+    fn widget_hidden(&self, w: &plugin_layout::Widget) -> bool {
+        !w.params.is_empty() && w.params.iter().all(|&i| self.params[i].hidden())
     }
 
     /// The parameters the page's widgets map onto the screen knobs for their selections' chosen entries (#736), in
@@ -619,7 +624,7 @@ impl Screen {
             let row = self.selected_row(id).saturating_sub(1) as usize;
             let Some(entry) = w.knobs.get(row) else { continue };
             for &i in entry {
-                if i < self.own && !out.contains(&i) {
+                if i < self.own && !self.params[i].hidden() && !out.contains(&i) {
                     out.push(i);
                 }
             }
@@ -966,7 +971,8 @@ impl Screen {
         }
         self.model = match pick {
             Some(k) => plugin_layout::model(&self.layouts[k]),
-            None => Model::build(&self.params, self.declared.as_ref()),
+            // The hidden parameters come after the others (`listed_parameters`).
+            None => Model::build(&self.params[..self.params.iter().position(Param::hidden).unwrap_or(self.params.len())], self.declared.as_ref()),
         };
         self.entries = self.model.entries();
         self.entry = self.entry.min(self.entries.len().saturating_sub(1));
@@ -1076,7 +1082,7 @@ impl Screen {
             .picked
             .and_then(|k| self.layouts[k].pages.get(page))
             .filter(|_| self.search.is_empty())
-            .map_or(vec![], |p| p.labels.iter().enumerate().filter(|(k, l)| l.2 == tab && !drawn(*k)).map(|(_, l)| (l.0.clone(), l.1)).collect());
+            .map_or(vec![], |p| p.labels.iter().enumerate().filter(|(k, l)| l.2 == tab && !drawn(*k) && !p.widgets.iter().any(|w| w.labels.contains(k) && self.widget_hidden(w))).map(|(_, l)| (l.0.clone(), l.1)).collect());
         let leds = self
             .picked
             .filter(|_| self.search.is_empty())
@@ -1113,11 +1119,9 @@ impl Screen {
                 *r = r.max(grid::TILE);
             }
         }
-        // A row whose controls are all hidden by their rules takes no room, nor the gap under it.
-        let ruled = |r: usize| {
-            let on = |at: plugin_layout::Place| (at.y as usize..(at.y + at.h) as usize).contains(&r);
-            l.pages.get(page).is_some_and(|p| p.items.iter().any(|x| x.tab == tab && x.place.is_some_and(on)) || p.leds.iter().any(|x| x.tab == tab && on(x.place)))
-        };
+        // A row whose controls are all hidden, by their rules or as parameters, takes no room, nor the gap under it.
+        let covers = |at: plugin_layout::Place, r: usize| (at.y as usize..(at.y + at.h) as usize).contains(&r);
+        let ruled = |r: usize| l.pages.get(page).is_some_and(|p| p.items.iter().any(|x| x.tab == tab && x.place.is_some_and(|at| covers(at, r))) || p.widgets.iter().any(|w| w.tab == tab && covers(w.place, r)) || p.leds.iter().any(|x| x.tab == tab && covers(x.place, r)));
         let gone: Vec<bool> = (0..rows).map(|r| row_h[r] == 0. && ruled(r)).collect();
         let live = gone.iter().filter(|g| !**g).count().max(1) as f32;
         for (h, gone) in row_h.iter_mut().zip(&gone).filter(|(h, _)| **h == 0.) {
@@ -1185,8 +1189,8 @@ impl Screen {
             let Some(stops) = stops else { continue };
             let r = widget_rects[w];
             let at = tiles.iter().position(|t| t.stop.is_none() && placed.iter().find(|p| p.0 == t.param).is_some_and(|p| (p.1.y, p.1.x) > (widget.place.y, widget.place.x))).unwrap_or(tiles.len());
-            // A stop names one of the widget's bound parameters (the runtime refuses one that does not).
-            let stop_tiles = stops.iter().enumerate().filter_map(|(k, s)| Some((k, s, *widget.params.get(s.index)?))).map(|(k, s, param)| grid::Tile {
+            // A stop names one of the widget's bound parameters (the runtime refuses one that does not); a hidden one has none.
+            let stop_tiles = stops.iter().enumerate().filter_map(|(k, s)| Some((k, s, *widget.params.get(s.index)?))).filter(|&(_, _, param)| !self.params[param].hidden()).map(|(k, s, param)| grid::Tile {
                 param,
                 rect: grid::Rect { x: r.x + s.x * r.w, y: r.y + s.y * r.h, w: s.w * r.w, h: s.h * r.h },
                 control: Control::Stop,
@@ -1371,7 +1375,7 @@ impl Screen {
     /// The knobs the layout file names for the page shown itself (its `knobs`); None: the page's order.
     fn page_knobs(&self) -> Option<Vec<&crate::plugin_layout::Knob>> {
         let (l, e) = (&self.layouts[self.picked?], self.entries.get(self.entry)?);
-        let knobs: Vec<_> = l.pages.get(e.page)?.knobs.iter().filter(|k| k.tab == e.tab).collect();
+        let knobs: Vec<_> = l.pages.get(e.page)?.knobs.iter().filter(|k| k.tab == e.tab && !self.params[k.param].hidden()).collect();
         (self.search.is_empty() && !knobs.is_empty()).then_some(knobs)
     }
 
@@ -1438,6 +1442,14 @@ impl Screen {
                     if q.stepped && q.values() <= BUTTONS_MOST && !q.readonly() {
                         self.ask_labels(&q);
                     }
+                }
+            }
+        }
+        // A visibility rule may follow a hidden parameter, which no tile asks the value of.
+        if let Some(p) = self.picked.and_then(|k| self.layouts[k].pages.get(self.current_page())) {
+            for id in p.items.iter().filter_map(|i| i.visible).map(|(q, _)| &self.params[q]).filter(|q| q.hidden()).map(|q| q.id) {
+                if !ids.contains(&id) {
+                    ids.push(id);
                 }
             }
         }
@@ -1521,7 +1533,7 @@ impl Screen {
     }
 
     fn take_list(&mut self, list: &Value) {
-        self.params = editor_parameters(grid::parse(list));
+        self.params = listed_parameters(list);
         self.own = self.params.len();
         if self.shared {
             for p in self.params.iter_mut().filter(|p| p.role == "outputBus") {
@@ -1530,10 +1542,41 @@ impl Screen {
         }
         self.declared = tabs::declared_in(list);
         // A file that does not read against these parameters is left out: its mode gets the generated editor.
-        self.layouts = self.layout_texts.iter().filter_map(|t| plugin_layout::parse(t, &self.params).inspect_err(|e| eprintln!("oscairn-ui: {}: layout file left out: {e}", self.name)).ok()).collect();
-        self.model = Model::default();
+        self.layouts = self.layout_texts.iter().filter_map(|t| plugin_layout::parse(t, &self.params).inspect_err(|e| eprintln!("oscairn-ui: {}: layout file left out: {e}", self.name)).ok()).filter(|l| !l.pages.is_empty()).collect();
+        let (was, entry) = (std::mem::take(&mut self.model), self.entry);
         self.picked = None;
+        self.pick_layout();
+        self.keep_page(&was, entry);
         self.relayout();
+    }
+
+    /// The pages listed again as they were in `was`: some may have gone or come back with the parameters hidden, so the page
+    /// and tab shown and each table's selected row stay with their page by its name, and the cursor on a row of tabs on it.
+    fn keep_page(&mut self, was: &Model, entry: usize) {
+        if was.pages.is_empty() {
+            return;
+        }
+        // The same place where it still has the name (two pages may share one), else the first that has it.
+        fn find<T: PartialEq>(now: &[T], at: usize, named: &T) -> Option<usize> {
+            if now.get(at) == Some(named) { Some(at) } else { now.iter().position(|n| n == named) }
+        }
+        let paths = |m: &Model| -> Vec<(String, Option<(String, String)>)> {
+            m.entries().iter().map(|e| (m.pages[e.page].name.clone(), e.tab.map(|t| (m.pages[e.page].second()[m.pages[e.page].group_of(t)].clone(), m.pages[e.page].tabs[t].clone())))).collect()
+        };
+        let names = |m: &Model| -> Vec<String> { m.pages.iter().map(|p| p.name.clone()).collect() };
+        let (old, now) = (names(was), names(&self.model));
+        self.selected = std::mem::take(&mut self.selected).into_iter().filter_map(|((page, id), row)| Some(((find(&now, page, old.get(page)?)?, id), row))).collect();
+        let (old, now) = (paths(was), paths(&self.model));
+        if let Some(entry) = old.get(entry).and_then(|path| find(&now, entry, path)) {
+            self.entry = entry;
+        }
+        if let Some((row, i)) = self.strip {
+            if !self.bars().contains(&Stop::Row(row)) {
+                self.strip = None;
+            } else if i >= self.row_len(row) {
+                self.go(self.selected(Stop::Row(row)));
+            }
+        }
     }
 
     pub fn reply(&mut self, request: Request, result: Result<Value, crate::client::Error>) -> bool {
@@ -1709,7 +1752,7 @@ impl Screen {
 
     fn high(&self, p: &Param) -> Option<&Param> {
         let id = self.ranges.get(&p.id).copied().or(p.range_high)?;
-        self.params.iter().find(|q| q.id == id)
+        self.params.iter().find(|q| q.id == id && !q.hidden())
     }
 
     /// A range's text: the pair of ends. Keys are named as notes ("C-1–G9"), as the keyboard and the Parts list name
@@ -3279,7 +3322,7 @@ fn lead(name: &str) -> String {
 /// The parameters an editor shows: hidden ones left out; and for a plugin of more than 24 that gives no
 /// module paths, modules from its names' leading words, in module order, as `editorParameters`.
 pub fn editor_parameters(mut params: Vec<Param>) -> Vec<Param> {
-    params.retain(|p| p.flags & FLAG_HIDDEN == 0);
+    params.retain(|p| !p.hidden());
     if params.len() <= TABBED_ABOVE || params.iter().any(|p| !p.module.is_empty()) {
         return params;
     }
@@ -3303,6 +3346,15 @@ pub fn editor_parameters(mut params: Vec<Param>) -> Vec<Param> {
         }
     }
     params.sort_by_key(|p| natural(&p.module));
+    params
+}
+
+/// A `params.list` as the screen keeps it: the parameters an editor shows, then the hidden ones, which only a layout file names.
+fn listed_parameters(list: &Value) -> Vec<Param> {
+    let all = grid::parse(list);
+    let hidden: Vec<Param> = all.iter().filter(|p| p.hidden()).cloned().collect();
+    let mut params = editor_parameters(all);
+    params.extend(hidden);
     params
 }
 
@@ -3420,7 +3472,7 @@ mod tests {
     #[test]
     fn priorities_first_then_the_plugins_order_and_hidden_ones_go() {
         let mut params = vec![p(0, "A", "", 0), p(1, "B", "", 2), p(2, "C", "", 1), p(3, "D", "", 0)];
-        params[3].flags = FLAG_HIDDEN;
+        params[3].flags = grid::FLAG_HIDDEN;
         let shown = editor_parameters(params);
         assert_eq!(shown.len(), 3);
         let mut order: Vec<usize> = vec![0, 1, 2];

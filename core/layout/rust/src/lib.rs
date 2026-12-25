@@ -29,6 +29,8 @@ pub struct Param {
     pub index: u64,
     pub stepped: bool,
     pub view: u64,
+    /// Its `CLAP_PARAM_IS_HIDDEN` now: a reference to it resolves, and a page with nothing else to show is left out.
+    pub hidden: bool,
 }
 
 /// One layout file read against a plugin's parameters.
@@ -1227,7 +1229,8 @@ fn tabs_block(tabs: &Value, file: &str) -> Check<usize> {
 // ---- what the UI draws: ui/src/plugin_layout.rs's parse, over a file the check passed
 
 /// A layout file read against the editor's parameters: what `check` refuses, with its words, else what the screen
-/// draws (`file` names it in the words).
+/// draws (`file` names it in the words). A page whose controls are all of hidden parameters is not in it, so it may have
+/// none.
 pub fn read(text: &[u8], file: &str, ps: &[Param]) -> Result<Layout, String> {
     let mut pickers = HashSet::new();
     let (doc, grid) = checked(text, file, ps, &mut pickers)?;
@@ -1239,7 +1242,7 @@ pub fn read(text: &[u8], file: &str, ps: &[Param]) -> Result<Layout, String> {
     let mut pages = Vec::new();
     if let Some(Value::Array(list)) = doc.member("pages") {
         for page in list {
-            pages.push(drawn.page(page, grid)?);
+            pages.extend(drawn.page(page, grid)?);
         }
     }
     let mut places = [-1; LEVELS];
@@ -1342,41 +1345,60 @@ impl Drawn<'_> {
     }
 
     /// A first-level page: its elements, or its nested pages as its tabs (the second level's names its groups where a
-    /// third level is under it).
-    fn page(&mut self, page: &Value, grid: Grid) -> Check<LayoutPage> {
+    /// third level is under it). None: every control on it is hidden.
+    fn page(&mut self, page: &Value, grid: Grid) -> Check<Option<LayoutPage>> {
         let title = |p: &Value| text_of(p, "title").unwrap_or_default().to_owned();
 
         let mut out = LayoutPage { title: title(page), labels: vec![], items: vec![], tabs: vec![], groups: vec![], widgets: vec![], knobs: vec![], leds: vec![] };
         let Some(second) = nested(page) else {
-            self.leaf(page, None, &mut out, grid)?;
-            return Ok(out);
+            return Ok(self.leaf(page, None, &mut out, grid)?.then_some(out));
         };
         let mut third = false;
         for entry in second {
             let start = out.tabs.len();
             match nested(entry) {
                 None => {
-                    out.tabs.push(title(entry));
-                    self.leaf(entry, Some(start), &mut out, grid)?;
-                }
-                Some(list) => {
-                    third = true;
-                    for p in list {
-                        out.tabs.push(title(p));
-                        self.leaf(p, Some(out.tabs.len() - 1), &mut out, grid)?;
+                    if self.leaf(entry, Some(start), &mut out, grid)? {
+                        out.tabs.push(title(entry));
                     }
                 }
+                Some(list) => {
+                    for p in list {
+                        let tab = out.tabs.len();
+                        if self.leaf(p, Some(tab), &mut out, grid)? {
+                            out.tabs.push(title(p));
+                        }
+                    }
+                    third |= out.tabs.len() > start;
+                }
             }
-            out.groups.push((title(entry), start..out.tabs.len()));
+            if out.tabs.len() > start {
+                out.groups.push((title(entry), start..out.tabs.len()));
+            }
+        }
+        if out.tabs.is_empty() {
+            return Ok(None);
         }
         if !third {
             out.groups.clear(); // no third level under this page: the tabs are the second
         }
-        Ok(out)
+        Ok(Some(out))
     }
 
-    /// A page of elements drawn into `out`, its items and placed headings on its nested page `tab`.
-    fn leaf(&mut self, page: &Value, tab: Option<usize>, out: &mut LayoutPage, grid: Grid) -> Check {
+    /// Whether these items and widgets of one page are controls of hidden parameters and nothing else. The host's own
+    /// selections and keyboards, and a light, only serve the others; an item picker is a control, and so is a widget that binds nothing.
+    fn all_hidden(&self, items: &[Item], widgets: &[Widget]) -> bool {
+        let hidden = |i: usize| self.ps.get(i).is_some_and(|p| p.hidden);
+        let mut controls = items.iter().filter(|i| i.widget != "keyboard" && (i.widget == "picker" || i.param < self.ps.len())).peekable();
+        (controls.peek().is_some() || !widgets.is_empty())
+            && controls.all(|i| i.widget != "picker" && hidden(i.param))
+            && widgets.iter().all(|w| !w.params.is_empty() && w.params.iter().all(|&i| hidden(i)))
+    }
+
+    /// A page of elements drawn into `out`, its items and placed headings on its nested page `tab`; false, and `out` as it
+    /// was, when all its controls are hidden.
+    fn leaf(&mut self, page: &Value, tab: Option<usize>, out: &mut LayoutPage, grid: Grid) -> Check<bool> {
+        let (widgets, leds, page_knobs, selections, keyboards) = (out.widgets.len(), out.leds.len(), out.knobs.len(), self.selections.len(), self.keyboards);
         if let Some(Value::Array(knobs)) = page.member("knobs") {
             for k in knobs {
                 out.knobs.push(Knob { param: self.param(k.member("parameter"), None)?, label: label_of(k), tab });
@@ -1701,9 +1723,19 @@ impl Drawn<'_> {
         if let Some(w) = fallback_of {
             close(out, w);
         }
+        if self.all_hidden(out.items.get(items..).unwrap_or_default(), out.widgets.get(widgets..).unwrap_or_default()) {
+            out.items.truncate(items);
+            out.labels.truncate(labels);
+            out.widgets.truncate(widgets);
+            out.leds.truncate(leds);
+            out.knobs.truncate(page_knobs);
+            self.selections.truncate(selections);
+            self.keyboards = keyboards;
+            return Ok(false);
+        }
         out.items.iter_mut().skip(items).for_each(|i| i.tab = tab);
         out.labels.iter_mut().skip(labels).for_each(|l| l.2 = tab);
-        Ok(())
+        Ok(true)
     }
 }
 

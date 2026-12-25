@@ -47,7 +47,7 @@ pub struct Stop {
 pub fn parse(text: &str, params: &[Param]) -> Result<Layout, String> {
     let params: Vec<oscairn_layout::Param> = params
         .iter()
-        .map(|p| oscairn_layout::Param { id: p.id, name: p.name.clone(), module: p.module.clone(), field: p.field.clone(), index: p.index, stepped: p.stepped, view: p.view })
+        .map(|p| oscairn_layout::Param { id: p.id, name: p.name.clone(), module: p.module.clone(), field: p.field.clone(), index: p.index, stepped: p.stepped, view: p.view, hidden: p.hidden() })
         .collect();
     oscairn_layout::read(text.as_bytes(), "layout", &params)
 }

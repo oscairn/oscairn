@@ -78,6 +78,10 @@ impl Param {
     pub fn readonly(&self) -> bool {
         self.flags & FLAG_READONLY != 0
     }
+    /// Not shown now (`CLAP_PARAM_IS_HIDDEN`), though a layout file may name it.
+    pub fn hidden(&self) -> bool {
+        self.flags & FLAG_HIDDEN != 0
+    }
     pub fn norm(&self, v: f64) -> f64 {
         if self.max > self.min {
             ((v - self.min) / (self.max - self.min)).clamp(0., 1.)
@@ -208,7 +212,7 @@ pub fn control(p: &Param, labels: &[String], params: &[Param]) -> Control {
         _ if count > 2 && count <= MAX_LISTED => Control::List,
         _ => Control::Slider,
     };
-    if c == Control::Range && !p.range_high.is_some_and(|h| h != p.id && params.iter().any(|q| q.id == h)) {
+    if c == Control::Range && !p.range_high.is_some_and(|h| h != p.id && params.iter().any(|q| q.id == h && !q.hidden())) {
         return Control::Slider;
     }
     c
@@ -279,7 +283,7 @@ pub fn columns(width: f32) -> usize {
 
 /// A parameter whose tile draws another's too: a range's high end has none of its own.
 fn drawn_by_another(params: &[Param], i: usize) -> bool {
-    params.iter().any(|q| q.widget == "range" && q.range_high == Some(params[i].id) && q.id != params[i].id)
+    params.iter().any(|q| !q.hidden() && q.widget == "range" && q.range_high == Some(params[i].id) && q.id != params[i].id)
 }
 
 /// The plugin's priority order: numbered first, then the rest in its order.

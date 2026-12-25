@@ -656,6 +656,136 @@ fn a_message_line_does_not_refuse_a_layout_that_fits_part_edit() {
     }
 }
 
+/// `list` with the parameters of these ids hidden (`CLAP_PARAM_IS_HIDDEN`).
+fn hiding(mut list: serde_json::Value, ids: &[u64]) -> serde_json::Value {
+    for p in list["parameters"].as_array_mut().unwrap() {
+        if ids.contains(&p["id"].as_u64().unwrap()) {
+            p["flags"] = json!(crate::grid::FLAG_HIDDEN);
+        }
+    }
+    list
+}
+
+// #909: a layout may name a parameter that is hidden now. Its control is not drawn, reached or put on a screen knob; the plugin
+// listing its parameters again (another model) brings it back.
+#[test]
+fn a_hidden_parameters_control_is_left_out_and_comes_back() {
+    fit_to_window();
+    let mut s = Screen::new();
+    let ui = &s.ui.clone_strong();
+    let mut p = open_list(&mut s, vec![full()], hiding(list(), &[1, 12]));
+    assert_eq!(pages(ui), ["Patch", "Operators"], "the layout is drawn, not the generated editor");
+    assert_eq!(names(ui), ["Output", "Cutoff", "Mode"]);
+    assert!(!p.knob_labels(8).iter().any(|l| l.contains("Volume")), "{:?}", p.knob_labels(8));
+    p.act(Action::Move { pane: None, by: 1 });
+    assert_eq!(cursor(ui).as_deref(), Some("Output"), "the dial goes to the first shown");
+    p.act(Action::Page(1));
+    assert_eq!(names(ui), ["Level 1", "Level 2", "Ratio 2"]);
+    p.reply(Request::List, Ok(list()));
+    p.shown();
+    assert_eq!(names(ui), ["Level 1", "Ratio 1", "Level 2", "Ratio 2"]);
+    // The generated editor and the search never show one.
+    let mut p = open_list(&mut s, vec![], hiding(list(), &[1, 3]));
+    assert_eq!(pages(ui), ["Out", "Filter", "OP1", "OP2"]);
+    p.entered("Cutoff");
+    assert!(!names(ui).contains(&"Cutoff".to_string()), "{:?}", names(ui));
+}
+
+// A visibility rule may follow a hidden parameter: its value is asked for, as no tile asks it.
+#[test]
+fn a_rule_follows_a_hidden_parameter() {
+    fit_to_window();
+    let mut s = Screen::new();
+    let ui = &s.ui.clone_strong();
+    let mut p = open_list(&mut s, vec![full()], hiding(list(), &[2]));
+    assert_eq!(names(ui), ["Volume", "Cutoff", "Mode"], "Output is 1");
+    p.changed(&json!({"changes": [{"node": 2, "param": 2, "kind": "value", "value": 0.0}]}));
+    p.settle();
+    assert_eq!(names(ui), ["Volume", "Mode"]);
+    p.reply(Request::List, Ok(hiding(list(), &[2])));
+    let out = sent(&mut p.out);
+    let asked = out.iter().filter(|o| o.0 == "params.get").flat_map(|o| o.1["values"].as_array().unwrap()).any(|v| v["param"] == 2);
+    assert!(asked, "{out:?}");
+}
+
+// #909: a page or tab whose controls are all hidden is not among the tabs, by touch or by the page keys and the dial; the page
+// shown stays the one shown while others go and come, and so does a table's selected row.
+#[test]
+fn a_tab_of_hidden_controls_alone_goes_and_the_page_shown_stays() {
+    fit_to_window();
+    let knob = |id: u64| json!({"element": "knob", "parameter": {"id": id}});
+    let page = |title: &str, ids: &[u64]| json!({"id": title, "title": title, "elements": ids.iter().map(|&i| knob(i)).collect::<Vec<_>>()});
+    let layout = json!({"format": "oscairn.layout", "version": 2, "screen": {"mode": "full", "min": {"width": 600, "height": 300}}, "pages": [
+        page("Pedal", &[1, 3]),
+        {"id": "g", "title": "Great", "pages": [page("Flues", &[11]), page("Reeds", &[12, 13]), page("Mixtures", &[21])]},
+        {"id": "ops", "title": "Table", "elements": [
+            {"element": "table", "id": "t", "rows": 2, "columns": [{"label": "Level", "parameter": reference("OP{i}", "operatorLevel", json!("{i}"))}]},
+            {"element": "detail", "from": "t", "elements": [{"element": "knob", "parameter": reference("OP{i}", "attack", json!("{i}"))}]}]}]})
+    .to_string();
+    let tabs = |ui: &Shell| ui.global::<crate::GridState>().get_tabs().iter().map(|t| t.to_string()).collect::<Vec<_>>();
+    let mut s = Screen::new();
+    let ui = &s.ui.clone_strong();
+    let mut p = open_list(&mut s, vec![layout.clone()], hiding(list(), &[12, 13]));
+    assert_eq!(pages(ui), ["Pedal", "Great", "Table"]);
+    p.act(Action::Page(1));
+    assert_eq!((tabs(ui), names(ui)), (vec!["Flues".into(), "Mixtures".into()], vec!["Level 1".to_string()]));
+    p.act(Action::Page(1));
+    assert_eq!(names(ui), ["Level 2"], "the page key passes the tab that is gone");
+    // The tab comes back before the one shown, then the page before it goes.
+    let relist = |p: &mut crate::params::Screen, hidden: &[u64]| {
+        p.reply(Request::List, Ok(hiding(list(), hidden)));
+        p.shown();
+    };
+    relist(&mut p, &[]);
+    assert_eq!((tabs(ui).len(), names(ui)), (3, vec!["Level 2".to_string()]), "still Mixtures");
+    relist(&mut p, &[1, 3]);
+    assert_eq!((pages(ui), names(ui)), (vec!["Great".into(), "Table".into()], vec!["Level 2".to_string()]));
+    // The table's second row, chosen by the cursor, stays chosen as the pages before it come back.
+    p.act(Action::Page(1));
+    p.act(Action::Move { pane: None, by: 1 });
+    p.act(Action::Move { pane: None, by: 1 });
+    assert_eq!(names(ui), ["Level 1", "Level 2", "Attack 2"]);
+    relist(&mut p, &[]);
+    assert_eq!((pages(ui).len(), names(ui)), (3, vec!["Level 1".into(), "Level 2".into(), "Attack 2".to_string()]));
+    // The cursor on the last page's tab, which goes with its page: on the tab of the page shown.
+    p.act(Action::Cancel(None));
+    p.show_page(0);
+    p.act(Action::Move { pane: None, by: 1 });
+    p.act(Action::Move { pane: None, by: -1 });
+    p.act(Action::Move { pane: None, by: 2 });
+    let g = ui.global::<crate::GridState>();
+    assert_eq!(g.get_page_cursor(), 2);
+    relist(&mut p, &[11, 12, 13, 21, 23]);
+    assert_eq!((pages(ui), names(ui)), (vec!["Pedal".to_string()], vec!["Volume".into(), "Cutoff".to_string()]));
+    assert_eq!(g.get_page_cursor(), -1, "one page has no row of tabs");
+    // Nothing of the layout is left: the generated editor, with no line that says the display is too small.
+    relist(&mut p, &[1, 3, 11, 12, 13, 21, 23]);
+    assert_eq!((pages(ui), g.get_message().to_string()), (vec!["Out".into(), "Filter".into(), "OP2".to_string()], String::new()));
+}
+
+// A row of cells whose controls are all hidden takes no room, as one hidden by its rules.
+#[test]
+fn a_placed_row_of_hidden_controls_takes_no_room() {
+    fit_to_window();
+    let at = |id: u64, y: u64| json!({"element": "knob", "parameter": {"id": id}, "place": {"x": 0, "y": y, "w": 3, "h": 1}});
+    let layout = json!({"format": "oscairn.layout", "version": 1, "screen": {"mode": "full", "min": {"width": 600, "height": 300}}, "pages": [
+        {"id": "p", "title": "P", "elements": [at(1, 0), at(3, 1), at(11, 2)]}]})
+    .to_string();
+    let mut s = Screen::new();
+    let ui = &s.ui.clone_strong();
+    let gap = |ui: &Shell| {
+        let tiles: Vec<_> = ui.global::<crate::GridState>().get_tiles().iter().collect();
+        let (first, last) = (&tiles[0], &tiles[tiles.len() - 1]);
+        last.y - first.y - first.h
+    };
+    let p = open(&mut s, vec![layout.clone()]);
+    let whole = gap(ui);
+    drop(p);
+    let _p = open_list(&mut s, vec![layout], hiding(list(), &[3]));
+    assert_eq!(names(ui), ["Volume", "Level 1"]);
+    assert!(gap(ui) < 20. && whole > 80., "{} apart, {whole} with the row between", gap(ui));
+}
+
 // #908: On/Off buttons on one-line rows are one size and in one place in their tiles, whatever the names' lengths.
 #[test]
 fn switch_buttons_are_one_size_whatever_the_names() {

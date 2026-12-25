@@ -211,7 +211,7 @@ pub fn map_of(params: &[Param], view: u64, index: u64) -> MapShape {
     if view == 0 {
         return m;
     }
-    for (i, p) in params.iter().enumerate().filter(|(_, p)| p.view == view) {
+    for (i, p) in params.iter().enumerate().filter(|(_, p)| p.view == view && !p.hidden()) {
         if matches!(p.field.as_str(), "keyLow" | "keyHigh" | "velocityLow" | "velocityHigh") {
             let at = match m.zones.iter().position(|z| z.index == p.index) {
                 Some(at) => at,

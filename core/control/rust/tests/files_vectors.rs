@@ -1686,6 +1686,7 @@ fn layout_params(folder: &Path) -> HashMap<String, Vec<Param>> {
                     index: whole(p, "index"),
                     stepped: p.member("stepped") == Some(&Value::Bool(true)),
                     view: whole(p, "view"),
+                    hidden: false,
                 })
                 .collect();
             (name, ps)

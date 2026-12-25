@@ -63,6 +63,13 @@ add_custom_target(oscairn_ui ALL
     COMMENT "cargo build oscairn-ui"
     VERBATIM COMMAND_EXPAND_LISTS)
 install(PROGRAMS "${ui_binary}" DESTINATION bin)
+# The launcher (src/bin/oscairn-launcher.rs), which the same cargo build makes: an app of the built-in apps' folder
+# (src/apps/mod.rs `folder`), its manifest beside it. Not on Windows, where no app runs as a program of its own yet.
+if(NOT WIN32)
+    get_filename_component(ui_programs "${ui_binary}" DIRECTORY)
+    install(PROGRAMS "${ui_programs}/oscairn-launcher" DESTINATION share/oscairn/apps/oscairn.launcher)
+    install(FILES launcher/app.json DESTINATION share/oscairn/apps/oscairn.launcher)
+endif()
 # The device's Wayland compositor (compositor/), which starts the UI on an image: Linux's display and input only.
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND (OSCAIRN_ROLAND_FANTOM0 OR CMAKE_CROSSCOMPILING))
     get_filename_component(compositor_dir "${ui_binary}" DIRECTORY)

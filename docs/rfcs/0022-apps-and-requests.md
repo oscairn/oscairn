@@ -191,7 +191,8 @@ host knows an app without starting it:
   "offers": [{ "action": "oscairn.open.pattern", "name": "Open pattern", "icon": "pattern.svg" }],
   "asks": ["oscairn.pick.sound"],
   "home": false,
-  "cards": [{ "id": "pattern", "title": "Pattern", "values": ["bpm", "step"], "actions": ["play", "stop"] }],
+  "cards": [{ "title": "Pattern", "lines": ["Four on the floor"], "values": [{ "label": "Steps", "value": "16" }],
+              "actions": [{ "label": "Play", "action": "oscairn.play.pattern", "argument": "" }] }],
   "memory": { "reserve": 80, "max": 200 },
   "cpu": { "audio": 0 },
   "permissions": ["play", "edit", "library", "controls", "midi"]

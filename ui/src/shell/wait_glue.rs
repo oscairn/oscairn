@@ -107,6 +107,7 @@ impl App {
     pub(super) fn connection(&mut self, lost: Option<String>) {
         self.wait.busy = None;
         self.wait.loading = None;
+        self.launcher_engine(lost.is_none());
         self.wait.lost = lost;
         self.refresh_wait();
     }
@@ -141,7 +142,7 @@ impl App {
         self.client.waiting(Request::expected).map(|_| ("Working".into(), "What the engine is doing".into()))
     }
 
-    /// The banner: the connection lost, a wait far past its usual, or a request no answer comes to.
+    /// The banner: the connection lost, a wait far past its usual, a request no answer comes to, or a plugin that failed.
     fn banner(&self, expected: &Option<(String, String)>) -> String {
         if crate::desktop::given_up() {
             return "The sound engine stopped and would not stay up (four stops within a minute). Quit Oscairn and open it again; what it last said is in Settings, Diagnostics.".into();
@@ -157,7 +158,7 @@ impl App {
         if self.client.waiting(|r| r.waited_on() && !r.expected()).is_some_and(|out| out >= self.wait.no_answer()) {
             return "The sound engine is slow to answer. This screen catches up when it does; restart the instrument if it never does.".into();
         }
-        String::new()
+        self.failed_banner()
     }
 
     /// Works out what the chip and the banner say from what is known now and sets what changed. Called whenever
@@ -173,8 +174,8 @@ impl App {
             self.wait.loading = None; // over: the next wait starts with nothing counted
         }
         let banner = self.banner(&expected);
-        // One message at a time: the banner says it all, the chip steps aside.
-        let chip = expected.as_ref().filter(|_| banner.is_empty()).map(|e| e.0.clone()).unwrap_or_default();
+        // One message at a time: the banner says it all, the chip steps aside (a failed plugin is another matter than a wait).
+        let chip = expected.as_ref().filter(|_| banner.is_empty() || banner == self.failed_banner()).map(|e| e.0.clone()).unwrap_or_default();
         // Counted only for the Performance the chip names: one waiting behind another client's load sweeps.
         let counted = self.wait.loading.as_ref().filter(|l| chip == format!("Loading {}", l.name) || chip == format!("Reloading {}", l.name));
         let progress = counted.map_or(-1., |l| l.progress);

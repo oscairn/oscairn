@@ -503,6 +503,17 @@ impl Screen {
         self.show();
     }
 
+    /// Whether the profile has page `id`.
+    pub fn has(&self, id: Id) -> bool {
+        self.pages.contains(&id)
+    }
+
+    pub fn open_page(&mut self, id: Id) {
+        if let Some(page) = self.pages.iter().position(|p| *p == id) {
+            self.show_page(page);
+        }
+    }
+
     pub fn tap_page(&mut self, page: usize) {
         self.show_page(page);
     }

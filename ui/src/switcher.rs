@@ -55,7 +55,7 @@ fn entries(state: &Value, name: impl Fn(&str) -> Option<String>) -> Vec<Entry> {
     let running = list("running");
     let mut out: Vec<Entry> = vec![];
     for (item, recent) in list("recent").iter().map(|a| (a, true)).chain(running.iter().map(|a| (a, false))) {
-        let Some(app) = item["app"].as_str().filter(|a| !a.is_empty()) else { continue };
+        let Some(app) = item["app"].as_str().filter(|a| !a.is_empty() && *a != crate::apps::LAUNCHER) else { continue }; // Home is not on the list
         if out.iter().any(|e| e.app == app) {
             continue;
         }

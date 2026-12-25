@@ -108,6 +108,14 @@ impl App {
 
     /// An app opens only if the next song is let go: kept until it can be asked.
     pub(super) fn app_offered(&mut self, params: &Value) {
+        let app = params["app"].as_str().unwrap_or_default();
+        if self.is_launcher(app) {
+            #[cfg(unix)]
+            if let Some(host) = &self.apps_host {
+                host.let_next_go(app, false); // the next song stays; Home is the plain list
+            }
+            return;
+        }
         let text = |k: &str| crate::apps::prompt::shown(params[k].as_str().unwrap_or_default(), 200);
         self.app_offers.push_back((params["app"].as_str().unwrap_or_default().into(), text("name"), text("reason")));
     }

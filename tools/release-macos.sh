@@ -50,10 +50,10 @@ stage=$build/dmg
 app=$stage/Oscairn.app
 mkdir -p "$stage"
 ditto "$built" "$app"
-# codesign takes only code in Contents/MacOS: the themes go to Resources,
+# codesign takes only code in Contents/MacOS: the themes, and the built-in apps with their manifests, go to Resources,
 # found where the app looks for them through a link.
 # shortcut: links, until the app looks in Contents/Resources itself.
-for folder in themes; do
+for folder in themes Apps; do
 	mv "$app/Contents/MacOS/$folder" "$app/Contents/Resources/$folder"
 	ln -s "../Resources/$folder" "$app/Contents/MacOS/$folder"
 done
@@ -97,7 +97,7 @@ sign() {
 	else codesign --force --sign "$identity" --options runtime --timestamp --entitlements "$here/release-macos.entitlements" "$@"
 	fi
 }
-find "$app/Contents/MacOS" -type f -perm -u+x | while read -r file; do
+find "$app/Contents/MacOS" "$app/Contents/Resources/Apps" -type f -perm -u+x | while read -r file; do
 	if file -b "$file" | grep -q '^Mach-O'; then sign "$file"; fi
 done
 sign "$app"

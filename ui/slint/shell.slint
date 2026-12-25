@@ -5,7 +5,7 @@
 import { Theme, Section, ButtonStyle, EdgeStyle, DepthStyle, SliderStyle, TabStyle, TabPlacement, TabLabel, MarkStyle, SectionStyle, RowStyle, Pane } from "theme.slint";
 import { KnobBar, KnobEdge, ScreenKnobs } from "knobbar.slint";
 import { Bar, BarAction, TopBar } from "topbar.slint";
-import { Home, HomeState, TileData } from "home.slint";
+import { Home, HomeState, TileData, CardData, CardAction } from "home.slint";
 import { Setlist, SetlistState, SlotData, BarStop } from "setlist.slint";
 import { SetlistPanelState, PanelButton } from "setlist_panel.slint";
 import { Play, PlayState, SceneData, StripData, KnobButton, PlayLayout } from "play.slint";
@@ -28,7 +28,7 @@ import { Notice, NoticeState } from "notice.slint";
 import { ControlPopup, ControlPopupState } from "popup.slint";
 import { EditColumn, EditState, EditTile } from "partedit.slint";
 import { WidgetProbe, WidgetSlot, WidgetState } from "@oscairn-widgets/slot.slint";
-export { Theme, ButtonStyle, EdgeStyle, DepthStyle, SliderStyle, TabStyle, TabPlacement, TabLabel, MarkStyle, SectionStyle, RowStyle, Bar, BarAction, HomeState, TileData, SetlistState, SlotData, BarStop, SetlistPanelState, PanelButton, PlayState, SceneData, StripData, KnobButton, PlayLayout, PartState, SettingData, InfoLine, PartsState, PartRowData, ChipData, SendData, ToolData, MixerState, MixStrip, ControlsState, ControlRowData, TableRowData, TableCellData, ControlToolData, MenuState, MenuRow, SubWindows, TempoState, SwitcherState, AppRow, RoutingState, RoutingBox, RoutingWire, RoutingLink, PanelCellData, PanelRowData, KeyboardState, KeyData, StripState, StripKey, PianoState, PianoKey, PianoBand, PianoControl, GridState, GridTile, GridCard, GridHeading, GridPanel, GridPoint, LibraryState, SideGeo, NoticeState, SettingsState, KnobEdge, ScreenKnobs, ControlPopupState, EditState, EditTile, WidgetProbe, WidgetState }
+export { Theme, ButtonStyle, EdgeStyle, DepthStyle, SliderStyle, TabStyle, TabPlacement, TabLabel, MarkStyle, SectionStyle, RowStyle, Bar, BarAction, HomeState, TileData, CardData, CardAction, SetlistState, SlotData, BarStop, SetlistPanelState, PanelButton, PlayState, SceneData, StripData, KnobButton, PlayLayout, PartState, SettingData, InfoLine, PartsState, PartRowData, ChipData, SendData, ToolData, MixerState, MixStrip, ControlsState, ControlRowData, TableRowData, TableCellData, ControlToolData, MenuState, MenuRow, SubWindows, TempoState, SwitcherState, AppRow, RoutingState, RoutingBox, RoutingWire, RoutingLink, PanelCellData, PanelRowData, KeyboardState, KeyData, StripState, StripKey, PianoState, PianoKey, PianoBand, PianoControl, GridState, GridTile, GridCard, GridHeading, GridPanel, GridPoint, LibraryState, SideGeo, NoticeState, SettingsState, KnobEdge, ScreenKnobs, ControlPopupState, EditState, EditTile, WidgetProbe, WidgetState }
 
 export component Shell inherits Window {
     // A computer's window: its title and least size (windows.rs); a device's screen is its size, with neither set.
@@ -46,6 +46,7 @@ export component Shell inherits Window {
     // its usual, the connection lost): a banner in the danger color that pushes the screen down, hiding none of it. An
     // expected wait (a Performance opening) is never this: it is the top bar's loading chip (Bar.loading).
     in property <string> engine;
+    callback engine-tapped();
     // The screen shown: 0 Home; 1 Setlist; 3 Play, 4 Part, 5 chain, 6 sounds, 7 a grid page, 8 a scene's setup, 9 the Parts list, 10 the Mixer, 11 the Controls page, 12 Routing, 13 the Library, 14 the Settings app, 15 the Panel controls, 16 the Recorder app.
     in property <int> screen;
     callback key(string) -> bool; // a key's text; true when it was taken
@@ -95,6 +96,8 @@ export component Shell inherits Window {
     out property <int> home-columns: home.columns;
     out property <int> home-per-view: home.per-view;
     out property <int> home-view: home.view;
+    out property <int> home-card-room: home.card-room;
+    out property <bool> clock-shown: bar.clock-shown;
     // The bar of what the screen's knobs do (knobbar.slint), along the edge the profile's screenKnobs
     // says: its rectangle, so a test can hold it there, and whether it is shown at all.
     out property <bool> knob-bar-shown: knob-bar.visible;
@@ -293,6 +296,14 @@ export component Shell inherits Window {
         height: ScreenKnobs.edge == KnobEdge.bottom ? parent.height - root.content-bottom : parent.height - root.content-top;
     }
     // The windows over the screen (subwindow.slint) stop at the bar of what the knobs do, which says what they do in them.
+    // Quick settings' touch lock: the screens and their overlays take no touch. A menu and a question over it do, as the
+    // lock is ended in one.
+    if Bar.locked: TouchArea {
+        y: root.content-top;
+        width: parent.width;
+        height: parent.height - root.content-top;
+        scroll-event(e) => { accept }
+    }
     // Under the other overlays: a question it asks shows over it.
     if SwitcherState.open: Switcher {
         full: root.takes-screen(false);
@@ -380,5 +391,6 @@ export component Shell inherits Window {
             color: Theme.background;
             text: root.engine;
         }
+        TouchArea { clicked => { root.engine-tapped(); } }
     }
 }

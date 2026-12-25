@@ -52,7 +52,7 @@ pub fn request(f: &mut Fixture, want: &str, history: &serde_json::Value) -> serd
 /// The cursor is on one of the top bar's stops.
 pub fn on_the_bar(ui: &crate::Shell) -> bool {
     let bar = ui.global::<Bar>();
-    bar.get_back_cursor() || bar.get_apps_cursor() || bar.get_pill_cursor() || bar.get_more_cursor() || bar.get_actions().iter().any(|a| a.cursor)
+    bar.get_back_cursor() || bar.get_apps_cursor() || bar.get_pill_cursor() || bar.get_more_cursor() || bar.get_tempo_cursor() || bar.get_quick_cursor() || bar.get_actions().iter().any(|a| a.cursor)
 }
 
 // A Performance with no controls: the dial moving up still reaches the top bar from their screen.
@@ -121,12 +121,14 @@ fn undo_redo_and_save_on_the_top_bar() {
     shell::act(Action::Move { pane: None, by: 1 }); // Capture
     shell::act(Action::Move { pane: None, by: 1 }); // More
     assert!(ui.global::<Bar>().get_more_cursor());
+    shell::act(Action::Move { pane: None, by: 1 }); // the status marks: quick settings (#68)
+    assert!(ui.global::<Bar>().get_quick_cursor() && !ui.global::<Bar>().get_more_cursor());
     shell::act(Action::Move { pane: None, by: 1 });
-    assert!(labels(&f).iter().all(|l| !l.2) && !ui.global::<Bar>().get_more_cursor());
-    // The dial moving up out of the first scene reaches the last stop; Tab reaches the first and gives it back.
+    assert!(labels(&f).iter().all(|l| !l.2) && !ui.global::<Bar>().get_quick_cursor());
+    // The dial moving up out of the first scene reaches the last action; Tab reaches the first and gives it back.
     shell::act(Action::Move { pane: Some(0), by: 1 });
     shell::act(Action::Move { pane: None, by: -1 });
-    assert!(ui.global::<Bar>().get_more_cursor(), "the last stop is More, which holds Reload fresh");
+    assert!(ui.global::<Bar>().get_more_cursor(), "the last action is More, which holds Reload fresh");
     shell::act(Action::Move { pane: None, by: -1 });
     assert_eq!(labels(&f).iter().map(|l| l.2).collect::<Vec<_>>(), [false, false, false, false, false, false, false, true]);
     assert!(shell::key("\t") && labels(&f).iter().all(|l| !l.2));

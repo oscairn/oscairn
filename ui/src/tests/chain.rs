@@ -223,6 +223,7 @@ fn the_marks_are_drawn() {
 #[test]
 fn the_chain_walked_from_home_by_panel_moves_only() {
     let mut f = Fixture::on("chain-walk", None); // a computer's profile: plugin windows are offered
+    f.screen.resize(1280, 960); // a plugin's whole menu shows: the walk picks its rows from the model
     f.engine.answer(); // session.hello
     f.pump();
     let graph = std::cell::RefCell::new(part::part_graph());
@@ -283,6 +284,7 @@ fn the_chain_walked_from_home_by_panel_moves_only() {
     });
     let cursor_at = |ui: &Shell| -> Option<usize> { ui.global::<crate::PartState>().get_rows().iter().position(|r| r.cursor) };
     assert_eq!((ui.get_screen(), title(&ui)), (5, "Keys › Insert effects".to_string()), "Insert effects opens the chain");
+    f.screen.frame(); // its rows are fitted to the taller screen
     // Every row the chain's own model declares is a stop of the dial (no touch): the count is the
     // screen's — never a literal — and the dial reaches them all without a tap.
     let declared = ui.global::<crate::PartState>().get_rows().row_count();

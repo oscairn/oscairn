@@ -276,8 +276,18 @@ export global Bar {
     in property <string> performance;
     in property <string> scene;
     in property <string> tempo;
-    in property <bool> tempo-cursor;
+    in property <bool> tempo-cursor; // the cursor's stop before quick settings
     callback tempo-tapped(); // opens the tempo popup
+    // Keys are held on a MIDI input: a dot at the tempo's left, inside its width, so nothing moves.
+    in property <bool> midi;
+    // The local time ("14:05"); empty where the device does not know it.
+    in property <string> clock;
+    // The status marks (clock, meters) open quick settings: a touch on them, and the cursor's last stop. Where the bar shows
+    // neither, the tempo is that mark, and quick settings leads to its popup.
+    in property <bool> quick-cursor;
+    callback quick-tapped();
+    // Quick settings' touch lock: the screens take no touch, and of the bar only Back and the marks do (shell.rs).
+    in property <bool> locked;
     in property <int> cpu;
     in property <bool> cpu-known;
     in property <int> cpu-level;
@@ -340,6 +350,10 @@ export component TopBar inherits Rectangle {
     property <length> w-icons: n-actions > 0 ? icons.preferred-width : 0px;
     property <length> w-more: n-actions > 0 ? Columns.action : 0px; // the icon button
     property <length> back-w: Bar.back ? back-measure.preferred-width + 2 * Theme.pad-wide : 0px;
+    // The time shows only where it costs the title and the actions nothing: it is the first thing a narrow bar leaves out.
+    property <length> clock-w: round(Theme.small * 3.2 / 1px) * 1px;
+    property <bool> quick-on-tempo: res-now <= 0px && !clock-shown;
+    out property <bool> clock-shown: Bar.clock != "" && actions-mode == 0 && room-for(w-full, res-full, rec-full) - clock-w - gap >= title-comfort;
     property <length> tempo-width: round(Theme.small * 5.8 / 1px) * 1px;
     // The items of the line: Home's button, Back with the open apps, the title (the rest), the actions, the recording mark, the tempo, the meters.
     property <int> items: (Bar.home-button ? 1 : 0) + 2 + (n-actions > 0 ? 1 : 0) + (Bar.recording ? 1 : 0) + 1 + (any ? 1 : 0);
@@ -522,13 +536,38 @@ export component TopBar inherits Rectangle {
             color: Theme.muted;
             text: Bar.tempo;
             TouchArea {
-                enabled: Bar.tempo != "";
-                clicked => { Bar.tempo-tapped(); }
+                enabled: Bar.tempo != "" || root.quick-on-tempo;
+                clicked => {
+                    if root.quick-on-tempo { Bar.quick-tapped(); } else { Bar.tempo-tapped(); }
+                }
             }
             Cursor {
                 x: -Theme.pad-tight;
                 width: parent.width + 2 * Theme.pad-tight;
-                shown: Bar.tempo-cursor;
+                shown: Bar.tempo-cursor || (Bar.quick-cursor && root.quick-on-tempo);
+                always: true;
+            }
+            if Bar.midi: Rectangle {
+                x: 0px;
+                y: (parent.height - self.height) / 2;
+                width: round(Theme.small * 0.4 / 1px) * 1px;
+                height: self.width;
+                border-radius: self.width / 2;
+                background: Theme.accent;
+            }
+        }
+        if root.clock-shown: Text {
+            width: root.clock-w;
+            horizontal-alignment: right;
+            vertical-alignment: center;
+            font-size: Theme.small;
+            color: Theme.muted;
+            text: Bar.clock;
+            TouchArea { clicked => { Bar.quick-tapped(); } }
+            Cursor {
+                x: -Theme.pad-tight / 2;
+                width: parent.width + Theme.pad-tight;
+                shown: Bar.quick-cursor && root.res-now <= 0px;
                 always: true;
             }
         }
@@ -541,6 +580,20 @@ export component TopBar inherits Rectangle {
             }
         resources := Rectangle {
             width: root.res-now;
+            TouchArea {
+                accessible-role: button;
+                accessible-label: "Quick settings";
+                clicked => { Bar.quick-tapped(); }
+            }
+            if root.res-now > 0px: Cursor {
+                x: -Theme.pad-tight / 2;
+                y: (parent.height - Columns.action) / 2;
+                width: parent.width + Theme.pad-tight;
+                height: Columns.action;
+                corner: Theme.button-radius(self.height);
+                shown: Bar.quick-cursor;
+                always: true;
+            }
             VerticalLayout {
                 alignment: center;
                 spacing: Theme.pad-tight;

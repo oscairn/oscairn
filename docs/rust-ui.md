@@ -175,7 +175,7 @@ for its content.
 
 From the left: Home (not on Home itself), Back (the same), the open apps' icon, where the musician is, the open Performance and its
 scene (`performance.info`, `graph.get`, asked again on each `graph.changed`), the tempo
-(`transport.get`; a tap on it, or a press where the bar's cursor has its last stop, opens [the tempo popup](#the-tempo-popup))
+(`transport.get`; a tap on it, or a press where the bar's cursor has the stop before its last, opens [the tempo popup](#the-tempo-popup))
 and the resource section. Everything right of the Performance has a fixed
 width, so a changing figure never moves anything.
 
@@ -245,6 +245,21 @@ The resource section shows two meters, CPU over RAM:
   rectangle inside the section and that no pixel outside it changes, and that nothing is drawn at
   rest.
 
+At its right end the bar also has (#68):
+
+- **The MIDI mark,** a dot inside the tempo's width while keys are held on a MIDI input (`session.status`'s `heldNotes`). It is
+  what the status already says, so nothing more is asked or counted: a note shorter than a status (a quarter second), a knob
+  or a clock does not light it.
+- **The time,** only where the profile's `clock` says the device knows it: `rtc` (once the clock has been set) or `network`
+  (once a time server has set it). A computer shows none, its own does; no built-in profile says one yet. It is the first thing a
+  narrow bar leaves out: it shows only where the title and the actions keep their room. One timer a minute, none without a clock.
+- **Quick settings** (`shell/quick_glue.rs`): a touch on the clock or the meters (on the tempo where the bar has room for neither), or
+  the bar cursor's last stop, opens a menu
+  over any screen: All notes off, Stop (while the transport plays), the output level, the way to [the tempo popup](#the-tempo-popup), its clock, the Audio,
+  Controllers and Appearance pages of Settings, and the **touch lock**: the screens take no touch, and of the bar only Back and
+  these marks do; the panel's controls all go on. It lasts until quick settings ends it or the UI starts again.
+- **The banner of a plugin that failed** (below, Waits) leads to the Parts list: a touch on it, or quick settings' first row.
+
 ## The app switcher
 
 `switcher.rs`, `slint/switcher.slint`, `shell/switcher_glue.rs` (#274): the open apps as a list over the screen, the one
@@ -304,11 +319,12 @@ normal wait (a fraction of a second to a few seconds; 4 to 20 s for a big one on
   100 ms, the Library's and the Setlist's alike: the Setlist's refused load stays "opening" meanwhile), and a screen that shows a refusal
   says "Still opening a Performance. Try again in a moment." (`client::refusal`), not the engine's text. An edit refused during a
   load is not retried: it would land on the Performance that opens next.
-- **The banner** under the bar stays for three cases and says what is happening in plain words, in the danger color so it
+- **The banner** under the bar stays for four cases and says what is happening in plain words, in the danger color so it
   reads as something other than the yellow chip; it takes its own room (the screen starts under it, nothing is hidden) and the
   chip steps aside while it shows: the connection lost, a wait far past its usual (30 s, half as long again as the slowest
   measured load: "Opening X is taking much longer than usual. Wait for it, or restart the instrument if it never ends."), and a request that is no load, no
-  install, with no answer after 2 s (reading a setlist: "The sound engine is slow to answer...").
+  install, with no answer after 2 s (reading a setlist: "The sound engine is slow to answer..."); and, after those, a plugin that
+  failed ("Rhodes is silent. The Parts list says why."), until the Parts list is opened or the plugin plays again.
 
 ## The Setlist
 
@@ -1055,6 +1071,30 @@ Home's own menu (the top bar's "More") has:
 
 The order and the view are kept in `home.json` in the configuration folder, a file of this UI's own that no update touches. An app
 installed since comes last, and one that is gone keeps its place for when it is back.
+
+### The launcher
+
+The cards over Home's tiles come from the launcher: an app like any other (RFC 0022), a program of its own that answers
+`oscairn.home` ([RFC 0030](rfcs/0030-system-shell-launcher-and-navigation.md) step 2). It describes the cards and the shell draws
+them, so any launcher works on any screen. Oscairn's own is `src/bin/oscairn-launcher.rs`, with its manifest `launcher/app.json`,
+in the built-in apps' folder (`Apps/` beside the program, else `share/oscairn/apps`); another app that offers `oscairn.home` takes
+its place once it is chosen for it on Settings' Apps page. A launcher has no tile.
+
+- **Its card** is the open Performance's: its name, the scene playing, whether it has unsaved changes, and Play, Previous
+  scene and Next scene. The cards the installed apps describe in their manifests follow.
+- **The request** (`shell/launcher_glue.rs`): `{"seen": REVISION, "cards": [...]}`, the revision of the cards the shell has (0: none)
+  and the apps' cards, each with its `app`. **The answer:** `{"revision": N, "cards": [...]}`, N from 1. The launcher holds the
+  request until its cards are not those seen, so nothing is asked at rest and a change shows at once; a newer request cancels
+  the one held. Home shown again asks anew.
+- **A card** (`cards.rs`): `title`, `lines` (2), `values` (4, each `label` and `value`), `actions` (3, each `label`, `action`,
+  `argument` and `enabled`), and `app` for an app's own. Four cards at most, as many shown as fit at 300 wide; longer texts are
+  cut, and what is not a card is left out.
+- **An action** of a card with an `app` goes to that app, if its manifest offers it; `oscairn.open` opens the app its argument
+  names; any other goes to the launcher. Without touch the actions are the cursor's stops before the first tile.
+- **When it does not answer** (killed, hung, no memory for it) Home is the shell's own plain list of the apps, the person's view
+  kept for later, and it is asked again every five seconds Home shows. The host starts one that keeps crashing three times a
+  minute at most. It never asks to let the next song go. The engine is another process: the sound goes on.
+- On Windows no app runs as a program yet (#167): Home is the tiles, as it is wherever no launcher is installed.
 
 ## On a computer
 

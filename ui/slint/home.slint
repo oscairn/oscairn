@@ -3,7 +3,7 @@
 // (Launcher.cpp: columns of about 200 pixels, 120 tall, the least gap), the cursor a border. Small tiles and a list are
 // the other two ways to show them (issue #359).
 
-import { Theme, Section, Cursor } from "theme.slint";
+import { Theme, Section, Cursor, Button } from "theme.slint";
 import { ScrollBar } from "part.slint";
 
 export struct TileData {
@@ -19,9 +19,27 @@ export struct TileData {
     fault: bool,
 }
 
+// An action of a card; `cursor` is the focus border.
+export struct CardAction {
+    label: string,
+    enabled: bool,
+    cursor: bool,
+}
+
+// A card the launcher or an app described (src/cards.rs): the shell draws it.
+export struct CardData {
+    title: string,
+    state: string, // its lines and values, in one line
+    actions: [CardAction],
+    first: int, // its first action's number, counted over all the cards
+}
+
 // What Home shows, set by shell.rs.
 export global HomeState {
     in property <[TileData]> tiles;
+    // The launcher's cards, over the tiles: as many as there is room for (Home's `card-room`).
+    in property <[CardData]> cards;
+    callback card-tapped(int); // an action, counted over all the cards
     // 0: large tiles, 1: small tiles, 2: a list.
     in property <int> mode;
     // How many tiles there are, for the shared scroll bar.
@@ -39,9 +57,15 @@ export component Home inherits Rectangle {
     out property <int> columns: root.list ? 1 : clamp(floor((self.width - 2 * Theme.margin) / (root.small ? 130px : 200px)), 1, max(1, HomeState.tiles.length));
     // The grid is taller than the view when more tiles fit than the window: the shared scroll bar shows, and the
     // tiles leave its lane clear (a touch only; the dial and cursor keep the cursor's row on a shown one).
-    property <int> rows-fit: max(1, floor((self.height - 2 * Theme.margin + root.gap) / (root.tile-height + root.gap)));
+    property <int> rows-fit: max(1, floor((self.height - 2 * Theme.margin - root.strip + root.gap) / (root.tile-height + root.gap)));
     property <int> total-rows: ceil(HomeState.total / root.columns);
-    property <length> view-h: max(0px, self.height - 2 * Theme.margin);
+    property <length> view-h: max(0px, self.height - 2 * Theme.margin - root.strip);
+    // The cards: one row across the top, each at least 300 wide.
+    out property <int> card-room: max(1, floor((self.width - 2 * Theme.margin + root.gap) / (300px + root.gap)));
+    property <length> card-button: 36px;
+    property <length> card-height: 2 * Theme.pad-wide + Theme.title * 1.3 + root.line + Theme.pad + root.card-button;
+    property <length> strip: HomeState.cards.length > 0 ? root.card-height + root.gap : 0px;
+    property <length> card-width: (self.width - 2 * Theme.margin - (HomeState.cards.length - 1) * root.gap) / max(1, HomeState.cards.length);
     // The view's height in thousandths of a row, and the tiles it holds: what shell.rs scrolls by.
     out property <int> view: round((root.view-h + root.gap) / (root.tile-height + root.gap) * 1000);
     property <bool> long: root.total-rows * 1000 > root.view;
@@ -77,9 +101,52 @@ export component Home inherits Rectangle {
         @image-url("../../hosts/standalone/icons/settings.svg"),
         @image-url("../../hosts/standalone/icons/app-window.svg"),
     ];
+    for data[i] in HomeState.cards: Section {
+        x: Theme.margin + i * (root.card-width + root.gap);
+        y: Theme.margin;
+        width: root.card-width;
+        height: root.card-height;
+        Text {
+            x: Theme.pad-wide;
+            y: Theme.pad-wide;
+            width: parent.width - 2 * Theme.pad-wide;
+            height: Theme.title * 1.3;
+            overflow: elide;
+            font-size: Theme.title;
+            font-weight: 700;
+            color: Theme.text;
+            text: data.title;
+        }
+        Text {
+            x: Theme.pad-wide;
+            y: Theme.pad-wide + Theme.title * 1.3;
+            width: parent.width - 2 * Theme.pad-wide;
+            height: root.line;
+            overflow: elide;
+            font-size: Theme.small;
+            color: Theme.muted;
+            text: data.state;
+        }
+        for action[k] in data.actions: Button {
+            property <length> room: (parent.width - 2 * Theme.pad-wide + Theme.pad) / data.actions.length - Theme.pad;
+            x: Theme.pad-wide + k * (self.width + Theme.pad);
+            y: parent.height - Theme.pad-wide - self.height;
+            width: min(self.room, 180px);
+            height: root.card-button;
+            accessible-role: button;
+            accessible-label: action.label;
+            text: action.label;
+            enabled: action.enabled;
+            clicked => { HomeState.card-tapped(data.first + k); }
+            Cursor {
+                corner: Theme.button-radius(self.height);
+                shown: action.cursor;
+            }
+        }
+    }
     // The tiles, scrolled continuously by the pixel offset through the view (the room inside the margins), cut at its edges.
     Rectangle {
-        y: Theme.margin;
+        y: Theme.margin + root.strip;
         width: root.width;
         height: root.view-h;
         clip: true;
@@ -185,9 +252,9 @@ export component Home inherits Rectangle {
     bar := ScrollBar {
         visible: root.long;
         x: parent.width - Theme.scroll-lane;
-        y: 0px;
+        y: root.strip;
         width: Theme.scroll-lane;
-        height: parent.height;
+        height: parent.height - root.strip;
         total: root.total-rows;
         offset: HomeState.offset;
         view: root.view;

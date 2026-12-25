@@ -66,6 +66,19 @@ pub struct Profile {
     /// `rolandNextBoot`: the device can start Roland's own system at the next power-on (the FANTOM's), so About asks
     /// the engine about it. False elsewhere (every other profile, the desktop).
     pub roland_next_boot: bool,
+    /// `clock`: what tells the device the time; the top bar shows it only where something does.
+    pub clock: Clock,
+}
+
+/// What tells a device the time (the profile's `clock`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Clock {
+    #[default]
+    None,
+    /// A clock that keeps time while off.
+    Rtc,
+    /// A time server, once connected.
+    Network,
 }
 
 /// Profile.h's Screen::scale(): a touch target of 44 units at least 6.5 mm across, never below 1.
@@ -117,6 +130,11 @@ impl Profile {
             screen_knobs,
             audio_fixed: doc["audio"]["device"].is_object(),
             roland_next_boot: doc["rolandNextBoot"].as_bool().unwrap_or(false),
+            clock: match doc["clock"].as_str() {
+                Some("rtc") => Clock::Rtc,
+                Some("network") => Clock::Network,
+                _ => Clock::None,
+            },
         })
     }
 
@@ -142,6 +160,12 @@ mod tests {
         assert_eq!((p.apps.len(), p.apps[2].as_str(), p.panel_map.as_str()), (5, "oscairn.setlist", "fantom-07.json"));
         assert_eq!(Profile::load(None).unwrap().frame_rate(), 0); // a computer: no cap
         assert!(Profile::load(Some("no-such-profile")).is_err());
+    }
+
+    #[test]
+    fn the_clock_is_what_the_profile_says_and_none_when_it_does_not() {
+        let clock = |t: &str| Profile::parse(&format!(r#"{{"format":"oscairn.profile"{t}}}"#)).unwrap().clock;
+        assert_eq!([r#","clock":"rtc""#, r#","clock":"network""#, r#","clock":"none""#, r#","clock":1"#, ""].map(clock), [Clock::Rtc, Clock::Network, Clock::None, Clock::None, Clock::None]);
     }
 
     #[test]

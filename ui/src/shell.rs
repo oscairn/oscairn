@@ -50,7 +50,9 @@ use std::time::{Duration, Instant};
 mod apps_glue;
 mod edit_glue;
 pub mod home_glue;
+mod launcher_glue;
 mod library_glue;
+mod quick_glue;
 mod recorder_glue;
 mod settings_glue;
 mod switcher_glue;
@@ -87,6 +89,8 @@ pub enum Request {
     Record,
     /// record.start or record.stop from the top bar's Record and Capture: the answer says whether it was done.
     RecordDo(&'static str),
+    /// Something done from quick settings: only a refusal is said.
+    Quick,
     /// edit.history, edit.undo, edit.redo: what undo and redo would now do.
     History,
     /// library.save, from the top bar.
@@ -207,6 +211,8 @@ pub struct App {
     post: apps_glue::Post,
     /// The apps installed from packages, for Home (home_glue.rs).
     installed: home_glue::Installed,
+    /// The app that describes Home's cards (launcher_glue.rs).
+    launcher: launcher_glue::Launcher,
     /// The host of apps that run as programs of their own, made when one is first asked for; dropped, it stops them.
     #[cfg(unix)]
     apps_host: Option<crate::apps::host::Host>,
@@ -235,6 +241,17 @@ pub struct App {
     retro: f64,
     /// The transport is playing (the `transport` topic): the meters are asked while it does.
     playing: bool,
+    /// The transport follows a MIDI clock.
+    midi_clock: bool,
+    /// Quick settings (quick_glue.rs): what each choice of its menu does while it is open, and the touch lock,
+    /// which lasts until it is ended or the UI is.
+    quick: Vec<quick_glue::Quick>,
+    locked: bool,
+    /// The plugins that failed and that the Parts list has not been opened for, by node and name: the banner's.
+    failed: Vec<(u64, String)>,
+    /// What tells this device the time, and the timer to the next minute.
+    clock_source: crate::profile::Clock,
+    clock: slint::Timer,
     /// An ask for what undo names was dropped while one was out: asked again when it answers.
     history_again: bool,
     flush: slint::Timer,
@@ -523,21 +540,35 @@ pub fn start(id: usize, ui: &Shell, socket: PathBuf, profile: &Profile, post: im
     let tiles = Rc::new(VecModel::<TileData>::default());
     ui.global::<HomeState>().set_tiles(tiles.clone().into());
     ui.global::<HomeState>().on_tapped(move |i| with_app(id, |a| a.tap(i)));
+    ui.global::<HomeState>().on_card_tapped(move |n| {
+        with_app(id, |a| {
+            a.home.clear_cursor();
+            a.show_home();
+            a.card_act(n.max(0) as usize)
+        })
+    });
+    ui.on_engine_tapped(move || with_app(id, |a| a.banner_tapped()));
+    ui.global::<Bar>().on_quick_tapped(move || with_app(id, |a| a.quick_settings()));
     ui.global::<HomeState>().on_scrolled(move |first| with_app(id, |a| a.scroll_home(first)));
     // In an app's window Home is the window beside it, brought forward; the app window stays.
     ui.global::<Bar>().on_home(move || {
+        let mut locked = false;
+        with_app(id, |a| locked = a.touch_locked());
+        if locked {
+            return;
+        }
         if id == 0 || !crate::windows::front_home() {
             with_app(id, |a| a.go(Screen::Home))
         }
     });
     let bar_rows = Rc::new(VecModel::<BarAction>::default());
     ui.global::<Bar>().set_actions(bar_rows.clone().into());
-    ui.global::<Bar>().on_action(move |i| with_app(id, |a| a.bar_tap(i.max(0) as usize)));
-    ui.global::<Bar>().on_more_tapped(move || with_app(id, |a| a.bar_tap(if a.bar_more { 0 } else { a.bar_visible() })));
+    ui.global::<Bar>().on_action(move |i| with_app(id, |a| if !a.touch_locked() { a.bar_tap(i.max(0) as usize) }));
+    ui.global::<Bar>().on_more_tapped(move || with_app(id, |a| if !a.touch_locked() { a.bar_tap(if a.bar_more { 0 } else { a.bar_visible() }) }));
     ui.global::<Bar>().on_more_changed(move || with_app(id, |a| a.show_bar()));
-    ui.global::<Bar>().on_pill_tapped(move || with_app(id, |a| a.bar_pill()));
+    ui.global::<Bar>().on_pill_tapped(move || with_app(id, |a| if !a.touch_locked() { a.bar_pill() }));
     ui.global::<Bar>().on_back_tapped(move || with_app(id, |a| a.bar_back()));
-    ui.global::<Bar>().on_apps_tapped(move || with_app(id, |a| a.switch_apps()));
+    ui.global::<Bar>().on_apps_tapped(move || with_app(id, |a| if !a.touch_locked() { a.switch_apps() }));
     ui.on_key(move |text| key_in(id, &text));
     ui.on_shortcut(move |text, shift| {
         let mut taken = false;
@@ -670,7 +701,7 @@ pub fn start(id: usize, ui: &Shell, socket: PathBuf, profile: &Profile, post: im
     tempo.on_pressed(move |row| with_app(id, |a| a.tempo_press(row)));
     tempo.on_step(move |row, by| with_app(id, |a| a.on_tempo(|t| t.step(row.max(0) as usize, i64::from(by)))));
     tempo.on_close(move || with_app(id, |a| a.close_tempo()));
-    ui.global::<Bar>().on_tempo_tapped(move || with_app(id, |a| a.open_tempo()));
+    ui.global::<Bar>().on_tempo_tapped(move || with_app(id, |a| if !a.touch_locked() { a.open_tempo() }));
     let apps = ui.global::<crate::SwitcherState>();
     apps.on_tapped(move |row, stop| with_app(id, |a| a.switcher_tap(row, stop)));
     apps.on_close(move || with_app(id, |a| a.close_switcher()));
@@ -753,6 +784,7 @@ pub fn start(id: usize, ui: &Shell, socket: PathBuf, profile: &Profile, post: im
             socket,
             post,
             installed: Default::default(),
+            launcher: Default::default(),
             #[cfg(unix)]
             apps_host: None,
             device_memory: profile.memory,
@@ -768,6 +800,12 @@ pub fn start(id: usize, ui: &Shell, socket: PathBuf, profile: &Profile, post: im
             meters_asleep: false,
             meter_every: Duration::from_millis(100),
             playing: false,
+            midi_clock: false,
+            quick: vec![],
+            locked: false,
+            failed: vec![],
+            clock_source: profile.clock,
+            clock: slint::Timer::default(),
             history_again: false,
             retro: 0.,
             flush: slint::Timer::default(),
@@ -863,6 +901,7 @@ pub fn start(id: usize, ui: &Shell, socket: PathBuf, profile: &Profile, post: im
         knobs.set_edge(if profile.screen_knobs.is_some_and(|k| k.edge == crate::profile::Edge::Right) { crate::KnobEdge::Right } else { crate::KnobEdge::Bottom });
         knobs.set_labels(app.knobs.clone().into());
         app.start_home(profile.on_device);
+        app.show_clock();
         // What Oscairn opens to at start (the Settings' Start page): the splash over, Home as always
         // unless the choice says another screen. `go` sends nothing for Home, and what the others
         // ask is queued until the engine answers.
@@ -1210,6 +1249,9 @@ impl App {
                 self.last_status = None;
                 self.last_other = None;
                 self.pending_status = None;
+                if let Some(ui) = self.ui() {
+                    ui.global::<Bar>().set_midi(false);
+                }
                 self.connection(Some(why));
             }
             Event::Busy { method } => self.busy_with(method),
@@ -1234,8 +1276,7 @@ impl App {
                         self.wake_meters();
                     }
                     self.on_tempo(|t| t.heard(&params));
-                    self.tempo_known(&params);
-                    self.show(|s| s.tempo = topbar::tempo(&params))
+                    self.transport(&params);
                 }
                 "graph.changed" => {
                     self.wake_meters();
@@ -1278,6 +1319,7 @@ impl App {
                     if moved && has_actions(self.screen) {
                         self.ask(Request::History, "edit.history");
                     }
+                    self.master_moved(&params["master"]);
                     self.on_play(|p| p.controls(&params));
                     self.on_part(|p| p.controls(&params));
                     self.on_parts(|p| p.controls(&params));
@@ -1390,6 +1432,10 @@ impl App {
             }
             self.say_new_failures(status);
             self.last_status = Some(key);
+            let midi = topbar::midi(status);
+            if let Some(ui) = self.ui().filter(|ui| ui.global::<Bar>().get_midi() != midi) {
+                ui.global::<Bar>().set_midi(midi);
+            }
             self.on_part(|p| p.endpoints(status)); // the inputs, whenever they change
             self.on_play(|p| p.status(status)); // and whether a MIDI device is connected, for Play's hint
             self.on_parts(|p| p.status(status)); // and the devices and failures the Parts list says
@@ -1410,13 +1456,18 @@ impl App {
     }
 
     /// A plugin that has failed since the last status (a Performance opened with one that refused its state, a worker that
-    /// could not restart) is named once in the bar; the Parts list marks it and says why.
+    /// could not restart) is named in the banner until the Parts list, which marks it and says why, is opened or it plays again.
     fn say_new_failures(&mut self, status: &Value) {
         let pair = |f: &Value| (f["node"].as_u64().unwrap_or(0), f["name"].as_str().unwrap_or_default().to_string());
         let before: Vec<(u64, String)> = self.last_status.as_ref().and_then(|k| k["failures"].as_array()).map(|l| l.iter().map(pair).collect()).unwrap_or_default();
-        let new: Vec<String> = status["failures"].as_array().into_iter().flatten().map(pair).filter(|p| !before.contains(p)).map(|p| p.1).collect();
-        if !new.is_empty() {
-            self.say(&format!("{} {} silent. The Parts list says why.", new.join(", "), if new.len() == 1 { "is" } else { "are" }));
+        let now: Vec<(u64, String)> = status["failures"].as_array().into_iter().flatten().map(pair).collect();
+        let was = self.failed.clone();
+        self.failed.retain(|p| now.contains(p));
+        if self.screen != Screen::Parts {
+            self.failed.extend(now.into_iter().filter(|p| !before.contains(p)));
+        }
+        if self.failed != was {
+            self.refresh_wait();
         }
     }
 
@@ -1641,7 +1692,7 @@ impl App {
                         self.ask(Request::Record, "record.get");
                     }
                     Request::Switcher(_) if e.code != 0 => self.say(&crate::client::refusal(&e)),
-                    Request::History if e.code != 0 => self.say(&crate::client::refusal(&e)),
+                    Request::History | Request::Quick if e.code != 0 => self.say(&crate::client::refusal(&e)),
                     Request::Reload | Request::ReloadCheck | Request::RecallCheck(_) if e.code != 0 => self.say(&crate::client::refusal(&e)),
                     Request::Reopen if e.code != 0 => eprintln!("oscairn-ui: performance.reopen: {}", e.message),
                     Request::Shell if e.code != 0 => eprintln!("oscairn-ui: memory.shell: {}", e.message),
@@ -1737,8 +1788,8 @@ impl App {
                 self.show(|s| s.scene = topbar::scene(&r))
             }
             Request::Transport => {
-                self.tempo_known(&r);
-                self.show(|s| s.tempo = topbar::tempo(&r))
+                self.playing = r["playing"].as_bool().unwrap_or(false);
+                self.transport(&r);
             }
             Request::Record => {
                 self.retro = r["retro"]["seconds"].as_f64().unwrap_or(0.);
@@ -1769,7 +1820,7 @@ impl App {
                 let total = r["total"].as_u64();
                 self.show(|s| *if sounds { &mut s.sounds } else { &mut s.performances } = total)
             }
-            Request::Subscribe | Request::Tempo(_) | Request::Shell | Request::Front | Request::View | Request::Notes | Request::Lamps | Request::Setlist(_) | Request::Play(_) | Request::Part(_) | Request::Parts(_) | Request::Mixer(_) | Request::Controls(_) | Request::Routing(_) | Request::Chain(_) | Request::Sounds(_) | Request::Params(_) | Request::Scene(_) | Request::Panel(_) | Request::LibraryApp(_) | Request::SettingsApp(_) | Request::RecorderApp(_) => {}
+            Request::Subscribe | Request::Quick | Request::Tempo(_) | Request::Shell | Request::Front | Request::View | Request::Notes | Request::Lamps | Request::Setlist(_) | Request::Play(_) | Request::Part(_) | Request::Parts(_) | Request::Mixer(_) | Request::Controls(_) | Request::Routing(_) | Request::Chain(_) | Request::Sounds(_) | Request::Params(_) | Request::Scene(_) | Request::Panel(_) | Request::LibraryApp(_) | Request::SettingsApp(_) | Request::RecorderApp(_) => {}
         }
     }
 
@@ -1948,7 +1999,8 @@ impl App {
             }
         }
         if let Some(ui) = self.ui() {
-            ui.global::<HomeState>().set_mode(self.home.mode as i32);
+            self.draw_cards(&ui);
+            ui.global::<HomeState>().set_mode(self.home.shown_mode() as i32);
             self.home.per_view = ui.get_home_per_view().max(self.home.columns.max(1) as i32) as usize;
             self.home.view = ui.get_home_view().max(1) as usize;
             self.home.clamp_view();
@@ -2067,6 +2119,9 @@ impl App {
                 if let (Action::Confirm(_), false, Some(id)) = (action, self.home.arranging, self.home.cursor.at.and_then(|at| self.home.surface(at))) {
                     return self.compositor.show(id);
                 }
+                if let (Action::Confirm(_), Some(n)) = (action, self.home.card_at) {
+                    return self.card_act(n);
+                }
                 let open = self.home.act(action);
                 self.home_done();
                 if let Some(app) = open {
@@ -2126,6 +2181,24 @@ impl App {
                 ui.global::<Bar>().set_notice(SharedString::new());
             }
         }));
+    }
+
+    /// The transport's answer or notification: the bar's tempo, and what quick settings shows of it.
+    fn transport(&mut self, t: &Value) {
+        self.tempo_known(t);
+        if let Some(source) = t["clockSource"].as_str() {
+            self.midi_clock = source == "midi";
+        }
+        self.show(|s| s.tempo = topbar::tempo(t))
+    }
+
+    /// The time in the bar, set again as it changes; no timer runs on what does not know the time.
+    fn show_clock(&mut self) {
+        let Some((text, next)) = topbar::clock(self.clock_source) else { return };
+        if let Some(ui) = self.ui() {
+            ui.global::<Bar>().set_clock(text.into());
+        }
+        self.clock.start(slint::TimerMode::SingleShot, next, later(App::show_clock));
     }
 
     /// `controls.changed` for the control popup (issue #513): the first message after subscribing carries every
@@ -2301,14 +2374,20 @@ impl App {
     }
 
     /// The stops the top bar's cursor visits: Back, the open apps, the Performance's name (Save As New) when it is the
-    /// title, then each action, or "More" alone when the bar folds them into it, then the tempo.
+    /// title, then each action, or "More" alone when the bar folds them into it, then the tempo (its
+    /// popup), and last the status marks (quick settings).
     fn bar_stops(&self) -> usize {
-        self.bar_lead() + if self.bar_more { 1.min(self.bar_list.len()) } else { self.bar_visible() + usize::from(self.bar_extra()) } + usize::from(self.tempo_shown())
+        1 + self.bar_lead() + if self.bar_more { 1.min(self.bar_list.len()) } else { self.bar_visible() + usize::from(self.bar_extra()) } + usize::from(self.tempo_shown())
     }
 
-    /// The bar shows a tempo, its cursor's last stop: it opens the tempo popup.
+    /// The bar shows a tempo, a stop of its cursor: it opens the tempo popup.
     fn tempo_shown(&self) -> bool {
         !self.shown.tempo.is_empty()
+    }
+
+    /// The tempo's stop, the one before quick settings.
+    fn tempo_stop(&self) -> Option<usize> {
+        self.tempo_shown().then(|| self.bar_stops() - 2)
     }
 
     /// How many of the bar's actions are buttons (the menu-only ones come last).
@@ -2471,12 +2550,13 @@ impl App {
         if bar.get_extra() != extra {
             bar.set_extra(extra);
         }
+        bar.set_quick_cursor(self.bar_at == Some(self.bar_stops() - 1));
         bar.set_more_cursor(self.bar_at == Some(lead + if more { 0 } else { self.bar_visible() }) && (more || extra));
         let on_back = back && self.bar_at == Some(0);
         if bar.get_back_cursor() != on_back {
             bar.set_back_cursor(on_back);
         }
-        let on_tempo = self.tempo_shown() && self.bar_at == Some(self.bar_stops() - 1);
+        let on_tempo = self.bar_at.is_some() && self.bar_at == self.tempo_stop();
         if bar.get_tempo_cursor() != on_tempo {
             bar.set_tempo_cursor(on_tempo);
         }
@@ -2499,10 +2579,13 @@ impl App {
         if stop == back {
             return self.switch_apps();
         }
+        if stop + 1 == self.bar_stops() {
+            return self.quick_settings();
+        }
         if self.pill_shown() && stop == back + 1 {
             return self.save(true);
         }
-        if self.tempo_shown() && stop + 1 == self.bar_stops() {
+        if Some(stop) == self.tempo_stop() {
             return self.open_tempo();
         }
         let lead = self.bar_lead();
@@ -2702,7 +2785,8 @@ impl App {
             Action::Move { pane: None | Some(0), by } if by < 0 && self.at_top() => false,
             _ => return false,
         };
-        self.bar_at = Some(if first { 0 } else { self.bar_stops() - 1 });
+        // Up out of a screen is onto its last action; the tempo and quick settings are further.
+        self.bar_at = Some(if first { 0 } else { self.tempo_stop().unwrap_or(self.bar_stops() - 1) - 1 });
         self.show_bar();
         true
     }
@@ -3008,6 +3092,7 @@ impl App {
 
     fn close_menu(&mut self) {
         self.bar_menu = false;
+        self.quick.clear();
         if let Some((_, mut m)) = self.menu.take() {
             m.close();
         }
@@ -3059,6 +3144,9 @@ impl App {
                     self.show_bar();
                     return;
                 }
+                if let Some(what) = std::mem::take(&mut self.quick).get(id) {
+                    return self.quick_do(*what);
+                }
                 if !self.edit_adds.is_empty() {
                     return self.edit_add(id);
                 }
@@ -3096,6 +3184,7 @@ impl App {
             Some(menu::Outcome::Close) => {
                 self.menu = None;
                 self.bar_menu = false;
+                self.quick.clear();
                 self.edit_adds.clear();
             }
             _ => {}
@@ -3705,7 +3794,7 @@ impl App {
             self.follow_params(false);
             // A cursor drops when its screen goes, as on focus loss in the JUCE lists.
             self.home.arrange(false);
-            self.home.cursor = self.home.cursor.clear();
+            self.home.clear_cursor();
             self.show_home();
             if self.screen == Screen::Setlist && !(for_slot && screen == Screen::Library) {
                 self.on_setlist(setlist::Screen::hidden);
@@ -3766,6 +3855,7 @@ impl App {
         if (was == Screen::Home) != (screen == Screen::Home) {
             self.look_at_apps();
             self.watch_apps();
+            self.home_again();
         }
         self.front(crate::windows::app_of(screen));
         if was != screen {
@@ -3791,6 +3881,7 @@ impl App {
             self.ask_performance();
         }
         if screen == Screen::Parts {
+            self.failures_seen();
             self.send(Request::Parts(parts::Request::Status), "session.status", json!({}));
             self.on_parts(parts::Screen::shown);
             self.start_meters(parts::METER_INTERVAL);

@@ -54,7 +54,7 @@ pub(super) fn bar_press(f: &mut Fixture, label: &str) {
 /// Past the bar's last stop is the screen's own cursor again.
 pub(super) fn leave_bar(f: &Fixture) {
     let mut moves = 0;
-    while f.screen.ui.global::<Bar>().get_actions().iter().any(|a| a.cursor) || f.screen.ui.global::<Bar>().get_back_cursor() {
+    while f.screen.ui.global::<Bar>().get_actions().iter().any(|a| a.cursor) || f.screen.ui.global::<Bar>().get_back_cursor() || f.screen.ui.global::<Bar>().get_quick_cursor() {
         shell::act(Action::Move { pane: Some(2), by: 1 });
         moves += 1;
         assert!(moves < 20, "the bar kept the cursor");

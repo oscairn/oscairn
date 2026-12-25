@@ -334,6 +334,7 @@ pub fn parse_header(source: &str) -> Result<(Value, Profile), String> {
             "repositories",
             "onScreenKeyboard",
             "screenKnobs",
+            "clock",
             "estimated",
             "rolandNextBoot",
             "install",
@@ -370,6 +371,7 @@ pub fn parse_header(source: &str) -> Result<(Value, Profile), String> {
             "repositories",
             "onScreenKeyboard",
             "screenKnobs",
+            "clock",
             "install",
         ] {
             if root.has(key) {

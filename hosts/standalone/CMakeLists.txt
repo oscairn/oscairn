@@ -29,6 +29,14 @@ if(OSCAIRN_UI AND NOT CMAKE_CROSSCOMPILING)
     add_custom_command(TARGET oscairn_standalone POST_BUILD
         COMMAND ${CMAKE_COMMAND} -E copy_if_different "${CMAKE_BINARY_DIR}/ui-cargo/release/oscairn-ui${CMAKE_EXECUTABLE_SUFFIX}" "${app_programs}/oscairn-ui${CMAKE_EXECUTABLE_SUFFIX}"
         VERBATIM)
+    # The launcher, an app of the built-in apps' folder, Apps/ beside the program (ui/src/apps/mod.rs `folder`).
+    if(NOT WIN32)
+        add_custom_command(TARGET oscairn_standalone POST_BUILD
+            COMMAND ${CMAKE_COMMAND} -E make_directory "${app_programs}/Apps/oscairn.launcher"
+            COMMAND ${CMAKE_COMMAND} -E copy_if_different "${CMAKE_BINARY_DIR}/ui-cargo/release/oscairn-launcher"
+                "${CMAKE_SOURCE_DIR}/ui/launcher/app.json" "${app_programs}/Apps/oscairn.launcher/"
+            VERBATIM)
+    endif()
 endif()
 if(APPLE)
     set(OSCAIRN_BUNDLE_VERSION ${PROJECT_VERSION})

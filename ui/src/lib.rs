@@ -18,6 +18,7 @@
 mod apps;
 mod aside;
 mod browser;
+mod cards;
 mod chain;
 mod client;
 #[cfg(unix)]

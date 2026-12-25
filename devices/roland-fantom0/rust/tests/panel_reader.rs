@@ -89,6 +89,7 @@ fn action_int(a: Action) -> i32 {
         Action::Apps => 4,
         Action::Number => 5,
         Action::Bank => 6,
+        Action::Library => 7,
     }
 }
 

@@ -359,3 +359,36 @@ fn a_finger_scrolls_the_open_apps_from_anywhere() {
     }
     assert!(stuck.is_empty() && open(&f), "to the end ({end}) and back; pixels above the foot, and where it got: {stuck:?}");
 }
+
+// One press of the FANTOM's SINGLE TONE goes from the Performance app to the Library and one more back to the screen left (#275):
+// from any screen to the Library, and from the Library, opened any way, to the Performance.
+#[test]
+fn one_press_goes_between_the_library_and_the_performance() {
+    let f = std::cell::RefCell::new(on("switch-library", S::Mixer));
+    serve(&mut f.borrow_mut(), &full());
+    let mut keys = super::panel_keys::Keys::new(|totals| {
+        let mut f = f.borrow_mut();
+        f.navigation(totals);
+        serve(&mut f, &full());
+    });
+    let ui = f.borrow().screen.ui.clone_strong();
+    let screen = || ui.get_screen();
+    keys.press("singleTone");
+    assert_eq!(screen(), S::Library as i32);
+    keys.press("singleTone");
+    assert_eq!(screen(), S::Mixer as i32, "the screen the Performance app was left on");
+    for from in [S::Home, S::Setlist, S::Settings, S::Recorder, S::Play, S::Parts, S::Routing] {
+        shell::goto(from);
+        keys.press("singleTone");
+        assert_eq!(screen(), S::Library as i32, "from {from:?}");
+    }
+    keys.press("singleTone");
+    assert_eq!(screen(), S::Routing as i32);
+    // The open apps over the screen go with it; a question is answered first.
+    ui.global::<Bar>().invoke_apps_tapped();
+    keys.press("singleTone");
+    assert!(!ui.global::<SwitcherState>().get_open() && screen() == S::Library as i32);
+    shell::ask("Sure?", "", &["Yes", "No"]);
+    keys.press("singleTone");
+    assert!(ui.global::<NoticeState>().get_open() && screen() == S::Library as i32, "a question is answered first");
+}

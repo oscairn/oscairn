@@ -1588,7 +1588,7 @@ impl Session {
         if !played || lists {
             let delta = match navigation.action {
                 NavigationAction::Move | NavigationAction::Step => i64::from(navigation.steps),
-                NavigationAction::Confirm | NavigationAction::Cancel | NavigationAction::Apps | NavigationAction::Number | NavigationAction::Bank => 1,
+                NavigationAction::Confirm | NavigationAction::Cancel | NavigationAction::Apps | NavigationAction::Number | NavigationAction::Bank | NavigationAction::Library => 1,
             };
             if navigation.action == NavigationAction::Confirm {
                 self.controller.confirming.insert(control.to_owned());
@@ -2016,6 +2016,8 @@ pub enum NavigationAction {
     Number,
     /// The button that makes the next number a bank's (#21).
     Bank,
+    /// Goes to the Library, or from it back to the Performance (#275).
+    Library,
 }
 
 /// Physical panel navigation in list views (physical_controls.h's Navigation).
@@ -2042,6 +2044,7 @@ pub fn navigation_key(action: NavigationAction, pane: i32) -> String {
         NavigationAction::Apps => "apps",
         NavigationAction::Number => "number",
         NavigationAction::Bank => "bank",
+        NavigationAction::Library => "library",
     };
     if pane < 0 {
         name.to_owned()
@@ -2294,8 +2297,11 @@ mod tests {
         assert_eq!(nav.get("cancel:1"), Some(&1));
         assert_eq!(nav.get("step:0"), Some(&-2));
         // The app switcher's button counts its presses.
-        assert!(!session.controller_control_with_navigation("menu", turn, Navigation { action: NavigationAction::Apps, pane: -1, steps: 5 }));
+        assert!(!session.controller_control_with_navigation("switch", turn, Navigation { action: NavigationAction::Apps, pane: -1, steps: 5 }));
         assert_eq!(session.controller_state().navigation.get("apps"), Some(&1));
+        // And so does the one between the Library and the Performance (#275).
+        assert!(!session.controller_control_with_navigation("sounds", turn, Navigation { action: NavigationAction::Library, pane: -1, steps: 5 }));
+        assert_eq!(session.controller_state().navigation.get("library"), Some(&1));
         // A numbered button and BANK count presses, each number its own total (#21).
         let press = ControlInput { kind: InputKind::Switch, value: 1.0 };
         for (control, action, pane) in [("bank", NavigationAction::Bank, -1), ("tone2", NavigationAction::Number, 2), ("tone2", NavigationAction::Number, 2)] {

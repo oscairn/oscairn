@@ -88,7 +88,7 @@
     { "kind": "switch", "id": 44, "control": "sceneSelect", "lamp": 46 },
     { "kind": "switch", "id": 52, "control": "sceneChain", "lamp": 47 },
     { "kind": "switch", "id": 45, "control": "zoneView", "lamp": 48 },
-    { "kind": "switch", "id": 53, "control": "singleTone", "lamp": 49 },
+    { "kind": "switch", "id": 53, "control": "singleTone", "navigate": { "action": "library" }, "lamp": 49 },
     { "kind": "switch", "id": 34, "control": "osc", "lamp": 26 },
     { "kind": "switch", "id": 33, "control": "filterType", "lamp": 36 },
     { "kind": "switch", "control": "lpf", "lamp": 37 },

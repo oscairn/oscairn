@@ -226,6 +226,7 @@ fn event_line(e: &PanelEvent) -> String {
                 Action::Apps => 4,
                 Action::Number => 5,
                 Action::Bank => 6,
+                Action::Library => 7,
             };
             line.push_str(&format!(" 1 {action} {} {}", nav.pane, nav.steps));
         }

@@ -1352,7 +1352,7 @@ an identity above, or a fixed control's function from the profile (`enter`, `pla
 value is divided by `max` (or the layout's `analogMax`) for 0 to 1; an encoder's delta is
 multiplied by `step` (or `encoderStep`). A control may also have a `navigate`: what it does in
 the app's lists, whatever the device ([The panel in lists](#the-panel-in-lists)): an `action`
-(`move`, `confirm`, `cancel`, `step`, or `apps`, which opens the app switcher), optionally a `pane` (the list pane from the left, 0 first) and,
+(`move`, `confirm`, `cancel`, `step`, `apps`, which opens the app switcher, or `library`, which goes to the Library and from it back to the Performance), optionally a `pane` (the list pane from the left, 0 first) and,
 on a switch that moves, `steps` a press moves by. An encoder's `navigate` is a move in its direction by
 1, or by 4 while its turns follow within 50 ms (`kTurnFastGap`, `TurnAcceleration` in the reader; the
 panel's own steps are not used) (a negative `step` turns it round); an analog control cannot navigate (an absolute
@@ -1434,6 +1434,7 @@ controls' names are as sure as the rest of the map; what each does on the unit i
 | CURSOR LEFT and RIGHT | `cursorLeft`, `cursorRight` | go to the top bar, LEFT at its last action and RIGHT at its first, and along it (`move`, pane 2), the list's cursor staying on its row for the bar's actions on it (Rename, Remove, Options); past the last, back to the list |
 | The numbered buttons 1 to 16 | `tone1` to `tone16` | on any screen, open that slot of the bank shown in the open setlist ([quick access](rust-ui.md#quick-access)) |
 | BANK | `bank` | the next numbered button is a bank's, and shows it |
+| SINGLE TONE | `singleTone` | on any screen, goes to the Library; in the Library, back to the Performance where it was left ([the Library and the Performance](rust-ui.md#between-the-library-and-the-performance)) |
 
 E2 to E5 have no `navigate`: on Play and the editors they play the page's parameters as before.
 With one list on screen both E1 and E6 move it. The VALUE dial has no push of its own on the

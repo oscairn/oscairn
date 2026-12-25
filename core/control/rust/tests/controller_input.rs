@@ -69,7 +69,7 @@ fn navigation_totals() -> Res {
     s.controller_control_with_navigation("dec", press, step);
     s.controller_control_with_navigation("dec", press, step);
     assert!(total(&s, "step") == -2 && total(&s, "move") == 6, "a step is its own total, its steps summed, apart from the moves");
-    s.controller_control_with_navigation("menu", press, Navigation { action: NavigationAction::Apps, steps: 5, ..Navigation::default() });
+    s.controller_control_with_navigation("switch", press, Navigation { action: NavigationAction::Apps, steps: 5, ..Navigation::default() });
     assert!(total(&s, "apps") == 1, "the app switcher's button counts its presses");
     let five = Navigation { action: NavigationAction::Number, pane: 5, ..Navigation::default() };
     s.controller_control_with_navigation("bank", press, Navigation { action: NavigationAction::Bank, ..Navigation::default() });

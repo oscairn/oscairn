@@ -289,6 +289,17 @@ screen: the dial up out of the first item, Home's tiles included.
 An app that runs as a program of its own has no screen in the shell yet, so its row says so when opened; and such an app
 is in the list only once its host starts it through `memory.launch`, which `apps/host.rs` does not do yet.
 
+## Between the Library and the Performance
+
+One press each way (#275), `switch_library` in `shell/switcher_glue.rs`: a panel button whose map says `navigate` `library`
+goes to the Library from any screen, and from the Library to the screen the Performance app was left on (Play, when another
+Performance was opened meanwhile). A question or the text keyboard is answered first; with an app in front it brings this UI back.
+
+- **The button is the device's**, chosen in its [panel map](panel-map.schema.json), so there is no setting for it: on the
+  FANTOM it is SINGLE TONE, whose own job on that keyboard is choosing a sound and which did nothing here.
+- **By touch** the way is the app switcher's icon and the row of the other app, the one the cursor starts on. The bar has no icon
+  of its own for this: at the FANTOM's scale one more folds the Setlist's Play into More.
+
 ## Waits
 
 The rule: **an expected wait shows the loading indicator; the banner is for unexplained faults.** Opening a Performance is a

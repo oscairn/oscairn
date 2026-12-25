@@ -1345,6 +1345,9 @@ impl App {
                         self.switch_apps();
                     }
                     // The panel is one: the main window answers it.
+                    if self.totals.take_library() && self.id == 0 {
+                        self.switch_library();
+                    }
                     if let Some((presses, at)) = self.totals.take_tempo().filter(|_| self.id == 0) {
                         self.tempo_pressed(presses, at);
                     }

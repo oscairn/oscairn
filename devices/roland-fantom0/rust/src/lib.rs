@@ -488,6 +488,8 @@ pub enum Action {
     Apps,
     Number,
     Bank,
+    /// Goes to the Library, or from it back to the Performance.
+    Library,
 }
 
 /// A navigation (physical_controls.h's `Navigation`).
@@ -1165,8 +1167,8 @@ impl PanelMap {
                 let mut nav = Navigation { action: Action::Move, pane: -1, steps: 1 };
                 let action = text(n.member("action"), "a navigate's action")?;
                 require(
-                    action == "move" || action == "confirm" || action == "cancel" || action == "step" || action == "apps" || action == "number" || action == "bank",
-                    "a navigate's action is move, confirm, cancel, step, apps, number or bank".into(),
+                    action == "move" || action == "confirm" || action == "cancel" || action == "step" || action == "apps" || action == "number" || action == "bank" || action == "library",
+                    "a navigate's action is move, confirm, cancel, step, apps, number, bank or library".into(),
                 )?;
                 nav.action = if action == "move" {
                     Action::Move
@@ -1180,6 +1182,8 @@ impl PanelMap {
                     Action::Number
                 } else if action == "bank" {
                     Action::Bank
+                } else if action == "library" {
+                    Action::Library
                 } else {
                     Action::Cancel
                 };

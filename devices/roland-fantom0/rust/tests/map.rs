@@ -355,7 +355,8 @@ fn the_map_reads_the_same_json_as_the_cpp() {
     let cases = cases();
     assert!(cases.len() >= 40, "the hostile cases: {}", cases.len());
     for input in &cases {
-        let expected = run(input);
+        // The C++ was gone before `library` came (#275): its refusal names the actions it knew.
+        let expected = run(input).replace("apps, number or bank", "apps, number, bank or library");
         // `parse` takes `&str`: invalid UTF-8 never reaches it, and is refused at the boundary with
         // the C++'s own text.
         let rust = match std::str::from_utf8(input) {
@@ -379,6 +380,20 @@ fn the_map_reads_the_same_json_as_the_cpp() {
     assert_eq!(map.controls.len(), 137, "the shipped map's controls");
     assert_eq!(map.analog_deadband, 1, "the shipped map's analogDeadband");
     assert_eq!(map.controls[0].kind, Kind::Analog, "the first control's kind");
+}
+
+/// SINGLE TONE goes to the Library and back (#275); the action takes no steps and no number, as `apps`.
+#[test]
+fn the_shipped_map_goes_to_the_library() {
+    let text = include_str!("../../panels/fantom-07.json");
+    let map = PanelMap::parse(text).expect("the shipped map");
+    let single = map.controls.iter().find(|c| c.control == "singleTone").expect("SINGLE TONE");
+    assert!(single.mapped);
+    assert_eq!(single.navigate, Some(Navigation { action: Action::Library, pane: -1, steps: 1 }));
+    for more in [r#""steps": 1"#, r#""number": 1"#] {
+        let bad = String::from_utf8(changed(text, r#"{ "action": "library" }"#, &format!(r#"{{ "action": "library", {more} }}"#))).unwrap();
+        assert!(PanelMap::parse(&bad).is_err(), "{more}");
+    }
 }
 
 /// CURSOR LEFT and RIGHT are the third pane's, which is the UI's top bar (#856): the only way there that leaves a list's

@@ -416,14 +416,21 @@ jobs:
   rust-sanitizer:
     # The Rust control layer and engine core under ThreadSanitizer and AddressSanitizer (#23), std instrumented with them
     # (OSCAIRN_RUST_SANITIZER, core/CMakeLists.txt): their cargo tests, with the plugin worker they start, and the replay driver
-    # against the C++'s recorded answers. The C++ (test plugins) is a normal build.
-    name: rust sanitizer (${{ matrix.sanitizer }})
+    # against the C++'s recorded answers. The C++ (test plugins) is a normal build. In shards that each build only what the tests start:
+    # the test programs are compiled by the test that runs them.
+    name: rust sanitizer (${{ matrix.sanitizer }}, shard ${{ matrix.shard }} of ${{ matrix.shards }})
     needs: changes
     if: needs.changes.outputs.build == 'true'
     strategy:
       fail-fast: false
       matrix:
-        sanitizer: [thread, address]
+        include:
+          - { sanitizer: thread, shards: 4, shard: 0 }
+          - { sanitizer: thread, shards: 4, shard: 1 }
+          - { sanitizer: thread, shards: 4, shard: 2 }
+          - { sanitizer: thread, shards: 4, shard: 3 }
+          - { sanitizer: address, shards: 2, shard: 0 }
+          - { sanitizer: address, shards: 2, shard: 1 }
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     steps:
@@ -444,10 +451,17 @@ jobs:
       - name: Build
         run: |
           cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DOSCAIRN_LV2=ON -DOSCAIRN_RUST_SANITIZER=${{ matrix.sanitizer }}
-          cmake --build build
+          cmake --build build --target oscairn_sanitizer_tests
+      - name: Fetch the core workspace's crates
+        # The tests compile offline, and the build above fetched only what it compiles.
+        working-directory: core/engine/rust
+        run: cargo fetch --locked --target x86_64-unknown-linux-gnu # not the other systems' crates, which the cache would keep
       - name: Test
-        run: ctest --test-dir build --output-on-failure --no-tests=error -R '^(engine-core-cargo|control-rust(-socket)?|control-replay-(rust|socket)|control-envelope-fuzz)$'
+        run: >
+          tools/ci-ctest-shard.sh build ${{ matrix.shards }} ${{ matrix.shard }} "" tools/ci-costs/${{ matrix.sanitizer }}.txt
+          '^(engine-core-cargo|control-rust(-long|-slow|-switch|-socket)?|control-replay-(rust|socket)|control-envelope-fuzz)$'
       - name: Save the crates
+        if: matrix.shard == 0 # one entry for a sanitizer's shards: std and the crates are the same in each
         uses: ./.github/actions/cache-cargo
         with:
           phase: save
@@ -516,9 +530,14 @@ jobs:
     # unsigned. Not ported yet, and switched off here: OSCAIRN_POSIX_HOST (the tests that use POSIX processes, hosts/' POSIX
     # tests, the CLAP tools, devices/); OSCAIRN_LV2 stays at its default, off. Each port moves a part out of
     # OSCAIRN_POSIX_HOST; the list only shrinks.
-    name: windows (MSVC, partial)
+    # Two shards, each with a build of its own; shard 0 also packages the app and its installer.
+    name: windows (MSVC, partial, shard ${{ matrix.shard }} of 2)
     needs: changes
     if: needs.changes.outputs.build == 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0, 1]
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
@@ -545,6 +564,7 @@ jobs:
       - name: Build the Rust libraries
         run: cmake --build build --target oscairn_engine_core_build
       - name: Package the desktop app (unsigned)
+        if: matrix.shard == 0
         shell: bash
         run: |
           rm -rf build/package && mkdir -p build/package
@@ -555,27 +575,36 @@ jobs:
           (cd build/package && 7z a -tzip ../oscairn-windows-x86_64.zip Oscairn > /dev/null)
           ls -la build/package/Oscairn
       - name: Keep the desktop app
+        if: matrix.shard == 0
         uses: actions/upload-artifact@v4
         with:
           name: oscairn-windows-x86_64
           path: build/oscairn-windows-x86_64.zip
+      - name: Choose the shard's tests
+        shell: bash
+        run: PLAN_ONLY=1 tools/ci-ctest-shard.sh build 2 ${{ matrix.shard }} "" tools/ci-costs/windows.txt
       - name: Test
-        run: ctest --test-dir build --output-on-failure
+        # not in bash, whose PATH has a link.exe of its own before MSVC's
+        run: ctest --test-dir build --output-on-failure --no-tests=error -R (Get-Content build/shards-${{ matrix.shard }}.re)
       - name: Build the desktop installer (unsigned)
+        if: matrix.shard == 0
         shell: pwsh
         run: |
           $version = [regex]::Match((Get-Content CMakeLists.txt -Raw), 'project\(oscairn VERSION ([0-9.]+)').Groups[1].Value
           & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" /Q "/DStage=$PWD\build\package" "/DVersion=$version" "/O$PWD\build" tools\installer\windows.iss
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
       - name: Keep the desktop installer
+        if: matrix.shard == 0
         uses: actions/upload-artifact@v4
         with:
           name: oscairn-windows-x86_64-setup
           path: build/Oscairn-*-setup.exe
           if-no-files-found: error
       - name: Install, change and uninstall with it (on stand-ins)
+        if: matrix.shard == 0
         run: python tools/installer/test_installers.py --setup
       - name: Save the crates
+        if: matrix.shard == 1 # one entry for both shards: this one also compiles the engine core's tests
         uses: ./.github/actions/cache-cargo
         with:
           phase: save

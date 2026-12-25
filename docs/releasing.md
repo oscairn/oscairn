@@ -190,6 +190,12 @@ script's arguments together; refresh a costs file from a CI log when the balance
 show it). The limit on concurrent jobs: GitHub's documentation gives a Free organization 20 concurrent jobs, 5 of them
 macOS (not verified for this organization; the API reports the plan "free"), so several runs at once queue.
 
+The Rust sanitizer jobs (thread in 4 shards, address in 2) and the Windows job (2) are dealt out by the same script, each with a costs
+file of its own, but every shard builds for itself instead of taking a tree. A sanitizer shard builds only
+`oscairn_sanitizer_tests` (the replay driver, the worker and the test plugins); the test programs are compiled by the test that
+runs them, so a shard compiles its own. The shards of one sanitizer, and those of Windows, share one crates entry, which one
+shard saves. The control layer's Rust tests are five there: the longest programs also in `control-rust-slow` and `control-rust-switch`, and the socket tests alone. On Windows the script only plans (`PLAN_ONLY=1`), and ctest runs outside bash.
+
 `ci.yml` sets `CARGO_PROFILE_RELEASE_LTO=off` and `CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16` for all its jobs, so its
 cargo release builds skip the manifests' full LTO, all but samplepack's static library, which does not link beside the
 engine core's without it (`CMakeLists.txt`). The app and plugin bundles it keeps as artifacts, for trying by hand, are

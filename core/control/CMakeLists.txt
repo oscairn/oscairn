@@ -193,10 +193,14 @@ if(NOT CMAKE_CROSSCOMPILING)
         set(control_transcript --features oscairn-control/transcript)
     endif()
     set(control_cargo ${CMAKE_COMMAND} -E env ${control_cargo_env}
-        OSCAIRN_VERSIONS_WORKER=${control_versions_worker} ${SAMPLEPACK_CARGO} test --release --locked ${rust_sanitizer_build} ${rust_sanitizer_tests}
+        OSCAIRN_VERSIONS_WORKER=${control_versions_worker} ${SAMPLEPACK_CARGO} test --release --locked ${rust_sanitizer_build}
         -p oscairn-control -p oscairn-layout -p oscairn-private-file ${control_lv2_features} ${control_transcript} ${control_sanitized} --target-dir "${control_cargo_dir}")
     set(oscairn_replay_rust "${control_cargo_dir}/${rust_sanitizer_dir}release/oscairn-replay-rust${CMAKE_EXECUTABLE_SUFFIX}")
-    add_custom_target(oscairn_control_rust ALL COMMAND ${control_cargo} ${core_cargo_source} --no-run
+    set(control_rust_compiled COMMAND ${control_cargo} ${core_cargo_source} --no-run)
+    if(OSCAIRN_RUST_SANITIZER) # each test compiles its own programs, so that a CI shard compiles only its slice (oscairn_sanitizer_tests, below)
+        set(control_rust_compiled)
+    endif()
+    add_custom_target(oscairn_control_rust ALL ${control_rust_compiled}
         COMMAND ${CMAKE_COMMAND} -E env ${control_cargo_env}
             OSCAIRN_VERSIONS_WORKER=${control_versions_worker} ${SAMPLEPACK_CARGO} build --release --locked ${rust_sanitizer_build}
             -p oscairn-control --bins ${control_lv2_features} ${control_transcript} ${control_sanitized} --target-dir "${control_cargo_dir}" ${core_cargo_source}
@@ -246,21 +250,28 @@ if(NOT CMAKE_CROSSCOMPILING)
         # The socket tests in a process of their own: they expect a closed client gone at the next poll, and a child forked by
         # another test, or by ThreadSanitizer to name a report's functions, holds a copy of the client's socket until its exec.
         set(control_rust_only -- --skip local_socket::tests::)
-        add_test(NAME control-rust-socket COMMAND ${control_rust_env} ${control_rust_patient} ${control_cargo} --offline --no-fail-fast -- local_socket::tests:: WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/rust")
+        add_test(NAME control-rust-socket COMMAND ${control_rust_env} ${control_rust_patient} ${control_cargo} --offline --no-fail-fast --lib -- local_socket::tests:: WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/rust")
     endif()
-    set(control_rust_programs)
-    if(NOT OSCAIRN_RUST_SANITIZER)
-        # In two, or CI's test shards cannot balance (tools/ci-costs/release.txt): the longest test programs in control-rust-long,
-        # and in control-rust every other one, found here, so that a new one is never left out.
-        set(control_rust_long --test=files_vectors --test=shared_parts --test=switch_changes --test=switch_stress --test=versions)
-        file(GLOB control_rust_programs CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/rust/src/bin/*.rs" "${CMAKE_CURRENT_SOURCE_DIR}/rust/tests/*.rs"
-            "${PROJECT_SOURCE_DIR}/core/layout/rust/tests/*.rs" "${PROJECT_SOURCE_DIR}/core/private-file/rust/tests/*.rs")
-        list(TRANSFORM control_rust_programs REPLACE "^.*/(bin|test)s?/(.*)\\.rs$" "--\\1=\\2")
-        list(REMOVE_ITEM control_rust_programs ${control_rust_long} --bin=oscairn-graph-bench) # the bench has no tests (Cargo.toml)
-        list(PREPEND control_rust_programs --lib)
-        add_test(NAME control-rust-long COMMAND ${control_rust_env} ${control_rust_patient} ${control_cargo} --offline --no-fail-fast ${control_rust_long} WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/rust")
-        set_tests_properties(control-rust-long PROPERTIES TIMEOUT 2400)
+    # Split, or CI's test shards cannot balance (tools/ci-costs/): the longest test programs in groups, control-rust-long and with a
+    # sanitizer two more, and in control-rust every other one, found here, so that a new one is never left out.
+    set(control_rust_groups long)
+    set(control_rust_long --test=files_vectors --test=shared_parts --test=switch_changes --test=switch_stress --test=versions)
+    if(OSCAIRN_RUST_SANITIZER)
+        list(APPEND control_rust_groups slow switch)
+        set(control_rust_long --test=files_vectors --test=shared_parts --test=versions)
+        set(control_rust_slow --test=control_source --test=heap_growth --test=plugin_groups_graph --test=residents)
+        set(control_rust_switch --test=switch_changes --test=switch_stress)
     endif()
+    file(GLOB control_rust_programs CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/rust/src/bin/*.rs" "${CMAKE_CURRENT_SOURCE_DIR}/rust/tests/*.rs"
+        "${PROJECT_SOURCE_DIR}/core/layout/rust/tests/*.rs" "${PROJECT_SOURCE_DIR}/core/private-file/rust/tests/*.rs")
+    list(TRANSFORM control_rust_programs REPLACE "^.*/(bin|test)s?/(.*)\\.rs$" "--\\1=\\2")
+    list(REMOVE_ITEM control_rust_programs --bin=oscairn-graph-bench) # the bench has no tests (Cargo.toml)
+    list(PREPEND control_rust_programs --lib)
+    foreach(group IN LISTS control_rust_groups)
+        list(REMOVE_ITEM control_rust_programs ${control_rust_${group}})
+        add_test(NAME control-rust-${group} COMMAND ${control_rust_env} ${control_rust_patient} ${control_cargo} --offline --no-fail-fast ${control_rust_${group}} WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/rust")
+        set_tests_properties(control-rust-${group} PROPERTIES TIMEOUT 2400)
+    endforeach()
     add_test(NAME control-rust COMMAND ${control_rust_env} ${control_rust_patient} ${control_cargo} --offline --no-fail-fast ${control_rust_programs} ${control_rust_only} WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/rust")
     set_tests_properties(control-rust PROPERTIES TIMEOUT 2400)
     # The crate in rust/vendor is the samplepack the plugins link (rust/vendor/README.md).
@@ -366,7 +377,14 @@ if(Python3_Interpreter_FOUND AND NOT CMAKE_CROSSCOMPILING)
         endforeach()
     endif()
     if(OSCAIRN_RUST_SANITIZER)
-        set_tests_properties(control-rust control-rust-socket control-replay-rust control-replay-socket control-envelope-fuzz PROPERTIES TIMEOUT 2400
+        # What CI's sanitizer jobs build: the replay driver, the worker and the fixtures the tests name (a TARGET_FILE is a dependency).
+        add_custom_target(oscairn_sanitizer_tests COMMAND ${control_rust_env} ${CMAKE_COMMAND} -E true ${control_posix_fixtures} ${control_slice9_fixtures} VERBATIM)
+        # The last two are looked for beside a fixture (below); a test that does not find one skips itself and passes.
+        add_dependencies(oscairn_sanitizer_tests oscairn_control_rust oscairn-item-picker-fixtures oscairn-sample-fixture-v2 oscairn-test-sampler)
+        if(OSCAIRN_LV2)
+            add_dependencies(oscairn_sanitizer_tests oscairn-lv2-fixture)
+        endif()
+        set_tests_properties(control-rust control-rust-long control-rust-slow control-rust-switch control-rust-socket control-replay-rust control-replay-socket control-envelope-fuzz PROPERTIES TIMEOUT 2400
             ENVIRONMENT "${rust_sanitizer_options}" FAIL_REGULAR_EXPRESSION "${rust_sanitizer_report}")
     endif()
     add_test(NAME control-replay-self-test COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/replay.py" self-test)

@@ -10,3 +10,6 @@ core/control/tests/fixtures/** -text
 # Device profiles are read byte for byte by the recorded tests (RFC 0049): no line ending conversion.
 hosts/common/profiles/** -text
 core/hardware/tests/simulated-profile.json -text
+# Run and read on Windows too, in Git's bash (the CI test shards).
+tools/ci-ctest-shard.sh text eol=lf
+tools/ci-costs/** text eol=lf

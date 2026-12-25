@@ -134,10 +134,12 @@ What each test leaves out under `relaxed()`, and the premise it measures, stand 
 On Linux, `-DOSCAIRN_RUST_SANITIZER=thread` (or `address`) builds the Rust control layer's and engine core's tests, the
 replay driver and the plugin worker those tests start with that sanitizer, the standard library too. It uses the pinned
 Rust release and needs its source once: `rustup component add rust-src --toolchain 1.95.0`. The plugins and the C++ stay a
-normal build, so a fault inside them is not seen. CI's `rust sanitizer` jobs run:
+normal build, so a fault inside them is not seen. CI's `rust sanitizer` jobs run
+this, in shards (docs/releasing.md); `oscairn_sanitizer_tests` is the part of the build the tests need, and each test compiles its own programs:
 
 ```sh
-ctest --test-dir build-dev --output-on-failure -R '^(engine-core-cargo|control-rust(-socket)?|control-replay-(rust|socket)|control-envelope-fuzz)$'
+cmake --build build-dev --target oscairn_sanitizer_tests
+ctest --test-dir build-dev --output-on-failure -R '^(engine-core-cargo|control-rust(-long|-slow|-switch|-socket)?|control-replay-(rust|socket)|control-envelope-fuzz)$'
 ```
 
 `core/tsan.supp` and `core/lsan.supp` say why each report they hide is left. A test that a sanitizer's own memory or

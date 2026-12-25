@@ -601,6 +601,35 @@ fn the_reader_sends_the_same_frame_as_the_cpp() {
     assert_eq!(expected, format!("ok 1\nsent {}\n", hex(&frame)), "the frame reached the device whole");
 }
 
+/// A frame the device takes only a part of is finished before anything else is written (#888), with no other send to push it;
+/// one refused leaves nothing on the link.
+#[test]
+fn a_frame_cut_short_is_finished_before_the_next() {
+    let mut pty = Pty::open();
+    let reader = LinkReader::new(pty.path.clone(), |_, _| {}, |_| {}, Duration::ZERO, false, None);
+    wait_open(&reader);
+    pty.make_raw();
+    let long: Vec<u8> = (0..100_000u32).map(|i| (i % 251) as u8).collect(); // more than the link holds
+    assert!(reader.send(&long), "begun: the rest follows");
+    let mut wanted = long.clone();
+    let mut got = Vec::new();
+    let until = Instant::now() + Duration::from_secs(60);
+    for number in 0.. {
+        assert!(Instant::now() < until, "{} of {} bytes came", got.len(), wanted.len());
+        if number < 200 {
+            if reader.send(&lamp(number, 150)) {
+                wanted.extend(lamp(number, 150));
+            }
+        } else if got.len() >= wanted.len() {
+            break;
+        }
+        got.extend(pty.drain());
+        sleep_ms(1);
+    }
+    assert!(wanted.len() > long.len(), "a lamp sent after it");
+    assert!(got == wanted, "whole frames, in order");
+}
+
 /// `send` before the device is open returns false, as the C++ does.
 #[test]
 fn the_reader_send_fails_before_open_as_the_cpp() {

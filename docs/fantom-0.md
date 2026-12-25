@@ -1235,7 +1235,9 @@ left unheld ([With Roland's app stopped](#with-rolands-app-stopped)).
   nothing meanwhile. Eight are kept at once. Before a ninth is turned away, those that have gone
   are dropped, so an engine started again is never refused for the ones before it; a refusal is
   logged once, until a reader next attaches. After any wake the holder reads every message queued, so a wake for a
-  reader loses none of the device's. A reader that falls behind loses messages.
+  reader loses none of the device's. What a reader that falls
+  behind has no room for waits for it in order; past 256 KiB (65,536 messages) it is detached, which makes the engine's
+  reader let go of every switch and attach again. A handover ends the connection of one still behind the same way.
   `oscairn-panel-dump` is one reader: its first connection, which checks that a holder runs, is
   the one it reads from (on November 12 it showed as two, a check and then a reader).
 - **The handover.** A new build's holder takes the panel from the running one without the device

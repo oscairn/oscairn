@@ -556,7 +556,7 @@ every target it has, each with its own range and curve, absolute or relative, su
 other controls on the same parameter ([RFC 0011](rfcs/0011-performance-ui-and-editors.md#the-control-tree)).
 The plugin never knows which. Routing's **Connect lane to...** lists the lanes and draws each
 connection as a control line. A plugin whose only outputs are its lanes, with no audio or note
-port, loads and runs as any node; the Oscairn LFO and Motion Sequencer are two. What the plugin sends, the modes, the
+port, loads and runs as any node; the Oscairn LFO and Motion Sequencer are two. An effect may send on lanes too, as the Envelope Follower does. What the plugin sends, the modes, the
 timing and the 512-event limits are on the
 [param-target](https://github.com/oscairn/oscairn-clap/blob/main/docs/param-target.md) page.
 
@@ -1884,6 +1884,8 @@ The bundled plugins are working references ([plugins](../plugins/README.md)):
   in Hz, transport sync, and `oscairn.ui` hints.
 - **Motion Sequencer** (`plugins/motion-sequencer`): a modulator in Rust alone, on the [Rust SDK](#the-rust-sdk): a SET lane, the
   host's beat, and measured curves in the state's body. Built for every target, the devices' too.
+- **Envelope Follower** (`plugins/envelope-follower`): an effect in Rust alone that passes its sound unchanged and sends how
+  loud it is on a SET lane, asleep once its level has fallen.
 
 ## Known limits
 

@@ -10,6 +10,7 @@ for build commands and the contracts for a new plugin.
 | Step Sequencer | [lib.rs](step-sequencer/rust/src/lib.rs), in Rust | Note-only source, transport timing, editable steps and parameter-lock lanes |
 | LFO | [lfo.cpp](lfo/lfo.cpp) | A modulator with no sound: a MODULATE param-target lane to parameters and controls, free or transport-synced rate, `oscairn.ui` hints |
 | Motion Sequencer | [lib.rs](motion-sequencer/src/lib.rs) | One lane of a motion sequence, in Rust on the [SDK](../sdk/rust/README.md): a SET param-target lane to parameters and controls, at the tempo or free, starting with the notes |
+| Envelope Follower | [lib.rs](envelope-follower/src/lib.rs) | An effect that passes its sound unchanged, in Rust on the [SDK](../sdk/rust/README.md): how loud it is on a SET param-target lane to parameters and controls |
 | Test Sampler | [test_sampler.cpp](../core/engine/tests/test_sampler.cpp), built for the tests, not installed or bundled | A stand-in for the Oscairn Sampler (its own repository): one WAV per sound named by an SFZ-shaped patch, resolved through the asset store, held in memory and played from its start, with the library, folder and file saved in its state |
 | Test Delay | [test_delay.cpp](../core/engine/tests/test_delay.cpp), built for the tests, not installed or bundled | A stand-in for Oscairn Delay (`org.oscairn.delay`, shipped from oscairn/effects): independent native effect contexts, parameter/state APIs, tails and tempo glide, a `mix` role |
 | Split / Join | [splitters.cpp](splitters/splitters.cpp) | The nodes at either end of a part's left/right, mid/side and band lanes (RFC 0011 step 3): two plugins in one bundle, fixed ports, the mode a parameter; Linkwitz-Riley crossovers whose bands sum flat |
@@ -237,3 +238,35 @@ points.
 The rules follow a MODX's as measured; its Speed `s` is `8 s / 127` steps a second here. Not here:
 its Random, its Swing, Sync to the arpeggio and the trigger button. A lane with Sync off delays
 and fades by steps here, not by time.
+
+## Envelope Follower
+
+`org.oscairn.envelope-follower` (`oscairn-envelope-follower.clap`, 0.1.0) is a stereo effect that passes
+its sound unchanged and says how loud it is on one param-target lane, **Envelope** (lane 0,
+[RFC 0002](../docs/rfcs/0002-param-target.md)), which the user maps to a parameter or makes a control's
+source ([RFC 0011](../docs/rfcs/0011-performance-ui-and-editors.md#the-control-tree)).
+
+- **Following a part, a bus or an audio input:** put it at that place in the chain, or wire the sound
+  to it and leave its output unconnected.
+- **It hears what reaches it**: a follower in a part's chain is before the part's fader.
+- **Not what is before it.** A lane cannot move a plugin whose sound it follows: that is a loop, and the
+  host refuses it. Effects after it in the chain, and other parts, are fine.
+
+| Parameter ID | Control | Values | Default | |
+| --- | --- | --- | --- | --- |
+| 1 | Gain | -24 to 24 | 0.00 dB | Added to the level; 24 dB is a quarter of the lane's range |
+| 2 | Attack | 1 to 40 | 26.00 ms | The time constant while the sound is above the level |
+| 3 | Release | 10 to 680 | 75.00 ms | and while it is below |
+
+The two channels are rectified, added and smoothed by one pole, whose level in decibels is the lane's
+value: 0 at -76 dB, 1 at +20 dB, evenly between. So a steady sine at full scale on both channels is
+about 0.84, and after a sound ends the value falls in a straight line, faster the shorter the Release.
+A sample that is not a number counts as silence. The lane has a point every 32 samples while the value
+moves, whatever the host's block size, and none while it stands still; the plugin sleeps in silence. The
+saved state is the Rust SDK's, the parameters alone.
+
+The rules follow a MODX's followers as measured: eleven recorded levels, at several peaks, pitches, Attacks
+and Releases, agree within 1.1 dB, where the recording itself steps by 1 dB. It moves its targets about
+every 10 ms and starts 10 to 20 ms late; this one does neither. That the channels are added
+is measured on a sound at the center and at one side; how it adds channels out of phase is not, and
+here they do not cancel.

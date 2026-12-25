@@ -62,6 +62,8 @@ oscairn_add_plugin(oscairn_lfo oscairn-lfo lfo/lfo.cpp)
 target_compile_options(oscairn_lfo PRIVATE $<$<NOT:$<CXX_COMPILER_ID:MSVC>>:-ffp-contract=off>)
 # One lane of a motion sequence (#564), in Rust alone.
 add_subdirectory(motion-sequencer)
+# How loud the sound through it is, as a control source (#16), in Rust alone.
+add_subdirectory(envelope-follower)
 # Split and Join, the nodes at either end of a part's left/right, mid/side and band lanes.
 oscairn_add_plugin(oscairn_splitters oscairn-splitters splitters/splitters.cpp)
 # GCC 13.3 miscompiles lround inside a conditional array's subscript at -O2.

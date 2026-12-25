@@ -276,8 +276,9 @@ Decided 2026-11-08, from what the milestone test found:
    - [x] plugins as control sources: a plugin's param-target lane drives a control, its tree
      flattened into the graph at commit so the lane's events reach every target at their sample
      ([RFC 0002](rfcs/0002-param-target.md#lanes-driving-controls)); a first-party LFO
-     ([plugins](../plugins/README.md#lfo)) and motion sequencer
-     ([plugins](../plugins/README.md#motion-sequencer)); control lines in the Routing view, in a color of
+     ([plugins](../plugins/README.md#lfo)), motion sequencer
+     ([plugins](../plugins/README.md#motion-sequencer)) and envelope follower
+     ([plugins](../plugins/README.md#envelope-follower)); control lines in the Routing view, in a color of
      their own ([RFC 0011](rfcs/0011-performance-ui-and-editors.md#step-4-status)); the LFO
      reaches 1,357 Hz, its points closer at high rates; every relative target is CLAP
      modulation however its control is driven, the summed value only on a parameter that takes

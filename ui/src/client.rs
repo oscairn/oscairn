@@ -397,8 +397,11 @@ pub mod tests {
         assert!(client.send("cut", "library.load", json!({"id":"x"})));
         let id = engine.request()["id"].clone();
         engine.send(&format!("{{\"jsonrpc\":\"2.0\",\"id\":{id},\"resu"));
+        engine.writer.shutdown(std::net::Shutdown::Both).unwrap(); // the drop's error is not heard
         drop(engine);
-        assert_eq!(rx.recv_timeout(Duration::from_secs(20)).unwrap(), "cut:0"); // a loaded runner's time, not the client's
+        // A loaded runner's time, not the client's. On Windows runners it has not come in 20 s, cause not known: which side waits is said.
+        let cut = rx.recv_timeout(Duration::from_secs(20)).unwrap_or_else(|e| panic!("{e}: the client {} the close", if client.connected() { "has not seen" } else { "has seen" }));
+        assert_eq!(cut, "cut:0");
         assert_eq!(rx.recv_timeout(WAIT).unwrap(), "lost");
         assert!(!client.send("none", "library.load", json!({})));
         let mut engine = FakeEngine::new(listener.accept().unwrap().0);

@@ -176,7 +176,7 @@ mod tests {
     /// plugins/README.md's table and counts name every parameter there is.
     #[test]
     fn the_documented_ids_are_the_parameters() {
-        let readme = include_str!("../../../README.md");
+        let readme = include_str!("../../../README.md").replace("\r\n", "\n"); // a Windows checkout's line ends
         let section = readme.split("\n## ").find(|s| s.starts_with("Step Sequencer ")).unwrap();
         assert!(section.starts_with(&format!("Step Sequencer {}\n", env!("CARGO_PKG_VERSION"))));
         let mut documented = Vec::new();

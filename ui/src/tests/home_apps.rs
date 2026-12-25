@@ -377,10 +377,15 @@ fn a_running_apps_tile_brings_its_window_forward() {
 fn the_library_starts_no_app_that_cannot_be_shown() {
     let f = shell_on("library-unseen", Some("fantom-07"));
     shell::goto(shell::Screen::Library);
+    // The host starts only a program that is a file in its app's own folder (#857).
+    let folder = std::env::temp_dir().join(format!("oscairn-ui-library-unseen-{}", std::process::id()));
+    std::fs::create_dir_all(&folder).unwrap();
+    std::fs::write(folder.join("app"), "").unwrap();
     let app = |name: &str, surfaces: &[&str]| crate::apps::Manifest {
         id: format!("com.example.{}", name.to_lowercase()),
         name: name.into(),
-        executable: Some("/bin/sh".into()),
+        folder: folder.clone(),
+        executable: Some(folder.join("app")),
         surfaces: surfaces.iter().map(|s| s.to_string()).collect(),
         ..Default::default()
     };
@@ -398,6 +403,7 @@ fn the_library_starts_no_app_that_cannot_be_shown() {
     shell::library_asks(app("Gig", &["panel"]));
     let request = FakeEngine::new(f._listener.accept().unwrap().0).request();
     assert_eq!((request["method"].as_str(), &request["params"]["app"]), (Some("memory.launch"), &json!("com.example.gig")));
+    let _ = std::fs::remove_dir_all(&folder);
 }
 
 /// Nothing of the person's own folders is read by a test that says no folders.

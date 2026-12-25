@@ -240,7 +240,7 @@ fn main() {
     let home = std::env::temp_dir().join(format!("oscairn-clap-transport-test-{}", std::process::id()));
     let bundle = home.join("bundled");
     std::fs::create_dir_all(&bundle).unwrap();
-    std::env::set_var("OSCAIRN_DATA_HOME", &home); // the library the test builds, not the user's
+    std::env::set_var("OSCAIRN_DATA_HOME", home.join("data")); // the library the test builds, not the user's; not around the bundle, which a worker could not read
     std::env::set_var("OSCAIRN_BUNDLED_PLUGINS", &bundle);
     for (from, name) in [(synth, "synth.clap"), (sequencer, "sequencer.clap"), (delay, "delay.clap"), (edited, "edited.clap")] {
         std::fs::copy(from, bundle.join(name)).unwrap();

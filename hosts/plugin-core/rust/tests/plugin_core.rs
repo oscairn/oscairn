@@ -990,6 +990,7 @@ fn collected(home: &Path, new: &dyn Fn() -> Instance, samples: &str, worker: &st
 /// Two instances with the same samples hold them once (#303); a worker killed takes neither them nor the host down, and each
 /// says which plugin it was.
 fn shared(home: &Path, new: &dyn Fn() -> Instance, samples: &str, worker: &str) {
+    std::env::set_var("OSCAIRN_PLUGIN_WRITES", home); // the fixture adds each load to the file, from its worker's sandbox
     std::fs::write(home.join("loaded"), "").unwrap(); // the loads from here on
     let (a, b) = (new(), new());
     for i in [&a, &b] {

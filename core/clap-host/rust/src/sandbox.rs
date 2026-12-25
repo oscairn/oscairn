@@ -32,7 +32,7 @@ impl Files {
     /// wherever it is, and `own`, a worker's folder, may be written, as may the folders OSCAIRN_PLUGIN_WRITES lists; nothing else may. None: the kernel has no Landlock.
     /// shortcut: the folders are read once, so an entry made later at the top of the home, temporary or root folder, or a
     /// library installed later, is closed to a plugin already running; start its worker again if one must see it.
-    pub fn new(also: &[&Path], own: Option<&Path>) -> std::io::Result<Option<Files>> {
+    pub fn new(also: &[&Path], own: Option<&Path>, display: bool) -> std::io::Result<Option<Files>> {
         // SAFETY: landlock_create_ruleset(NULL, 0, LANDLOCK_CREATE_RULESET_VERSION).
         let version = unsafe { syscall(444, std::ptr::null::<u8>(), 0usize, 1u32) };
         let all: u64 = match version {
@@ -42,7 +42,9 @@ impl Files {
             3 | 4 => (1 << 15) - 1,
             _ => (1 << 16) - 1,
         };
-        let scope: u64 = if version >= 6 { 1 | 2 } else { 0 }; // other processes' abstract sockets, and signals to them
+        // Other processes' abstract sockets, and signals to them. With a display the sockets stay: libxcb asks for the X
+        // server's abstract one first and gives up when that is refused, so no plugin would have a window.
+        let scope: u64 = if version >= 6 { 2 | u64::from(!display) } else { 0 };
         let attributes = [all, 0, scope];
         // SAFETY: our landlock_ruleset_attr: accesses to files, to the network, and the scope.
         let rules = unsafe { syscall(444, attributes.as_ptr(), size_of_val(&attributes), 0u32) };

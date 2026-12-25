@@ -1024,7 +1024,8 @@ share them, and not be able to break each other or the host.
   no reach to other processes, no write outside the worker's temporary folder, a cleaned
   environment, and no read of the user's Performances, settings, keys or hidden home folders
   (the last three need Landlock, Linux 5.13; the FANTOM-0's kernel is older, so files there rest
-  on the worker's user). Not covered: a plugin still reads the user's other files; the engine
+  on the worker's user). Not covered: a plugin still reads the user's other files; one
+  with a display reaches the user's programs that listen on a local socket, as X11 needs; the engine
   itself is still root on the devices; macOS and Windows have no sandbox; and LV2 plugins run
   inside the engine, so packages may not carry them. The rest is
   [#648](https://github.com/oscairn/oscairn/issues/648).

@@ -389,9 +389,10 @@ pub fn drop_root(user: u32, priority: u64) -> Result<(), String> {
 #[cfg(target_os = "linux")]
 pub fn sandbox(user: u32, priority: u64, also: &[&Path], own: Option<&Path>) -> Result<(), String> {
     use crate::sandbox;
-    let files = sandbox::Files::new(also, own).map_err(|e| format!("cannot sandbox plugins: their files: {e}"))?;
+    let display = std::env::var_os("DISPLAY").is_some_and(|d| !d.is_empty());
+    let files = sandbox::Files::new(also, own, display).map_err(|e| format!("cannot sandbox plugins: their files: {e}"))?;
     drop_root(user, priority)?;
-    sandbox::enter(files, std::env::var_os("DISPLAY").is_some_and(|d| !d.is_empty()))
+    sandbox::enter(files, display)
 }
 /// The sandbox for a helper (the scan helper), which reads `also` and writes nothing: under a root launcher as a user of the
 /// helpers' own, never a running worker's.
@@ -522,6 +523,8 @@ mod tests {
         say("unix", UnixListener::bind(own.join("s")).and_then(|_l| UnixStream::connect(own.join("s"))).is_ok());
         let _ = std::fs::remove_file(own.join("s"));
         say("pair", UnixStream::pair().is_ok());
+        let x_server = <std::os::unix::net::SocketAddr as std::os::linux::net::SocketAddrExt>::from_abstract_name(std::env::var("OSCAIRN_TEST_SOCKET").unwrap()).unwrap();
+        say("display", UnixStream::connect_addr(&x_server).is_ok());
         // SAFETY: plain calls on this process or its launcher: signal 0, limits read, CLONE_NEWUSER.
         unsafe {
             let launcher = getppid();
@@ -569,11 +572,15 @@ mod tests {
         std::fs::create_dir(top.join("logs")).unwrap();
         std::fs::set_permissions(top.join("logs"), std::fs::Permissions::from_mode(0o777)).unwrap();
         std::os::unix::fs::symlink(top.join("home/.ssh"), top.join("home/link")).unwrap();
+        // As an X server listens, in the abstract name space libxcb asks first.
+        let name = format!("oscairn-sandbox-{}", std::process::id());
+        let address = <std::os::unix::net::SocketAddr as std::os::linux::net::SocketAddrExt>::from_abstract_name(&name).unwrap();
+        let _x_server = std::os::unix::net::UnixListener::bind_addr(&address).unwrap();
         let run = |display: bool| {
             let mut c = Command::new(std::env::current_exe().unwrap());
             c.args(["isolated::tests::sandboxed_plugin", "--exact", "--ignored", "--nocapture"]).env_remove("DISPLAY").env_remove("CLAP_PATH");
             c.env("HOME", top.join("home")).env("OSCAIRN_DATA_HOME", top.join("data")).env("TMPDIR", top.join("tmp"));
-            c.env("OSCAIRN_PLUGIN_WRITES", top.join("logs"));
+            c.env("OSCAIRN_PLUGIN_WRITES", top.join("logs")).env("OSCAIRN_TEST_SOCKET", &name);
             if display {
                 c.env("DISPLAY", ":0");
             }
@@ -582,7 +589,7 @@ mod tests {
             let said = text.split("said:").nth(1).and_then(|s| s.split(':').next()).map(str::to_owned);
             said.unwrap_or_else(|| panic!("{text}{}", String::from_utf8_lossy(&out.stderr)))
         };
-        let no_landlock = !matches!(crate::sandbox::Files::new(&[], None), Ok(Some(_)));
+        let no_landlock = !matches!(crate::sandbox::Files::new(&[], None, true), Ok(Some(_)));
         if no_landlock {
             crate::eprintln!("this kernel has no Landlock: files not checked");
         }
@@ -601,6 +608,7 @@ mod tests {
             ("inet6", false),
             ("unix", true),
             ("pair", true),
+            ("display", true),
             ("signal self", true),
             ("signal launcher", false),
             ("signal group", false),

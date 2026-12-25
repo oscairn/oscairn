@@ -172,6 +172,31 @@ fn a_block_of_a_sound_is_copied() -> Res {
     Ok(())
 }
 
+/// A block that takes the place of one in a group is in the group, at its edges too, and undo puts the old one back in it (#65).
+#[test]
+fn a_block_that_replaces_one_of_a_group_is_in_the_group() -> Res {
+    let Some([fixture, delay]) = fixtures(["OSCAIRN_TEST_FIXTURE_V1", "OSCAIRN_TEST_EFFECT"]) else { return Ok(()) };
+    let home = Home::new("blocks-group")?;
+    let [fixture, delay] = bundle(&home, [fixture, delay])?;
+    place("", 0);
+    let folder = source(&home, &fixture, &delay)?;
+    let (mut s, part, old) = here(&fixture)?;
+    let echo = s.add("After", &delay, "")?;
+    s.insert_into_part(part, 1, echo, ChainPlace::default())?;
+    s.commit()?;
+    s.add_group(part, ChainPlace::default(), 0, 1, "Both")?;
+    let group = |s: &Rig| s.parts().first().and_then(|p| p.groups.first()).map(|g| g.entries.clone()).unwrap_or_default();
+    let block = id_of(&s, &folder, "Echo")?;
+    let last = s.import_block(&folder, &block, None, part, BlockPlace::Replacing(echo))?.node;
+    assert_eq!((chain(&s), group(&s)), (vec![old, last], vec![old, last]), "its last");
+    s.undo()?;
+    assert_eq!(group(&s), [old, echo]);
+    let low = id_of(&s, &folder, "Low")?;
+    let first = s.import_block(&folder, &low, None, part, BlockPlace::Replacing(old))?.node;
+    assert_eq!((chain(&s), group(&s)), (vec![first, echo], vec![first, echo]), "its first");
+    Ok(())
+}
+
 /// Each refusal says why and leaves the Performance, its history and its notices as they were.
 #[test]
 fn a_refused_block_changes_nothing() -> Res {

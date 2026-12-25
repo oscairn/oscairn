@@ -212,6 +212,10 @@ impl Session {
             self.insert_into_part(part, at.0, n, at.1)?;
             if let Some(old) = old {
                 notes.extend(self.replaced_notes(old));
+                // In the old one's group too, at its edge as well.
+                for g in self.parts.iter_mut().flat_map(|p| &mut p.groups).filter(|g| g.entries.contains(&old)) {
+                    g.entries.push(n);
+                }
                 self.remove(old, false)?;
             }
             Ok(())

@@ -186,6 +186,8 @@ jobs:
           staged=$(find build-release/dmg -maxdepth 2 -name 'Oscairn.*' -prune | wc -l | tr -d ' ')
           codesign --verify --deep --strict /Applications/Oscairn.app
           [ "$(installed)" = "$staged" ] || { echo "::error::$(installed) of $staged bundles were installed"; exit 1; }
+          # A VST3 host's own search of the system's plugin folders finds it.
+          build-release/validator-build/bin/Debug/validator -list | grep -F /Library/Audio/Plug-Ins/VST3/Oscairn.vst3
           if [ -e "build-release/dmg/DAW Plugins/Oscairn.vst3" ]; then
             "$uninstall" vst3
             [ ! -e /Library/Audio/Plug-Ins/VST3/Oscairn.vst3 ]
@@ -193,6 +195,11 @@ jobs:
           fi
           "$uninstall" all
           [ "$(installed)" = 0 ]
+
+      # The same from the tarball as a user unpacks it, into a home folder of its own.
+      - name: Install, change the formats and remove with the tarball's script
+        if: matrix.kind == 'linux'
+        run: tools/installer/check-linux-release.sh build-release/*.tar.gz build-release/validator-build/bin/Debug/validator
 
       # The FANTOM-0 bundle ---------------------------------------------------------------------
       # Buildroot's toolchain and packages in the builder container (os/fantom-bundle.sh). What a run

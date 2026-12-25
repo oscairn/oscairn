@@ -55,4 +55,9 @@ uninstaller, pass a sign tool (the top of the script).
 `tools/installer/test_installers.py` runs the scripts on small stand-ins in a scratch folder: the Linux script on
 Linux and macOS, and on macOS the pkg (its choices, what goes where) and the uninstaller. It is the ctest
 `desktop-installers`. With `--setup` it installs, changes and uninstalls with the real Windows setup; the Windows CI job does
-that. The release workflow installs the real pkg on its runner and removes it again.
+that.
+
+The release workflow installs what it built, on its runner. The macOS job installs the pkg, looks for the VST3 as a
+host does, then removes one format and everything. The Linux jobs run `tools/installer/check-linux-release.sh` on the
+tarball: every format, each alone, and none, in a scratch home folder, with Steinberg's validator as the host that
+searches for the VST3 and loads it.

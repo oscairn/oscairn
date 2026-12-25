@@ -25,13 +25,16 @@ use std::os::raw::c_void;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::thread::{self, JoinHandle, Thread};
 
-/// `LV2_Worker_Status` (`lv2/worker/worker.h`).
-#[repr(C)]
+/// `LV2_Worker_Status` (`lv2/worker/worker.h`): a number, not a Rust enum, as a plugin may answer one the header does not name.
+#[repr(transparent)]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum LV2_Worker_Status {
-    Success = 0,
-    ErrUnknown = 1,
-    ErrNoSpace = 2,
+pub struct LV2_Worker_Status(pub u32);
+
+#[allow(non_upper_case_globals)]
+impl LV2_Worker_Status {
+    pub const Success: Self = Self(0);
+    pub const ErrUnknown: Self = Self(1);
+    pub const ErrNoSpace: Self = Self(2);
 }
 
 /// `LV2_Worker_Respond_Function`.

@@ -4,7 +4,8 @@
 //!
 //! From the UI: `{"bar": 48}` its top bar's height in pixels, `{"fps": 30}` the profile's frame rate (0: the display's),
 //! `{"front": 3}` the app surface to show (0: the UI alone), `{"key": "up"}` a panel control for the app in front.
-//! To the UI, whenever it changes: `{"front": 3, "apps": [{"id": 3, "title": "Stepper"}]}`.
+//! To the UI, whenever it changes: `{"front": 3, "apps": [{"id": 3, "title": "Stepper", "pid": 812}]}`;
+//! `pid` is the process that made the window's connection, as the kernel says (0: unknown), never the app's own word.
 
 use serde_json::{json, Value};
 
@@ -34,8 +35,8 @@ pub fn read(message: &[u8]) -> Asked {
     }
 }
 
-pub fn apps(front: u32, apps: &[(u32, String)]) -> Vec<u8> {
-    let list: Vec<Value> = apps.iter().map(|(id, title)| json!({"id": id, "title": title})).collect();
+pub fn apps(front: u32, apps: &[(u32, String, i32)]) -> Vec<u8> {
+    let list: Vec<Value> = apps.iter().map(|(id, title, pid)| json!({"id": id, "title": title, "pid": pid})).collect();
     json!({"front": front, "apps": list}).to_string().into_bytes()
 }
 
@@ -69,7 +70,7 @@ mod tests {
         assert_eq!(title("Step\nper\u{7}"), "Stepper");
         assert_eq!(title(&"x".repeat(9999)).len(), 60);
         assert_eq!(title(" \n "), "App");
-        let told: Value = serde_json::from_slice(&apps(2, &[(2, "a\"b".into())])).unwrap();
-        assert_eq!(told, json!({"front": 2, "apps": [{"id": 2, "title": "a\"b"}]}));
+        let told: Value = serde_json::from_slice(&apps(2, &[(2, "a\"b".into(), 812)])).unwrap();
+        assert_eq!(told, json!({"front": 2, "apps": [{"id": 2, "title": "a\"b", "pid": 812}]}));
     }
 }

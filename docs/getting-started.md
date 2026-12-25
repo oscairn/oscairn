@@ -122,10 +122,11 @@ with. Without it a new instance is silent:
 
 ## On a device
 
-Oscairn runs on a Roland FANTOM-07, beside Roland's own system and without replacing its firmware. There is no
-installer yet: it takes root access to the keyboard and steps done by hand, at your own risk. Read [supported
-devices](supported-devices.md#roland-fantom-06--07-and--08) first, then
-[bringing up a fresh unit](fantom-0.md#bringing-up-a-fresh-unit).
+Oscairn runs on a Roland FANTOM-07, beside Roland's own system and without replacing its firmware. Read
+[supported devices](supported-devices.md#roland-fantom-06--07-and--08) first. A
+[USB installer](devices/roland-fantom-0/usb-install.md) is built but not yet run on a keyboard, and no release holds
+it yet; until then it takes root access and steps done by hand ([bringing up a fresh
+unit](fantom-0.md#bringing-up-a-fresh-unit)). Either way it is at your own risk.
 
 To see Oscairn boot as a device does, without one, run the [Linux image](../os/README.md) in QEMU.
 

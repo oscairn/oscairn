@@ -29,7 +29,8 @@ image is built for the Cortex-A53. See [running on a KICK](../docs/kick.md).
 - Oscairn: the core, the CLAP plugins in `/usr/lib/clap`, `oscairn-render`, the engine as
   `/usr/bin/oscairn-engine` (`BR2_PACKAGE_OSCAIRN_ENGINE`: the audio device library (cpal, midir) on ALSA, no X11); the desktop app
   is `oscairn-ui` alone (it starts an engine only on a computer, never on an image), and
-  `BR2_PACKAGE_OSCAIRN_STANDALONE` brings the engine, the themes and X.org.
+  `BR2_PACKAGE_OSCAIRN_STANDALONE` brings the engine and the themes. No image has X.org: the UI draws
+  without it, and the keymaps it reads (`xkeyboard-config`'s, in `/usr/share/X11/xkb`) come with `BR2_PACKAGE_OSCAIRN_UI`.
 - The session (`board/common/session`): at boot, `/etc/init.d/S95oscairn` starts
   `/usr/libexec/oscairn-session`, which raises the locked-memory limit (`RLIMIT_MEMLOCK`) to
   unlimited for the engine and its workers, starts the engine (restarted if it exits) and the
@@ -42,6 +43,9 @@ image is built for the Cortex-A53. See [running on a KICK](../docs/kick.md).
   screen layout, starting at Home, and asks for 128-frame audio blocks). Logs: `/var/log/oscairn-engine.log` and
   `/var/log/oscairn-ui.log`, which lead to rings in RAM ([RFC 0038](../docs/rfcs/0038-diagnostics-backup-and-reset.md#built-logs-the-screen-and-the-support-file));
   warnings and errors are kept in `Logs/system.log` in the data folder. X.org is still built into the image, unused. Without a display it runs [headless](#headless).
+  F10 held at power-on puts the settings back ([RFC 0038](../docs/rfcs/0038-diagnostics-backup-and-reset.md#as-built)); a board names its own
+  key in `/etc/default/oscairn` (`OSCAIRN_RESET_KEY_DEVICE`, the input device's name, and `OSCAIRN_RESET_KEY`, the key's code) or has none.
+  One on GPIO needs `CONFIG_INPUT_KEYBOARD`, which `board/common/linux.fragment` turns off, and the kernel's `gpio-keys` driver.
 - HTTPS for package repositories: Mbed TLS, libcurl built against it, `ca-certificates`, and
   the `curl` tool for development ([RFC 0039](../docs/rfcs/0039-network-security.md#progress)).
 - Sound through ALSA. The QEMU image uses the kernel's dummy sound card, which plays
@@ -72,7 +76,7 @@ and the panel). MIDI inputs and the panel play it as they would under the app; n
 shown. A display that appears later is not picked up: the app starts only when the session does
 (`/etc/init.d/S95oscairn restart`, or a reboot).
 
-A profile with no screen leaves X and the app out of the image altogether
+A profile with no screen leaves the app out of the image altogether
 (`check-image-profile.py`), so `BR2_PACKAGE_OSCAIRN_ENGINE` without
 `BR2_PACKAGE_OSCAIRN_STANDALONE` gives the engine on its own.
 
@@ -90,8 +94,8 @@ has run headless: whether the EVK's HDMI bridge reports no monitor as `disconnec
 ## Changing the UI later
 
 The images' UI is the Rust UI (`BR2_PACKAGE_OSCAIRN_UI`, started by the session in the
-`board/common/session` overlay). X11 is confined to the `BR2_PACKAGE_OSCAIRN_STANDALONE` option
-(its X11, ALSA and font dependencies), which no session uses now.
+`board/common/session` overlay). No image has X11: the server, its drivers and its libraries are out of
+every configuration, and the image check fails one that brings them back.
 
 A device UI built another way (for example Qt or Slint drawing directly to the display
 through DRM/KMS) is a new package and a new session overlay; the core, plugins, kernel and
@@ -181,7 +185,9 @@ os/build.sh cve oscairn_fantom_bundle_defconfig        # build-os/cve/<defconfig
 It matches the image's packages, by version, with the NVD's database (4 GB, cloned on the first run)
 through Buildroot's `cve-check`, and lists what affects them, the worst first. The Image CVEs workflow
 runs it for the images every Monday. It cannot see inside the `oscairn` package: the vendored libraries
-(each `upstream.json` names its version) and the crates are not checked.
+(each `upstream.json` names its version) are not checked. The crates are, by a job of their own in that
+workflow: `cargo audit` holds each `Cargo.lock` against the RustSec database and fails on an advisory. One
+that cannot reach us goes in `.cargo/audit.toml` with the reason. By hand: `cargo audit --file core/Cargo.lock`.
 
 A CVE that a patch fixes, or that cannot apply, goes in the package's `<PKG>_IGNORE_CVES` with the
 reason in a comment. What counts is what is reachable: the kernel's USB, the TLS library, and whatever
@@ -239,7 +245,7 @@ build, so a mismatch fails the build. For each feature, from the profile:
 
 | Feature | Declared by | Declared: the image must have | Not declared: the image must not have |
 | --- | --- | --- | --- |
-| Display | `screens` | `BR2_PACKAGE_OSCAIRN_STANDALONE`, the Rust UI (`BR2_PACKAGE_OSCAIRN_UI`); DRM, fbdev emulation, `/dev/fb` | those options, X.org; DRM, framebuffers; `Oscairn`, `Xorg`, `libX11`, the themes, `oscairn-ui`, `oscairn-compositor`, any file naming `libX11.so` |
+| Display | `screens` | `BR2_PACKAGE_OSCAIRN_STANDALONE`, the Rust UI (`BR2_PACKAGE_OSCAIRN_UI`); DRM, fbdev emulation, `/dev/fb`; the keymaps the UI reads (`/usr/share/X11/xkb`) | those options; DRM, framebuffers; the themes, `oscairn-ui`, `oscairn-compositor`, any file naming `libX11.so` |
 | Touch | a screen's `touch` | `CONFIG_INPUT_TOUCHSCREEN` | the same |
 | Bluetooth | `bluetooth` (RFC 0036) | `BR2_PACKAGE_OSCAIRN_BLUETOOTH` (not built yet), `CONFIG_BT` | BlueZ, BlueALSA; `CONFIG_BT`; `bluetoothd`, BlueALSA's files, `libbluetooth`, Bluetooth firmware, any file naming `libbluetooth.so` |
 | Wi-Fi | `network.wifi` | `CONFIG_CFG80211` | `wpa_supplicant`, iwd, hostapd, iw, wireless tools, the regulatory database; `cfg80211`, `mac80211`; their files and Wi-Fi firmware |
@@ -247,13 +253,17 @@ build, so a mismatch fails the build. For each feature, from the profile:
 | Battery | `power.battery` | `CONFIG_POWER_SUPPLY` | any `CONFIG_BATTERY_*` or `CONFIG_CHARGER_*` |
 | USB device | `midi.usbDevice` | `BR2_PACKAGE_OSCAIRN_USB_GADGET`; the gadget with configfs MIDI and UAC2 | that option; `CONFIG_USB_GADGET` |
 | USB host | `midi.usbHost` | `CONFIG_USB`, USB audio and MIDI | `CONFIG_USB` |
-| Roland panel and keys | `panel.protocol` `roland-i2c-slave` or `keyboard.protocol` `roland-bmc-stock` (the FANTOM-07) | `BR2_PACKAGE_OSCAIRN_ROLAND_FANTOM0` (CMake's `OSCAIRN_ROLAND_FANTOM0`) | that option; `oscairn-panel-holder`, `oscairn-panel-dump`, `/usr/share/oscairn/panels`, `oscairn-key-held`, `oscairn-control-request`, `oscairn-tickgen-reset`, `oscairn-update`, `oscairn-fantom-start`, `-stop`, `-boot`, `-restart` and `-update` (all but `oscairn-update` from `devices/roland-fantom0/`) |
+| Roland panel and keys | `panel.protocol` `roland-i2c-slave` or `keyboard.protocol` `roland-bmc-stock` (the FANTOM-07) | `BR2_PACKAGE_OSCAIRN_ROLAND_FANTOM0` (CMake's `OSCAIRN_ROLAND_FANTOM0`) | that option; `oscairn-panel-holder`, `oscairn-panel-dump`, `/usr/share/oscairn/panels`, `oscairn-control-request`, `oscairn-tickgen-reset`, `oscairn-update`, `oscairn-fantom-start`, `-stop`, `-boot`, `-restart` and `-update` (all but `oscairn-update` from `devices/roland-fantom0/`) |
 | Camera | `camera` (none yet) | `CONFIG_MEDIA_SUPPORT` | the media subsystem, libcamera, libv4l |
+
+No image, with a screen or without, may have X.org: `BR2_PACKAGE_XORG7` or an X server set, or `Xorg` or
+`libX11` in the target, fails the check.
 
 At build time it reads Buildroot's `.config`, the kernel's resolved `.config` and the target
 folder. An image without a kernel of its own (a root filesystem for a chroot on another system's
-kernel) has no kernel config to check, and needs no `BR2_PACKAGE_OSCAIRN_USB_GADGET`: the kernel
-it runs on decides.
+kernel) has no kernel config to check: the kernel it runs on decides. It sets
+`BR2_PACKAGE_OSCAIRN_USB_GADGET` all the same, for the engine's part (CMake's
+`OSCAIRN_USB_GADGET`).
 
 `os/scripts/test_image_profile.py` (the `image-profile-consistency` test in the CMake
 build) checks every product defconfig against its profile from the Buildroot options alone, and
@@ -348,7 +358,9 @@ like is in `build-os/test/audio-cores.txt`.
 **Memory cgroups** ([RFC 0025](../docs/rfcs/0025-resource-budgets.md#linux)): on every image, with audio
 cores or not, the session enables the memory controller and makes two subtrees: `oscairn-audio`
 (the partition above, where there is one) for `engine/` and `workers/<pid>`, and `oscairn` for `shell/`
-(the UI) and `apps/<app>`. `os/build.sh test` checks who is in them and what they are promised;
+(the UI) and `apps/<app>`. It then turns on compressed swap (zram, half the RAM's size) for the apps alone:
+the engine, its workers, the UI and, in `oscairn-session`, the session's own processes may not swap.
+`os/build.sh test` checks who is in them, what they are promised and that only a stand-in app's memory is swapped;
 `os/scripts/memory-floor-qemu.py` runs `hosts/engine/tests/memory_floor.py` in the image at 4 GiB:
 memory filled, apps launched up to the floor, no process killed.
 

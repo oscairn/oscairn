@@ -121,11 +121,12 @@ struct Folder {
 impl Source for Folder {
     fn read(&mut self, path: &str, max_bytes: u64) -> Result<Vec<u8>, String> {
         let file = self.local(path)?;
-        let size = std::fs::metadata(&file).map_err(|_| bad(&format!("no {path} in {}", self.root.display())))?.len();
-        if size > max_bytes {
+        let m = std::fs::metadata(&file).map_err(|_| bad(&format!("no {path} in {}", self.root.display())))?;
+        if m.len() > max_bytes {
             return Err(bad(&format!("{path} is too large")));
         }
-        std::fs::read(&file).ok().filter(|b| b.len() as u64 == size).ok_or_else(|| bad(&format!("{path} cannot be read")))
+        // A pipe or a device says 0 bytes and never ends.
+        super::info::read_bounded(&file, max_bytes).ok().filter(|b| b.len() as u64 == m.len()).ok_or_else(|| bad(&format!("{path} cannot be read")))
     }
     fn fetch(&self, sha256: &str, size: u64, to: &Path, here: &mut dyn FnMut(u64)) -> Result<(), String> {
         let file = self.local(&blob_path(sha256))?;
@@ -1192,6 +1193,25 @@ fn kept(source: &mut dyn Source, root: &Value, index: &Index, cached: &Path, nam
 #[allow(clippy::unwrap_used, clippy::indexing_slicing)]
 mod tests {
     use super::*;
+
+    /// A pipe (or a device) in a repository's folder says it holds 0 bytes, and reading it never ends.
+    #[cfg(unix)]
+    #[test]
+    #[allow(unsafe_code)]
+    fn a_repositorys_file_that_is_no_file_is_refused() {
+        let root = std::env::temp_dir().join(format!("oscairn-no-file-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        let pipe = std::ffi::CString::new(root.join("repository.sig").into_os_string().into_encoded_bytes()).unwrap();
+        // Not the mkfifo program: a process started here holds the other tests' sockets for a moment.
+        // SAFETY: a NUL-terminated path, read during the call.
+        assert_eq!(unsafe { libc::mkfifo(pipe.as_ptr(), 0o600) }, 0);
+        let (told, answer) = std::sync::mpsc::channel();
+        let mut folder = Folder { root: root.clone() };
+        std::thread::spawn(move || told.send(folder.read("repository.sig", 4096).is_err()));
+        assert_eq!(answer.recv_timeout(std::time::Duration::from_secs(5)), Ok(true));
+        std::fs::remove_dir_all(&root).unwrap();
+    }
 
     #[test]
     fn a_connection_lost_midway_keeps_what_came_and_resumes() {

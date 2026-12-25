@@ -290,7 +290,7 @@ jobs:
           echo "sign=$SIGN" >> "$GITHUB_OUTPUT"
           if [ "$SIGN" != true ]; then
             echo "::notice::$TARGET: no upgrade build (no OSCAIRN_UPDATE_KEY secret); only the install bundle is made"
-            echo "$TARGET: **no upgrade build** (no OSCAIRN_UPDATE_KEY secret). Only the install bundle is in the artifact." >> "$GITHUB_STEP_SUMMARY"
+            echo "$TARGET: **no upgrade build** (no OSCAIRN_UPDATE_KEY secret), and so no USB installer. Only the install bundle is in the artifact." >> "$GITHUB_STEP_SUMMARY"
           fi
 
       # Built before the step that has the key, so that no crate's build script runs with it.
@@ -320,14 +320,38 @@ jobs:
             "build-release/upgrade/oscairn-$DEVICE.oupdate" "system=$BUNDLE"
           echo "$VERSION" > "build-release/upgrade/oscairn-$DEVICE.release"
 
+      # The USB installer (docs/releasing.md "The FANTOM-0's USB installer"), made from the signed upgrade above. The
+      # passphrase of the keyboard's update mode is Roland's, so it is a secret here and never in the repository.
+      - name: USB installer
+        if: matrix.kind == 'fantom' && steps.upgrade.outputs.sign == 'true'
+        env:
+          PASSPHRASE: ${{ secrets.OSCAIRN_FANTOM_USB_PASSPHRASE }}
+          PUBLIC_KEY: ${{ vars.OSCAIRN_UPDATE_PUBLIC_KEY }}
+          DEVICE: ${{ matrix.device }}
+          VERSION: ${{ steps.collect.outputs.version }}
+        run: |
+          if [ -z "$PASSPHRASE" ] || [ -z "$PUBLIC_KEY" ]; then
+            echo "::notice::$TARGET: no USB installer (it needs the OSCAIRN_FANTOM_USB_PASSPHRASE secret and the OSCAIRN_UPDATE_PUBLIC_KEY variable)"
+            echo "$TARGET: **no USB installer** (no OSCAIRN_FANTOM_USB_PASSPHRASE secret or no OSCAIRN_UPDATE_PUBLIC_KEY variable)." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          umask 077
+          trap 'rm -f "$RUNNER_TEMP/usb.pass"' EXIT
+          printf '%s\n' "$PASSPHRASE" > "$RUNNER_TEMP/usb.pass"
+          name=oscairn-$VERSION-$TARGET-usb
+          python3 -I devices/roland-fantom0/usb-installer/build.py --oscairn-sign "$RUNNER_TEMP/sign/release/oscairn-sign" \
+            --update "build-release/upgrade/oscairn-$DEVICE.oupdate" --key "$PUBLIC_KEY" \
+            --passphrase-file "$RUNNER_TEMP/usb.pass" --out "$RUNNER_TEMP/$name"
+          mv "$RUNNER_TEMP/$name.zip" build-release/
+
       # All ---------------------------------------------------------------------------------------
       - name: Check the tag names this version
         if: needs.plan.outputs.publish == 'true'
         run: |
           set -e
-          files=$(find build-release -maxdepth 1 '(' -name '*.dmg' -o -name '*.pkg' -o -name '*.tar.gz' -o -name '*.tar' ')')
+          files=$(find build-release -maxdepth 1 '(' -name '*.dmg' -o -name '*.pkg' -o -name '*.tar.gz' -o -name '*.tar' -o -name '*.zip' ')')
           for f in $files; do
-            case $f in (*"${TAG#v}"*) ;; (*) echo "::error::$f does not carry the version of $TAG"; exit 1;; esac
+            case $f in (*-"${TAG#v}-$TARGET"[-.]*) ;; (*) echo "::error::$f does not carry the version of $TAG"; exit 1;; esac
           done
         env:
           TAG: ${{ needs.plan.outputs.tag }}
@@ -335,7 +359,7 @@ jobs:
       - name: SHA-256 sums
         run: |
           mkdir dist
-          cp build-release/*.dmg build-release/*.pkg build-release/*.tar.gz build-release/*.tar dist/ 2>/dev/null || true
+          cp build-release/*.dmg build-release/*.pkg build-release/*.tar.gz build-release/*.tar build-release/*.zip dist/ 2>/dev/null || true
           cd dist
           [ ! -d ../build-release/upgrade ] || cp ../build-release/upgrade/* .
           [ -n "$(ls)" ] || { echo "::error::no files were built"; exit 1; }

@@ -427,6 +427,11 @@ set(OSCAIRN_PLUGIN_CHECK "${control_cargo_dir}/release/oscairn-plugin-check${CMA
 add_test(NAME control-plugin-check-note-effect COMMAND "${OSCAIRN_PLUGIN_CHECK}" $<TARGET_FILE:oscairn_transpose> org.oscairn.transpose effect)
 # A note effect's edit is checked by the notes it sends (here transposed a fourth), as it makes no sound.
 add_test(NAME control-plugin-check-note-effect-edit COMMAND "${OSCAIRN_PLUGIN_CHECK}" $<TARGET_FILE:oscairn_transpose> org.oscairn.transpose effect --param 1=5)
+# A sequencer makes its own notes from the transport (#827); one of its steps' notes edited changes them, and a step's lock,
+# which is no note, does not: every render starts at the same beat.
+add_test(NAME control-plugin-check-sequencer COMMAND "${OSCAIRN_PLUGIN_CHECK}" $<TARGET_FILE:oscairn_step_sequencer> org.oscairn.step-sequencer effect --param 200=50)
+add_test(NAME control-plugin-check-sequencer-same COMMAND "${OSCAIRN_PLUGIN_CHECK}" $<TARGET_FILE:oscairn_step_sequencer> org.oscairn.step-sequencer effect --param 300=0.5)
+set_tests_properties(control-plugin-check-sequencer-same PROPERTIES PASS_REGULAR_EXPRESSION "FAIL: the edit changes the notes it sends" FAIL_REGULAR_EXPRESSION ": 0 note ons out")
 # clap.render: a plugin that renders differently unless told offline (KICK_FIXTURE_RENDER_DRIFT) passes because the check tells it
 # offline, and says so; one with a hard real-time requirement is rendered in real time, and says so.
 add_test(NAME control-plugin-check-render-offline COMMAND "${OSCAIRN_PLUGIN_CHECK}" $<TARGET_FILE:kick-clap-fixture-normal> org.kick.test.synth synth)
@@ -463,7 +468,8 @@ if(OSCAIRN_UI AND OSCAIRN_UI_WIDGETS AND NOT CMAKE_CROSSCOMPILING)
 endif()
 add_test(NAME control-plugin-check-audio-effect COMMAND "${OSCAIRN_PLUGIN_CHECK}" ./$<TARGET_FILE_NAME:oscairn-test-delay> org.oscairn.delay effect
     WORKING_DIRECTORY $<TARGET_FILE_DIR:oscairn-test-delay>)
-set_tests_properties(control-plugin-check-note-effect control-plugin-check-note-effect-edit control-plugin-check-audio-effect PROPERTIES TIMEOUT 60)
+set_tests_properties(control-plugin-check-note-effect control-plugin-check-note-effect-edit control-plugin-check-sequencer control-plugin-check-sequencer-same
+    control-plugin-check-audio-effect PROPERTIES TIMEOUT 60)
 # RFC 0043 step 5: --state-from, the machine check of a publisher's claim, on the test synth at versions 1 and 2:
 # a version 2 that reads 1's state passes; one that reads a parameter differently fails naming it; one that sounds
 # different fails without --sound-changes and passes, reporting it, with; one with other ports fails naming them.

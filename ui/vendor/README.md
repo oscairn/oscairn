@@ -48,7 +48,23 @@ on devices (`ui/Cargo.toml`'s feature `kms`, through `[patch.crates-io]`).
     at most one refresh and only when frames follow closer than a refresh after a present.
     `ui/src/tests.rs` renders by `age.rs` on any computer; the rest is compiled only for Linux.
 
-To move to a newer Slint: vendor the new release's crate the same way, apply the patch (or
+## i-slint-renderer-software 1.18.1
+
+Slint's software renderer, which draws every window of the UI, on a computer and on a device.
+
+- **Origin:** crates.io, `i-slint-renderer-software` 1.18.1
+  (`https://static.crates.io/crates/i-slint-renderer-software/i-slint-renderer-software-1.18.1.crate`,
+  SHA-256 `2f8c641e138a2cc96537cac4481f5c7c8bb8dcc66d09acaed269329c8738628a`), from the same commit as
+  the backend, `internal/renderers/software`. Every file is as published except `lib.rs`.
+- **License:** as the backend's (its `Cargo.toml`; the texts in `LICENSES/`).
+- **The patch:** `text-repaint.patch` (apply with `patch -p1` inside the crate's folder), in `lib.rs`'s
+  `draw_text`: the renderer reads the text and its link color itself (#829). Upstream's 1.18 depends on
+  them only through the text's entry in the store of shaped texts, and past 1,024 entries that store
+  drops those not used in the last two frames, the dependency with them: a text of a fixed size that had stood
+  still then kept its old words on the screen until something else repainted its place. Slint 1.19 keeps
+  the dependency when it sweeps, so this crate can go once the UI moves there.
+
+To move to a newer Slint: vendor the new release's KMS backend the same way, apply its patch (or
 redo it by hand), update the version, hash and commit above and the `=` versions in
 `ui/Cargo.toml`.
 </content>

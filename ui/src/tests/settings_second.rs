@@ -793,7 +793,8 @@ fn a_factory_reset_is_asked_first_and_everything_twice() {
         r.press_row("Factory reset");
         r.answer_notice("Erase everything");
         let (title, message, choices) = r.notice.clone().expect("asked again");
-        assert_eq!((title.as_str(), choices.as_slice()), ("Erase everything?", ["Cancel", "Erase everything"].map(String::from).as_slice()));
+        assert_eq!((title.as_str(), choices.as_slice()), ("Erase everything?", ["Cancel", "Hold 3 seconds to erase"].map(String::from).as_slice()));
+        assert_eq!(r.c.take_notice_hold(), Some(1), "its answer is held");
         assert!(message.contains("cannot be undone") && message.contains("not securely erased"), "{message}");
         r.answer_notice("Cancel");
         assert!(r.e.calls.is_empty() && r.notice.is_none(), "nothing is asked of the engine until it is confirmed: {:?}", r.e.methods());
@@ -816,7 +817,7 @@ fn a_factory_reset_is_asked_first_and_everything_twice() {
 
         r.press_row("Factory reset");
         r.answer_notice("Erase everything");
-        r.answer_notice("Erase everything");
+        r.answer_notice("Hold 3 seconds to erase"); // held: tests/settings_shell.rs
         assert_eq!(r.e.called("system.reset").last(), Some(&json!({"set": "everything"})));
         assert!(info(r.ui()).join(" ").contains("Everything of yours is erased"), "{:?}", info(r.ui()));
         r.press_row("Factory reset");

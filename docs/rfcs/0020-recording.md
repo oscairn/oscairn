@@ -15,8 +15,7 @@ and parts ([RFC 0011](0011-performance-ui-and-editors.md)), the event timeline o
 
 Checked when built and tested; the sections below say how.
 
-- [x] 1. Capture core ([status](#step-1-status); `bext`, RF64, cue points and journal repair
-  not yet)
+- [x] 1. Capture core ([status](#step-1-status); `bext`, cue points and journal repair not yet)
 - [x] 2. Parts and notes ([status](#step-2-status); more MIDI messages into the graph not yet)
 - [x] 3. Retroactive capture and sync ([status](#step-3-status); punch on the transport, stopping on
   a bar line and the measurements on the target not yet)
@@ -586,8 +585,11 @@ Decisions made while building it:
 - **The takes list** was this engine run's; step 4 adds the takes found by scanning
   `recordings/`.
 
-Not built yet: the `bext` chunk, RF64 past 4 GiB (sizes saturate there today), cue points for
-overruns, the journal and header repair at startup, the drive's measured write rate, and a take's channel
+RF64 past 4 GiB is built (#875): the reserved chunk becomes `ds64` at the header update after the
+file passes the limit, playback and the audio extractor read it, and an unfinished take is as
+readable past 4 GiB as before it.
+
+Not built yet: the `bext` chunk, cue points for overruns, the journal and header repair at startup, the drive's measured write rate, and a take's channel
 counts reported when a replacement changes them (extra channels are dropped, missing ones
 silent, as the RFC says, but not reported).
 

@@ -513,6 +513,10 @@ impl Session {
 
     pub(super) fn service_recording(&mut self) {
         self.recording.recorder.service();
+        // A take that ended (a stop, an error, a set length) follows no edit: its taps go now, not at the next edit, and
+        // with the last gone the wires are no longer compared on every pass (issue 876).
+        let recorder = &self.recording.recorder;
+        self.recording.record_taps.retain(|(take, _)| recorder.fed(*take));
         // The panel's record lamp (issue 345): off when a take ends any way (a stop, an error, a set length), and set once on
         // startup, so one left lit by an engine before a restart goes off.
         let recording = self.recording.recorder.recording() != 0;
@@ -614,6 +618,11 @@ impl Session {
         self.recording.recorder.set_retro(seconds, &compiled)?;
         self.recording.retro_taps = if seconds > 0.0 { taps } else { Vec::new() };
         Ok(())
+    }
+
+    /// For tests: the takes whose taps are kept to follow edits.
+    pub fn record_taps_kept(&self) -> usize {
+        self.recording.record_taps.len()
     }
 
     /// The recorder, for tests: its memory and the take recording (`Session::recorder`).

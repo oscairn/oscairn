@@ -539,6 +539,9 @@ pub fn start(id: usize, ui: &Shell, socket: PathBuf, profile: &Profile, post: im
     ui.on_key_released(move |text| {
         with_app(id, |a| {
             let _ = a.on_piano(|p| p.typed(&text, false));
+            if matches!(nav::from_key(&text), Some(Action::Confirm(_))) {
+                a.notice_release();
+            }
         })
     });
     let keys = ui.global::<PianoState>();
@@ -684,12 +687,14 @@ pub fn start(id: usize, ui: &Shell, socket: PathBuf, profile: &Profile, post: im
     ui.global::<crate::LibraryState>().on_view_toggled(move || with_app(id, |a| a.on_library(|l| l.toggle_bubbles())));
     ui.global::<crate::LibraryState>().on_compact_toggled(move || with_app(id, |a| a.on_library(|l| l.toggle_compact())));
     ui.global::<crate::LibraryState>().on_search_cleared(move || with_app(id, |a| a.on_library(|l| l.clear_search())));
-    ui.global::<crate::LibraryState>().on_side_tapped(move |i| with_app(id, |a| a.on_library(|l| l.side_tap(i))));
+    ui.global::<crate::LibraryState>().on_side_tapped_at(move |x, y| with_app(id, |a| a.on_library(|l| l.side_tap(x, y))));
     ui.global::<crate::LibraryState>().on_side_scrolled(move |first| with_app(id, |a| a.on_library(|l| l.side_scroll_to(first))));
     ui.global::<crate::LibraryState>().on_side_resized(move || with_app(id, |a| a.on_library(|l| l.show())));
     ui.global::<crate::SettingsState>().on_show_page(move |i| with_app(id, |a| a.on_settings(|s| s.tap_page(i.max(0) as usize))));
     let notice = ui.global::<crate::NoticeState>();
     notice.on_tapped(move |i| with_app(id, |a| a.notice_tap(i.max(0) as usize)));
+    notice.on_pressed(move || with_app(id, |a| a.notice_press()));
+    notice.on_released(move || with_app(id, |a| a.notice_release()));
     notice.on_close(move || with_app(id, |a| a.notice_act(Action::Cancel(None))));
     notice.on_scrolled(move |first| with_app(id, |a| a.notice_scroll_to(first)));
     notice.on_resized(move || with_app(id, |a| a.notice_reshown()));
@@ -879,6 +884,7 @@ pub fn attach_compositor(socket: std::os::unix::net::UnixDatagram, frame_rate: u
             a.compositor = c;
             a.compositor.frame_rate(frame_rate);
             a.tell_bar();
+            a.show_home(); // the installed apps can be shown now
         });
     });
     done
@@ -1028,6 +1034,12 @@ pub fn recorder_start_dir(dir: PathBuf) {
     with_app(0, |a| a.recorder.set_start(dir))
 }
 
+/// Tests: the Library asks `app` to take a Performance.
+#[cfg(test)]
+pub fn library_asks(app: crate::apps::Manifest) {
+    with_app(0, |a| a.on_library(|l| l.ask_test(app)))
+}
+
 /// Tests: the folder the Library's file chooser starts in.
 #[cfg(test)]
 pub fn library_files_dir(dir: PathBuf) {
@@ -1129,6 +1141,7 @@ impl App {
                 self.last_other = None;
                 self.pending_status = None;
                 self.totals.forget();
+                self.notice_release(); // its button's release would not be heard
                 // A new connection has no subscription; controls.changed joins the first one when it is followed
                 // (a live screen, or the control popup on, issue #513), and its first message is not shown.
                 self.subscribed_controls = follows(self.screen, self.popup_on);
@@ -1285,6 +1298,9 @@ impl App {
                     }
                     for action in actions {
                         self.act(action);
+                    }
+                    if self.totals.take_release() {
+                        self.notice_release();
                     }
                     for button in self.totals.take_recalls() {
                         self.recall(button);
@@ -1573,17 +1589,14 @@ impl App {
                 if e.code == BUSY && matches!(request, Request::Info | Request::Graph) {
                     self.stale = true;
                 }
+                if matches!(request, Request::Save) && self.quit == Quit::Saving {
+                    self.quit = Quit::Idle; // a failed save keeps the window, one the connection dropped under too
+                }
                 match request {
                     // The engine does not answer: nothing is asked (as before opening another Performance).
                     Request::Quit => self.quit_now(),
-                    Request::Save if e.code == BUSY => {
-                        self.quit = Quit::Idle;
-                        self.say(&e.message)
-                    }
-                    Request::Save if e.code != 0 => {
-                        self.quit = Quit::Idle; // a failed save keeps the window
-                        self.say(&format!("Not saved: {}", e.message))
-                    }
+                    Request::Save if e.code == BUSY => self.say(&e.message),
+                    Request::Save if e.code != 0 => self.say(&format!("Not saved: {}", e.message)),
                     Request::RecordDo(what) if e.code != 0 => {
                         self.say(&format!("{}: {}", if what == "capture" { "Not captured" } else { "Not recorded" }, e.message));
                         self.ask(Request::Record, "record.get");
@@ -1615,8 +1628,8 @@ impl App {
             }
             Request::ReloadCheck => {
                 if r["unsaved"] == true {
-                    self.reload_asking = true;
                     self.open_notice(self.screen, "Reload fresh?", "Your unsaved changes will be lost.", &["Reload", "Cancel"]);
+                    self.reload_asking = true;
                 } else {
                     self.send(Request::Reload, "performance.reload", json!({}));
                 }
@@ -1635,8 +1648,8 @@ impl App {
             Request::Quit => {
                 if r["unsaved"] == true {
                     let name = r["name"].as_str().filter(|n| !n.is_empty()).unwrap_or("Untitled");
-                    self.quit = Quit::Asking;
                     self.open_notice(self.screen, &format!("Save changes to {name} before quitting?"), "Your changes will be lost if you don't save them.", &["Save", "Don't Save", "Cancel"]);
+                    self.quit = Quit::Asking;
                 } else {
                     self.quit_now();
                 }
@@ -1855,6 +1868,7 @@ impl App {
         let s = &self.shown;
         match app.id.as_str() {
             _ if !self.home_fault(app).is_empty() => self.home_fault(app).into(),
+            _ if self.unshown(app) => "Cannot be shown on this instrument yet".into(),
             "oscairn.performance" if !s.performance.is_empty() => format!("{}: play or edit it", s.performance),
             "oscairn.library" => match (s.performances, s.sounds) {
                 (Some(p), Some(n)) => library::library_line(s.plugins, p, n),
@@ -2526,7 +2540,9 @@ impl App {
     fn quit_requested(&mut self) {
         if self.quit == Quit::Idle {
             self.quit = Quit::Reading;
-            self.send(Request::Quit, "performance.info", json!({}));
+            if !self.sent(Request::Quit, "performance.info", json!({})) {
+                self.quit_now(); // no engine: nothing to save, and no answer would come
+            }
         }
     }
 
@@ -2551,12 +2567,18 @@ impl App {
     /// already in the library is saved over; else, or as new, the name is asked for on the keyboard.
     fn save(&mut self, as_new: bool) {
         if !as_new && !self.performance_id.is_empty() {
-            return self.send(Request::Save, "library.save", json!({}));
+            return self.send_save(json!({}));
         }
         self.saving = Some(as_new);
         let title = if as_new { "Save As New: the Performance's name" } else { "Save: the Performance's name" };
         let name = self.performance_name.clone();
         self.open_keyboard(self.screen, title, &name);
+    }
+
+    fn send_save(&mut self, params: Value) {
+        if !self.sent(Request::Save, "library.save", params) {
+            self.quit = Quit::Idle; // no engine to save it: the window stays, and closing it again asks again
+        }
     }
 
     /// An action while the top bar has the cursor: it moves along the stops (leaving past the
@@ -2898,6 +2920,7 @@ impl App {
 
     /// A menu over the screen `screen`, which gets what is chosen in it.
     fn open_menu(&mut self, screen: Screen, title: &str, items: Vec<menu::Item>) {
+        self.edit_adds.clear(); // an "+ Add" menu left open is not this one
         if let Some(ui) = self.ui() {
             self.menu = Some((screen, menu::Menu::open(&ui, title, items)));
         }
@@ -3410,7 +3433,7 @@ impl App {
                 if !name.is_empty() {
                     params["name"] = json!(name);
                 }
-                self.send(Request::Save, "library.save", params);
+                self.send_save(params);
             }
             return;
         }
@@ -3552,7 +3575,9 @@ impl App {
         self.close_tempo();
         if let Some((_, k)) = self.keyboard.take() {
             k.close();
-            self.saving = None;
+            if self.saving.take().is_some() && self.quit == Quit::Saving {
+                self.quit = Quit::Idle; // the name never given: the window stays
+            }
             self.on_part(part::Screen::not_entered);
             self.on_sounds(sounds::Screen::not_entered);
             self.on_library(library::Screen::not_entered);

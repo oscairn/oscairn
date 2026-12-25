@@ -86,6 +86,14 @@ impl Screen {
         self.say(format!("Adding {} with {}...", item.title(), offer.label()));
     }
 
+    /// Tests: `app` asked to take a Performance.
+    #[cfg(test)]
+    pub fn ask_test(&mut self, app: crate::apps::Manifest) {
+        self.next_ask += 1;
+        self.asked_apps.insert(self.next_ask, app.name.clone());
+        self.to_apps.push((app, crate::apps::SEND_PERFORMANCE, "p1".into(), self.next_ask));
+    }
+
     /// An app's answer to a request of the screen's (`to_apps`): an empty result is a cancel.
     pub fn app_answered(&mut self, token: u64, answer: Result<String, String>) {
         let Some(name) = self.asked_apps.remove(&token) else { return };

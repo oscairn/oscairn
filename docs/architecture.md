@@ -426,6 +426,11 @@ i.MX8M Mini and the RK3588 both have the USB controllers for it):
   continuously and adaptively to stay in step with the device's audio clock, without drift
   or clicks; the device reports to a computer as the clock master where it can.
 
+The engine's side of a computer's sound arriving is built (#438): the USB audio is an input a Performance can route, and goes
+straight to the main outputs while the Performance playing does not
+([hosts/README.md](../hosts/README.md#audio-device-channels)). Setting the gadget up on a device, the way out to the computer
+and MIDI are not.
+
 ### External controllers and hardware
 
 Other hardware plugged into an Oscairn device works with it, on any device:
@@ -471,8 +476,8 @@ route identities. See [the control contract](control-protocol.md#audio-routing) 
 [device selection](../hosts/README.md#audio-device-channels).
 
 An effect's side input (sidechain) is one of these routes: Part Edit's Sidechain wires a device input
-or another part into it, kept in the Performance as a user wire. An audio input port a device adds
-later (USB audio, #438) shows there with the others.
+or another part into it, kept in the Performance as a user wire. A computer's USB audio (#438) is a
+port of its own there.
 
 ### Physical controls, takeover and direct position access (planned)
 

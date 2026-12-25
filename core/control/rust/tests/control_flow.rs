@@ -162,3 +162,63 @@ fn control_flow() -> Res {
     assert!(contains(&one.notifications(&mut s, 200_000_000), "graph.changed"), "a loaded Performance notifies graph.changed subscribers");
     Ok(())
 }
+
+/// json_rpc.cpp's equivalence: the transport, a note and two parameters set by JSON-RPC on one Session and by the typed
+/// calls on another render the same audio, sample for sample, over uneven blocks, the audio half allocating nothing.
+#[test]
+fn json_and_typed_controls_render_the_same_audio() -> Res {
+    let Some([plugin]) = fixtures(["OSCAIRN_TEST_PLUGIN"]) else { return Ok(()) };
+    let _home = Home::new("json-audio")?;
+    place("", 0);
+    let rig = || -> Res<(Rig, u32)> {
+        let mut s = session(512)?;
+        let synth = s.add("synth", &plugin, "")?;
+        s.connect_notes(GRAPH_INPUT, synth)?;
+        s.connect_audio(synth, GRAPH_OUTPUT)?;
+        s.commit()?;
+        Ok((s, synth))
+    };
+    let ((mut wire, wire_synth), (mut direct, synth)) = (rig()?, rig()?);
+    let mut rpc = JsonRpc::new();
+    let mut call = |wire: &mut Rig, method: &str, params: &str| {
+        let reply = ask(&mut rpc, wire, method, params);
+        assert!(!reply.contains(r#""error""#), "{method}: {reply}");
+    };
+    let (mut energy, mut last) = (0f64, 1f32);
+    for i in 0..500 {
+        match i {
+            0 => {
+                call(&mut wire, "transport.set", r#"{"playing":true,"tempo":137}"#);
+                direct.set_playing(true);
+                direct.set_tempo(137.0)?;
+            }
+            1 => {
+                call(&mut wire, "notes.send", r#"{"on":true,"key":57,"velocity":0.73,"channel":2}"#);
+                direct.note(true, 57, 0.73, 2)?;
+            }
+            20 => {
+                call(&mut wire, "params.set", &format!(r#"{{"values":[{{"node":"synth","param":1,"value":0.82}},{{"node":{wire_synth},"param":2,"value":0.4}}]}}"#));
+                direct.set_parameter(synth, 1, 0.82)?;
+                direct.set_parameter(synth, 2, 0.4)?;
+            }
+            45 => {
+                call(&mut wire, "notes.send", r#"{"on":false,"key":57,"channel":2}"#);
+                direct.note(false, 57, 0.0, 2)?;
+            }
+            _ => {}
+        }
+        let frames = if i % 2 == 1 { 37 } else { 512 };
+        let render = |s: &mut Rig| -> Res<(Vec<f32>, Vec<f32>)> {
+            s.service()?;
+            let (mut l, mut r) = (vec![0f32; frames], vec![0f32; frames]);
+            assert!(forbid_allocation(|| s.audio.process_with(&[], &[l.as_mut_ptr(), r.as_mut_ptr()], frames as u32, &[], &[], &[])), "render");
+            Ok((l, r))
+        };
+        let (by_json, typed) = (render(&mut wire)?, render(&mut direct)?);
+        assert!(by_json == typed, "JSON and typed controls render the same audio (block {i})");
+        energy += by_json.0.iter().map(|x| f64::from(*x) * f64::from(*x)).sum::<f64>();
+        last = by_json.0[36].abs();
+    }
+    assert!(energy >= 1.0 && last <= 1e-6, "the note sounded ({energy}) and was released ({last})");
+    Ok(())
+}

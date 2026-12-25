@@ -59,6 +59,12 @@ fn navigation_totals() -> Res {
     s.controller_control_with_navigation("ok", press, confirm);
     s.controller_control_with_navigation("ok", press, confirm);
     assert!(total(&s, "confirm:1") == 2 && total(&s, "cancel") == 0, "a confirm counts a press");
+    let off = ControlInput { value: 0.0, ..press };
+    assert!(total(&s, "release") == 0, "still down");
+    s.controller_control("other", off);
+    s.controller_control("ok", off);
+    s.controller_control("ok", off);
+    assert!(total(&s, "release") == 1, "the control that confirmed let go, once");
     let step = Navigation { action: NavigationAction::Step, steps: -1, ..Navigation::default() };
     s.controller_control_with_navigation("dec", press, step);
     s.controller_control_with_navigation("dec", press, step);

@@ -2,7 +2,7 @@
 //! The FANTOM-0's message link between its Linux side and its sound chips (the BMCs) as Roland's stock
 //! BMC firmware speaks it, on /dev/ttyGS0 (docs/fantom-0.md, "The message link"): the framing of its
 //! frames, their parsing, and the frames Oscairn writes. Ported from devices/roland-fantom0/src/BmcLink.h,
-//! whose C++ the engine still calls (DeviceReaders.cpp); tests/differential.rs feeds the same bytes to both.
+//! since deleted; tests/differential.rs holds it to the C++'s recorded answers.
 //!
 //! Nothing here touches a device: a parser is fed byte slices, and the encoders return arrays.
 
@@ -528,7 +528,7 @@ pub struct PanelMap {
 /// The panel map's JSON reader (panel_reader.cpp's `PanelMap::parse` and every helper it calls:
 /// `require`, `fields`, `member`, `text`, `number`, `whole`, `each` and `field`), over the reading in
 /// core/control/src/JsonInput.h (`jsonPreflight`) and sheredom's json.h, whose grammar with its default
-/// flags this mirrors. The C++ `PanelMap::parse` stays: DeviceReaders.cpp calls it.
+/// flags this mirrors.
 /// A map larger than this is refused (panel_reader.cpp's `parse`).
 const MAX_MAP: usize = 256 * 1024;
 /// The nesting `jsonPreflight` allows (panel_reader.cpp's `parse` passes 16).

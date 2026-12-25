@@ -304,6 +304,20 @@ pub(super) struct State {
     measurements_path: Option<PathBuf>,
     /// The OS pressure trigger, present exactly while memory classes have one armed.
     pressure: Option<crate::sys::MemoryPressure>,
+    /// The cgroup v2 subtree the apps are in, with memory classes (Linux), and its count of apps grown past their reservation
+    /// (memory.events' `high`) when last read.
+    apps_cgroup: Option<PathBuf>,
+    apps_high: Option<u64>,
+}
+
+/// Where the apps' cgroups are: OSCAIRN_APPS_CGROUP, or the engine's own subtree (OSCAIRN_CGROUP) where they share one.
+fn apps_cgroup() -> Option<PathBuf> {
+    ["OSCAIRN_APPS_CGROUP", "OSCAIRN_CGROUP"].iter().filter_map(std::env::var_os).find(|c| !c.is_empty()).map(PathBuf::from)
+}
+
+/// The `high` count of a cgroup's memory.events, its children's in it.
+fn high_events(cgroup: &Path) -> Option<u64> {
+    fs::read_to_string(cgroup.join("memory.events")).ok()?.lines().find_map(|l| l.strip_prefix("high ")?.trim().parse().ok())
 }
 
 fn percent(share: f64) -> String {
@@ -731,6 +745,7 @@ impl Session {
         if classes != self.budget.pressure.is_some() {
             self.budget.pressure = if classes { crate::sys::MemoryPressure::arm(true) } else { None };
         }
+        self.budget.apps_cgroup = if classes { apps_cgroup() } else { None };
         Ok(())
     }
 
@@ -744,6 +759,15 @@ impl Session {
         }
     }
 
+    /// RFC 0025, Linux: an app grown past its reservation since this was last asked lets one more item go, before memory is
+    /// short enough for the pressure trigger.
+    fn poll_apps_growth(&mut self) {
+        let Some(high) = self.budget.apps_cgroup.as_deref().and_then(high_events) else { return };
+        if self.budget.apps_high.replace(high).is_some_and(|before| high > before) {
+            self.memory_pressure();
+        }
+    }
+
     /// `Session::orderMemory`.
     pub(super) fn order_memory(&mut self) {
         let now = Instant::now();
@@ -751,6 +775,7 @@ impl Session {
             return;
         }
         self.budget.memory_ordered = Some(now);
+        self.poll_apps_growth();
         let p = &self.performance;
         let next = p.prepared.as_deref();
         let (cut, committed) = if p.prepared_opportunistic { (next, None) } else { (None, next) };
@@ -2870,10 +2895,10 @@ mod tests {
         Ok(())
     }
 
-    #[test]
-    fn launch_app_offers_and_drops_prepared_next() -> Result<(), String> {
+    /// A session with memory classes and an empty Performance prepared ahead, and that one's folder.
+    fn session_with_next(name: &str) -> Result<(Session, PathBuf), String> {
         let mut s = test_session()?;
-        let dir = std::env::temp_dir().join(format!("oscairn-budget-prepared-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("oscairn-budget-{name}-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
         let doc = r#"{"format":"oscairn.performance","version":14,"info":{"id":"0123456789abcdef","name":"e","description":"","tags":[],"color":"","revision":"","parent":"","hash":"","origin":null},"libraries":[],"dependencies":{"items":[]},"transport":{"tempo":120,"clockSource":"internal"},"audioInputs":[],"audioOutputs":[{"id":0,"channels":2,"flags":0}],"nodes":[],"wires":[],"parts":[],"mappings":[],"pads":{"bank":0,"banks":[[],[],[],[],[],[],[],[]]},"key":{"root":0,"scale":[0,2,4,5,7,9,11]},"master":{"level":1,"pan":0},"scenes":[],"sceneUntouched":[],"scene":0,"controls":[],"assignments":[],"lock":{"plugins":[]}}"#;
@@ -2886,6 +2911,31 @@ mod tests {
         s.performance.prepared.as_mut().ok_or("no prepared entry")?.estimated_memory = 512 * MIB;
         s.performance.prepared_opportunistic = false;
         s.set_budget(Budget { cpu: 0.8, device: 1024 * MIB, system: 256 * MIB, floor: 256 * MIB, margin: 128 * MIB, ..Budget::default() })?;
+        Ok((s, dir))
+    }
+
+    /// An app past its reservation (the `high` count of the apps' subtree) lets one item go each time it is counted, and what
+    /// was counted before, or by another line, lets none go.
+    #[test]
+    fn an_app_past_its_reservation_lets_an_item_go() -> Result<(), String> {
+        let (mut s, dir) = session_with_next("apps-high")?;
+        s.budget.apps_cgroup = Some(dir.clone());
+        let mut kept = |low: u64, high: u64| -> Result<bool, String> {
+            fs::write(dir.join("memory.events"), format!("low {low}\nhigh {high}\nmax 0\noom 0\noom_kill 0\noom_group_kill 0\n")).map_err(|e| e.to_string())?;
+            s.budget.memory_ordered = None; // a second later
+            s.order_memory();
+            Ok(s.performance.prepared.is_some())
+        };
+        assert!(kept(0, 7)?, "counted before this engine looked");
+        assert!(kept(9, 7)?, "nothing new");
+        assert!(!kept(9, 8)?, "one more: the next entry goes");
+        let _ = fs::remove_dir_all(&dir);
+        Ok(())
+    }
+
+    #[test]
+    fn launch_app_offers_and_drops_prepared_next() -> Result<(), String> {
+        let (mut s, dir) = session_with_next("prepared")?;
         let app = AppMemory { app: "editor".into(), reserve: 256 * MIB, ..AppMemory::default() };
         let offered = s.launch_app(app.clone(), false)?;
         assert!(!offered.admitted && offered.offer_next, "{offered:?}");

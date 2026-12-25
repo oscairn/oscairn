@@ -28,7 +28,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 #[derive(Debug)]
 pub enum Error {
-    Cancelled,
+    Canceled,
     /// The passphrase does not open the backup's secrets.
     Passphrase,
     Failed(String),
@@ -52,7 +52,7 @@ impl From<crate::Error> for Error {
 impl std::fmt::Display for Error {
     fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
         match self {
-            Error::Cancelled => f.write_str("cancelled"),
+            Error::Canceled => f.write_str("canceled"),
             Error::Passphrase => f.write_str("the passphrase does not open this backup's signing keys"),
             Error::Failed(why) => f.write_str(why),
         }
@@ -77,7 +77,7 @@ impl Progress {
     fn step(&self, bytes: usize) -> Result<()> {
         self.done.fetch_add(bytes as u64, Ordering::Relaxed);
         if self.cancel.load(Ordering::Relaxed) {
-            return Err(Error::Cancelled);
+            return Err(Error::Canceled);
         }
         Ok(())
     }
@@ -209,7 +209,7 @@ fn text(v: &Value, key: &str) -> String {
 }
 
 /// What was written reaches the drive before what names it does. (Windows: each file as it is written.)
-fn sync_all() {
+pub fn sync_all() {
     #[cfg(unix)]
     rustix::fs::sync();
 }
@@ -220,6 +220,12 @@ fn sync_file(_file: &fs::File) -> std::io::Result<()> {
     Ok(())
 }
 
+/// A file of our own, never one a link in its place points at (a backup's drive may come from anyone).
+fn create_new(path: &Path) -> std::io::Result<fs::File> {
+    let _ = fs::remove_file(path);
+    fs::File::create_new(path)
+}
+
 fn write_atomically(path: &Path, bytes: &[u8]) -> Result<()> {
     let mut name = std::ffi::OsString::from(".");
     name.push(path.file_name().unwrap_or_default());
@@ -228,7 +234,7 @@ fn write_atomically(path: &Path, bytes: &[u8]) -> Result<()> {
     if let Some(folder) = path.parent() {
         fs::create_dir_all(folder).map_err(io(folder))?;
     }
-    fs::File::create(&temporary).and_then(|mut f| f.write_all(bytes).and_then(|()| f.sync_all())).map_err(io(&temporary))?;
+    create_new(&temporary).and_then(|mut f| f.write_all(bytes).and_then(|()| f.sync_all())).map_err(io(&temporary))?;
     fs::rename(&temporary, path).map_err(io(path))
 }
 
@@ -391,10 +397,22 @@ fn blob_path(folder: &Path, sha256: &str) -> PathBuf {
     folder.join("blobs").join(sha256.get(..2).unwrap_or_default()).join(sha256)
 }
 
+/// Where a blob is written: its folder made, and refused as a link, which would lead out of the backup.
+fn new_blob(folder: &Path, sha256: &str) -> Result<PathBuf> {
+    let path = blob_path(folder, sha256);
+    for dir in [Some(folder.join("blobs").as_path()), path.parent()].into_iter().flatten() {
+        fs::create_dir_all(dir).map_err(io(dir))?;
+        if !fs::symlink_metadata(dir).is_ok_and(|m| m.is_dir()) {
+            return Err(Error::Failed(format!("{} is a link, not a folder of a backup", dir.display())));
+        }
+    }
+    Ok(path)
+}
+
 /// `bytes` as a blob of the backup.
 fn put_bytes(folder: &Path, bytes: &[u8]) -> Result<Value> {
     let sha = sha256(bytes);
-    write_atomically(&blob_path(folder, &sha), bytes)?;
+    write_atomically(&new_blob(folder, &sha)?, bytes)?;
     Ok(json!({"sha256": sha, "size": bytes.len()}))
 }
 
@@ -405,18 +423,15 @@ fn put_file(folder: &Path, from: &Path, progress: &Progress, written: &mut u64) 
     for _ in 0..3 {
         progress.done.store(before, Ordering::Relaxed);
         let (sha, size) = hashed(from, |bytes| progress.step(bytes.len()))?;
-        let to = blob_path(folder, &sha);
+        let to = new_blob(folder, &sha)?;
         if fs::symlink_metadata(&to).is_ok_and(|m| m.is_file() && m.len() == size) {
             return Ok((sha, size));
         }
-        if let Some(parent) = to.parent() {
-            fs::create_dir_all(parent).map_err(io(parent))?;
-        }
         let partial = to.with_file_name(".partial");
-        let mut out = fs::File::create(&partial).map_err(io(&partial))?;
+        let mut out = create_new(&partial).map_err(io(&partial))?;
         let copied = hashed(from, |bytes| {
             if progress.cancel.load(Ordering::Relaxed) {
-                return Err(Error::Cancelled);
+                return Err(Error::Canceled);
             }
             out.write_all(bytes).map_err(io(&partial))
         })?;

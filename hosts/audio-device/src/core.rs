@@ -77,6 +77,12 @@ impl Ring {
         self.written.store(w.wrapping_add(n), Release);
         true
     }
+    /// The consumer's: drops up to `n` samples, the oldest first.
+    pub fn skip(&self, n: usize) {
+        let r = self.read.load(Relaxed);
+        let have = self.written.load(Acquire).wrapping_sub(r);
+        self.read.store(r.wrapping_add(n.min(have)), Release);
+    }
     /// The consumer's: fills `out`, and says whether it was all there (the rest is silence).
     pub fn read(&self, out: &mut [f32]) -> bool {
         let r = self.read.load(Relaxed);

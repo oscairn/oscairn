@@ -225,9 +225,7 @@ that leaves it out has): the screen's context, which is `bottom` (two strips doc
 Part Edit's pane and elsewhere whichever of the two leaves the content the larger area at the size at hand (ui/TABS.md). The
 person's Tab placement in Settings, Appearance (`tab-placement.txt`: Automatic, Top, Side or Bottom) goes over the theme's
 choice when it is not Automatic (RFC 0051). Optional in the format: absent is `auto`, a value that is not
-one of the three refuses the theme, in both readers (src/theme.rs; hosts/standalone/Theme.cpp, tested by `desktop-theme`). The JUCE
-app's own layouts (its parameter grid lists pages as buttons down the left) do not follow it: it parses, validates and keeps the choice
-and draws as before. The two odd test themes differ (`odd`: `side`, `odd-joined`: `top`), so every render over all themes covers both.
+one of the three refuses the theme (src/theme.rs). The two odd test themes differ (`odd`: `side`, `odd-joined`: `top`), so every render over all themes covers both.
 
 ## Compact control and marks (2026-11-16)
 

@@ -161,7 +161,7 @@ fn copy_tree(job: &ExportJob, from: &Path, hidden: &Path, delay: Duration) -> st
             let mut output = fs::File::create(&target).map_err(|e| e.to_string())?;
             loop {
                 if job.cancel.load(Ordering::Relaxed) {
-                    return Err("cancelled".to_owned());
+                    return Err("canceled".to_owned());
                 }
                 let n = input.read(&mut chunk).map_err(|e| e.to_string())?;
                 if n == 0 {
@@ -184,7 +184,7 @@ fn run_export(job: Arc<ExportJob>, from: PathBuf, hidden: PathBuf, to: PathBuf, 
     let outcome = copy_tree(&job, &from, &hidden, delay).and_then(|()| {
         let mut inner = lock_unpoisoned(&job.inner);
         if job.cancel.load(Ordering::Relaxed) {
-            return Err("cancelled".to_owned());
+            return Err("canceled".to_owned());
         }
         if to.exists() {
             return Err("a folder of that name is already there".to_owned());
@@ -200,7 +200,7 @@ fn run_export(job: Arc<ExportJob>, from: PathBuf, hidden: PathBuf, to: PathBuf, 
         let _ = fs::remove_dir_all(&hidden);
         let mut inner = lock_unpoisoned(&job.inner);
         if job.cancel.load(Ordering::Relaxed) {
-            inner.state = "cancelled".to_owned();
+            inner.state = "canceled".to_owned();
             inner.error.clear();
         } else {
             inner.state = "failed".to_owned();

@@ -129,21 +129,6 @@ fn registry_lock(root: &Path) -> Result<std::fs::File, String> {
     Ok(file)
 }
 
-fn write_asset_atomically(file: &Path, text: &str) -> Result<(), String> {
-    if let Some(parent) = file.parent() {
-        std::fs::create_dir_all(parent).map_err(|_| format!("cannot write {}", file.display()))?;
-        let name = file.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-        let temporary = parent.join(format!(".{name}.tmp"));
-        std::fs::write(&temporary, text.as_bytes()).map_err(|_| format!("cannot write {}", temporary.display()))?;
-        if std::fs::rename(&temporary, file).is_err() {
-            let _ = std::fs::remove_file(&temporary);
-            return Err(format!("cannot write {}", file.display()));
-        }
-        return Ok(());
-    }
-    Err(format!("cannot write {}", file.display()))
-}
-
 fn load_libraries(root: &Path) -> BTreeMap<String, StoredLibrary> {
     let mut out = BTreeMap::new();
     let Ok(bytes) = std::fs::read(root.join("libraries.tsv")) else { return out };
@@ -172,7 +157,7 @@ fn save_libraries(root: &Path, libraries: &BTreeMap<String, StoredLibrary>) -> R
         text.push_str(&l.name);
         text.push('\n');
     }
-    write_asset_atomically(&root.join("libraries.tsv"), &text)
+    crate::files::write_atomically(&root.join("libraries.tsv"), &text)
 }
 
 fn load_index(root: &Path, id: &str) -> BTreeMap<String, IndexEntry> {
@@ -200,7 +185,7 @@ fn save_index(root: &Path, id: &str, entries: &BTreeMap<String, IndexEntry>) -> 
         use std::fmt::Write;
         let _ = writeln!(text, "{}\t{}\t{}\t{path}", e.size, e.modified, e.sha256);
     }
-    write_asset_atomically(&root.join("index").join(format!("{id}.tsv")), &text)
+    crate::files::write_atomically(&root.join("index").join(format!("{id}.tsv")), &text)
 }
 
 /// The library index `hash_of` used last (its file, that file's stamp and size, its entries), so that a plugin resolving
@@ -900,7 +885,17 @@ fn import(root: &Path, file: &str) -> Result<ImportedAsset, String> {
         if let Some(parent) = target.parent() {
             std::fs::create_dir_all(parent).map_err(|e| format!("cannot create {}: {e}", parent.display()))?;
         }
-        std::fs::copy(src, &target).map_err(|e| format!("cannot copy {file}: {e}"))?;
+        // Whole or not there: a copy cut short under its own name would fail the check below at every later import. In its
+        // own folder, as the user library may be on another drive.
+        let partial = target.with_file_name(".partial");
+        let copied = std::fs::File::create(&partial).and_then(|mut out| {
+            std::io::copy(&mut std::fs::File::open(src)?, &mut out)?;
+            out.sync_all()
+        });
+        if let Err(e) = copied.and_then(|()| std::fs::rename(&partial, &target)) {
+            let _ = std::fs::remove_file(&partial);
+            return Err(format!("cannot copy {file}: {e}"));
+        }
     }
     if hash_of(root, "user", Path::new(&user.path), &relative)? != hash {
         return Err(format!("imported copy does not match: {name}"));

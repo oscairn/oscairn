@@ -32,6 +32,17 @@ def rpc(path, method, params=None):
     return reply['result']
 
 
+def play(path):
+    """A note held until the connection returned is closed: a client that goes lets go of its notes."""
+    s = sockets.socket(sockets.AF_UNIX, sockets.SOCK_STREAM)
+    s.settimeout(30)
+    s.connect(path)
+    s.sendall(b'{"jsonrpc":"2.0","id":1,"method":"notes.send","params":{"on":true,"key":60,"velocity":1.0}}\n')
+    reply = s.recv(65536)
+    assert b'"accepted":true' in reply, reply
+    return s
+
+
 def peak(wav):
     """The largest magnitude in a 32-bit float WAV file's data chunk."""
     data = open(wav, 'rb').read()
@@ -68,12 +79,12 @@ with tempfile.TemporaryDirectory() as home:
         assert graph['audioOutputs'][0]['name'] == 'Device outputs', graph['audioOutputs']
 
         take = rpc(path, 'record.start')['take']
-        rpc(path, 'notes.send', {'on': True, 'key': 60, 'velocity': 1.0})
+        held = play(path)
         time.sleep(0.5)
         # The load guard on the synth's worker's lane, as engine.timing reads the graph's note costs (worker_timing.cpp's check).
         guard = [w['guard'] for w in rpc(path, 'engine.timing')['workers'] if w['name'] == 'synth']
         assert guard and guard[0]['limit'] > 0 and guard[0]['took'] > 0, guard
-        rpc(path, 'notes.send', {'on': False, 'key': 60})
+        held.close()
         time.sleep(0.2)
         rpc(path, 'record.stop', {'take': take})
         end = time.time() + 30

@@ -100,9 +100,7 @@ impl App {
         self.installed.failed.clear();
         let f = &self.installed.folders;
         let registry = Registry::load(f.apps.as_deref(), None).with_installed(f.data.as_deref());
-        // An app that says where it draws and names no place this product has is not shown on it.
-        let place = if self.installed.on_device { "panel" } else { "desktop" };
-        let apps: Vec<Manifest> = registry.apps.into_iter().filter(|m| m.surfaces.is_empty() || m.surfaces.iter().any(|s| s == place)).collect();
+        let apps: Vec<Manifest> = registry.apps.into_iter().filter(|m| m.draws_on(self.surface())).collect();
         let mut tiles: Vec<home::App> = apps
             .iter()
             .map(|m| {
@@ -175,13 +173,31 @@ impl App {
         self.home_done();
     }
 
+    /// Where an app draws on this product, as its manifest names it.
+    pub(super) fn surface(&self) -> &'static str {
+        if self.installed.on_device { "panel" } else { "desktop" }
+    }
+
+    /// Whether no other program can be shown: on a device they draw only through its compositor.
+    pub(super) fn no_screen(&self) -> bool {
+        #[cfg(unix)]
+        let composed = self.compositor.running();
+        #[cfg(not(unix))]
+        let composed = false;
+        self.installed.on_device && !composed
+    }
+
+    /// Whether this app is an installed one with nowhere to be shown.
+    pub(super) fn unshown(&self, app: &home::App) -> bool {
+        self.no_screen() && self.installed.apps.iter().any(|m| m.id == app.id)
+    }
+
     /// An installed app's tile chosen: its program started, or its window asked forward if it runs.
     pub(super) fn open_installed(&mut self, app: home::App) {
         if !app.fault.is_empty() {
             return self.open_notice(Screen::Home, &format!("{} cannot be opened", app.name), &app.fault, &["OK"]);
         }
-        // shortcut: a device's screen shows only the shell's own apps until another program can draw on it (#158).
-        if self.installed.on_device {
+        if self.unshown(&app) {
             return self.open_notice(Screen::Home, &app.name, "This app opens on a computer. It cannot be shown on this instrument yet.", &["OK"]);
         }
         if self.installed.opening.values().any(|id| *id == app.id) {
@@ -200,8 +216,13 @@ impl App {
         let Some(id) = self.installed.opening.remove(&token) else { return token >= TOKENS };
         match answer {
             Ok(a) if a == crate::apps::CANCELED => {}
-            Ok(_) => {
+            Ok(_group) => {
                 self.installed.failed.remove(&id);
+                // Under a compositor no app brings its own window forward: the one it has, if any, is shown.
+                #[cfg(unix)]
+                if let Some(window) = _group.parse().ok().and_then(|g| self.compositor.window_of(g)) {
+                    self.compositor.show(window);
+                }
                 self.front = None; // the shell's app shown next is in front again
                 self.send(Request::Front, "apps.front", json!({ "app": id }));
             }

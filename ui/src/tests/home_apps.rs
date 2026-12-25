@@ -142,7 +142,8 @@ fn a_tile_comes_and_goes_with_its_package() {
         until("the tiles", &mut f, |ui| names(ui).len() > 5);
         assert_eq!(names(&ui)[5..], ["Anywhere", "Gig"], "{profile:?}");
         let gig = tile_named(&ui, "Gig");
-        assert_eq!((gig.icon, gig.image.size().width, gig.fault, gig.line.as_str()), (-1, 24, false, "Version 1.0.0, unsigned"), "its own icon");
+        let line = if profile.is_some() { "Cannot be shown on this instrument yet" } else { "Version 1.0.0, unsigned" }; // no compositor here
+        assert_eq!((gig.icon, gig.image.size().width, gig.fault, gig.line.as_str()), (-1, 24, false, line), "its own icon");
         assert!(f.screen.frame().is_some());
         assert_eq!(f.screen.frame(), None, "at rest again");
         // Behind another screen nothing looks; Home shown again looks at once.
@@ -294,9 +295,9 @@ fn an_app_that_cannot_open_keeps_its_tile_and_says_why() {
     assert!(!tile_named(&ui, "Broken").fault && !tile_named(&ui, "Fine").fault);
 }
 
-// On a device no other program can draw yet: an installed app says so, and none is started.
+// On a device without its compositor no other program can draw: an installed app's tile says so, and none is started.
 #[test]
-fn a_device_says_an_installed_app_opens_on_a_computer() {
+fn a_device_without_its_compositor_says_an_installed_app_cannot_be_shown() {
     let place = Place::new("device");
     place.unpack("com.example.gig", "Gig", json!({}));
     place.record(&["com.example.gig"]);
@@ -305,7 +306,104 @@ fn a_device_says_an_installed_app_opens_on_a_computer() {
     ui.global::<HomeState>().invoke_tapped(tile_of(ui, "Gig"));
     let n = ui.global::<NoticeState>();
     assert!(n.get_open() && n.get_message().contains("opens on a computer"), "{}", n.get_message());
-    assert!(!tile_named(ui, "Gig").fault, "nothing is wrong with it");
+    let gig = tile_named(ui, "Gig");
+    assert_eq!((gig.fault, gig.line.as_str()), (false, "Cannot be shown on this instrument yet"), "nothing is wrong with it");
+    assert_eq!(tile_named(ui, "Setlist").line, "Songs in order, for the stage", "the shell's own apps are shown");
+}
+
+// With the compositor running it is an app like on a computer: no word against it, and its tile starts it.
+#[cfg(unix)]
+#[test]
+fn a_device_with_its_compositor_opens_an_installed_app() {
+    let place = Place::new("composed");
+    place.unpack("com.example.gig", "Gig", json!({}));
+    place.record(&["com.example.gig"]);
+    let f = shell_on("home-composed", Some("fantom-07"));
+    let ui = &f.screen.ui;
+    let (ours, _theirs) = std::os::unix::net::UnixDatagram::pair().unwrap();
+    shell::attach_compositor(ours, 30).unwrap();
+    assert_eq!(tile_named(ui, "Gig").line, "Version 1.0.0, unsigned");
+    ui.global::<HomeState>().invoke_tapped(tile_of(ui, "Gig"));
+    assert!(!ui.global::<NoticeState>().get_open(), "{}", ui.global::<NoticeState>().get_message());
+    let request = FakeEngine::new(f._listener.accept().unwrap().0).request();
+    assert_eq!((request["method"].as_str(), &request["params"]["app"]), (Some("memory.launch"), &json!("com.example.gig")));
+}
+
+// An installed app that runs comes forward from its own tile (#859): the compositor is told to show the window of the app's
+// process group, the last it opened, and never another program's or one whose process is not known.
+#[cfg(unix)]
+#[test]
+fn a_running_apps_tile_brings_its_window_forward() {
+    let place = Place::new("forward");
+    place.unpack("com.example.gig", "Gig", json!({}));
+    place.record(&["com.example.gig"]);
+    let f = shell_on("home-forward", Some("fantom-07"));
+    let ui = &f.screen.ui;
+    let (ours, theirs) = std::os::unix::net::UnixDatagram::pair().unwrap();
+    theirs.set_nonblocking(true).unwrap();
+    shell::attach_compositor(ours, 30).unwrap();
+    let said = || {
+        let mut message = [0; 1024];
+        let n = theirs.recv(&mut message).ok()?;
+        Some(serde_json::from_slice::<serde_json::Value>(&message[..n]).unwrap())
+    };
+    while said().is_some() {} // the frame rate and the bar
+    let tell = |method: &str, params: serde_json::Value| shell::dispatch(Event::Notification { method: method.into(), params });
+    // SAFETY: getpgrp only reads.
+    let (me, group) = (std::process::id(), unsafe { libc::getpgrp() });
+    // The host's answer to the tile's nth request: the group of the app's process, here this test's.
+    let mut token = 1u64 << 63;
+    let mut chosen = |group: i32| {
+        ui.global::<HomeState>().invoke_tapped(tile_of(ui, "Gig"));
+        token += 1;
+        tell("oscairn.app.answered", json!({"token": token, "result": group.to_string()}));
+    };
+    let title = |id: u32, pid: u32| json!({"id": id, "title": "Gig window", "pid": pid});
+    tell("oscairn.app.surfaces", json!({"front": 0, "apps": [title(3, me), title(5, me), title(6, 1), title(7, 0), {"id": 8, "title": "Gig window"}]}));
+    chosen(group);
+    assert_eq!(said(), Some(json!({"front": 5})));
+    // No window of its own yet, or none said: nothing is asked of the compositor.
+    tell("oscairn.app.surfaces", json!({"front": 0, "apps": [title(6, 1), title(7, 0), {"id": 8, "title": "Gig window"}]}));
+    chosen(group);
+    chosen(0);
+    chosen(-1);
+    assert_eq!(said(), None);
+}
+
+// The Library's request starts no app that cannot be seen (#859): not on a device without its compositor, nor one that draws
+// only elsewhere; it says so. With the compositor the app is started.
+#[cfg(unix)]
+#[test]
+fn the_library_starts_no_app_that_cannot_be_shown() {
+    let f = shell_on("library-unseen", Some("fantom-07"));
+    shell::goto(shell::Screen::Library);
+    // The host starts only a program that is a file in its app's own folder (#857).
+    let folder = std::env::temp_dir().join(format!("oscairn-ui-library-unseen-{}", std::process::id()));
+    std::fs::create_dir_all(&folder).unwrap();
+    std::fs::write(folder.join("app"), "").unwrap();
+    let app = |name: &str, surfaces: &[&str]| crate::apps::Manifest {
+        id: format!("com.example.{}", name.to_lowercase()),
+        name: name.into(),
+        folder: folder.clone(),
+        executable: Some(folder.join("app")),
+        surfaces: surfaces.iter().map(|s| s.to_string()).collect(),
+        ..Default::default()
+    };
+    let line = || super::library::footer(&f.screen.ui).0;
+    f._listener.set_nonblocking(true).unwrap();
+    shell::library_asks(app("Gig", &["panel"]));
+    assert_eq!(line(), "Gig: it cannot be shown here");
+    let (ours, _theirs) = std::os::unix::net::UnixDatagram::pair().unwrap();
+    shell::attach_compositor(ours, 30).unwrap();
+    shell::library_asks(app("Desk", &["desktop"]));
+    assert_eq!(line(), "Desk: it cannot be shown here");
+    std::thread::sleep(Duration::from_millis(200));
+    assert!(f._listener.accept().is_err(), "no app's host was started");
+    f._listener.set_nonblocking(false).unwrap();
+    shell::library_asks(app("Gig", &["panel"]));
+    let request = FakeEngine::new(f._listener.accept().unwrap().0).request();
+    assert_eq!((request["method"].as_str(), &request["params"]["app"]), (Some("memory.launch"), &json!("com.example.gig")));
+    let _ = std::fs::remove_dir_all(&folder);
 }
 
 /// Nothing of the person's own folders is read by a test that says no folders.

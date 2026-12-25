@@ -1,0 +1,174 @@
+#!/bin/sh
+# Installs Oscairn on a FANTOM-07 from the USB drive build.py made (docs/devices/roland-fantom-0/usb-install.md).
+# The keyboard's update mode (WRITE held at power-on) runs it as root with the drive's folder as its argument, the
+# instrument's own system mounted and not running. build.py fills in the names between at signs.
+#
+# Everything is checked before the first write. Then the order makes a power cut harmless at any moment: the new
+# system is unpacked beside the old one; the link oscairn-current goes, and with it Oscairn's start, so that Roland's
+# app starts; the user's content moves out of the old system (a rename); the old system goes, the new one takes its
+# name, and the link comes back last. Run again, it finishes. Only one of Roland's files changes, go.sh, by one line.
+set -eu
+umask 022
+source=${1:?no USB drive folder given}
+target=/run/media/mmcblk2p2
+release='@RELEASE@'
+mounts=${OSCAIRN_PROC:-/proc}/mounts # OSCAIRN_PROC: a stand-in for a test
+home=$target/home/root
+boot=$home/oscairn-boot
+inside=root/.local/share/oscairn # the content's place in a system
+system=$source/oscairn-system.tar.gz
+hook='[ -x /home/root/oscairn-current/oscairn-fantom-boot ] && /home/root/oscairn-current/oscairn-fantom-boot && [ -e /run/oscairn-boot-started ] && exit 0'
+
+log=$source/OSCAIRN-INSTALL.txt
+if ! { : > "$log"; } 2>/dev/null; then
+	mount -o remount,rw "$source" 2>/dev/null || :
+	{ : > "$log"; } 2>/dev/null || log=/dev/null # the screen still says it
+fi
+say() { echo "$*"; echo "$*" >> "$log" || :; }
+state="Nothing on the keyboard was changed."
+finished=""
+trap '[ -n "$finished" ] || { say "OSCAIRN INSTALL FAILED. $state"; sync; }' EXIT
+fail() { say "Problem: $*"; exit 1; }
+
+filled() { [ -L "$1" ] || [ -n "$(ls -A "$1" 2>/dev/null)" ]; } # a link counts: what it names is not ours to judge
+sum() { s=$(sha256sum "$1") || fail "$1 cannot be read"; echo "${s%% *}"; }
+line() { [ ! -f "$1" ] || head -n 1 "$1"; }
+# Writes a file whole or not at all.
+put() { echo "$2" > "$1.part"; sync; mv -f "$1.part" "$1"; }
+# Deletes a system out of use; one that holds content stays.
+drop() {
+	case "$1" in
+	*/* | oscairn-current | oscairn-boot | oscairn-data) return 0 ;;
+	oscairn-?*) ;;
+	*) return 0 ;;
+	esac
+	[ -d "$home/$1" ] && [ ! -L "$home/$1" ] || return 0
+	case "$data/" in "/home/root/$1/"*) say "Kept $1: it holds the data folder."; return 0 ;; esac
+	if filled "$home/$1/$inside"; then say "Kept $1: it holds content."; return 0; fi
+	say "Removing the old system $1"
+	rm -rf "${home:?}/$1"
+}
+
+say "Oscairn $release for the FANTOM-07: USB installer"
+
+# 1. Checks. Nothing is written to the keyboard before the last of them.
+for c in awk cp df grep head ln ls mkdir mv readlink rm rmdir sed sha256sum sync tar; do
+	command -v "$c" > /dev/null || fail "this keyboard's update system has no $c"
+done
+grep -qs " $target " "$mounts" || fail "the keyboard's system partition is not mounted at $target"
+! grep -qs " $home/" "$mounts" || fail "something is mounted inside $home"
+
+[ -f "$home/mi078" ] || fail "Roland's app was not found: this is not a FANTOM-0"
+case "$(sum "$home/mi078")" in
+@APP_108@) version=1.08 ;;
+@APP_150@) version=1.50 ;;
+*) fail "this keyboard's System Program is not version 1.08 or 1.50 (MENU, SYSTEM, INFO). Install one of them from Roland first." ;;
+esac
+say "Roland System Program $version"
+
+[ -f "$home/go.sh" ] && [ ! -L "$home/go.sh" ] || fail "Roland's start script (go.sh) was not found"
+hooked=""
+if sed 's/^[[:space:]]*//' "$home/go.sh" | grep -qxF -- "$hook"; then hooked=1
+elif [ "$(sum "$home/go.sh")" != @GO_SH@ ]; then fail "Roland's start script (go.sh) was changed by something else"
+fi
+
+[ -f "$system" ] || fail "oscairn-system.tar.gz is not on the drive: copy every file of the installer to its top folder"
+say "Checking oscairn-system.tar.gz"
+[ "$(sum "$system")" = @SYSTEM@ ] || fail "oscairn-system.tar.gz is damaged or from another installer: copy the installer to the drive again"
+tar -tzf "$system" > /dev/null || fail "this keyboard's update system cannot read oscairn-system.tar.gz"
+
+# The system in use, or the one an install that was cut off had put out of use.
+old="" link=""
+for l in oscairn-current .oscairn-previous; do
+	if [ -L "$home/$l" ]; then link=$l; break; fi
+	[ ! -e "$home/$l" ] || fail "$l is not a link"
+done
+if [ -n "$link" ]; then
+	old=$(readlink "$home/$link")
+	old=${old#/home/root/} old=${old%/}
+	case "$old" in
+	*/* | oscairn-current | oscairn-boot | oscairn-data) fail "$link names $old, which is not an Oscairn system" ;;
+	oscairn*) ;;
+	*) fail "$link names $old, which is not an Oscairn system" ;;
+	esac
+	[ ! -L "$home/$old" ] || fail "$old is a link, not a folder"
+	say "Oscairn is installed already ($old)"
+fi
+
+# The user's content: in the folder data-folder names, or still inside the old system, but not in both.
+data=$(line "$boot/data-folder")
+named=$data
+data=${data:-/home/root/oscairn-data} data=${data%/}
+case "$data/" in
+*/../* | */./* | *//*) fail "the data folder $data is not one this installer can check" ;;
+"/home/root/$old/"* | "/home/root/oscairn-$release/"*) fail "the data folder $data is inside a system" ;;
+/home/root/?*) ;;
+*) fail "the data folder $data is not one this installer can check" ;;
+esac
+[ ! -L "$target$data" ] || fail "the data folder $data is a link"
+[ ! -e "$target$data" ] || [ -d "$target$data" ] || fail "$data is not a folder"
+move=""
+if [ -n "$old" ] && filled "$home/$old/$inside"; then
+	[ ! -L "$home/$old/$inside" ] || fail "the content folder of $old is a link"
+	! filled "$target$data" || fail "both $old and $data hold content; this installer will not choose between them"
+	move=1
+elif [ -n "$named" ] && [ ! -d "$target$data" ]; then fail "the data folder $data is missing"
+fi
+
+name=oscairn-$release
+if [ "$name" != "$old" ] && { [ -L "$home/$name" ] || filled "$home/$name/$inside"; }; then
+	fail "$name is there already and holds content"
+fi
+staged=$home/.oscairn-usb-install # no system ever runs from there, so nothing of the user's is in it
+free=$(df -Pk "$home" | awk 'NR == 2 { print $4 }')
+[ "$free" -ge @NEEDED_KB@ ] || fail "not enough space: $((@NEEDED_KB@ / 1024)) MB needed, $((free / 1024)) MB free"
+
+# 2. The new system, beside the old one.
+state="The keyboard starts as before. Run the installer again."
+say "Unpacking Oscairn $release"
+rm -rf "$staged"
+mkdir "$staged"
+if ! tar -xpzf "$system" -C "$staged"; then
+	rm -rf "$staged"
+	fail "oscairn-system.tar.gz did not unpack"
+fi
+echo "$release" > "$staged/etc/oscairn-release"
+sync # every file of it, before anything names it
+
+# 3. The switch. While there is no oscairn-current, Roland's app starts.
+state="The keyboard starts Roland's app; your Oscairn content is safe. Run the installer again to finish."
+if [ "$link" = oscairn-current ]; then mv "$home/oscairn-current" "$home/.oscairn-previous"; sync; fi
+mkdir -p "$boot"
+if [ -n "$move" ]; then
+	say "Moving your content to $data"
+	[ ! -d "$target$data" ] || rmdir "$target$data"
+	mv "$home/$old/$inside" "$target$data"
+else
+	mkdir -p "$target$data"
+fi
+sync
+[ -n "$named" ] || put "$boot/data-folder" "$data" # after the folder: a second run refuses a name without one
+for n in "$old" "$name" "$(line "$boot/update-spare")" "$(line "$boot/update-next")" "$(line "$boot/update-trying")"; do drop "$n"; done
+# An update waiting for its trial, or a start that did not finish, is the old system's.
+rm -f "$boot/update-spare" "$boot/update-next" "$boot/update-trying" "$boot/update-result" "$boot/attempt"
+[ ! -e "$home/$name" ] || fail "$name is still there"
+mv "$staged" "$home/$name"
+if [ -z "$hooked" ]; then
+	say "Adding Oscairn's line to go.sh (Roland's own is kept as go.sh.stock)"
+	cp -p "$home/go.sh" "$home/go.sh.stock.part"
+	mv -f "$home/go.sh.stock.part" "$home/go.sh.stock"
+	cp -p "$home/go.sh" "$home/go.sh.part" # its owner and mode
+	awk -v hook="$hook" '/^[ \t]*\/home\/root\/mi078$/ { indent = $0; sub(/\/.*/, "", indent); print indent hook; n++ } { print } END { exit n != 1 }' \
+		"$home/go.sh" > "$home/go.sh.part" && sh -n "$home/go.sh.part" || { rm -f "$home/go.sh.part"; fail "go.sh could not be changed"; }
+	sync
+	mv -f "$home/go.sh.part" "$home/go.sh"
+fi
+sync
+ln -s "$name" "$home/oscairn-current"
+rm -f "$home/.oscairn-previous"
+sync
+finished=1
+say "OSCAIRN INSTALL OK: Oscairn $release"
+say "Turn the keyboard off, remove the drive and turn it on. Do not move the drive to EXT DEVICE."
+say "To start Roland's app instead, press TEMPO while the FANTOM picture shows."
+sync

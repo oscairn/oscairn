@@ -401,13 +401,14 @@ fn read_wav(path: &Path) -> Wav {
     let b = fs::read(path).unwrap_or_default();
     let u32_at = |at: usize| b.get(at..at + 4).map_or(0, |v| u32::from_le_bytes([v[0], v[1], v[2], v[3]]));
     let u16_at = |at: usize| b.get(at..at + 2).map_or(0, |v| u16::from_le_bytes([v[0], v[1]]));
-    if b.len() < 58 || &b[0..4] != b"RIFF" || &b[8..12] != b"WAVE" || &b[50..54] != b"data" {
+    // RIFF, then room for RF64's ds64, fmt, fact and data.
+    if b.len() < 94 || &b[0..4] != b"RIFF" || &b[8..16] != b"WAVEJUNK" || &b[86..90] != b"data" {
         return Wav { channels: 0, rate: 0, samples: Vec::new(), valid: false };
     }
-    let (channels, bytes) = (u16_at(22), u32_at(54) as usize);
-    let valid = u16_at(20) == 3 && u16_at(34) == 32 && u32_at(4) as usize == 50 + bytes && b.len() == 58 + bytes && u32_at(46) as usize * usize::from(channels) * 4 == bytes;
-    let samples = b[58..].chunks_exact(4).map(|v| f32::from_le_bytes([v[0], v[1], v[2], v[3]])).collect();
-    Wav { channels, rate: u32_at(24), samples, valid }
+    let (channels, bytes) = (u16_at(58), u32_at(90) as usize);
+    let valid = u16_at(56) == 3 && u16_at(70) == 32 && u32_at(4) as usize == 86 + bytes && b.len() == 94 + bytes && u32_at(82) as usize * usize::from(channels) * 4 == bytes;
+    let samples = b[94..].chunks_exact(4).map(|v| f32::from_le_bytes([v[0], v[1], v[2], v[3]])).collect();
+    Wav { channels, rate: u32_at(60), samples, valid }
 }
 /// A Standard MIDI File's tracks: (tick, bytes) of each event, metas left out but the tempo.
 fn read_midi(path: &Path) -> Vec<Vec<(u32, Vec<u8>)>> {
@@ -770,9 +771,9 @@ fn the_record_protocol_start_status_notifications_takes_and_export() -> Res {
     assert!(call(&mut rpc, &mut r.s, "record.exportJob", &format!(r#"{{"job":{job}}}"#)).contains(r#""state":"running""#), "the copy is still running");
     assert!(call(&mut rpc, &mut r.s, "record.export", &format!(r#"{{"take":1,"folder":{}}}"#, folder_arg(&slow))).contains(r#""reason":"busy""#), "a second export of the take is refused while one runs");
     assert!(call(&mut rpc, &mut r.s, "record.exportCancel", &format!(r#"{{"job":{job}}}"#)).contains(r#""accepted":true"#), "record.exportCancel");
-    assert!(wait_for(&mut r, &mut rpc, job, "cancelled").contains(r#""state":"cancelled""#), "the job ends cancelled");
+    assert!(wait_for(&mut r, &mut rpc, job, "canceled").contains(r#""state":"canceled""#), "the job ends canceled");
     let empty = || fs::read_dir(&slow).is_ok_and(|mut d| d.next().is_none());
-    assert!(empty(), "a cancelled export leaves nothing on the drive");
+    assert!(empty(), "a canceled export leaves nothing on the drive");
     // The Session going cancels an export and waits for it.
     std::env::set_var("OSCAIRN_EXPORT_DELAY_MS", "300");
     let began = call(&mut rpc, &mut r.s, "record.export", &format!(r#"{{"take":1,"folder":{}}}"#, folder_arg(&slow)));
@@ -916,6 +917,25 @@ fn stop_ends_the_open_take_not_the_capture_beside_it() -> Res {
     assert_eq!(t.frames as usize, stopped - before, "the take holds every frame up to the stop");
     let c = finish(&mut r, capture, false, false)?;
     assert!(c.state == "done" && c.frames == 24000 && c.overruns.is_empty(), "the capture keeps its half second beside it: {} {}", c.state, c.frames);
+    Ok(())
+}
+
+/// The taps kept so a take follows edits go when it ends, not at the next edit: until then every service pass compared the
+/// wire list (issue 876).
+#[test]
+fn a_finished_takes_taps_are_let_go_without_an_edit() -> Res {
+    let Some([synth]) = fixtures(["OSCAIRN_TEST_PLUGIN"]) else { return Ok(()) };
+    let _turn = ONE_AT_A_TIME.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let _home = Home::new("recording-taps-let-go")?;
+    const BLOCK: u32 = 128;
+    let (mut r, _, _) = lead(&synth, BLOCK as usize)?;
+    let take = start(&mut r, &[], "Song", RecordWhen::default())?;
+    r.block(BLOCK, &[])?;
+    r.s.service()?;
+    assert_eq!(r.s.record_taps_kept(), 1, "kept while it records");
+    let t = finish(&mut r, take, true, false)?;
+    assert_eq!(t.state, "done");
+    assert_eq!(r.s.record_taps_kept(), 0, "let go once it is stopped");
     Ok(())
 }
 

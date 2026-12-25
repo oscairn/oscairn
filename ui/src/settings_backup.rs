@@ -46,7 +46,7 @@ struct Job {
     /// Its number, once the engine gave it.
     id: Option<u64>,
     percent: Option<u64>,
-    cancelling: bool,
+    canceling: bool,
 }
 
 /// A backup read, to review before it is restored.
@@ -111,7 +111,7 @@ impl Backup {
             params["settings"] = self.review.as_ref().is_some_and(|r| r.replace).into();
         }
         self.ended.clear();
-        self.job = Some(Job { work, id: None, percent: None, cancelling: false });
+        self.job = Some(Job { work, id: None, percent: None, canceling: false });
         let method = match work {
             Work::Backup => "system.backup",
             Work::Read => "system.restoreRead",
@@ -142,7 +142,7 @@ impl Backup {
                 if let Some(job) = &mut self.job {
                     job.id = Some(id);
                     // Cancel pressed before the engine had answered.
-                    if job.cancelling {
+                    if job.canceling {
                         c.ask(Any::Backup(Step::Cancel), "system.backupCancel", json!({"job": id}));
                     }
                 }
@@ -158,7 +158,7 @@ impl Backup {
                     c.ask_after(POLL, Any::Backup(Step::Poll(work)), "system.backupJob", json!({"job": r["job"]}));
                 }
                 "done" => self.done(work, &r["result"]),
-                "cancelled" => {
+                "canceled" => {
                     self.job = None;
                     self.ended = vec![head(if work == Work::Backup { "Backup canceled" } else { "Restore canceled: nothing here changed" })];
                 }
@@ -253,7 +253,7 @@ impl Page for Backup {
             let cancel = choice("Cancel", "");
             // The folder has the row its choice was pressed on, so a second press there does not cancel.
             let folder = row("Folder", self.folder.file_name().map_or("/".into(), |n| n.to_string_lossy().into_owned()));
-            return vec![row(doing, job.percent.map_or("...".into(), |p| format!("{p}%"))), folder, if job.cancelling { crate::settings_app::faint(cancel) } else { cancel }];
+            return vec![row(doing, job.percent.map_or("...".into(), |p| format!("{p}%"))), folder, if job.canceling { crate::settings_app::faint(cancel) } else { cancel }];
         }
         if let Some(r) = &self.review {
             let h = &r.holds;
@@ -330,8 +330,8 @@ impl Page for Backup {
             return;
         }
         if let Some(job) = &mut self.job {
-            if at == 2 && !job.cancelling {
-                job.cancelling = true;
+            if at == 2 && !job.canceling {
+                job.canceling = true;
                 if let Some(id) = job.id {
                     c.ask(Any::Backup(Step::Cancel), "system.backupCancel", json!({"job": id}));
                 }

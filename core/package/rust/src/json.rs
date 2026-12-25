@@ -103,8 +103,9 @@ impl<'de> Visitor<'de> for Seed {
     fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Value, A::Error> {
         let inner = self.0.checked_sub(1).ok_or_else(|| A::Error::custom("JSON nesting limit exceeded"))?;
         let mut out: Vec<(String, Value)> = Vec::new();
+        let mut seen = std::collections::HashSet::new(); // not a search of `out`: a hostile manifest has a million keys
         while let Some(key) = map.next_key::<String>()? {
-            if out.iter().any(|(k, _)| *k == key) {
+            if !seen.insert(key.clone()) {
                 return Err(A::Error::custom(format!("a key twice: {key}")));
             }
             let value = map.next_value_seed(Seed(inner))?;
@@ -163,6 +164,15 @@ impl<'a> Obj<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A manifest is read before its signature is checked: 200,000 keys took half a minute.
+    #[test]
+    fn an_object_of_many_keys_is_read_quickly() {
+        let keys: Vec<String> = (0..200_000).map(|i| format!("\"{i}\":0")).collect();
+        let started = std::time::Instant::now();
+        assert!(parse(format!("{{{}}}", keys.join(",")).as_bytes(), 2).is_ok());
+        assert!(started.elapsed().as_secs() < 5, "{:?}", started.elapsed());
+    }
 
     #[test]
     fn refuses_duplicates_depth_and_trailing() {

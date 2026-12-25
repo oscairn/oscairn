@@ -33,7 +33,8 @@ Checked when built and tested; the sections below say how.
 - [ ] 10. Linux: cgroups for the engine, workers and apps, locked memory, the out-of-memory order
       (built: a cgroup per worker, for the engine with `memory.min` at what it holds, per app and for the shell; locking; the
       out-of-memory order, workers of opportunistic plugins first; the image's session makes the subtrees.
-      Not: zram (RFC 0028), `memory.events` polled, a score of its own for the app in front, which no app process is yet) (#178)
+      Since 2026-12-24 also zram for the apps, `memory.events` polled and a score of its own for the app in front.
+      Not: an image with these built and boot-tested, nor run on a device) (#178)
 - [ ] 11. Tested: memory filled, apps launched up to the floor and a committed Performance
       loaded, with no out-of-memory kill, no running app starved and a launch past the floor
       refused with the reason (QEMU at 4 GiB, then the target) (#180)
@@ -537,7 +538,7 @@ the system's warning and critical memory pressure (`DISPATCH_SOURCE_TYPE_MEMORYP
 firings on a dispatch queue, never the audio thread; the next service lets go of one item a
 firing. It builds and arms, but no test fires it: `memory_pressure -S` needs root
 (`kern.memorypressure_manual_trigger`: not permitted), and filling a 64 GB Mac to reach a real
-warning was not done, so whether the engine receives it is unverified. Not built: polling `memory.events`, and zram.
+warning was not done, so whether the engine receives it is unverified. 
 
 **The rest of Linux** (step 10, 2026-12-22):
 - **The engine** moves into `engine/` as it starts, not at its first worker (memory stays charged where it was first
@@ -553,6 +554,21 @@ warning was not done, so whether the engine receives it is unverified. Not built
 - **A parent's protection:** `memory.min` holds only as far as every parent's does. An app's cgroup under parents left at 0
   lost 48 of its 64 MiB to a reclaim, and none with the parents at `max`. So whoever makes the subtree sets its root's
   `memory.min` (and `memory.low`) to `max`, and the UI sets `apps/`'s.
+- **The app in front** (2026-12-24): an app's group of processes goes from 800 to 600 while its window is in front, and
+  back when another's or the UI is. The device's compositor says which process has the window. An app shown another way (a
+  desktop's window manager) stays at 800.
+- **`memory.events`** (2026-12-24): an app's `memory.high` starts at its reservation. The kernel counts its first growth past
+  that as `high`; the engine reads the count of the apps' subtree once a second (`OSCAIRN_APPS_CGROUP`, or its own subtree)
+  and lets one opportunistic item go when it rose. The UI then lifts that `memory.high`: left there, the kernel would
+  stall the app for as long as it used what it declared as its maximum, and the stalls would read as memory pressure. So
+  it is counted once a run; later growth shows as pressure (PSI) alone. An app that reserves nothing has none.
+- **zram** (2026-12-24): `oscairn-session` turns on compressed swap (lz4) of half the RAM's size, only once `memory.swap.max`
+  is 0 for the engine's subtree, the shell and the session's own cgroup (the compositor, the log readers). The system's few
+  other processes (init, eudev) may swap. An app may swap up to its `memory.max`, and what it has there counts with its resident
+  memory, against its maximum and in what it is measured to use. Its reservation is its `memory.min`, which the kernel
+  does not reclaim when the system is short, so what goes to zram then is what an app holds past its reservation.
+  Not yet run on an image: `os/build.sh test` has the checks (`boot-test.py`), and `session-compressed-swap` runs the session's
+  part of it against a stand-in system.
 - **On an image** `oscairn-session` makes two subtrees, not one, since a cpuset partition holds everything under it:
   `oscairn-audio`, the audio cores' partition, for the engine and its workers, and `oscairn` for the shell and the apps. Each
   process gets its own in `OSCAIRN_CGROUP`.
@@ -892,7 +908,7 @@ creates one cgroup v2 subtree, delegates it to the engine, and the engine manage
 | --- | --- |
 | `engine` | `memory.min` = engine base + committed, so the kernel never reclaims it; no swap (`memory.swap.max` 0) |
 | `workers/<plugin>` | `memory.max` from the plugin's estimate plus a margin, replacing RFC 0010's flat 4 GiB; no swap |
-| `apps/<app>` | `memory.min` = its reservation while it runs; `memory.max` = its declared maximum; swap to zram allowed |
+| `apps/<app>` | `memory.min` = its reservation while it runs; `memory.high` = the same until it is first passed; `memory.max` = its declared maximum, or 512 MiB (its reservation, where more) when it declares none; `pids.max` = 256; swap to zram allowed, up to that maximum |
 | `shell` | `memory.low` = its share |
 
 (On an image, two subtrees: the audio cores' partition for the first two, another for the rest; see [Status](#status).)

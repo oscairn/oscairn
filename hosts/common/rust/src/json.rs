@@ -85,17 +85,8 @@ impl Value {
     pub fn kind(&self) -> Kind {
         self.kind
     }
-    pub fn is_void(&self) -> bool {
-        self.kind == Kind::Void
-    }
-    pub fn is_bool(&self) -> bool {
-        self.kind == Kind::Bool
-    }
     pub fn is_int(&self) -> bool {
         self.kind == Kind::Int
-    }
-    pub fn is_double(&self) -> bool {
-        self.kind == Kind::Double
     }
     pub fn is_string(&self) -> bool {
         self.kind == Kind::String

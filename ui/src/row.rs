@@ -246,6 +246,14 @@ impl Row {
     /// overrides read again (an edit may have moved one), as are the assignments when `all` of them are shown.
     pub fn graph(&mut self, graph: &Value, all: bool) {
         self.graph = graph.clone();
+        // The row lives as long as the UI and every Performance brings plugins with new ids: what was read of those gone is let go.
+        if let Some(nodes) = graph["nodes"].as_array() {
+            let live: std::collections::HashSet<u64> = nodes.iter().filter_map(|n| n["id"].as_u64()).collect();
+            self.lists.retain(|n, _| live.contains(n));
+            self.asked.retain(|n, _| live.contains(n));
+            self.values.retain(|(n, _), _| live.contains(n));
+            self.texts.retain(|(n, _, _), _| live.contains(n));
+        }
         if self.selected != 0 && !graph["parts"].as_array().is_some_and(|p| p.iter().any(|p| p["id"].as_u64() == Some(u64::from(self.selected)))) {
             self.selected = 0;
             self.part_controls = false;
@@ -864,6 +872,21 @@ mod tests {
 
     fn plain() -> Row {
         Row::new(vec![])
+    }
+
+    // A gig's switches: each Performance's plugins have ids of their own, and the row is the same one all night.
+    #[test]
+    fn what_was_read_of_a_plugin_goes_with_it() {
+        let mut row = plain();
+        for node in 1..=500_u64 {
+            row.graph(&json!({"nodes": [{"id": node}], "parts": [{"id": 1, "chain": [node]}]}), false);
+            row.asked.insert(node, 0);
+            row.reply(Request::List(node), Ok(json!({"parameters": [{"id": 7, "name": "Cutoff", "min": 0.0, "max": 1.0}]})));
+            row.values.insert((node, 7), 0.5);
+            row.texts.insert((node, 7, 0.5_f64.to_bits()), "50%".into());
+        }
+        assert_eq!((row.lists.len(), row.asked.len(), row.values.len(), row.texts.len()), (1, 1, 1, 1), "only the open Performance's plugin is kept");
+        assert!(row.lists.contains_key(&500));
     }
 
     // What a target shows when it moves: a control as a whole percent, a mute switched On or Muted, a scene marked

@@ -1,2 +1,5 @@
 # Arguments for the Oscairn app, started at boot by /etc/init.d/S95oscairn.
 OSCAIRN_ARGS="--profile qemu-aarch64 --play"
+# The key that, held at power-on, resets the settings (oscairn-session): F10 of QEMU's keyboard. A board without these has none.
+OSCAIRN_RESET_KEY_DEVICE="QEMU Virtio Keyboard"
+OSCAIRN_RESET_KEY=68

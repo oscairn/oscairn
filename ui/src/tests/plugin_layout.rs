@@ -165,6 +165,50 @@ fn a_layout_file_draws_its_pages_and_walks_at_three_sizes() {
     png(&s, "plugin-layout-none");
 }
 
+// A rule that hides a control before an open list moves the list's tile: the list stays that parameter's, and closes when the
+// rule hides its own.
+#[test]
+fn an_open_list_stays_its_parameters_when_a_rule_moves_the_tiles() {
+    fit_to_window();
+    let output = |v: f64| json!({"changes": [{"node": 2, "param": 2, "kind": "value", "value": v}]});
+    let mut s = Screen::new();
+    let ui = &s.ui.clone_strong();
+    let mut p = open(&mut s, vec![full()]);
+    let mode = |p: &mut crate::params::Screen, k: i32| {
+        assert_eq!(names(ui)[k as usize], "Mode");
+        p.tap(k, -1);
+        assert!(ui.global::<crate::GridState>().get_list_open());
+    };
+    mode(&mut p, 3);
+    p.changed(&output(0.));
+    p.settle();
+    assert_eq!(names(ui), ["Volume", "Output", "Mode"]);
+    assert!(ui.global::<crate::GridState>().get_list_open());
+    sent(&mut p.out);
+    p.choose(2);
+    let set = sent(&mut p.out).into_iter().find(|o| o.0 == "params.set").expect("the choice is set");
+    assert_eq!(set.1["values"][0]["param"], 4);
+    // Its own rule hides it: closed, and the dial and a press do nothing to another's tile.
+    let hiding = full().replace("\"element\":\"list\"", &format!("\"element\":\"list\",\"visible\":{}", json!({"parameter": reference("Out", "", json!(0)), "value": 1})));
+    assert_ne!(hiding, full());
+    let mut p = open(&mut s, vec![hiding]);
+    mode(&mut p, 3);
+    p.changed(&output(0.));
+    p.settle();
+    assert_eq!(names(ui), ["Volume", "Output"]);
+    assert!(!ui.global::<crate::GridState>().get_list_open());
+}
+
+// The page keys before the plugin's parameters have come: nothing to turn.
+#[test]
+fn a_page_key_before_the_parameters_came_does_nothing() {
+    let s = Screen::new();
+    let mut p = crate::params::Screen::new(&s.ui);
+    p.open(2, "FM");
+    p.act(Action::Page(1));
+    p.act(Action::Page(-1));
+}
+
 // A file the plugin's parameters do not resolve (a parameter it does not have), or not a layout at all, is left out:
 // the generated editor draws the plugin.
 #[test]

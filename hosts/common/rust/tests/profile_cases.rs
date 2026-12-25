@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // The hand-picked mistakes of hosts/common/tests/profile.cpp on the shipped FANTOM-07 profile: each one changed on its own is refused,
 // and the unchanged profile, and the changes that are allowed, are read. (The generic mistakes are in profile_differential.rs.)
+use oscairn_audio_host::channel_map::AudioConfiguration;
 use oscairn_hosts_common::profile::Profile;
+use oscairn_hosts_common::session_setup::apply_device_profile;
 
 const FANTOM: &str = include_str!("../../profiles/fantom-07.json");
 
@@ -53,4 +55,23 @@ fn two_systems_to_swap_between_and_one_to_update_in_place() {
     let ab = changed("\"update\": \"bundle-swap\"", "\"update\": \"ab\"");
     assert!(Profile::parse(&ab).is_ok(), "ab with room for two systems");
     assert!(Profile::parse(&ab.replacen("\"systems\": 2", "\"systems\": 1", 1)).is_err(), "ab with room for one");
+}
+
+#[test]
+fn a_computers_usb_audio_is_the_engines_unless_an_option_names_another() {
+    let with = |input: &str| Profile::parse(&changed("\"audio\": {", &format!("\"audio\": {{ \"usbInput\": {input},")));
+    let mut profile = with("\"hw:3,0\"").unwrap();
+    profile.platform.runtime.clear(); // the engine applies a profile itself where no image's start script does
+    let applied = |options: &[(&str, &str)]| {
+        let mut audio = AudioConfiguration::default();
+        options.iter().for_each(|(name, value)| audio.set_option(name, value).unwrap());
+        apply_device_profile(&mut audio, &profile, std::path::Path::new("/none/oscairn-engine")).unwrap();
+        (audio.usb_audio, audio.output_device)
+    };
+    assert_eq!(applied(&[]), ("hw:3,0".into(), "hw:1,0".into()));
+    assert_eq!(applied(&[("--output-device", "mine")]), ("hw:3,0".into(), "mine".into()));
+    assert_eq!(applied(&[("--usb-audio", "mine")]).0, "mine");
+    for bad in ["\"\"", "3", "null", "\"a\\u0000b\""] {
+        assert!(with(bad).is_err(), "{bad} is read");
+    }
 }

@@ -227,7 +227,9 @@ The Rust UI is their host (`ui/src/apps/`, RFC 0022 step 3). It reads the manife
 folders, and starts an app when it is asked for something: on a connection of its own to the engine it asks for the
 app's (`apps.connect`, with the manifest's `permissions`), and starts the app's build with that connection as
 descriptor 3 (`OSCAIRN_CONTROL_FD`), its data folder (`OSCAIRN_APP_DATA`, `AppData/<id>/`) and its stdout and stderr
-appended to `Logs/apps/<id>.log` (begun afresh past 1 MB). An app's own requests go to the app the musician chose for
+appended to `Logs/apps/<id>.log` (begun afresh past 1 MB). It gets only a few variables of the UI's environment, no
+other descriptor, at most 256 processes, and 512 MiB where its manifest names no `memory.max`
+([RFC 0022](../docs/rfcs/0022-apps-and-requests.md)). An app's own requests go to the app the musician chose for
 the action. Where two apps or more offer one action (the Library's Add to setlist, which the shell's own Setlist
 offers too), the first request asks which, and the choice is kept in `apps.json` in the configuration folder, changed
 on Settings' Apps page. Quitting the UI stops its apps. Not yet: the step 2 supervision the JUCE supervisor had
@@ -343,6 +345,23 @@ is needed to name a `hw:` address) and lists it by the hint's description, as be
 joined by "; ". On macOS they take a Core Audio device's name, as before.
 For example, the FANTOM-07's profile gives
 `--output-device hw:1,0 --audio-outputs 0,1 --device-channels 6 --sample-rate 48000`.
+
+**A computer's USB audio** (#438, `hosts/audio/rust/src/audio_host/usb.rs`): on a product that is a USB audio device to a
+computer, `--usb-audio NAME` (a profile's `audio.usbInput`) names the input the computer's sound arrives on (the USB
+gadget's ALSA address, on Linux), stereo. It is optional hardware: an engine built without `OSCAIRN_USB_GADGET` says in its log that it
+takes none and plays on.
+
+- It is the graph's audio input port 1, "USB audio", beside the device's own inputs (port 0), so a part, a wire or an effect's
+  sidechain takes it as it takes any device input. A Performance that uses it opens where there is none, and is silent there.
+- It also goes straight to the main outputs, past the Performance, unless the Performance playing routes port 1 anywhere: then
+  that routing applies instead, muted or not. Between the two it fades over 5 ms. The direct path has no level of its own yet
+  (#436).
+- Its clock is the computer's. It is resampled to the engine's, with the speed following how many frames wait (at most 0.2%), about
+  three callbacks and two of its own blocks behind.
+- `session.status` lists its two channels after the device's inputs, unavailable while no computer is there. It is looked for
+  again when the system's devices change.
+
+No profile names one yet, and no image sets the USB gadget up (#434).
 
 `--audio null`, on the desktop or `oscairn-engine`, opens the null device instead of any real one
 (`null_backend.rs`): a thread of its own plays the engine's callback at the pace of its rate and

@@ -122,7 +122,7 @@ From `os/buildroot/` and `os/scripts/`, 2026-11-07:
 | The session | `/etc/init.d/S95oscairn` starts `/usr/libexec/oscairn-session` with `start-stop-daemon`. It raises `RLIMIT_MEMLOCK` to unlimited, starts Xorg, then loops: start `/usr/bin/Oscairn`, wait, restart after 2 seconds. The app starts the engine, which detaches from its process group |
 | User | The session, app and engine run as root (`HOME=/root`), plugin workers and the scan helper as users of their own (60706 to 61183, no accounts needed; since 2026-12-22, #648), so `SCHED_FIFO` and `mlockall` need no limits raised beyond `RLIMIT_MEMLOCK` |
 | Real-time threads | Workers' audio threads call `makeRealtime` (`core/plugin-host/src/Worker.cpp`): `SCHED_FIFO` priority 70 on Linux. No code sets CPU affinity unless `OSCAIRN_AUDIO_THREAD_CORES` (the profile's `compute.audioThreadCores`) names cores: since 2026-11-12 every audio thread then keeps to them in `makeRealtime`, and no other thread is moved. What priority the engine's own audio thread gets on Linux (it is JUCE's ALSA thread) was not checked. Since 2026-11-08 the engine's audio thread takes `SCHED_FIFO` 80 and the session's cpuset partition places the engine (step 3, above) |
-| Memory | Locked at `instrument` and above when `OSCAIRN_RELIABILITY` says so (RFC 0025, built); `oscairn-session` sets the unlimited `RLIMIT_MEMLOCK` they need and the boot test checks it. The session makes the memory cgroups and passes them in `OSCAIRN_CGROUP` (RFC 0025 step 10); zram is not wired in the image |
+| Memory | Locked at `instrument` and above when `OSCAIRN_RELIABILITY` says so (RFC 0025, built); `oscairn-session` sets the unlimited `RLIMIT_MEMLOCK` they need and the boot test checks it. The session makes the memory cgroups and passes them in `OSCAIRN_CGROUP` (RFC 0025 step 10); it also turns on zram for the apps |
 | Logs | `/var/log/oscairn.log` and `/var/log/oscairn-xorg.log`, appended, never rotated |
 | Network, time, TLS | No network services, no NTP, no TLS library (RFC 0031 step 2 notes HTTPS on Linux waits for one) |
 | Licenses | The `oscairn` package declares `AGPL-3.0-or-later` and its vendored code's licenses with their files (MIT for CLAP and miniz, BSD-2-Clause or CC0-1.0 for Monocypher, Unlicense for sheredom's `json.h`; plus ISC for jalv with LV2, OFL-1.1 for the Inter font with the app); `oscairn-juce` declares `AGPL-3.0` |
@@ -632,7 +632,7 @@ The image already works this way for two things: CMake options (`OSCAIRN_STANDAL
 (`BR2_PACKAGE_OSCAIRN_STANDALONE` brings JUCE and X11 only when chosen, `BR2_PACKAGE_OSCAIRN_LV2`
 brings Lilv). Profiles describe hardware (`screens`, `network.wifi`, `power.battery`,
 `midi.usbDevice`, RFC 0024). `session.hello` returns protocol capabilities, not hardware ones.
-None of the subsystems below has Oscairn code yet, so the rule applies as each is built.
+None of the subsystems below but the USB gadget (#438) has Oscairn code yet, so the rule applies as each is built.
 
 Built 2026-11-08 (os/README.md, "Kernels" and "The image and its profile"): each board's kernel
 config names only its own hardware's drivers; without `BR2_PACKAGE_OSCAIRN_STANDALONE` the kernel
@@ -648,7 +648,7 @@ rule. Accelerators (RFC 0004 step 1, 2026-11-09): each one's service is a featur
 it lands (none yet); the simulated accelerator, test code only, fails an image whose programs name
 its service ABI and a product profile declaring it. Not built: `hardware` in `session.hello`, app
 manifests' hardware, and the CI build of the `oscairn` package with each option off (no subsystem
-has an Oscairn option yet but the app). Wi-Fi's firmware list in the check is a few common folders, not every chip's.
+has an Oscairn option yet but the app and the USB gadget). Wi-Fi's firmware list in the check is a few common folders, not every chip's.
 
 The `oscairn` package was audited for hardware-specific code compiled into every image
 (2026-11-08). None was found to put behind an option:
@@ -658,7 +658,8 @@ The `oscairn` package was audited for hardware-specific code compiled into every
   readers, added since, are too: `OSCAIRN_ROLAND_FANTOM0` (the FANTOM-06, -07 and -08 share one
   main board and panel), set by `BR2_PACKAGE_OSCAIRN_ROLAND_FANTOM0` and checked against the
   profile's `panel.protocol` and `keyboard.protocol`.
-- **Bluetooth, Wi-Fi, touch, a battery, a camera and the USB gadget** have no Oscairn code yet.
+- **Bluetooth, Wi-Fi, touch, a battery and a camera** have no Oscairn code yet. The USB gadget has the engine's side of a
+  computer's audio (`OSCAIRN_USB_GADGET`, set by `BR2_PACKAGE_OSCAIRN_USB_GADGET` and checked against `midi.usbDevice`, #438).
   The app's touch input mode (`--input-mode touch`) only sizes the UI for fingers; it has no
   code for touch hardware, which X and JUCE handle.
 - **CV** is a profile field (`cv`, read by `hosts/standalone/Profile.cpp`) with no code behind it.

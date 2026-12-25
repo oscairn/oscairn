@@ -144,6 +144,7 @@ fn utf16(s: &[u8], big_endian: bool) -> Vec<u8> {
         if !(0xd800..=0xdfff).contains(&c) {
             utf8(&mut out, c);
         }
+        i += 2;
     }
     out
 }
@@ -198,15 +199,23 @@ fn wav(f: &mut File_) -> Result<Audio, String> {
     let mut align = 0u32;
     let mut data: Option<(u64, u64)> = None;
     let mut format = false;
+    let large = f.read(0, 4)? == b"RF64";
+    let mut data_size = None; // RF64 (past 4 GiB): the ds64 chunk's, for a data chunk whose own size is u32::MAX
     let mut at = 12u64;
     let mut n = 0;
     while at + 8 <= f.size && n < 4096 {
         let c = f.read(at, 8)?;
         let id = &c[0..4];
-        let size = u64::from(le(&c, 4, 4)?);
+        let mut size = u64::from(le(&c, 4, 4)?);
         let body = at + 8;
         if id == b"data" {
+            if size == u64::from(u32::MAX) {
+                size = data_size.unwrap_or(size).min(f.size - body);
+            }
             data = Some((body, std::cmp::min(size, f.size - body)));
+        } else if large && id == b"ds64" && size >= 28 {
+            let b = f.read(body, 16)?;
+            data_size = Some(u64::from(le(&b, 8, 4)?) | (u64::from(le(&b, 12, 4)?) << 32));
         } else if id == b"fmt " && size >= 16 {
             let b = f.read(body, 16)?;
             a.channels = le(&b, 2, 2)?;
@@ -473,7 +482,7 @@ fn audio(path: &Path) -> Result<Vec<u8>, String> {
     }
     let head = f.read(0, 12)?;
     let a;
-    if &head[0..4] == b"RIFF" && &head[8..12] == b"WAVE" {
+    if (&head[0..4] == b"RIFF" || &head[0..4] == b"RF64") && &head[8..12] == b"WAVE" {
         a = wav(&mut f)?;
     } else if &head[0..4] == b"FORM" && (&head[8..12] == b"AIFF" || &head[8..12] == b"AIFC") {
         a = aiff(&mut f)?;
@@ -549,4 +558,21 @@ fn sha256_file(f: &mut File_, offset: u64, length: u64) -> Result<String, String
         left -= n as u64;
     }
     Ok(crate::hex(&hash.finalize()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::utf16;
+
+    #[test]
+    fn utf16_tags_are_read_to_their_end() {
+        let bytes = |text: &str, big: bool| -> Vec<u8> { text.encode_utf16().flat_map(|u| if big { u.to_be_bytes() } else { u.to_le_bytes() }).collect() };
+        for text in ["Hi", "Señor 音", "a\u{1F3B9}b"] {
+            for big in [false, true] {
+                assert_eq!(utf16(&bytes(text, big), big), text.as_bytes(), "{text}");
+            }
+        }
+        assert_eq!(utf16(&bytes("Hi\0rest", false), false), b"Hi");
+        assert_eq!(utf16(&[b'a', 0, 0x3c, 0xd8, b'b', 0, b'c'], false), b"ab", "a lone surrogate and an odd byte are skipped");
+    }
 }

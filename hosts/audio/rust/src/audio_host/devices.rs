@@ -3,6 +3,7 @@
 //! opened again, and the user's choice (`audio.devices`, `audio.set`). Control thread, as everything here.
 
 use super::callback::{Player, Shared};
+use super::usb::Source;
 use crate::channel_map::{AudioConfiguration, ChannelMap};
 use crate::controller_ports::{data_home, write_atomically};
 use crate::cpal_backend::{CpalBackend, CpalMidiInput, CpalMidiOutput, CpalStream};
@@ -225,6 +226,7 @@ pub(super) struct Devices {
     pub backend: Backend,
     player: Arc<Player>,
     shared: Arc<Shared>,
+    usb: Option<Source>,
     fixed: bool,
     stream: Option<(Stream, CpuAwake)>,
     info: StreamInfo,
@@ -233,7 +235,7 @@ pub(super) struct Devices {
     setup: Setup,         // what is open; empty for the stand-in
     opened: String,       // the output that plays; empty: none, or the stand-in
     silent: bool,         // the stand-in plays
-    stands_in: bool,      // it did at the start, so it does whenever nothing else opens
+    stands_in: bool,      // it did once, so it does whenever nothing else opens
     playable: bool,       // the open stream has the channels this engine plays
     unsettled: bool,      // a stream opened since the Session last heard (settle)
     session_rate: f64,    // 0: no Session yet
@@ -274,6 +276,7 @@ impl Devices {
         let mut d = Devices {
             generation: backend.generation(),
             names: [backend.list(false), backend.list(true)],
+            usb: player.usb.clone().map(|line| Source::new(&config.usb_audio, line)),
             config,
             backend,
             player,
@@ -478,7 +481,11 @@ impl Devices {
     /// The devices looked at, each tick: come and gone, stopped, or there at last. `settle` follows.
     pub fn service(&mut self) {
         let generation = self.backend.generation();
-        if generation != self.generation {
+        let changed = generation != self.generation;
+        if let Some(usb) = &mut self.usb {
+            usb.service(&self.backend, changed, self.info.rate, self.info.frames);
+        }
+        if changed {
             self.generation = generation;
             self.changed();
         }
@@ -521,6 +528,7 @@ impl Devices {
             self.notice = format!("{gone} went away; the profile fixes the device, so nothing plays");
             self.opened = gone;
         } else {
+            let was = (Setup { output: gone.clone(), ..self.setup.clone() }, self.source.clone());
             let default = Setup { rate: self.setup.rate, frames: self.setup.frames, ..Setup::default() };
             self.notice = match self.reopen(&default, Open::Instead) {
                 Ok(()) => {
@@ -529,8 +537,11 @@ impl Devices {
                 }
                 Err(e) => {
                     eprintln!("oscairn: the default device did not open: {e}");
-                    self.opened.clear();
-                    format!("{gone} went away; no audio device is open")
+                    // The stand-in, as at a start without a device: it tries both until one opens.
+                    (self.candidates, self.stands_in) = (vec![was, (default, "default".into())], true);
+                    self.keep_silent_callbacks();
+                    self.device_notice = format!("{gone} went away; no audio device is open; trying again");
+                    self.device_notice.clone()
                 }
             };
         }
@@ -729,6 +740,9 @@ impl Devices {
             status.buffer_size = self.info.frames;
             // The device's own count, where its system keeps one; else the callbacks that came a buffer late.
             status.underruns = u64::try_from(stream.stats().xruns).unwrap_or_else(|_| self.shared.late.load(Relaxed));
+        }
+        if let Some(usb) = &self.usb {
+            status.inputs.extend((0..2).map(|i| DeviceChannel { device_channel: i, name: format!("USB audio {}", i + 1), available: usb.is_open() }));
         }
         status
     }

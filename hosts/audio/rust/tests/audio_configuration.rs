@@ -2,7 +2,7 @@
 //
 // AudioConfiguration against what the C++ one answered (tests/recorded/audio_configuration.txt): every option,
 // validation result, argument and dumped field is compared.
-use oscairn_audio_host::channel_map::{AudioConfiguration, ConfigError};
+use oscairn_audio_host::channel_map::{AudioConfiguration, ChannelMap, ConfigError, USB_PORT};
 use std::ffi::OsStr;
 use std::fmt::Write as _;
 
@@ -381,4 +381,28 @@ fn rust_only_hostile_configuration_is_an_error_not_a_panic() {
     assert!(AudioConfiguration::parse_key_map("").is_err());
     assert!(AudioConfiguration::parse_key_map("139=a,").is_err());
     assert!(AudioConfiguration::number("4294967296", 0, u32::MAX, "number error").is_err());
+}
+
+// --usb-audio is not the C++'s, so nothing is recorded for it.
+#[test]
+fn a_computers_usb_audio_is_an_option_and_a_port_after_the_devices_inputs() {
+    let mut config = AudioConfiguration::default();
+    assert!(AudioConfiguration::is_option("--usb-audio") && config.usb_audio.is_empty());
+    for bad in ["", "\0", "bad\0value"] {
+        assert!(config.set_option("--usb-audio", bad).is_err());
+    }
+    config.set_option("--usb-audio", "hw:3,0").unwrap();
+    assert_eq!(config.arguments().unwrap(), ["--usb-audio", "hw:3,0"].map(std::ffi::OsString::from));
+    let ports = |config: &AudioConfiguration| ChannelMap::new(config.clone(), 128).unwrap().layout().inputs.iter().map(|p| (p.id, p.channels)).collect::<Vec<_>>();
+    assert_eq!(ports(&config), [(USB_PORT, 2)]);
+    config.inputs = vec![0, 1, 2];
+    assert_eq!(ports(&config), [(0, 3), (USB_PORT, 2)]);
+    config.inputs = (0..254).collect();
+    assert!(config.validate().is_ok());
+    config.inputs = (0..255).collect();
+    assert!(config.validate().is_err(), "more than the graph takes, with the two");
+    config.usb_audio.clear();
+    assert!(config.validate().is_ok());
+    config.usb_audio = "bad\0name".into();
+    assert!(config.validate().is_err() && config.arguments().is_err());
 }

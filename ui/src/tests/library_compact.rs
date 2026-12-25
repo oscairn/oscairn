@@ -111,10 +111,10 @@ fn a_heading_folds_its_section() {
         assert!(lib.get_side_rows().iter().any(|r| r.label == "All"));
         assert_eq!((tags_in_view(&ui), lib.get_side_total()), before);
         // By touch: the Libraries heading's row folds them again, then the Tags heading's row, now in view.
-        let row = |l: &LibraryState<'_>, name: &str| l.get_side_rows().iter().position(|r| r.label == name).unwrap_or_else(|| panic!("{name} in view"));
-        lib.invoke_side_tapped(row(&lib, "Libraries") as i32);
+        let tap = |name: &str| assert!(super::scroll::tap_side(&ui, name), "{name} in view");
+        tap("Libraries");
         s.serve();
-        lib.invoke_side_tapped(row(&lib, "Tags") as i32);
+        tap("Tags");
         s.serve();
         assert!(lib.get_side_rows().iter().any(|r| r.label == "Tags" && r.value == "closed"));
         assert!(!lib.get_side_rows().iter().any(|r| TAGS_SOME.contains(&r.label.as_str())), "no tag under a closed Tags");

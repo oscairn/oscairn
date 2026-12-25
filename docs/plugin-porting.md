@@ -1807,8 +1807,9 @@ writing tests:
   `--add-build linux-arm64=PATH --keep-archive FILE`, the archive also carries another
   platform's build; `oscairn-plugin-check --install FILE synth|effect` on that platform installs
   it and checks it opens from the store and plays. A note effect (CLAP feature `note-effect`,
-  or note ports in and out with no audio output) is played notes and must send notes on, through
-  its part's MIDI out, instead of making sound. An effect's side inputs are fed a 110 Hz sawtooth
+  or note ports in and out with no audio output) is played notes, with the transport playing at 120 BPM
+  for the first 1.5 s, and must send notes, through its part's MIDI out, instead of making sound: its
+  own from the transport (a sequencer) or those it was given, transformed. An effect's side inputs are fed a 110 Hz sawtooth
   beside the main input's two tones, and the output names each. It prints one line per check, and what the
   plugin cost while it played (its busiest 256-frame block at 48 kHz as a share of the block's
   time, and its memory) as the `--estimate` for `oscairn-sign plugin-package`.

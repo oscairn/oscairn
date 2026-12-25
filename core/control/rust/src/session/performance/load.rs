@@ -3647,7 +3647,7 @@ impl Session {
             }
         }
         // The lanes' controls (RFC 0011).
-        p.next.set_control_targets(super::super::controls::deliver(&p.next, &mut p.sections.macros, p.sections.mapping_scene, &Default::default()));
+        p.next.set_control_targets(super::super::controls::deliver(&p.next, &mut p.sections.macros, p.sections.mapping_scene, &p.sections.scenes, &Default::default()));
         let claimed_engines: BTreeSet<usize> = p.claimed.contexts.iter().map(|context| Arc::as_ptr(&context.engine) as usize).collect();
         let outgoing_shared: Vec<Arc<SharedSoundContext>> = self
             .outgoing()

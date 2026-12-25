@@ -73,15 +73,6 @@ pub struct LV2_Atom_Event {
     pub body: LV2_Atom,
 }
 
-/// `LV2_Atom_Property_Body`.
-#[repr(C)]
-#[derive(Clone, Copy, Default, Debug)]
-pub struct LV2_Atom_Property_Body {
-    pub key: u32,
-    pub context: u32,
-    pub value: LV2_Atom,
-}
-
 pub type LilvGetPortValueFunc = unsafe extern "C" fn(*const c_char, *mut c_void, *mut u32, *mut u32) -> *const c_void;
 pub type LilvSetPortValueFunc = unsafe extern "C" fn(*const c_char, *mut c_void, *const c_void, u32, u32);
 
@@ -317,21 +308,18 @@ pub mod uri {
     pub const ATOM__STRING: &str = "http://lv2plug.in/ns/ext/atom#String";
     pub const ATOM__OBJECT: &str = "http://lv2plug.in/ns/ext/atom#Object";
     pub const ATOM__SEQUENCE: &str = "http://lv2plug.in/ns/ext/atom#Sequence";
-    pub const BUF_SIZE__BOUNDED_BLOCK_LENGTH: &str = "http://lv2plug.in/ns/ext/buf-size#boundedBlockLength";
     pub const BUF_SIZE__MAX_BLOCK_LENGTH: &str = "http://lv2plug.in/ns/ext/buf-size#maxBlockLength";
     pub const BUF_SIZE__MIN_BLOCK_LENGTH: &str = "http://lv2plug.in/ns/ext/buf-size#minBlockLength";
     pub const BUF_SIZE__SEQUENCE_SIZE: &str = "http://lv2plug.in/ns/ext/buf-size#sequenceSize";
     pub const CORE__AUDIO_PORT: &str = "http://lv2plug.in/ns/lv2core#AudioPort";
     pub const CORE__CONNECTION_OPTIONAL: &str = "http://lv2plug.in/ns/lv2core#connectionOptional";
     pub const CORE__CONTROL_PORT: &str = "http://lv2plug.in/ns/lv2core#ControlPort";
-    pub const CORE__IN_PLACE_BROKEN: &str = "http://lv2plug.in/ns/lv2core#inPlaceBroken";
     pub const CORE__INPUT_PORT: &str = "http://lv2plug.in/ns/lv2core#InputPort";
     pub const CORE__INTEGER: &str = "http://lv2plug.in/ns/lv2core#integer";
     pub const CORE__OUTPUT_PORT: &str = "http://lv2plug.in/ns/lv2core#OutputPort";
     pub const CORE__SAMPLE_RATE: &str = "http://lv2plug.in/ns/lv2core#sampleRate";
     pub const CORE__TOGGLED: &str = "http://lv2plug.in/ns/lv2core#toggled";
     pub const MIDI__MIDI_EVENT: &str = "http://lv2plug.in/ns/ext/midi#MidiEvent";
-    pub const OPTIONS__OPTIONS: &str = "http://lv2plug.in/ns/ext/options#options";
     pub const OPTIONS__REQUIRED_OPTION: &str = "http://lv2plug.in/ns/ext/options#requiredOption";
     pub const PARAMETERS__SAMPLE_RATE: &str = "http://lv2plug.in/ns/ext/parameters#sampleRate";
     pub const PATCH__GET: &str = "http://lv2plug.in/ns/ext/patch#Get";
@@ -342,9 +330,7 @@ pub mod uri {
     pub const RESIZE_PORT__MINIMUM_SIZE: &str = "http://lv2plug.in/ns/ext/resize-port#minimumSize";
     pub const RDFS__LABEL: &str = "http://www.w3.org/2000/01/rdf-schema#label";
     pub const RDFS__RANGE: &str = "http://www.w3.org/2000/01/rdf-schema#range";
-    pub const STATE__FREE_PATH: &str = "http://lv2plug.in/ns/ext/state#freePath";
     pub const STATE__LOAD_DEFAULT_STATE: &str = "http://lv2plug.in/ns/ext/state#loadDefaultState";
-    pub const STATE__MAKE_PATH: &str = "http://lv2plug.in/ns/ext/state#makePath";
     pub const STATE__STATE: &str = "http://lv2plug.in/ns/ext/state#state";
     pub const TIME__BAR: &str = "http://lv2plug.in/ns/ext/time#bar";
     pub const TIME__BAR_BEAT: &str = "http://lv2plug.in/ns/ext/time#barBeat";
@@ -355,9 +341,6 @@ pub mod uri {
     pub const TIME__FRAME: &str = "http://lv2plug.in/ns/ext/time#frame";
     pub const TIME__POSITION: &str = "http://lv2plug.in/ns/ext/time#Position";
     pub const TIME__SPEED: &str = "http://lv2plug.in/ns/ext/time#speed";
-    pub const URID__MAP: &str = "http://lv2plug.in/ns/ext/urid#map";
-    pub const URID__UNMAP: &str = "http://lv2plug.in/ns/ext/urid#unmap";
-    pub const WORKER__INTERFACE: &str = "http://lv2plug.in/ns/ext/worker#interface";
     pub const WORKER__SCHEDULE: &str = "http://lv2plug.in/ns/ext/worker#schedule";
 }
 

@@ -4,11 +4,12 @@
 //! another control, or a morph between two scenes. Several controls on one destination sum around its base (the
 //! summing rule); a relative target on a parameter that takes CLAP modulation is modulation instead. A plugin's lane
 //! may drive a control: the tree under it is flattened into the graph, so the lane's events reach every parameter, part
-//! level, mute and send at their sample.
+//! level, mute and send at their sample, and what a morph's two scenes hold differently.
 //!
 //! noteBases and settleLanes come with the Performance section that loads controls.
 
-use super::{Part, Session, SPLIT_MARK};
+use super::scenes::{PartState, Scene, SceneCurve, MIX, MUTES, PARAMETERS};
+use super::{Part, Session, MASTER_SLOTS, SPLIT_MARK};
 use clap_sys::ext::params::{CLAP_PARAM_IS_MODULATABLE, CLAP_PARAM_IS_READONLY, CLAP_PARAM_IS_STEPPED};
 use oscairn_engine_core::graph::{curve_shape, ControlCurve, ControlTarget, ControlTargets, Graph, Host, GAIN_MUTE, GRAPH_INPUT, GRAPH_OUTPUT};
 use std::collections::{BTreeMap, BTreeSet};
@@ -257,14 +258,94 @@ fn modulation(macros: &[Macro], mapping_scene: u32, t: &MacroTarget) -> f64 {
     sum
 }
 
-/// Session::LaneGains: each part level, mute and send a lane can move in the audio thread (its live gain, as a
-/// ControlTarget's param), by destination, with its base: what it is now, less the controls' offsets.
-pub(super) type LaneGains = BTreeMap<Destination, (u32, f64)>;
+/// Session::LaneGains: what a lane can move in the audio thread by a live gain: each part level, mute and send (the gain,
+/// as a ControlTarget's param) by destination, with its base (what it is now, less the controls' offsets); and, for morphs,
+/// each part's pan (its left and right gains) and the master (none: not live; else whether its output is stereo).
+#[derive(Default)]
+pub(super) struct LaneGains {
+    levels: BTreeMap<Destination, (u32, f64)>,
+    pans: BTreeMap<u32, [u8; 2]>,
+    master: Option<bool>,
+}
+
+/// The targets a lane reaches through morphs, and the scene values compared for them, at most: a hostile document's scenes hold
+/// many, and each is worked out at every point of the lane. What is past them follows the knob.
+const MORPH_TARGETS: usize = 1024;
+const MORPH_COMPARES: usize = 1 << 20;
+
+/// A morph between two scenes as a lane reaches it: what blend_scenes does with a control's value, as curves.
+struct Morph<'a> {
+    from: &'a Scene,
+    to: &'a Scene,
+    values: BTreeSet<(u32, u32)>, // the parameters it sets: its scenes have the last word on them
+}
+impl<'a> Morph<'a> {
+    fn of(scenes: &'a [Scene], t: &MacroTarget) -> Option<Self> {
+        let find = |id: u32| scenes.iter().find(|s| s.id == id);
+        let (from, to) = (find(t.scene_from)?, find(t.scene_to)?);
+        let values = if to.scope & PARAMETERS != 0 { to.values.iter().map(|v| v.0).collect() } else { BTreeSet::new() };
+        Some(Morph { from, to, values })
+    }
+    /// The parts in both scenes: as the first has it, and the second.
+    fn parts(&self) -> impl Iterator<Item = (&'a PartState, &'a PartState)> + '_ {
+        self.to.parts.iter().filter_map(|b| Some((self.from.parts.iter().find(|a| a.part == b.part)?, b)))
+    }
+    /// The controls it moves, from one value to another: not those that morph, which are the hand moving it.
+    fn controls(&self, macros: &'a [Macro]) -> impl Iterator<Item = (&'a Macro, f64, f64)> + '_ {
+        let list: &[(u32, f64)] = if self.to.scope & PARAMETERS != 0 { &self.to.macros } else { &[] };
+        list.iter().filter_map(move |&(id, b)| {
+            let a = self.from.macros.iter().find(|x| x.0 == id)?.1;
+            let m = macros.iter().find(|m| m.id == id)?;
+            (a != b && m.targets.iter().all(|t| t.kind != TargetKind::Morph)).then_some((m, a, b))
+        })
+    }
+    /// Whether the scenes set t's destination after their controls did.
+    fn sets(&self, t: &MacroTarget) -> bool {
+        let part = || self.to.parts.iter().find(|p| p.part == t.part);
+        match t.kind {
+            TargetKind::Parameter => self.values.contains(&(t.node, t.param)),
+            TargetKind::PartLevel => self.to.scope & MIX != 0 && part().is_some(),
+            TargetKind::SendLevel => self.to.scope & MIX != 0 && part().is_some_and(|p| p.sends.iter().any(|s| s.0 == t.bus)),
+            TargetKind::PartMute => self.to.scope & MUTES != 0 && part().is_some(),
+            TargetKind::Macro | TargetKind::Morph | TargetKind::Tempo => false,
+        }
+    }
+    /// A value between the scenes' two.
+    fn mix(&self, a: f64, b: f64) -> ControlCurve {
+        let curve = if self.to.curve == SceneCurve::Ease { Curve::SCurve } else { Curve::Linear };
+        MacroTarget { curve, start: a, end: b, ..MacroTarget::default() }.curve_of(0.0)
+    }
+    /// A level between the scenes' two: equal power's root is of a line between their powers.
+    fn gain(&self, a: f64, b: f64) -> Vec<ControlCurve> {
+        if self.to.curve != SceneCurve::EqualPower {
+            return vec![self.mix(a, b)];
+        }
+        let root = MacroTarget { curve: Curve::Power, exponent: 0.5, ..MacroTarget::default() };
+        vec![self.mix(a * a, b * b), root.curve_of(0.0)]
+    }
+    /// The master's gain on one side, its level and balance as one curve.
+    fn master(&self, balance: impl Fn(f64) -> f64) -> ControlCurve {
+        let at = |x: f64| {
+            let level = self.gain(self.from.master_level, self.to.master_level).iter().fold(x, |x, c| c.point(x));
+            level * balance(self.mix(self.from.master_pan, self.to.master_pan).point(x))
+        };
+        let points = (0..128).map(|i| at(f64::from(i) / 127.0)).collect();
+        MacroTarget { curve: Curve::Table, points, ..MacroTarget::default() }.curve_of(0.0)
+    }
+}
+/// A line from a to b, and a step: a at 0, b above it.
+fn line(a: f64, b: f64) -> ControlCurve {
+    MacroTarget { start: a, end: b, ..MacroTarget::default() }.curve_of(0.0)
+}
+fn above_zero(a: f64, b: f64) -> ControlCurve {
+    // a dB curve is 0 at 0; one from 0 dB to 0 dB is 1 everywhere else
+    MacroTarget { curve: Curve::Db, low: 0.0, high: 0.0, start: a, end: b, ..MacroTarget::default() }.curve_of(0.0)
+}
 
 /// The part levels (their bus 0) and sends under the controls lanes drive, by part and bus.
-pub(super) fn lane_faders(macros: &[Macro]) -> BTreeSet<(u32, u32)> {
+pub(super) fn lane_faders(macros: &[Macro], scenes: &[Scene]) -> BTreeSet<(u32, u32)> {
     let mut pending: Vec<u32> = macros.iter().filter(|m| m.source_node != 0).map(|m| m.id).collect();
-    let (mut seen, mut out) = (BTreeSet::new(), BTreeSet::new());
+    let (mut seen, mut morphs, mut out) = (BTreeSet::new(), BTreeSet::new(), BTreeSet::new());
     while let Some(id) = pending.pop() {
         if !seen.insert(id) {
             continue;
@@ -274,6 +355,17 @@ pub(super) fn lane_faders(macros: &[Macro]) -> BTreeSet<(u32, u32)> {
                 TargetKind::Macro => pending.push(t.macro_id),
                 TargetKind::PartLevel | TargetKind::PartMute => _ = out.insert((t.part, 0)),
                 TargetKind::SendLevel => _ = out.insert((t.part, t.bus)),
+                TargetKind::Morph if morphs.insert((t.scene_from, t.scene_to)) => {
+                    let Some(m) = Morph::of(scenes, t) else { continue };
+                    pending.extend(m.controls(macros).map(|c| c.0.id));
+                    for (a, b) in m.parts() {
+                        if (m.to.scope & MIX != 0 && a.level != b.level) || (m.to.scope & (MIX | MUTES) != 0 && a.mute != b.mute) {
+                            out.insert((b.part, 0));
+                        }
+                        let sends = b.sends.iter().filter(|s| m.to.scope & MIX != 0 && a.sends.iter().any(|x| x.0 == s.0 && x.1 != s.1));
+                        out.extend(sends.map(|s| (b.part, s.0)));
+                    }
+                }
                 TargetKind::Parameter | TargetKind::Morph | TargetKind::Tempo => {}
             }
         }
@@ -284,27 +376,40 @@ pub(super) fn lane_faders(macros: &[Macro]) -> BTreeSet<(u32, u32)> {
 /// Session::flattenControls (RFC 0011's flattening): a lane's control reaches each parameter, and each part level, mute and
 /// send of `gains`, under it through a path of curves, the destination's own last. A control target on the way maps as drive
 /// moves it; at the destination, the summing rule with every other control where it is is folded into the last curve's shift.
-fn flatten_controls(graph: &Graph, macros: &[Macro], mapping_scene: u32, gains: &LaneGains) -> ControlTargets {
-    #[allow(clippy::too_many_arguments)]
-    fn walk(
-        graph: &Graph,
-        macros: &[Macro],
-        scene: u32,
-        gains: &LaneGains,
-        m: &Macro,
-        path: &mut Vec<ControlCurve>,
-        depth: u32,
-        origin: f64,
-        out: &mut Vec<ControlTarget>,
-        visits: &mut usize,
-    ) {
+/// A morph reaches everything its two scenes hold differently that plays live, by a curve from one's value to the other's.
+struct Flattening<'a> {
+    graph: &'a Graph,
+    macros: &'a [Macro],
+    mapping_scene: u32, // the scene whose assignments apply
+    scenes: &'a [Scene],
+    gains: &'a LaneGains,
+    out: Vec<ControlTarget>,
+    origin: f64,
+    visits: usize,
+    morphed: usize,
+    compared: usize,
+    heard: BTreeSet<u32>, // the nodes that lead to the lane's own
+}
+impl Flattening<'_> {
+    fn add(&mut self, target: u32, param: u32, path: Vec<ControlCurve>, modulate: bool, morph: bool) {
+        // A morph's parameter on what the lane's plugin hears would loop: it follows the knob.
+        if morph && (self.morphed == MORPH_TARGETS || self.heard.contains(&target)) {
+            return;
+        }
+        self.morphed += usize::from(morph);
+        self.out.push(ControlTarget { target, param, path, origin: self.origin, modulate, yields: morph });
+    }
+
+    /// The targets of `m`, reached through `path`; `within`, the morph moving it.
+    fn walk(&mut self, m: &Macro, path: &mut Vec<ControlCurve>, depth: u32, within: Option<&Morph>) {
         if depth > 64 {
             return; // the tree has no loops (set_macro_targets); a bound all the same
         }
-        *visits += 1;
-        if *visits > CONTROL_VISITS {
+        self.visits += 1;
+        if self.visits > CONTROL_VISITS {
             return; // and one on its paths
         }
+        let (graph, macros, scene) = (self.graph, self.macros, self.mapping_scene);
         for t in &m.targets {
             if t.off_in_scene(scene) {
                 continue;
@@ -312,8 +417,18 @@ fn flatten_controls(graph: &Graph, macros: &[Macro], mapping_scene: u32, gains: 
             if t.kind == TargetKind::Macro {
                 let Some(next) = macros.iter().find(|x| x.id == t.macro_id) else { continue };
                 path.push(t.curve_of(if t.relative { t.base - 0.5 } else { 0.0 }));
-                walk(graph, macros, scene, gains, next, path, depth + 1, origin, out, visits);
+                self.walk(next, path, depth + 1, within);
                 path.pop();
+            } else if t.kind == TargetKind::Morph {
+                if within.is_some() || self.compared >= MORPH_COMPARES || self.morphed == MORPH_TARGETS {
+                    continue; // a scene applied moves no morph (morph_scenes); and the bounds
+                }
+                let Some(morph) = Morph::of(self.scenes, t) else { continue };
+                path.push(t.curve_of(if t.relative { t.base - 0.5 } else { 0.0 }));
+                self.morph(&morph, path, depth);
+                path.pop();
+            } else if !modulated(t) && within.is_some_and(|w| w.sets(t)) {
+                // the scenes' own value has the last word
             } else if t.kind == TargetKind::Parameter && graph.contains(t.node) {
                 if parameter_info(graph, t.node, t.param).is_none() {
                     continue;
@@ -331,31 +446,103 @@ fn flatten_controls(graph: &Graph, macros: &[Macro], mapping_scene: u32, gains: 
                     let rest = contributions(macros, scene, t, 0, 0.0).at(t.base) - own;
                     full.push(t.curve_of(rest - if t.relative { 0.5 } else { 0.0 }));
                 }
-                out.push(ControlTarget { target: t.node, param: t.param, path: full, origin, modulate: modulates });
-            } else if let Some(&(gain, base)) = gains.get(&t.destination()) {
+                self.add(t.node, t.param, full, modulates, within.is_some());
+            } else if let Some(&(gain, base)) = self.gains.levels.get(&t.destination()) {
                 let own = if t.relative { t.offset(m.value) } else { t.point(m.value) };
                 let rest = contributions(macros, scene, t, 0, 0.0).at(base) - own;
                 let mut full = path.clone();
                 full.push(t.curve_of(rest - if t.relative { 0.5 } else { 0.0 }));
-                out.push(ControlTarget { target: GRAPH_OUTPUT, param: gain, path: full, origin, modulate: false });
+                self.add(GRAPH_OUTPUT, gain, full, false, within.is_some());
             }
-            // shortcut: morphs under a lane's control follow only its knob; reach them once a scene's values can move by
-            // sample-timed events.
         }
     }
-    let mut out = ControlTargets::new();
+
+    /// blend_scenes under a lane: the scenes' controls first, then what the scenes themselves hold, which has the last word.
+    /// What has no live gain or needs a plan (plugins and wires on or off, solos, zones, split lanes' and user wires'
+    /// levels), the tempo and the mappings follow the knob.
+    fn morph(&mut self, morph: &Morph, path: &mut Vec<ControlCurve>, depth: u32) {
+        let (from, to) = (morph.from, morph.to);
+        self.compared += to.values.len() + to.parts.len() + to.macros.len() + 1;
+        for (m, a, b) in morph.controls(self.macros) {
+            path.push(morph.mix(a, b));
+            self.walk(m, path, depth + 1, Some(morph));
+            path.pop();
+        }
+        let on = |curves: &[ControlCurve]| [path.as_slice(), curves].concat();
+        let gains = self.gains;
+        for (a, b) in morph.parts() {
+            let gain = |kind, bus| gains.levels.get(&MacroTarget { kind, part: b.part, bus, ..MacroTarget::default() }.destination()).map(|g| g.0);
+            if to.scope & MIX != 0 {
+                // One muted on one side glides from or to silence.
+                let (x, y) = (if a.mute { 0.0 } else { a.level }, if b.mute { 0.0 } else { b.level });
+                let mut moves = vec![(gain(TargetKind::PartLevel, 0), x, y)];
+                moves.extend(b.sends.iter().filter_map(|s| Some((gain(TargetKind::SendLevel, s.0), a.sends.iter().find(|x| x.0 == s.0)?.1, s.1))));
+                for (gain, x, y) in moves {
+                    // shortcut: a lane's level is at most 1 (gain_lanes.rs); one above follows the knob until lanes go past it.
+                    if let Some(gain) = gain.filter(|_| x != y && x.max(y) <= 1.0) {
+                        self.add(GRAPH_OUTPUT, gain, on(&morph.gain(x, y)), false, true);
+                    }
+                }
+                if let Some(&[l, r]) = gains.pans.get(&b.part).filter(|_| a.pan != b.pan) {
+                    self.add(GRAPH_OUTPUT, u32::from(l), on(&[morph.mix(1.0 - a.pan, 1.0 - b.pan)]), false, true); // held to 1 by the path
+                    self.add(GRAPH_OUTPUT, u32::from(r), on(&[morph.mix(1.0 + a.pan, 1.0 + b.pan)]), false, true);
+                }
+            }
+            if let Some(gain) = gain(TargetKind::PartMute, 0).filter(|_| to.scope & MUTES != 0 && a.mute != b.mute) {
+                // Muted only at the muted scene's end.
+                let ends = if a.mute { on(&[above_zero(1.0, 0.0)]) } else { on(&[line(1.0, 0.0), above_zero(1.0, 0.0)]) };
+                self.add(GRAPH_OUTPUT, gain, ends, false, true);
+            }
+        }
+        let moved = (from.master_level, from.master_pan) != (to.master_level, to.master_pan);
+        if let Some(stereo) = gains.master.filter(|_| to.scope & MIX != 0 && moved && from.master_level.max(to.master_level) <= 1.0) {
+            let sides = [morph.master(|pan| if stereo { (1.0 - pan).min(1.0) } else { 1.0 }), morph.master(|pan| (1.0 + pan).min(1.0))];
+            for (slot, side) in MASTER_SLOTS.iter().zip(sides) {
+                self.add(GRAPH_OUTPUT, *slot, on(&[side]), false, true);
+            }
+        }
+        if to.scope & PARAMETERS == 0 {
+            return;
+        }
+        let was: BTreeMap<(u32, u32), f64> = from.values.iter().copied().collect();
+        for &(at, b) in &to.values {
+            if self.morphed == MORPH_TARGETS {
+                return;
+            }
+            let Some(a) = was.get(&at).copied().filter(|&a| a != b) else { continue };
+            let Some(info) = parameter_info(self.graph, at.0, at.1).filter(|p| p.maximum > p.minimum) else { continue };
+            let fraction = |v: f64| (v - info.minimum) / (info.maximum - info.minimum);
+            let (a, b) = (fraction(a), fraction(b));
+            let curves = if info.flags & CLAP_PARAM_IS_STEPPED != 0 {
+                vec![line(1.0, -1.0), above_zero(b, a)] // the second scene's from halfway on
+            } else {
+                vec![morph.mix(a, b)]
+            };
+            self.add(at.0, at.1, on(&curves), false, true);
+        }
+    }
+}
+fn flatten_controls(graph: &Graph, macros: &[Macro], mapping_scene: u32, scenes: &[Scene], gains: &LaneGains) -> ControlTargets {
+    let mut all = ControlTargets::new();
+    let mapped = graph.mappings().into_iter().map(|m| (m.source, m.target));
+    let edges: Vec<(u32, u32)> = graph.audio_routes().iter().map(|r| (r.from.0, r.to.0)).chain(graph.note_connections()).chain(mapped).collect();
     for source in macros.iter().filter(|m| m.source_node != 0 && graph.contains(m.source_node)) {
-        let targets = out.entry((source.source_node, source.source_lane)).or_default();
-        walk(graph, macros, mapping_scene, gains, source, &mut Vec::new(), 0, source.value, targets, &mut 0);
-        if targets.is_empty() {
-            out.remove(&(source.source_node, source.source_lane));
+        let (mut heard, mut pending) = (BTreeSet::from([source.source_node]), vec![source.source_node]);
+        while let Some(n) = pending.pop() {
+            pending.extend(edges.iter().filter(|e| e.1 == n && e.0 != GRAPH_INPUT).map(|e| e.0).filter(|&from| heard.insert(from)));
+        }
+        let mut flat =
+            Flattening { graph, macros, mapping_scene, scenes, gains, out: Vec::new(), origin: source.value, visits: 0, morphed: 0, compared: 0, heard };
+        flat.walk(source, &mut Vec::new(), 0, None);
+        if !flat.out.is_empty() {
+            all.entry((source.source_node, source.source_lane)).or_default().extend(flat.out);
         }
     }
-    out
+    all
 }
 
 /// Session::deliver: each target's delivery marked from the graph, and the controls flattened for it.
-pub(super) fn deliver(graph: &Graph, macros: &mut [Macro], mapping_scene: u32, gains: &LaneGains) -> ControlTargets {
+pub(super) fn deliver(graph: &Graph, macros: &mut [Macro], mapping_scene: u32, scenes: &[Scene], gains: &LaneGains) -> ControlTargets {
     let modulatable = |t: &MacroTarget| {
         t.relative
             && t.kind == TargetKind::Parameter
@@ -365,7 +552,7 @@ pub(super) fn deliver(graph: &Graph, macros: &mut [Macro], mapping_scene: u32, g
     for t in macros.iter_mut().flat_map(|m| m.targets.iter_mut()) {
         t.delivery = if modulatable(t) { Delivery::Modulation } else { Delivery::Value };
     }
-    let flat = flatten_controls(graph, macros, mapping_scene, gains);
+    let flat = flatten_controls(graph, macros, mapping_scene, scenes, gains);
     for c in flat.values().flatten().filter(|c| c.modulate) {
         for t in macros.iter_mut().flat_map(|m| m.targets.iter_mut()) {
             if modulated(t) && t.node == c.target && t.param == c.param {
@@ -731,7 +918,7 @@ impl Session {
         for t in &sums {
             set_base(&mut self.controls.list, t, t.base);
         }
-        deliver(&self.graph, &mut self.controls.list, self.scenes.mapping, &LaneGains::new());
+        deliver(&self.graph, &mut self.controls.list, self.scenes.mapping, &self.scenes.list, &LaneGains::default());
         self.sync_modulation();
         Ok(())
     }
@@ -757,7 +944,7 @@ impl Session {
         if was {
             self.settle(id)?; // the lane no longer drives them
         }
-        deliver(&self.graph, &mut self.controls.list, self.scenes.mapping, &LaneGains::new());
+        deliver(&self.graph, &mut self.controls.list, self.scenes.mapping, &self.scenes.list, &LaneGains::default());
         self.sync_modulation();
         self.staged = true;
         Ok(())
@@ -781,7 +968,7 @@ impl Session {
     /// lane had them, load where the controls' own values put them, and the lane drives them again; the controls'
     /// relative targets modulate again from their saved values.
     pub(super) fn settle_lanes(&mut self, arriving: &[Macro]) {
-        deliver(&self.graph, &mut self.controls.list, self.scenes.mapping, &LaneGains::new());
+        deliver(&self.graph, &mut self.controls.list, self.scenes.mapping, &self.scenes.list, &LaneGains::default());
         for m in arriving.iter().filter(|m| m.source_node != 0) {
             let _ = self.quietly(|s| s.settle(m.id));
         }
@@ -802,8 +989,10 @@ impl Session {
     /// Session::laneGains: what of the faders under the lanes' controls plays through a live gain. One that does not (a
     /// fader past the table's end or baked into another's gain) follows only the controls' knobs.
     fn lane_gains(&self) -> LaneGains {
-        let mut out = LaneGains::new();
-        for (part, bus) in lane_faders(&self.controls.list) {
+        let mut out = LaneGains::default();
+        out.pans.extend(self.pan_slots.iter().filter(|(&part, _)| self.live_pan(part)).map(|(&part, &slots)| (part, slots)));
+        out.master = (!self.static_master).then(|| self.graph.output_ports().first().is_some_and(|p| p.channels == 2));
+        for (part, bus) in lane_faders(&self.controls.list, &self.scenes.list) {
             let slot = if bus != 0 {
                 self.send_slots.get(&(part, bus)).filter(|_| self.live_send(part, bus))
             } else {
@@ -817,7 +1006,7 @@ impl Session {
                 let shared = self.controls.list.iter().flat_map(|m| &m.targets).find(|o| o.same_destination(&t)).map_or(now, |o| o.base);
                 let moved = self.controls.written.get(&t.destination()).is_some_and(|w| (w - now).abs() > 1e-6);
                 let base = if moved { contributions(&self.controls.list, self.scenes.mapping, &t, 0, 0.0).base_for(now, shared) } else { shared };
-                out.insert(t.destination(), (u32::from(slot) | flag, base));
+                out.levels.insert(t.destination(), (u32::from(slot) | flag, base));
             }
         }
         out
@@ -826,7 +1015,7 @@ impl Session {
     /// The wires compiled again when a lane starts or stops moving a fader: one at 0 has a route only while a lane may
     /// raise it (compile).
     pub(super) fn compile_lane_faders(&mut self) -> Result<(), String> {
-        if lane_faders(&self.controls.list) != self.lane_faders {
+        if lane_faders(&self.controls.list, &self.scenes.list) != self.lane_faders {
             self.compile_wires()?;
             self.staged = true;
         }
@@ -836,12 +1025,26 @@ impl Session {
     /// Session::stageControls: the lanes' controls into the graph when they changed (at the next commit); true then.
     pub(super) fn stage_controls(&mut self) -> bool {
         let gains = self.lane_gains();
-        let next = deliver(&self.graph, &mut self.controls.list, self.scenes.mapping, &gains);
+        let next = deliver(&self.graph, &mut self.controls.list, self.scenes.mapping, &self.scenes.list, &gains);
         if &next == self.graph.control_targets() {
             return false;
         }
         self.graph.set_control_targets(next);
         true
+    }
+
+    /// A scene edited: a lane morphing to or from it goes on with what it holds now, at the next block, or with the edits
+    /// waiting to commit.
+    pub(super) fn restage_morphs(&mut self) -> Result<(), String> {
+        if self.staged || self.controls.list.iter().all(|m| m.source_node == 0) {
+            return Ok(());
+        }
+        self.compile_lane_faders()?;
+        if self.stage_controls() || self.staged {
+            self.graph.commit(false).map_err(|r| r.0.to_owned())?;
+            self.staged = false;
+        }
+        Ok(())
     }
 
     /// Session::syncModulation: each parameter's modulation from the controls sent where it changed, through the graph
@@ -901,9 +1104,9 @@ impl Session {
         for m in self.graph.mappings() {
             edges.entry(m.source).or_default().insert(m.target);
         }
-        let flat = flatten_controls(&self.graph, macros, self.scenes.mapping, &LaneGains::new()); // a gain's loop: the planner leaves it out
+        let flat = flatten_controls(&self.graph, macros, self.scenes.mapping, &self.scenes.list, &LaneGains::default()); // a gain's loop, or a morph's: the planner leaves it out
         for (lane, targets) in &flat {
-            edges.entry(lane.0).or_default().extend(targets.iter().map(|t| t.target));
+            edges.entry(lane.0).or_default().extend(targets.iter().filter(|t| !t.yields).map(|t| t.target));
         }
         for lane in flat.keys() {
             let mut pending: Vec<u32> = edges.get(&lane.0).map(|e| e.iter().copied().collect()).unwrap_or_default();
@@ -1130,6 +1333,54 @@ pub(super) fn part_nodes(part: &Part) -> BTreeSet<u32> {
 mod tests {
     use super::*;
 
+    #[test]
+    fn a_morphs_steps_are_exact() {
+        let at = |path: &[ControlCurve], x: f64| path.iter().fold(x, |x, c| c.point(x).clamp(0.0, 1.0));
+        // a stepped parameter: the second scene's from halfway on, as blend_scenes switches
+        let half = [line(1.0, -1.0), above_zero(0.75, 0.25)];
+        assert_eq!([0.0, 0.499_999, 0.5, 1.0].map(|x| at(&half, x)), [0.25, 0.25, 0.75, 0.75]);
+        // a part muted in the first scene, and in the second: only there
+        assert_eq!([0.0, 1e-9, 1.0].map(|x| at(&[above_zero(1.0, 0.0)], x)), [1.0, 0.0, 0.0]);
+        assert_eq!([0.0, 0.999_999, 1.0].map(|x| at(&[line(1.0, 0.0), above_zero(1.0, 0.0)], x)), [0.0, 0.0, 1.0]);
+    }
+    #[test]
+    fn a_hostile_documents_morphs_are_bounded() {
+        // Two scenes of 65,536 values, in opposite orders, and 2,048 parts a level apart or alike, under a lane 256 times over.
+        let walked = |other: f64| {
+            let scene = |id: u32, level: f64| Scene {
+                id,
+                values: (0..65536).map(|p| ((7, if id == 1 { p } else { 65535 - p }), 0.0)).collect(),
+                parts: (0..2048)
+                    .map(|part| PartState { part, level, pan: 0.0, mute: false, solo: false, sends: vec![], lanes: vec![], zones: None })
+                    .collect(),
+                ..Scene::default()
+            };
+            let scenes = [scene(1, 0.0), scene(2, other)];
+            let level = |part| (MacroTarget { kind: TargetKind::PartLevel, part, ..MacroTarget::default() }.destination(), (3, 0.0));
+            let gains = LaneGains { levels: (0..2048).map(level).collect(), ..LaneGains::default() };
+            let morph = MacroTarget { kind: TargetKind::Morph, scene_from: 1, scene_to: 2, ..MacroTarget::default() };
+            let source = Macro { id: 1, targets: vec![morph; 256], ..Macro::default() };
+            let (graph, _audio) = Graph::new(48000.0, 256).unwrap();
+            let mut flat = Flattening {
+                graph: &graph,
+                macros: &[],
+                mapping_scene: 0,
+                scenes: &scenes,
+                gains: &gains,
+                out: Vec::new(),
+                origin: 0.0,
+                visits: 0,
+                morphed: 0,
+                compared: 0,
+                heard: BTreeSet::new(),
+            };
+            flat.walk(&source, &mut Vec::new(), 0, None);
+            (flat.out.len(), flat.compared)
+        };
+        assert_eq!(walked(1.0).0, MORPH_TARGETS);
+        let (reached, compared) = walked(0.0);
+        assert!(reached == 0 && compared < MORPH_COMPARES + 70_000, "{reached} targets, {compared} compared");
+    }
     #[test]
     fn table_curve_reads_its_points() {
         let t = MacroTarget { curve: Curve::Table, points: vec![0.0, 1.0, -1.0], ..MacroTarget::default() };

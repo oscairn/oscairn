@@ -49,7 +49,7 @@ pub const SETLIST: &str = "oscairn.setlist";
 /// What the shell asks an app that is already running when its tile on Home is chosen: its window brought forward. One
 /// that is not running is started, and asked nothing.
 pub const OPEN: &str = "app.open";
-/// The answer to OPEN when the person chose not to open it after all (host.rs, let_next_go); any other is empty.
+/// The answer to OPEN when the person chose not to open it after all (host.rs, let_next_go); any other is its process group's number.
 pub const CANCELED: &str = "canceled";
 
 /// The actions the shell's own apps answer, by app, with its name: only those the shell routes through the choice (a
@@ -88,6 +88,13 @@ pub struct Manifest {
     pub icon: Option<PathBuf>,
     /// Where it draws (`desktop`, `panel`); empty: it does not say.
     pub surfaces: Vec<String>,
+}
+
+impl Manifest {
+    /// Whether it can be shown on `surface`: one that says where it draws and does not name it cannot.
+    pub fn draws_on(&self, surface: &str) -> bool {
+        self.surfaces.is_empty() || self.surfaces.iter().any(|s| s == surface)
+    }
 }
 
 /// An installed app that cannot be opened: its package is damaged. Home keeps its tile and says why.
@@ -157,17 +164,22 @@ pub fn platform() -> String {
     format!("{os}-{cpu}")
 }
 
-/// `path` within `folder` only: no absolute paths, no way out.
+/// `path` within `folder` only: no absolute paths, no way out, and no link on the way, which could lead anywhere.
 fn inside(folder: &Path, path: &str) -> Option<PathBuf> {
     let p = Path::new(path);
     let out = p.is_absolute() || path.starts_with('~') || path.starts_with('\\') || p.components().any(|c| !matches!(c, std::path::Component::Normal(_)));
-    (!out).then(|| folder.join(p))
+    let mut at = folder.to_path_buf();
+    let link = !out && p.components().any(|c| {
+        at.push(c);
+        at.is_symlink()
+    });
+    (!out && !link).then_some(at)
 }
 
 /// The manifest in `folder`, or what is wrong with it. Nothing in it is trusted: sizes, names and paths are checked.
 pub fn read(folder: &Path) -> Result<Manifest, String> {
     let file = folder.join("app.json");
-    let meta = std::fs::metadata(&file).map_err(|_| format!("no app.json in {}", folder.display()))?;
+    let meta = std::fs::symlink_metadata(&file).map_err(|_| format!("no app.json in {}", folder.display()))?;
     if !meta.is_file() {
         return Err(format!("no app.json in {}", folder.display()));
     }
@@ -186,7 +198,7 @@ pub fn read(folder: &Path) -> Result<Manifest, String> {
     let name = doc["name"].as_str().filter(|s| !s.trim().is_empty() && s.chars().count() <= 64).ok_or("an app's name is 1 to 64 characters")?;
     let mut m = Manifest { id: id.into(), name: name.into(), version: doc["appVersion"].as_str().unwrap_or_default().chars().take(64).collect(), folder: folder.into(), ..Default::default() };
     if let Some(path) = doc["builds"][platform()].as_str().filter(|p| !p.is_empty()) {
-        m.executable = Some(inside(folder, path).ok_or("an app's build is a path within its folder")?);
+        m.executable = Some(inside(folder, path).ok_or("an app's build is a path within its folder, not a link")?);
     }
     let list = |key: &str| doc[key].as_array().map_or(&[][..], Vec::as_slice);
     if list("offers").len() > MAX_LIST || list("asks").len() > MAX_LIST || list("permissions").len() > MAX_LIST {
@@ -545,6 +557,42 @@ mod tests {
         app(&builtin, "other", setlist_app("com.example.second", "Second"));
         let r = Registry::load(Some(&builtin), None).with_installed(Some(&root));
         assert_eq!(r.apps.iter().map(|m| (m.id.as_str(), m.name.as_str())).collect::<Vec<_>>(), [("com.example.gig", "Gig"), ("com.example.second", "Second")]);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// Nothing in an app's folder is read or started through a link: not its manifest, its program or its icon, nor in a
+    /// linked folder. The app's folder may be one (a developer's).
+    #[cfg(unix)]
+    #[test]
+    fn links_in_an_apps_folder_are_not_followed() {
+        use std::os::unix::fs::symlink;
+        let root = temp("links");
+        let mut doc = setlist_app("com.example.gig", "Gig");
+        doc["icon"] = json!("icon.svg");
+        let dir = app(&root, "gig", doc.clone());
+        let write = |doc: &Value| std::fs::write(dir.join("app.json"), doc.to_string()).unwrap();
+        std::fs::create_dir_all(root.join("outside")).unwrap();
+        std::fs::write(root.join("outside/file"), "x").unwrap();
+        std::fs::write(dir.join("icon.svg"), "<svg/>").unwrap();
+        symlink(&dir, root.join("developers")).unwrap();
+        let m = read(&root.join("developers")).unwrap();
+        assert!(m.icon.is_some() && m.executable.is_some());
+        std::fs::remove_file(dir.join("icon.svg")).unwrap();
+        symlink(root.join("outside/file"), dir.join("icon.svg")).unwrap();
+        assert_eq!(read(&dir).unwrap().icon, None);
+        symlink(root.join("outside"), dir.join("bin")).unwrap();
+        symlink(root.join("outside/file"), dir.join("program")).unwrap();
+        for path in ["program", "bin/file"] {
+            doc["builds"] = json!({platform(): path});
+            write(&doc);
+            assert!(read(&dir).is_err_and(|e| e.contains("not a link")), "{path}");
+        }
+        doc["builds"] = json!({});
+        write(&doc);
+        assert!(read(&dir).is_ok());
+        std::fs::rename(dir.join("app.json"), root.join("outside/app.json")).unwrap();
+        symlink(root.join("outside/app.json"), dir.join("app.json")).unwrap();
+        assert!(read(&dir).is_err());
         let _ = std::fs::remove_dir_all(&root);
     }
 

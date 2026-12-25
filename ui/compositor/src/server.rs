@@ -24,6 +24,7 @@ use smithay::wayland::shm::{with_buffer_contents, ShmHandler, ShmState};
 use smithay::{delegate_compositor, delegate_output, delegate_seat, delegate_shm, delegate_xdg_shell};
 use std::os::fd::{AsRawFd, RawFd};
 use std::os::unix::net::{UnixDatagram, UnixStream};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -31,6 +32,8 @@ use std::time::{Duration, Instant};
 const UI: u32 = 0;
 /// Surfaces of apps, and connections, at once: more than a device's memory holds apps, few enough to list.
 const MOST: usize = 32;
+/// Frame callbacks kept for one surface: a client asks for one a frame, and a hidden one's wait until it is shown.
+const MOST_CALLBACKS: usize = 32;
 /// The Super key of a computer keyboard: from the app in front back to the UI.
 const KEY_LEFTMETA: u32 = 125;
 
@@ -39,6 +42,8 @@ struct ClientState {
     compositor: CompositorClientState,
     /// The connection made for oscairn-ui before it started: no other client can be taken for it.
     ui: bool,
+    /// It has come to the front by itself, with its first picture.
+    came: AtomicBool,
 }
 impl ClientData for ClientState {
     fn initialized(&self, _: ClientId) {}
@@ -49,6 +54,8 @@ impl ClientData for ClientState {
 struct Window {
     id: u32,
     top: ToplevelSurface,
+    /// The process at the other end of its connection, 0: unknown.
+    pid: i32,
     /// The picture it last committed, held until the next: any part of it may have to be painted again.
     buffer: Option<WlBuffer>,
     /// Frame callbacks to answer once the picture they came with has been shown.
@@ -120,7 +127,9 @@ impl XdgShellHandler for Server {
     }
 
     fn new_toplevel(&mut self, top: ToplevelSurface) {
-        let ui = top.wl_surface().client().is_some_and(|c| c.get_data::<ClientState>().is_some_and(|d| d.ui));
+        let client = top.wl_surface().client();
+        let ui = client.as_ref().is_some_and(|c| c.get_data::<ClientState>().is_some_and(|d| d.ui));
+        let pid = client.and_then(|c| c.get_credentials(&self.display).ok()).map_or(0, |c| c.pid);
         let id = if ui { UI } else { self.last_id.wrapping_add(1).max(1) };
         // The UI has one window; an app over the count gets none (its surface is told to close and never configured).
         if self.windows.iter().any(|w| w.id == id) || self.windows.len() > MOST {
@@ -131,7 +140,7 @@ impl XdgShellHandler for Server {
         } else {
             self.last_id = id;
         }
-        self.windows.push(Window { id, top, buffer: None, callbacks: vec![] });
+        self.windows.push(Window { id, top, pid, buffer: None, callbacks: vec![] });
     }
 
     fn toplevel_destroyed(&mut self, top: ToplevelSurface) {
@@ -164,7 +173,11 @@ impl CompositorHandler for Server {
     // shortcut: subsurfaces are not drawn, and a buffer scale is taken as 1 (the only one offered); Slint and SDL use
     // neither here.
     fn commit(&mut self, surface: &WlSurface) {
-        let Some(w) = self.windows.iter_mut().find(|w| w.top.wl_surface() == surface) else { return };
+        let Some(w) = self.windows.iter_mut().find(|w| w.top.wl_surface() == surface) else {
+            // Never drawn, so its callbacks would stay for good.
+            let over = compositor::with_states(surface, |s| over(&mut s.cached_state.get::<SurfaceAttributes>().current().frame_callbacks));
+            return self.answer(over);
+        };
         let id = w.id;
         if !w.top.is_initial_configure_sent() {
             return self.configure(id); // xdg-shell: the first commit asks for a size
@@ -175,6 +188,7 @@ impl CompositorHandler for Server {
             (now.buffer.take(), std::mem::take(&mut now.damage), std::mem::take(&mut now.frame_callbacks))
         });
         w.callbacks.extend(callbacks);
+        let over = over(&mut w.callbacks);
         let had = w.buffer.is_some();
         match buffer {
             // A client drawing before it was told a size: a protocol error, which ends it.
@@ -191,12 +205,16 @@ impl CompositorHandler for Server {
             }
             None => {}
         }
-        if had != w.buffer.is_some() {
+        let has = w.buffer.is_some();
+        self.answer(over);
+        if had != has {
             // An app comes to the front as its first picture arrives, and leaves with its last.
             if had && id == self.front {
                 self.show(UI);
             } else if !had && id != UI {
-                self.show(id);
+                if self.may_come(surface) {
+                    self.show(id);
+                }
             } else if !had && self.front == UI {
                 self.focus();
             }
@@ -222,6 +240,12 @@ delegate_shm!(Server);
 delegate_xdg_shell!(Server);
 delegate_seat!(Server);
 delegate_output!(Server);
+
+/// The oldest callbacks past MOST_CALLBACKS, to be answered now: one let go unanswered would keep its object.
+fn over(callbacks: &mut Vec<WlCallback>) -> Vec<WlCallback> {
+    let over = callbacks.len().saturating_sub(MOST_CALLBACKS);
+    callbacks.drain(..over).collect()
+}
 
 impl Server {
     pub fn new(display: &Display<Server>, screen: Screen, control: Option<UnixDatagram>) -> Server {
@@ -328,6 +352,15 @@ impl Server {
         self.damage_all();
     }
 
+    /// Whether a window with its first picture may take the front by itself: a client's first may, and any of the client that
+    /// is in front already. Another waits until the UI asks for it, or an app would take the screen whenever it likes.
+    /// shortcut: a program that connects again counts as a new client, until the UI says which app it opened (#158).
+    fn may_come(&self, surface: &WlSurface) -> bool {
+        let Some(client) = surface.client() else { return false };
+        let first = client.get_data::<ClientState>().is_some_and(|d| !d.came.swap(true, Ordering::Relaxed));
+        first || self.front != UI && self.window(self.front).and_then(|w| w.top.wl_surface().client()).is_some_and(|c| c.id() == client.id())
+    }
+
     /// Gives the keyboard to the window in front.
     fn focus(&mut self) {
         let focus = self.window(self.front).map(|w| w.top.wl_surface().clone());
@@ -339,7 +372,7 @@ impl Server {
     /// Tells the UI what is in front and the apps there are, when that changed.
     fn tell(&mut self) {
         let Some(control) = &self.control else { return };
-        let apps: Vec<(u32, String)> = self
+        let apps: Vec<(u32, String, i32)> = self
             .windows
             .iter()
             .filter(|w| w.id != UI && w.buffer.is_some())
@@ -348,7 +381,7 @@ impl Server {
                     let data = s.data_map.get::<XdgToplevelSurfaceData>()?;
                     data.lock().unwrap_or_else(|e| e.into_inner()).title.clone()
                 });
-                (w.id, control::title(title.as_deref().unwrap_or_default()))
+                (w.id, control::title(title.as_deref().unwrap_or_default()), w.pid)
             })
             .collect();
         let message = control::apps(self.front, &apps);

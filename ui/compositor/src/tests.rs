@@ -307,7 +307,7 @@ fn an_app_shows_below_the_bar_and_goes_when_it_ends() {
     assert_eq!(app.seen.size, (W, H - BAR), "an app has what the bar leaves");
     c.shows(&[(0, BAR - 1, RED), (0, BAR, GREEN), (W - 1, H - 1, GREEN)]);
     assert_eq!(c.heard(), json!({"front": 0, "apps": []}));
-    assert_eq!(c.heard(), json!({"front": 1, "apps": [{"id": 1, "title": "Stepper"}]}));
+    assert_eq!(c.heard(), json!({"front": 1, "apps": [{"id": 1, "title": "Stepper", "pid": std::process::id()}]}));
     // The UI draws on beneath: only its bar is seen.
     ui.fill(BLUE);
     c.shows(&[(0, BAR - 1, BLUE), (0, BAR, GREEN)]);
@@ -432,6 +432,76 @@ fn a_hidden_app_is_asked_for_no_frames() {
     c.say(json!({"front": 1}));
     app.until(|s| s.frames == 2);
     c.shows(&[(5, 20, BLUE)]);
+}
+
+#[test]
+fn an_app_takes_the_front_by_itself_once() {
+    let c = Running::start();
+    let _ui = c.ui();
+    let mut app = c.app("Stepper", GREEN);
+    c.shows(&[(5, 20, GREEN)]);
+    // In front, another window of its own comes over the first.
+    app.seen.configured = false;
+    let first = app.surface.take();
+    app.window("Dialog");
+    app.fill(BLUE);
+    c.shows(&[(5, 20, BLUE)]);
+    c.say(json!({"front": 0}));
+    c.shows(&[(5, 20, RED)]);
+    // Its window gone and there again, or a new one, while the UI is in front: the UI stays.
+    let unmap = |app: &mut Client| {
+        app.surface().attach(None, 0, 0);
+        app.surface().commit();
+        app.seen.configured = false;
+        app.surface().commit();
+        app.turn();
+    };
+    unmap(&mut app);
+    app.fill(BLUE);
+    app.seen.configured = false;
+    app.window("Another");
+    app.fill(BLUE);
+    std::thread::sleep(Duration::from_millis(60));
+    assert_eq!(c.pixel(5, 20), RED);
+    // Another app's first picture still comes, over it too, and it does not take the front from that one.
+    let _other = c.app("Deck", GREEN);
+    c.shows(&[(5, 20, GREEN)]);
+    unmap(&mut app);
+    app.fill(BLUE);
+    std::thread::sleep(Duration::from_millis(60));
+    assert_eq!(c.pixel(5, 20), GREEN);
+    // The UI brings it back when it is asked to.
+    c.say(json!({"front": 3}));
+    c.shows(&[(5, 20, BLUE)]);
+    drop(first);
+}
+
+#[test]
+fn a_hidden_windows_callbacks_are_bounded() {
+    let c = Running::start();
+    let _ui = c.ui();
+    let mut app = c.app("Stepper", GREEN);
+    app.until(|s| s.frames == 1);
+    c.say(json!({"front": 0}));
+    app.until(|s| !s.activated);
+    let q = app.queue.handle();
+    for _ in 0..100 {
+        app.surface().frame(&q, ());
+        app.surface().commit();
+    }
+    app.until(|s| s.frames == 1 + 100 - 32);
+    std::thread::sleep(Duration::from_millis(60));
+    app.turn();
+    assert_eq!(app.seen.frames, 1 + 100 - 32, "the last ones wait, as a hidden app's do");
+    c.say(json!({"front": 1}));
+    app.until(|s| s.frames == 101);
+    // A surface that is no window is never shown: its are bounded too.
+    let bare = app.compositor.create_surface(&q, ());
+    for _ in 0..100 {
+        bare.frame(&q, ());
+        bare.commit();
+    }
+    app.until(|s| s.frames == 101 + 100 - 32);
 }
 
 #[test]

@@ -1,0 +1,13 @@
+diff --color -ru a/lib.rs b/lib.rs
+--- a/lib.rs
++++ b/lib.rs
+@@ -2811,6 +2811,9 @@
+         #[cfg(feature = "systemfonts")]
+         if uses_parley(&font) {
+             drop(font_ctx);
++            // Oscairn: what the shaping reads, read here too, so the item's own tracker depends on it. The entry of the shaped
++            // texts' store, through which it did, may be swept while the text stands; a change then repainted nothing.
++            let _ = (text.text(), text.link_color());
+             sharedparley::draw_text(self, text, Some(self_rc), size, Some(self.text_layout_cache));
+             return;
+         }

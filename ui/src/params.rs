@@ -284,6 +284,8 @@ pub struct Screen {
     values: HashMap<u32, f64>,
     /// The plugin's text for a parameter's value, by value's bits.
     texts: HashMap<(u32, u64), String>,
+    /// Texts taken since the last clearing of those nothing shows any more (`TEXTS_PASSING`).
+    texts_taken: usize,
     laid: Laid,
     width: f32,
     /// The gap between sections the layout was made with (the theme's: none where sections join).
@@ -388,6 +390,9 @@ const BUTTONS_MOST: usize = 8;
 
 /// How many params.text requests a page has out at once.
 const TEXTS_AT_ONCE: usize = 32;
+/// A continuous parameter that keeps moving (a pedal, a curve) brings a text for every value it passes, for as long as the
+/// page is open: after this many texts those of values it has left are let go. A stepped parameter's are kept, its list shows them.
+const TEXTS_PASSING: usize = 1024;
 
 /// How soon the feeds the page's widgets draw are asked for again after an answer that brought new numbers (at most 30 a
 /// second, RFC 0051). An answer that brought none doubles it, up to `FEED_LATE`; a value that moves makes it soon again.
@@ -451,7 +456,7 @@ impl Screen {
             self.listed(list);
             self.out.clear();
             self.entry = entry.min(self.entries.len().saturating_sub(1));
-            self.relayout();
+            self.keep_cursor(Screen::relayout);
         }
         self.texts = texts;
         let mut watched = false;
@@ -461,7 +466,7 @@ impl Screen {
             }
         }
         if watched {
-            self.relayout();
+            self.keep_cursor(Screen::relayout);
         }
         self.show();
     }
@@ -482,6 +487,7 @@ impl Screen {
             sides: [0; 3],
             values: HashMap::new(),
             texts: HashMap::new(),
+            texts_taken: 0,
             laid: Laid::default(),
             width: 0.,
             gap: grid::SECTION_GAP,
@@ -844,6 +850,7 @@ impl Screen {
         self.edit = match self.edit {
             Edit::Value(e, part) if Some(e) == old => held.map_or(Edit::None, |c| Edit::Value(c, part)),
             Edit::List(e) if Some(e) == old => held.map_or(Edit::None, Edit::List),
+            Edit::Learn(e) if Some(e) == old => held.map_or(Edit::None, Edit::Learn),
             edit => edit,
         };
         if at.is_some() && held.is_none() {
@@ -1529,9 +1536,15 @@ impl Screen {
             (Request::Text(p, bits), Ok(r)) => {
                 if let Some(t) = r["text"].as_str() {
                     self.texts.insert((p, bits), t.to_string());
+                    self.texts_taken += 1;
+                    if self.texts_taken >= TEXTS_PASSING {
+                        self.texts_taken = 0;
+                        let (params, values) = (&self.params, &self.values);
+                        self.texts.retain(|(p, bits), _| values.get(p).is_some_and(|v| v.to_bits() == *bits) || params.iter().any(|q| q.id == *p && q.stepped));
+                    }
                     // Off and On told apart from two buttons only once the texts are in.
                     if self.params.iter().any(|q| q.id == p && q.values() == 2) {
-                        self.relayout();
+                        self.keep_cursor(Screen::relayout);
                     }
                     // A text nothing shows (a value no tile stands at) costs no update.
                     let shown = self.values.get(&p).is_some_and(|v| v.to_bits() == bits) || self.params.iter().any(|q| q.id == p && q.values() <= BUTTONS_MOST) || matches!(self.edit, Edit::List(k) if self.laid.tiles.get(k).is_some_and(|t| self.params[t.param].id == p));
@@ -1577,7 +1590,7 @@ impl Screen {
         self.ask_text(param, value);
         // A layout's visibility rule on it: the page shows what it now says.
         if self.picked.is_some_and(|k| self.params.iter().position(|p| p.id == param).is_some_and(|i| self.layouts[k].watches(i))) {
-            self.relayout();
+            self.keep_cursor(Screen::relayout);
         }
         // A filter value arriving from params.get is just as important as params.changed: an open picker may have been
         // waiting for this value instead of issuing an unfiltered list.
@@ -2341,7 +2354,7 @@ impl Screen {
     /// The page keys' step: to the entry `by` away, a page or a tab, at once (a key pressed for it, not a
     /// cursor moved). A page chosen while searching ends the search, as the reference's showPage does.
     fn turn_page(&mut self, by: i32) -> bool {
-        let to = (self.entry as i32 + by).clamp(0, self.entries.len() as i32 - 1) as usize;
+        let to = (self.entry as i32 + by).clamp(0, (self.entries.len() as i32 - 1).max(0)) as usize; // none before the list came
         let searching = !std::mem::take(&mut self.search).is_empty();
         if self.entries.is_empty() || (to == self.entry && !searching) {
             return false;
@@ -3267,6 +3280,26 @@ mod tests {
         assert!(modules.contains("Filter") && modules.contains("Osc0") && modules.contains("Osc1"), "{modules:?}");
         assert!(shown.iter().any(|p| p.module == "Osc0" && p.name == "Detune"), "the leading word moves into the module");
         assert!(shown.iter().any(|p| p.module.is_empty() && p.name == "Master"), "a word that leads one name only stays in it");
+    }
+
+    #[test]
+    fn a_parameter_that_keeps_moving_leaves_no_text_for_each_value_it_passed() {
+        let mut s = Screen::new_detached();
+        s.params = vec![p(0, "Cutoff", "", 0), Param { stepped: true, max: 3., ..p(1, "Wave", "", 0) }];
+        let take = |s: &mut Screen, param: u32, value: f64| {
+            s.value_arrived(param, value);
+            s.out.clear();
+            s.reply(Request::Text(param, value.to_bits()), Ok(json!({"text": format!("{value}")})));
+        };
+        for v in 0..4 {
+            take(&mut s, 1, f64::from(v));
+        }
+        for i in 0..20 * TEXTS_PASSING {
+            take(&mut s, 0, i as f64 / 1e6);
+        }
+        assert!(s.texts.len() < 2 * TEXTS_PASSING, "{} texts kept", s.texts.len());
+        assert_eq!(s.value_text(&s.params[0]), format!("{}", (20 * TEXTS_PASSING - 1) as f64 / 1e6), "the value it stands at keeps its text");
+        assert_eq!((0..4).filter(|v| s.texts.contains_key(&(1, f64::from(*v).to_bits()))).count(), 4, "a stepped parameter's texts stay");
     }
 
     #[test]

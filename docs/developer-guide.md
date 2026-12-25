@@ -262,6 +262,7 @@ and print its messages
 | `OSCAIRN_PLUGIN_SCAN` | The scan helper a loaded plugin's preset listing reads through ([RFC 0005](rfcs/0005-sound-contexts.md#presets)). Unset, the engine uses the one beside it or where it was built, and the desktop's in-process mode the one beside it; with none, a plugin in a worker lists no presets (saying why), and one in the engine's own process indexes there |
 | `OSCAIRN_WORKER_MEMORY_MB` | A worker's memory limit when its plugins do not declare their memory; default 4096, 0 for none |
 | `OSCAIRN_CGROUP` | Linux: a delegated cgroup v2 subtree. The engine moves into `engine/` and keeps its `memory.min` at what it holds, each worker gets a cgroup under `workers/` with its memory limit as `memory.max`; `oscairn-ui` moves into `shell/` and each app gets one under `apps/`. The engine and the UI may be given different subtrees. Set the subtree's own `memory.min` and `memory.low` to `max`, or the kernel honors none below it, and leave no process in it. Without it, none have cgroups. The `engine-memory-floor` test checks the kernel's side of the budget only with it |
+| `OSCAIRN_APPS_CGROUP` | Linux: the subtree the apps' cgroups are in, where it is not the engine's own `OSCAIRN_CGROUP`. With a memory budget the engine reads its `memory.events` once a second and lets go of one thing it holds ahead when an app grew past its reservation (`high`) |
 | `OSCAIRN_RELIABILITY` | `instrument` or `pass-through`: on Linux the engine and workers lock their memory and take their places in the out-of-memory order, and say on stderr what they could not do; threads they start after that get 1 MiB stacks instead of `RLIMIT_STACK`'s 8 MiB, which locking would keep resident ([RFC 0025](rfcs/0025-resource-budgets.md), [RFC 0027](rfcs/0027-reliability-levels.md)) |
 | `OSCAIRN_AUDIO_THREAD_CORES` | Linux: a CPU list (`1-3`, `2,3`). The engine's audio thread, the graph's helpers and each worker's audio thread keep to those cores (`pthread_setaffinity_np` as each starts); every other thread runs anywhere. Unset, nothing is moved. The app sets it from its profile's `compute.audioThreadCores` unless it is set already. A list the cpuset the engine runs in excludes is said on stderr and not applied |
 | `OSCAIRN_CPU_LATENCY` | Linux. Unset, while its audio device runs the engine holds a PM QoS request for no CPU wake-up latency (`/dev/cpu_dma_latency` held open with a 32-bit 0 written), so idle cores stay out of deep idle states and a thread woken for a block runs at once ([RFC 0045](rfcs/0045-audio-scheduling-on-small-devices.md#cpu-wake-up-latency)); a device node absent or not writable is said once on stderr. `keep` asks for nothing, for comparing |
@@ -284,7 +285,6 @@ and print its messages
 | `OSCAIRN_WORKER_EXTRA_BLOCK` | Experimental, off by default: plugin IDs, comma-separated (`org.oscairn.va,org.oscairn.sampler`). Each instance of a listed plugin in a worker, in real time, renders each block while the engine plays the one before: it is heard exactly one block late, and has its allowance plus a block's period for each block ([RFC 0045](rfcs/0045-audio-scheduling-on-small-devices.md#one-block-late-for-one-part)). Read as each instance loads, fixed for its life; nothing switches it automatically |
 | `OSCAIRN_WORKER_REPLY_SECONDS` | Tests: how long a control call waits for a worker |
 | `OSCAIRN_TRANSCRIPT` | A file every JSON-RPC client in the process writes its requests, responses, notifications and restrictions to, in order ([RFC 0049](rfcs/0049-control-layer-in-rust.md) step 3; the format and the replay are in `core/control/tests/replay.py`). Read once, at the first message. Unset, nothing is written |
-| `OSCAIRN_REQUIRE_SOCKET_BIND` | Tests: fail, rather than skip, when local sockets cannot be bound |
 
 ## Make a first CLAP plugin
 
@@ -425,7 +425,7 @@ Complete projects are still future work. Sounds, Performances and the library ar
 ## Packaging and portability
 
 Built today ([RFC 0006](rfcs/0006-packages-and-portability.md)): an exported Performance or
-Sound is a [library archive](library-archive.md) (format 3) that carries every build of each
+Sound is a [library archive](library-archive.md#version-4) (format 4) that carries every build of each
 CLAP plugin it uses that the exporting machine has, each file hashed. Installing one puts the
 builds in the data folder's plugin store, and a Performance's `lock` records each build's
 digest ([format](performance-format.md)). A plugin that is missing, in another version, or
@@ -595,9 +595,11 @@ Two checks run on a plugin as built, CLAP or LV2, without writing tests:
   plays the plugin in a part, saves it to the library and opens it again with every parameter
   as saved, exports it in an archive with its build, and installs that on a fresh device (a
   new `OSCAIRN_DATA_HOME`), where it must open from the plugin store and play the same. A note
-  effect must send notes on instead of making sound. An effect's side audio inputs are fed a signal of their own. An LV2 plugin stops after the export. `--juce-state NAME=VALUE` sets an attribute in a JUCE
+  effect is given notes and a playing transport, and must send notes instead of making sound. An effect's side audio inputs are fed a signal of their own. An LV2 plugin stops after the export. `--juce-state NAME=VALUE` sets an attribute in a JUCE
   plugin's saved state; `--add-build PLATFORM=PATH --keep-archive FILE` carries another
   platform's build, and `--install FILE synth|effect` on that platform checks it there.
+  On Windows a package's staged files nest deep: with a long `TEMP`, let paths pass 260 characters
+  (`LongPathsEnabled` in the registry, as GitHub's runners have it).
 - `core/lv2-host/tests/production/run.py PROBE OUT --case NAME,PATH,ID,synth|effect,PARAM,VALUE`
   renders at two rates, two block sizes, offline and realtime, repeats with a fresh instance
   and checks that a parameter edit changes the sound. Its probe is built only with

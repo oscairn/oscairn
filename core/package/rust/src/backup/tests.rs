@@ -412,8 +412,7 @@ fn hostile_paths_are_refused_and_nothing_is_written() {
         (format!("{zero} 0 recordings/a/b\n{zero} 0 recordings/a/b"), "damaged at"),
         ("XY 0 recordings/a/b".to_owned(), "damaged at"),
         ("one two".to_owned(), "damaged"),
-        // Windows' free space is not read yet (space.rs): refused there by its hash.
-        (format!("{zero} 18446744073709551615 recordings/a/b"), if cfg!(unix) { "not enough room" } else { "not what its listing says" }),
+        (format!("{zero} 18446744073709551615 recordings/a/b"), "not enough room"),
         // A file where another has a folder.
         (format!("{zero} 0 recordings/a/b\n{zero} 0 recordings/a/b/c"), "recordings"),
     ] {
@@ -537,12 +536,12 @@ fn a_restore_cut_short_leaves_nothing_or_is_finished() {
     fs::create_dir_all(w.at("b")).unwrap();
     assert!(matches!(
         stage(&Restore { home: &w.at("b"), folder: &folder, profile: "desktop", settings: true, passphrase: None }, &progress),
-        Err(Error::Cancelled)
+        Err(Error::Canceled)
     ));
     assert_eq!(tree(&w.at("b")).len(), 0);
     let request = Request { home: &w.at("a"), config: None, folder: &w.at("drive"), profile: "desktop", passphrase: None };
-    assert!(matches!(write(&request, &progress), Err(Error::Cancelled)));
-    assert!(matches!(write(&Request { folder: &folder, ..request }, &progress), Err(Error::Cancelled)), "with nothing new to copy too");
+    assert!(matches!(write(&request, &progress), Err(Error::Canceled)));
+    assert!(matches!(write(&Request { folder: &folder, ..request }, &progress), Err(Error::Canceled)), "with nothing new to copy too");
     describe(&w.at("b"), &folder, "desktop").unwrap();
     assert_eq!(fs::read_dir(w.at("drive")).unwrap().count(), 1);
 }
@@ -592,4 +591,51 @@ fn jobs_run_one_at_a_time_and_say_how_they_ended() {
     ] {
         assert_eq!(jobs::call(&w.at("b"), method, &p).unwrap_err()["code"], code, "{method} {p}");
     }
+}
+
+/// A drive from someone else: links where a backup writes must not lead it out of the backup.
+#[cfg(unix)]
+#[test]
+fn a_backup_never_writes_through_a_link() {
+    let w = World::new();
+    let outside = w.at("outside");
+    fs::create_dir_all(&outside).unwrap();
+    let victim = outside.join("victim");
+    fs::write(&victim, b"mine").unwrap();
+
+    let linked = w.at("partial");
+    let blob = blob_path(&linked, &sha256(&[7u8; 5000]));
+    let from = w.at("from");
+    fs::write(&from, [7u8; 5000]).unwrap();
+    fs::create_dir_all(blob.parent().unwrap()).unwrap();
+    std::os::unix::fs::symlink(&victim, blob.with_file_name(".partial")).unwrap();
+    let small = blob_path(&linked, &sha256(b"small"));
+    fs::create_dir_all(small.parent().unwrap()).unwrap();
+    std::os::unix::fs::symlink(&victim, small.with_file_name(format!(".{}.tmp", sha256(b"small")))).unwrap();
+    put_file(&linked, &from, &Progress::default(), &mut 0).unwrap();
+    put_bytes(&linked, b"small").unwrap();
+    assert_eq!(fs::read(&victim).unwrap(), b"mine");
+    assert_eq!((fs::read(&blob).unwrap().len(), fs::read(&small).unwrap()), (5000, b"small".to_vec()));
+
+    let folder = w.at("folder");
+    fs::create_dir_all(&folder).unwrap();
+    std::os::unix::fs::symlink(&outside, folder.join("blobs")).unwrap();
+    assert!(put_file(&folder, &from, &Progress::default(), &mut 0).is_err() && put_bytes(&folder, b"small").is_err());
+    assert_eq!(fs::read_dir(&outside).unwrap().count(), 1, "nothing written past the link");
+}
+
+/// RUSTSEC-2026-0650: serde_json before 1.0.157, with its `raw_value` feature on (any crate in the build can turn it on),
+/// read documents nested as text in one another past the end of the stack.
+#[test]
+fn a_manifest_nested_past_the_stack_is_refused_not_a_crash() {
+    let w = World::new();
+    let folder = w.made(None);
+    let deep = (0..200).fold("1".to_owned(), |inner, _| {
+        let text = format!("{}{inner}{}", "[".repeat(120), "]".repeat(120)).replace('\\', "\\u005c").replace('"', "\\u0022");
+        format!(r#"{{"$serde_json::private::RawValue":"{text}"}}"#)
+    });
+    assert!(deep.len() < MAX_MANIFEST, "{}", deep.len());
+    fs::write(folder.join("library.json"), deep).unwrap();
+    assert!(w.stage(&folder, "desktop", true, None).is_err());
+    assert!(tree(&w.at("b")).is_empty());
 }

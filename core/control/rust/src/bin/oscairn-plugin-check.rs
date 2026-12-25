@@ -25,6 +25,7 @@ use oscairn_control::session::{
 use oscairn_control::Session;
 use oscairn_engine_core::graph::Port;
 use oscairn_engine_core::plugin::Plugin;
+use oscairn_engine_core::transport::HostTransport;
 use oscairn_engine_core::Event;
 use oscairn_package::manifest::Kind;
 use oscairn_package::read::{read_manifest, PartState, Selection};
@@ -174,11 +175,14 @@ struct Rendered {
 
 /// Two seconds: notes at .1 to .6 s and .8 to 1.1 s for a synth; for an effect a two-tone signal that drops at .6 s and stops
 /// at 1.2 s, and for its side inputs (wire_sidechains) a 110 Hz sawtooth, rich in harmonics, as loud and as long. Interleaved stereo.
+/// A note effect also has the transport, at 120 BPM from beat 0 to 1.5 s in every render, as a sequencer makes its own notes
+/// from it; the stop ends them, so the next render starts as this one did.
 fn render(s: &mut Rig, synth: bool, dry: bool) -> Res<Rendered> {
     let n = BLOCK as usize;
     let (mut in_l, mut in_r, mut side, mut l, mut r) = (vec![0f32; n], vec![0f32; n], vec![0f32; n], vec![0f32; n], vec![0f32; n]);
     let mut out = Rendered::default();
     let rate = f64::from(RATE);
+    let note_effect = is_note_effect(s)?;
     let mut at = 0;
     while at < RATE * SECONDS {
         let mut events = Vec::new();
@@ -200,6 +204,10 @@ fn render(s: &mut Rig, synth: bool, dry: bool) -> Res<Rendered> {
             *key = if t < 1.2 { ((2.0 * (110.0 * t).fract() - 1.0) * if t < 0.6 { 0.3 } else { 0.075 }) as f32 } else { 0.0 };
         }
         s.service()?;
+        if note_effect {
+            let seconds = f64::from(at) / rate;
+            s.audio.follow_host(Some(HostTransport { playing: seconds < 1.5, tempo: Some(120.0), beats: Some(seconds * 2.0), ..HostTransport::default() }));
+        }
         let outputs = [l.as_mut_ptr(), r.as_mut_ptr()];
         let ok = if synth { s.audio.process_with(&[], &outputs, BLOCK, &events, &[], &[]) } else { s.audio.process_with(&[in_l.as_ptr(), in_r.as_ptr(), side.as_ptr(), side.as_ptr()], &outputs, BLOCK, &events, &[], &[]) };
         if !ok {

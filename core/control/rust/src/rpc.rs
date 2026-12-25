@@ -489,7 +489,7 @@ fn invoke(session: &mut Session, client: &mut JsonRpc, relay: Option<&mut (dyn A
             Ok(transport(session))
         }
         "transport.set" => transport_set(session, p),
-        "notes.send" => notes_send(session, p),
+        "notes.send" => notes_send(session, client, p),
         "notes.panic" => {
             fields(p, &[])?;
             session.all_notes_off();
@@ -2336,7 +2336,7 @@ fn panel_lamps(session: &mut Session, p: &Value) -> Result<String> {
     Ok(format!(r#"{{"supported":{},"sent":{},"unknown":{}}}"#, r.supported, r.sent, join(&unknown)))
 }
 
-fn notes_send(session: &mut Session, p: &Value) -> Result<String> {
+fn notes_send(session: &mut Session, client: &mut JsonRpc, p: &Value) -> Result<String> {
     fields(p, &["on", "key", "velocity", "channel", "input"])?;
     let on = boolean(p.member("on"))?;
     let key = integer(p.member("key"), 127)?;
@@ -2363,6 +2363,11 @@ fn notes_send(session: &mut Session, p: &Value) -> Result<String> {
     if !session.note_from(on, key as i32, velocity, channel as i32, input).map_err(|e| invalid(&e))? {
         return Err(Failure::new(-32005, "UI note queue full; emergency release scheduled"));
     }
+    let note = (key as u8, channel as u8, input.to_owned());
+    client.notes.retain(|held| *held != note);
+    if on && velocity > 0.0 {
+        client.notes.push(note);
+    }
     Ok(r#"{"accepted":true}"#.to_owned())
 }
 
@@ -2371,7 +2376,9 @@ fn duplicated(v: &Value) -> bool {
     match v {
         Value::Array(items) => items.iter().any(duplicated),
         Value::Object(members) => {
-            members.iter().enumerate().any(|(i, (name, value))| members.iter().take(i).any(|(seen, _)| seen == name) || duplicated(value))
+            // A set, not a search: any app's request comes here, thousands of members in one.
+            let mut seen = std::collections::HashSet::with_capacity(members.len());
+            members.iter().any(|(name, value)| !seen.insert(name.as_str()) || duplicated(value))
         }
         _ => false,
     }
@@ -2493,9 +2500,19 @@ pub struct JsonRpc {
     last_record: Option<u64>,
     last_record_value: String,
     record_states: BTreeMap<u32, String>,
+    /// The notes it holds (`notes.send`), by key, channel and input: let go when its connection ends.
+    notes: Vec<(u8, u8, String)>,
 }
 
 impl JsonRpc {
+    /// Its connection ended (a UI that crashed with a key of its piano held): the notes it holds are let go, as no
+    /// one else can say which they were.
+    pub fn release_notes(&mut self, session: &mut Session) {
+        for (key, channel, input) in self.notes.drain(..) {
+            let _ = session.note_from(false, i32::from(key), 0.0, i32::from(channel), &input);
+        }
+    }
+
     pub fn new() -> Self {
         Self::default()
     }
@@ -2931,6 +2948,17 @@ mod tests {
         let map = format!(r#"{{"bank":0,"banks":[{}]}}"#, [bank.as_str(); 8].join(","));
         let answer = call(&mut JsonRpc::new(), &format!(r#"{{"jsonrpc":"2.0","id":1,"method":"pads.set","params":{{"map":{map}}}}}"#)).unwrap_or_default();
         assert!(answer.contains(r#""message":"Invalid pad map""#), "{answer}");
+    }
+
+    /// An app without a grant reaches this check, so its cost must follow the request's size: 100,000 members took minutes.
+    #[test]
+    fn a_request_of_many_members_is_checked_quickly() {
+        let mut members: Vec<(String, Value)> = (0..100_000).map(|i| (format!("k{i}"), Value::Null)).collect();
+        let started = std::time::Instant::now();
+        assert!(!duplicated(&Value::Object(members.clone())));
+        members.push(("k0".into(), Value::Null));
+        assert!(duplicated(&Value::Array(vec![Value::Object(members)])));
+        assert!(started.elapsed().as_secs() < 5, "{:?}", started.elapsed());
     }
 
     #[test]

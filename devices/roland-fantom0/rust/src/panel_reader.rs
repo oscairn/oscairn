@@ -1214,6 +1214,7 @@ fn run(path: String, owned: bool, shared: Arc<Shared>, mut sink: Box<dyn FnMut(P
         close_fd(fd);
         fd = -1;
         shared.fd.store(fd, Ordering::SeqCst);
+        stream.release(&mut sink); // what was pressed when the holder went is let go: its release may never come
         if held {
             let reason = if n == 0 { " ended".to_string() } else { format!(": {}", strerror_text(error)) };
             log(&format!("the panel holder at {path}{reason}; attaching again"));

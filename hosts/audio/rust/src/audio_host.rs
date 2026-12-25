@@ -12,6 +12,11 @@ mod callback;
 mod devices;
 mod midi;
 mod readers;
+#[cfg(feature = "usb-gadget")]
+mod usb;
+#[cfg(not(feature = "usb-gadget"))]
+#[path = "audio_host/usb/none.rs"]
+mod usb;
 
 pub use devices::Backend;
 
@@ -63,10 +68,14 @@ impl AudioEngine {
     /// The device `config` asks for opened (from `backend`; none: the system's, or `--audio null`'s), and the Session `make`
     /// gives for its rate, the longest block and the channel layout, playing on it. `profile` is the device's, read by the shell
     /// whole (hosts/common): this crate's reader takes only a controller's controls.
-    pub fn new(config: AudioConfiguration, profile: Option<&profile::Profile>, backend: Option<Backend>, make: impl FnOnce(f64, u32, &AudioLayout) -> Result<Session, String>) -> Result<Self, String> {
+    pub fn new(mut config: AudioConfiguration, profile: Option<&profile::Profile>, backend: Option<Backend>, make: impl FnOnce(f64, u32, &AudioLayout) -> Result<Session, String>) -> Result<Self, String> {
         // Before a device opens: a bad controller's file, and what this build does not read.
         let files: Vec<String> = config.controllers.iter().map(|file| file.to_string_lossy().into_owned()).collect();
         let controllers = Arc::new(ControllerPorts::new(&files).map_err(|e| e.0)?);
+        if cfg!(not(feature = "usb-gadget")) && !config.usb_audio.is_empty() {
+            eprintln!("oscairn: no USB audio from a computer: this build has no USB device mode (OSCAIRN_USB_GADGET is off)");
+            config.usb_audio.clear();
+        }
         let map = ChannelMap::new(config.clone(), MAX_FRAMES).map_err(|e| match e {
             ChannelMapError::Configuration(e) => e.message(),
             ChannelMapError::ZeroMaxFrames | ChannelMapError::TooLarge => "Invalid audio channel map",

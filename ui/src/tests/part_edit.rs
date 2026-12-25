@@ -287,6 +287,31 @@ fn part_edit_add_menu_by_the_dial_and_touch() {
     assert_eq!(at(&ui).2, "Send to Reverb", "the new send chosen");
 }
 
+// "+ Add" left open by going to another screen: the next menu's choice is that menu's, and adds nothing.
+#[test]
+fn an_add_menu_left_open_adds_nothing_from_the_next_menu() {
+    let graph = super::part::part_graph();
+    let mut f = super::bar::play_on_the_shell("part-edit-add-left", json!({"id": "p1", "name": "Grand", "unsaved": false}), graph.clone());
+    let mut saw = Vec::new();
+    serve(&mut f, &graph, &mut saw);
+    let ui = f.screen.ui.clone_strong();
+    shell::plugins_found(["Alpha", "Phaser"].map(|n| crate::scan::Plugin { id: n.into(), name: n.into(), path: format!("/p/{n}.clap"), vendor: String::new(), features: vec!["audio-effect".into()] }).into());
+    ui.global::<crate::PlayState>().invoke_part_tapped(0);
+    serve(&mut f, &graph, &mut saw);
+    ui.global::<EditState>().invoke_tapped(tiles(&ui).iter().position(|t| t == "+ Add").unwrap() as i32);
+    assert_eq!(menu_rows(&ui)[0].0, "Effect at the end");
+    ui.global::<Bar>().invoke_home();
+    ui.global::<HomeState>().invoke_tapped(0); // Play
+    serve(&mut f, &graph, &mut saw);
+    ui.global::<Bar>().invoke_more_tapped();
+    ui.global::<crate::MenuState>().invoke_tapped(0); // Play view
+    saw.clear();
+    ui.global::<crate::MenuState>().invoke_tapped(1);
+    serve(&mut f, &graph, &mut saw);
+    assert!(saw.iter().any(|(m, _)| m == "play.set"), "{saw:?}");
+    assert!(!saw.iter().any(|(m, _)| m == "graph.add"), "{saw:?}");
+}
+
 // A plugin's page takes its panel mapping up to the Performance in one action of the bar (#287), reached by the dial and
 // a press alone; the PART page has none.
 #[test]
@@ -362,7 +387,7 @@ fn part_edit_folded_bar_by_the_dial_and_touch() {
 // A plugin tile moves one place up or down its chain by the bar's Move up and Move down (#531), as the chain screen
 // moves it: `parts.move` then `graph.commit`, the moved tile still chosen. Confirm on a tile still opens its editor, so
 // the moves are on the bar (folded into More at the keyboard's size). The first plugin's Move up and the last one's
-// Move down are greyed, as both are on PART, a send and "+ Add". By the dial and buttons through More, then by touch.
+// Move down are grayed, as both are on PART, a send and "+ Add". By the dial and buttons through More, then by touch.
 #[test]
 fn part_edit_moves_a_plugin_by_the_dial_and_touch() {
     let graph = super::part::part_graph();
@@ -380,7 +405,7 @@ fn part_edit_moves_a_plugin_by_the_dial_and_touch() {
     ui.global::<crate::PlayState>().invoke_part_tapped(0);
     serve(&mut f, &graph, &mut saw);
     assert_eq!(moves_shown(&ui), [("Move up".to_string(), false), ("Move down".into(), false)], "PART never moves");
-    // Chorus, its chain's first: Move up greyed, Move down offered.
+    // Chorus, its chain's first: Move up grayed, Move down offered.
     shell::act(Action::Cancel(None));
     shell::act(Action::Move { pane: None, by: 1 });
     assert_eq!(at(&ui).2, "Chorus");
@@ -401,7 +426,7 @@ fn part_edit_moves_a_plugin_by_the_dial_and_touch() {
     f.screen.frame();
     png(&f.screen, "part-edit-move-fantom-more");
     saw.clear();
-    shell::act(Action::Move { pane: None, by: 2 }); // past Routing; Move up is greyed
+    shell::act(Action::Move { pane: None, by: 2 }); // past Routing; Move up is grayed
     shell::act(Action::Confirm(None));
     serve(&mut f, &graph, &mut saw);
     assert_eq!(sent(&saw), [("parts.move".to_string(), json!({"part": 10, "from": 0, "to": 1})), ("graph.commit".into(), json!({}))]);
@@ -431,7 +456,7 @@ fn part_edit_moves_a_plugin_by_the_dial_and_touch() {
     changed(&mut f, &back, &mut saw);
     assert_eq!(tiles(&ui), ["PART", "Chorus", "Rhodes", "Send to Reverb", "+ Add"]);
     assert_eq!(at(&ui).2, "Rhodes");
-    // A greyed Move sends nothing; the send never moves.
+    // A grayed Move sends nothing; the send never moves.
     saw.clear();
     tap_more(&ui, &mut f, "Move down");
     ui.global::<EditState>().invoke_tapped(3);

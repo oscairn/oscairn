@@ -8,7 +8,7 @@
 use std::collections::HashMap;
 use std::time::Duration;
 
-use crate::{decode, kind_name, Kind, PanelEvent, PanelMap, TurnAcceleration};
+use crate::{decode, kind_name, InputKind, Kind, PanelEvent, PanelMap, TurnAcceleration};
 
 /// The last value passed on for an analog control, and which way it moved (panel_reader.h's
 /// `PanelReader::Analog`).
@@ -38,6 +38,7 @@ pub struct PanelStream {
     have: usize,
     turns: TurnAcceleration,
     analog: HashMap<u32, Analog>,
+    down: Vec<PanelEvent>, // the switches pressed (buttons, pads), each as its press came: what `release` lets go
     window: i64,
     logged: u32,
     hidden: u64,
@@ -80,6 +81,16 @@ impl PanelStream {
     /// sets `have_ = 0` when it reattaches to the holder).
     pub fn reset_partial(&mut self) {
         self.have = 0;
+    }
+
+    /// The stream ended (the holder went) with switches pressed: each is let go through `sink`, as its release
+    /// would have said had it come. Else a pad's note or a held button hangs until that switch is pressed again.
+    // shortcut: the analog controls (a pedal, the lever) keep their last value; the map does not say where they rest (#860).
+    pub fn release(&mut self, mut sink: impl FnMut(PanelEvent)) {
+        for mut e in self.down.drain(..) {
+            (e.kind, e.value, e.input.value, e.navigation) = (Kind::SwitchOff, 0, 0.0, None);
+            sink(e);
+        }
     }
 
     fn feed(
@@ -152,6 +163,12 @@ impl PanelStream {
                 }
             } else {
                 stats(&self.stats());
+            }
+            if e.input.kind == InputKind::Switch && !e.control.is_empty() {
+                self.down.retain(|d| d.control != e.control);
+                if e.input.value >= 0.5 {
+                    self.down.push(e.clone());
+                }
             }
             if e.kind == Kind::Encoder {
                 if let Some(nav) = e.navigation.as_mut() {

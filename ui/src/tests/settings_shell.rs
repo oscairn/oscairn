@@ -750,6 +750,41 @@ fn installed_and_available_reachable_from_home_by_panel_moves() {
     assert_eq!(value_of(&ui, "Delta Pack"), "Samples 3.0.0  ·  Installed");
 }
 
+// Remove in Installed and Install in Available on a row that is not the first, with only what the FANTOM's panel can
+// send (#856).
+#[test]
+fn the_panel_alone_removes_and_installs_any_row() {
+    let official = "https://packages.oscairn.org".to_string();
+    let mut e = Fake::new();
+    e.installed_packages = vec![inst_pkg("org.alpha", "Alpha Pack", "1.0.0", "asset", &official, &[]), inst_pkg("org.beta", "Beta Pack", "1.0.0", "asset", &official, &[])];
+    e.sources = vec![(official.clone(), super::settings_fake::Reads::Done("Oscairn".into(), "6a7eceba0a34104fea44e99e8c904fc53f410b4ad7ee615bbb51bf6876630841".into()))];
+    let offer = |id: &str, name: &str| offered_pkg(id, name, "3.0.0", json!({"oscairn.asset": 1}));
+    e.offers = vec![(official, vec![offer("org.delta", "Delta Pack"), offer("org.gamma", "Gamma Pack")])];
+    let mut s = Shelf::on("settings-panel", Some("fantom-07"), e);
+    let ui = s.ui();
+    let state = ui.global::<crate::SettingsState>();
+    let mut keys = super::panel_keys::Keys::new(|totals| {
+        s.f.navigation(totals);
+        s.serve();
+    });
+    keys.open(&ui, "Settings");
+    tall(&ui);
+    for (page, row, action, asked) in [("Installed", "Beta Pack", "Remove...", "Remove Beta Pack?"), ("Available", "Gamma Pack", "Install", "Install Gamma Pack 3.0.0?")] {
+        keys.dial(-1, || state.get_page_cursor() >= 0);
+        let at = state.get_pages().iter().position(|p| p == page).unwrap() as i32;
+        keys.dial(if state.get_page_cursor() < at { 1 } else { -1 }, || state.get_page_cursor() == at);
+        keys.press("enter");
+        keys.dial(1, || rows(&ui).iter().any(|r| r.cursor && r.label == row));
+        assert_ne!(labels(&ui)[0], row);
+        keys.action(&ui, action);
+        assert_eq!(ui.global::<NoticeState>().get_title(), asked);
+        keys.press("exit");
+        assert!(!ui.global::<NoticeState>().get_open());
+        keys.press("cursorRight"); // past the bar's last stop, or on along it, to the list
+        keys.dial(1, || rows(&ui).iter().any(|r| r.cursor) && !super::bar::on_the_bar(&ui));
+    }
+}
+
 // A no-touch walk of the Signing keys page: from Home by the panel's moves alone, then every action the page
 // offers is walked by the dial and pressed, the count taken from the page's own rows (never a hard-coded one); a
 // press on a key asks nothing but the panel follows the cursor with that key's fingerprint, and the Make row's
@@ -1300,7 +1335,8 @@ fn the_install_prompt_marks_an_unknown_publisher_on_the_shell() {
 }
 
 // Factory reset on the device by the dial and a press alone (#205; the page itself is reached by moves in the tests above):
-// two presses in place choose the milder reset, and everything needs the cursor moved to it at both questions.
+// two presses in place choose the milder reset, and everything needs the cursor moved to it at both questions and the
+// button held for three seconds at the second; a finger and a key hold it too.
 #[test]
 fn a_factory_reset_by_the_dial_alone() {
     let mut e = Fake::new();
@@ -1347,8 +1383,41 @@ fn a_factory_reset_by_the_dial_alone() {
     nav(&mut s, "confirm", 1);
     nav(&mut s, "move", 1);
     nav(&mut s, "move", 1);
+    let wait = |s: &mut Shelf, ms: u64| {
+        std::thread::sleep(Duration::from_millis(ms));
+        s.serve();
+    };
+    let held = || ui.global::<NoticeState>().get_holding();
+    let whole = crate::notice::HOLD.as_millis() as u64 + 100;
+    // Let go early, by the button, a finger and a key, or moved away from: nothing, however long after.
     nav(&mut s, "confirm", 1);
+    assert!(held(), "it says it is held");
+    wait(&mut s, 1500);
+    nav(&mut s, "release", 1);
+    assert!(!held());
+    ui.global::<NoticeState>().invoke_pressed();
+    assert!(held());
+    ui.global::<NoticeState>().invoke_released();
+    ui.global::<NoticeState>().invoke_tapped(1);
+    let enter: slint::SharedString = slint::platform::Key::Return.into();
+    ui.invoke_key(enter.clone());
+    assert!(held());
+    ui.invoke_key_released(enter.clone());
+    assert!(!held());
+    nav(&mut s, "confirm", 1);
+    nav(&mut s, "move", 1);
+    assert!(!held());
+    nav(&mut s, "release", 1);
+    wait(&mut s, whole);
+    assert!(question().0 && sent(&s).is_empty(), "nothing is erased by a press: {:?}", sent(&s));
+    // Held for its time, the key repeating.
+    nav(&mut s, "confirm", 1);
+    wait(&mut s, 1500);
+    ui.invoke_key(enter);
+    wait(&mut s, whole - 1500);
+    assert!(!question().0);
     assert_eq!(sent(&s), [json!({"set": "everything"})]);
+    nav(&mut s, "release", 1);
     assert_eq!(value_of(&ui, "Factory reset"), "Next start ›");
     // A press takes it back; the first choice is the settings alone.
     nav(&mut s, "confirm", 1);

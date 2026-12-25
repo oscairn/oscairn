@@ -269,6 +269,27 @@ fn no_device_keeps_the_engine_up_until_one_comes_and_one_that_goes_is_replaced()
     Ok(())
 }
 
+// The only device unplugged and plugged in again: it plays again without a restart or a choice made anew.
+#[test]
+fn the_last_device_that_goes_plays_again_when_it_comes_back() -> Result<(), String> {
+    let _home = Home::new();
+    let backend = fakes(&["Studio"]);
+    let mut e = engine(config(&[]), Some(&backend))?;
+    pump(&mut e, 30);
+    assert_eq!(status(&mut e).audio_device, "Studio");
+
+    backend.change(Vec::new());
+    pump(&mut e, 50);
+    let s = status(&mut e);
+    assert!(!s.audio_ready && s.notices.iter().any(|n| n == "Studio went away; no audio device is open; trying again"), "{:?}", s.notices);
+
+    backend.change(vec![fake("Studio")]);
+    assert!(wait(&mut e, 5, |e| status(e).audio_ready), "{:?}", status(&mut e).notices);
+    let s = status(&mut e);
+    assert_eq!((s.audio_device.as_str(), s.notices[0].as_str()), ("Studio", "The audio device Studio opened"));
+    Ok(())
+}
+
 #[test]
 fn a_device_that_stops_is_opened_again() -> Result<(), String> {
     let _home = Home::new();

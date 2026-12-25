@@ -95,6 +95,9 @@ impl App {
             self.open_notice(Screen::Settings, &title, &message, &choices.iter().map(String::as_str).collect::<Vec<_>>());
             let warning = self.settings.take_notice_warning();
             self.notice_warning(&warning);
+            if let Some(i) = self.settings.take_notice_hold() {
+                self.notice_hold(i);
+            }
         }
         if let Some((title, text)) = self.settings.take_prompt() {
             self.open_keyboard(Screen::Settings, &title, &text);

@@ -4,6 +4,9 @@
 /// `Graph::maxAudioChannels` (`core/engine/include/oscairn/graph.h`): the most channels either direction.
 pub const MAX_AUDIO_CHANNELS: u32 = 256;
 
+/// The graph input port of the computer's USB audio (`--usb-audio`), beside the device's own inputs, which are port 0.
+pub const USB_PORT: u32 = 1;
+
 use std::collections::BTreeMap;
 use std::ffi::OsString;
 use std::path::PathBuf;
@@ -59,6 +62,8 @@ pub struct AudioConfiguration {
     pub profile: String,
     pub controllers: Vec<PathBuf>,
     pub null_device: bool,
+    /// The input the computer's USB audio arrives on; empty: none.
+    pub usb_audio: String,
 }
 
 impl Default for AudioConfiguration {
@@ -81,6 +86,7 @@ impl Default for AudioConfiguration {
             profile: String::new(),
             controllers: Vec::new(),
             null_device: false,
+            usb_audio: String::new(),
         }
     }
 }
@@ -106,6 +112,7 @@ impl AudioConfiguration {
                 | "--device-profile"
                 | "--controller"
                 | "--audio"
+                | "--usb-audio"
         )
     }
 
@@ -122,6 +129,7 @@ impl AudioConfiguration {
             }
             "--input-device" => self.input_device = value.to_string(),
             "--output-device" => self.output_device = value.to_string(),
+            "--usb-audio" => self.usb_audio = value.to_string(),
             "--panel-device" => self.panel_device = value.to_string(),
             "--panel-map" => self.panel_map = value.to_string(),
             "--keyboard-device" => self.keyboard_device = value.to_string(),
@@ -182,7 +190,10 @@ impl AudioConfiguration {
         if !self.explicit_outputs && self.outputs.as_slice() != [0, 1] {
             return Err(ConfigError::CustomOutputsWithoutExplicit);
         }
-        if self.input_device.as_bytes().contains(&0) || self.output_device.as_bytes().contains(&0) {
+        if !self.usb_audio.is_empty() && self.inputs.len() + 2 > MAX_AUDIO_CHANNELS as usize {
+            return Err(ConfigError::Invalid("--usb-audio takes two of the 256 input channels"));
+        }
+        if self.usb_audio.as_bytes().contains(&0) || self.input_device.as_bytes().contains(&0) || self.output_device.as_bytes().contains(&0) {
             return Err(ConfigError::Invalid("Invalid audio device name"));
         }
         if self.panel_device.is_empty() != self.panel_map.is_empty() {
@@ -218,6 +229,9 @@ impl AudioConfiguration {
         }
         if !self.output_device.is_empty() {
             args.extend([OsString::from("--output-device"), OsString::from(self.output_device.clone())]);
+        }
+        if !self.usb_audio.is_empty() {
+            args.extend([OsString::from("--usb-audio"), OsString::from(self.usb_audio.clone())]);
         }
         if !self.inputs.is_empty() {
             args.extend([OsString::from("--audio-inputs"), OsString::from(channels(&self.inputs))]);
@@ -419,11 +433,14 @@ impl ChannelMap {
 
     /// The graph's external audio layout for this device map (`ChannelMap.h`'s `layout`).
     pub fn layout(&self) -> AudioLayout {
-        let inputs = if self.config.inputs.is_empty() {
+        let mut inputs = if self.config.inputs.is_empty() {
             Vec::new()
         } else {
             vec![AudioPort { id: 0, name: "Device inputs".to_string(), channels: self.config.inputs.len() as u32, flags: 0 }]
         };
+        if !self.config.usb_audio.is_empty() {
+            inputs.push(AudioPort { id: USB_PORT, name: "USB audio".to_string(), channels: 2, flags: 0 });
+        }
         let outputs = vec![AudioPort { id: 0, name: "Device outputs".to_string(), channels: self.config.outputs.len() as u32, flags: 0 }];
         AudioLayout { inputs, outputs }
     }

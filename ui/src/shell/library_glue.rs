@@ -139,9 +139,16 @@ impl App {
     /// A question over `screen`, which gets the answer.
     pub(super) fn open_notice(&mut self, screen: Screen, title: &str, message: &str, choices: &[&str]) {
         if let Some(ui) = self.ui() {
-            self.closing = None;
+            self.question_gone(); // what the new one asks, its caller says after this
             self.question = Some((screen, notice::Notice::open(&ui, title, message, choices)));
-            self.app_offer_asking = false; // ask_app_offer says its own
+        }
+    }
+
+    /// The question up is answered by no one now: what its answer would do goes with it, or the next one's would do it.
+    fn question_gone(&mut self) {
+        (self.closing, self.app_offer_asking, self.reload_asking) = (None, false, false);
+        if self.quit == super::Quit::Asking {
+            self.quit = super::Quit::Idle;
         }
     }
 
@@ -156,7 +163,7 @@ impl App {
         if let Some((_, mut n)) = self.question.take() {
             n.close();
         }
-        self.app_offer_asking = false;
+        self.question_gone();
     }
 
     pub(super) fn notice_act(&mut self, action: Action) {
@@ -166,6 +173,30 @@ impl App {
 
     pub(super) fn notice_tap(&mut self, i: usize) {
         let outcome = self.question.as_mut().map(|(_, n)| n.tap(i));
+        self.notice_outcome(outcome);
+    }
+
+    /// Choice `i` of the open notice is held, not pressed.
+    pub(super) fn notice_hold(&mut self, i: usize) {
+        if let Some((_, n)) = self.question.as_mut() {
+            n.hold(i);
+        }
+    }
+
+    pub(super) fn notice_press(&mut self) {
+        if let Some((_, n)) = self.question.as_mut() {
+            n.press();
+        }
+    }
+
+    pub(super) fn notice_release(&mut self) {
+        if let Some((_, n)) = self.question.as_mut() {
+            n.release();
+        }
+    }
+
+    pub(crate) fn notice_held(&mut self) {
+        let outcome = self.question.as_mut().map(|(_, n)| n.held());
         self.notice_outcome(outcome);
     }
 

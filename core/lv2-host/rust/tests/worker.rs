@@ -78,7 +78,7 @@ unsafe extern "C" fn work(
             answer[0] = index as u8;
         }
         let status = unsafe { respond(context, size, if answer.is_empty() { std::ptr::null() } else { answer.as_ptr().cast() }) };
-        plugin.out.lock().unwrap().push_str(&format!("s respond {}\n", status as i32));
+        plugin.out.lock().unwrap().push_str(&format!("s respond {}\n", status.0));
     }
     if plugin.fail { LV2_Worker_Status::ErrUnknown } else { LV2_Worker_Status::Success }
 }
@@ -121,7 +121,7 @@ fn run_rust(script: &str) -> String {
                 let schedule = (*feature).schedule_work;
                 schedule((*feature).handle, bytes.len() as u32, if bytes.is_empty() { std::ptr::null() } else { bytes.as_ptr().cast() })
             };
-            out.lock().unwrap().push_str(&format!("s schedule {}\n", status as i32));
+            out.lock().unwrap().push_str(&format!("s schedule {}\n", status.0));
         } else if let Some(count) = line.strip_prefix("respond-in-work ") {
             plugin.respond_in_work = count.parse().expect("a count");
         } else if let Some(value) = line.strip_prefix("work-fails ") {

@@ -35,22 +35,15 @@ config BR2_PACKAGE_OSCAIRN_ENGINE
 	  no X11.
 
 config BR2_PACKAGE_OSCAIRN_STANDALONE
-	bool "desktop app programs (X11)"
-	depends on BR2_PACKAGE_XORG7
+	bool "desktop app programs"
 	depends on BR2_TOOLCHAIN_USES_GLIBC
 	select BR2_PACKAGE_OSCAIRN_ENGINE
 	select BR2_PACKAGE_FREETYPE
 	select BR2_PACKAGE_FONTCONFIG
-	select BR2_PACKAGE_XLIB_LIBX11
-	select BR2_PACKAGE_XLIB_LIBXEXT
-	select BR2_PACKAGE_XLIB_LIBXINERAMA
-	select BR2_PACKAGE_XLIB_LIBXRANDR
-	select BR2_PACKAGE_XLIB_LIBXCURSOR
-	select BR2_PACKAGE_XLIB_LIBXRENDER
 	help
-	  The desktop app's programs and the X11 libraries a display
-	  on this image uses. It is the only part of the image that
-	  needs X11.
+	  The desktop app's programs and themes, for an image with a
+	  display. No image has an X server: the Rust UI draws
+	  without one.
 
 config BR2_PACKAGE_OSCAIRN_UI
 	bool "Rust UI (oscairn-ui, Slint, straight to the display)"
@@ -59,6 +52,7 @@ config BR2_PACKAGE_OSCAIRN_UI
 	select BR2_PACKAGE_OSCAIRN_UI_CRATES
 	select BR2_PACKAGE_LIBINPUT
 	select BR2_PACKAGE_LIBXKBCOMMON
+	select BR2_PACKAGE_XKEYBOARD_CONFIG # its keymaps, /usr/share/X11/xkb (XKB_CONFIG_ROOT in the session)
 	select BR2_PACKAGE_WAYLAND # libwayland-client, for the UI as the compositor's client
 	select BR2_PACKAGE_FONTCONFIG
 	help
@@ -73,8 +67,8 @@ config BR2_PACKAGE_OSCAIRN_UI
 comment "the Rust UI needs udev and a glibc toolchain"
 	depends on !BR2_PACKAGE_HAS_UDEV || !BR2_TOOLCHAIN_USES_GLIBC
 
-comment "the desktop app needs X.org and a glibc toolchain"
-	depends on !BR2_PACKAGE_XORG7 || !BR2_TOOLCHAIN_USES_GLIBC
+comment "the desktop app needs a glibc toolchain"
+	depends on !BR2_TOOLCHAIN_USES_GLIBC
 
 config BR2_PACKAGE_OSCAIRN_ROLAND_FANTOM0
 	bool "Roland FANTOM-0 panel and keys"
@@ -88,12 +82,13 @@ config BR2_PACKAGE_OSCAIRN_ROLAND_FANTOM0
 
 config BR2_PACKAGE_OSCAIRN_USB_GADGET
 	bool "USB device mode (MIDI and audio to a computer)"
-	depends on BR2_LINUX_KERNEL
 	help
-	  Keeps the kernel's USB gadget support (configfs, with its
-	  MIDI and UAC2 functions) for a product whose profile has
-	  midi.usbDevice. Off, the kernel has no gadget code, whatever
-	  the board's kernel config lists (RFC 0035, optional hardware).
+	  For a product whose profile has midi.usbDevice: the engine
+	  can take a computer's USB audio (OSCAIRN_USB_GADGET), and the
+	  image's own kernel, if it has one, keeps its USB gadget
+	  support (configfs, with its MIDI and UAC2 functions). Off,
+	  neither has that code, whatever the board's kernel config
+	  lists (RFC 0035, optional hardware).
 
 config BR2_PACKAGE_OSCAIRN_REALTIME_KERNEL
 	bool "real-time kernel (PREEMPT_RT)"

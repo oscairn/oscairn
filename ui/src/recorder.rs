@@ -370,7 +370,7 @@ impl Screen {
             }
             (3, _) if self.exporting.is_some() => {
                 let job = self.exporting.as_ref().map_or(0, |e| e.0);
-                self.ask(Step::Do("Cancelling the export...".into()), "record.exportCancel", json!({"job": job}));
+                self.ask(Step::Do("Canceling the export...".into()), "record.exportCancel", json!({"job": job}));
             }
             (3, Some(t)) => self.files = Some((Files::new(self.start.clone().unwrap_or_else(start_dir), Want::Folder, "", "", After::Folder, &format!("Export {} to", t.name())), t.id)),
             (4, _) => self.record_menu(),
@@ -550,7 +550,7 @@ impl Screen {
                     self.exporting = None;
                     self.note = match state {
                         Some("done") => format!("{name} exported to {}.", r["folder"].as_str().unwrap_or_default()),
-                        Some("cancelled") => format!("Export of {name} cancelled."),
+                        Some("canceled") => format!("Export of {name} canceled."),
                         _ => format!("{name} was not exported: {}", r["error"].as_str().unwrap_or("the engine gave no reason")),
                     };
                 }

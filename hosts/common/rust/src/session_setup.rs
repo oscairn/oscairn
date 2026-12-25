@@ -72,7 +72,7 @@ pub fn set_up_session(session: &mut Session, profile: &Profile, shell: u64) -> R
 }
 
 /// What the engine takes from a profile that is not a device image's (an image passes all of this itself,
-/// os/scripts/engine-args.py): the block, the audio device, the panel and keys, each unless `audio` has its own, and the
+/// os/scripts/engine-args.py): the block, a computer's USB audio, the audio device, the panel and keys, each unless `audio` has its own, and the
 /// compute environment (OSCAIRN_*, one already set wins). `program`: the engine's own file, whose panel maps are in
 /// share/oscairn/panels beside its folder. It sets environment variables: call it before other threads start.
 pub fn apply_device_profile(audio: &mut AudioConfiguration, profile: &Profile, program: &Path) -> Result<(), String> {
@@ -81,6 +81,9 @@ pub fn apply_device_profile(audio: &mut AudioConfiguration, profile: &Profile, p
     }
     if audio.buffer_frames == 0 {
         audio.buffer_frames = u32::try_from(profile.audio.block).unwrap_or(0);
+    }
+    if audio.usb_audio.is_empty() {
+        audio.usb_audio.clone_from(&profile.audio.usb_input);
     }
     if audio.input_device.is_empty()
         && audio.output_device.is_empty()
@@ -211,8 +214,5 @@ fn kept_capture_seconds(file: &Path) -> Option<f64> {
 }
 
 pub fn write_capture_seconds(configuration: &Path, seconds: f64) -> std::io::Result<()> {
-    std::fs::create_dir_all(configuration)?;
-    let temporary = configuration.join("capture.tmp");
-    std::fs::write(&temporary, format!("{seconds:.0}\n"))?;
-    std::fs::rename(temporary, configuration.join("capture"))
+    oscairn_control::files::write_atomically(&configuration.join("capture"), &format!("{seconds:.0}\n")).map_err(std::io::Error::other)
 }

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! An LV2 plugin in the engine's process, for Rust callers: the LV2 host (core/lv2-host/rust) with the calls Plugin makes, as
-//! RustHost.cpp's RustLv2Host is it for the C++. What LV2 has none of answers as PluginHost's defaults do.
+//! An LV2 plugin in the engine's process, for Rust callers: the LV2 host (core/lv2-host/rust) with the calls Plugin makes.
+//! What LV2 has none of answers as the C++ PluginHost's defaults did.
 use clap_sys::events::clap_event_transport;
 use oscairn_clap_host::event::Event;
 use oscairn_clap_host::{oscairn_clap_assets, resolve_store_asset_hashed, state, Descriptor, Failure, Parameter, Port, Statistics};

@@ -981,9 +981,13 @@ impl Screen {
         self.stop = if by < 0 { (self.rows_count() > 0).then(|| Stop::Cell(0, self.cells(0).first().copied().unwrap_or(0))) } else { Some(Stop::Tool(last)) };
     }
 
-    /// The cursor is on the first cell of the first row: moving up leaves for the top bar's actions.
+    /// The cursor is on the first cell of the first row (with no rows, on none or the first button): moving up leaves for the
+    /// top bar's actions.
     pub fn at_top(&self) -> bool {
-        self.rows_count() > 0 && self.stop == Some(Stop::Cell(0, self.cells(0).first().copied().unwrap_or(0))) && !self.editing
+        if self.rows_count() == 0 {
+            return matches!(self.stop, None | Some(Stop::Tool(0))) && !self.editing;
+        }
+        self.stop == Some(Stop::Cell(0, self.cells(0).first().copied().unwrap_or(0))) && !self.editing
     }
 
     fn set_value(&mut self, ci: usize, value: f64) {

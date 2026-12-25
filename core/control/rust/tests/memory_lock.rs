@@ -2,7 +2,7 @@
 //! RFC 0025's locked memory through the Rust Session, ported from core/control/tests/memory_lock.cpp
 //! (control-memory-lock): at instrument level a plugin's worker locks its memory, and across a render of a Performance
 //! in workers, notes playing, neither the rendering thread nor any worker's audio thread takes a page fault.
-//! The host's own policy (its stacks, the libraries it unlocks) is hosts/engine's, still C++, and stays with the C++ test:
+//! The host's own policy (its stacks, the libraries it unlocks) is the engine shell's (hosts/engine/rust), not tried here:
 //! here this process locks its memory itself, as that policy would. Linux only, where memory can be locked.
 //! Its own test binary: the environment, the placement policy and the lock are the process's.
 //! Not sanitized: a sanitizer's shadow memory faults in as it is used.

@@ -75,6 +75,9 @@ ipcrm=${OSCAIRN_IPCRM:-ipcrm}
 state=$root/var/oscairn
 log=$state/log/oscairn-fantom.log
 [ -n "$dry" ] || mkdir -p "$state/log" "$state/run" || exit 1
+# These files on the flash are only ever added to: past 256 KiB one keeps its last 128 KiB.
+trim() { [ -f "$1" ] && [ $(wc -c < "$1") -gt 262144 ] && tail -c 131072 "$1" > "$1.trim" && mv "$1.trim" "$1"; }
+[ -n "$dry" ] || { trim "$log"; trim "$state/log/ui-keeper.out"; }
 
 say() {
 	echo "oscairn-fantom-start: $*"
@@ -308,9 +311,9 @@ fi
 rm -f "$state/run/stopped" # not stopped on purpose (oscairn-fantom-stop's mark)
 # How this start began, for oscairn-fantom-boot's and oscairn-fantom-restart's starts after it.
 if [ -z "$dry" ]; then if [ -n "$cold" ]; then : > "$state/run/cold"; else rm -f "$state/run/cold"; fi; fi
-# Touch turned with the picture, for the Rust UI's libinput (the X server has its own matrix in
-# xorg.conf): a udev rule at run time, not kept past a power-on. The matrix for 90 degrees is the
-# one the bundle's X server uses; 180 and 270 follow from it. OSCAIRN_UDEV_RULES stands in for a test.
+# Touch turned with the picture, for the Rust UI's libinput: a udev rule at run time, not kept past
+# a power-on. The matrix for 90 degrees is the one the bundle's X server used (the bundle has none
+# now); 180 and 270 follow from it. OSCAIRN_UDEV_RULES stands in for a test.
 rules=${OSCAIRN_UDEV_RULES:-/run/udev/rules.d}
 case "$rotation" in
 90) matrix="0 1 0 -1 0 1" ;;
@@ -335,7 +338,14 @@ logger="" logs=""
 if [ -x "$root/usr/bin/oscairn-log" ]; then logger=1 logs="OSCAIRN_LOG_DIR=/run/oscairn/log "; fi
 sink() {
 	sink=$state/log/$1.log
-	[ -n "$logger" ] || return 0
+	if [ -z "$logger" ]; then
+		# No reader: the file is appended to as before, so each start keeps only its last 1 MiB (issue 876).
+		# shortcut: bounds what starts add up to, not one long run's output; the reader bounds that, and the bundle ships with it.
+		if [ -f "$sink" ] && [ ! -L "$sink" ] && [ "$(wc -c < "$sink")" -gt 1048576 ]; then
+			tail -c 1048576 "$sink" > "$sink.cut" && mv "$sink.cut" "$sink"
+		fi
+		return 0
+	fi
 	mkdir -m 700 -p "$root/run/oscairn"
 	ln -sf "../../../run/oscairn/log/$2.log" "$sink"
 	rm -f "$root/run/oscairn/$1.out"

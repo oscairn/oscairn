@@ -120,6 +120,10 @@ pub fn apply(data: &Path, config: &Path) -> Option<(Mode, Vec<String>)> {
     }
     left.extend(remove(&data.join(REQUEST)).err());
     sync(data);
+    if mode == Mode::Everything {
+        // After the request is gone: storage that hangs on it must not do so at every start.
+        left.extend([config, data].into_iter().filter(|folder| own_partition(folder)).filter_map(|folder| discard("fstrim", folder).err()));
+    }
     Some((mode, left))
 }
 
@@ -145,6 +149,32 @@ fn clear(folder: &Path) -> Vec<String> {
         Err(e) => return vec![format!("{}: {e}", folder.display())],
     };
     entries.flatten().filter(|e| e.file_name() != REQUEST).filter_map(|e| remove(&e.path()).err()).collect()
+}
+
+/// `folder` is where a file system is mounted, one of Oscairn's own (RFC 0028's data partition): nothing else is on it.
+fn own_partition(folder: &Path) -> bool {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        let device = |f: &Path| std::fs::metadata(f).ok().map(|m| m.dev());
+        folder.canonicalize().ok().is_some_and(|f| f.parent().is_some_and(|p| device(&f).is_some() && device(&f) != device(p)))
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = folder;
+        false
+    }
+}
+
+/// Tells the storage that the partition's free blocks hold nothing (`fstrim`, in the images' BusyBox): the erased files'
+/// contents are no longer read back from it. Not a secure erase: what the chips keep is the storage's (RFC 0038).
+fn discard(fstrim: &str, folder: &Path) -> Result<(), String> {
+    let why = match std::process::Command::new(fstrim).arg(folder).output() {
+        Ok(done) if done.status.success() => return Ok(()),
+        Ok(done) => String::from_utf8_lossy(&done.stderr).trim().to_string(),
+        Err(e) => e.to_string(),
+    };
+    Err(format!("{}: the erased files' blocks, not discarded: {why}", folder.display()))
 }
 
 /// A file, a folder with all in it, or a link (not what it names); one not there is removed already.
@@ -378,6 +408,21 @@ mod tests {
         d.put(&d.data().join("Performances/New.operf/performance.json"));
         assert_eq!(apply(&d.data(), &d.config()), None);
         assert!(d.data().join("Performances/New.operf/performance.json").is_file());
+    }
+
+    // Only a partition of Oscairn's own is discarded: on a folder of a shared one (a desktop's, the FANTOM's bundle) that
+    // would be the whole system's. What the storage refuses is said.
+    #[cfg(unix)]
+    #[test]
+    fn a_partition_of_its_own_is_told_from_a_folder() {
+        let d = Device::new("partition");
+        assert!(own_partition(Path::new("/dev")), "mounted on Linux and macOS alike");
+        assert!(!own_partition(&d.data()) && !own_partition(Path::new("/")) && !own_partition(&d.0.join("none")));
+        std::os::unix::fs::symlink("/", d.0.join("link")).unwrap();
+        assert!(!own_partition(&d.0.join("link")), "the link's target is the system's");
+        assert_eq!(discard("true", &d.data()), Ok(()));
+        assert!(discard("false", &d.data()).unwrap_err().contains("not discarded"));
+        assert!(discard("no-such-fstrim", &d.data()).is_err());
     }
 
     // The power cut in the middle: the request is the last to go, so the next start finishes it.

@@ -225,7 +225,7 @@ impl Session {
         Ok(out)
     }
 
-    /// `Session::archiveContents` (`performance.cpp`): inspect a format 4 package (or legacy format 3 archive).
+    /// `Session::archiveContents` (`performance.cpp`): inspect a format 4 package.
     pub fn archive_contents(&self, file: &str) -> Result<Archive, String> {
         let path = Path::new(file);
         if let Some(OpenedPackage4 { manifest: p, signature, here: here_flags }) = open_package4(path)? {
@@ -326,13 +326,12 @@ impl Session {
             }
             return Ok(out);
         }
-        // shortcut: legacy format 3 archive inspection (package.cpp's readPackage) is not ported to Rust yet;
         // oscairn_package handles all format 4 zips and folders. Non-zip files match package.cpp:405 verbatim.
         let is_dir = fs::metadata(path).is_ok_and(|m| m.is_dir());
         if !is_dir && !looks_like_zip(path) {
             return Err("not a usable Oscairn archive: it is not a zip archive".to_owned());
         }
-        Err("not a usable Oscairn archive: format 3 archives are not supported by the Rust session yet".to_owned())
+        Err("not a usable Oscairn archive: format 3 archives are not supported".to_owned())
     }
 
     /// `Session::uninstallLibrary(id)` (`performance.cpp`).

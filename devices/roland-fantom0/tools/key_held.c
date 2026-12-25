@@ -2,7 +2,7 @@
  *
  * oscairn-key-held DEVICE CODE [PRESS-MS]: whether a key is held right now, or pressed within PRESS-MS
  * milliseconds, for oscairn-fantom-boot to read TEMPO on the FANTOM-0 (gpio-keys, code 152;
- * docs/fantom-0.md, "Starting at power-on"). DEVICE is an input device's path, or its name
+ * docs/fantom-0.md, "Starting at power-on") and oscairn-session a board's reset key (os/README.md). DEVICE is an input device's path, or its name
  * ("gpio-keys"), looked for among /dev/input/event*. It asks the key state once (EVIOCGKEY), then,
  * with PRESS-MS, reads the device's key events until the key goes down or the time is up; read-only,
  * without grabbing the device. Exits 0 when the key is down (or went down), 1 when it is up (or was

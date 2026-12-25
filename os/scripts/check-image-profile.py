@@ -35,11 +35,17 @@ class Feature:
     kernel_on: list = field(default_factory=list)  # kernel options: set when declared
     kernel_off: list = field(default_factory=list)  # kernel options (a trailing * for a prefix): unset when not
     files: list = field(default_factory=list)  # globs in the target: absent when not declared
+    needs: list = field(default_factory=list)  # files in the target: present when declared
     libraries: list = field(default_factory=list)  # names no file in the target may contain when not declared
     test_only: bool = False  # never in a product: declaring it is itself a mismatch
 
 
 CA_BUNDLE = "etc/ssl/certs/ca-certificates.crt"
+# The keymaps the Rust UI reads (XKB_CONFIG_ROOT in the session): xkeyboard-config's, which came with X.org once.
+KEYMAPS = "usr/share/X11/xkb/rules/evdev"
+# No image has an X server, with a screen or without: the Rust UI draws without one.
+X_OPTIONS = ["BR2_PACKAGE_XORG7", "BR2_PACKAGE_XSERVER_XORG_SERVER"]
+X_FILES = ["usr/bin/Xorg", "usr/lib/libX11.so*"]
 
 
 def screens(p):
@@ -53,11 +59,10 @@ def accelerators(p):
 FEATURES = [
     Feature("display", lambda p: bool(screens(p)),
             options=["BR2_PACKAGE_OSCAIRN_STANDALONE", "BR2_PACKAGE_OSCAIRN_UI"],
-            packages=["BR2_PACKAGE_XORG7", "BR2_PACKAGE_XSERVER_XORG_SERVER"],
             kernel_on=["CONFIG_DRM", "CONFIG_DRM_FBDEV_EMULATION", "CONFIG_FB_DEVICE"],
             kernel_off=["CONFIG_DRM", "CONFIG_FB"],
-            files=["usr/bin/Xorg", "usr/lib/libX11.so*", "usr/share/oscairn/themes", "usr/bin/oscairn-ui", "usr/bin/oscairn-compositor"],
-            libraries=["libX11.so"]),
+            files=["usr/share/oscairn/themes", "usr/bin/oscairn-ui", "usr/bin/oscairn-compositor"],
+            needs=[KEYMAPS], libraries=["libX11.so"]),
     Feature("touch", lambda p: any(s.get("touch") for s in screens(p)),
             kernel_on=["CONFIG_INPUT_TOUCHSCREEN"], kernel_off=["CONFIG_INPUT_TOUCHSCREEN"]),
     Feature("bluetooth", lambda p: bool(p.get("bluetooth")),
@@ -87,7 +92,7 @@ FEATURES = [
             or (p.get("keyboard") or {}).get("protocol") == "roland-bmc-stock",
             options=["BR2_PACKAGE_OSCAIRN_ROLAND_FANTOM0"],
             files=["usr/bin/oscairn-panel-dump", "usr/bin/oscairn-panel-holder", "usr/share/oscairn/panels",
-                   "usr/bin/oscairn-key-held", "usr/bin/oscairn-control-request", "usr/bin/oscairn-tickgen-reset",
+                   "usr/bin/oscairn-control-request", "usr/bin/oscairn-tickgen-reset",
                    "oscairn-fantom-start", "oscairn-fantom-stop", "oscairn-fantom-boot", "oscairn-fantom-restart",
                    "oscairn-fantom-update", "usr/bin/oscairn-update"]),
     Feature("camera", lambda p: bool(p.get("camera")),
@@ -100,11 +105,6 @@ FEATURES = [
     Feature("simulated-accelerator", lambda p: any(a.get("kind") == "simulated" for a in accelerators(p)),
             libraries=["oscairn.sim/"], test_only=True),
 ]
-
-
-# Oscairn's options that only set up the image's own kernel. An image without one (a root
-# filesystem for a chroot on another system's kernel) cannot set them: that kernel decides.
-KERNEL_ONLY_OPTIONS = {"BR2_PACKAGE_OSCAIRN_USB_GADGET"}
 
 
 def read_config(path):
@@ -138,7 +138,10 @@ def profile_of_overlays(overlays):
 def check(name, br2, profile, kernel=None, target=None):
     """Mismatches between one image (its Buildroot options, kernel config, target folder) and
     its profile, as messages."""
-    problems = []
+    problems = [f"{name}: {option} is set, and no image has X.org" for option in X_OPTIONS if option in br2]
+    if target is not None:
+        problems += [f"{name}: the image has /{os.path.relpath(path, target)}, and no image has X.org"
+                     for pattern in X_FILES for path in sorted(glob.glob(os.path.join(target, pattern)))]
     def problem(feature, text):
         problems.append(f"{name}: {feature.name} {text}")
     for f in FEATURES:
@@ -146,7 +149,7 @@ def check(name, br2, profile, kernel=None, target=None):
         if declared and f.test_only:
             problem(f, "is for tests only, and no product's profile declares it")
         for option in f.options:
-            if declared and option not in br2 and (option not in KERNEL_ONLY_OPTIONS or "BR2_LINUX_KERNEL" in br2):
+            if declared and option not in br2:
                 problem(f, f"declared by the profile, but {option} is not set")
             if not declared and option in br2:
                 problem(f, f"not in the profile, but {option} is set")
@@ -163,6 +166,10 @@ def check(name, br2, profile, kernel=None, target=None):
                 for pattern in f.kernel_off:
                     for option in kernel_matches(kernel, pattern):
                         problem(f, f"not in the profile, but the kernel has {option}={kernel[option]}")
+        if target is not None and declared:
+            for path in f.needs:
+                if not os.path.isfile(os.path.join(target, path)):
+                    problem(f, f"declared by the profile, but the image lacks /{path}")
         if target is not None and not declared:
             for pattern in f.files:
                 for path in sorted(glob.glob(os.path.join(target, pattern))):

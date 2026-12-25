@@ -391,7 +391,12 @@ impl Session {
             return Err(bad("an item indexed in place is a file of your own: the library never removes it; take its folder out of the library instead"));
         }
         let warnings = removal_warnings(lib, &crate::files::data_home()?.join("assets"), std::slice::from_ref(&item));
-        std::fs::remove_dir_all(&item.path).map_err(|e| e.to_string())?;
+        let path = std::path::Path::new(&item.path);
+        if let (Some(folder), Some(name)) = (path.parent(), path.file_name()) {
+            // One a crash left set aside first, or the next scan puts it back.
+            let _ = std::fs::remove_dir_all(folder.join(format!(".{}.old", name.to_string_lossy())));
+        }
+        std::fs::remove_dir_all(path).map_err(|e| e.to_string())?;
         lib.rescan();
         lib.forget_orphans();
         Ok(warnings)

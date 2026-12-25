@@ -743,11 +743,11 @@ impl Settings {
             // Running when first asked about, half done; then ended.
             "system.backupJob" => {
                 self.fields(p, &["job"])?;
-                let (method, asked, polls, cancelled) = &mut self.backup_jobs[p["job"].as_u64().unwrap() as usize - 1];
+                let (method, asked, polls, canceled) = &mut self.backup_jobs[p["job"].as_u64().unwrap() as usize - 1];
                 *polls += 1;
                 let wrong = method == "system.restore" && asked.get("passphrase").is_some_and(|w| *w != self.backup_passphrase.as_str());
                 let (state, error, reason, result) = match method.as_str() {
-                    _ if *cancelled => ("cancelled", "", "", Value::Null),
+                    _ if *canceled => ("canceled", "", "", Value::Null),
                     _ if *polls == 1 => ("running", "", "", Value::Null),
                     _ if !self.backup_fails.is_empty() => ("failed", self.backup_fails.as_str(), "", Value::Null),
                     _ if wrong => ("failed", "the passphrase does not open this backup's signing keys", "passphrase", Value::Null),

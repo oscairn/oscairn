@@ -380,11 +380,12 @@ impl NoteRoute {
     pub fn age(&self, i: usize) -> u64 {
         self.frames.saturating_sub(self.slot(i).born)
     }
-    /// The notes it holds until their plugin ends them, released and fading ones included.
     /// What it was made with (new's arguments).
+    #[cfg(test)]
     pub fn shape(&self) -> (u32, u16, u32) {
         (self.ports, self.clap.iter().enumerate().fold(0, |bits, (p, &c)| bits | u16::from(c) << p), self.fade_frames)
     }
+    /// The notes it holds until their plugin ends them, released and fading ones included.
     pub fn live(&self) -> u32 {
         self.used.count()
     }

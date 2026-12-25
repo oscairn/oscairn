@@ -1,0 +1,266 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//! The computer's USB audio (#438): what it plays to this device, a stereo input with a clock of its own, brought to the
+//! engine's. It is a port of the graph's input (`USB_PORT`), and goes straight to the main outputs while the Performance
+//! playing does not route that port.
+
+use super::callback::Real;
+use super::devices::Backend;
+use super::MAX_FRAMES;
+use crate::channel_map::AudioConfiguration;
+use crate::null_backend::NullInput;
+use oscairn_audio_device::core::Ring;
+use std::sync::atomic::{AtomicU32, Ordering::*};
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+/// The most frames kept ahead: twice this fit the ring.
+const MOST_AHEAD: usize = 1 << 16;
+/// The highest rate of the input against the engine's (192 kHz against 44.1 kHz is 4.4).
+const MAX_STEP: f64 = 5.0;
+const TAPS: usize = 48;
+const PHASES: usize = 256;
+
+/// From the input's thread, which fills the ring, to the callback, which empties it.
+pub struct Line {
+    ring: Arc<Ring>, // interleaved
+    rate: Real,
+    frames: AtomicU32, // the input's block
+}
+
+/// The callback's end. Its memory is made with it.
+pub struct UsbAudio {
+    line: Arc<Line>,
+    sinc: Vec<f32>,        // PHASES + 1 rows of TAPS
+    recent: [Vec<f32>; 2], // the last TAPS frames taken, then this block's
+    block: Vec<f32>,       // this block's, interleaved
+    out: [Vec<f32>; 2],
+    at: f64,               // where the next frame lies after the last whole one taken, 0 to 1
+    ahead: f64,            // how far the frames waiting are from the ones wanted, smoothed
+    playing: bool,         // else it waits for enough of them
+    heard: bool,           // the Performance played it in the last block, not the direct path
+    direct: f32,           // the direct path's gain
+    last: [f32; 2],        // the main outputs' last samples
+    step: [f32; 2],        // what they jumped by at the last change between the two
+    ease: f32,             // how much of that is still taken back
+}
+
+/// A windowed sinc at each phase, each row's sum 1.
+// shortcut: one filter, for an input near the engine's rate: one much faster aliases above the engine's band. Make it per rate
+// for a device that lacks the engine's.
+fn sinc() -> Vec<f32> {
+    const CUTOFF: f64 = 0.9;
+    let mut table = Vec::with_capacity((PHASES + 1) * TAPS);
+    for phase in 0..=PHASES {
+        let half = (TAPS / 2) as f64;
+        let row: [f64; TAPS] = std::array::from_fn(|tap| {
+            let x = tap as f64 - (half - 1.0) - phase as f64 / PHASES as f64;
+            let (angle, turn) = (std::f64::consts::PI * CUTOFF * x, std::f64::consts::PI * x / half);
+            let blackman = 0.42 + 0.5 * turn.cos() + 0.08 * (2.0 * turn).cos();
+            if angle == 0.0 { 1.0 } else { angle.sin() / angle * blackman }
+        });
+        let sum: f64 = row.iter().sum();
+        table.extend(row.map(|x| (x / sum) as f32));
+    }
+    table
+}
+
+impl UsbAudio {
+    pub fn new(config: &AudioConfiguration) -> Option<Self> {
+        let taken = MAX_FRAMES as usize * MAX_STEP as usize + 64;
+        (!config.usb_audio.is_empty()).then(|| UsbAudio {
+            line: Arc::new(Line { ring: Arc::new(Ring::new(MOST_AHEAD * 4)), rate: Real::default(), frames: AtomicU32::default() }),
+            sinc: sinc(),
+            recent: std::array::from_fn(|_| vec![0.0; TAPS + taken]),
+            block: vec![0.0; taken * 2],
+            out: std::array::from_fn(|_| vec![0.0; MAX_FRAMES as usize]),
+            at: 0.0,
+            ahead: 0.0,
+            playing: false,
+            heard: false,
+            direct: 1.0,
+            last: [0.0; 2],
+            step: [0.0; 2],
+            ease: 0.0,
+        })
+    }
+
+    pub fn line(&self) -> Arc<Line> {
+        self.line.clone()
+    }
+
+    /// The next `frames` (at most MAX_FRAMES) at the engine's `rate`, of a callback of `callback` in all. Silent until enough
+    /// are waiting that neither side's blocks run it dry; the speed then follows how many are. Where they stop coming, or far
+    /// too many wait (this side stood still), it fades out and begins again.
+    pub fn read(&mut self, frames: usize, callback: u32, rate: f64) -> [&[f32]; 2] {
+        let frames = frames.min(MAX_FRAMES as usize);
+        self.out.iter_mut().for_each(|out| out[..frames].fill(0.0));
+        self.fill(frames, callback, rate);
+        let [left, right] = &self.out;
+        [&left[..frames], &right[..frames]]
+    }
+
+    fn fill(&mut self, frames: usize, callback: u32, rate: f64) {
+        let ring = &self.line.ring;
+        let step = self.line.rate.get() / rate;
+        if !(step > 0.0 && step <= MAX_STEP) {
+            return self.playing = false; // no input yet, or one of a rate not taken
+        }
+        let block = self.line.frames.load(Relaxed) as usize;
+        let wanted = ((3.0 * f64::from(callback) * step) as usize).saturating_add(block.saturating_mul(2)).clamp(256, MOST_AHEAD - 1);
+        let mut waiting = ring.available() / 2;
+        let starting = !self.playing;
+        if starting {
+            if waiting < wanted {
+                return;
+            }
+            ring.skip((waiting - wanted) * 2);
+            waiting = wanted;
+            self.recent.iter_mut().for_each(|channel| channel.fill(0.0));
+            (self.at, self.ahead) = (0.0, 0.0);
+        }
+        // At most 0.2% faster or slower, over seconds: a USB clock is within 0.05% of its rate, and no change of pitch is heard.
+        self.ahead += (waiting as f64 - wanted as f64 - self.ahead) * (frames as f64 / (0.5 * rate)).min(1.0);
+        let step = step * (1.0 + 0.002 * self.ahead / wanted as f64);
+        let end = self.at + frames as f64 * step;
+        let taken = (end as usize).min(self.block.len() / 2);
+        // The last block there is whole samples for is the one that fades.
+        let ending = waiting < 2 * taken || waiting > 2 * wanted;
+        let block = &mut self.block[..taken * 2];
+        ring.read(block);
+        for (c, recent) in self.recent.iter_mut().enumerate() {
+            for (to, frame) in recent[TAPS..].iter_mut().zip(block.chunks_exact(2)) {
+                *to = if frame[c].abs() <= 16.0 { frame[c] } else { 0.0 }; // not a number, or no sound
+            }
+        }
+        for i in 0..frames {
+            let place = self.at + i as f64 * step;
+            let first = (place as usize).min(taken);
+            let phase = (place - first as f64) * PHASES as f64;
+            let row = (phase as usize).min(PHASES - 1);
+            let between = (phase - row as f64) as f32;
+            let (a, b) = self.sinc[row * TAPS..(row + 2) * TAPS].split_at(TAPS);
+            let through = (i + 1) as f32 / frames as f32;
+            let (rise, fall) = (if starting { through } else { 1.0 }, if ending { 1.0 - through } else { 1.0 });
+            for (out, recent) in self.out.iter_mut().zip(&self.recent) {
+                let sum: f32 = recent[first..first + TAPS].iter().zip(a.iter().zip(b)).map(|(x, (a, b))| x * (a + (b - a) * between)).sum();
+                out[i] = sum * rise * fall;
+            }
+        }
+        for recent in &mut self.recent {
+            recent.copy_within(taken..taken + TAPS, 0);
+        }
+        self.at = (end - taken as f64).clamp(0.0, 1.0);
+        self.playing = !ending;
+        if ending {
+            ring.skip(ring.available()); // begun again with what comes now, not with a piece of before
+        }
+    }
+
+    /// The direct path: the block `read` gave added to the main outputs, unless the Performance `hears` it itself. Between the
+    /// two it fades over 5 ms, and so does the step an input's route makes where a Performance switch begins or cuts it.
+    // shortcut: at the computer's own level; a level control on the panel and in the mixer is #436's.
+    pub fn play_direct(&mut self, outputs: &mut [&mut [f32]], heard: bool, rate: f64) {
+        let by = (0.005 * rate).recip() as f32;
+        let handed = std::mem::replace(&mut self.heard, heard) != heard;
+        let (from, ease) = (self.direct, if handed { 1.0 } else { self.ease });
+        let gain = |i: usize| (from + if heard { -by } else { by } * i as f32).clamp(0.0, 1.0);
+        let easing = |i: usize| (ease - by * i as f32).max(0.0);
+        let frames = outputs.first().map_or(0, |out| out.len());
+        (self.direct, self.ease) = (gain(frames), easing(frames));
+        let mono = outputs.len() == 1;
+        let [left, right] = &self.out;
+        for (c, out) in outputs.iter_mut().take(2).enumerate() {
+            if from > 0.0 || self.direct > 0.0 {
+                for (i, (to, (l, r))) in out.iter_mut().zip(left.iter().zip(right)).enumerate() {
+                    *to += gain(i + 1) * if mono { 0.5 * (l + r) } else { [*l, *r][c] };
+                }
+            }
+            let Some(&first) = out.first() else { return };
+            if handed {
+                let step = self.last[c] - first;
+                self.step[c] = if step.is_finite() { step } else { 0.0 };
+            }
+            if ease > 0.0 {
+                out.iter_mut().enumerate().for_each(|(i, to)| *to += self.step[c] * easing(i));
+            }
+            self.last[c] = out[out.len() - 1];
+        }
+    }
+}
+
+enum Input {
+    System(oscairn_audio_device::Input),
+    Null(NullInput),
+}
+
+/// The input itself: opened, and opened again when it comes back. Control thread.
+pub struct Source {
+    name: String,
+    line: Arc<Line>,
+    input: Option<Input>,
+    tries: u32, // left before the next change of the devices
+    retry_at: Instant,
+    said: String,
+}
+
+impl Source {
+    pub fn new(name: &str, line: Arc<Line>) -> Self {
+        Source { name: name.into(), line, input: None, tries: 4, retry_at: Instant::now(), said: String::new() }
+    }
+
+    pub fn is_open(&self) -> bool {
+        self.input.is_some()
+    }
+
+    /// Each tick. A computer that is not there is no fault: it is said once in the log.
+    pub fn service(&mut self, backend: &Backend, changed: bool, rate: f64, frames: u32) {
+        let lost = match &self.input {
+            Some(Input::System(input)) => input.lost(),
+            Some(Input::Null(input)) => input.lost(),
+            None => false,
+        };
+        if lost {
+            self.input = None;
+            self.say(format!("the computer's USB audio ({}) went away", self.name));
+        }
+        if lost || changed {
+            // Looking for a device takes the system a while: a few times after each change, not for ever.
+            (self.tries, self.retry_at) = (4, Instant::now());
+        }
+        if self.input.is_some() || self.tries == 0 || Instant::now() < self.retry_at {
+            return;
+        }
+        (self.tries, self.retry_at) = (self.tries - 1, Instant::now() + Duration::from_millis(1500));
+        let opened = match backend {
+            Backend::System(_) => oscairn_audio_device::open_input(&self.name, rate as u32, frames, self.line.ring.clone())
+                .map(|input| (f64::from(input.rate), input.frames, Input::System(input))),
+            Backend::Null(backend) => {
+                let ring = self.line.ring.clone();
+                let receive = move |samples: &[f32]| {
+                    ring.write(samples.iter().copied());
+                };
+                backend.open_input(&self.name, rate, Arc::new(receive)).map(|input| (input.rate, input.frames, Input::Null(input)))
+            }
+        };
+        match opened {
+            Ok((rate, block, input)) => {
+                self.line.frames.store(if block > 0 { block } else { frames }, Relaxed);
+                self.line.rate.set(rate);
+                self.input = Some(input);
+                self.say(format!("the computer's USB audio ({}) is open, {rate:.0} Hz", self.name));
+            }
+            Err(why) => self.say(format!("the computer's USB audio ({}) is not there: {why}", self.name)),
+        }
+    }
+
+    fn say(&mut self, what: String) {
+        if what != self.said {
+            eprintln!("oscairn: {what}");
+            self.said = what;
+        }
+    }
+}
+
+#[cfg(test)]
+#[path = "usb/tests.rs"]
+mod tests;

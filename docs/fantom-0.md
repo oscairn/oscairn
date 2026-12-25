@@ -539,7 +539,7 @@ So Oscairn brings its own userland and leaves Roland's kernel, boot chain and ro
 they are: no flashing and no boot change. The bundle is a root filesystem tree, with no kernel,
 bootloader or device tree, unpacked in a directory on the unit (for example
 `/home/root/oscairn`) and entered with `chroot`. It holds glibc, libstdc++, ALSA's library,
-BusyBox, the X server the image's session uses, and Oscairn: `oscairn-engine`, the app
+BusyBox and Oscairn: `oscairn-engine`, the app
 (`Oscairn`), the CLAP plugins in `/usr/lib/clap`, `oscairn-panel-holder`, `oscairn-panel-dump`
 and the panel map in `/usr/share/oscairn/panels`, `oscairn-engine-timing` and `cyclictest`, with the `fantom-07` profile built in; and, in
 its top folder beside `start-chroot.sh`, `oscairn-fantom-start` and `oscairn-fantom-stop`
@@ -594,9 +594,10 @@ memory locked, at the profile's `instrument` reliability) and its three plugin w
 together. On 4.19 the engine can have no memory pressure trigger (PSI is Linux 4.20 and later):
 it then logs that it has none and goes on without. Until November 13 the app showed
 on the FANTOM's screen as one more X11 client of Roland's Xwayland on `:0`, whose abstract socket
-a chroot does not hide (seen on the unit on November 12: [The screen](#what-oscairn-has)); since
-then `oscairn-fantom-start` puts it on the bundle's own X server instead ([The display](#the-display)).
-`start-chroot.sh` also binds the system's `/run/udev` on the bundle's, where the X server's
+a chroot does not hide (seen on the unit on November 12: [The screen](#what-oscairn-has)); then
+`oscairn-fantom-start` put it on the bundle's own X server ([The display](#the-display)), until the
+Rust UI took the display with no X server at all.
+`start-chroot.sh` also binds the system's `/run/udev` on the bundle's, where
 libinput reads the touch screen's properties (without it libinput refused the device: "udev
 device never initialized").
 
@@ -630,7 +631,8 @@ more before pulling a drive out.
 
 `oscairn-fantom-start` ([source](../devices/roland-fantom0/bundle/oscairn-fantom-start)) is the
 one way in: run as root from the bundle's folder, outside the chroot, by hand or at power-on by
-the boot hook ([Starting at power-on](#starting-at-power-on)). In order, each step printed and logged to
+the boot hook ([Starting at power-on](#starting-at-power-on)). Its log and the boot hook's `boot.log` are on the
+flash: past 256 KiB each is cut to its newest 128 KiB at the next start. In order, each step printed and logged to
 `var/oscairn/log/oscairn-fantom.log` in the bundle (the bundle's `var/log` is Buildroot's link to
 its `/tmp`, which `stop-chroot.sh` unmounts):
 
@@ -692,7 +694,7 @@ Roland's app had run needs none, and the panel's start word did not revive a pan
 silent.
 
 `oscairn-fantom-stop` stops the app (which stops its engine) and any engine left, puts the
-governors back, stops the bundle's X server, starts Roland's Weston again (`systemctl start
+governors back, starts Roland's Weston again (`systemctl start
 weston.service`, when it is not active), and unmounts the chroot. Before stopping them it leaves `var/oscairn/run/stopped`, which says the stop was on purpose, for
 `oscairn-fantom-boot` ([Starting at power-on](#starting-at-power-on)). It
 does not turn Local Switch back on: a power cycle does. It
@@ -729,6 +731,12 @@ Swapping to another bundle: `oscairn-fantom-stop` in the running one, then the o
 
 ## The display
 
+The bundle has no X server now: the Rust UI draws straight on the display
+([The Rust UI on the display without X](#the-rust-ui-on-the-display-without-x-not-yet-run-on-a-unit)), and the
+server, its drivers, its `xorg.conf` and the X tools (`xwd`, `xwininfo`, `xprop`) were taken out of the bundle
+in December 2026. What follows, down to that heading, is the record of the X server the bundle ran from
+November 13 until then, kept for what was measured with it.
+
 Oscairn owns the display while it runs (the owner's decision, November 13). Under Roland's
 `weston.service` (`/usr/bin/weston --xwayland --use-g2d=1`, the GPU's 2D renderer through the
 vendor driver `galcore`) the audio threads stalled whenever the app drew: ST Final's recorded
@@ -737,8 +745,7 @@ server, and 10 s of scripted Library scrolling 509 against 339 (one run each, No
 
 What `oscairn-fantom-start` runs instead, for the app only (`--engine-only` leaves the display
 alone): `systemctl stop weston.service`, then the bundle's `/usr/bin/Xorg :0 vt7 -novtswitch
--nolisten tcp -noreset -nocursor` with the bundle's `/etc/X11/xorg.conf`
-([source](../os/buildroot/board/fantom-bundle/overlay/etc/X11/xorg.conf)), logged to
+-nolisten tcp -noreset -nocursor` with the bundle's `/etc/X11/xorg.conf`, logged to
 `var/oscairn/log/Xorg.log`. Nothing of Roland's is changed: `oscairn-fantom-stop` stops this
 X server and runs `systemctl start weston.service`, after which the screen is Weston's again
 (checked on the unit: Weston active and `:0` served again after each stop). `weston-term.service`
@@ -856,7 +863,7 @@ the screen's `"ui"` option and `OSCAIRN_UI` are gone) makes
   a 10 s scroll where the same scroll under X missed about 650 (November 14).
 - **Touch** turned with the picture: libinput reads `LIBINPUT_CALIBRATION_MATRIX` from udev, so
   the start script writes `/run/udev/rules.d/99-oscairn-touch.rules` (the matrix `0 1 0 -1 0 1` for
-  90 degrees, the one the bundle's `xorg.conf` gives the X server) and runs `udevadm trigger`. It is
+  90 degrees, the one the bundle's `xorg.conf` gave the X server) and runs `udevadm trigger`. It is
   in `/run`, gone at the next power-on; `oscairn-fantom-stop` removes it. Not checked: that
   Roland's udev reads `/run/udev/rules.d` and that a tap lands where it is drawn.
 - The panel moves the Rust UI's cursors as it does the JUCE app's ([the panel in lists](#the-panel-in-lists)):
@@ -878,8 +885,9 @@ with `oscairn-fantom-start` and entered with `start-chroot.sh`. The hook is the 
 owner adds to Roland's start script, ahead of Roland's own ([Starting at
 power-on](#starting-at-power-on)); it runs `oscairn-fantom-boot` through the link
 `/home/root/oscairn-current`, which names the bundle in use. Nothing of Roland's is replaced,
-flashed or removed, and the hook is the only change to a Roland file. There is no installer
-yet for the first bundle: that is done by hand, as root ([Bringing up a fresh unit](#bringing-up-a-fresh-unit)).
+flashed or removed, and the hook is the only change to a Roland file. The first
+bundle is installed from a USB drive ([the USB installer](devices/roland-fantom-0/usb-install.md); tested off the unit,
+not yet run on one) or by hand, as root ([Bringing up a fresh unit](#bringing-up-a-fresh-unit)).
 
 **The signed update** (built, tested off the unit, not yet run on one;
 [RFC 0028](rfcs/0028-system-image-updates-boot-and-power.md#installing-one-on-the-fantom)) needs the
@@ -945,7 +953,8 @@ content as the old one's.
 
 `start-chroot.sh` mounts the folder that `/home/root/oscairn-boot/data-folder` names as the bundle's
 data folder, and `stop-chroot.sh` unmounts it first; then every bundle uses the one folder and an update
-copies nothing. Not yet done on a unit. The move, once, with Oscairn stopped (`oscairn-fantom-stop --panel`,
+copies nothing. Not yet done on a unit. The [USB installer](devices/roland-fantom-0/usb-install.md) sets this up, on
+a fresh unit and over an existing install. By hand, the move, once, with Oscairn stopped (`oscairn-fantom-stop --panel`,
 which unmounts everything), on a bundle whose `start-chroot.sh` knows the file:
 
 ```sh
@@ -962,7 +971,8 @@ into the content. A bundle whose own data folder holds content does not start wh
 
 ### Bringing up a fresh unit
 
-For a new or replacement FANTOM-07, in this order. Each step is done by hand as root over SSH.
+For a new or replacement FANTOM-07, in this order. Each step is done by hand as root over SSH; the
+[USB installer](devices/roland-fantom-0/usb-install.md) does steps 5 and 6 without SSH.
 Nothing of Roland's is changed except the one hook line in `go.sh`. The bundle-swap scripts
 expect a running bundle, so the first install is done by hand.
 
@@ -1257,7 +1267,8 @@ process is gone with it.
 attaches to the holder and reads its stream on a thread of its own, polling with a 100 ms
 timeout, so it never blocks the audio or message thread and stops within that. It never opens
 the device. Where no holder answers, it says so once and tries again each second; when the
-holder ends, it attaches again a second later. A byte with bit 7 set starts a message; bytes
+holder ends, it lets go of the switches held (a pad, a button: their release may never come;
+the analog controls keep their last value) and attaches again a second later. A byte with bit 7 set starts a message; bytes
 before one are skipped and a message cut short by the next one's first byte is dropped, so it
 finds its place again after garbage or a lost byte, and messages split across reads join up.
 Each message is decoded through the **panel map** and handed to the engine, which plays the
@@ -1294,10 +1305,11 @@ the engine's options for a profile with a panel, until an app sends its own. The
 start-up Performance has two parts, Synth (the Basic Synth, which the keys play)
 and Groovebox (the step sequencer, playing the same synth): it has parts, and slider 1 is the
 Synth part's level. A slider picks up: the Synth part starts at full level, so slider 1 does
-nothing until it has been brought up to the top, and then follows. `engine-panel-startup`
-checks it: the engine on the null device, slider 1's messages decoded through the shipped map
-by a reader on a pipe, nothing played without the profile, the Synth part's level following
-with it. No default Performance needs opening for this. The engine alone with the profile's
+nothing until it has been brought up to the top, and then follows. The engine's own test
+(`hosts/engine/rust/src/main.rs`, run by `engine-shell-rust`) checks it: the engine on the null
+device, no control groups and slider 1 playing nothing without the profile, its 18 groups and
+the Synth part's level following with it; `engine-shell-parity` (`hosts/engine/tests/shell_parity.py`)
+sends the panel's own bytes for slider 1 to the running engine over the holder's socket. No default Performance needs opening for this. The engine alone with the profile's
 groups is not yet run on the unit; with the app, which sends them, the sliders played the part
 levels on November 13. The instrument's normal start is the app, which `oscairn-fantom-start`
 now starts ([Starting Oscairn on the unit](#starting-oscairn-on-the-unit)); the engine alone
@@ -1406,12 +1418,13 @@ controls' names are as sure as the rest of the map; what each does on the unit i
 | EXIT | `exit` | drops the cursors; with none, goes back as the shell's Back does |
 | DEC and INC | `dec`, `inc` | step one back and forward (`step`): on the Setlist the bank before or after; elsewhere they move the cursor one back and forward |
 | CURSOR UP and DOWN | `cursorUp`, `cursorDown` | move it one back and forward |
+| CURSOR LEFT and RIGHT | `cursorLeft`, `cursorRight` | go to the top bar, LEFT at its last action and RIGHT at its first, and along it (`move`, pane 2), the list's cursor staying on its row for the bar's actions on it (Rename, Remove, Options); past the last, back to the list |
 | The numbered buttons 1 to 16 | `tone1` to `tone16` | on any screen, open that slot of the bank shown in the open setlist ([quick access](rust-ui.md#quick-access)) |
 | BANK | `bank` | the next numbered button is a bank's, and shows it |
 
 E2 to E5 have no `navigate`: on Play and the editors they play the page's parameters as before.
 With one list on screen both E1 and E6 move it. The VALUE dial has no push of its own on the
-panel map (ENTER is its push); CURSOR LEFT and RIGHT have none yet.
+panel map (ENTER is its push).
 
 How it reaches the app: the panel reader decodes a message, finds its control's `navigate` and
 hands both to the engine. The engine counts
@@ -1621,7 +1634,7 @@ device to the engine it starts (`--keyboard-device`, which the app also takes on
 line). As with the panel, the engine reads it with `--audio null` too: it is a device named on
 purpose, not one found by listing. A build without `OSCAIRN_ROLAND_FANTOM0` leaves the reader out
 and says so when a profile has a keyboard. Tested on frames built in the test and on a pty in
-place of the device (`engine-bmc-link`: the Local Switch frames byte for byte, written once,
+place of the device (`devices/roland-fantom0/rust/tests/reader.rs`, run by `devices-bmc-link-rust`: the Local Switch frames byte for byte, written once,
 after the device is raw, nothing else written, and none to a device that cannot be made raw),
 and its parser on the owner's captures; it has not run on the unit.
 

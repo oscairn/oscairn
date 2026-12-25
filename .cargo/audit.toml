@@ -1,0 +1,6 @@
+# Advisories `cargo audit` (the Image CVEs workflow; os/README.md "Known vulnerabilities") leaves out, each with why it
+# cannot reach us. Take one out when its crate moves.
+[advisories]
+ignore = [
+    "RUSTSEC-2026-0620", # curve25519-dalek 4's AVX-512 backend: compiled only by a nightly compiler, which builds no release (the sanitizer tests alone)
+]

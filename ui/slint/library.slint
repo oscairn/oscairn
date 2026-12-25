@@ -58,7 +58,7 @@ export global LibraryState {
     // The sidebar's content height in pixels and how far it is scrolled, in thousandths of a pixel (scrolling is continuous).
     in property <int> side-total;
     in property <int> side-offset;
-    callback side-tapped(int);
+    callback side-tapped-at(length, length); // a place in the view
     callback side-scrolled(int); // the view's offset, in thousandths of a pixel
     callback side-resized();
 }
@@ -98,16 +98,12 @@ component ToolButton inherits Rectangle {
 // (`value`, "open" or "closed"); "No tags" (a line with nothing to fold) is the same line without the chevron (`value` empty).
 component Heading inherits Rectangle {
     in property <SettingData> data;
-    callback tapped();
     property <bool> folds: root.data.fluid;
     accessible-role: text;
     accessible-label: root.data.label;
     if root.folds: Rectangle {
         accessible-role: button;
         accessible-label: root.data.label + (root.data.value == "open" ? ", expanded" : ", collapsed");
-        TouchArea {
-            clicked => { root.tapped(); }
-        }
     }
     Text {
         x: Theme.pad;
@@ -137,7 +133,6 @@ component Heading inherits Rectangle {
 // A sidebar entry as a bubble: the family's corner, the accent when chosen, the tag's color as a dot before its name.
 component Pill inherits Rectangle {
     in property <SettingData> data;
-    callback tapped();
     property <length> dot: Theme.small * 0.7;
     property <length> dot-room: root.data.tinted ? root.dot + Theme.pad-tight : 0px;
     background: root.data.on ? Theme.accent.with-alpha(Theme.wash) : Theme.raised;
@@ -193,9 +188,6 @@ component Pill inherits Rectangle {
         color: Theme.muted;
         text: root.data.count;
     }
-    TouchArea {
-        clicked => { root.tapped(); }
-    }
     Cursor {
         corner: Theme.button-radius(parent.height);
         shown: root.data.cursor;
@@ -216,18 +208,6 @@ export component Library inherits Rectangle {
     property <length> step-gap: LibraryState.bubbles ? Theme.dense(Theme.gap, LibraryState.compact) : root.gap;
     // The sidebar's view: all the room its lines have (they vary in height: a heading is compact), in thousandths of a pixel.
     property <int> side-view: round(root.side-height / 1px * 1000);
-    // A finger drag on a sidebar entry scrolls it (the anchor the drag began at, its line pitch), as a list's row drag does.
-    property <bool> sd-on: false;
-    property <int> sd-off0: 0;
-    property <length> sd-y0: 0px;
-    function sd-move(dy: length) {
-        if (!root.sd-on) { root.sd-on = true; root.sd-off0 = LibraryState.side-offset; root.sd-y0 = dy; }
-        let target = max(0, min(LibraryState.side-total * 1000 - root.side-view, root.sd-off0 + round((root.sd-y0 - dy) / 1px * 1000)));
-        if (target != LibraryState.side-offset) { LibraryState.side-scrolled(target); }
-    }
-    function sd-end() {
-        root.sd-on = false;
-    }
     // What the entries share across: the sidebar less its lane (kept in bubbles whether or not a bar shows, so that the lines
     // that wrap do not change with the bar).
     property <length> side-room: max(0px, root.side-width - (LibraryState.bubbles || root.side-long ? Theme.scroll-lane + Theme.scroll-gap : 0px));
@@ -398,21 +378,50 @@ export component Library inherits Rectangle {
                 width: parent.width;
                 height: parent.height;
                 data: row;
-                tapped => { LibraryState.side-tapped(i); }
             }
             if row.kind != 4 && !LibraryState.bubbles: Row {
                 width: parent.width;
                 height: parent.height;
                 data: row;
-                tapped => { LibraryState.side-tapped(i); }
-                drag-move(dy) => { root.sd-move(dy); }
-                drag-end() => { root.sd-end(); }
             }
             if row.kind != 4 && LibraryState.bubbles: Pill {
                 width: parent.width;
                 height: parent.height;
                 data: row;
-                tapped => { LibraryState.side-tapped(i); }
+            }
+        }
+        // One touch area over all the entries, which stays put while they scroll (as Part Edit's column has): a tap chooses the
+        // entry pressed, a drag scrolls as far as the finger goes past the threshold.
+        TouchArea {
+            property <bool> armed;
+            property <bool> dragging;
+            property <length> press-x;
+            property <length> press-y;
+            property <length> from-y;
+            property <int> from-offset;
+            pointer-event(e) => {
+                if (e.button == PointerEventButton.left && e.kind == PointerEventKind.down) {
+                    self.armed = true;
+                    self.dragging = false;
+                    self.press-x = self.mouse-x;
+                    self.press-y = self.mouse-y;
+                    self.from-offset = LibraryState.side-offset;
+                } else if (e.kind == PointerEventKind.up || e.kind == PointerEventKind.cancel) {
+                    if (self.armed && !self.dragging && e.kind == PointerEventKind.up) {
+                        LibraryState.side-tapped-at(self.press-x, self.press-y);
+                    }
+                    self.armed = false;
+                    self.dragging = false;
+                }
+            }
+            moved => {
+                if (self.armed && !self.dragging && abs(self.mouse-y - self.press-y) > Theme.scroll-drag-threshold) {
+                    self.dragging = true;
+                    self.from-y = self.mouse-y;
+                }
+                if (self.dragging) {
+                    LibraryState.side-scrolled(self.from-offset + round((self.from-y - self.mouse-y) / 1px * 1000));
+                }
             }
         }
     }

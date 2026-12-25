@@ -136,12 +136,14 @@ pub struct Audio {
     /// 0: the build's default.
     pub block: i32,
     pub headphones: bool,
+    /// The input a computer's USB audio arrives on (#438); empty: none.
+    pub usb_input: String,
     pub device: Device,
 }
 
 impl Default for Audio {
     fn default() -> Self {
-        Self { inputs: 0, outputs: 2, rates: Vec::new(), block: 0, headphones: false, device: Device::default() }
+        Self { inputs: 0, outputs: 2, rates: Vec::new(), block: 0, headphones: false, usb_input: String::new(), device: Device::default() }
     }
 }
 
@@ -515,14 +517,16 @@ fn compute(v: &Value) -> Result<Compute, String> {
 }
 
 fn audio(v: &Value) -> Result<Audio, String> {
-    fields(v, &["inputs", "outputs", "rates", "block", "headphones", "device"], "audio")?;
+    fields(v, &["inputs", "outputs", "rates", "block", "headphones", "usbInput", "device"], "audio")?;
     let mut a = Audio {
         inputs: count(v, "inputs", 256)?,
         outputs: count(v, "outputs", 256)?,
         block: count(v, "block", 8192)?,
         headphones: flag(v, "headphones")?,
+        usb_input: if v.has("usbInput") { text(v, "usbInput", true)? } else { String::new() },
         ..Audio::default()
     };
+    require(!a.usb_input.is_empty() || !v.has("usbInput"), "audio.usbInput names its device")?;
     require(a.block == 0 || a.block >= 16, "block is at least 16 frames")?;
     if let Some(rates) = present(v, "rates") {
         for rate in array(rates, usize::MAX, "rates must be a list")? {

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Files only this user can read, on Windows, where that is a security descriptor rather than a mode: making one (a signing
-//! key's), checking one, and the system's random bytes for a key's seed. Moved from the control layer's sys.rs, so that
-//! oscairn-sign makes and checks keys the same way. Empty elsewhere: std does it there.
+//! key's), checking one, and the system's random bytes for a key's seed; and a drive's free space. Moved from the control
+//! layer's sys.rs, so that the package reader and oscairn-sign do it the same way. Empty elsewhere: std or rustix does it there.
 #![cfg(windows)]
 use std::ffi::c_void;
 use std::io;
@@ -16,7 +16,7 @@ use windows_sys::Win32::Security::{
     CreateWellKnownSid, EqualSid, GetAce, GetTokenInformation, TokenUser, WinLocalSystemSid, ACCESS_ALLOWED_ACE, ACE_HEADER, ACL, DACL_SECURITY_INFORMATION,
     OWNER_SECURITY_INFORMATION, PSECURITY_DESCRIPTOR, PSID, SECURITY_ATTRIBUTES, TOKEN_QUERY, TOKEN_USER,
 };
-use windows_sys::Win32::Storage::FileSystem::{CreateFileW, FlushFileBuffers, WriteFile, CREATE_NEW, FILE_ATTRIBUTE_NORMAL};
+use windows_sys::Win32::Storage::FileSystem::{CreateFileW, FlushFileBuffers, GetDiskFreeSpaceExW, WriteFile, CREATE_NEW, FILE_ATTRIBUTE_NORMAL};
 use windows_sys::Win32::System::SystemServices::{ACCESS_ALLOWED_ACE_TYPE, ACCESS_DENIED_ACE_TYPE};
 use windows_sys::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
 
@@ -173,6 +173,16 @@ pub fn write_private_file(path: &Path, bytes: &[u8]) -> Option<bool> {
     let wrote = unsafe { WriteFile(file.0, bytes.as_ptr(), length, &mut written, std::ptr::null_mut()) } != 0 && written == length;
     // SAFETY: an open handle.
     Some(wrote && unsafe { FlushFileBuffers(file.0) } != 0)
+}
+
+/// The bytes this user may still write on the drive holding the folder `path`, and the drive's size (`std::filesystem::space`).
+pub fn disk_space(path: &Path) -> io::Result<(u64, u64)> {
+    let (mut available, mut capacity) = (0u64, 0u64);
+    // SAFETY: a NUL-terminated path, and writable places for the two numbers.
+    if unsafe { GetDiskFreeSpaceExW(wide(path).as_ptr(), &mut available, &mut capacity, std::ptr::null_mut()) } == 0 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok((available, capacity))
 }
 
 /// Bytes from the system's random number generator, for a key's seed (signing.cpp's BCryptGenRandom).

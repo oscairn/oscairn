@@ -294,7 +294,6 @@ pub struct Statistics {
     pub restarts: u64,
     pub late_blocks: u64,
     pub silent_blocks: u64,
-    pub allowance_microseconds: f64,
     pub busy_blocks: u64,
     pub miss_panics: u64,
     pub minor_faults: u64,

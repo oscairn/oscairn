@@ -138,7 +138,8 @@ pub fn curve_shape(kind: u8, low: f64, high: f64, exponent: f64, points: &[f64],
 }
 /// Graph::ControlTarget: a parameter a lane's control reaches, the curves on the way, the control's value when the
 /// path was made (a modulating event's origin), and whether it reaches the parameter as modulation. With GRAPH_OUTPUT as
-/// its target it reaches a live gain: `param` is the slot, with GAIN_MUTE its mute (from a half up).
+/// its target it reaches a live gain: `param` is the slot, with GAIN_MUTE its mute (from a half up). `yields`: left out, as a
+/// gain is, where it would close a cycle (what a morph's scenes hold is no assignment to refuse).
 #[derive(Clone, PartialEq, Debug, Default)]
 pub struct ControlTarget {
     pub target: u32,
@@ -146,6 +147,7 @@ pub struct ControlTarget {
     pub path: Vec<ControlCurve>,
     pub origin: f64,
     pub modulate: bool,
+    pub yields: bool,
 }
 /// Graph::ControlTargets: by (source node, lane).
 pub type ControlTargets = BTreeMap<(u32, u32), Vec<ControlTarget>>;
@@ -221,6 +223,7 @@ struct Plan {
     ramp_gains: bool, // a played change: the gains of routes in both plans, and those ending, ramp over 5 ms
     // See Graph::grouped.
     grouped: Vec<u32>,
+    heard: Vec<u32>, // the graph input's audio ports routed anywhere (GraphAudio::hears_input)
 }
 /// Plan::Step::Fused: a route from a step whose worker renders this one's block in its round trip.
 struct Fuse {
@@ -1167,6 +1170,7 @@ impl Graph {
         if slot == 0 || slot as usize >= LIVE_GAINS {
             return;
         }
+        let gain = bounded_gain(gain);
         // A jump not yet taken stays one: a part given a fresh slot then moved before the audio thread saw it.
         self.publish_live(slot, gain, if ramp { 0 } else { LIVE_JUMP }, true);
     }
@@ -1178,6 +1182,7 @@ impl Graph {
         if slot == 0 || slot as usize >= LIVE_GAINS {
             return;
         }
+        let (from, to) = (bounded_gain(from), bounded_gain(to));
         if let Some(f) = self.exchange.live_ramp_from.get(slot as usize) {
             f.store(from.to_bits(), Relaxed); // published by the word's release
         }
@@ -1587,7 +1592,7 @@ impl Graph {
             .map(|(&(source, lane), list)| plan::ControlLane {
                 source,
                 lane,
-                targets: list.iter().map(|t| plan::ControlTarget { target: t.target, param: t.param }).collect(),
+                targets: list.iter().map(|t| plan::ControlTarget { target: t.target, param: t.param, yields: t.yields }).collect(),
             })
             .collect();
         let mut out = plan::Output::default();
@@ -1606,6 +1611,8 @@ impl Graph {
             replacement: self.replacement,
             ramp_gains: false,
             grouped: out.grouped.clone(),
+            // The staged routes, not the planned: one a played change took out is only fading.
+            heard: self.staged_routes().iter().filter(|r| r.from.node == GRAPH_INPUT).map(|r| r.from.port).collect(),
         });
         #[allow(clippy::type_complexity)]
         let mut audio_steps: Vec<(
@@ -1865,6 +1872,11 @@ impl Graph {
         }
         Ok(plan)
     }
+}
+
+/// A live gain within what a route takes (edit.rs, 16), as a document's level may be any number; NaN is silence.
+fn bounded_gain(gain: f32) -> f32 {
+    if gain.is_nan() { 0.0 } else { gain.clamp(-16.0, 16.0) }
 }
 
 fn audio_route(r: &plan::AudioRoute) -> oscairn_audio_route {
@@ -2195,6 +2207,12 @@ impl GraphAudio {
         }
         self.current = plan;
         replacement
+    }
+
+    /// Whether the plan playing routes the graph input's audio port `port` anywhere, whatever the route's gain (audio thread).
+    pub fn hears_input(&self, port: u32) -> bool {
+        // SAFETY: null, or the plan playing, this thread's until the next `begin_block`.
+        unsafe { self.current.as_ref() }.is_some_and(|plan| plan.heard.contains(&port))
     }
 
     /// Graph::panicInput: the next block releases every note the graph input holds (audio thread).
@@ -2620,6 +2638,21 @@ mod tests {
     }
     fn near(a: f32, b: f32) -> bool {
         (a - b).abs() <= 1e-6
+    }
+
+    /// A document's level may be any number: 1e308 is infinite as an f32, and must not reach the mix.
+    #[test]
+    fn a_live_gain_stays_within_a_routes() -> Result<(), String> {
+        for (asked, kept) in [(f32::INFINITY, 16.0), (f32::NEG_INFINITY, 0.0 /* muted */), (f32::NAN, 0.0), (0.5, 0.5), (16.0, 16.0)] {
+            let mut r = Rig::new()?;
+            r.graph.set_live_gain(1, asked, true);
+            assert_eq!(r.graph.live_gains()[1], kept);
+            r.graph.ramp_live_gain(1, asked, asked, 256);
+            r.run();
+            r.run();
+            assert_eq!(r.run(), (kept, kept), "{asked}");
+        }
+        Ok(())
     }
 
     #[test]

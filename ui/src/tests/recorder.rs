@@ -19,7 +19,7 @@ struct Fake {
     free: u64,
     next: u64,
     notes: Vec<(String, Value)>,
-    /// The exports: where each goes, how often it was asked after, whether it was cancelled.
+    /// The exports: where each goes, how often it was asked after, whether it was canceled.
     jobs: Vec<(String, u64, bool)>,
 }
 
@@ -112,7 +112,7 @@ impl Fake {
                 let at = p["job"].as_u64().unwrap_or(0) as usize;
                 let job = self.jobs.get_mut(at.wrapping_sub(1)).ok_or((-32602, "no such export".to_string()))?;
                 job.1 += 1;
-                let state = if job.2 { "cancelled" } else if job.1 < 3 { "running" } else { "done" };
+                let state = if job.2 { "canceled" } else if job.1 < 3 { "running" } else { "done" };
                 Ok(json!({"job": at, "state": state, "copied": job.1 * 50, "total": 200, "error": "", "folder": if state == "done" { job.0.clone() } else { String::new() }}))
             }
             "record.exportCancel" => {
@@ -335,6 +335,43 @@ fn delete_a_take_after_asking() {
     assert_eq!(r.e.calls("record.storage").len(), 2, "the storage was read again after it");
 }
 
+// The bar's actions on a take that is not the first, with only what the FANTOM's panel can send (#856).
+#[test]
+fn the_panel_alone_renames_deletes_and_exports_any_take() {
+    for action in ["Rename", "Delete", "Export"] {
+        let mut r = Rig::on(&format!("recorder-panel-{action}"), Some("fantom-07"));
+        let ui = r.ui();
+        let drive = std::fs::canonicalize(std::env::temp_dir()).unwrap().join(format!("oscairn-recorder-panel-{}", std::process::id()));
+        std::fs::create_dir_all(&drive).unwrap();
+        r.e.drives = vec![drive.display().to_string()];
+        shell::recorder_start_dir(drive.clone());
+        let mut keys = super::panel_keys::Keys::new(|totals| {
+            r.f.navigation(totals);
+            r.serve();
+        });
+        keys.open(&ui, "Recordings");
+        keys.dial(1, || rows(&ui).iter().any(|r| r.cursor && r.label == "Rehearsal"));
+        assert_ne!(labels(&ui)[0], "Rehearsal");
+        keys.action(&ui, action);
+        match action {
+            "Rename" => assert_eq!(ui.global::<KeyboardState>().get_title().as_str(), "Rename Rehearsal"),
+            "Delete" => {
+                keys.dial(1, || ui.global::<NoticeState>().get_cursor() == 0);
+                keys.press("enter");
+                drop(keys);
+                assert_eq!(r.e.calls("record.delete"), [json!({"take": 2})]);
+            }
+            _ => {
+                keys.dial(1, || rows(&ui).iter().any(|r| r.cursor && r.label == "Choose this folder"));
+                keys.press("enter");
+                drop(keys);
+                assert_eq!(r.e.calls("record.export"), [json!({"take": 2, "folder": drive.display().to_string()})]);
+            }
+        }
+        let _ = std::fs::remove_dir_all(&drive);
+    }
+}
+
 // Export: the file chooser picks a folder (a drive's), the engine copies the take there; a refusal is the line.
 #[test]
 fn export_a_take_to_a_folder() {
@@ -367,12 +404,12 @@ fn export_a_take_to_a_folder() {
     r.down(3);
     assert!(r.enabled("Export"), "the Export action is back");
     assert_eq!(title(&ui), "Recordings");
-    // A second export, cancelled while it runs.
+    // A second export, canceled while it runs.
     r.bar("Export");
     export_chooser_to(&mut r, &drive.join("Stick"));
     r.bar("Cancel export");
     assert_eq!(r.e.calls("record.exportCancel"), [json!({"job": 2})]);
-    r.wait_note("Export of Open Road cancelled");
+    r.wait_note("Export of Open Road canceled");
     // A folder the engine does not have: its refusal is the line, the list is still there.
     r.e.drives.clear();
     r.down(3);
@@ -479,6 +516,9 @@ fn no_takes_says_how_to_make_one() {
     assert!(labels(&r.ui()).is_empty());
     assert!(info(&r.ui()).iter().any(|l| l.contains("No recordings yet")), "{:?}", info(&r.ui()));
     assert_eq!(footer(&r.ui()).0, "11.5 GB free of 59.6 GB");
+    // The dial moving up reaches the top bar, where Record is.
+    shell::act(Action::Move { pane: None, by: -1 });
+    assert!(super::bar::on_the_bar(&r.ui()));
 }
 
 // Pictures: the take list and the recording state, at the FANTOM-0's window (1280x720, the keyboard's 1.55 scale).

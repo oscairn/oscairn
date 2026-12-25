@@ -22,7 +22,9 @@ kernel's dummy sound card. Passes when, within the time limit:
   cores, no interrupt that can move is on them, and session.status, read in the guest with
   control-request.c, reports audioUnderruns.
 - the engine, each of its workers and the UI are in the memory cgroups the session made for them, with what those promise
-  them, and nothing was killed for memory (RFC 0025 step 10).
+  them, and nothing was killed for memory (RFC 0025 step 10);
+- compressed swap is on and only an app's cgroup may use it: a process held to less than it has there is swapped and counted
+  (memory.events' high), and nothing of the engine, its workers, the UI or the compositor is in swap.
 Whether sound actually plays is what --record checks.
 Writes the console log, the screenshots and audio-cores.txt (what was read in the guest) to the
 output folder.
@@ -156,12 +158,25 @@ echo "low $(cat $C/oscairn/shell/memory.low)"
 for p in $(pidof oscairn-engine oscairn-plugin-worker oscairn-ui); do echo "in $(cat /proc/$p/comm) $(cut -d: -f3 /proc/$p/cgroup) $(cat /proc/$p/oom_score_adj)"; done
 [ -e /proc/pressure/memory ] && echo "pressure read"
 grep -h '^oom_kill ' $C/oscairn-audio/memory.events $C/oscairn/memory.events
+echo "zram $(grep -c '^/dev/zram0 ' /proc/swaps) $(cat /sys/block/zram0/comp_algorithm)"
+for f in oscairn-audio oscairn/shell oscairn-session; do echo "noswap $f $(cat $C/$f/memory.swap.max)"; done
+# A stand-in for an app: 32 MiB held, then allowed 8.
+echo +memory > $C/oscairn/cgroup.subtree_control
+mkdir $C/oscairn/boot-test
+sh -c 'echo $$ > /sys/fs/cgroup/oscairn/boot-test/cgroup.procs; x=$(head -c 33554432 /dev/zero | tr "\\0" x); echo > /tmp/held; while :; do sleep 1; done' &
+for i in $(seq 60); do [ -e /tmp/held ] && break; sleep 1; done
+echo 8388608 > $C/oscairn/boot-test/memory.high
+for i in $(seq 30); do [ "$(cat $C/oscairn/boot-test/memory.swap.current)" -gt 0 ] && break; sleep 1; done
+echo "swapped $(cat $C/oscairn/boot-test/memory.swap.current)"
+echo "past $(sed -n 's/^high //p' $C/oscairn/memory.events)"
+for p in $(pidof oscairn-engine oscairn-plugin-worker oscairn-ui oscairn-compositor); do echo "vmswap $(cat /proc/$p/comm) $(awk '/^VmSwap/ {print $2}' /proc/$p/status)"; done
+echo 1 > $C/oscairn/boot-test/cgroup.kill; rm /tmp/held; sleep 1; rmdir $C/oscairn/boot-test
 """
 
 
 def memory_cgroups(guest, headless=False):
     """The session's memory cgroups in the guest; True when every check passes."""
-    lines = [l.split() for l in (re.sub(r"^(# )+", "", l) for l in guest.run(MEMORY_SCRIPT, 60).splitlines()) if l.strip()]
+    lines = [l.split() for l in (re.sub(r"^(# )+", "", l) for l in guest.run(MEMORY_SCRIPT, 240).splitlines()) if l.strip()]
     get = lambda kind: [l[1:] for l in lines if l[0] == kind]
     least = dict(m for m in get("min") if len(m) == 2)
     where = {}
@@ -176,6 +191,10 @@ def memory_cgroups(guest, headless=False):
         "the apps' subtree promised": least.get("oscairn") == "max",
         "memory pressure readable": ["read"] in get("pressure"),
         "nothing killed for memory": get("oom_kill") == [["0"], ["0"]],
+        "compressed swap on, by lz4": any(l[0] == "1" and "[lz4]" in l for l in get("zram")),
+        "no swap for the engine, its workers, the UI and the session": get("noswap") == [["oscairn-audio", "0"], ["oscairn/shell", "0"], ["oscairn-session", "0"]],
+        "an app's memory goes there, and its growth is counted": any(int(l[0]) > 0 for l in get("swapped") if l) and any(int(l[0]) > 0 for l in get("past") if l),
+        "nothing of the session's own in swap": len(get("vmswap")) >= (2 if headless else 4) and all(l[-1] == "0" for l in get("vmswap")),
     }
     if not headless:
         checks["the UI in the shell's memory cgroup, its share protected"] = [g for g, _ in ui] == ["/oscairn/shell"] and any(int(l[0]) > 1 << 20 for l in get("low") if l)

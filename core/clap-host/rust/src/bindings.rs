@@ -18,10 +18,6 @@ use oscairn_clap_sys::{
 use oscairn_clap_sys::{oscairn_effect_resources_t, oscairn_memory_t, oscairn_sound_context_info_t, oscairn_sound_parameter_t};
 use oscairn_clap_sys::{oscairn_voice_budget_context_t, oscairn_voice_budget_note_t};
 pub type oscairn_clap_host = crate::Host;
-pub type oscairn_clap_event = crate::event::Event;
-pub type oscairn_clap_wake = core::sync::atomic::AtomicU32;
-
-pub type oscairn_clap_flag = bool;
 /// kick::clap::Statistics, field for field (Host.h says what each counts).
 #[repr(C)]
 #[derive(Copy, Clone, PartialEq)]
@@ -201,7 +197,6 @@ const _: () = {
 };
 pub const OSCAIRN_CLAP_RUNTIME_ERROR: _bindgen_ty_23 = 1;
 pub const OSCAIRN_CLAP_INVALID_ARGUMENT: _bindgen_ty_23 = 2;
-pub const OSCAIRN_CLAP_LOGIC_ERROR: _bindgen_ty_23 = 3;
 pub type _bindgen_ty_23 = ::core::ffi::c_uint;
 /// kick::clap::Preset: kind 1 inside the plugin, 0 a file at location.
 #[repr(C)]

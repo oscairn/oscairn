@@ -100,9 +100,12 @@ fn the_host_starts_the_app_chosen_and_relays_requests_both_ways() {
     // Its tile chosen on Home: it is started and asked nothing. Chosen again while it runs: asked to come forward, which is
     // done once asked, whatever the app says of it (this one says nothing).
     host.ask(gig.clone(), OPEN, "", 10);
-    assert_eq!(answer(&rx, || log("com.example.gig")), (10, Ok(String::new())));
+    let first = answer(&rx, || log("com.example.gig"));
+    let group = first.1.clone().unwrap();
+    assert!(group.parse::<i32>().is_ok_and(|g| g > 1), "its process group: {group}");
+    assert_eq!(first, (10, Ok(group.clone())));
     host.ask(gig.clone(), OPEN, "", 11);
-    assert_eq!(answer(&rx, || log("com.example.gig")), (11, Ok(String::new())));
+    assert_eq!(answer(&rx, || log("com.example.gig")), (11, Ok(group)), "the same process group");
     // The shell's own request: the app answers on the connection it was started with.
     host.ask(gig.clone(), SEND_PERFORMANCE, "p1", 1);
     assert_eq!(answer(&rx, || log("com.example.gig")), (1, Ok("Gig".into())));
@@ -1132,6 +1135,104 @@ time.sleep(60)
         assert_eq!(std::fs::read_to_string(data.join("rlimit")).unwrap(), (4u64 << 40).to_string(), "RLIMIT_AS at 4 TiB");
     }
     drop(host);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// Processes: an app that starts them without end is stopped with all of them, and reported.
+#[test]
+fn an_app_past_its_count_of_processes_is_stopped() {
+    let script = "#!/bin/sh\ni=0\nwhile [ $i -lt 260 ]; do sleep 60 & i=$((i+1)); done\nwait\n";
+    let (root, gig) = supervised("processes", script);
+    let (host, _engine, _answers, reports) = supervising(&root);
+    host.ask(gig, SEND_PERFORMANCE, "p", 1);
+    assert_eq!(report(&reports).text, "gig started more than 256 processes and was stopped.");
+    drop(host);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// An app gets what it needs of the shell's environment and nothing else of it, and none of its descriptors, close-on-exec
+/// or not.
+#[test]
+fn an_app_gets_neither_the_shells_environment_nor_its_descriptors() {
+    let file = std::fs::File::open("/dev/null").unwrap();
+    // SAFETY: a second number for a descriptor of this test's, 200 or up and not close-on-exec, closed below.
+    let open = unsafe { libc::fcntl(std::os::fd::AsRawFd::as_raw_fd(&file), libc::F_DUPFD, 200) };
+    assert!(open >= 200);
+    let script = format!("#!/bin/sh\nenv > \"$OSCAIRN_APP_DATA/env\"\n[ -e /dev/fd/3 ] && echo 3 > \"$OSCAIRN_APP_DATA/fds\"\n[ -e /dev/fd/{open} ] && echo {open} >> \"$OSCAIRN_APP_DATA/fds\"\necho $$ > \"$OSCAIRN_APP_DATA/pid\"\n");
+    let (root, gig) = supervised("given", &script);
+    let (host, _engine, _answers, _reports) = supervising(&root);
+    host.ask(gig, SEND_PERFORMANCE, "p", 1);
+    app_pid(&root);
+    // SAFETY: the number made above, no one else's.
+    unsafe { libc::close(open) };
+    let read = |f: &str| std::fs::read_to_string(root.join("data/AppData/com.example.gig").join(f)).unwrap();
+    assert_eq!(read("fds"), "3\n", "its connection alone");
+    let names: Vec<String> = read("env").lines().filter_map(|l| Some(l.split_once('=')?.0.to_string())).collect();
+    assert!(std::env::var_os("CARGO_MANIFEST_DIR").is_some(), "cargo gives the shell's stand-in, this test, one no app needs");
+    assert!(!names.iter().any(|n| n.starts_with("CARGO")), "{names:?}");
+    for needed in ["PATH", "HOME", "OSCAIRN_CONTROL_FD", "OSCAIRN_APP_DATA"] {
+        assert!(names.iter().any(|n| n == needed), "{needed} in {names:?}");
+    }
+    drop(host);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// A program that has become a link since its manifest was read is not started.
+#[test]
+fn a_program_that_became_a_link_does_not_start() {
+    let (root, gig) = supervised("link", SLEEPER);
+    let program = gig.executable.clone().unwrap();
+    std::fs::rename(&program, root.join("elsewhere")).unwrap();
+    std::os::unix::fs::symlink(root.join("elsewhere"), &program).unwrap();
+    let (host, engine, answers, _reports) = supervising(&root);
+    host.ask(gig, SEND_PERFORMANCE, "p", 1);
+    assert_eq!(answer(&answers, String::new), (1, Err("gig has no build for this computer".into())));
+    assert_eq!(engine.connects(), 0);
+    drop(host);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// The out-of-memory order among apps (RFC 0025): the one whose surface the compositor says is in front, by its process, goes
+/// after the others with all it started, and is one of the others again behind.
+#[cfg(target_os = "linux")]
+#[test]
+fn the_app_in_front_is_ended_after_the_others() {
+    reap_orphans();
+    let screen = Screen::new();
+    let (tx, _events) = mpsc::channel();
+    shell::start(0, &screen.ui, "/nonexistent/engine.sock".into(), &crate::profile::Profile::load(Some("fantom-07")).unwrap(), move |e| drop(tx.send(e))).unwrap();
+    let (root, gig) = supervised("front", PARENT);
+    let (host, _engine, _answers, _reports) = supervising(&root);
+    host.ask(gig, SEND_PERFORMANCE, "p", 1);
+    crate::shell::set_apps_host(host);
+    let (pid, child) = (app_pid(&root), child_pid(&root));
+    let say = |front: u32, shown: libc::pid_t| {
+        let apps = json!([{"id": 2, "title": "Other", "pid": 1}, {"id": 3, "title": "Gig", "pid": shown}]);
+        shell::dispatch(Event::Notification { method: "oscairn.app.surfaces".into(), params: json!({"front": front, "apps": apps}) });
+    };
+    let scored = |expected: &str| {
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        loop {
+            let scores = [pid, child].map(|p| std::fs::read_to_string(format!("/proc/{p}/oom_score_adj")).unwrap().trim().to_string());
+            if scores.iter().all(|s| s == expected) || std::time::Instant::now() > until {
+                assert_eq!(scores, [expected, expected]);
+                return;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+    };
+    scored("800");
+    say(3, child); // its window may be a process's that it started
+    scored("600");
+    say(2, child);
+    scored("800");
+    say(3, pid);
+    scored("600");
+    say(0, pid);
+    scored("800");
+    crate::shell::drop_apps_host();
+    // SAFETY: the process this test's app started, ended so a failure leaves nothing behind.
+    unsafe { libc::kill(child, libc::SIGKILL) };
     let _ = std::fs::remove_dir_all(&root);
 }
 

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! `Session::meter`, `partMeters` and `wireMeters` (core/control/src/parts.cpp:1248-1433).
 
-use super::{channels_of, pairs, Session, WireKind, WireOwner, GRAPH_INPUT, GRAPH_OUTPUT};
+use super::{channels_of, pairs, Session, Wire, WireKind, WireOwner, GRAPH_INPUT, GRAPH_OUTPUT};
 use std::collections::BTreeMap;
 use std::sync::{Mutex, PoisonError};
 
@@ -63,21 +63,30 @@ impl Session {
                 }
             }
             let source = peaks.get(&w.from).copied().unwrap_or([0.0; 16]);
-            // A fader a lane moves counts as it plays, not as the part has it.
-            // shortcut: the meters of the empty buses on a wire's way (via) still read the parts' own levels; carry each one's
-            // faders when that shows.
-            let (mut level, mut mute) = (w.level, w.mute);
+            // A fader a lane moves counts as it plays, not as the part has it: the wire's, and those of the empty buses on its way.
             let send = (w.part, w.send);
             let live_send = w.live && w.send != 0 && self.live_send(w.part, w.send);
             let lane = |f: &u32| self.lane_faders.contains(&(*f, 0)) && self.live_fader(*f);
-            if w.live && (w.faders.iter().any(lane) || (live_send && self.lane_faders.contains(&send))) {
-                let playing = |slot: Option<&u8>| slot.map_or(1.0, |&s| f64::from(self.graph.live_gain_playing(s)));
-                level = if live_send { w.unsent * playing(self.send_slots.get(&send)) } else { w.fixed };
-                level *= w.faders.iter().map(|f| playing(self.fader_slots.get(f))).product::<f64>();
-                mute = w.fixed_mute;
-            }
+            let sent = live_send && self.lane_faders.contains(&send);
+            let playing = |slot: Option<&u8>| slot.map_or(1.0, |&s| f64::from(self.graph.live_gain_playing(s)));
+            // (level, mute) with its first `n` faders, whose rest is `fixed` (`unsent` without its send).
+            let live = |n: usize, was: (f64, bool), fixed: f64, unsent: f64, fixed_mute: bool| {
+                let faders = w.faders.get(..n).unwrap_or(&w.faders);
+                if !w.live || !(sent || faders.iter().any(lane)) {
+                    return was;
+                }
+                let level = if live_send { unsent * playing(self.send_slots.get(&send)) } else { fixed };
+                (level * faders.iter().map(|f| playing(self.fader_slots.get(f))).product::<f64>(), fixed_mute)
+            };
+            let (level, mute) = live(w.faders.len(), (w.level, w.mute), w.fixed, w.unsent, w.fixed_mute);
+            // A pan a lane's morph moves: how far it plays from the part's own.
+            let shift = match (self.pan_slots.get(&w.part), self.find_part(w.part)) {
+                (Some([l, r]), Ok(p)) if w.fader && w.send == 0 && self.live_pan(w.part) => playing(Some(r)) - playing(Some(l)) - p.pan,
+                _ => 0.0,
+            };
+            let panned = |pan: f64| if shift.abs() > 1e-6 { (pan + shift).clamp(-1.0, 1.0) } else { pan };
             if !mute {
-                if let Some(compiled) = pairs(&self.graph, w, level) {
+                if let Some(compiled) = pairs(&self.graph, &Wire { pan: panned(w.pan), ..w.clone() }, level) {
                     for (from, _, gain) in compiled {
                         let channel = offset + from;
                         if let (Some(bar), Some(&peak)) = (bars.get_mut(from as usize), source.get(channel as usize)) {
@@ -95,10 +104,11 @@ impl Session {
                 for v in &w.via {
                     let bus = parts.entry(v.bus).or_default();
                     if bus.len() < bars.len() { bus.resize(bars.len(), 0.0); }
-                    if v.mute { continue; }
+                    let (level, mute) = live(v.faders, (v.level, v.mute), v.fixed, v.unsent, v.fixed_mute);
+                    if mute { continue; }
                     let mut at = w.clone();
-                    at.pan = v.pan;
-                    if let Some(compiled) = pairs(&self.graph, &at, v.level) {
+                    at.pan = panned(v.pan);
+                    if let Some(compiled) = pairs(&self.graph, &at, level) {
                         for (from, _, gain) in compiled {
                             let channel = offset + from;
                             if let (Some(bar), Some(&peak)) = (bus.get_mut(from as usize), source.get(channel as usize)) {

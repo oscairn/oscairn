@@ -111,7 +111,7 @@ What the widget calls; the host acts on it.
 | --- | --- |
 | `set(int, float)` | sets bound parameter `index` to the normalized value, as a control's drag does (undo, automation) |
 | `begin(int)` | begins a gesture on bound parameter `index`: call it when a drag starts |
-| `end(int)` | ends that gesture: call it when the drag ends or is cancelled |
+| `end(int)` | ends that gesture: call it when the drag ends or is canceled |
 | `select(int)` | moves the cursor to a focus stop (a touch on a handle) |
 | `choose(int)` | chooses entry `index` (from 0) of the selection the widget shares, for the whole page; one it lacks is dropped |
 
@@ -342,7 +342,7 @@ the file: the check bounds every text before the widget runs.
 - A shape covers only what it draws: a path across the whole widget repaints all of it at every change, which a device
   draws slowly. Split it, as the example does with a path for each half.
 - Meaning is not carried by color alone: a selected handle is larger or outlined, not only brighter.
-- A drag calls `begin`, then `set`, then `end`, also when it is cancelled.
+- A drag calls `begin`, then `set`, then `end`, also when it is canceled.
 - The fallback lets the person play the sound without the widget.
 - The widget draws sensibly at any size: Part Edit's pane, a full page, a desktop window.
 - A widget that shows one of several entries shares the page's `selection` rather than drawing a choice of its own.

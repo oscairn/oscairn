@@ -134,6 +134,13 @@ fn placement(f: &Fixtures, worker: &str) {
     let after = pooled();
     let same = after.len() == before.len() && after.iter().zip(&before).all(|(a, b)| a.pid == b.pid && a.pid > 0 && a.plugins.is_empty());
     assert!(same, "the hosts stay, empty, when their instances go");
+    // A memory limit (or a sample rate or block size) changed while running: the idle hosts made for the one before go
+    // with the first load after, and no longer stay for good (issue 876).
+    place_in(worker, 2, 2 << 30);
+    let one = load(&f.normal, "org.kick.test.midi");
+    let now = pooled();
+    assert!(now.len() == 1 && before.iter().all(|b| b.pid != now[0].pid), "the hosts of the limit before are gone: {} hosts", now.len());
+    drop(one);
     set_plugin_cost("org.kick.test.effect", 0.0);
 }
 

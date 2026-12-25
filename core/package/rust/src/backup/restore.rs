@@ -137,7 +137,7 @@ pub fn stage(r: &Restore, progress: &Progress) -> Result<Value> {
     // Only what is not here already: the next start then has no long takes or sample packs to compare.
     let files: Vec<&File> = units.into_iter().filter(|(unit, files)| !here(&r.home.join(unit), unit, files, progress)).flat_map(|(_, files)| files).collect();
     if progress.cancel.load(Ordering::Relaxed) {
-        return Err(Error::Cancelled);
+        return Err(Error::Canceled);
     }
     let bytes = files.iter().fold(0u64, |sum, f| sum.saturating_add(f.size));
     progress.total.store(bytes, Ordering::Relaxed);
@@ -172,8 +172,8 @@ fn here(at: &Path, unit: &str, files: &[&File], progress: &Progress) -> bool {
         s.sort();
         s == listed
     }) && files.iter().all(|f| {
-        let cancelled = |_: &[u8]| if progress.cancel.load(Ordering::Relaxed) { Err(Error::Cancelled) } else { Ok(()) };
-        hashed(&(if name(f).is_empty() { at.to_owned() } else { at.join(name(f)) }), cancelled).is_ok_and(|(sha, _)| sha == f.sha256)
+        let canceled = |_: &[u8]| if progress.cancel.load(Ordering::Relaxed) { Err(Error::Canceled) } else { Ok(()) };
+        hashed(&(if name(f).is_empty() { at.to_owned() } else { at.join(name(f)) }), canceled).is_ok_and(|(sha, _)| sha == f.sha256)
     })
 }
 
@@ -202,7 +202,7 @@ fn fill(container: &Container, files: &[&File], keys: &[(String, String)], stage
                 progress.step(bytes.len()).map_err(|_| crate::Error::Other(String::new()))?;
                 out.write_all(bytes).map_err(|e| crate::Error::io(e, &to))
             })
-            .map_err(|e| if progress.cancel.load(Ordering::Relaxed) { Error::Cancelled } else { e.into() })?;
+            .map_err(|e| if progress.cancel.load(Ordering::Relaxed) { Error::Canceled } else { e.into() })?;
         sync_file(&out).map_err(io(&to))?;
     }
     for (name, contents) in keys {

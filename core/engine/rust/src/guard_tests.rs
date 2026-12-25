@@ -50,6 +50,50 @@ pub(crate) fn finish(took: f32, own_voices: bool, honors_volume: bool, missed: b
     }
 }
 
+fn one_step(activity: &Activity, source: &oscairn_source) -> oscairn_step {
+    oscairn_step {
+        activity: std::ptr::from_ref(activity).cast_mut(),
+        sources: source,
+        source_count: 1,
+        contexts: std::ptr::null(),
+        context_count: 0,
+        lane: 0,
+        in_process: false,
+        late_lane: false,
+        next: std::ptr::null(),
+        next_count: 0,
+        host: std::ptr::null(),
+        id: 0,
+        harmony: 0,
+        lane_routes: std::ptr::null(),
+        lane_route_count: 0,
+        lanes_in: false,
+        may_rest: false,
+    }
+}
+const TIMING: Timing = Timing { budget: -1.0, period: 2666.67, deadline: 2266.67, allowance: 1333.33, cores: 1.0, quiet_after: 96000, low_slack: 0.0 };
+
+/// A plugin in the engine's own process may report any cost: an infinite one must not price a note at infinity, which would
+/// shed every note of the lane.
+#[test]
+fn an_infinite_voice_cost_is_bounded() {
+    let activity = Activity::default();
+    // SAFETY: the calls are made one at a time, every pointer live for the notes' life.
+    unsafe {
+        let route = rust_core_route_new(1, 1, 256);
+        let zones = Zones::default();
+        let source = oscairn_source { route, zones: &zones, peers: std::ptr::null(), peer_count: 0, channel: -1, draining: false, from: 0 };
+        let step = one_step(&activity, &source);
+        let mut budgeted = false;
+        let notes = rust_core_notes_new(&step, 1, 1, &mut budgeted);
+        rust_core_notes_begin(notes, &TIMING);
+        rust_core_notes_finish(notes, 0, &finish(20.0, true, true, false, 0, f64::INFINITY));
+        rust_core_notes_free(notes);
+        rust_core_route_free(route);
+    }
+    assert!((0.0..=1e6).contains(&activity.note_now()), "{}", activity.note_now());
+}
+
 struct Run {
     limit: Vec<u32>,
     voices: Vec<u32>,
@@ -67,32 +111,13 @@ fn run(blocks: u32, overloaded: impl Fn(u32) -> bool, over: u32, every: u32) -> 
         activity.seed_note.set(50.0);
         let zones = Zones::default();
         let source = oscairn_source { route, zones: &zones, peers: std::ptr::null(), peer_count: 0, channel: -1, draining: false, from: 0 };
-        let step = oscairn_step {
-            activity: std::ptr::from_ref(&activity).cast_mut(),
-            sources: &source,
-            source_count: 1,
-            contexts: std::ptr::null(),
-            context_count: 0,
-            lane: 0,
-            in_process: false,
-            late_lane: false,
-            next: std::ptr::null(),
-            next_count: 0,
-            host: std::ptr::null(),
-            id: 0,
-            harmony: 0,
-            lane_routes: std::ptr::null(),
-            lane_route_count: 0,
-            lanes_in: false,
-            may_rest: false,
-        };
+        let step = one_step(&activity, &source);
         let mut budgeted = false;
         let notes = rust_core_notes_new(&step, 1, 1, &mut budgeted);
-        let timing = Timing { budget: -1.0, period: 2666.67, deadline: 2266.67, allowance: 1333.33, cores: 1.0, quiet_after: 96000, low_slack: 0.0 };
         let mut merged = vec![Event::default(); MAX_PROCESS_EVENTS];
         let (mut id, mut r) = (0u32, Run { limit: Vec::new(), voices: Vec::new(), lost: Vec::new(), unfit: 0 });
         for b in 0..blocks {
-            rust_core_notes_begin(notes, &timing);
+            rust_core_notes_begin(notes, &TIMING);
             let mut input = Vec::new();
             if b == 0 {
                 (0..16).for_each(|k| input.push(note(CLAP_EVENT_NOTE_ON, 48 + k, 0, 0.8)));

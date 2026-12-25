@@ -209,7 +209,7 @@ plugins load the same library.
 
 Steps 1 and 2 are implemented and tested (`assets`, `sampler`, `desktop-sound-picker`):
 
-- [`oscairn::assets::Store`](../../core/plugin-host/include/oscairn/assets.h) keeps
+- The asset store ([`session/assets.rs`](../../core/control/rust/src/session/assets.rs)) keeps
   `libraries.tsv` (ID, fingerprint, path, name) and one `index/<id>.tsv` per library (size,
   modification time, SHA-256, path) under the data directory given in the
   [control protocol](../control-protocol.md#sound-assets). Registering hashes every regular

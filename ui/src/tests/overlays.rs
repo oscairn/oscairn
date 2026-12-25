@@ -332,6 +332,51 @@ fn the_menu_notice_and_switcher_have_no_size_color_or_time_literals() {
     }
 }
 
+// A choice that is held (erasing everything, #205) under a finger: down starts it and up ends it (the tap said
+// too, the notice refuses: tests/settings_shell.rs); the other choice is only tapped. It fills in the danger color while it is held.
+#[test]
+fn a_held_choice_hears_the_finger_down_and_up() {
+    use slint::platform::{PointerEventButton, WindowEvent};
+    let mut s = Screen::sized(800, 480);
+    let ui = s.ui.clone_strong();
+    Notice::open(&ui, "Erase everything?", "All of it.", &["Cancel", "Hold 3 seconds to erase"]).hold(1);
+    let ns = ui.global::<NoticeState>();
+    let said = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+    let say = |what: &str| {
+        let (said, what) = (said.clone(), what.to_string());
+        move || said.borrow_mut().push(what.clone())
+    };
+    ns.on_pressed(say("pressed"));
+    ns.on_released(say("released"));
+    let tapped = said.clone();
+    ns.on_tapped(move |i| tapped.borrow_mut().push(format!("tapped {i}")));
+    s.frame();
+    s.frame();
+    let mut heard = Vec::new();
+    for y in (0..480).step_by(8) {
+        let position = slint::LogicalPosition::new(400.0, y as f32);
+        s.window.dispatch_event(WindowEvent::PointerPressed { position, button: PointerEventButton::Left });
+        let down = said.take();
+        s.window.dispatch_event(WindowEvent::PointerReleased { position, button: PointerEventButton::Left });
+        heard.push((down, said.take()));
+    }
+    heard.retain(|h| !h.0.is_empty() || !h.1.is_empty());
+    heard.dedup();
+    let words = |w: &[&str]| w.iter().map(|w| w.to_string()).collect::<Vec<_>>();
+    assert_eq!(heard, [(vec![], words(&["tapped 0", "released"])), (words(&["pressed"]), words(&["tapped 1", "released"]))]);
+    let before = s.pixels.clone();
+    ns.set_holding(true);
+    s.frame();
+    std::thread::sleep(crate::notice::HOLD / 2);
+    s.frame();
+    png(&s, "notice-held");
+    let filled = s.pixels.iter().zip(&before).filter(|(a, b)| a != b).count();
+    std::thread::sleep(crate::notice::HOLD / 2);
+    s.frame();
+    let whole = s.pixels.iter().zip(&before).filter(|(a, b)| a != b).count();
+    assert!(filled > 0 && filled < whole, "it fills as it is held: {filled}, {whole}");
+}
+
 // A long message never pushes the notice's choices out of reach (issue #269): the message scrolls with the choices as
 // rows above them, the bar shows, the dial reaches the last choice and a press chooses it, and the dial back up past the
 // first choice scrolls the message's top into view with no choice under the cursor.

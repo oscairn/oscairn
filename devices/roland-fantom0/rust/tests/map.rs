@@ -7,7 +7,7 @@
 // The map shipped then (tests/recorded/fantom-07.json) and the hostile variants below are fed to both. `parse` takes
 // `&str`, so the invalid UTF-8 cases are refused at that boundary with the C++'s own text.
 
-use oscairn_fantom_link::{Field, Kind, PanelMap};
+use oscairn_fantom_link::{Action, Field, Kind, Navigation, PanelMap};
 
 #[path = "../../../../core/test-support/recorded.rs"]
 mod recorded;
@@ -379,4 +379,14 @@ fn the_map_reads_the_same_json_as_the_cpp() {
     assert_eq!(map.controls.len(), 137, "the shipped map's controls");
     assert_eq!(map.analog_deadband, 1, "the shipped map's analogDeadband");
     assert_eq!(map.controls[0].kind, Kind::Analog, "the first control's kind");
+}
+
+/// CURSOR LEFT and RIGHT are the third pane's, which is the UI's top bar (#856): the only way there that leaves a list's
+/// cursor where it is.
+#[test]
+fn the_shipped_map_reaches_the_top_bar() {
+    let map = PanelMap::parse(include_str!("../../panels/fantom-07.json")).expect("the shipped map");
+    let navigate = |name: &str| map.controls.iter().find(|c| c.control == name).and_then(|c| c.navigate);
+    assert_eq!(navigate("cursorLeft"), Some(Navigation { action: Action::Move, pane: 2, steps: -1 }));
+    assert_eq!(navigate("cursorRight"), Some(Navigation { action: Action::Move, pane: 2, steps: 1 }));
 }

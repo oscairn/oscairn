@@ -1517,9 +1517,15 @@ fn downloads_run_at_once_are_counted_reused_canceled_and_resumed() -> Result<(),
 }
 
 /// Two plugins, an app, two asset libraries, a setlist naming one of two Performances, that one's Sound and its sample,
-/// and an optional part: RFC 0006's "Choosing what to import".
-fn make_choice_pack(home: &Path, name: &str) -> Result<PathBuf, String> {
+/// and an optional part: RFC 0006's "Choosing what to import". `padding`: spaces after a Performance's document.
+fn make_choice_pack(home: &Path, name: &str, padding: usize) -> Result<PathBuf, String> {
+    make_release(home, name, padding, "1.0.0")
+}
+
+/// That package at a release; one past 1.0.0 has another wave and Sound, and declares an item type.
+fn make_release(home: &Path, name: &str, padding: usize, release: &str) -> Result<PathBuf, String> {
     let plat = platform();
+    let update = release != "1.0.0";
     let key = Key::from_seed(&[1u8; 32]);
     let z = "1".repeat(64);
     let dir = home.join(format!("src-{name}"));
@@ -1555,16 +1561,20 @@ fn make_choice_pack(home: &Path, name: &str) -> Result<PathBuf, String> {
         )
     };
     let from = |id: &str| format!(r#"{{"sound":"{id}","revision":"","name":"","modified":false}}"#);
-    write_file(&lib.join("Sounds/Lead/sound.json"), sound("s1", "Lead", &node("org.example.synth", &format!("{hit},{wave}"))).as_bytes())?;
+    if update {
+        let declared = r#"{"format":"oscairn.type","version":1,"id":"org.example.pack.take","name":"Take","plural":"Takes","recognize":{"extensions":[".wav"]},"storage":"in-place","folder":"Items/org.example.pack.take","identity":"payload","extractor":"audio","fields":[]}"#;
+        write_file(&lib.join("Types/org.example.pack/org.example.pack.take.json"), declared.as_bytes())?;
+    }
+    write_file(&lib.join("Sounds/Lead/sound.json"), sound("s1", if update { "Lead, new" } else { "Lead" }, &node("org.example.synth", &format!("{hit},{wave}"))).as_bytes())?;
     write_file(&lib.join("Sounds/Pad/sound.json"), sound("s2", "Pad", &node("org.example.other", "")).as_bytes())?;
     write_file(&lib.join("Performances/Opening/performance.json"), performance("p1", "Opening", &from("s1"), &node("org.example.synth", "")).as_bytes())?;
-    write_file(&lib.join("Performances/Closing/performance.json"), performance("p2", "Closing", &from("s2"), &node("org.example.other", "")).as_bytes())?;
+    write_file(&lib.join("Performances/Closing/performance.json"), (performance("p2", "Closing", &from("s2"), &node("org.example.other", "")) + &" ".repeat(padding)).as_bytes())?;
     write_file(
         &lib.join("Setlists/Night/setlist.json"),
         br##"{"format":"oscairn.setlist","version":2,"info":{"id":"l1","name":"Night","description":"","tags":[],"color":"","revision":"r1","parent":"","hash":"","origin":null},"display":{"mode":"list","columns":4,"rows":3},"pages":[{"name":"A","slots":[{"id":"p1","name":"Opening","color":"","label":""}]}]}"##,
     )?;
     write_file(&dir.join("extra/Sounds/Bonus/sound.json"), sound("s3", "Bonus", &node("org.example.synth", "")).as_bytes())?;
-    write_file(&dir.join("wave/a.wav"), b"wave")?;
+    write_file(&dir.join("wave/a.wav"), if update { b"new!" } else { b"wave" })?; // as long as the first
     write_file(&dir.join("unused/b.wav"), b"unused")?;
     let mut builds = Vec::new();
     for id in ["org.example.synth", "org.example.other"] {
@@ -1572,40 +1582,41 @@ fn make_choice_pack(home: &Path, name: &str) -> Result<PathBuf, String> {
         let bundle = format!("{id}.clap");
         write_file(&folder.join(&bundle), id.as_bytes())?;
         let digest = bundle_digest(&folder.join(&bundle)).map_err(|e| e.to_string())?;
-        let sig = key.sign(&build_message("clap", id, "1.0.0", &plat, &digest));
+        let sig = key.sign(&build_message("clap", id, release, &plat, &digest));
         builds.push(format!(
-            r#"{{"kind":"build","role":"required","platform":"{plat}","listing":{{"sha256":"{z}","size":1}},"installed":1,"builds":[{{"format":"clap","id":"{id}","version":"1.0.0","path":"{bundle}","sha256":"{digest}","signatures":[{{"key":"{}","signature":"{}"}}]}}]}}"#,
+            r#"{{"kind":"build","role":"required","platform":"{plat}","listing":{{"sha256":"{z}","size":1}},"installed":1,"builds":[{{"format":"clap","id":"{id}","version":"{release}","path":"{bundle}","sha256":"{digest}","signatures":[{{"key":"{}","signature":"{}"}}]}}]}}"#,
             sig.key, sig.signature
         ));
     }
     let app = dir.join("app");
     write_file(
         &app.join("app.json"),
-        format!(r#"{{"format":"oscairn.app","version":1,"id":"com.example.demo","appVersion":"1.0.0","name":"Demo","entry":"index.html","permissions":["play"],"builds":{{"{plat}":"bin/demo"}}}}"#).as_bytes(),
+        format!(r#"{{"format":"oscairn.app","version":1,"id":"com.example.demo","appVersion":"{release}","name":"Demo","entry":"index.html","permissions":["play"],"builds":{{"{plat}":"bin/demo"}}}}"#).as_bytes(),
     )?;
     write_file(&app.join("index.html"), b"<h1>demo</h1>")?;
     write_file(&app.join("bin/demo"), b"#!/bin/sh\nexit 0\n")?;
     let app_digest = bundle_digest(&app).map_err(|e| e.to_string())?;
-    let app_sig = key.sign(&app_message("com.example.demo", "1.0.0", &plat, &app_digest));
+    let app_sig = key.sign(&app_message("com.example.demo", release, &plat, &app_digest));
     let manifest = format!(
         concat!(
-            r#"{{"format":"oscairn.package","version":4,"id":"org.example.pack","name":"Demo Pack","release":"1.0.0","license":"MIT","dependencies":{{"packages":[]}},"#,
-            r#""plugins":[{{"format":"clap","id":"org.example.synth","version":"1.0.0","name":"Demo Synth"}},{{"format":"clap","id":"org.example.other","version":"1.0.0","name":"Other Synth"}}],"#,
+            r#"{{"format":"oscairn.package","version":4,"id":"org.example.pack","name":"Demo Pack","release":"{release}","license":"MIT","dependencies":{{"packages":[]}},"#,
+            r#""plugins":[{{"format":"clap","id":"org.example.synth","version":"{release}","name":"Demo Synth"}},{{"format":"clap","id":"org.example.other","version":"{release}","name":"Other Synth"}}],"#,
             r#""parts":[{builds},"#,
-            r#"{{"kind":"app","role":"required","id":"com.example.demo","version":"1.0.0","name":"Demo App","platform":"{plat}","listing":{{"sha256":"{z}","size":1}},"installed":1,"sha256":"{app_digest}","signatures":[{{"key":"{ak}","signature":"{asig}"}}]}},"#,
-            r#"{{"kind":"assets","role":"required","id":"org.example.wave","version":"1.0.0","name":"Waves","license":"MIT","listing":{{"sha256":"{z}","size":1}},"installed":1}},"#,
-            r#"{{"kind":"assets","role":"required","id":"org.example.unused","version":"1.0.0","name":"Unused","license":"MIT","listing":{{"sha256":"{z}","size":1}},"installed":1}},"#,
-            r#"{{"kind":"library","role":"required","id":"org.example.pack","version":"1.0.0","name":"Demo Pack","listing":{{"sha256":"{z}","size":1}},"installed":1,"items":["#,
+            r#"{{"kind":"app","role":"required","id":"com.example.demo","version":"{release}","name":"Demo App","platform":"{plat}","listing":{{"sha256":"{z}","size":1}},"installed":1,"sha256":"{app_digest}","signatures":[{{"key":"{ak}","signature":"{asig}"}}]}},"#,
+            r#"{{"kind":"assets","role":"required","id":"org.example.wave","version":"{release}","name":"Waves","license":"MIT","listing":{{"sha256":"{z}","size":1}},"installed":1}},"#,
+            r#"{{"kind":"assets","role":"required","id":"org.example.unused","version":"{release}","name":"Unused","license":"MIT","listing":{{"sha256":"{z}","size":1}},"installed":1}},"#,
+            r#"{{"kind":"library","role":"required","id":"org.example.pack","version":"{release}","name":"Demo Pack","listing":{{"sha256":"{z}","size":1}},"installed":1,"items":["#,
             r#"{{"kind":"setlist","id":"l1","name":"Night","path":"Setlists/Night"}},"#,
             r#"{{"kind":"performance","id":"p1","name":"Opening","path":"Performances/Opening"}},{{"kind":"performance","id":"p2","name":"Closing","path":"Performances/Closing"}},"#,
             r#"{{"kind":"sound","id":"s1","name":"Lead","path":"Sounds/Lead"}},{{"kind":"sound","id":"s2","name":"Pad","path":"Sounds/Pad"}},"#,
             r#"{{"kind":"org.example.voicing","id":"v1","name":"One","path":"Items/org.example.voicing/One.ovoicing","signatures":[]}},"#,
             r#"{{"kind":"org.example.voicing","id":"v2","name":"Two","path":"Items/org.example.voicing/Two.ovoicing","signatures":[]}}]}},"#,
-            r#"{{"kind":"library","role":"optional","id":"org.example.extra","version":"1.0.0","name":"Extra","listing":{{"sha256":"{z}","size":1}},"installed":1,"items":[{{"kind":"sound","id":"s3","name":"Bonus","path":"Sounds/Bonus"}}]}}"#,
+            r#"{{"kind":"library","role":"optional","id":"org.example.extra","version":"{release}","name":"Extra","listing":{{"sha256":"{z}","size":1}},"installed":1,"items":[{{"kind":"sound","id":"s3","name":"Bonus","path":"Sounds/Bonus"}}]}}"#,
             r#"]}}"#,
         ),
         builds = builds.join(","),
         plat = plat,
+        release = release,
         z = z,
         app_digest = app_digest,
         ak = app_sig.key,
@@ -1651,8 +1662,21 @@ fn choice_session(label: &str) -> Result<(TempHome, Session, JsonRpc, String), S
     let mut rpc = JsonRpc::new();
     let trust = format!(r#"{{"key":"{}","name":"Pub","scope":["plugins","apps"],"revoked":false}}"#, Key::from_seed(&[1u8; 32]).public_key());
     assert!(call(&mut rpc, &mut session, "trust.set", &trust)?.member("result").is_some());
-    let file = json::quote(&make_choice_pack(&home.path, "choice")?.to_string_lossy());
+    let file = json::quote(&make_choice_pack(&home.path, "choice", 0)?.to_string_lossy());
     Ok((home, session, rpc, file))
+}
+
+/// A document packs to nothing and unpacks to any size: past a document's limit it is refused, not read whole.
+#[test]
+fn a_performance_past_the_document_limit_is_refused() -> Result<(), String> {
+    let _guard = ENV_LOCK.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let home = TempHome::new("huge-document")?;
+    let mut session = Session::new(48000.0, 256)?;
+    let file = json::quote(&make_choice_pack(&home.path, "huge", 5 << 20)?.to_string_lossy());
+    let r = call(&mut JsonRpc::new(), &mut session, "library.install", &format!(r#"{{"file":{file}}}"#))?;
+    assert!(as_str(r.member("error").and_then(|e| e.member("message")))?.contains("performance.json is too large"), "{r:?}");
+    assert!(installed_there(&home.path).is_empty());
+    Ok(())
 }
 
 #[test]
@@ -2147,5 +2171,148 @@ fn with_no_plugins_named_the_open_performances_missing_ones_are_looked_up() -> R
     assert_eq!(said, ["available org.example.pack@1.0.0:digest"], "once, by this platform's locked build");
     assert_eq!(as_str(as_array(l.member("plugins"))?.first().and_then(|p| p.member("sha256")))?, sha);
     assert!(!s.home.path.join("Plugins").exists(), "a lookup installs nothing");
+    Ok(())
+}
+
+/// What the installs under a home left that the player can see: every file but the caches and the stores that only grow, by
+/// its bytes; of the asset index the time of a file is left out, as a copy has its own.
+fn everything(home: &Path) -> Result<BTreeMap<String, Vec<u8>>, String> {
+    let mut out = BTreeMap::new();
+    let mut folders = vec![home.to_path_buf()];
+    while let Some(folder) = folders.pop() {
+        for entry in fs::read_dir(&folder).map_err(|e| e.to_string())?.flatten() {
+            let path = entry.path();
+            let name = path.strip_prefix(home).map_err(|e| e.to_string())?.to_string_lossy().replace('\\', "/");
+            let left_out = ["src-", "library", "Parts", ".download", "assets/store", "assets/user", "assets/samples", "assets/waveforms", "assets/index/user"];
+            if name.ends_with(".olib") || name.ends_with(".lock") || left_out.iter().any(|l| name.starts_with(l)) {
+                continue;
+            }
+            if path.is_dir() {
+                folders.push(path);
+                continue;
+            }
+            let bytes = fs::read(&path).map_err(|e| format!("{name}: {e}"))?;
+            let bytes = if name.starts_with("assets/index/") {
+                let lines = String::from_utf8_lossy(&bytes).lines().map(|l| l.split('\t').enumerate().filter(|(i, _)| *i != 1).map(|(_, f)| f).collect::<Vec<_>>().join("\t")).collect::<Vec<_>>();
+                lines.join("\n").into_bytes()
+            } else if name == "assets/libraries.tsv" {
+                let lines = String::from_utf8_lossy(&bytes).lines().filter(|l| !l.starts_with("user\t")).map(str::to_owned).collect::<Vec<_>>();
+                lines.join("\n").into_bytes()
+            } else {
+                bytes
+            };
+            if !(bytes.is_empty() && name.starts_with("assets/")) {
+                out.insert(name, bytes); // a registry of nothing is none
+            }
+        }
+    }
+    Ok(out)
+}
+
+/// library.install's parameters for that package, its app confirmed: locked and whole, or a choice into the user's own
+/// storage (which takes no item of a type not known here).
+fn install_params(file: &Path, release: &str, as_library: bool) -> String {
+    let (file, key) = (json::quote(&file.to_string_lossy()), Key::from_seed(&[1u8; 32]).public_key());
+    let choice = if as_library { "" } else { r#""items":["l1","s3"],"programs":["com.example.demo"],"# };
+    format!(r#"{{"file":{file},"asLibrary":{as_library},{choice}"grant":{{"com.example.demo":{{"version":"{release}","key":"{key}","permissions":["play"]}}}}}}"#)
+}
+
+/// `cut_child` in a process of its own that ends at `point`: an install by its parameters, or a start alone (none).
+fn cut_at(home: &TempHome, point: &str, install: &str) -> Result<Option<i32>, String> {
+    let mut child = std::process::Command::new(std::env::current_exe().map_err(|e| e.to_string())?);
+    child.args(["--exact", "cut_child"]).env("OSCAIRN_DATA_HOME", &home.path).env("OSCAIRN_INSTALL_FAULT", format!("cut {point}"));
+    child.env("OSCAIRN_TEST_CUT", install);
+    let ended = child.output().map_err(|e| e.to_string())?;
+    if ended.status.code() != Some(86) {
+        eprintln!("{}", String::from_utf8_lossy(&ended.stdout));
+    }
+    Ok(ended.status.code())
+}
+
+/// Nothing by itself: cut_at runs it.
+#[test]
+fn cut_child() -> Result<(), String> {
+    let Ok(install) = std::env::var("OSCAIRN_TEST_CUT") else { return Ok(()) };
+    let mut session = Session::new(48000.0, 256)?;
+    if !install.is_empty() {
+        let r = call(&mut JsonRpc::new(), &mut session, "library.install", &install)?;
+        assert!(r.member("result").is_some(), "{r:?}");
+    }
+    Ok(())
+}
+
+/// The undo lists of installs that are not whole.
+fn undo_lists(home: &Path) -> Vec<PathBuf> {
+    let folders = fs::read_dir(home).into_iter().flatten().flatten().filter(|e| e.file_name().to_string_lossy().starts_with(".install-"));
+    folders.map(|e| e.path().join("undo.jsonl")).filter(|f| f.exists()).collect()
+}
+
+/// #877: the power goes at each point of an install, the first one or an update, locked or into the user's own storage: the
+/// next start has all of what was there before, also when it is cut itself, and after the last point all of the new.
+#[test]
+fn an_install_cut_short_is_taken_back_whole_at_the_next_start() -> Result<(), String> {
+    let _guard = ENV_LOCK.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    for (as_library, update) in [(true, false), (true, true), (false, false), (false, true)] {
+        let (home, mut session, mut rpc, _) = choice_session("cut")?;
+        let release = if update { "2.0.0" } else { "1.0.0" };
+        if update {
+            let r = call(&mut rpc, &mut session, "library.install", &install_params(&home.path.join("choice.olib"), "1.0.0", as_library))?;
+            assert!(r.member("result").is_some(), "{r:?}");
+        }
+        drop(session);
+        let install = install_params(&make_release(&home.path, "next", 0, release)?, release, as_library);
+        let before = everything(&home.path)?;
+        for point in ["assets", "builds", "libraries", "apps", "record"] {
+            let what = format!("cut after the {point}, as library: {as_library}, update: {update}");
+            assert_eq!(cut_at(&home, point, &install)?, Some(86), "{what}");
+            assert_ne!(everything(&home.path)?, before, "{what}: it was in the middle");
+            let lists = undo_lists(&home.path);
+            let [list] = lists.as_slice() else { return Err(format!("{what}: one undo list: {lists:?}")) };
+            oscairn_control::files::library::remove_stale_staging(&home.path);
+            assert_eq!(undo_lists(&home.path), lists, "{what}: the copies are still needed");
+            // A list held is of an install still running, in this process or another.
+            let held = fs::OpenOptions::new().read(true).append(true).open(list).map_err(|e| e.to_string())?;
+            held.try_lock().map_err(|e| e.to_string())?;
+            drop(Session::new(48000.0, 256)?);
+            assert_eq!(undo_lists(&home.path), lists, "{what}: a running install is left alone");
+            drop(held);
+            // The start that takes it back is cut too.
+            assert_eq!(cut_at(&home, "undo", "")?, Some(86), "{what}, then in the start");
+            // And the last line it was writing is only half there.
+            fs::OpenOptions::new().append(true).open(list).and_then(|mut f| std::io::Write::write_all(&mut f, br#"["folder","Libra"#)).map_err(|e| e.to_string())?;
+            drop(Session::new(48000.0, 256)?);
+            let after = everything(&home.path)?;
+            let differ: Vec<&String> = before.keys().chain(after.keys()).filter(|k| before.get(*k) != after.get(*k)).collect();
+            assert!(differ.is_empty(), "{what}: not as before: {differ:?}");
+        }
+        assert_eq!(cut_at(&home, "commit", &install)?, Some(86));
+        assert!(undo_lists(&home.path).is_empty(), "the install is whole");
+        let mut session = Session::new(48000.0, 256)?;
+        let after = everything(&home.path)?;
+        for made in ["Apps/com.example.demo@", "AssetLibraries/org.example.wave/", "Plugins/clap/org.example.synth@"] {
+            assert!(after.keys().any(|k| k.starts_with(&format!("{made}{release}"))), "{made}{release} stays");
+        }
+        let listed = call(&mut rpc, &mut session, "packages.installed", "{}")?;
+        let packages = as_array(listed.member("result").and_then(|r| r.member("packages")))?;
+        assert_eq!(as_str(packages.first().and_then(|p| p.member("version")))?, release);
+    }
+    Ok(())
+}
+
+/// A list that names a place outside the data folder is not followed, and its folder stays.
+#[test]
+fn an_undo_list_never_reaches_outside_the_data_folder() -> Result<(), String> {
+    let _guard = ENV_LOCK.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let home = TempHome::new("undo-outside")?;
+    let mine = home.path.join("data/mine.txt");
+    write_file(&mine, b"mine")?;
+    let data = home.path.join("data/home");
+    std::env::set_var("OSCAIRN_DATA_HOME", &data);
+    for (n, line) in [r#"["file","../mine.txt","",""]"#.to_owned(), format!(r#"["file",{},"",""]"#, json::quote(&mine.to_string_lossy())), "no list".to_owned()].iter().enumerate() {
+        let list = data.join(format!(".install-1-{n}/undo.jsonl"));
+        write_file(&list, format!("{line}\n").as_bytes())?;
+        drop(Session::new(48000.0, 256)?);
+        assert!(mine.is_file() && list.is_file(), "{line}");
+    }
     Ok(())
 }

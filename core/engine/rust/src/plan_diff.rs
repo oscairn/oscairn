@@ -86,7 +86,7 @@ impl Reader<'_> {
             notes: self.list(|r| Some(NoteEdge { from: r.u32()?, to: r.u32()?, route: r.u32()?, zones: r.u32()?, part: r.u32()?, draining: r.bool()? }))?,
             mappings: self.list(|r| Some(Mapping { source: r.u32()?, lane: r.u32()?, target: r.u32()?, param: r.u32()? }))?,
             controls: self.list(|r| {
-                Some(ControlLane { source: r.u32()?, lane: r.u32()?, targets: r.list(|r| Some(ControlTarget { target: r.u32()?, param: r.u32()? }))? })
+                Some(ControlLane { source: r.u32()?, lane: r.u32()?, targets: r.list(|r| Some(ControlTarget { target: r.u32()?, param: r.u32()?, yields: false }))? })
             })?,
             taps: self.list(Self::u32)?,
             harmonies: self.list(|r| r.list(Self::u32))?,
@@ -426,7 +426,7 @@ fn random_input(rng: &mut Rng) -> Input {
         if rng.chance(50) {
             mappings.insert((source, lane), Mapping { source, lane, target, param });
         } else {
-            controls.entry((source, lane)).or_default().targets.push(ControlTarget { target, param });
+            controls.entry((source, lane)).or_default().targets.push(ControlTarget { target, param, yields: false });
         }
         let c = controls.entry((source, lane)).or_default();
         c.source = source;

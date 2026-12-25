@@ -55,6 +55,8 @@ export global SetlistState {
     // (a row is `columns` slots in a grid, one in a list); the screen sets the view's height here, Rust the offset.
     in property <int> offset;
     in-out property <int> rows-view: 1000;
+    // A finger is dragging the slots: none is dropped from the model meanwhile (setlist.rs `update_held`).
+    in-out property <bool> held;
     callback scrolled(int); // a finger drag or the scroll bar asks for the view at an offset, in thousandths of a row
     callback tapped-slot(int);
     callback tapped-stop(int);
@@ -359,6 +361,7 @@ export component Setlist inherits Rectangle {
                         self.armed = false;
                         self.dragging = false;
                         root.dz-on = false;
+                        SetlistState.held = false;
                     }
                 }
                 moved => {
@@ -369,7 +372,7 @@ export component Setlist inherits Rectangle {
                         }
                     }
                     if (self.dragging) {
-                        if (!root.dz-on) { root.dz-on = true; root.dz-off0 = SetlistState.offset; }
+                        if (!root.dz-on) { root.dz-on = true; SetlistState.held = true; root.dz-off0 = SetlistState.offset; }
                         let target = max(0, min(root.rows-total * 1000 - root.view, root.dz-off0 + round((self.press-y - (self.absolute-position.y + self.mouse-y)) / root.pitch * 1000)));
                         if (target != SetlistState.offset) { SetlistState.scrolled(target); }
                     }

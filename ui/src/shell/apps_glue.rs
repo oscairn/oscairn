@@ -25,16 +25,27 @@ pub(super) fn post(p: &Post, e: Event<Request>) {
 }
 
 impl App {
-    /// Sends the Library's requests for apps.
+    /// Sends the Library's requests for apps; one that could not be seen here is not started, and the Library says so.
     pub(super) fn send_to_apps(&mut self) {
         for (app, action, argument, token) in std::mem::take(&mut self.library.to_apps) {
+            if self.no_screen() || !app.draws_on(self.surface()) {
+                self.app_answered(&json!({"token": token, "error": "it cannot be shown here"}));
+                continue;
+            }
             self.ask_app(app, action, &argument, token);
         }
     }
 
     #[cfg(unix)]
     pub(super) fn ask_app(&mut self, app: crate::apps::Manifest, action: &str, argument: &str, token: u64) {
+        let surface = self.surface();
         let host = self.apps_host.get_or_insert_with(|| {
+            // One app may ask another through the host, which starts it: only among those that can be shown here.
+            let registry = move || {
+                let mut r = crate::apps::Registry::found();
+                r.apps.retain(|m| m.draws_on(surface));
+                r
+            };
             let (p, r, o) = (self.post.clone(), self.post.clone(), self.post.clone());
             let answered = move |token, answer: crate::apps::host::Answer| {
                 let params = match answer {
@@ -49,7 +60,7 @@ impl App {
             let offer = move |offer: crate::apps::host::Offer| {
                 post(&o, Event::Notification { method: OFFER.into(), params: json!({"app": offer.app, "name": offer.name, "reason": offer.reason}) });
             };
-            crate::apps::host::Host::start(self.socket.clone(), crate::settings::data_dir(), crate::apps::Registry::found, answered, stopped, offer)
+            crate::apps::host::Host::start(self.socket.clone(), crate::settings::data_dir(), registry, answered, stopped, offer)
         });
         host.ask(app, action, argument, token);
     }
@@ -74,6 +85,12 @@ impl App {
     #[cfg(unix)]
     pub(super) fn surfaces(&mut self, params: &Value) {
         self.compositor.front = params["front"].as_u64().and_then(|n| u32::try_from(n).ok()).unwrap_or(0);
+        self.compositor.windows = crate::compositor::windows(params);
+        // Its process, for the out-of-memory order (0: this UI, or not known).
+        let shown = params["apps"].as_array().into_iter().flatten().find(|a| a["id"].as_u64() == Some(self.compositor.front.into()));
+        if let Some(host) = &self.apps_host {
+            host.front(shown.and_then(|a| u32::try_from(a["pid"].as_u64()?).ok()).unwrap_or(0));
+        }
         self.home.set_open(crate::compositor::apps(params));
         self.tell_bar();
         self.show_home();

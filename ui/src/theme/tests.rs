@@ -594,3 +594,16 @@ fn no_screen_hardcodes_what_the_theme_sets() {
     }
     assert!(checked >= 9, "the screens were read");
 }
+
+/// RUSTSEC-2026-0650: serde_json before 1.0.157, with its `raw_value` feature on (any crate in the build can turn it on),
+/// read documents nested as text in one another past the end of the stack. As deep as a theme's 16 KiB allow, on a small stack.
+#[test]
+fn a_theme_nested_past_the_stack_is_refused_not_a_crash() {
+    let deeper = |inner: &String| {
+        let text = format!("{}{inner}{}", "[".repeat(120), "]".repeat(120)).replace('\\', "\\u005c").replace('"', "\\u0022");
+        Some(format!(r#"{{"$serde_json::private::RawValue":"{text}"}}"#)).filter(|t| t.len() <= 16384)
+    };
+    let deep = std::iter::successors(Some("1".to_string()), deeper).last().unwrap();
+    let read = std::thread::Builder::new().stack_size(256 << 10).spawn(move || ThemeData::parse(&deep).is_err()).unwrap().join();
+    assert!(read.unwrap());
+}

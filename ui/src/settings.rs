@@ -104,7 +104,7 @@ pub fn dismiss_keyboard_hint() -> std::io::Result<()> {
         return Ok(());
     }
     std::fs::create_dir_all(&dir)?;
-    std::fs::write(dir.join("keyboard.txt"), format!("hint dismissed\n{rest}"))
+    crate::settings_look::write_atomic(&dir.join("keyboard.txt"), &format!("hint dismissed\n{rest}"))
 }
 
 /// How the Library and the sound chooser list: library-view.txt, which the JUCE app's library pane keeps beside the theme choice
@@ -132,7 +132,7 @@ pub fn keep_library_view(compact: bool, pills: bool) -> std::io::Result<()> {
     }
     let Some(dir) = config_dir() else { return Ok(()) };
     std::fs::create_dir_all(&dir)?;
-    std::fs::write(dir.join("library-view.txt"), library_view_text(compact, pills))
+    crate::settings_look::write_atomic(&dir.join("library-view.txt"), &library_view_text(compact, pills))
 }
 
 /// In the tests every thread has its own library view, not the file in the one folder the tests share (they run side by side and
@@ -171,7 +171,7 @@ pub fn routing_collapsed() -> bool {
 pub fn keep_routing_collapsed(collapsed: bool) {
     let Some(dir) = config_dir() else { return };
     if std::fs::create_dir_all(&dir).is_ok() {
-        let _ = std::fs::write(dir.join("routing-view.txt"), if collapsed { "collapsed\n" } else { "expanded\n" });
+        let _ = crate::settings_look::write_atomic(&dir.join("routing-view.txt"), if collapsed { "collapsed\n" } else { "expanded\n" });
     }
 }
 

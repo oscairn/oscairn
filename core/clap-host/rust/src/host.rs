@@ -1184,6 +1184,9 @@ unsafe fn strnlen(p: *const c_char, most: usize) -> usize {
 unsafe extern "C" fn preset_error(h: *const clap_host, _: u32, _: *const c_char, _: *const c_char, _: i32, message: *const c_char) {
     // SAFETY: as is_main; the message the plugin's NUL-terminated string, or null.
     let (s, why) = unsafe { (me(h), (!message.is_null()).then(|| CStr::from_ptr(message))) };
+    if !is_main_of(&s) {
+        return; // message is the main thread's own
+    }
     s.message.set(match why {
         None => "Preset not loaded".into(),
         Some(why) => format!("Preset not loaded: {}", why.to_string_lossy()),
@@ -1191,7 +1194,10 @@ unsafe extern "C" fn preset_error(h: *const clap_host, _: u32, _: *const c_char,
 }
 unsafe extern "C" fn preset_loaded(h: *const clap_host, _: u32, _: *const c_char, _: *const c_char) {
     // SAFETY: as is_main.
-    unsafe { me(h) }.message.with(String::clear)
+    let s = unsafe { me(h) };
+    if is_main_of(&s) {
+        s.message.with(String::clear)
+    }
 }
 unsafe extern "C" fn gui_hints_changed(h: *const clap_host) {
     // SAFETY: as is_main.
@@ -2692,13 +2698,7 @@ fn service_inner(s: H) -> R<()> {
         deactivate(s);
         activate(s)?;
     } else if flags & CLAP_PARAM_RESCAN_VALUES != 0 {
-        let get = s.params.get().expect("a plugin asking for a rescan of values has the params table").get_value;
-        for i in 0..s.param_info.with(|v| v.len()) {
-            let mut value = 0.0;
-            if p.call(get, (s.param_info.with(|v| v[i].id), &mut value)) && value.is_finite() {
-                s.param_values.with(|v| f64_store(&v[i], value));
-            }
-        }
+        read_values(&s); // nothing for a plugin that asks for it without the params table
         s.value_rescans.fetch_add(1, Release);
     }
     // While the plugin is processing, process() performs requested flushes on the audio thread. Otherwise flush here,
@@ -3579,5 +3579,31 @@ mod asset_reference_tests {
             assert!(result.is_err(), "NUL reached the store: {result:?}");
         }
         assert!(resolve_store_asset(&assets, "", "ok/path", "").is_ok());
+    }
+}
+#[cfg(test)]
+mod preset_tests {
+    use super::*;
+
+    // A plugin that says how a preset load went from a thread of its own (against CLAP) does not touch the main thread's message.
+    #[test]
+    fn a_preset_answer_from_another_thread_is_dropped() {
+        let s = Host::create();
+        assert!(main(&s));
+        let h = std::ptr::addr_of!(s.host) as usize;
+        let say = move |error: bool| {
+            let h = h as *const clap_host;
+            // SAFETY: the host made above, freed after the last call.
+            unsafe { if error { preset_error(h, 0, null(), null(), 0, c"no such file".as_ptr()) } else { preset_loaded(h, 0, null(), null()) } }
+        };
+        std::thread::spawn(move || say(true)).join().unwrap();
+        assert_eq!(s.message.with(|m| m.clone()), "");
+        say(true);
+        std::thread::spawn(move || say(false)).join().unwrap();
+        assert_eq!(s.message.with(|m| m.clone()), "Preset not loaded: no such file");
+        say(false);
+        assert_eq!(s.message.with(|m| m.clone()), "");
+        // SAFETY: Host::create's, its last use.
+        drop(unsafe { Box::from_raw(s.ptr()) });
     }
 }

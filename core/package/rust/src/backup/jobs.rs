@@ -76,7 +76,7 @@ pub fn call(home: &Path, method: &str, p: &Value) -> Result<Value, Value> {
         let (state, error, reason, result) = match &*lock(&job.ended) {
             None => ("running", String::new(), "", Value::Null),
             Some(Ok(v)) => ("done", String::new(), "", v.clone()),
-            Some(Err(Error::Cancelled)) => ("cancelled", String::new(), "", Value::Null),
+            Some(Err(Error::Canceled)) => ("canceled", String::new(), "", Value::Null),
             Some(Err(e @ Error::Passphrase)) => ("failed", e.to_string(), "passphrase", Value::Null),
             Some(Err(e)) => ("failed", e.to_string(), "", Value::Null),
         };

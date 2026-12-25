@@ -556,3 +556,33 @@ fn the_panel_reader_reattaches_and_resets_like_the_cpp() {
     assert_eq!(count_log(&logs_guard, "ended; attaching again"), 2);
     assert_eq!(count_log(&logs_guard, "at once"), 1);
 }
+
+// The holder went with a pad held: no release will come over the next connection, so the reader lets go itself.
+#[test]
+fn a_switch_held_when_the_holder_goes_is_let_go() {
+    let path = recorded::folder("panel-reader-held");
+    let path_text = path.to_str().expect("the temporary path is UTF-8").to_string();
+    let _ = std::fs::remove_file(&path);
+    let map = shipped_map();
+    let (pad, button, button_up) = (message(&map, Kind::SwitchOn, 101, 0), message(&map, Kind::SwitchOn, 86, 0), message(&map, Kind::SwitchOff, 86, 0));
+    let events = Arc::new(Mutex::new(Vec::<PanelEvent>::new()));
+    let sink_events = Arc::clone(&events);
+    let listener = UnixListener::bind(&path).expect("binds the stand-in holder");
+    let reader = PanelReader::from_socket(path_text, map, move |e| sink_events.lock().unwrap().push(e), |_| {}, None);
+    let (mut holder, _) = listener.accept().expect("accepts the reader");
+    holder.write_all(&[pad, button, button_up].concat()).expect("writes the presses");
+    assert!(wait_events(&events, 3), "the presses arrive");
+    drop(holder);
+    assert!(wait_events(&events, 4), "the held pad is let go when the holder goes");
+    // The next holder: nothing more is let go when it goes too.
+    let (again, _) = listener.accept().expect("accepts the reader's reattach");
+    drop(again);
+    let (_third, _) = listener.accept().expect("accepts the reader once more");
+    drop(reader);
+    let _ = std::fs::remove_file(&path);
+    let said: Vec<_> = events.lock().unwrap().iter().map(|e| (e.control.clone(), e.kind, e.input.value)).collect();
+    assert_eq!(
+        said,
+        [("pad:1".to_string(), Kind::SwitchOn, 1.0), ("button:1".to_string(), Kind::SwitchOn, 1.0), ("button:1".to_string(), Kind::SwitchOff, 0.0), ("pad:1".to_string(), Kind::SwitchOff, 0.0)]
+    );
+}

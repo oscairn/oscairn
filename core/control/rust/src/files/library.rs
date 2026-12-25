@@ -260,6 +260,18 @@ fn entries(folder: &Path) -> Vec<PathBuf> {
     std::fs::read_dir(folder).map(|r| r.flatten().map(|e| e.path()).collect()).unwrap_or_default()
 }
 
+/// A saved item a crash left set aside (versions::replace_folder), put back where nothing took its place.
+fn restore_set_aside(folder: &Path) {
+    for old in entries(folder) {
+        let name = name_of(&old);
+        let Some(item) = name.strip_prefix('.').and_then(|n| n.strip_suffix(".old")).filter(|n| !n.is_empty()) else { continue };
+        let item = folder.join(item);
+        if real_dir(&old) && std::fs::symlink_metadata(&item).is_err() {
+            let _ = std::fs::rename(&old, &item);
+        }
+    }
+}
+
 // A directory itself, not a link to one: package folders are never followed out of the data folder.
 fn real_dir(path: &Path) -> bool {
     std::fs::symlink_metadata(path).is_ok_and(|m| m.is_dir())
@@ -1038,6 +1050,9 @@ impl Library {
             if !is_dir(folder) {
                 continue;
             }
+            if library.is_empty() {
+                restore_set_aside(folder);
+            }
             for entry in entries(folder) {
                 let manifest = entry.join(&t.document);
                 // Hidden folders are a save in progress or one left by a crash.
@@ -1355,29 +1370,37 @@ impl Library {
             };
             Ok((favorites, recent, hidden, colors, folders))
         };
-        // none yet, or not readable: none
-        (self.favorites, self.recent, self.hidden_tags, self.tag_colors, self.folders) = read().unwrap_or_default();
+        // none yet, or not readable: none, the file kept aside as the next change writes over it
+        (self.favorites, self.recent, self.hidden_tags, self.tag_colors, self.folders) = read().unwrap_or_else(|_| {
+            let _ = std::fs::rename(self.cache.join("user.json"), self.cache.join("user.damaged.json"));
+            Default::default()
+        });
     }
 
     fn write_user(&self) -> Result<(), String> {
         let colors: Vec<String> = self.tag_colors.iter().map(|(t, c)| format!("{}:{}", quote(t), quote(c))).collect();
-        super::write_atomically(
-            &self.cache.join("user.json"),
-            &format!(
-                "{{\"favorites\":{},\"recent\":{},\"hiddenTags\":{},\"tagColors\":{{{}}},\"folders\":{}}}\n",
-                list(&self.favorites),
-                list(&self.recent),
-                list(&self.hidden_tags),
-                colors.join(","),
-                list(&self.folders)
-            ),
-        )
+        let text = format!(
+            "{{\"favorites\":{},\"recent\":{},\"hiddenTags\":{},\"tagColors\":{{{}}},\"folders\":{}}}\n",
+            list(&self.favorites),
+            list(&self.recent),
+            list(&self.hidden_tags),
+            colors.join(","),
+            list(&self.folders)
+        );
+        if text.len() as u64 > MAX_FILE {
+            return Err("too many favorites, tags and folders to keep".to_owned()); // read_user would not take it back
+        }
+        super::write_atomically(&self.cache.join("user.json"), &text)
+    }
+
+    pub(crate) fn type_file(&self, t: &ItemType) -> PathBuf {
+        self.home.join("Types").join(&t.owner).join(format!("{}.json", t.id))
     }
 
     /// A type a package declares (RFC 0023 step 3), kept as Types/<package ID>/<type ID>.json and
     /// known from now on.
     pub fn install_type(&mut self, t: ItemType, manifest: &[u8]) -> Result<(), String> {
-        super::write_atomically_bytes(&self.home.join("Types").join(&t.owner).join(format!("{}.json", t.id)), manifest)?;
+        super::write_atomically_bytes(&self.type_file(&t), manifest)?;
         remove_item_type(&mut self.types, &t.id); // a new version of it from the same package
         add_item_type(&mut self.types, t)
     }
@@ -1463,9 +1486,12 @@ fn walk(root: &Path, walked: &mut usize, visit: &mut dyn FnMut(&Path)) -> bool {
     true
 }
 
+/// In an install's staging folder while the install is not whole: what to take back (session/install_undo.rs).
+pub(crate) const UNDO_LIST: &str = "undo.jsonl";
+
 /// Folders an install, export or move left in `home` (".install-<pid>-...", ".export-", ".move-")
 /// by a process that is gone are removed, and those of another form older than a day; one of a
-/// process still running never. Only real folders directly in `home`; links are not followed.
+/// process still running never, nor one whose undo list still needs its copies (session/install_undo.rs). Only real folders directly in `home`; links are not followed.
 /// And the package downloads (".download", RFC 0050) nothing has been added to for 7 days.
 pub fn remove_stale_staging(home: &Path) {
     let downloads = home.join(".download");
@@ -1480,7 +1506,7 @@ pub fn remove_stale_staging(home: &Path) {
             continue;
         }
         // a real folder, never a link's target
-        if !std::fs::symlink_metadata(&entry).is_ok_and(|m| m.is_dir()) {
+        if !std::fs::symlink_metadata(&entry).is_ok_and(|m| m.is_dir()) || entry.join(UNDO_LIST).exists() {
             continue;
         }
         // stagingFolder's: its process's ID. Any other form (an older build's): only once over a day old.
@@ -1507,9 +1533,10 @@ pub(crate) fn reserved_name(component: &str) -> bool {
 }
 
 /// A new folder name in the data folder for an install's or export's unpacked files (`kind`
-/// "install" or "export"): ".<kind>-<this process's ID>-<random>", nothing made yet.
+/// "install" or "export"): ".<kind>-<this process's ID>-<random>", nothing made yet. One number, as every character
+/// counts under Windows' MAX_PATH: a staged file's path has two 64-digit names below it.
 pub fn staging_folder(kind: &str) -> Result<PathBuf, String> {
-    Ok(super::data_home()?.join(format!(".{kind}-{}-{}{}", std::process::id(), random(), random())))
+    Ok(super::data_home()?.join(format!(".{kind}-{}-{}", std::process::id(), random())))
 }
 
 /// Whether the wall clock is known to be right (RFC 0035's time state): OSCAIRN_TIME says "known"
@@ -1583,6 +1610,14 @@ mod folder_name_tests {
     #![allow(clippy::unwrap_used)]
     use super::*;
     use crate::files::item_types::built_in;
+
+    #[test]
+    fn a_staging_folder_s_name_is_short_for_windows_paths() {
+        let folder = staging_folder("install").unwrap();
+        let random = name_of(&folder).strip_prefix(&format!(".install-{}-", std::process::id())).unwrap().to_owned();
+        assert!((1..=10).contains(&random.len()) && random.bytes().all(|c| c.is_ascii_digit()), "{random}");
+        assert_ne!(folder, staging_folder("install").unwrap(), "each its own");
+    }
 
     #[test]
     fn a_new_folder_s_name_is_one_every_platform_can_hold() {

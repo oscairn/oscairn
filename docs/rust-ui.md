@@ -51,7 +51,8 @@ How (a) works:
   not a workspace: one program. Screens are modules of it.
 - `ui/vendor/i-slint-backend-linuxkms-1.18.1`: Slint's KMS backend, vendored with a frame cap,
   frame statistics and two display buffers in place of three (with three every frame was painted
-  whole on a device), through `[patch.crates-io]`; its README says where it came from and what
+  whole on a device), through `[patch.crates-io]`; `ui/vendor/i-slint-renderer-software-1.18.1`: its software renderer, with a
+  fix for texts that stopped repainting (#829). `ui/vendor/README.md` says where they came from and what
   changed.
 - Backends: Slint's ordinary windowed backend (winit) on macOS and Linux desktops, so the same
   screens run on a computer; for a device, the cargo feature `kms`: winit on Wayland, as the client
@@ -66,7 +67,8 @@ How (a) works:
   `oscairn` package with `BR2_PACKAGE_OSCAIRN_UI` (on in `oscairn_fantom_bundle_defconfig`). It
   links the bundle's own `libxkbcommon` (Buildroot's package, MIT/X11, new to the bundle, which
   the option selects), opens `libwayland-client` (MIT, selected too) in the compositor, and links `libinput` (MIT), `libudev` (eudev, LGPL-2.1+) and `fontconfig` (the
-  fontconfig license), already in the bundle for X, and nothing of a GPU.
+  fontconfig license), and nothing of a GPU or of X.org; the keymaps it reads are `xkeyboard-config`'s
+  (MIT), which the option selects too.
   Its crates are the `oscairn-ui-crates` package: every crate `ui/Cargo.lock` and the other
   locks the image builds from name (`ui/compositor`, `hosts/audio-device`, `core`, the MIDI monitor; 618), each a Buildroot extra download from crates.io checked
   against the lock's own checksum in the package's `.hash`, unpacked as a cargo directory source;
@@ -164,7 +166,8 @@ area, directly left of the meters, in the cursor's same order (after the title);
 Without touch: Back is the bar's first cursor stop and the open apps the second, and Cancel (Escape; a device's back button, `cancel` in its panel
 map, which the engine counts in `controllers`' `navigation`) is Back in one step from anywhere on a screen, whatever the
 screen's cursor or a value being changed is doing; a menu, a keyboard or a dropdown over the screen takes the Cancel
-first. Back goes one step up the path: out of a screen to the one it was opened from, up a level of the chain or the
+first. The bar is entered with the list's cursor left on its row, for the actions on that row, by the third pane's control
+(the FANTOM's CURSOR LEFT, at the last stop, and RIGHT, at the first) or Tab; moving up out of the top of a list enters it too. Back goes one step up the path: out of a screen to the one it was opened from, up a level of the chain or the
 sound chooser, closing the Part's list of devices. Each screen has the old header row's height (a touch target and a gap)
 for its content.
 
@@ -737,7 +740,7 @@ and the dial in its settings; Back goes from the pane to the column (the dial th
 following, and Confirm goes back in), and from the column to where the part was opened from. The bar's Move up and
 Move down (in More where the bar folds) move the chosen plugin one place along its chain: `parts.move` (with the split
 and lane inside one) then `graph.commit`, the moved tile kept chosen; the first plugin's Move up and the last one's
-Move down are greyed, as both are on PART, the sends and "+ Add". A plugin with a side audio input (#830) has Sidechain
+Move down are grayed, as both are on PART, the sends and "+ Add". A plugin with a side audio input (#830) has Sidechain
 there too: a menu of what feeds that input (`edit::Column::sidechain_menu`), ticked at what does now: None, each audio
 input of the device (a pair, or one channel of it) and each other part or bus before its fader, those the plugin feeds
 left out. The choice is `wires.disconnect` of what fed it and `wires.connect`, then one `graph.commit`; a source made in
@@ -936,6 +939,8 @@ whole and **Home's tile opens it** (the JUCE Library app and the `OSCAIRN_UI_LIB
   answering the dial. A Performance chosen meanwhile waits and replaces any waiting.
 - **A question over the screen** (`notice.rs`, `slint/notice.slint`): the JUCE app's alert window as a title, a wrapping
   message and buttons down a panel; the border cursor starts nowhere, a press chooses, Cancel closes with no choice.
+  A choice that must not be made by a press (`Notice::hold`, erasing everything) is held for three seconds instead, by a finger, Enter or the panel's
+  confirm button, and fills as it is; let go early or moved away from, it chooses nothing.
 - **Home's Library line** is the reference's ("5 instruments and effects · 24 Performances · 3 Sounds"): the shell asks
   `packages.installed` on connecting.
 - Tests: `src/tests/library*.rs` against `library_fake.rs`, a fake engine that answers as the real handlers do
@@ -1018,8 +1023,10 @@ An installed app ([RFC 0022](rfcs/0022-apps-and-requests.md)) has a tile among t
 with its own name and icon (`apps/icon.rs`: up to 64 KB of plain SVG shapes, colored by the theme; anything else in the file and
 the shell draws its own app icon). While Home shows, the engine's package records (`packages.json`) are looked at once a second and
 read only when they changed, so a tile comes when an install finishes and goes when the package is removed. An app that draws only
-elsewhere (its `surfaces` without this product's, `desktop` or `panel`) has none. Opening one starts it, or asks the running one to come forward (`app.open`); on a
-device the shell says it opens on a computer instead (#158: no app but the shell can use the screen there yet). An app that is
+elsewhere (its `surfaces` without this product's, `desktop` or `panel`) has none. Opening one starts it, or asks the running one to come forward (`app.open`), and
+under the compositor shows the window it has. On a
+device that needs [the compositor](#the-devices-compositor): where it does not run (the FANTOM by default), the tile says the app
+cannot be shown on this instrument yet, and nothing is started, by the Library's requests to apps (*Add to setlist*) neither. An app that is
 damaged, has no program for this system or did not start keeps its tile, marked with a quiet "!", and opening it says why.
 
 Home's own menu (the top bar's "More") has:
@@ -1143,16 +1150,20 @@ by the same option as the UI.
 - **An app** is any Wayland client of `$XDG_RUNTIME_DIR/wayland-0` (`/run/oscairn/wayland-0`, a folder only
   root can open) with an xdg-shell window; the apps the UI starts (`ui/src/apps/host.rs`) inherit its name
   as `WAYLAND_DISPLAY`. It gets the screen below the UI's top bar, and comes to the front with its first
-  picture. When it ends, the UI is there again.
+  picture, once: a window it opens later, or takes away and opens again, comes to the front by itself only over
+  its own, and otherwise waits as a tile on Home. When it ends, the UI is there again.
 - **The way back, without touch too.** EXIT on the panel (the Super key on a computer's keyboard), or a
   press on the top bar, brings the UI back; the app stays open as a tile at the end of Home, which
   brings it to the front again. A panel button mapped to `apps` brings the UI back with the
   [app switcher](#the-app-switcher) open. The panel's other navigation reaches the app in front as keys.
 - **What the UI and it say to each other** goes over a private socket the UI inherits
   (`OSCAIRN_COMPOSITOR_FD`, JSON, `ui/compositor/src/control.rs`): the top bar's height, the frame rate,
-  which window is in front, a key; and back, the open windows. No app has it.
+  which window is in front, a key; and back, the open windows, each with the process that opened it (as the kernel
+  says, not the app). By that, in the process group the UI started an app in, an installed app's own tile brings its
+  window to the front, and the app in front is ended after the others when memory runs out. No app has the socket.
 - **Clients are not trusted.** At most 32 windows and 32 clients; a client that breaks the protocol or cuts
-  its shared memory short is ended, and the rest run on.
+  its shared memory short is ended, and the rest run on. Of a hidden window's requests for a next frame the
+  latest 32 wait for it to be shown; older ones are answered at once, so none pile up.
 - **Not there yet:** popups are dismissed as they open, subsurfaces and buffer scales are not drawn, a
   sheet over the asker (RFC 0022) and X11 programs have no place, and no installed app draws a window yet:
   #390 brings the first plugin interfaces and the measurements on the FANTOM.

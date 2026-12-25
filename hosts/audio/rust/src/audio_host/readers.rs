@@ -38,9 +38,15 @@ impl Moves {
     #[cfg_attr(not(feature = "roland-fantom0"), allow(dead_code))]
     pub fn push(&self, moved: Move) {
         let mut queue = lock(&self.queue);
-        // The control thread is behind: a control's next move says it again; a pad's does not.
-        if queue.len() < 1024 || matches!(moved, Move::Pad(..)) {
-            queue.push(moved);
+        // The control thread is behind: a control's move takes the place of its last one queued, so where it came to rest
+        // (a pedal let go) is never lost; a pad's moves are all kept.
+        let last = match &moved {
+            Move::Control(name, ..) if queue.len() >= 1024 => queue.iter_mut().rev().find(|m| matches!(m, Move::Control(n, ..) if n == name)),
+            _ => None,
+        };
+        match last {
+            Some(last) => *last = moved,
+            None => queue.push(moved),
         }
         drop(queue);
         self.wake.wake();
@@ -80,5 +86,27 @@ mod tests {
         let queue = lock(&moves.queue);
         assert_eq!(queue.len(), 1025);
         assert!(matches!(queue.last(), Some(Move::Pad(3, false))));
+    }
+
+    // A pedal let go while the control thread is behind: its release is the last it says, and nothing says it again.
+    #[test]
+    fn a_control_thread_behind_keeps_where_each_control_came_to_rest() {
+        let moves = Moves::new(Arc::default());
+        let at = |value| ControlInput { kind: ControlInputKind::Absolute, value };
+        for _ in 0..1024 {
+            moves.push(Move::Control("fader:1".into(), at(0.5), None));
+        }
+        moves.push(Move::Control("pedal:1".into(), at(1.0), None));
+        moves.push(Move::Control("pedal:1".into(), at(0.0), None));
+        moves.push(Move::Control("fader:1".into(), at(0.25), None));
+        let queue = lock(&moves.queue);
+        let rest = |name: &str| {
+            queue.iter().rev().find_map(|m| match m {
+                Move::Control(n, input, _) if n == name => Some(input.value),
+                _ => None,
+            })
+        };
+        assert_eq!((rest("pedal:1"), rest("fader:1")), (Some(0.0), Some(0.25)));
+        assert_eq!(queue.len(), 1025, "one move more for each control, however long it is behind");
     }
 }

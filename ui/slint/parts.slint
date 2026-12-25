@@ -81,6 +81,8 @@ export global PartsState {
     in property <int> total;
     in property <int> offset;
     in property <length> shift;
+    // A finger is dragging the rows: none is dropped from the model meanwhile (setlist.rs `update_held`).
+    in-out property <bool> dragged;
     callback scrolled(int); // a drag or a tap on the scroll bar asks for the view at an offset, in thousandths of a pixel
     callback resized();
     callback open(int); // a row's part
@@ -202,6 +204,7 @@ component PartRow inherits Section {
         background: (data.draining ? Theme.accent : Theme.danger).with-alpha(Theme.wash-light);
     }
     TouchArea {
+        x: 0px; // else Slint centers it, and the words' left end takes no finger
         width: cells.info-x + cells.info-w + Theme.gap;
         pointer-event(e) => {
             if (e.button == PointerEventButton.left && e.kind == PointerEventKind.down) {
@@ -481,11 +484,11 @@ export component Parts inherits Rectangle {
     property <int> dz-off0: 0;
     property <length> dz-y0: 0px;
     function dz-move(dy: length) {
-        if (!root.dz-on) { root.dz-on = true; root.dz-off0 = PartsState.offset; root.dz-y0 = dy; }
+        if (!root.dz-on) { root.dz-on = true; PartsState.dragged = true; root.dz-off0 = PartsState.offset; root.dz-y0 = dy; }
         let target = max(0, min(PartsState.total * 1000 - root.view, root.dz-off0 + round((root.dz-y0 - dy) / 1px * 1000)));
         if (target != PartsState.offset) { PartsState.scrolled(target); }
     }
-    function dz-end() { root.dz-on = false; }
+    function dz-end() { root.dz-on = false; PartsState.dragged = false; }
     changed list-height => { PartsState.area-height = list-height; PartsState.resized(); }
     changed row-height => { PartsState.row-pitch = row-height + gap; PartsState.slack = gap; PartsState.resized(); }
     changed heading-height => { PartsState.heading-pitch = heading-height + gap; PartsState.resized(); }

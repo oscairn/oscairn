@@ -267,10 +267,10 @@ fn the_right_knob_keeps_the_cursor_in_view_in_every_list() {
     }
 }
 
-// RFC 0052: items whose plugin's package is not installed have a tab of their own while there are some, greyed, with why, and
+// RFC 0052: items whose plugin's package is not installed have a tab of their own while there are some, grayed, with why, and
 // read-only; a folder indexed in place is read-only too but not one of them. With the plugin installed the tab goes.
 #[test]
-fn items_whose_plugin_is_not_installed_are_listed_greyed() {
+fn items_whose_plugin_is_not_installed_are_listed_grayed() {
     let voicing = |id: &str, name: &str| {
         let mut i = stored("org.example.organ.voicing", id, name).tags(&["organ"]).locked("friend");
         i.read_only = true;
@@ -282,7 +282,7 @@ fn items_whose_plugin_is_not_installed_are_listed_greyed() {
     items.extend([voicing("v1", "Old Organ"), voicing("v2", "Old"), in_place]);
     let mut r = Rig::new(items);
     assert_eq!(tabs(r.ui()), ["Performances", "Sounds", "Inactive items"]);
-    assert!(rows(r.ui()).iter().all(|r| !r.off), "a Performance is not greyed, locked or not");
+    assert!(rows(r.ui()).iter().all(|r| !r.off), "a Performance is not grayed, locked or not");
     // By the dial: up from the first row to the tabs, along to the third, a press.
     r.act(Action::Move { pane: None, by: 1 });
     r.act(Action::Move { pane: None, by: -1 });
@@ -291,7 +291,7 @@ fn items_whose_plugin_is_not_installed_are_listed_greyed() {
     assert_eq!(labels(r.ui()), ["Old", "Old Organ"]);
     assert_eq!(footer(r.ui()).1, "Inactive items 1–2 of 2");
     for row in rows(r.ui()) {
-        assert!(row.off, "greyed");
+        assert!(row.off, "grayed");
         assert_eq!((row.value.as_str(), row.accessible.to_string()), ("Needs the plugin, not installed  ·  organ", format!("{}, Needs the plugin, not installed", row.label)));
     }
     let organ = r.side().into_iter().find(|s| s.label == "organ").expect("the items' tag");

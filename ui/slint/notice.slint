@@ -29,6 +29,12 @@ export global NoticeState {
     callback scrolled(int); // a drag or a tap on the scroll bar asks for the view's offset, in thousandths of a choice
     callback resized(); // the window's size changed: the view reshown
     callback tapped(int);
+    // The choice that is held for hold-time, not tapped (-1: none), and whether it is held now.
+    in property <int> hold: -1;
+    in property <bool> holding;
+    in property <duration> hold-time;
+    callback pressed();
+    callback released();
     callback close();
 }
 
@@ -139,17 +145,26 @@ export component Notice inherits SubWindow {
                     text: choice;
                     clicked => { NoticeState.tapped(i); }
                 }
+                if NoticeState.hold == i: Rectangle {
+                    x: 0;
+                    width: NoticeState.holding ? parent.width : 0px;
+                    border-radius: Theme.button-radius(parent.height);
+                    background: Theme.danger.with-alpha(0.4);
+                    animate width { duration: NoticeState.holding ? NoticeState.hold-time : 0ms; }
+                }
                 TouchArea {
                     pointer-event(e) => {
                         if (e.button == PointerEventButton.left && e.kind == PointerEventKind.down) {
                             parent.press-y = self.absolute-position.y + self.mouse-y;
                             parent.armed = true;
                             parent.dragging = false;
+                            if (NoticeState.hold == i) { NoticeState.pressed(); }
                         } else if (e.kind == PointerEventKind.up || e.kind == PointerEventKind.cancel) {
                             if (parent.armed && !parent.dragging && e.kind == PointerEventKind.up) {
                                 NoticeState.tapped(i);
                             }
                             parent.armed = false;
+                            NoticeState.released();
                             parent.dragging = false;
                             root.dz-end();
                         }
@@ -159,6 +174,7 @@ export component Notice inherits SubWindow {
                             let dy = self.absolute-position.y + self.mouse-y - parent.press-y;
                             if (dy < -Theme.scroll-drag-threshold || dy > Theme.scroll-drag-threshold) {
                                 parent.dragging = true;
+                                NoticeState.released();
                             }
                         }
                         if (parent.dragging) {

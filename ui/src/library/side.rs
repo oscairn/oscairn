@@ -200,7 +200,6 @@ impl Screen {
         let page: Vec<(usize, &Cell)> = cells.iter().enumerate().filter(|(_, c)| c.top + c.h > off && c.top < off + view).collect();
         let per = page.iter().map(|(_, c)| c.line).collect::<std::collections::BTreeSet<_>>().len().max(1);
         self.side_cursor = Cursor { at, count: n, per_page: per, ..self.side_cursor };
-        self.side_page = page.first().map_or(n, |(i, _)| *i);
         let (focus, at) = (self.side_focus, at);
         let shown: Vec<SettingData> = page.iter().map(|(i, c)| SettingData { cursor: focus && at == Some(*i), ..c.data.clone() }).collect();
         let geo: Vec<SideGeo> = page.iter().map(|(_, c)| SideGeo { line: c.line as i32, x: c.x, w: c.w, y: c.top - off, h: c.h }).collect();
@@ -345,12 +344,14 @@ impl Screen {
         self.query();
     }
 
-    /// A touch on entry `row` of the view: the cursor drops, the entry is chosen.
-    pub fn side_tap(&mut self, row: i32) {
+    /// A touch on the view at (`x`, `y`): the cursor drops, the entry there is chosen; a gap between two is none.
+    pub fn side_tap(&mut self, x: f32, y: f32) {
+        let y = y + self.side_off;
+        let Some(at) = self.side_cells().iter().position(|c| (c.x..c.x + c.w).contains(&x) && (c.top..c.top + c.h).contains(&y)) else { return };
         self.tab_at = None;
         self.side_focus = false;
         self.b.cursor = self.b.cursor.clear();
-        self.side_press(self.side_page + row.max(0) as usize);
+        self.side_press(at);
         self.show();
     }
 

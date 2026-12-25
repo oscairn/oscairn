@@ -205,6 +205,12 @@
         "headphones": {
           "type": "boolean"
         },
+        "usbInput": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256,
+          "description": "The input a connected computer's USB audio arrives on, named as device's name is (on Linux the USB gadget's ALSA address): stereo, played to the main outputs, or by a Performance that routes it. Only for a product with midi.usbDevice. Absent: none"
+        },
         "device": {
           "type": "object",
           "description": "The audio device the engine opens instead of the default, and which of its channels Oscairn plays and records on; channels not mapped are kept silent. Absent: the default device, stereo out on its first two channels",

@@ -71,10 +71,7 @@ pub fn read_signatures(file: &Path) -> Result<Vec<Signature>, String> {
 /// A `.sig` file: the list, written beside it first and moved over it.
 pub fn write_signatures(file: &Path, list: &[Signature]) -> Result<(), String> {
     let text = format!("[{}]\n", list.iter().map(json).collect::<Vec<_>>().join(","));
-    let name = file.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-    let partial = file.parent().unwrap_or(Path::new("")).join(format!(".{name}.partial"));
-    std::fs::write(&partial, text).map_err(|_| format!("cannot write {}", file.display()))?;
-    std::fs::rename(&partial, file).map_err(|e| format!("cannot write {}: {e}", file.display()))
+    super::write_atomically(file, &text)
 }
 
 /// A file only this user may read and write, made new: none when it cannot be made (it may exist

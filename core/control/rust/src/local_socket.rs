@@ -1605,6 +1605,9 @@ impl LocalServer {
                         asker.notice("apps.answered", &format!(r#"{{"request":{req_id},"result":""}}"#), "");
                     }
                 }
+                for rpc in s.peers.iter_mut().filter(|p| !p.stream.is_open()).filter_map(|p| p.rpc.as_mut()) {
+                    rpc.release_notes(session);
+                }
                 let gone = s.clock();
                 let mut new_apps_gone = Vec::new();
                 let mut new_launches_gone = Vec::new();
@@ -2103,6 +2106,31 @@ mod tests {
         assert_eq!(read(&fd).lines().count(), MAX_REQUESTS_PER_TICK, "one poll answers a client's first MAX_REQUESTS_PER_TICK");
         server.poll(&mut s, 0);
         assert_eq!(read(&fd).lines().count(), 4, "and the next the rest");
+    }
+
+    // A UI that dies with a key of its on-screen piano held sends no note off: its connection's end is the release.
+    #[test]
+    fn a_client_gone_lets_go_of_its_notes() {
+        let (mut server, mut s) = (LocalServer::new(), session());
+        let mut audio = s.take_audio().unwrap();
+        let mut block = || {
+            let (mut left, mut right) = ([0.0f32; 64], [0.0f32; 64]);
+            assert!(audio.process(&[left.as_mut_ptr(), right.as_mut_ptr()], 64));
+        };
+        let ((gone_end, gone), (stays_end, stays)) = (pair(), pair());
+        server.adopt(gone_end);
+        server.adopt(stays_end);
+        let note = |id: u32, on: bool, key: u32| format!(r#"{{"jsonrpc":"2.0","id":{id},"method":"notes.send","params":{{"on":{on},"key":{key}}}}}{}"#, "\n");
+        send(&gone, (note(1, true, 60) + &note(2, true, 62) + &note(3, false, 62)).as_bytes());
+        send(&stays, note(1, true, 64).as_bytes());
+        server.poll(&mut s, 0);
+        block();
+        assert_eq!(s.held_notes(), [(0, vec![60, 64])]);
+        drop(gone);
+        server.poll(&mut s, 0);
+        block();
+        assert_eq!((server.clients(), s.held_notes()), (1, vec![(0, vec![64])]), "its held key is let go, the other client's is not");
+        drop(stays);
     }
 
     #[test]

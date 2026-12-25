@@ -239,7 +239,7 @@ impl Screen {
         self.go(Step::Save);
     }
 
-    pub(super) fn save_cancelled(&mut self) {
+    pub(super) fn save_canceled(&mut self) {
         self.say("");
         self.finished();
     }

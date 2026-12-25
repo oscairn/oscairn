@@ -7,7 +7,7 @@ scan helper, the Rust UI `oscairn-ui`, bundled plugins, the Setlist and Settings
 `DAW Plugins/` ([the DAW plugin](#the-daw-plugin)) and `Licenses/`; and one tarball for each Linux CPU, `oscairn-<version>-linux-x86_64.tar.gz` and
 `oscairn-<version>-linux-arm64.tar.gz` ([below](#the-linux-tarball)), each with the
 [preinstalled packages](#preinstalled-packages), and the FANTOM-0's bundle
-([below](#the-fantom-0-bundle)); the [release workflow](#run-the-release-workflow) builds them, with a
+([below](#the-fantom-0-bundle)) and [USB installer](#the-fantom-0s-usb-installer); the [release workflow](#run-the-release-workflow) builds them, with a
 SHA-256 sums file for each.
 
 ## The version
@@ -99,7 +99,7 @@ these in the Actions cache between runs, the first two through one composite act
   download folders (`~/.cargo/registry/{index,cache}`, `~/.cargo/git/db`) and the build folder's target folders
   (`ui-cargo`, `engine-core-cargo`, `samplepack-cargo`). Only `ui/` has crates from crates.io (531 in
   `ui/Cargo.lock`); `core/` has none, and what is vendored (`ui/vendor`, `core/clap-host/rust/vendor`,
-  `core/control/rust/vendor`) is a patched Slint backend and a few crates, a few hundred KB inside the repository, so only the target folders matter.
+  `core/control/rust/vendor`) is Slint's KMS backend and software renderer, patched, and a few crates, a little over 1 MB inside the repository, so only the target folders matter.
   The key names the job, the OS and CPU, the Rust release with its compiler's commit, and a hash of the lock files,
   `Cargo.toml` files and vendored folders: any change is a new entry, not an old one that keeps growing. Cargo's own
   fingerprints decide what is stale inside it; the project's own crates always rebuild, since a fresh checkout's
@@ -290,6 +290,31 @@ oscairn-sign update update.key fantom-07 0.1.0-alpha.1 oscairn-fantom-07.oupdate
 echo 0.1.0-alpha.1 > oscairn-fantom-07.release
 gh release upload v0.1.0-alpha.1 oscairn-fantom-07.oupdate oscairn-fantom-07.release
 ```
+
+## The FANTOM-0's USB installer
+
+`oscairn-<version>-fantom-0-usb.zip` holds the files a FANTOM-07's owner copies to a USB drive
+([how it is used](devices/roland-fantom-0/usb-install.md)). `devices/roland-fantom0/usb-installer/build.py` makes it
+from the signed upgrade build, so that it installs only a system the release key signed. The `fantom-0` job runs it
+when it has all three of these, and says so and makes none when one is missing:
+
+- the secret `OSCAIRN_UPDATE_KEY`, which signs the upgrade build;
+- the repository variable `OSCAIRN_UPDATE_PUBLIC_KEY`, the public key `oscairn-sign key` printed for it;
+- the secret `OSCAIRN_FANTOM_USB_PASSPHRASE`: the keyboard's update mode runs only an installer encrypted with a
+  passphrase of Roland's. It is not Oscairn's to publish: it is never in this repository, a log or the zip.
+
+By hand, from the draft's `oscairn-fantom-07.oupdate`, with GnuPG installed:
+
+```sh
+devices/roland-fantom0/usb-installer/build.py --oscairn-sign build/package-cargo/release/oscairn-sign \
+    --update oscairn-fantom-07.oupdate --key <public key> \
+    --passphrase-file <file> --out oscairn-0.1.0-alpha.1-fantom-0-usb
+```
+
+Without `--passphrase-file` it leaves the installer as plain text, to read and to test; no keyboard runs that. The job's
+step has not run on GitHub yet, and no installer has been run on a keyboard. The zip and the sources tarball stay
+together wherever the zip is offered, as the bundle's do. When Roland publishes another System Program, its app's
+SHA-256 goes into `build.py` and `install.sh.in` once Oscairn was tried on it.
 
 ## The repository in system images
 

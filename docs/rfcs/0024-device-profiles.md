@@ -145,8 +145,9 @@ An illustrative profile (the values are an example, not a real product's):
   go, oldest and largest first ([RFC 0045](0045-audio-scheduling-on-small-devices.md#resident-instances-the-agreed-resident-engines)).
   Omitted or 0: not watched. The FANTOM-07's is 200.
 - **`audio`:** its interface, the sample rates and the block size it runs at, headphones (a cue
-  bus). Optional `device` (added 2026-11-09): the audio device the engine opens instead of the
-  default, for a product whose interface is not ALSA's default or not plain stereo (the
+  bus). Optional `usbInput` (added 2026-12-24, #438): the input a connected computer's USB audio
+  arrives on, named as `device`'s `name` is. Optional `device` (added 2026-11-09): the audio
+  device the engine opens instead of the default, for a product whose interface is not ALSA's default or not plain stereo (the
   FANTOM-0's 16-slot TDM link):
 
   ```json

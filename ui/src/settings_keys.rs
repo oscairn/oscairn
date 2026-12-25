@@ -6,7 +6,7 @@
 //! (`rolandNextBoot`, the FANTOM-07's; the engine answers `system.rolandNextBoot`), its last row starts Roland's own
 //! system at the next power-on, asked first. On a device image, Licenses opens what the image is made of
 //! (settings_licenses.rs). Factory reset (`system.reset`, RFC 0038) is below: settings only or everything, asked first
-//! and everything asked twice; the engine does it at its next start, so a press takes it back.
+//! and everything asked twice, its second answer held for three seconds; the engine does it at its next start, so a press takes it back.
 
 use crate::client::Error;
 use crate::library::fingerprint;
@@ -418,13 +418,14 @@ impl Page for About {
             (Some(Asking::Roland), Some(0)) => self.set_roland(true, c),
             (Some(Asking::Reset), Some(0)) => self.set_reset("settings", c),
             (Some(Asking::Reset), Some(1)) => {
-                // Asked again, Cancel first: the same two presses never erase.
+                // Asked again, Cancel first, the answer held (RFC 0038): the same two presses never erase.
                 self.asking = Some(Asking::Erase);
                 c.notice = Some((
                     "Erase everything?".into(),
                     "Your Performances, Sounds, Setlists, samples, recordings, installed packages and apps, keys and settings are removed the next time Oscairn starts. This cannot be undone after that. Export what you want to keep first. The storage is not securely erased.".into(),
-                    vec!["Cancel".into(), "Erase everything".into()],
+                    vec!["Cancel".into(), "Hold 3 seconds to erase".into()],
                 ));
+                c.notice_hold = Some(1);
             }
             (Some(Asking::Erase), Some(1)) => self.set_reset("everything", c),
             _ => {}

@@ -1290,7 +1290,7 @@ finds its place again after garbage or a lost byte, and messages split across re
 Each message is decoded through the **panel map** and handed to the engine, which plays the
 control it names through the controller-mapping layer a MIDI controller's controls go through
 (`Session::controllerControl`, RFC 0011's instant controls): analog controls are positions with
-pickup, encoders step from the current value, switches toggle on each press. A pad (`pad:N`)
+pickup, encoders step from the current value (a stepped parameter a whole step a detent, #929), switches toggle on each press. A pad (`pad:N`)
 plays through the Performance's pad map, on the control thread, at full velocity unless its
 assignment sets one: the panel's pads have none. An analog control's chatter (the map's
 `analogDeadband`: the same value again, or a turn back of that many steps or fewer, short of

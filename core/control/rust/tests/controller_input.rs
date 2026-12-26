@@ -441,5 +441,41 @@ fn an_unprofiled_controllers_controls_are_learned_and_saved() -> Res {
     assert_eq!(s.selected_scene(), scene, "its position picks the last scene");
     send(&mut s, 8, [0xB1, 75, 0])?;
     assert_ne!(s.selected_scene(), scene, "and the first");
+// #929: an encoder on a stepped parameter moves it a whole step a detent: right turns a toggle On (a small turn truncated to
+// Off before), left turns it Off, and a choice steps through every option to its end and back, a fast turn several at once.
+#[test]
+fn an_encoder_steps_a_stepped_parameter() -> Res {
+    let Some([fixture]) = fixtures(["OSCAIRN_TEST_FIXTURE_V1"]) else { return Ok(()) };
+    let _home = Home::new("controller-stepped")?;
+    let mut s = session(FRAMES)?;
+    let node = s.add("stepped", &fixture, "org.kick.test.stepped")?;
+    let part = s.add_part("A", PartInput::default(), None)?;
+    s.insert_into_part(part, 0, node, ChainPlace::default())?;
+    s.commit()?;
+    for (param, v) in [(7, 0.0), (8, 0.0), (9, 0.0)] {
+        s.set_parameter(node, param, v)?;
+    }
+    s.set_controllers(vec![ControlGroup { kind: "knobs".into(), count: 2, ..ControlGroup::default() }], Vec::new())?;
+    for (control, param) in [("knob:1", 8), ("knob:2", 9)] {
+        s.assign(control, Assignment { kind: AssignmentKind::Parameter, node, param, id: 0 }, 0, false)?;
+    }
+    s.service()?;
+    let turn = |s: &mut Rig, control: &str, detents: f64, param: u32| -> Res<f64> {
+        assert!(s.controller_control(control, ControlInput { kind: ControlInputKind::Relative, value: detents / 127.0 }), "{control} played");
+        block(s, FRAMES)?;
+        s.service()?;
+        s.parameter(node, param)
+    };
+    assert_eq!(turn(&mut s, "knob:1", 1.0, 8)?, 1.0, "right: the toggle On");
+    assert_eq!(turn(&mut s, "knob:1", 1.0, 8)?, 1.0, "right again: still On");
+    assert_eq!(turn(&mut s, "knob:1", -1.0, 8)?, 0.0, "left: Off");
+    assert_eq!(turn(&mut s, "knob:1", 0.25, 8)?, 1.0, "a turn under a detent still a step");
+    let mut seen = Vec::new();
+    for _ in 0..5 {
+        seen.push(turn(&mut s, "knob:2", 1.0, 9)?);
+    }
+    assert_eq!(seen, [1.0, 2.0, 3.0, 4.0, 4.0], "a choice a step a detent, stopping at its end");
+    assert_eq!(turn(&mut s, "knob:2", -3.0, 9)?, 1.0, "a fast turn: three steps at once");
+    assert_eq!(turn(&mut s, "knob:2", -3.0, 9)?, 0.0, "stopping at the start");
     Ok(())
 }

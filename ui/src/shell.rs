@@ -166,11 +166,9 @@ pub enum Screen {
     Setlist = 1,
     /// The Performance's scenes, parts and meters (play.rs).
     Play = 3,
-    /// One part's settings (part.rs), opened from Play.
-    Part = 4,
-    /// A part's insert chain (chain.rs), opened from the Part screen.
+    /// A part's insert chain (chain.rs), opened from the PART page.
     Chain = 5,
-    /// The sound chooser (sounds.rs), opened from the Part screen.
+    /// The sound chooser (sounds.rs), opened from the PART page.
     Sounds = 6,
     /// A plugin's parameter pages (params.rs), opened from the chain or Part Edit.
     Params = 7,
@@ -404,7 +402,7 @@ pub fn probe_edit(plugin: &str, page: Option<i32>) -> Option<u64> {
         let Some((part, tile)) = parts.into_iter().find_map(|part| crate::edit::tiles(&a.last_graph, part).into_iter().find(|t| t.node != 0 && holds(t.node)).map(|t| (part, t))) else { return };
         a.part_from = Screen::Play;
         a.edit_open(part);
-        a.edit_open_node(tile.node, &tile.name, Screen::Part);
+        a.edit_open_node(tile.node, &tile.name, Screen::Params);
     });
     opened
 }
@@ -469,12 +467,12 @@ pub(crate) fn poster() -> impl Fn(Job) + Send {
 
 /// The Performance app's screens, which carry the top bar's actions (undo, redo, save).
 fn has_actions(screen: Screen) -> bool {
-    matches!(screen, Screen::Play | Screen::Part | Screen::Parts | Screen::Mixer | Screen::Controls | Screen::Routing | Screen::Chain | Screen::Sounds | Screen::Params | Screen::Scene | Screen::Panel)
+    matches!(screen, Screen::Play | Screen::Parts | Screen::Mixer | Screen::Controls | Screen::Routing | Screen::Chain | Screen::Sounds | Screen::Params | Screen::Scene | Screen::Panel)
 }
 
 /// The screens that follow levels and mutes moved live (controls.changed).
 fn live(screen: Screen) -> bool {
-    matches!(screen, Screen::Play | Screen::Part | Screen::Parts | Screen::Mixer | Screen::Controls)
+    matches!(screen, Screen::Play | Screen::Params | Screen::Parts | Screen::Mixer | Screen::Controls)
 }
 
 /// Whether `controls.changed` is subscribed: while a live screen shows, or while the control popup is on (issue #513).
@@ -781,7 +779,7 @@ pub fn start(id: usize, ui: &Shell, socket: PathBuf, profile: &Profile, post: im
             lamps: lamps::Lamps::default(),
             setlist: setlist::Screen::new(ui, state),
             play: play::Screen::new(ui),
-            part: part::Screen::new(ui),
+            part: part::Screen::default(),
             parts: parts::Screen::new(ui),
             mixer: mixer::Screen::new(ui),
             controls: controls::Screen::new(ui),
@@ -1337,10 +1335,18 @@ impl App {
     fn ask_performance(&mut self) {
         self.stale = false;
         self.ask(Request::Info, "performance.info");
+        if self.screen == Screen::Params && self.params.is_local() {
+            self.ask_saved(); // a save or an open may be what changed
+        }
         self.ask(Request::Graph, "graph.get");
         if has_actions(self.screen) {
             self.ask(Request::History, "edit.history");
         }
+    }
+
+    /// What the PART page's edited marks differ from (#531).
+    fn ask_saved(&mut self) {
+        self.send(Request::Part(part::Request::Saved), "graph.get", json!({"saved": true}));
     }
 
     /// What a status says to the bar and the screens: what the shell reads of it (the inputs and outputs, the failures,
@@ -1779,14 +1785,13 @@ impl App {
         if self.bar_at.is_some() {
             return ["↔"; 2];
         }
-        if matches!(self.screen, Screen::Part | Screen::Params) && self.edit.has_focus() {
+        if self.screen == Screen::Params && self.edit.has_focus() {
             return ["↕"; 2];
         }
         match self.screen {
             Screen::Home => ["↔"; 2],
             Screen::Play => ["Scenes", "Parts"],
             Screen::Setlist => self.setlist.knobs(),
-            Screen::Part => self.part.knobs(),
             Screen::Chain => self.chain.knobs(),
             Screen::Sounds => self.sounds.knobs(),
             Screen::Params => self.params.knobs(),
@@ -2040,7 +2045,7 @@ impl App {
         if self.bar_enter(action) {
             return;
         }
-        if matches!(self.screen, Screen::Part | Screen::Params) && self.edit.has_focus() {
+        if self.screen == Screen::Params && self.edit.has_focus() {
             return self.edit_act(action);
         }
         match (self.screen, action) {
@@ -2074,7 +2079,6 @@ impl App {
                     play::Outcome::Stay => {}
                 }
             }
-            (Screen::Part, _) => self.part_act(|p| p.act(action)),
             (Screen::Parts, _) => self.parts_act(|p| p.act(action)),
             (Screen::Controls, _) => self.controls_act(|c| c.act(action)),
             (Screen::Routing, _) => self.routing_act(|r| r.act(action)),
@@ -2328,10 +2332,6 @@ impl App {
                 let s = &self.shown;
                 parts.push(if s.scene.is_empty() { s.performance.clone() } else { format!("{}  ·  {}", s.performance, s.scene) });
             }
-            Screen::Part => {
-                parts.push(self.edit.title(&self.last_graph));
-                parts.extend(self.part.menu_name().map(String::from));
-            }
             Screen::Chain | Screen::Sounds => {
                 // The part, what the screen is, then the level open in it (the list's own title: a plugin, a lane, filters).
                 let what = if self.screen == Screen::Chain { "Insert effects" } else { "Sound" };
@@ -2372,7 +2372,6 @@ impl App {
             Screen::Routing => self.routing.bar_tools(),
             Screen::Mixer => self.mixer.bar_tools(),
             Screen::Panel => self.panel.bar_tools(),
-            Screen::Part => self.edit.bar_tools(),
             Screen::Params => self.params.bar_tools().into_iter().chain(self.edit.bar_tools()).collect(),
             Screen::Library => self.library.bar_tools(),
             Screen::Settings => self.settings.bar_tools(),
@@ -2560,7 +2559,6 @@ impl App {
             Screen::Routing => self.on_routing(|r| r.tap_tool(i as i32)),
             Screen::Mixer => self.on_mixer(|m| m.bar_tool(i)),
             Screen::Panel => self.on_panel(|p| p.bar_tool(i)),
-            Screen::Part => self.edit_tool(i),
             Screen::Params => match i.checked_sub(self.params.bar_tools().len()) {
                 Some(i) => self.edit_tool(i),
                 None => self.params_act(|p| p.tool(i)),
@@ -2695,7 +2693,6 @@ impl App {
         match self.screen {
             Screen::Home => self.home.at_top(),
             Screen::Play => self.play.at_top(),
-            Screen::Part => self.part.at_top(),
             Screen::Parts => self.parts.at_top(),
             Screen::Mixer => self.mixer.at_top(),
             Screen::Controls => self.controls.at_top(),
@@ -2857,9 +2854,6 @@ impl App {
         for (request, method, params) in std::mem::take(&mut self.part.out) {
             self.send(Request::Part(request), method, params);
         }
-        if self.screen == Screen::Part {
-            self.show_bar();
-        }
         self.part_page();
         r
     }
@@ -2876,9 +2870,8 @@ impl App {
     /// A navigation action or tap for the Part screen, and where it takes the shell.
     fn part_act(&mut self, f: impl FnOnce(&mut part::Screen) -> part::Outcome) {
         match self.on_part(f) {
-            part::Outcome::Back => self.edit_back(),
             part::Outcome::Removed => self.go(self.part_from),
-            part::Outcome::Prompt(title, text) => self.open_keyboard(Screen::Part, &title, &text),
+            part::Outcome::Prompt(title, text) => self.open_keyboard(Screen::Params, &title, &text),
             part::Outcome::Chain => {
                 self.chain.open(self.part.id());
                 self.start_scan();
@@ -3326,7 +3319,6 @@ impl App {
     /// The list screen shown, laid out again for the rows its window now holds.
     fn refit(&mut self) {
         match self.screen {
-            Screen::Part => self.on_part(part::Screen::shown),
             Screen::Chain => self.on_chain(chain::Screen::shown),
             Screen::Sounds => self.on_sounds(sounds::Screen::shown),
             Screen::Scene => self.on_scene(scene::Screen::shown),
@@ -3357,8 +3349,7 @@ impl App {
             Screen::Setlist if self.setlist.editing() => self.on_setlist(setlist::Screen::back_editor),
             Screen::Setlist => self.go(Screen::Home),
             Screen::Play => self.go(self.play_from),
-            Screen::Part | Screen::Params if self.edit.has_focus() => self.go(self.part_from),
-            Screen::Part => self.part_act(|p| p.back()),
+            Screen::Params if self.edit.has_focus() => self.go(self.part_from),
             Screen::Parts => self.go(Screen::Play),
             Screen::Mixer | Screen::Controls | Screen::Routing | Screen::Panel => self.go(Screen::Parts),
             Screen::Chain => self.chain_act(|c| c.back()),
@@ -3372,11 +3363,7 @@ impl App {
     }
 
     fn list_tap(&mut self, i: i32) {
-        if self.screen == Screen::Part {
-            self.edit_focus_pane(true);
-        }
         match self.screen {
-            Screen::Part => self.part_act(|p| p.tap(i)),
             Screen::Chain => self.chain_act(|c| c.tap(i)),
             Screen::Sounds => self.sounds_act(|c| c.tap(i)),
             Screen::Scene => self.scene_act(|c| c.tap(i)),
@@ -3390,7 +3377,6 @@ impl App {
 
     fn list_step(&mut self, i: i32, by: i32) {
         match self.screen {
-            Screen::Part => self.on_part(|p| p.step_row(i, by)),
             Screen::Chain => self.on_chain(|c| c.step_row(i, by)),
             Screen::Sounds => self.on_sounds(|c| c.step_row(i, by)),
             Screen::Scene => self.on_scene(|c| c.step_row(i, by)),
@@ -3405,7 +3391,6 @@ impl App {
     /// The scroll bar's request: the list's view starts at row `first`.
     fn list_scroll_to(&mut self, first: i32) {
         match self.screen {
-            Screen::Part => self.on_part(|p| p.scroll_to(first)),
             Screen::Chain => self.on_chain(|c| c.scroll_to(first)),
             Screen::Sounds => self.on_sounds(|c| c.scroll_to(first)),
             Screen::Scene => self.on_scene(|c| c.scroll_to(first)),
@@ -3419,7 +3404,6 @@ impl App {
 
     fn list_scroll(&mut self, by: i32) {
         match self.screen {
-            Screen::Part => self.on_part(|p| p.scroll_info(by)),
             Screen::Chain => self.on_chain(|c| c.scroll_info(by)),
             Screen::Sounds => self.on_sounds(|c| c.scroll_info(by)),
             Screen::Scene => self.on_scene(|c| c.scroll_info(by)),
@@ -3506,8 +3490,8 @@ impl App {
         }
         match (screen, typed) {
             (Screen::Play, Some(text)) => self.on_play(|p| p.labeled(&text)),
-            (Screen::Part, Some(text)) => self.on_part(|p| p.entered(&text)),
-            (Screen::Part, None) => self.on_part(part::Screen::not_entered),
+            // The PART page asks for the part's name only.
+            (Screen::Params, Some(text)) if self.params.is_local() => self.on_part(|p| p.entered(&text)),
             (Screen::Controls, Some(text)) => self.on_controls(|p| p.entered(&text)),
             (Screen::Controls, None) => self.on_controls(controls::Screen::not_entered),
             (Screen::Sounds, Some(text)) => self.on_sounds(|p| p.entered(&text)),
@@ -3548,10 +3532,10 @@ impl App {
         self.meters.start(slint::TimerMode::Repeated, every, later(|a| a.poll_meters()));
     }
 
-    /// Part Edit's chain column is drawn: the Part screen or a plugin's page with the part's tiles (shell.slint's
+    /// Part Edit's chain column is drawn: the PART page or a plugin's, with the part's tiles (shell.slint's
     /// `part-edit`).
     fn part_edit_shown(&self) -> bool {
-        matches!(self.screen, Screen::Part | Screen::Params) && !self.edit.tiles.is_empty()
+        self.screen == Screen::Params && !self.edit.tiles.is_empty()
     }
 
     /// Whether the screen shown draws meters.
@@ -3559,7 +3543,7 @@ impl App {
         match self.screen {
             Screen::Play | Screen::Parts | Screen::Mixer => true,
             Screen::Routing => self.routing.metering(),
-            Screen::Part | Screen::Params => self.part_edit_shown(),
+            Screen::Params => self.part_edit_shown(),
             _ => false,
         }
     }
@@ -3642,7 +3626,6 @@ impl App {
             if self.saving.take().is_some() && self.quit == Quit::Saving {
                 self.quit = Quit::Idle; // the name never given: the window stays
             }
-            self.on_part(part::Screen::not_entered);
             self.on_sounds(sounds::Screen::not_entered);
             self.on_library(library::Screen::not_entered);
             self.on_settings(settings_app::Screen::not_entered);
@@ -3676,7 +3659,7 @@ impl App {
             if self.screen == Screen::Play {
                 self.play.hidden();
             }
-            if matches!(self.screen, Screen::Play | Screen::Parts | Screen::Mixer | Screen::Part | Screen::Params) {
+            if matches!(self.screen, Screen::Play | Screen::Parts | Screen::Mixer | Screen::Params) {
                 self.meters.stop();
             }
             if self.screen == Screen::Parts {
@@ -3691,9 +3674,6 @@ impl App {
             if self.screen == Screen::Routing {
                 self.on_routing(routing::Screen::hidden);
                 self.meters.stop();
-            }
-            if self.screen == Screen::Part {
-                self.on_part(part::Screen::hidden);
             }
             if self.screen == Screen::Chain {
                 self.on_chain(chain::Screen::hidden);
@@ -3799,12 +3779,6 @@ impl App {
             self.send(Request::Subscribe, "subscribe", json!({"topics": ["params.changed"]}));
             self.on_params(params::Screen::shown);
             self.on_params(params::Screen::ask_chosen);
-        }
-        if screen == Screen::Part {
-            self.ask_performance();
-            self.send(Request::Part(part::Request::Status), "session.status", json!({}));
-            self.send(Request::Part(part::Request::Harmony), "harmony.get", json!({}));
-            self.on_part(part::Screen::shown);
         }
         // Part Edit's tiles' level bars: the same meters the Parts list asks, at the Mixer's rate.
         if self.part_edit_shown() && !self.meters.running() {

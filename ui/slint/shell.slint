@@ -46,7 +46,7 @@ export component Shell inherits Window {
     // its usual, the connection lost): a banner in the danger color that pushes the screen down, hiding none of it. An
     // expected wait (a Performance opening) is never this: it is the top bar's loading chip (Bar.loading).
     in property <string> engine;
-    // The screen shown: 0 Home; 1 Setlist; 3 Play, 4 Part, 5 chain, 6 sounds, 7 a grid page, 8 a scene's setup, 9 the Parts list, 10 the Mixer, 11 the Controls page, 12 Routing, 13 the Library, 14 the Settings app, 15 the Panel controls, 16 the Recorder app.
+    // The screen shown: 0 Home; 1 Setlist; 3 Play, 5 chain, 6 sounds, 7 a grid page, 8 a scene's setup, 9 the Parts list, 10 the Mixer, 11 the Controls page, 12 Routing, 13 the Library, 14 the Settings app, 15 the Panel controls, 16 the Recorder app.
     in property <int> screen;
     callback key(string) -> bool; // a key's text; true when it was taken
     callback shortcut(string, bool) -> bool; // a key's text with Command (Control off a Mac) held, and Shift; true when taken
@@ -177,9 +177,9 @@ export component Shell inherits Window {
         height: root.content-bottom - root.content-top;
         visible: root.screen == 14;
     }
-    // Part Edit (#531, the Part screen and a plugin's page): the chain column, and the chosen tile's editor in the pane
+    // Part Edit (#531, the PART page or a plugin's): the chain column, and the chosen tile's editor in the pane
     // beside it. The editors keep the theme's margin inside their own area, so they take the pane's whole rectangle.
-    property <bool> part-edit: (root.screen == 4 || root.screen == 7) && EditState.tiles.length > 0;
+    property <bool> part-edit: root.screen == 7 && EditState.tiles.length > 0;
     out property <length> edit-column-w: root.part-edit ? max(160px, min(260px, root.content-right / 5)) : 0px;
     edit-column := EditColumn {
         visible: root.part-edit;
@@ -237,7 +237,7 @@ export component Shell inherits Window {
         y: root.content-top + (root.screen == 14 ? settings.content-y - Theme.margin : root.screen == 13 ? root.inset + library.content-y - Theme.margin : 0px);
         width: root.screen == 14 ? settings.content-width + 2 * Theme.margin : root.screen == 13 ? library.content-width + 2 * Theme.margin : pane.width;
         height: root.screen == 14 ? settings.content-height + 2 * Theme.margin : root.screen == 13 ? library.content-height + 2 * Theme.margin : root.content-bottom - root.content-top;
-        visible: (root.screen >= 4 && root.screen <= 6) || root.screen == 8 || root.screen == 13 || root.screen == 14 || root.screen == 15 || root.screen == 16;
+        visible: root.screen == 5 || root.screen == 6 || root.screen == 8 || root.screen == 13 || root.screen == 14 || root.screen == 15 || root.screen == 16;
     }
     Parts {
         y: root.content-top;

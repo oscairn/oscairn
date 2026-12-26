@@ -173,6 +173,49 @@ fn audition_lifecycle_and_errors() -> Result<(), String> {
     Ok(())
 }
 
+/// The part names `graph.get` answers with `saved`.
+fn saved_names(rpc: &mut JsonRpc, session: &mut Session) -> Result<Vec<String>, String> {
+    let reply = call(rpc, session, "graph.get", r#"{"saved":true}"#)?;
+    let r = result_of(&reply)?;
+    let _ = (as_array(r.member("wires"))?, as_array(r.member("disabled"))?);
+    as_array(r.member("parts"))?.iter().map(|p| as_str(p.member("name")).map(str::to_owned)).collect()
+}
+
+// What an edited mark differs from (#531): an edit leaves it, a save and an open move it, an audition taken back brings it back.
+#[test]
+fn graph_get_saved_is_the_graph_as_last_saved_or_opened() -> Result<(), String> {
+    let _guard = ENV_LOCK.lock().map_err(|_| "lock poisoned")?;
+    let home = TempHome::new("savedgraph")?;
+    let mut s = Session::new(48_000.0, 256)?;
+    let mut rpc = JsonRpc::new();
+    assert_eq!(saved_names(&mut rpc, &mut s)?, [""; 0]);
+
+    add_part(&mut rpc, &mut s, "Keys")?;
+    assert_eq!(saved_names(&mut rpc, &mut s)?, [""; 0]);
+    let _ = result_of(&call(&mut rpc, &mut s, "graph.commit", "{}")?)?;
+    save_to_dir(&mut rpc, &mut s, &home.path.join("One.operf"))?;
+    assert_eq!(saved_names(&mut rpc, &mut s)?, ["Keys"]);
+
+    let live = call(&mut rpc, &mut s, "graph.get", r#"{"saved":false}"#)?;
+    let part = as_array(result_of(&live)?.member("parts"))?.first().and_then(|p| p.member("id")).cloned();
+    let Some(Value::Number(id)) = part else { return Err("no part ID".to_owned()) };
+    let _ = result_of(&call(&mut rpc, &mut s, "parts.name", &format!(r#"{{"part":{id},"name":"Organ"}}"#))?)?;
+    assert_eq!(saved_names(&mut rpc, &mut s)?, ["Keys"]);
+    let _ = result_of(&call(&mut rpc, &mut s, "graph.commit", "{}")?)?;
+    let beta = as_str(result_of(&call(&mut rpc, &mut s, "library.save", r#"{"name":"Beta","new":true}"#)?)?.member("id"))?.to_owned();
+    assert_eq!(saved_names(&mut rpc, &mut s)?, ["Organ"]);
+
+    let _ = result_of(&call(&mut rpc, &mut s, "performance.load", &format!(r#"{{"directory":{}}}"#, quote(&home.path.join("One.operf").to_string_lossy())))?)?;
+    assert_eq!(saved_names(&mut rpc, &mut s)?, ["Keys"]);
+    let _ = result_of(&call(&mut rpc, &mut s, "audition.start", &format!(r#"{{"id":{}}}"#, quote(&beta)))?)?;
+    assert_eq!(saved_names(&mut rpc, &mut s)?, ["Organ"]);
+    let _ = result_of(&call(&mut rpc, &mut s, "audition.stop", r#"{"keep":false}"#)?)?;
+    assert_eq!(saved_names(&mut rpc, &mut s)?, ["Keys"]);
+
+    assert_eq!(error_code(&call(&mut rpc, &mut s, "graph.get", r#"{"saved":1}"#)?)?, -32602);
+    Ok(())
+}
+
 #[test]
 fn performance_reopen_roundtrip_and_missing_corrupt() -> Result<(), String> {
     let _guard = ENV_LOCK.lock().map_err(|_| "lock poisoned")?;

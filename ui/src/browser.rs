@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! The list the Chain, Sounds and Parameters screens share: the Part screen's component (a list of
+//! The list the Chain, Sounds and Parameters screens share: the component in slint/part.slint (a list of
 //! rows on the left with a border cursor, a read-only panel on the right) driven by `Browser`, which
 //! keeps the cursor, the view and the models, and turns a navigation action into what the screen
 //! decides on. Without touch: the left knob (pane 0) or the dial moves the cursor, a press on a row is

@@ -48,6 +48,7 @@ pub(super) struct Auditioning {
     redo: Vec<undo::Step>,
     floor: u64,
     saved: u64,
+    saved_graph: undo::SavedGraph,
     info: PerformanceInfo,
     tempo: f64,
     clock: ClockSource,
@@ -128,6 +129,7 @@ impl Session {
             redo: self.redo.clone(),
             floor: self.floor,
             saved: self.saved,
+            saved_graph: self.saved_graph.clone(),
             info: self.performance.info.clone(),
             tempo: self.shared.tempo.load(SeqCst),
             clock: self.clock_source(),
@@ -266,6 +268,7 @@ impl Session {
         self.redo = a.redo;
         self.floor = a.floor;
         self.saved = a.saved;
+        self.saved_graph = a.saved_graph;
         self.mergeable = false;
         if a.what.kind == "performance" {
             self.performance.info = a.info;

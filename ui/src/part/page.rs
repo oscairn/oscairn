@@ -2,7 +2,7 @@
 //! The PART page (#531): the part's settings as the parameters of a page drawn from the host's own layout file
 //! (`ui/layouts/part.json`, docs/layout-file.md), by the same renderer as a plugin's page (params.rs). The page asks
 //! the engine nothing: the shell gives it this part's parameters, values and value texts whole (`page`), and a value
-//! the page sets comes back here (`page_set`), which edits the part with the requests the Part settings list sends.
+//! the page sets comes back here (`page_set`), which edits the part with the requests its settings take (part.rs).
 //!
 //! A choice is a stepped parameter whose value is the choice's place in its list (an output, a key, notes at once).
 //! An action (Rename, Load sound, Remove part...) is a two-valued parameter the layout draws as a `button`: a press sets
@@ -15,8 +15,11 @@ use serde_json::{json, Value};
 use std::collections::{HashMap, HashSet};
 
 /// The page's parameters (as `params.list` words them), their values, each value's text by parameter and value bits,
-/// and the parameters marked edited (they differ from their reference: the sound the part was loaded from).
-pub type Page = (Value, Vec<(u32, f64)>, HashMap<(u32, u64), String>, HashSet<u32>);
+/// and the parameters marked edited (they differ from the Performance as last saved or opened, or the sound from the one
+/// the part was loaded from).
+pub type Page = (Value, Vec<(u32, f64)>, Texts, HashSet<u32>);
+/// A value's words, by its parameter and its bits.
+type Texts = HashMap<(u32, u64), String>;
 
 /// The host's layout file of the PART page.
 pub const LAYOUT: &str = include_str!("../../layouts/part.json");
@@ -75,6 +78,8 @@ const OWN_KEY: u32 = 93;
 const HAS_INSTRUMENT: u32 = 94;
 /// The part's own range shows: it has no zones, or it limits them.
 const OWN_RANGE: u32 = 95;
+/// The profile offers the on-screen playing keyboard, for a part that has notes to play.
+const KEYS_OFFERED: u32 = 96;
 
 /// What `parts.input`'s `receive` names, the pedals first, with the page's names (the pedals under a Pedals heading).
 const CLASSES: [(&str, &str); 10] = [
@@ -134,6 +139,33 @@ impl Screen {
     /// The part's own settings as the PART page shows them: its parameters (as `params.list` gives a plugin's), their
     /// values, the texts of each value shown, and what is marked edited. What was said last (a refusal) is `said`.
     pub fn page(&self) -> Page {
+        let (list, values, texts) = self.settings();
+        let mut edited = self.edited(&values, &texts);
+        if self.part["from"]["modified"] == true {
+            edited.insert(SOUND);
+        }
+        (list, values, texts, edited)
+    }
+
+    /// The settings that differ from the part's as last saved or opened (#531), by the value or its words (a list of
+    /// devices has only words). None for a part added since, which has no reference.
+    fn edited(&self, values: &[(u32, f64)], texts: &Texts) -> HashSet<u32> {
+        let Some(part) = self.saved["parts"].as_array().and_then(|p| p.iter().find(|p| p["id"].as_u64() == Some(self.id))) else { return HashSet::new() };
+        // The same page over the saved part: the graph as it is, but for what was on.
+        let mut was = Screen { part: part.clone(), ..self.clone() };
+        was.graph["wires"] = self.saved["wires"].clone();
+        for n in was.graph["nodes"].as_array_mut().into_iter().flatten() {
+            n["enabled"] = json!(!self.saved["disabled"].as_array().is_some_and(|d| d.contains(&n["id"])));
+        }
+        if was.zone().2 != self.zone().2 {
+            was.octave = None; // the octave last shown is this transpose's, not the saved one's
+        }
+        let (_, was_values, was_texts) = was.settings();
+        let words = |texts: &Texts, (id, v): (u32, f64)| texts.get(&(id, v.to_bits())).cloned();
+        values.iter().zip(was_values).filter(|(now, was)| now.1 != was.1 || words(texts, **now) != words(&was_texts, *was)).map(|(now, _)| now.0).collect()
+    }
+
+    fn settings(&self) -> (Value, Vec<(u32, f64)>, Texts) {
         let mut list = Vec::new();
         let mut values = Vec::new();
         let mut texts = HashMap::new();
@@ -217,8 +249,8 @@ impl Screen {
                 put(param(RECEIVES + k as u32, name, 0., 2., true), at as f64, PEDAL_WORDS.map(String::from).to_vec());
             } else {
                 // On takes the class from every device (or, as the file may say, from its own devices); Off from none.
-                let on = if RECEIVE[at].0 == "own" { PEDAL_WORDS[2] } else { "On" };
-                put(param(RECEIVES + k as u32, name, 0., 1., true), (RECEIVE[at].0 != "none") as u8 as f64, vec!["Off".into(), on.into()]);
+                let on = if RECEIVE[at] == "own" { PEDAL_WORDS[2] } else { "On" };
+                put(param(RECEIVES + k as u32, name, 0., 1., true), (RECEIVE[at] != "none") as u8 as f64, vec!["Off".into(), on.into()]);
             }
         }
         let (curves, now) = self.curves();
@@ -246,16 +278,13 @@ impl Screen {
             put(param(SEND + n, &name, 0., 1., false), fraction(level, 1.) as f64, vec![super::db(level)]);
             put(read_only(SEND_SHOWN + n, &format!("Send {n} shown")), bus.is_some() as u8 as f64, vec![]);
         }
-        for (id, name, on) in [(TAKES_NOTES, "Takes notes", notes), (NOT_BUS, "Not a bus", not_bus), (HAS_INPUT, "Has key input", !self.input_wires().is_empty()), (OWN_KEY, "Own key", self.part["key"].is_object()), (HAS_INSTRUMENT, "Has an instrument", self.instrument().is_some()), (OWN_RANGE, "Own range", notes && (zones.is_empty() || self.limited))] {
+        for (id, name, on) in [(TAKES_NOTES, "Takes notes", notes), (NOT_BUS, "Not a bus", not_bus), (HAS_INPUT, "Has key input", !self.input_wires().is_empty()), (OWN_KEY, "Own key", self.part["key"].is_object()), (HAS_INSTRUMENT, "Has an instrument", self.instrument().is_some()), (OWN_RANGE, "Own range", notes && (zones.is_empty() || self.limited)), (KEYS_OFFERED, "Screen keys offered", self.keys && not_bus)] {
             put(read_only(id, name), on as u8 as f64, vec![]);
         }
-        // The edited mark where there is a reference to differ from: the sound, edited since it was loaded. The part's
-        // other settings have none here (the last save's values are not in the graph).
-        let edited: HashSet<u32> = if self.part["from"]["modified"] == true { HashSet::from([SOUND]) } else { HashSet::new() };
-        (json!({"parameters": list}), values, texts, edited)
+        (json!({"parameters": list}), values, texts)
     }
 
-    /// Values the page set: each applied to the part with the request the Part settings list sends for it. What it
+    /// Values the page set: each applied to the part with the request it takes. What it
     /// leads to (the keyboard for a name, the sound chooser, the part removed) is the last thing that is not Stay.
     pub fn page_set(&mut self, values: &[(u32, f64)]) -> Outcome {
         let mut outcome = Outcome::Stay;
@@ -293,7 +322,7 @@ impl Screen {
                     let (low, high, transpose) = self.zone();
                     let (octave, semitones) = self.octave_split(transpose);
                     let key = to.clamp(0, 127);
-                    // The low end pushes the high one up; the high end stops at the low one, as the Part settings list's.
+                    // The low end pushes the high one up; the high end stops at the low one.
                     let (l, h, t) = match id {
                         KEY_LOW => (key, high.max(key), transpose),
                         KEY_HIGH => (low, key.max(low), transpose),
@@ -353,7 +382,7 @@ impl Screen {
                 id if (RECEIVES + 3..RECEIVES + CLASSES.len() as u32).contains(&id) => {
                     // Off is none; On every device, unless it was on already (its own devices' is kept).
                     let class = (id - RECEIVES) as usize;
-                    let on = RECEIVE[self.receive(class)].0 != "none";
+                    let on = RECEIVE[self.receive(class)] != "none";
                     if (to == 1) != on {
                         self.set_receive(class, if to == 1 { 0 } else { 1 });
                     }
@@ -471,7 +500,7 @@ impl Screen {
 
     /// A class's receive (`CLASSES`): its place in `RECEIVE`, every device's when the part names none.
     fn receive(&self, class: usize) -> usize {
-        RECEIVE.iter().position(|r| self.part["input"]["receive"][CLASSES[class].0] == r.0).unwrap_or(0)
+        RECEIVE.iter().position(|r| self.part["input"]["receive"][CLASSES[class].0] == *r).unwrap_or(0)
     }
 
     fn set_receive(&mut self, class: usize, to: usize) {
@@ -485,7 +514,7 @@ impl Screen {
         if to == 0 {
             receive.as_object_mut().map(|r| r.remove(CLASSES[class].0));
         } else {
-            receive[CLASSES[class].0] = json!(RECEIVE[to].0);
+            receive[CLASSES[class].0] = json!(RECEIVE[to]);
         }
         self.send_input();
     }

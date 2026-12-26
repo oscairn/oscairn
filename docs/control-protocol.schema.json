@@ -1301,7 +1301,11 @@
             },
             "params": {
               "type": "object",
-              "properties": {},
+              "properties": {
+                "saved": {
+                  "type": "boolean"
+                }
+              },
               "required": [],
               "additionalProperties": false
             }

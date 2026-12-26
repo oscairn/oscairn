@@ -49,6 +49,15 @@ pub(super) struct Model {
     item_choices: BTreeMap<u32, Vec<StoredChoice>>, // RFC 0052
 }
 
+/// The parts, their wires and the plugins off as last saved or opened: what a page's edited marks differ from (#531). Without
+/// the nodes a Model holds, so it keeps no plugin loaded.
+#[derive(Clone, Default)]
+pub struct SavedGraph {
+    pub parts: Vec<Part>,
+    pub wires: Vec<Wire>,
+    pub disabled: BTreeSet<u32>,
+}
+
 #[derive(Clone, Copy)]
 pub(super) struct ParameterChange {
     node: u32,
@@ -278,6 +287,15 @@ impl Session {
         self.serial += 1;
         (self.floor, self.saved) = (self.serial, self.serial);
         self.baseline = Some(Arc::new(self.model()));
+        self.keep_saved_graph();
+    }
+
+    fn keep_saved_graph(&mut self) {
+        self.saved_graph = SavedGraph { parts: self.parts.clone(), wires: self.wires.clone(), disabled: self.disabled.clone() };
+    }
+    /// The graph as last saved or opened.
+    pub fn saved_graph(&self) -> &SavedGraph {
+        &self.saved_graph
     }
 
     /// Session::state: the serial of what is there now, the last step's, or the floor with none left to undo.
@@ -297,6 +315,7 @@ impl Session {
         self.record();
         self.saved = self.state();
         self.mergeable = false;
+        self.keep_saved_graph();
     }
 
     /// Session::unsaved: whether what is there now is not what was last saved.

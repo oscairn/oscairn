@@ -43,7 +43,7 @@ fn pages(ui: &Shell) -> (Vec<String>, i32) {
 }
 
 fn open(name: &str) -> (Fixture, serde_json::Value, Vec<(String, serde_json::Value)>) {
-    let graph = wired().1;
+    let graph = wired();
     let mut f = super::bar::play_on_the_shell(name, json!({"id": "p1", "name": "Grand", "unsaved": false}), graph.clone());
     let mut saw = Vec::new();
     serve(&mut f, &graph, &mut saw);
@@ -126,7 +126,7 @@ fn asked(saw: &[(String, serde_json::Value)], from: usize, method: &str) -> Vec<
 // Remove part pressed twice removes the part.
 #[test]
 fn part_page_by_the_dial_and_buttons() {
-    let graph = wired().1;
+    let graph = wired();
     let mut f = Fixture::on("part-page-dial", Some("fantom-07"));
     f.engine.answer(); // session.hello
     f.pump();
@@ -430,11 +430,10 @@ fn part_page_at_rest_costs_no_request_and_no_frame() {
 // five tabs. A file that did not read would leave the page to the generated editor's list.
 #[test]
 fn the_part_layout_file_reads_against_the_page_parameters() {
-    let s = Screen::new();
     let mut graph = super::part::part_graph();
     graph["parts"][0]["key"] = json!({"root": 2, "scale": [], "name": "Minor"});
     for id in [10, 12] {
-        let part = super::part::part_screen(&s, &graph, id);
+        let part = super::part::part_screen(&graph, id);
         let (list, values, _, _) = part.page();
         let params = crate::params::editor_parameters(crate::grid::parse(&list));
         assert_eq!(params.len(), values.len(), "part {id}: every parameter has its value");
@@ -445,10 +444,10 @@ fn the_part_layout_file_reads_against_the_page_parameters() {
 }
 
 /// The part's graph with a note wire into Keys (so Key input shows) and its page's part screen.
-fn wired() -> (Screen, serde_json::Value) {
+fn wired() -> serde_json::Value {
     let mut graph = super::part::part_graph();
     graph["wires"] = json!([{"id": 70, "owner": "part", "part": 10, "kind": "notes", "from": 4294967294u64, "to": 1, "enabled": true}]);
-    (Screen::new(), graph)
+    graph
 }
 
 /// What one value set on the PART page sends: its requests (the commits after them left out) and where it leads.
@@ -470,8 +469,8 @@ fn value_of(part: &crate::part::Screen, id: u32) -> f64 {
 #[test]
 fn every_request_the_part_page_sends() {
     use crate::part::Outcome;
-    let (s, graph) = wired();
-    let mut part = super::part::part_screen(&s, &graph, 10);
+    let graph = wired();
+    let mut part = super::part::part_screen(&graph, 10);
     part.endpoints(&json!({"midiInputs": [{"source": 1, "name": "FANTOM", "kind": "usb", "port": 0}], "midiOutputs": [{"name": "Synth", "kind": "usb", "port": 0}]}));
     let _ = part.reply(crate::part::Request::Harmony, Ok(json!({"key": {"root": 0, "scale": [0, 2, 4, 5, 7, 9, 11], "name": "Major"}, "parts": [], "scales": ["Major", "Minor"]})));
     let zone = |keys: [i64; 2], velocities: serde_json::Value, channels: u64, transpose: i64, curve: serde_json::Value| json!({"keys": keys, "velocities": velocities, "channels": channels, "transpose": transpose, "curve": curve, "fixedVelocity": 0});
@@ -569,9 +568,9 @@ fn every_request_the_part_page_sends() {
 fn the_screen_keys_play_as_the_input_the_engine_would_match() {
     use crate::part::Outcome;
     let input = |pattern: &str, matching: &str| {
-        let (s, mut graph) = wired();
+        let mut graph = wired();
         graph["parts"][0]["input"]["devices"] = json!([{"kind": "usbNamed", "port": 0, "pattern": pattern, "match": matching}]);
-        let mut part = super::part::part_screen(&s, &graph, 10);
+        let mut part = super::part::part_screen(&graph, 10);
         part.endpoints(&json!({"midiInputs": [{"source": 1, "name": "Clavier ÉTÉ", "kind": "usb", "port": 0}], "midiOutputs": []}));
         sets(&mut part, 17, 1.).1
     };
@@ -586,14 +585,92 @@ fn the_screen_keys_play_as_the_input_the_engine_would_match() {
 // nowhere when it is not; Power is only there for a part with an instrument.
 #[test]
 fn the_part_page_marks_an_edited_sound_and_hides_power_without_an_instrument() {
-    let (s, mut graph) = wired();
-    let part = super::part::part_screen(&s, &graph, 10);
+    let mut graph = wired();
+    let part = super::part::part_screen(&graph, 10);
     assert_eq!(part.page().3, std::collections::HashSet::from([5]), "Keys' sound is edited");
     graph["parts"][0]["from"]["modified"] = json!(false);
-    let part = super::part::part_screen(&s, &graph, 10);
+    let part = super::part::part_screen(&graph, 10);
     assert!(part.page().3.is_empty());
     let has = |part: &crate::part::Screen| part.page().1.into_iter().find(|v| v.0 == 94).map(|v| v.1);
     assert_eq!(has(&part), Some(1.));
     graph["parts"][0]["chain"] = json!([2]); // the Chorus alone: no instrument
-    assert_eq!(has(&super::part::part_screen(&s, &graph, 10)), Some(0.));
+    assert_eq!(has(&super::part::part_screen(&graph, 10)), Some(0.));
+}
+
+// What differs from the Performance as last saved or opened (graph.get with `saved`) is marked: each setting by itself, a
+// list of devices by its words, either end of a range, power and key input by the plugins and wires; put back, it is not.
+#[test]
+fn the_part_page_marks_what_differs_from_the_last_save() {
+    let mut graph = wired();
+    graph["parts"][0]["from"]["modified"] = json!(false);
+    let saved = json!({"parts": graph["parts"], "wires": graph["wires"], "disabled": [2]});
+    let mut part = super::part::part_screen(&graph, 10);
+    let marks = |part: &crate::part::Screen| {
+        let mut ids: Vec<u32> = part.page().3.into_iter().collect();
+        ids.sort();
+        ids
+    };
+    part.page_set(&[(6, 0.25)]);
+    assert_eq!(marks(&part), [0u32; 0], "no reference yet: nothing is marked");
+    part.reply(crate::part::Request::Saved, Ok(saved.clone()));
+    assert_eq!(marks(&part), [6], "Level");
+    part.graph(&graph);
+    assert_eq!(marks(&part), [0u32; 0], "as saved");
+    // Each set to another value, marked alone, and back.
+    for (id, to) in [(2, 0.), (3, 1.), (4, 1.), (7, -0.5), (9, 90.), (10, 20.), (12, 3.), (13, 1.), (20, 2.), (21, 3.), (22, 0.), (24, 1.), (29, 0.), (33, 0.), (40, 1.), (51, 1.), (70, 4.), (72, 7.)] {
+        let was = value_of(&part, id);
+        part.page_set(&[(id, to)]);
+        assert_eq!(marks(&part), [id], "parameter {id} set to {to}");
+        part.page_set(&[(id, if id == 20 { 2. } else { was })]); // a device's tick is put back by the same press
+        assert_eq!(marks(&part), [0u32; 0], "parameter {id} put back");
+        part.graph(&graph);
+    }
+    // The power, where every plugin was off at the save and one plays now.
+    part.reply(crate::part::Request::Saved, Ok(json!({"parts": graph["parts"], "wires": graph["wires"], "disabled": [1, 2]})));
+    assert_eq!(marks(&part), [2], "Power");
+    // The octave: from +2 semitones up an octave, only Octave differs.
+    graph["parts"][0]["input"]["zones"][0]["transpose"] = json!(2);
+    let mut part = super::part::part_screen(&graph, 10);
+    part.reply(crate::part::Request::Saved, Ok(json!({"parts": graph["parts"], "wires": graph["wires"], "disabled": [2]})));
+    part.page_set(&[(13, 1.)]);
+    assert_eq!(marks(&part), [13]);
+    // A press of Remove part that waits for the second is no edit, and a part added since has nothing to differ from.
+    part.graph(&graph);
+    part.page_set(&[(18, 1.)]);
+    assert_eq!(marks(&part), [0u32; 0]);
+    part.reply(crate::part::Request::Saved, Ok(json!({"parts": [], "wires": [], "disabled": []})));
+    part.page_set(&[(6, 0.1)]);
+    assert_eq!(marks(&part), [0u32; 0]);
+}
+
+// On the shell: the reference is asked as the PART page opens and again at a change (a save by anyone may be what changed);
+// a range is marked at its high end too, and the marks go when the reference is the graph as it is.
+#[test]
+fn the_part_page_asks_what_was_saved_and_draws_the_marks() {
+    let (mut f, graph, mut saw) = open("part-page-marks");
+    let ui = f.screen.ui.clone_strong();
+    let asked_saved = |saw: &[(String, serde_json::Value)], from: usize| asked(saw, from, "graph.get").iter().any(|p| p["saved"] == true);
+    assert!(asked_saved(&saw, 0), "asked as the page opens");
+    let mut was = graph.clone();
+    was["parts"][0]["pan"] = json!(0.0);
+    was["parts"][0]["input"]["zones"][0]["keys"] = json!([36, 90]);
+    let marked = |ui: &Shell| ["Level", "Pan", "Range"].map(|n| tile(ui, n).1.default);
+    for (saved, marks) in [(&was, [false, true, true]), (&graph, [false; 3])] {
+        let from = saw.len();
+        f.engine.send(&format!("{}\n", json!({"jsonrpc": "2.0", "method": "graph.changed", "params": {}})));
+        f.pump();
+        while let Some(r) = f.engine.try_request(std::time::Duration::from_millis(30)) {
+            if r["method"] == "graph.get" && r["params"]["saved"] == true {
+                saw.push(("graph.get".into(), r["params"].clone()));
+                f.reply(&r, json!({"result": {"parts": saved["parts"], "wires": saved["wires"], "disabled": [2]}}));
+            } else {
+                let result = if r["method"] == "graph.get" { graph.clone() } else { json!({}) };
+                f.reply(&r, json!({"result": result}));
+            }
+        }
+        assert!(asked_saved(&saw, from), "asked again at a change");
+        assert_eq!(marked(&ui), marks);
+        f.screen.frame();
+        png(&f.screen, &format!("part-page-marks-{}", marks[1]));
+    }
 }

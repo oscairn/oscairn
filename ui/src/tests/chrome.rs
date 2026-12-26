@@ -73,7 +73,6 @@ fn back_works_on_every_screen_by_touch_by_the_dial_and_by_the_devices_button() {
     let cases = [
         (S::Setlist, S::Home),
         (S::Play, S::Home),
-        (S::Part, S::Play),
         (S::Parts, S::Play),
         (S::Mixer, S::Parts),
         (S::Controls, S::Parts),
@@ -93,25 +92,17 @@ fn back_works_on_every_screen_by_touch_by_the_dial_and_by_the_devices_button() {
             assert!(ui.global::<Bar>().get_back(), "{at}: the bar has Back");
             // The screen's own cursor is somewhere, as it may be when the player wants out.
             shell::act(Action::Move { pane: None, by: 1 });
-            // Part Edit's pane goes back to its chain column first, and the column's Back leaves (#531).
-            for k in 0..if screen == S::Part { 2 } else { 1 } {
-                if k > 0 && ui.get_screen() != screen as i32 {
-                    break; // no graph read here: no column
+            match how {
+                "touch" => ui.global::<Bar>().invoke_back_tapped(),
+                "dial" => {
+                    shell::act(Action::Move { pane: Some(2), by: 1 });
+                    assert!(ui.global::<Bar>().get_back_cursor() && ui.global::<crate::Theme>().get_bar_cursor(), "{at}: the dial reaches Back, the one cursor");
+                    shell::act(Action::Confirm(None));
                 }
-                match how {
-                    "touch" => ui.global::<Bar>().invoke_back_tapped(),
-                    "dial" => {
-                        shell::act(Action::Move { pane: Some(2), by: 1 });
-                        assert!(ui.global::<Bar>().get_back_cursor() && ui.global::<crate::Theme>().get_bar_cursor(), "{at}: the dial reaches Back, the one cursor");
-                        shell::act(Action::Confirm(None));
-                    }
-                    "escape" => assert!(shell::key(&slint::SharedString::from(slint::platform::Key::Escape)), "{at}"),
-                    _ => {
-                        if k == 0 {
-                            f.navigation(json!({"cancel": 0})); // the first read is a baseline
-                        }
-                        f.navigation(json!({"cancel": k + 1}));
-                    }
+                "escape" => assert!(shell::key(&slint::SharedString::from(slint::platform::Key::Escape)), "{at}"),
+                _ => {
+                    f.navigation(json!({"cancel": 0})); // the first read is a baseline
+                    f.navigation(json!({"cancel": 1}));
                 }
             }
             // Chain, Sounds and Params go up a level of their own first, when they have one open; none has here.
@@ -181,7 +172,7 @@ fn room(screen: S) -> Vec<(&'static str, f32)> {
     let ui = f.screen.ui.clone_strong();
     match screen {
         S::Setlist => vec![("slots a view", ui.global::<SetlistState>().get_slots_per_view() as f32)],
-        S::Part | S::Chain | S::Sounds | S::Scene => vec![("rows a view", ui.global::<crate::PartState>().get_rows_per_view() as f32), ("panel lines", ui.global::<crate::PartState>().get_info_per_view() as f32)],
+        S::Chain | S::Sounds | S::Scene => vec![("rows a view", ui.global::<crate::PartState>().get_rows_per_view() as f32), ("panel lines", ui.global::<crate::PartState>().get_info_per_view() as f32)],
         S::Parts => vec![("list height", ui.global::<crate::PartsState>().get_area_height())],
         S::Mixer => vec![("strips height", ui.global::<crate::MixerState>().get_strips_height())],
         S::Controls => vec![("list height", ui.global::<crate::ControlsState>().get_area_height())],
@@ -214,8 +205,7 @@ fn every_screen_gained_the_header_rows_height() {
 }
 
 /// The figures of `room` before the top bar took the headers over, measured with this test's `room` on bc6e42d6.
-const BEFORE: [(S, &[(&str, f32)]); 10] = [
-    (S::Part, &[("rows a view", 6.), ("panel lines", 13.)]),
+const BEFORE: [(S, &[(&str, f32)]); 9] = [
     (S::Chain, &[("rows a view", 6.), ("panel lines", 13.)]),
     (S::Sounds, &[("rows a view", 6.), ("panel lines", 13.)]),
     (S::Scene, &[("rows a view", 6.), ("panel lines", 13.)]),

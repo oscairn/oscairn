@@ -551,7 +551,8 @@ pub fn unlock_stack() {
             pthread_attr_destroy(&mut attributes);
             let page = getpagesize() as usize;
             let unused = (std::ptr::from_ref(&attributes) as usize).saturating_sub(32 << 10) & !(page - 1);
-            if known && unused > lowest as usize {
+            // AddressSanitizer keeps a frame's locals apart from the stack: with one of those as the end, all between would be wiped.
+            if known && (lowest as usize + 1..lowest as usize + size).contains(&unused) {
                 munlock(lowest, size);
                 madvise(lowest, unused - lowest as usize, 4);
             }

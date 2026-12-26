@@ -42,9 +42,9 @@ allow list below, so a widget that uses one is refused). The files ship in the p
 ```
 
 `parameters` binds the widget's `values[0]`, `values[1]`... in order (at most 128). `fallback` is one control, a
-`label` or a `view`: the host draws it wherever the widget cannot be drawn (a host built without widgets, one that does
-not support `api`, a widget refused by the check or by a limit while drawn), so a widget never leaves a hole. Make it
-a fallback that still lets the person play the sound. The full format: [layout-file.md](layout-file.md#widgets).
+`label` or a `view`, or a list of 1 to 128 of them, each with its own `place`: the host draws it wherever the widget
+cannot be drawn (a host built without widgets, one that does not support `api`, a widget refused by the check or by a
+limit while drawn), so a widget never leaves a hole. Make it a fallback that still lets the person play the sound. The full format: [layout-file.md](layout-file.md#widgets).
 
 ## The contract (widget API 1)
 

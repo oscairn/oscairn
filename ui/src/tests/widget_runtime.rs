@@ -487,6 +487,79 @@ fn a_widget_is_its_fallback_until_drawn() {
     assert_eq!(cursor(&s.ui).as_deref(), Some("Attack"));
 }
 
+/// A page (under two tabs) whose widget falls back to a list (#914): three placed knobs, a placed heading and a flowed
+/// knob. The first's parameter is on the other tab too, the second's on this page too, outside the widget.
+fn listed(source: &str, component: &str) -> String {
+    let knob = |label: &str, index: u64, x: u32, y: u32| json!({"element": "knob", "label": label, "parameter": reference(index), "place": {"x": x, "y": y, "w": 3, "h": 2}});
+    json!({
+        "format": "oscairn.layout", "version": 2,
+        "screen": {"mode": "full", "min": {"width": 300, "height": 150}},
+        "pages": [{"id": "all", "title": "All", "pages": [
+            {"id": "env", "title": "Envelope", "elements": [
+                {"element": "widget", "source": format!("widgets/{source}"), "component": component, "api": 1,
+                    "parameters": [reference(0), reference(1), reference(2), reference(3)],
+                    "fallback": [
+                        {"element": "label", "text": "Stages", "place": {"x": 0, "y": 0, "w": 12, "h": 1}},
+                        knob("Attack", 0, 0, 1), knob("Decay", 1, 3, 1), knob("Sustain", 2, 6, 1),
+                        {"element": "knob", "label": "Release", "parameter": reference(3)}],
+                    "place": {"x": 0, "y": 0, "w": 12, "h": 5}},
+                knob("Level", 4, 0, 5), knob("Decay", 1, 3, 5)]},
+            {"id": "more", "title": "More", "elements": [knob("Attack", 0, 0, 0)]}]}]
+    })
+    .to_string()
+}
+
+/// The page's knobs by name (one shown twice once), and its headings.
+fn plain(ui: &Shell) -> (Vec<String>, Vec<String>) {
+    let mut knobs: Vec<String> = tiles(ui).into_iter().filter(|t| t.kind == 1).map(|t| t.name.to_string()).collect();
+    knobs.sort();
+    knobs.dedup();
+    let headings = ui.global::<crate::GridState>().get_headings().iter().map(|h| h.text.to_string()).collect();
+    (knobs, headings)
+}
+
+/// A list fallback is drawn whole, each element at its own place, until the widget is.
+#[test]
+fn a_list_fallback_draws_every_element() {
+    let mut s = Screen::sized(1280, 720);
+    let _p = open(&mut s, &layouts(), "1.0", listed("adsr.slint", "Adsr"), true);
+    let (knobs, headings) = plain(&s.ui);
+    assert_eq!(knobs, ["Attack", "Decay", "Level", "Release", "Sustain"]);
+    assert!(headings.contains(&"Stages".to_string()), "{headings:?}");
+    let all = tiles(&s.ui);
+    for (k, a) in all.iter().enumerate() {
+        for b in &all[k + 1..] {
+            assert!(a.name == b.name || a.x + a.w <= b.x || b.x + b.w <= a.x || a.y + a.h <= b.y || b.y + b.h <= a.y, "{} is over {}", a.name, b.name);
+        }
+    }
+}
+
+/// The widget drawn hides all of its list, a parameter another tab shows too; one this page shows outside the widget is
+/// drawn there. A widget that cannot be drawn keeps the whole list.
+#[test]
+#[cfg(feature = "widgets")]
+fn a_drawn_widget_hides_its_whole_list_fallback() {
+    let mut s = Screen::sized(1280, 720);
+    let _p = open(&mut s, &layouts(), "1.0", listed("adsr.slint", "Adsr"), true);
+    idle(&mut s);
+    assert_eq!(stops(&s.ui).len(), 4, "the widget is drawn");
+    let (knobs, headings) = plain(&s.ui);
+    assert_eq!(knobs, ["Decay", "Level"]);
+    assert!(!headings.contains(&"Stages".to_string()), "{headings:?}");
+    let place = s.ui.global::<crate::WidgetState>().get_places().row_data(0).expect("the widget's place");
+    for t in tiles(&s.ui).iter().filter(|t| t.kind == 1) {
+        assert!(t.y >= place.y + place.h, "{} is outside the widget", t.name);
+    }
+
+    let mut s = Screen::sized(1280, 720);
+    let _p = open(&mut s, &layouts(), "1.0", listed("broken.slint", "Broken"), true);
+    idle(&mut s);
+    assert!(stops(&s.ui).is_empty(), "the widget is not drawn");
+    let (knobs, headings) = plain(&s.ui);
+    assert_eq!(knobs, ["Attack", "Decay", "Level", "Release", "Sustain"]);
+    assert!(headings.contains(&"Stages".to_string()), "{headings:?}");
+}
+
 /// A layout whose page holds `widgets` (source, component) side by side, three to a row, each bound to the envelope.
 #[cfg(feature = "widgets")]
 fn many_widgets(widgets: &[(String, String)]) -> String {

@@ -9,7 +9,7 @@
 //! columns' parameters under it); `detail` (its controls bound to the selected row of its table); `view` (the
 //! parameters of a rich view: `fm`, `envelope`, `keymap`); `visible` rules by a parameter's value or a table's row;
 //! `widget` (format version 2, RFC 0051): a `.slint` file under its layout folder's `widgets/` that the UI's widget
-//! runtime draws (ui/src/widgets.rs), and its `fallback`, a control, label or view drawn in its place until then and
+//! runtime draws (ui/src/widgets.rs), and its `fallback`, a control, label or view (or a list of them) drawn until then and
 //! wherever it cannot be; `knobs` maps a shared selection's chosen entry to the screen knobs without a detail (#736);
 //! layout.cpp checks it the same (#625).
 
@@ -160,6 +160,9 @@ pub struct Widget {
 
 /// The most parameters a widget binds (RFC 0051, the widget element; 128 since #716, for FM's envelopes with their scaling).
 pub const WIDGET_PARAMS: usize = 128;
+
+/// The most elements a widget's `fallback` list has (#914).
+const FALLBACKS: usize = 128;
 
 /// The most entries a `selection` has (as a detail's table has rows), and the check's words past it.
 pub const SELECTIONS: usize = 64;
@@ -922,7 +925,7 @@ impl Walk<'_, '_> {
 
     /// A widget: its file under its layout folder's `widgets/` (`widget_file`), its component, API version, bound
     /// parameters (at most `WIDGET_PARAMS`), data feeds, the page's selection it shares, place and fallback (one control,
-    /// label or view; required, so a widget never leaves a hole).
+    /// label or view, or a list of 1 to `FALLBACKS` of them; required, so a widget never leaves a hole).
     fn widget(&mut self, el: &Value, here: &str, rows: Option<i64>) -> Check {
         let file = self.file;
         let source = string_member(el, "source", file, &format!("{here}/source"))?;
@@ -999,11 +1002,20 @@ impl Walk<'_, '_> {
             }
         }
         let Some(fallback) = el.member("fallback") else { return Err(missing(file, here, "fallback")) };
-        let kind = fallback.member("element").and_then(as_str).unwrap_or_default();
-        if !(CONTROLS.contains(&kind) || ["range", "label", "view"].contains(&kind)) {
-            return Err(problem(file, &format!("{here}/fallback"), "is not a control, a label or a view"));
+        let at = format!("{here}/fallback");
+        let drawable = |el: &Value| {
+            let kind = el.member("element").and_then(as_str).unwrap_or_default();
+            CONTROLS.contains(&kind) || ["range", "label", "view"].contains(&kind)
+        };
+        match fallback {
+            Value::Array(list) if list.len() > FALLBACKS => Err(problem(file, &at, &format!("holds more than {FALLBACKS} elements"))),
+            Value::Array(list) if !list.is_empty() => match list.iter().position(|el| !drawable(el)) {
+                Some(k) => Err(problem(file, &format!("{at}/{k}"), "is not a control, a label or a view")),
+                None => self.elements(fallback, &at, rows),
+            },
+            one if drawable(one) => self.elements(&Value::Array(vec![one.clone()]), &at, rows),
+            _ => Err(problem(file, &at, "is not a control, a label or a view")), // an empty list too, in the recorded words
         }
-        self.elements(&Value::Array(vec![fallback.clone()]), &format!("{here}/fallback"), rows)
     }
 
     /// A detail: its table on the page, of at most 64 rows, and its elements for each row.
@@ -1430,25 +1442,30 @@ impl Drawn<'_> {
             Some(Value::Array(e)) => e.as_slice(),
             _ => &[],
         };
-        // A widget is followed by its fallback, at the widget's place unless it has its own: the elements after it
-        // until the next are the fallback's (`Widget::items`).
-        let mut expanded: Vec<Value> = Vec::with_capacity(given.len());
+        // A widget is followed by its fallback's elements, marked as such (`Widget::items`): a single one at the widget's
+        // place unless it has its own, a list's each at its own (at one place they would cover each other).
+        let mut elements: Vec<(Value, bool)> = Vec::with_capacity(given.len());
         for e in given {
-            expanded.push(e.clone());
-            if text_of(e, "element") == Some("widget") {
-                let mut fallback = e.member("fallback").cloned().unwrap_or(Value::Null);
-                if let (Value::Object(members), Some(at)) = (&mut fallback, e.member("place")) {
-                    if !members.iter().any(|(k, _)| k == "place") {
-                        members.push(("place".into(), at.clone()));
-                    }
-                }
-                expanded.push(fallback);
+            elements.push((e.clone(), false));
+            if text_of(e, "element") != Some("widget") {
+                continue;
             }
+            if let Some(Value::Array(list)) = e.member("fallback") {
+                elements.extend(list.iter().map(|f| (f.clone(), true)));
+                continue;
+            }
+            let mut fallback = e.member("fallback").cloned().unwrap_or(Value::Null);
+            if let (Value::Object(members), Some(at)) = (&mut fallback, e.member("place")) {
+                if !members.iter().any(|(k, _)| k == "place") {
+                    members.push(("place".into(), at.clone()));
+                }
+            }
+            elements.push((fallback, true));
         }
-        let elements = expanded.as_slice();
         // The page's tables and selections wherever they are on it, as the check reads them: id, rows, name.
         let tables: Vec<(String, i64, String)> = elements
             .iter()
+            .map(|(e, _)| e)
             .filter(|e| matches!(text_of(e, "element"), Some("table" | "selection")))
             .filter_map(|e| {
                 Some((
@@ -1459,12 +1476,12 @@ impl Drawn<'_> {
             })
             .collect();
         let mut heading = String::new();
-        let mut fallback_of: Option<usize> = None; // the widget whose fallback comes next
-        for (k, e) in elements.iter().enumerate() {
-            let after_widget = k.checked_sub(1).and_then(|j| elements.get(j)).is_some_and(|p| text_of(p, "element") == Some("widget"));
-            if let Some(w) = fallback_of.filter(|_| !after_widget) {
+        // The widget whose fallback comes next, and the page's heading there: a heading in the fallback ends with it.
+        let mut fallback_of: Option<(usize, String)> = None;
+        for (e, in_fallback) in &elements {
+            if let Some((w, before)) = fallback_of.take_if(|_| !in_fallback) {
                 close(out, w);
-                fallback_of = None;
+                heading = before;
             }
             let (visible, rows) = self.rules(e)?;
             let kind = text_of(e, "element").unwrap_or_default();
@@ -1736,12 +1753,12 @@ impl Drawn<'_> {
                         labels: out.labels.len()..out.labels.len(),
                         tab,
                     });
-                    fallback_of = Some(out.widgets.len() - 1);
+                    fallback_of = Some((out.widgets.len() - 1, heading.clone()));
                 }
                 _ => {} // an image: not drawn yet
             }
         }
-        if let Some(w) = fallback_of {
+        if let Some((w, _)) = fallback_of {
             close(out, w);
         }
         if self.all_hidden(out.items.get(items..).unwrap_or_default(), out.widgets.get(widgets..).unwrap_or_default()) {

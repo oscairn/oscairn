@@ -219,7 +219,7 @@ fn a_finger_scrolls_the_shared_list_from_the_row_cut_at_its_foot() {
     let n = 40;
     let mut s = scene("scroll-foot", n);
     let ui = s.ui();
-    s.f.screen.resize(1280, 690); // a view that ends well inside a row
+    s.f.screen.resize(1280, 704); // a view that ends well inside a row
     s.f.screen.frame();
     s.f.screen.frame();
     let t = ui.global::<crate::Theme>();

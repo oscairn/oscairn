@@ -1372,7 +1372,13 @@ impl Library {
         };
         // none yet, or not readable: none, the file kept aside as the next change writes over it
         (self.favorites, self.recent, self.hidden_tags, self.tag_colors, self.folders) = read().unwrap_or_else(|_| {
-            let _ = std::fs::rename(self.cache.join("user.json"), self.cache.join("user.damaged.json"));
+            let mut aside = self.cache.join("user.damaged.json");
+            let mut n = 2;
+            while std::fs::symlink_metadata(&aside).is_ok() {
+                aside = self.cache.join(format!("user.damaged {n}.json"));
+                n += 1;
+            }
+            let _ = std::fs::rename(self.cache.join("user.json"), aside);
             Default::default()
         });
     }

@@ -10,7 +10,7 @@ use crate::signing::{key_id, Signature};
 use crate::zip::Zip;
 use crate::{refused, Error, Result};
 use sha2::{Digest, Sha256};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -211,8 +211,9 @@ pub fn missing(c: &Container, selection: &Selection) -> Result<Vec<(String, u64)
         return Ok(listings);
     }
     let mut out: Vec<(String, u64)> = Vec::new();
+    let mut wanted_blobs = HashSet::new();
     let mut want = |sha256: &str, size: u64| {
-        if !c.has(sha256) && !out.iter().any(|(s, _)| s == sha256) {
+        if wanted_blobs.insert(sha256.to_owned()) && !c.has(sha256) {
             out.push((sha256.to_owned(), size));
         }
     };
@@ -262,9 +263,12 @@ fn check_part(part: &Part, listing: &Listing) -> Result<()> {
             }
         }
         Kind::Library => {
+            let mut paths: Vec<&str> = listing.files.iter().map(|f| f.path.as_str()).collect();
+            paths.sort_unstable();
             for item in &part.items {
                 let prefix = format!("{}/", item.path);
-                if !listing.files.iter().any(|f| f.path.starts_with(&prefix)) {
+                let first = paths.partition_point(|p| *p < prefix.as_str()); // any path under it comes right here
+                if !paths.get(first).is_some_and(|p| p.starts_with(&prefix)) {
                     return Err(refused(format!("an item is not in its part: {}", item.path)));
                 }
             }
@@ -316,14 +320,20 @@ fn write_to<'a>(f: &'a mut fs::File, out: &'a Path, hash: &'a mut Sha256) -> imp
 fn stage(c: &Container, listing: &Listing, root: &Path, into: &Path) -> Result<()> {
     // Packs: each blob checked whole into a scratch file, then its entries, which must be exactly
     // the files that name it, each extracted to its listed size and no more, and hashed.
-    for (n, pack) in listing.packs.iter().enumerate() {
+    let mut packed: Vec<HashMap<&str, &crate::listing::File>> = vec![HashMap::new(); listing.packs.len()];
+    for file in &listing.files {
+        if let Travel::Pack(n) = file.travel {
+            if let Some(files) = packed.get_mut(n) {
+                files.insert(&file.path, file);
+            }
+        }
+    }
+    for (pack, mut expected) in listing.packs.iter().zip(packed) {
         let scratch = into.join(format!(".pack-{}", pack.sha256));
         {
             let mut f = fs::File::options().write(true).create_new(true).open(&scratch).map_err(|e| Error::io(e, &scratch))?;
             c.blob(&pack.sha256, pack.size, |d| f.write_all(d).map_err(|e| Error::io(e, &scratch)))?;
         }
-        let mut expected: HashMap<&str, &crate::listing::File> =
-            listing.files.iter().filter(|f| f.travel == Travel::Pack(n)).map(|f| (f.path.as_str(), f)).collect();
         let zip = Zip::open(&scratch, MAX_PACK_ENTRIES as u64).map_err(|e| refused(format!("a pack that is not a zip ({e}): {}", pack.sha256)))?;
         for e in &zip.entries {
             if e.directory || e.link {

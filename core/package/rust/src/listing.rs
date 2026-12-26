@@ -5,7 +5,7 @@ use crate::json::{Obj, Value};
 use crate::rules::safe_path;
 use crate::{is_sha256, refused, Result};
 use std::cmp::Ordering;
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashSet};
 
 pub const CHUNK: u64 = 16 << 20;
 pub const MAX_CHUNKS_PER_FILE: u64 = 4096;
@@ -55,10 +55,11 @@ impl Listing {
         }
         let packs = d.opt_array("packs")?;
         let mut l = Listing { files: Vec::new(), packs: Vec::new() };
+        let mut held = HashSet::new();
         for p in packs {
             let o = Obj::new(p, "a pack", &["sha256", "size"])?;
             let pack = Pack { sha256: o.str("sha256")?.to_owned(), size: o.u64("size")? };
-            if !is_sha256(&pack.sha256) || pack.size == 0 || pack.size > MAX_PACK || l.packs.iter().any(|q| q.sha256 == pack.sha256) {
+            if !is_sha256(&pack.sha256) || pack.size == 0 || pack.size > MAX_PACK || !held.insert(pack.sha256.clone()) {
                 return Err(refused("a pack is not a SHA-256 and a size of at most 64 MiB, or is listed twice"));
             }
             l.packs.push(pack);

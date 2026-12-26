@@ -7,6 +7,7 @@ use super::{web_address, Limits, TOO_LARGE, TOO_MANY_HEADERS};
 use std::collections::VecDeque;
 use std::ffi::{c_char, c_void, CStr, CString};
 use std::sync::{Arc, Condvar, LazyLock, Mutex, MutexGuard, PoisonError};
+use std::time::Duration;
 
 type Id = *mut c_void;
 type Sel = *const c_void;
@@ -308,14 +309,19 @@ pub(super) fn fetch(url: &str, address: &CStr, from: u64, sink: &mut dyn FnMut(i
     };
     loop {
         let (status, chunk) = {
-            let mut state =
-                fetch.changed.wait_while(fetch.lock(), |s| s.chunks.is_empty() && !s.done && s.refused.is_none()).unwrap_or_else(PoisonError::into_inner);
+            let waited = fetch.changed.wait_timeout_while(fetch.lock(), Duration::from_millis(250), |s| s.chunks.is_empty() && !s.done && s.refused.is_none());
+            let (mut state, waited) = waited.unwrap_or_else(PoisonError::into_inner);
             if let Some(why) = state.refused {
                 return Err(format!("cannot reach {url}: {why}"));
             }
-            let Some(chunk) = state.chunks.pop_front() else { break };
-            state.held -= chunk.len();
-            (state.status, chunk)
+            match state.chunks.pop_front() {
+                Some(chunk) => {
+                    state.held -= chunk.len();
+                    (state.status, chunk)
+                }
+                None if waited.timed_out() => (state.status, Vec::new()), // the sink is asked whether to go on
+                None => break,
+            }
         };
         fetch.changed.notify_all();
         if !sink(status, &chunk) {

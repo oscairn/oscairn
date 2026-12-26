@@ -11,9 +11,9 @@ pub fn play_on_the_shell(name: &str, info: serde_json::Value, graph: serde_json:
     f.engine.answer(); // session.hello
     f.pump();
     f.screen.ui.global::<HomeState>().invoke_tapped(0); // Performance: Play
-    // 19 with Play's controls.changed made afresh (unsubscribe, subscribe), as the control popup (issue #513) had it on Home,
+    // 18 with Play's controls.changed made afresh (unsubscribe, subscribe), as the control popup (issue #513) had it on Home,
     // and with what its controls panel and scene row show (assignments.get, play.get, controllers.sceneSelect).
-    for _ in 0..19 {
+    for _ in 0..18 {
         let request = f.engine.request();
         let result = match request["method"].as_str().unwrap() {
             "performance.info" => info.clone(),

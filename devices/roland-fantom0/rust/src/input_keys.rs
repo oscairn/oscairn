@@ -63,6 +63,8 @@ pub struct Reader<F> {
     /// The record being reassembled (InputKeys.cpp's `events`).
     record: [u8; EVENT_SIZE],
     keys: BTreeMap<u16, String>,
+    /// The codes of the keys pressed: what `release` lets go.
+    down: Vec<u16>,
     play: F,
 }
 
@@ -72,7 +74,7 @@ impl<F: FnMut(&str, ControlInput)> Reader<F> {
     /// A reader that plays each key through `play`, by the function `keys` gives its code (the C++
     /// constructor's `keys_`).
     pub fn new(keys: BTreeMap<u16, String>, play: F) -> Self {
-        Reader { have: 0, record: [0; EVENT_SIZE], keys, play }
+        Reader { have: 0, record: [0; EVENT_SIZE], keys, down: Vec::new(), play }
     }
 
     /// Feed the next bytes a read gave (InputKeys.cpp's `run` with `n > 0`): the whole records are
@@ -105,6 +107,15 @@ impl<F: FnMut(&str, ControlInput)> Reader<F> {
         }
     }
 
+    /// The device went with keys pressed: each is let go, as its release will never come.
+    fn release(&mut self) {
+        for code in self.down.drain(..) {
+            if let Some(control) = self.keys.get(&code) {
+                (self.play)(control, ControlInput { kind: InputKind::Switch, value: 0.0 });
+            }
+        }
+    }
+
     /// One whole record: the `EV_KEY`/value filter and the key's function (InputKeys.cpp's `run`).
     fn event(&mut self, record: &[u8]) {
         let e = Event::of(record);
@@ -112,6 +123,10 @@ impl<F: FnMut(&str, ControlInput)> Reader<F> {
             return; // 2 is the key's autorepeat
         }
         if let Some(control) = self.keys.get(&e.code) {
+            self.down.retain(|&code| code != e.code);
+            if e.value == 1 {
+                self.down.push(e.code);
+            }
             (self.play)(control, ControlInput { kind: InputKind::Switch, value: e.value as f64 });
         }
     }
@@ -184,8 +199,14 @@ fn stopped(stop: &Receiver<()>, wait: Duration) -> bool {
     stop.recv_timeout(wait) != Err(RecvTimeoutError::Timeout)
 }
 
-/// Plays `file`'s keys until it ends or fails (how, for the log) or the reader is dropped (none).
+/// Plays `file`'s keys until it ends or fails (how, for the log) or the reader is dropped (none), then lets go of those held.
 fn read<F: FnMut(&str, ControlInput)>(file: &mut File, reader: &mut Reader<F>, stop: &Receiver<()>) -> Option<String> {
+    let end = read_on(file, reader, stop);
+    reader.release();
+    end
+}
+
+fn read_on<F: FnMut(&str, ControlInput)>(file: &mut File, reader: &mut Reader<F>, stop: &Receiver<()>) -> Option<String> {
     let mut events = [0u8; 16 * EVENT_SIZE];
     while !stopped(stop, Duration::ZERO) {
         // The timeout bounds how long stopping waits.

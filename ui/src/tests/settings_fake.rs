@@ -151,6 +151,14 @@ pub struct Settings {
     /// The trust store's keys beside the root keys (`trust.list`'s `{id,key,name,scope,revoked}`).
     pub trust: Vec<Value>,
     pub release: String,
+    /// What `plugins.compatibilityReport` answers, and what it answers once an upgrade's job is done or an install began.
+    pub compat: Value,
+    pub compat_after: Value,
+    /// The end of an upgrade's job, as `versions.job` says it; its first answer says it runs.
+    pub upgrade: Value,
+    pub upgrade_polls: u32,
+    /// The one plugin `packages.lookup` finds.
+    pub lookup: Value,
     /// `system.rolandNextBoot`: none, the engine does not offer it (a desktop's); else whether the file is there.
     pub roland: Option<bool>,
     /// `system.reset`: the factory reset waiting for the next start; none, an engine before it.
@@ -220,6 +228,11 @@ impl Settings {
             install_code: vec![],
             trust: vec![],
             release: "0.1.0-alpha.1".into(),
+            compat: json!({"plugins": [], "unreadable": []}),
+            compat_after: json!({"plugins": [], "unreadable": []}),
+            upgrade: Value::Null,
+            upgrade_polls: 0,
+            lookup: Value::Null,
             roland: None,
             reset: None,
             busy: 0,
@@ -488,6 +501,7 @@ impl Settings {
                 let job = self.jobs.len() as u64 + 1;
                 let accept = p["acceptUnsignedCode"] == true;
                 let grant = p["grant"].clone();
+                self.compat = self.compat_after.clone();
                 self.jobs.push((job, JobKind::Install { source, id, version, accept, grant, polls: 0, installed, record }));
                 Ok(json!({"job": job}))
             }
@@ -499,6 +513,9 @@ impl Settings {
             "packages.job" => {
                 self.fields(p, &["job"])?;
                 let id = p.get("job").and_then(Value::as_u64).unwrap_or(0);
+                if id == 9000 {
+                    return Ok(json!({"state": "done", "error": "", "lookup": {"plugins": [self.lookup], "repositories": []}}));
+                }
                 let limit = self.job_polls;
                 let Some(at) = self.jobs.iter().position(|j| j.0 == id) else { return Err(refused(-32602, &format!("no package job {id}"))) };
                 match &mut self.jobs[at].1 {
@@ -591,6 +608,10 @@ impl Settings {
                         Ok(answer)
                     }
                 }
+            }
+            "packages.lookup" => {
+                self.fields(p, &["plugins", "refresh"])?;
+                Ok(json!({"job": 9000}))
             }
             "packages.installed" => {
                 self.fields(p, &[])?;
@@ -690,6 +711,28 @@ impl Settings {
             m if m.starts_with("keys.") => self.keys(m, p),
             m if m.starts_with("packages.") => self.packages(m, p),
             // The trust store (json_rpc.cpp `trust.list`, `trust.set`): the root keys for repositories, and the rest.
+            "plugins.compatibilityReport" => {
+                self.fields(p, &["open"])?;
+                Ok(self.compat.clone())
+            }
+            "plugins.upgradeItems" => {
+                self.fields(p, &["format", "pluginId", "fromVersion", "toVersion", "dryRun", "scope", "items", "libraries", "revertLibraries", "prune"])?;
+                if p["libraries"].is_array() || p["revertLibraries"].is_array() {
+                    self.compat = self.compat_after.clone();
+                    return Ok(json!({"job": null, "items": 0, "pruned": null}));
+                }
+                self.upgrade_polls = 0;
+                Ok(json!({"job": 7, "items": 2, "pruned": null}))
+            }
+            "versions.job" => {
+                self.fields(p, &["job"])?;
+                self.upgrade_polls += 1;
+                if self.upgrade_polls == 1 {
+                    return Ok(json!({"state": "running", "error": "", "checked": 1, "total": 2, "items": [], "claim": null, "move": null}));
+                }
+                self.compat = self.compat_after.clone();
+                Ok(self.upgrade.clone())
+            }
             "trust.list" => {
                 self.fields(p, &[])?;
                 let mut keys: Vec<Value> = self.trusted.iter().filter(|k| !self.trust.iter().any(|t| t["key"] == k.as_str())).map(|k| json!({"id": key_id(k), "key": k, "name": "", "scope": ["repositories"], "revoked": false})).collect();

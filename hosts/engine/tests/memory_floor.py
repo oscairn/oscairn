@@ -33,6 +33,17 @@ delegated = os.environ.get('OSCAIRN_CGROUP')
 connection = None  # one for the whole test, as the shell's: the engine lets go of the apps a closed one launched
 
 
+def play(path):
+    """A note held until the connection given back is closed: a client that is gone lets go of its notes."""
+    s = sockets.socket(sockets.AF_UNIX, sockets.SOCK_STREAM)
+    s.settimeout(30)
+    s.connect(path)
+    s.sendall((json.dumps({'jsonrpc': '2.0', 'id': 1, 'method': 'notes.send', 'params': {'on': True, 'key': 60, 'velocity': 1.0}}) + '\n').encode())
+    reply = json.loads(s.makefile('rb').readline())
+    assert 'error' not in reply, reply
+    return s
+
+
 def rpc(path, method, params=None):
     global connection
     if not connection:
@@ -217,9 +228,10 @@ with tempfile.TemporaryDirectory() as home:
         if device.root:
             device.flood(home)
             until('its workers are no longer the first to go', 10, lambda: 300 in scores().values())
-        for on in (True, False):
-            rpc(path, 'notes.send', {'on': on, 'key': 60, 'velocity': 1.0})
-            time.sleep(0.5)
+        note = play(path)
+        time.sleep(0.5)
+        note.close()
+        time.sleep(0.5)
         assert not rpc(path, 'session.status')['failures'], 'every plugin plays'
         assert process.poll() is None, 'the engine runs'
         dead = [a for a, p in apps.items() if p.poll() is not None]

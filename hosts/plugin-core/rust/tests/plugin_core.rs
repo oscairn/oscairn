@@ -317,8 +317,12 @@ fn editor(i: &Instance, lib: &Library, saved: &[u8], project: &[u8], edits: &Ato
     let mut call = |method: &str, params: &str| {
         std::thread::scope(|s| {
             let answer = s.spawn(|| client.call(method, params, Duration::from_secs(60)));
-            while !answer.is_finished() {
-                assert!(block(i, 128, &[]) >= 0.0, "audio goes on while {method} runs");
+            // A block that comes as the plugin's state is saved or loaded is missed (`controlSilences`): a few, and then it plays on.
+            let (mut plays, mut missed) = (false, 0);
+            while !(plays && answer.is_finished()) {
+                plays = block(i, 128, &[]) >= 0.0;
+                missed += u32::from(!plays);
+                assert!(missed < 10, "audio goes on while {method} runs");
                 std::thread::sleep(Duration::from_millis(1));
             }
             let answer = answer.join().unwrap().unwrap();
@@ -856,6 +860,7 @@ fn offline(i: &Instance, reference: &Instance, lib: &Library) {
     reference.pick(&lib.voices);
     ready(reference, "the voices load");
     std::env::set_var("OSCAIRN_FIXTURE_VOICE_US", "300");
+    let allowance = std::env::var_os("OSCAIRN_WORKER_BUDGET_US");
     std::env::remove_var("OSCAIRN_WORKER_BUDGET_US"); // the test's, under which a worker's block is never late
     i.pick(&lib.voices);
     ready(i, "and those that cost time");
@@ -872,6 +877,9 @@ fn offline(i: &Instance, reference: &Instance, lib: &Library) {
     assert!(take(i, false) == whole, "offline every voice plays, sample for sample as on a machine not loaded");
     i.set_offline(false).unwrap();
     assert!(take(i, true) != whole, "and in real time again they are shed");
+    if let Some(us) = allowance {
+        std::env::set_var("OSCAIRN_WORKER_BUDGET_US", us); // or the workers of every test after this one miss blocks on a busy machine
+    }
 
     // Nothing waits for the control thread's next tick, or for a load, but the block.
     let i = reference;

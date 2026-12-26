@@ -434,10 +434,15 @@ stay off the repository.
   (18), the workers' code (1) and the 30-second capture buffer (11), and the last three are counted
   apart: 410. With the margin (5 %, 50 MiB), plugin instances, in use and kept warm, get about
   500 MiB, where they had about 390. Not yet run on the unit with this figure. Since 2026-11-14 the
-  profile also names `availableMemory` 200 MiB: whatever the books say, instances kept warm are let
-  go, oldest and largest first, while MemAvailable is below it, and before a Performance loads
-  (RFC 0045); an idle one's worker uses next to no CPU. The 200 is a guess above the 172 MB at which
-  two stalls were seen; to be measured. A plugin not yet measured is estimated at what it declared when it
+  profile also names `availableMemory`, 100 MiB (200 until 2026-12-25): whatever the books say,
+  instances kept warm are let go, oldest and largest first, while the system has less for plugins,
+  and before a Performance loads, and nothing is prepared ahead into it (RFC 0045); an idle one's
+  worker uses next to no CPU. What the system has is MemAvailable less `CmaFree`: the kernel sets
+  320 MiB aside (CMA), and about 175 MiB of it was free, and counted in MemAvailable, each time it
+  killed workers for want of memory (2026-12-25, #901). So the 200 kept only about 25 MiB. The 100
+  is the deepest fall below the floor in that day's engine log (95 MiB), rounded up; not yet run on
+  the unit. `osMemory` was worked out from a MemAvailable with the reserve in it, so it may be too
+  low by as much; `CmaFree` with an empty Performance is to be read first. A plugin not yet measured is estimated at what it declared when it
   last played (`oscairn.memory`), its package's estimate, or 8 MiB and its binary, no longer at 32 MiB
   (RFC 0025's memory guess): the 13-plugin Performance estimated at 370 MB and refused would count
   each such plugin at about 8 MiB plus its code. The UI's
@@ -445,11 +450,11 @@ stay off the repository.
   and only in effect when the app sets the budget (an engine started with `--engine-only` has none,
   so it keeps instances warm by count). To check on the unit: `free -m` and swap use with ST Final
   open and after switching to and from it, and `oscairn-engine-timing`'s instances.
-  **Provisional (2026-11-14): `availableMemory` 200 and `captureSeconds` 30.** What would settle
+  **Provisional: `availableMemory` 100 (2026-12-25) and `captureSeconds` 30 (2026-11-14).** What would settle
   them on the unit: for `availableMemory`, a session switching between Performances (ST Final among
-  them) with the app drawing, logging MemAvailable (`/proc/meminfo`, each second), swap in use,
-  `/proc/pressure/memory` and the callback's lateness (`oscairn-engine-timing`); the floor is the
-  least MemAvailable at which no stall, no swap growth and no memory pressure is seen, with a
+  them) with the app drawing, logging MemAvailable and CmaFree (`/proc/meminfo`, each second), swap in use,
+  `oom_kill` (`/proc/vmstat`) and the callback's lateness (`oscairn-engine-timing`); the floor is the
+  least MemAvailable less CmaFree at which no stall, no swap growth and no kill is seen, with a
   margin, and it must leave room for the Performances it is meant to keep warm. For
   `captureSeconds`, the engine's PSS and Locked (`/proc/PID/smaps_rollup`) and `memory.state`'s
   committed figure with the app started, against the 45 MB of two minutes: 30 seconds should hold
@@ -1267,8 +1272,10 @@ process is gone with it.
 attaches to the holder and reads its stream on a thread of its own, polling with a 100 ms
 timeout, so it never blocks the audio or message thread and stops within that. It never opens
 the device. Where no holder answers, it says so once and tries again each second; when the
-holder ends, it lets go of the switches held (a pad, a button: their release may never come;
-the analog controls keep their last value) and attaches again a second later. A byte with bit 7 set starts a message; bytes
+holder ends, it lets go of what is held, as its release may never come: a switch pressed (a pad, a
+button) is released and a sprung analog control (the map's `rest`: the HOLD pedal, WHEEL1, the lever) goes back
+to its rest, while the others (sliders, knobs, WHEEL2, the CTRL jacks) keep their last value; and it
+attaches again a second later. A byte with bit 7 set starts a message; bytes
 before one are skipped and a message cut short by the next one's first byte is dropped, so it
 finds its place again after garbage or a lost byte, and messages split across reads join up.
 Each message is decoded through the **panel map** and handed to the engine, which plays the
@@ -1348,7 +1355,10 @@ on a switch that moves, `steps` a press moves by. An encoder's `navigate` is a m
 panel's own steps are not used) (a negative `step` turns it round); an analog control cannot navigate (an absolute
 position has no steps; not yet). An analog or switch control may have `"invert": true`, for a
 normally-closed pedal: its position reads 1 minus itself and a press reads as off (the map refuses
-it on an encoder, which has a negative `step`, and with a `navigate`). A device with no entry for a role does not have that control.
+it on an encoder, which has a negative `step`, and with a `navigate`). A sprung analog control has a `rest`, 0 to 1 as it
+plays: where the reader puts it when the panel holder goes. The CTRL jacks have none, as an expression pedal
+stays where it is left and one put to 0 would silence what it plays; a switch pedal there keeps its
+last value until it moves. A device with no entry for a role does not have that control.
 
 The shipped map's layout and IDs are Roland's, and on the unit every
 control the owner touched decoded to its name
@@ -1577,8 +1587,9 @@ engine's two start messages after them ([The cold start's audio](#the-cold-start
 (`cold start: ...`), all before any lamp frame, then the panel's start word alone again 1, 3 and 6 s
 after the open; and the lamp frames `panel.lamps` asks for
 (Lamps), each whole, from the engine's control thread under a lock the reader holds
-while it opens or closes the device (a lamp asked for while the device is not open is not sent,
-and is sent at the next request that names it). A failed write is
+while it opens or closes the device (a lamp asked for while the device is not open is not sent). The engine keeps each lamp's wanted
+level, and its 5 ms tick sends again those not written and, once the device has been opened again, every one it
+was asked for, leaving half of the 200 a second to new requests. A failed write is
 logged (`Local Switch off not sent: ...`, or `Local Switch off sent` when it went) and reading
 goes on. The frames are the stock BMC firmware's, as Roland's app sends them; the setting holds
 until a power cycle, and nothing turns it back on. Once

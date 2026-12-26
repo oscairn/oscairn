@@ -312,8 +312,9 @@ pub const UNKNOWN: u16 = 0xFFFF;
 /// The panel's lamps as last set, one whole frame per level change through `send` (BmcLink.h's
 /// `BmcLamps`): a lamp set to the level it already has sends nothing; a lamp of 1024 or more is ignored;
 /// the same lamp and level twice in one call sends once, the same lamp at two levels sends both; a frame
-/// `send` did not write leaves its lamp unknown, so the next call sends it again. At most `per_second`
-/// frames a second (a bucket as deep): a call that would need more is refused whole (-1, nothing sent).
+/// `send` did not write leaves its lamp unknown, and each later call, an empty one too, sends the unknown
+/// lamps again at the level last wanted. At most `per_second` frames a second (a bucket as deep): a call
+/// that would need more is refused whole (-1, nothing sent); lamps sent again leave half the bucket to calls.
 /// One thread (the engine's control thread).
 ///
 /// The C++ reads the steady clock itself; this takes the time as a parameter, in seconds, so its tests
@@ -324,14 +325,21 @@ pub struct Lamps<F> {
     tokens: f64,
     last: f64,
     level: [u16; 1024],
+    /// Each lamp's level as last asked for, `UNKNOWN` for one never asked for.
+    wanted: [u16; 1024],
 }
 
 impl<F: FnMut(&[u8; 12]) -> bool> Lamps<F> {
     pub fn new(send: F, per_second: f64) -> Self {
-        Lamps { send, per_second, tokens: per_second, last: 0.0, level: [UNKNOWN; 1024] }
+        Lamps { send, per_second, tokens: per_second, last: 0.0, level: [UNKNOWN; 1024], wanted: [UNKNOWN; 1024] }
     }
 
-    /// The frames written; -1: refused, nothing sent. `now` is the time in seconds.
+    /// The panel may have lost its lamps (its link was opened again): the next calls send every one wanted.
+    pub fn forget(&mut self) {
+        self.level = [UNKNOWN; 1024];
+    }
+
+    /// The frames written for `lamps`, those sent again not counted; -1: refused, nothing sent. `now` is the time in seconds.
     pub fn set(&mut self, lamps: &[(u16, u8)], now: f64) -> i32 {
         let mut changed: Vec<(u16, u8)> = Vec::new();
         for &(lamp, level) in lamps {
@@ -346,10 +354,23 @@ impl<F: FnMut(&[u8; 12]) -> bool> Lamps<F> {
         }
         self.tokens -= changed.len() as f64;
         let mut sent = 0;
-        for (number, level) in changed {
+        for &(number, level) in &changed {
+            self.wanted[number as usize] = u16::from(level);
             let ok = (self.send)(&lamp(number, level));
             self.level[number as usize] = if ok { u16::from(level) } else { UNKNOWN };
             sent += i32::from(ok);
+        }
+        for number in 0..self.level.len() as u16 {
+            let wanted = self.wanted[number as usize];
+            if self.level[number as usize] == wanted || changed.iter().any(|&(n, _)| n == number) {
+                continue;
+            }
+            // A link still closed or full costs nothing and ends this call's tries.
+            if self.tokens < self.per_second / 2.0 || self.tokens < 1.0 || !(self.send)(&lamp(number, wanted as u8)) {
+                break;
+            }
+            self.tokens -= 1.0;
+            self.level[number as usize] = wanted;
         }
         sent
     }
@@ -497,6 +518,9 @@ pub struct Control {
     pub max: i64,
     pub step: f64,
     pub invert: bool,
+    /// Where a sprung analog control (a pedal, the lever) rests, 0 to 1 as it plays (after `invert`); `None`
+    /// for one that stays where it is left.
+    pub rest: Option<f64>,
     pub navigate: Option<Navigation>,
     /// A switch's lamp (panel_reader.h's `lamp`); `None` for a control with none.
     pub lamp: Option<u16>,
@@ -1084,7 +1108,7 @@ impl PanelMap {
         }
         let mut seen = HashSet::new();
         each(root.member("controls"), "controls", 1024, |v| {
-            fields(Some(v), &["kind", "id", "control", "max", "step", "invert", "navigate", "lamp", "lamps"], "a control")?;
+            fields(Some(v), &["kind", "id", "control", "max", "step", "invert", "rest", "navigate", "lamp", "lamps"], "a control")?;
             let mut c = Control {
                 kind: Kind::Unknown,
                 id: 0,
@@ -1092,6 +1116,7 @@ impl PanelMap {
                 max: 0,
                 step: 0.0,
                 invert: false,
+                rest: None,
                 navigate: None,
                 lamp: None,
                 lamps: BTreeMap::new(),
@@ -1122,6 +1147,10 @@ impl PanelMap {
                 require(c.kind != Kind::Encoder, "an encoder is not inverted (give it a negative step)".into())?;
                 require(matches!(i, Json::True | Json::False), "a control's invert is true or false".into())?;
                 c.invert = matches!(i, Json::True);
+            }
+            if let Some(r) = v.member("rest") {
+                require(c.kind == Kind::Analog, "only an analog control has a rest".into())?;
+                c.rest = Some(number(Some(r), "a control's rest", 0.0, 1.0)?);
             }
             if let Some(n) = v.member("navigate") {
                 require(!c.invert, "an inverted control does not navigate".into())?;

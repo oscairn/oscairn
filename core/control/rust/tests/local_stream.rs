@@ -397,7 +397,11 @@ fn a_flooding_app_costs_only_itself() {
         assert!(r.call(&mut host, "transport.set", &format!(r#"{{"tempo":{}}}"#, 60 + rounds)).contains(r#""result""#), "nor is the host's control");
         r.skip(Duration::from_millis(100));
     }
-    assert!(retry && refused_saves > 0 && refused_cheap > 0, "both budgets refuse: {refused_saves} saves, {refused_cheap} others");
+    let flooded = (r.now() - began).as_secs_f64();
+    // A runner so slow (ThreadSanitizer's) that the app stays within 500 requests and 500 a second more sees only its saves refused.
+    // The last round's may not have been read.
+    let over = f64::from((rounds - 1) * 125) > 500.0 + 500.0 * flooded;
+    assert!(retry && refused_saves > 0 && (refused_cheap > 0 || !over), "both budgets refuse: {refused_saves} saves, {refused_cheap} others, {rounds} rounds in {flooded} s");
     r.left(2); // the host and the calm app
     assert!(own.read().is_err() && flood.read().is_err(), "every connection of the flooding app closes");
     let took = (r.now() - began).as_secs_f64();

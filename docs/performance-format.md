@@ -134,7 +134,9 @@ the app (the engine's `--plugins` folder, wherever the app is now: a release in
 using a bundled plugin opens on another device or with the app moved. Each is held to the saved
 version; as for the saved path and the store, the lock's digest is not compared when loading,
 and the next save locks the build that loaded. The path is **not** a package ID or portability guarantee. There are no silent upgrades
-or untested state conversions: a plugin that is not here, or only in another version, or that
+or untested state conversions: a plugin version that is not here is played by a newer installed one only when its
+publisher signed that it opens that state and sounds the same ([RFC 0043](rfcs/0043-moving-sounds-to-newer-plugin-versions.md#when-the-version-is-not-here));
+saving then writes the version that played. Otherwise a plugin that is not here, or only in another version, or that
 fails to load, that refuses its saved state, or whose saved state is missing or damaged in any of
 its files (a shared instance's `engine/` included, which fails the nodes that share it), opens as
 a **stand-in** in its place (RFC 0006's unavailable-node preservation); the other parts play, and a notice in `session.status`'s `notices` names it.

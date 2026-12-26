@@ -3,8 +3,10 @@
 //! that block, its description and its control replies must not crash, corrupt or hold the engine. Each test runs the protocol-hostile
 //! worker in one of its ways (OSCAIRN_TEST_WORKER_HOSTILE, engine/rust/src/worker/hostile.rs) and checks the engine contains it:
 //! pools and truncate (the block's places and its file), channels and parameters (a description refused at load), flood, trickle,
-//! drip and deaf (a request never answered ends within the reply timeout, 1 s here), and asset, assetgrow, assetfifo and assetlink
-//! (a worker's asset made only of a plain file in the temporary folder, of a bounded size, read once through the engine's descriptor).
+//! drip and deaf (a request never answered ends within the reply timeout, 1 s here), asset, assetgrow, assetfifo and assetlink
+//! (a worker's asset made only of a plain file in the temporary folder, of a bounded size, read once through the engine's descriptor),
+//! second and nomemory (a load refused after the worker made the plugin), and fork and hang (what a plugin started ends with its
+//! worker, and the worker with the engine).
 #![cfg(unix)]
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 mod common;
@@ -35,8 +37,11 @@ fn rig(way: &str) -> Option<Res<Rig>> {
 }
 impl Rig {
     fn load(&self) -> Result<WorkerPlugin, String> {
-        load_in_worker(&placement_policy(), &self.fixture, ECHO, 48000.0, FRAMES, true, 0, None).map_err(|f| f.message)
+        load(&self.fixture, true)
     }
+}
+fn load(fixture: &str, offline: bool) -> Result<WorkerPlugin, String> {
+    load_in_worker(&placement_policy(), fixture, ECHO, 48000.0, FRAMES, offline, 0, None).map_err(|f| f.message)
 }
 impl Drop for Rig {
     fn drop(&mut self) {
@@ -232,6 +237,114 @@ fn raced(way: &str) -> Res {
         assert!(secret_text.is_empty() || std::fs::read(f).unwrap_or_default() != secret_text, "{way}: the file outside never copied: {}", f.display());
     });
     assert!(p.failure().is_empty(), "{way}: the worker kept running: {}", p.failure());
+    Ok(())
+}
+
+/// A plugin refused after its shared host described it is let go there, and the host stays in step: the plugin it has plays on
+/// in the same worker, and there is room for as many more refused ones as it is asked for.
+#[test]
+fn second() -> Res {
+    let Some(rig) = rig("second") else { return Ok(()) };
+    let rig = rig?;
+    place(&rig.worker, 1);
+    let p = load(&rig.fixture, false)?; // offline would be a worker of its own
+    let (pid, failures) = (p.worker_pid(), worker_failures());
+    for i in 0..260 {
+        let why = load(&rig.fixture, false).err().unwrap_or_default();
+        assert!(why.contains("too many audio channels"), "load {i} refused for its channels: {why}"); // not "Too many plugins", past the 256 a worker holds
+    }
+    p.try_parameter_text(0, 0.0).map_err(|f| f.message)?;
+    assert!(p.failure().is_empty() && p.worker_pid() == pid && worker_failures() == failures, "the host was not lost: {}", p.failure());
+    echoes(&p, 20, "second");
+    Ok(())
+}
+/// A load refused once its node is attached (its memory not told) says so, and does not wait for a lock it holds itself.
+#[test]
+fn nomemory() -> Res {
+    let Some(rig) = rig("nomemory") else { return Ok(()) };
+    let rig = rig?;
+    let (told, answer) = std::sync::mpsc::channel();
+    let fixture = rig.fixture.clone();
+    std::thread::spawn(move || told.send(load(&fixture, true).err().unwrap_or_default()));
+    let why = answer.recv_timeout(Duration::from_secs(10)).map_err(|_| "the load never came back")?;
+    assert!(why.contains("No memory declaration"), "{why}");
+    Ok(())
+}
+
+/// Whether the process runs: one that ended and that nobody asks after (a container's first process) does not.
+fn runs(pid: &str) -> bool {
+    let out = std::process::Command::new("ps").args(["-o", "stat=", "-p", pid]).output().expect("runs ps");
+    let state = String::from_utf8_lossy(&out.stdout).trim().to_owned();
+    !state.is_empty() && !state.starts_with('Z')
+}
+fn ends(pid: &str) -> bool {
+    (0..100).any(|_| {
+        std::thread::sleep(Duration::from_millis(100));
+        !runs(pid)
+    })
+}
+/// The process a plugin started (fork's text is its pid) ends when its worker is killed, and when its worker is let go.
+#[test]
+fn fork() -> Res {
+    let Some(rig) = rig("fork") else { return Ok(()) };
+    let rig = rig?;
+    let p = rig.load()?;
+    let started = || p.try_parameter_text(0, 0.0).map(|b| String::from_utf8_lossy(&b).into_owned()).map_err(|f| f.message);
+    let first = started()?;
+    assert!(runs(&first), "the plugin started a process: {first}");
+    oscairn_engine_core::kill_worker(p.worker_pid());
+    assert!(ends(&first), "it ends with its killed worker");
+    for _ in 0..500 {
+        if p.statistics().restarts != 0 && p.failure().is_empty() {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let second = started()?;
+    assert!(runs(&second), "the restarted plugin started another: {second}");
+    drop(p);
+    assert!(ends(&second), "it ends with its worker let go");
+    Ok(())
+}
+/// The engine the_worker_ends_with_a_killed_engine kills, a process of its own: OSCAIRN_TEST_ENGINE_WAY's worker, its pid told, then a
+/// parameter's text asked.
+#[test]
+#[ignore = "the_worker_ends_with_a_killed_engine runs it"]
+fn engine_to_kill() -> Res {
+    let Ok(way) = std::env::var("OSCAIRN_TEST_ENGINE_WAY") else { return Ok(()) };
+    let Some(rig) = rig(&way) else { return Ok(()) };
+    let rig = rig?;
+    fixture_env("OSCAIRN_WORKER_REPLY_SECONDS", Some("60")); // hang: the engine still waits when it is killed
+    let p = rig.load()?;
+    println!("pid={};", p.worker_pid());
+    println!("pid={};", p.try_parameter_text(0, 0.0).map(|b| String::from_utf8_lossy(&b).into_owned()).unwrap_or_default());
+    std::thread::sleep(Duration::from_secs(60));
+    Ok(())
+}
+/// An engine that dies leaves no worker behind, nor what its plugin started: one that answers, and one stuck in its plugin.
+#[test]
+fn the_worker_ends_with_a_killed_engine() -> Res {
+    use std::io::BufRead;
+    if fixtures(["OSCAIRN_TEST_HOSTILE_WORKER", "OSCAIRN_TEST_SYSEX"]).is_none() {
+        return Ok(());
+    }
+    for (way, told) in [("fork", 2), ("hang", 1)] {
+        let mut engine = std::process::Command::new(std::env::current_exe().map_err(|e| e.to_string())?)
+            .args(["engine_to_kill", "--exact", "--ignored", "--nocapture"])
+            .env("OSCAIRN_TEST_ENGINE_WAY", way)
+            .stdout(std::process::Stdio::piped())
+            .spawn()
+            .map_err(|e| e.to_string())?;
+        let lines = std::io::BufReader::new(engine.stdout.take().ok_or("no output")?).lines().map_while(Result::ok);
+        let pids: Vec<String> = lines.filter_map(|l| Some(l.split_once("pid=")?.1.trim_end_matches(';').to_owned())).take(told).collect();
+        std::thread::sleep(Duration::from_millis(500)); // the text asked, and the worker stuck in it
+        let ran = pids.iter().all(|p| runs(p));
+        engine.kill().and_then(|()| engine.wait()).map_err(|e| e.to_string())?;
+        assert!(ran && pids.len() == told, "{way}: the worker ran: {pids:?}");
+        for pid in &pids {
+            assert!(ends(pid), "{way}: {pid} of {pids:?} still runs");
+        }
+    }
     Ok(())
 }
 

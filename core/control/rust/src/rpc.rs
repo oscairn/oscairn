@@ -316,6 +316,8 @@ const GRANTS: &[(&str, u32)] = &[
     ("plugins.addBuild", SYSTEM),
     ("plugins.keep", SYSTEM),
     ("plugins.removeUnused", SYSTEM),
+    ("plugins.compatibilityReport", SYSTEM),
+    ("plugins.upgradeItems", SYSTEM),
     ("controllers.get", PLAY | EDIT | SYSTEM),
     ("controllers", PLAY | EDIT | SYSTEM),
     ("controllers.set", SYSTEM),
@@ -643,7 +645,7 @@ fn invoke(session: &mut Session, client: &mut JsonRpc, relay: Option<&mut (dyn A
         }
         "effects.create" => {
             fields(p, &["name", "source"])?;
-            let name = if p.member("name").is_some() { string(p.member("name"))? } else { "" };
+            let name = node_name(p)?;
             let source = node(session, p.member("source"))?;
             if !name.is_empty() && session.node_id(name).is_some() {
                 return Err(invalid(&format!("duplicate node name: {name}")));
@@ -664,7 +666,7 @@ fn invoke(session: &mut Session, client: &mut JsonRpc, relay: Option<&mut (dyn A
         }
         "graph.add" => {
             fields(p, &["name", "path", "pluginId"])?;
-            let name = if p.member("name").is_some() { string(p.member("name"))? } else { "" };
+            let name = node_name(p)?;
             let path = string(p.member("path"))?;
             let plugin = if p.member("pluginId").is_some() { string(p.member("pluginId"))? } else { "" };
             if path.is_empty() || path.contains('\0') {
@@ -679,7 +681,7 @@ fn invoke(session: &mut Session, client: &mut JsonRpc, relay: Option<&mut (dyn A
         }
         "instruments.share" => {
             fields(p, &["name", "source"])?;
-            let name = if p.member("name").is_some() { string(p.member("name"))? } else { "" };
+            let name = node_name(p)?;
             let source = node(session, p.member("source"))?;
             if !name.is_empty() && session.node_id(name).is_some() {
                 return Err(invalid(&format!("duplicate node name: {name}")));
@@ -936,8 +938,13 @@ fn invoke(session: &mut Session, client: &mut JsonRpc, relay: Option<&mut (dyn A
             fields(p, &["node", "param", "begin"])?;
             let n = node(session, p.member("node"))?;
             let id = parameter(session, n, p.member("param"))?;
-            if !session.parameter_gesture(n, id, boolean(p.member("begin"))?).map_err(|e| invalid(&e))? {
+            let begin = boolean(p.member("begin"))?;
+            if !session.parameter_gesture(n, id, begin).map_err(|e| invalid(&e))? {
                 return Err(Failure::new(-32005, "Pending parameter command store full"));
+            }
+            client.gestures.retain(|open| *open != (n, id));
+            if begin {
+                client.gestures.push((n, id));
             }
             Ok(r#"{"accepted":true}"#.to_owned())
         }
@@ -1065,6 +1072,8 @@ fn invoke(session: &mut Session, client: &mut JsonRpc, relay: Option<&mut (dyn A
         "plugins.remove" => plugins::add_or_remove(session, p, false),
         "plugins.keep" => plugins::keep(session, p),
         "plugins.removeUnused" => plugins::remove_unused(session, p),
+        "plugins.compatibilityReport" => plugins::compatibility_report(session, p),
+        "plugins.upgradeItems" => plugins::upgrade_items(session, p),
         // RFC 0021: the open Performance's info.
         "performance.info" | "performance.setInfo" => {
             if method == "performance.setInfo" {
@@ -2180,6 +2189,14 @@ pub(crate) fn pads_from(v: Option<&Value>) -> Result<PadMap> {
     Ok(map)
 }
 
+/// A new node's name, "" without one: at most a library item's 256 bytes, as every graph.get carries it.
+fn node_name(p: &Value) -> Result<&str> {
+    let name = if p.member("name").is_some() { string(p.member("name"))? } else { "" };
+    if name.len() > 256 {
+        return Err(invalid("a plugin's name is at most 256 bytes"));
+    }
+    Ok(name)
+}
 fn string(v: Option<&Value>) -> Result<&str> {
     match v {
         Some(Value::String(s)) => Ok(s),
@@ -2502,14 +2519,19 @@ pub struct JsonRpc {
     record_states: BTreeMap<u32, String>,
     /// The notes it holds (`notes.send`), by key, channel and input: let go when its connection ends.
     notes: Vec<(u8, u8, String)>,
+    /// The parameter gestures it began (`params.gesture`), by node and parameter: ended when its connection ends.
+    gestures: Vec<(u32, u32)>,
 }
 
 impl JsonRpc {
-    /// Its connection ended (a UI that crashed with a key of its piano held): the notes it holds are let go, as no
-    /// one else can say which they were.
-    pub fn release_notes(&mut self, session: &mut Session) {
+    /// Its connection ended (a UI that crashed with a key of its piano or a knob held): the notes it holds are let go and
+    /// the gestures it began ended, as no one else can say which they were.
+    pub fn let_go(&mut self, session: &mut Session) {
         for (key, channel, input) in self.notes.drain(..) {
             let _ = session.note_from(false, i32::from(key), 0.0, i32::from(channel), &input);
+        }
+        for (node, param) in self.gestures.drain(..) {
+            session.close_gesture(node, param);
         }
     }
 
@@ -2950,6 +2972,49 @@ mod tests {
         assert!(answer.contains(r#""message":"Invalid pad map""#), "{answer}");
     }
 
+    /// Whatever one client names and adds, a graph's reply fits the queue its connection ends past.
+    #[test]
+    fn names_and_controls_keep_the_graph_reply_within_a_clients_queue() {
+        let (mut rpc, mut session) = (JsonRpc::new(), Session::new(48000.0, 512).unwrap());
+        let mut call = |method: &str, params: String| {
+            rpc.dispatch(&mut session, format!(r#"{{"jsonrpc":"2.0","id":1,"method":"{method}","params":{params}}}"#).as_bytes()).unwrap_or_default()
+        };
+        let long = "\\u0001".repeat(256); // six bytes each in a reply
+        for (method, of) in [("parts.add", ""), ("controls.add", ""), ("graph.add", r#""path":"/x","#), ("effects.create", r#""source":1,"#)] {
+            let answer = call(method, format!(r#"{{{of}"name":"{long}x"}}"#));
+            assert!(answer.contains("name is at most 256 bytes"), "{method}: {answer}");
+        }
+        for _ in 0..256 {
+            assert!(call("parts.add", format!(r#"{{"name":"{long}"}}"#)).contains(r#""part":"#));
+        }
+        assert!(call("parts.add", "{}".into()).contains("at most 256 parts"));
+        assert!(call("parts.name", format!(r#"{{"part":1,"name":"{long}x"}}"#)).contains("name is at most 256 bytes"));
+        // Every control with the most targets one request holds, until no more is taken.
+        let points = vec!["0.1"; 128].join(",");
+        let target = format!(r#"{{"kind":"partLevel","part":1,"curve":{{"kind":"table","points":[{points}]}}}}"#);
+        let targets = vec![target; 100].join(",");
+        let full = "take as much room as they may";
+        let mut last = String::new();
+        for id in 1..=4097 {
+            last = call("controls.add", format!(r#"{{"name":"{long}"}}"#));
+            if last.contains(full) {
+                break;
+            }
+            let answer = call("controls.targets", format!(r#"{{"control":{id},"targets":[{targets}]}}"#));
+            assert!(answer.contains("accepted") || answer.contains(full), "{answer}");
+        }
+        assert!(last.contains(full), "{last}");
+        for (method, params) in [("controls.name", r#"{"control":1,"name":"a"}"#.into()), ("controls.targets", format!(r#"{{"control":1,"targets":[{targets}]}}"#))] {
+            assert!(call(method, params).contains(full), "{method}");
+        }
+        let graph = call("graph.get", "{}".into());
+        assert!(graph.len() < crate::local_transport::MAX_QUEUED_BYTES, "{}", graph.len());
+        // Room is made by taking targets, or a control, away.
+        assert!(call("controls.targets", r#"{"control":1,"targets":[]}"#.into()).contains("accepted"));
+        assert!(call("controls.name", format!(r#"{{"control":1,"name":"{long}x"}}"#)).contains("name is at most 256 bytes"));
+        assert!(call("controls.add", "{}".into()).contains(r#""control":"#));
+    }
+
     /// An app without a grant reaches this check, so its cost must follow the request's size: 100,000 members took minutes.
     #[test]
     fn a_request_of_many_members_is_checked_quickly() {
@@ -2984,6 +3049,21 @@ mod tests {
         assert!(call(&mut rpc, r#"{"jsonrpc":"2.0","id":"é\u0001","method":"session.hello"}"#)
             .unwrap()
             .starts_with(r#"{"jsonrpc":"2.0","id":"é\u0001","result":{"protocolVersion":1"#));
+    }
+
+    // What the controls follow is the engine's: a UI started again reads it, on its first `controllers` too (#861).
+    #[test]
+    fn controllers_say_the_part_and_lists_the_view_set() {
+        let mut session = Session::new(48000.0, 256).unwrap();
+        let mut rpc = JsonRpc::new();
+        let mut ask = |session: &mut Session, method: &str, params: &str| rpc.dispatch(session, format!(r#"{{"jsonrpc":"2.0","id":1,"method":"{method}","params":{params}}}"#).as_bytes()).unwrap();
+        assert!(ask(&mut session, "controllers.get", "{}").contains(r#""result":{"part":0,"lists":false,"#));
+        assert!(ask(&mut session, "controllers.view", r#"{"part":7,"lists":true}"#).contains("accepted"));
+        assert!(ask(&mut session, "controllers.get", "{}").contains(r#""result":{"part":7,"lists":true,"#));
+        let mut again = JsonRpc::new();
+        again.dispatch(&mut session, br#"{"jsonrpc":"2.0","id":1,"method":"subscribe","params":{"topics":["controllers"]}}"#);
+        let told = again.notifications(&mut session, 0);
+        assert!(told.iter().any(|m| m.contains(r#""method":"controllers""#) && m.contains(r#""part":7,"lists":true"#)), "{told:?}");
     }
 
     // A file the system will not let go is "Permission denied", as the C++ says, not a folder's error (#599).

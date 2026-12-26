@@ -4,13 +4,26 @@
 pub const MAX_PATH: usize = 1024;
 
 /// A path a package may hold: relative, components of 1 to 255 bytes, none starting with `.`
-/// (hidden, `.` and `..`), none with a backslash, `:` or control character, at most 1024 bytes.
+/// (hidden, `.` and `..`), none with a backslash, `:` or control character, at most 1024 bytes. On Windows, none it gives
+/// another meaning; elsewhere those are plain names, which a user's own sample may have.
 pub fn safe_path(name: &str) -> bool {
     !name.is_empty()
         && name.len() <= MAX_PATH
         && name
             .split('/')
             .all(|part| !part.is_empty() && !part.starts_with('.') && part.len() <= 255 && !part.bytes().any(|c| c == b'\\' || c == b':' || c < 32))
+        && !(cfg!(windows) && name.split('/').any(windows_renames))
+}
+
+/// Whether Windows takes a file name for a device ("NUL", "aux.wav") or drops its end ("a.", "a "). The names are those of
+/// Microsoft's "Naming Files, Paths, and Namespaces", and the console's two.
+fn windows_renames(name: &str) -> bool {
+    let stem = name.split('.').next().unwrap_or_default().trim_end_matches(' ').to_ascii_uppercase();
+    let port = stem.strip_prefix("COM").or_else(|| stem.strip_prefix("LPT")).is_some_and(|n| {
+        let mut digits = n.chars();
+        matches!((digits.next(), digits.next()), (Some('1'..='9' | '\u{b9}' | '\u{b2}' | '\u{b3}'), None))
+    });
+    port || matches!(stem.as_str(), "CON" | "PRN" | "AUX" | "NUL" | "CONIN$" | "CONOUT$") || name.ends_with(['.', ' '])
 }
 
 /// A package's, part's or item's ID, a release or part version: 1 to 64 ASCII letters, digits,
@@ -122,6 +135,18 @@ pub fn license_ref(license: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn names_windows_takes_for_devices() {
+        for device in ["CON", "nul", "Aux.wav", "PRN .txt", "com1", "LPT9.a.b", "COM\u{b2}", "conout$", "a.", "a "] {
+            assert!(windows_renames(device), "{device:?}");
+            assert_eq!(safe_path(&format!("Assets/{device}")), !cfg!(windows), "{device:?}");
+        }
+        for plain in ["CONGA.wav", "com0", "COM10", "COM", "auxiliary", "my nul", "a.nul", "LPT\u{b9}1"] {
+            assert!(!windows_renames(plain), "{plain:?}");
+            assert!(safe_path(&format!("Assets/{plain}")), "{plain:?}");
+        }
+    }
 
     #[test]
     fn paths_ids_and_tokens() {

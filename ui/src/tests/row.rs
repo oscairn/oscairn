@@ -601,3 +601,74 @@ fn a_scene_name_too_long_is_said_to_be_cut() {
     let cuts = rig.play.scene_cuts();
     assert_eq!((cuts[0], cuts[1]), (false, true));
 }
+
+// A UI started again beside an engine that played on (#861): the row takes the part and the page the engine's knobs
+// follow, though the page is past the banks it can count before the plugins' parameters are read, and tells the engine
+// nothing until the person turns the page.
+#[test]
+fn a_ui_started_again_takes_the_part_and_page_the_engine_kept() {
+    let g = screen_group();
+    let kept = |part: u32, page: usize| {
+        let mut positions = vec![0; groups().len()];
+        positions[g] = page;
+        json!({"part": part, "lists": true, "positions": positions, "touched": "", "touches": 0, "navigation": {}, "waiting": []})
+    };
+    fit_to_window();
+    let s = Screen::new();
+    let mut play = crate::play::Screen::new(&s.ui);
+    s.ui.set_screen(3);
+    play.knobs(groups());
+    play.connected();
+    let mut rig = Rig { s, play };
+    // The answer about the graph comes first, or the engine's word: neither order publishes.
+    rig.play.graph(&graph());
+    let mut sent = rig.asked();
+    rig.play.controllers(&kept(10, 1));
+    for _ in 0..4 {
+        let asked = std::mem::take(&mut rig.play.out);
+        sent.extend(asked.iter().map(|(_, m, p)| (None, *m, p.clone())));
+        rig.play.out = asked;
+        // One round of answers, as `answer` gives them.
+        for (r, m, _) in std::mem::take(&mut rig.play.out) {
+            let PlayRequest::Knobs(k) = r else { continue };
+            let result = match (m, &k) {
+                ("params.list", Request::List(node)) => {
+                    // Seven parameters for the synth: with the chorus's, more than one bank.
+                    if *node == 1 { json!({"parameters": (1..=7).map(|i| param(i, &format!("P{i}"), false, 1.)).collect::<Vec<_>>()}) } else { list(*node) }
+                }
+                ("assignments.get", _) => json!({"assignments": [], "unlinked": [], "physicalControls": {}}),
+                _ => json!({}),
+            };
+            rig.play.reply(PlayRequest::Knobs(k), Ok(result));
+        }
+    }
+    sent.extend(rig.asked());
+    rig.frame();
+    assert!(views(&sent).is_empty(), "nothing is published over what the engine kept");
+    let buttons = rig.buttons();
+    assert!(buttons.contains(&("Keys".to_string(), true)), "the part's own controls: {buttons:?}");
+    assert!(buttons.iter().any(|b| b.0.starts_with("Bank 2/")), "on its second page: {buttons:?}");
+    // What is said later in the connection is the row's own doing, not taken again; a page turned by the person is published.
+    rig.play.controllers(&kept(0, 0));
+    assert!(rig.buttons().contains(&("Keys".to_string(), true)));
+    let page = rig.buttons().iter().position(|b| b.0.starts_with("Bank")).unwrap();
+    rig.play.knob_button(page as i32);
+    let told = rig.asked();
+    let told = views(&told);
+    assert!(told.len() == 1 && told[0]["part"] == 10 && told[0]["positions"][0]["position"] != 1, "{told:?}");
+}
+
+// The part the engine's knobs followed is gone from the Performance: they follow the Performance's controls, and it is told.
+#[test]
+fn a_kept_part_that_is_gone_is_let_go() {
+    fit_to_window();
+    let s = Screen::new();
+    let mut play = crate::play::Screen::new(&s.ui);
+    play.knobs(groups());
+    play.connected();
+    play.controllers(&json!({"part": 77, "lists": true, "positions": [], "touched": "", "touches": 0, "navigation": {}, "waiting": []}));
+    play.graph(&graph());
+    let mut rig = Rig { s, play };
+    let told = rig.asked();
+    assert_eq!(views(&told), [json!({"part": 0, "positions": [{"group": screen_group(), "position": 0}]})]);
+}

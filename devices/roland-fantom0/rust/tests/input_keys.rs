@@ -169,6 +169,8 @@ fn the_thread_plays_a_pipe_as_the_cpp_does() {
         // Ends as the thread does, which lets go of the sender.
         let mut got: String = heard.iter().collect();
         got.push_str("end\n");
+        // WRITE and TEMPO are still pressed at the pipe's end, and let go there; the C++ left them held (#860).
+        let expected = expected.replace("end\n", "write Switch 0\ntempo Switch 0\nend\n");
         assert_eq!(got, expected, "chunk {chunk}");
         drop(keys);
     }

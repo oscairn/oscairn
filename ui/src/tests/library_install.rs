@@ -415,3 +415,52 @@ fn a_signing_key_is_made_and_chosen() {
     assert_eq!(r.e.methods(), ["keys.make", "keys.list"]);
     assert_eq!(value_of(r.ui(), "Signature"), "Sign with stage-key ›", "the new key is chosen");
 }
+
+// An archive that needs packages this device lacks is a job (#892): what it downloads is said, Cancel ends it, and its end is
+// said as an install's at once is, an app's question included.
+#[test]
+fn an_archive_that_brings_packages_is_followed_to_its_end() {
+    let dir = folder("needs");
+    std::fs::write(dir.join("pack.olib"), b"x").unwrap();
+    let file = dir.join("pack.olib").display().to_string();
+    let start = |code: serde_json::Value| {
+        let mut r = Rig::new(library());
+        r.e.archives = vec![(file.clone(), archive("library", &[("performance", "x1", "Dawn Pad")], code))];
+        (r.e.fetches, r.e.progress) = (true, Some((12 << 20, 340 << 20)));
+        open_chooser(&mut r, &dir);
+        r.press_row("pack.olib");
+        r.press_row("Install");
+        r
+    };
+    let mut r = start(json!([]));
+    r.e.busy = 1; // a poll refused as busy asks about the job again, and never installs a second time
+    r.later();
+    r.settle();
+    r.later();
+    r.settle();
+    assert_eq!(footer(r.ui()).0, "Installing what it needs... 12.0 MB of 340.0 MB");
+    r.later_all();
+    assert_eq!(footer(r.ui()).0, "Installed 1.");
+    assert!(labels(r.ui()).contains(&"Dawn Pad".to_string()));
+    assert_eq!(r.e.called("library.install").len(), 1);
+
+    let mut r = start(json!([]));
+    r.later();
+    r.settle();
+    r.tool("Cancel install");
+    r.later_all();
+    assert_eq!(r.e.called("packages.cancel").len(), 1);
+    assert_eq!(footer(r.ui()).0, "Canceled. Nothing was installed.");
+    assert!(!labels(r.ui()).contains(&"Dawn Pad".to_string()));
+
+    let app = json!({"kind": "app", "id": "com.example.gig", "name": "Gig", "version": "1.0.0", "platform": "macos-arm64", "status": "trusted", "key": "0123456789abcdef", "keyName": "Quill", "publicKey": "pub", "permissions": ["library"], "granted": null});
+    let mut r = start(json!([app]));
+    r.later_all();
+    assert_eq!(r.c.take_notice().expect("the install prompt").0, "Install Gig?");
+    r.c.noticed(Some(0));
+    r.settle();
+    r.later_all();
+    let sent = r.e.called("library.install");
+    assert_eq!((sent.len(), &sent[1]["file"], &sent[1]["grant"]["com.example.gig"]["version"]), (2, &json!(file), &json!("1.0.0")));
+    assert_eq!(footer(r.ui()).0, "Installed 1.");
+}

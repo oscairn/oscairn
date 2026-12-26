@@ -264,7 +264,8 @@ version; [Packages and signing](#packages-and-signing) has the promise word by w
   | `SOUND_CHANGES` | `soundChanges` | What may sound different from those versions, in plain words, at most 1,000 bytes |
 
   Both are per plugin, and use the plugin's own version, not the package's. When a release cannot keep the promise, move
-  `OPENS_STATE_FROM` up to it. Moving a model out to a package of its own is a sound change: say that
+  `OPENS_STATE_FROM` up to it. **An empty `SOUND_CHANGES` promises the same sound:** a device without the old
+  version then plays its sounds with this release unasked, while any text there makes it ask the player first. Moving a model out to a package of its own is a sound change: say that
   states naming it play Oscairn until the package is installed.
 - **Saved-state fixtures.** Keep states saved by each published build in `tests/states/<version>/*.state`, or
   `tests/states/<plugin id>/<version>/*.state` where a bundle holds several plugins. The import plays every published
@@ -436,6 +437,9 @@ An `oscairn.ui` extension without `param_hint` is ignored, not refused.
   block, while other plugins render on the others; thread-check's `is_audio_thread` is true on
   each. One instance is never processed on two threads at once, and neither are effect contexts
   made from one instance. Keep nothing per process in globals shared between instances.
+- **Subnormal numbers:** the engine and its workers flush them to zero (AArch64's FZ, x86-64's FTZ and
+  DAZ) around every `process`, so a tail does not get slower as it goes quiet. A plugin need not set
+  this itself; one that is also for other hosts puts back what it found.
 - **Host extensions:** thread-check, timer support, POSIX file descriptors, tail, log,
   latency, event registry, params, state, audio ports, note ports, preset-load,
   `oscairn.assets` and `oscairn.harmony`.

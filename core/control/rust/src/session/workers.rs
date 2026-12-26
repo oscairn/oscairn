@@ -55,6 +55,71 @@ pub struct Open {
     pub beside: f64,
     pub publish: f64,
     pub callback_max: CallbackMax,
+    /// Blocks its workers have lost since it was published: this Performance's, then the last one's ringing out.
+    pub lost: [Lost; 2],
+}
+
+/// Blocks workers lost on one side of a Performance's change (engine.timing's open's `lost`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Lost {
+    pub late: u64,
+    pub silent: u64,
+    pub busy: u64,
+    pub control_silences: u64,
+}
+impl Lost {
+    fn of(st: &oscairn_clap_statistics) -> Lost {
+        Lost { late: st.lateBlocks, silent: st.silentBlocks, busy: st.busyBlocks, control_silences: st.controlSilences }
+    }
+    fn each(self, other: Lost, f: impl Fn(u64, u64) -> u64) -> Lost {
+        Lost {
+            late: f(self.late, other.late),
+            silent: f(self.silent, other.silent),
+            busy: f(self.busy, other.busy),
+            control_silences: f(self.control_silences, other.control_silences),
+        }
+    }
+}
+struct Counted {
+    outgoing: bool,
+    base: Lost,
+    since: Lost,
+    gone: bool,
+}
+/// Each worker of a Performance's change, by its instance: what it had lost when the change was published, and since.
+/// session.status's sums are since each worker loaded and fall when one ends, so they cannot say what a change cost or
+/// on which side (issue 865). A worker that ends keeps what it had lost; one loaded later is not the change's.
+#[derive(Default)]
+pub(super) struct OpenLoss(BTreeMap<usize, Counted>);
+impl OpenLoss {
+    /// The change published: `now` each worker's instance, whether it is the last Performance's, and its counts.
+    pub(super) fn begin(now: impl IntoIterator<Item = (usize, bool, Lost)>) -> OpenLoss {
+        let mut all = BTreeMap::new();
+        for (key, outgoing, base) in now {
+            // One on both sides is this Performance's.
+            all.entry(key).or_insert(Counted { outgoing, base, since: Lost::default(), gone: false });
+        }
+        OpenLoss(all)
+    }
+    /// The counts now. A worker not among them has ended: its address may come again as another's, so it stays ended.
+    pub(super) fn tally(&mut self, now: impl IntoIterator<Item = (usize, bool, Lost)>) {
+        let mut seen = BTreeSet::new();
+        for (key, _, lost) in now {
+            if let Some(c) = self.0.get_mut(&key).filter(|c| !c.gone) {
+                c.since = c.since.each(lost.each(c.base, u64::saturating_sub), u64::max); // a restarted worker counts from 0: never falling
+                seen.insert(key);
+            }
+        }
+        self.0.iter_mut().for_each(|(key, c)| c.gone |= !seen.contains(key));
+    }
+    pub(super) fn sides(&self) -> [Lost; 2] {
+        let (mut incoming, mut outgoing) = (Lost::default(), Lost::default());
+        for c in self.0.values() {
+            let side = if c.outgoing { &mut outgoing } else { &mut incoming };
+            *side = side.each(c.since, u64::saturating_add);
+        }
+        [incoming, outgoing]
+    }
 }
 
 impl CallbackTiming {
@@ -347,9 +412,31 @@ impl Session {
         }
     }
 
+    /// Each worker this Performance's nodes render through, then the last one's ringing out, with what it has lost.
+    fn losses(&self) -> Vec<(usize, bool, Lost)> {
+        let sides = [(false, self.nodes.keys().copied().collect::<Vec<u32>>()), (true, self.performance.leaving.iter().copied().collect())];
+        let mut all = Vec::new();
+        for (outgoing, nodes) in sides {
+            for host in nodes.iter().filter_map(|&n| self.graph.node(n).map(|x| x.host.clone())) {
+                all.extend(host.workers().into_iter().map(|w| (std::ptr::from_ref(w) as usize, outgoing, Lost::of(&w.worker_statistics()))));
+            }
+        }
+        all
+    }
+    /// A Performance's change published: engine.timing's open counts its workers' lost blocks from here, by side.
+    pub(super) fn begin_open_loss(&mut self) {
+        self.performance.open_loss = OpenLoss::begin(self.losses());
+    }
+    /// Every service tick and before a report, so a worker that ends leaves what it lost in the change's count.
+    pub(super) fn tally_open_loss(&mut self) {
+        let now = self.losses();
+        self.performance.open_loss.tally(now);
+    }
+
     /// engine.timing: the audio path's timing since the last reset (Session::engineTiming). reset: after reading, a new
     /// window starts with the next block.
     pub fn engine_timing(&mut self, reset: bool) -> EngineTiming {
+        self.tally_open_loss();
         let c = &self.shared.timing;
         let mut t = EngineTiming {
             callback: c.callback.read(),
@@ -358,6 +445,7 @@ impl Session {
             ..EngineTiming::default()
         };
         t.open.callback_max = c.open_callback_max();
+        t.open.lost = self.performance.open_loss.sides();
         let hosts: Vec<(u32, Arc<Host>)> = self.nodes.keys().filter_map(|&n| self.graph.node(n).map(|x| (n, x.host.clone()))).collect();
         // Each worker once, under the first node rendering through it, with the parts of every node that does.
         let mut workers: Vec<(&oscairn_engine_core::WorkerPlugin, Vec<u32>)> = Vec::new();

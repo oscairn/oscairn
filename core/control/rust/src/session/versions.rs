@@ -14,7 +14,7 @@ use crate::files::library::{random_id, remove_stale_staging, staging_folder, Ite
 use crate::files::repository::older;
 use crate::files::setlist::setlist_performances;
 use crate::files::versions::{
-    self as fv, claim_for, inside_data, read_journal, remove_move_dir, settle_swap, settle_undo, stored_builds, write_journal, Journal, JournalItem,
+    self as fv, inside_data, read_journal, remove_move_dir, settle_swap, settle_undo, stored_builds, write_journal, Journal, JournalItem,
     MovesLock, PluginVersion, VersionClaim,
 };
 use crate::files::{data_home, write_atomically};
@@ -101,6 +101,8 @@ pub struct VersionJob {
     pub total: u32,
     pub items: Vec<VersionItem>,
     pub claim: Option<VersionClaim>,
+    /// What became of the old version, when `plugins.upgradeItems` was asked to remove it.
+    pub pruned: Option<super::Pruned>,
 }
 
 /// A kept move listed by `versions.moves` (`Control::VersionMove`).
@@ -126,6 +128,8 @@ pub struct VersionUndone {
 pub(super) struct State {
     work: Option<OwnWork>,
     jobs: u64,
+    /// The version `plugins.upgradeItems` asked to remove once this job is done.
+    pub(super) prune: Option<(u64, PluginVersion)>,
     /// Optional worker program override (mirrors `placementPolicy().worker` for tests/callers).
     worker: String,
 }
@@ -320,6 +324,24 @@ fn same_drive(folder_parent: &Path, home: &Path) -> bool {
         let _ = (folder_parent, home);
         false
     }
+}
+
+/// Files and folders alone: a link would be read, and its target copied into the item, wherever it leads; reading a pipe waits.
+fn plain_files(folder: &Path) -> Result<(), String> {
+    let failed = |e: std::io::Error| format!("cannot read {}: {e}", folder.display());
+    if !std::fs::symlink_metadata(folder).map_err(failed)?.is_dir() {
+        return Err(format!("{} is not a plain folder", folder.display()));
+    }
+    for entry in std::fs::read_dir(folder).map_err(failed)? {
+        let entry = entry.map_err(failed)?;
+        let kind = entry.file_type().map_err(failed)?;
+        if kind.is_dir() {
+            plain_files(&entry.path())?;
+        } else if !kind.is_file() {
+            return Err(format!("{} is a link or a special file, which a move does not follow", entry.path().display()));
+        }
+    }
+    Ok(())
 }
 
 fn copy_dir_recursive(src: &Path, dst: &Path) -> Result<(), String> {
@@ -588,6 +610,7 @@ fn check_item(item: &LibraryItem, t: &Target, copy: &Path, watch: &Watch) -> Res
         if out.inside.is_empty() {
             return Err("its folder is outside the data folder, where a move keeps the item as it was".into());
         }
+        plain_files(&folder)?;
         out.was = read_info(&source, &ty.format, true, &t.types)?.revision;
         let base = if t.do_move { copy } else { &folder };
         if t.do_move {
@@ -701,6 +724,7 @@ fn check_item(item: &LibraryItem, t: &Target, copy: &Path, watch: &Watch) -> Res
                         .join(format!(".{}.moved", dir.file_name().unwrap_or_default().to_string_lossy()));
                     fv::remove_all(&written);
                     fresh.save_snapshot(written.to_string_lossy().as_ref()).map_err(|e| e.message)?;
+                    // In the staged copy, which nothing reads after a cut: the item itself stays until the swap.
                     fv::remove_all(&dir);
                     std::fs::rename(&written, &dir).map_err(|e| e.to_string())?;
                 }
@@ -762,14 +786,7 @@ fn check_item(item: &LibraryItem, t: &Target, copy: &Path, watch: &Watch) -> Res
             write_with(&mut rewritten, &doc, &with);
         }
         rewritten.push('\n');
-        let file = copy.join(&ty.document);
-        write_atomically(&file, &rewritten)?;
-        let mut info = read_info_file(&file, &ty.format, &t.types)?;
-        info.parent = info.revision;
-        info.revision = random_id();
-        info.hash = content_hash_file(&file)?;
-        write_info(&file, &info)?;
-        out.wrote = info.revision;
+        out.wrote = finish_copy(copy, ty, &rewritten, &t.types)?;
         out.copy = copy.to_path_buf();
         out.item.status = "moved".into();
         Ok(())
@@ -785,6 +802,20 @@ fn check_item(item: &LibraryItem, t: &Target, copy: &Path, watch: &Watch) -> Res
         out.copy.clear();
     }
     Ok(Some(out))
+}
+
+/// The moved item's document into its staged copy, as its next revision (the answer), and the whole copy onto the drive: the
+/// swap journals its renames, not what they name.
+fn finish_copy(copy: &Path, ty: &ItemType, document: &str, types: &[ItemType]) -> Result<String, String> {
+    let file = copy.join(&ty.document);
+    write_atomically(&file, document)?;
+    let mut info = read_info_file(&file, &ty.format, types)?;
+    info.parent = info.revision;
+    info.revision = random_id();
+    info.hash = content_hash_file(&file)?;
+    write_info(&file, &info)?;
+    fv::sync_tree(copy);
+    Ok(info.revision)
 }
 
 fn find_item_mut<'a>(items: &'a mut [VersionItem], id: &str) -> Option<&'a mut VersionItem> {
@@ -845,25 +876,16 @@ impl Session {
         let build = builds.get(&platform()).cloned().ok_or_else(|| {
             VersionError::Invalid(format!("{} {to} is not installed here", plugin.id))
         })?;
-        if !without_claim {
-            let trusted_list = self.trusted_keys().map_err(|e| match e {
-                super::TrustError::Invalid(m) | super::TrustError::Failed(m) => VersionError::Failed(m),
-            })?;
-            let mut trusted = BTreeSet::new();
-            for key in trusted_list {
-                if !key.revoked && key.scope.iter().any(|scope| scope == "plugins") {
-                    trusted.insert(key.key);
-                }
-            }
-            if claim_for(&plugin, &to, &trusted).map_err(VersionError::Failed)?.is_none() {
-                return Err(VersionError::Invalid(format!(
-                    "{} {to} does not say it opens sounds saved with {}: use it without the claim",
-                    plugin.id, plugin.version
-                )));
-            }
+        if !without_claim && self.version_claim(&plugin, &to).map_err(VersionError::Failed)?.is_none() {
+            return Err(VersionError::Invalid(format!(
+                "{} {to} does not say it opens sounds saved with {}: use it without the claim",
+                plugin.id, plugin.version
+            )));
         }
+        // A node silent as the version is not here moves too (#893), its saved state opened by the newer one.
+        let absent: BTreeSet<u32> = self.absent_plugins().into_iter().filter(|(_, p)| *p == plugin).map(|(node, _)| node).collect();
         let playing = |node: u32| {
-            self.graph.node(node).is_some_and(|n| played(&n.host).as_ref() == Some(&plugin))
+            absent.contains(&node) || self.graph.node(node).is_some_and(|n| played(&n.host).as_ref() == Some(&plugin))
         };
         let mut nodes = Vec::new();
         for &node in &asked {
@@ -932,6 +954,9 @@ impl Session {
             fresh.load_snapshot(&directory.to_string_lossy()).map_err(|f| {
                 VersionError::Failed(format!("{name}: its state does not open in {to} ({})", f.message))
             })?;
+            if absent.contains(&node) {
+                continue; // no build of the old version to read its parameters with, so no differences to list
+            }
             let old_path = host.descriptor(|d| d.path.to_string_lossy().into_owned());
             let now = open(&old_path)?;
             now.load_snapshot(&directory.to_string_lossy()).map_err(|f| VersionError::Failed(f.message))?;
@@ -1138,16 +1163,7 @@ impl Session {
         }
         let old_builds = stored_builds(&plugin.format, &plugin.id, &plugin.version).map_err(VersionError::Failed)?;
         let old = old_builds.get(&this_platform).cloned();
-        let trusted_list = self.trusted_keys().map_err(|e| match e {
-            super::TrustError::Invalid(m) | super::TrustError::Failed(m) => VersionError::Failed(m),
-        })?;
-        let mut trusted = BTreeSet::new();
-        for k in trusted_list {
-            if !k.revoked && k.scope.iter().any(|s| s == "plugins") {
-                trusted.insert(k.key);
-            }
-        }
-        let claim = claim_for(&plugin, &to, &trusted).map_err(VersionError::Failed)?;
+        let claim = self.version_claim(&plugin, &to).map_err(VersionError::Failed)?;
         let claimed = claim.is_some() || (do_move && without_claim);
         if do_move && claim.is_none() && (items.len() + unknown.len() != 1 || !without_claim) {
             return Err(VersionError::Invalid(format!(
@@ -1385,7 +1401,10 @@ impl Session {
         if !work.stage.as_os_str().is_empty() {
             fv::remove_all(&work.stage);
         }
+        let prune = self.versions.prune.take_if(|(job, _)| *job == id).filter(|_| error.is_empty());
+        let pruned = prune.map(|(_, plugin)| self.prune_version(&plugin));
         let mut guard = lock_unpoisoned(&work.shared);
+        guard.job.pruned = pruned;
         guard.job.move_id = if journal.items.is_empty() { String::new() } else { journal.move_id };
         guard.job.state = if error.is_empty() { "done".into() } else { "failed".into() };
         guard.job.error = error;
@@ -1561,6 +1580,62 @@ mod tests {
         assert_eq!(number("-1"), u32::MAX);
         assert_eq!(number("18446744073709551616"), u32::MAX);
         assert_eq!(whole(None), 0);
+    }
+
+    // A move swaps its staged copy in by renames, which survive a power cut: what they name must too (#862).
+    #[test]
+    fn a_moved_copy_is_on_the_drive_before_the_swap() -> Result<(), String> {
+        let types = item_types::built_in();
+        let ty = item_types::item_type(&types, "performance").ok_or("the Performance type")?;
+        let home = std::env::temp_dir().join(format!("oscairn-staged-copy-{}", std::process::id()));
+        let copy = home.join("staged");
+        let state = copy.join("nodes/node-1/state.clap");
+        std::fs::create_dir_all(copy.join("nodes/node-1")).and_then(|()| std::fs::write(&state, b"state")).map_err(|e| e.to_string())?;
+        let document = format!(r#"{{"format":"{}","version":{},"info":{{"id":"a","name":"A","description":"","tags":[],"color":"","revision":"r1","parent":"","hash":"","origin":null}},"dependencies":{{"items":[]}},"nodes":[]}}"#, ty.format, ty.version);
+        let revision = finish_copy(&copy, ty, &document, &types)?;
+        let info = read_info_file(&copy.join(&ty.document), &ty.format, &types)?;
+        assert_eq!((info.parent.as_str(), &info.revision), ("r1", &revision));
+        assert!(fv::flushed(&copy).contains(&state));
+        fv::remove_all(&home);
+        Ok(())
+    }
+
+    // An install cut off at any moment leaves the old or the new (#862): one that cannot take the old one's place leaves it
+    // as it was, and what a cut left aside is put back at the next start unless the new one is in its place.
+    #[test]
+    fn a_cut_install_leaves_the_old_or_the_new() -> Result<(), String> {
+        let home = std::env::temp_dir().join(format!("oscairn-cut-install-{}", std::process::id()));
+        fv::remove_all(&home);
+        let put = |at: &str, what: &str| std::fs::create_dir_all(home.join(at)).and_then(|()| std::fs::write(home.join(at).join("file"), what)).map_err(|e| e.to_string());
+        let holds = |at: &str| std::fs::read_to_string(home.join(at).join("file")).ok();
+        let (old, new) = (Some("old".to_owned()), Some("new".to_owned()));
+
+        put("Plugins/clap/p@1/linux", "old")?;
+        let target = home.join("Plugins/clap/p@1/linux");
+        assert!(fv::install_folder(&home.join("missing"), &target).is_err());
+        assert_eq!(holds("Plugins/clap/p@1/linux"), old);
+        put("Plugins/clap/p@1/.linux.partial", "new")?;
+        fv::install_folder(&home.join("Plugins/clap/p@1/.linux.partial"), &target)?;
+        assert_eq!((holds("Plugins/clap/p@1/linux"), holds("Plugins/clap/p@1/.linux.old")), (new.clone(), None));
+
+        // Cut with the old one aside: before the new one has its place, and after.
+        put("Plugins/lv2/p@1/.linux.old", "old")?;
+        put("Plugins/clap/p@1/.linux.old", "old")?;
+        put("AssetLibraries/a/.1.0.old", "old")?;
+        put("AssetLibraries/a/.1.1.partial", "new")?;
+        put("AssetLibraries/b/.1.0.old", "old")?;
+        put("AssetLibraries/b/1.1", "new")?;
+        crate::files::TEST_DATA_HOME.set(Some(home.clone()));
+        let started = Session::new(48_000.0, 512).map(drop);
+        crate::files::TEST_DATA_HOME.set(None);
+        started?;
+        assert_eq!((holds("Plugins/lv2/p@1/linux"), holds("Plugins/clap/p@1/linux")), (old.clone(), new.clone()));
+        assert_eq!((holds("AssetLibraries/a/1.0"), holds("AssetLibraries/b/1.0"), holds("AssetLibraries/b/1.1")), (old, None, new));
+        for gone in ["Plugins/clap/p@1/.linux.old", "AssetLibraries/a/.1.0.old", "AssetLibraries/b/.1.0.old"] {
+            assert!(!home.join(gone).exists(), "{gone}");
+        }
+        fv::remove_all(&home);
+        Ok(())
     }
 
     #[test]

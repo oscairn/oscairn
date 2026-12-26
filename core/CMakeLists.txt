@@ -91,7 +91,9 @@ if(OSCAIRN_RUST_SANITIZER)
     set(rust_sanitizer_tests --lib --bins --tests) # rustdoc's tests do not take RUSTFLAGS
     set(rust_sanitizer_dir "${rust_sanitizer_triple}/")
     set(rust_sanitizer_report "SUMMARY: (Thread|Address)Sanitizer") # fails the tests: the engine does not mind how a worker with one exits
-    set(rust_sanitizer_options "TSAN_OPTIONS=suppressions=${CMAKE_CURRENT_SOURCE_DIR}/tsan.supp;ASAN_OPTIONS=allow_addr2line=1;LSAN_OPTIONS=suppressions=${CMAKE_CURRENT_SOURCE_DIR}/lsan.supp:print_suppressions=0") # the tests' ENVIRONMENT
+    # atexit_sleep_ms: a process that ends with a thread still waiting, as each plugin worker does (sys::end_with_engine), sleeps 1 s by
+    # default for ThreadSanitizer to see late races; hundreds of workers took control-rust past its limit.
+    set(rust_sanitizer_options "TSAN_OPTIONS=atexit_sleep_ms=50:suppressions=${CMAKE_CURRENT_SOURCE_DIR}/tsan.supp;ASAN_OPTIONS=allow_addr2line=1;LSAN_OPTIONS=suppressions=${CMAKE_CURRENT_SOURCE_DIR}/lsan.supp:print_suppressions=0") # the tests' ENVIRONMENT
 endif()
 # For the Rust programs on the engine core (oscairn_core_program, below).
 set(OSCAIRN_CORE_CARGO_ENV ${engine_core_env})

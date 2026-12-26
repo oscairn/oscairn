@@ -276,6 +276,29 @@ fn instances_kept_warm_go_when_replaced_or_when_memory_is_short() -> Result<(), 
     Ok(())
 }
 
+/// Issue 901: a Performance is prepared ahead only where its new instances leave the floor of memory the system really has,
+/// the kernel's CMA reserve not counted.
+#[test]
+fn nothing_is_prepared_ahead_into_memory_the_system_does_not_have() -> Result<(), String> {
+    let _alone = ALONE.lock().unwrap_or_else(PoisonError::into_inner);
+    let Some(saved) = saved()? else { return Ok(()) };
+    let mut s = Session::new(RATE, FRAMES)?;
+    s.set_bundled_plugins(saved.folders.clone());
+    s.set_budget(Budget { cpu: 64.0, available: GIB, ..Budget::default() })?;
+    let file = saved.home.join("meminfo");
+    std::env::set_var("OSCAIRN_MEMINFO", &file);
+    let kb = (4 * GIB) >> 10;
+    std::fs::write(&file, format!("MemAvailable: {kb} kB\nCmaFree: {kb} kB\n")).map_err(|e| e.to_string())?;
+    let short = s.prepare_performance(&saved.four);
+    let started = workers()?.len();
+    available(&saved, kb)?;
+    let enough = s.prepare_performance(&saved.four);
+    std::env::remove_var("OSCAIRN_MEMINFO");
+    assert_eq!((short, started), (Ok(false), 0), "all of it the reserve's: not prepared, no worker started");
+    assert_eq!(enough, Ok(true), "with the memory there it is");
+    Ok(())
+}
+
 /// RFC 0045: with memory classes, instances kept warm are bounded by the device's memory, least recently used first, their
 /// workers ending in the background; one in use never. The instrument is kept warm first, then the four; the third plays.
 #[test]

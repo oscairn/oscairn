@@ -29,7 +29,7 @@ fn on_setlist(name: &str) -> Fixture {
     f.engine.answer(); // session.hello
     f.pump();
     f.screen.ui.global::<HomeState>().invoke_tapped(2); // Setlist
-    f.serve(13, &content());
+    f.serve(12, &content());
     f
 }
 
@@ -344,7 +344,7 @@ fn play_keeps_the_open_performance_and_shows_the_chip() {
     f.engine.answer(); // session.hello
     f.pump();
     f.screen.ui.global::<HomeState>().invoke_tapped(2); // Setlist, to choose from
-    f.serve(13, &content());
+    f.serve(12, &content());
     shell::goto(shell::Screen::Play);
     // The connection's requests, answered as an engine does, until it is quiet.
     while let Some(request) = f.engine.try_request(Duration::from_millis(150)) {

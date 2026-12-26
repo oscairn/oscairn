@@ -103,6 +103,10 @@ pub struct Row {
     seen: u64,
     baseline: bool,
     published: Option<(u32, Option<(usize, usize)>)>,
+    /// A new connection: the engine has not yet said what the knobs follow, and nothing is published over it.
+    asking: bool,
+    /// The page is the engine's, and the lists its banks are counted from are not all read: not wrapped yet, or published.
+    restoring: bool,
     /// The empty models every tile shares, so an unchanged tile compares equal and is not set again.
     no_choices: slint::ModelRc<slint::SharedString>,
     no_icons: slint::ModelRc<i32>,
@@ -160,6 +164,8 @@ impl Row {
             seen: 0,
             baseline: false,
             published: None,
+            asking: false,
+            restoring: false,
             no_choices: Default::default(),
             no_icons: Default::default(),
             message: String::new(),
@@ -228,8 +234,37 @@ impl Row {
             self.selected = part;
             self.part_controls = false;
             self.page = 0;
-            self.resolve();
+            self.chosen();
         }
+    }
+
+    /// The person chose what the knobs follow: published whatever the engine had.
+    fn chosen(&mut self) {
+        self.asking = false;
+        self.restoring = false;
+        self.resolve();
+    }
+
+    /// A new connection, perhaps to an engine that has played on without a screen: its `controllers` say what the knobs
+    /// follow, taken over by `follow` rather than published over.
+    pub fn connected(&mut self) {
+        self.asking = true;
+    }
+
+    /// The first `controllers` of a connection: the part and page the engine's knobs follow are the row's.
+    fn follow(&mut self, params: &Value) {
+        if !std::mem::take(&mut self.asking) {
+            return;
+        }
+        let Some(part) = params["part"].as_u64() else { return self.resolve() };
+        self.part_controls = part != 0;
+        if part != 0 {
+            self.selected = part as u32;
+        }
+        self.page = self.group.and_then(|g| params["positions"][g].as_u64()).unwrap_or(0) as usize;
+        self.published = Some((self.owner(), self.group.map(|g| (g, self.page))));
+        self.restoring = true;
+        self.resolve();
     }
 
     fn owner(&self) -> u32 {
@@ -258,6 +293,7 @@ impl Row {
             self.selected = 0;
             self.part_controls = false;
             self.page = 0;
+            self.restoring = false;
         }
         for c in graph["controls"].as_array().into_iter().flatten() {
             if let (Some(id), Some(v)) = (c["id"].as_u64(), c["value"].as_f64()) {
@@ -282,7 +318,8 @@ impl Row {
     /// The parameters of the nodes resolution reads, asked for when new or changed: those of the part whose own
     /// controls the knobs follow, and those overrides name; the Performance's controls need none. The overrides
     /// are read where they play.
-    fn ask_needed(&mut self) {
+    /// True once all of them are read.
+    fn ask_needed(&mut self) -> bool {
         let mut nodes: Vec<u64> = Vec::new();
         let owner = self.owner();
         for p in self.graph["parts"].as_array().into_iter().flatten() {
@@ -295,27 +332,33 @@ impl Row {
                 nodes.push(node);
             }
         }
+        let mut read = true;
         for id in nodes {
+            read &= self.lists.contains_key(&id);
             let revision = self.graph["nodes"].as_array().and_then(|n| n.iter().find(|n| n["id"].as_u64() == Some(id))).and_then(|n| n["parameterRevision"].as_u64()).unwrap_or(0);
             if self.lists.get(&id).map(|l| l.0) != Some(revision) && self.asked.get(&id) != Some(&revision) {
                 self.asked.insert(id, revision);
                 self.out.push((Request::List(id), "params.list", json!({"node": id})));
             }
         }
+        read
     }
 
     /// What each knob plays at the page and part now, published to the engine when the part or the page moved,
     /// and the values of what they play asked for.
     fn resolve(&mut self) {
-        self.ask_needed();
+        let read = self.ask_needed();
         let owner = self.owner();
         let (groups, which) = self.shown();
         self.banks = self.source.positions(&groups[which], owner).max(1);
-        self.page %= self.banks;
-        self.slots = self.source.resolve(&groups, which, owner, self.page);
+        self.restoring &= self.graph.is_null() || !read;
+        if !self.restoring {
+            self.page %= self.banks;
+        }
+        self.slots = self.source.resolve(&groups, which, owner, self.page % self.banks);
         // The engine plays the same: the part the knobs follow, and the group's page.
         let place = self.group.map(|g| (g, self.page));
-        if self.published != Some((owner, place)) && !self.graph.is_null() {
+        if self.published != Some((owner, place)) && !self.graph.is_null() && !self.asking && !self.restoring {
             let mut view = json!({"part": owner});
             if let Some((g, p)) = place {
                 view["positions"] = json!([{"group": g, "position": p}]);
@@ -432,6 +475,7 @@ impl Row {
 
     /// controllers: the control moved last and how many moves so far (what Learn waits for).
     pub fn controllers(&mut self, params: &Value) {
+        self.follow(params);
         let (Some(touches), Some(touched)) = (params["touches"].as_u64(), params["touched"].as_str()) else { return };
         self.touches = touches;
         self.touched = touched.into();
@@ -538,7 +582,7 @@ impl Row {
         if self.banks > 1 {
             let (groups, which) = self.shown();
             let g = &groups[which];
-            let text = if g.rows.is_empty() { format!("Bank {}/{}", self.page + 1, self.banks) } else { g.rows[self.page % g.rows.len()].0.clone() };
+            let text = if g.rows.is_empty() { format!("Bank {}/{}", self.page % self.banks + 1, self.banks) } else { g.rows[self.page % g.rows.len()].0.clone() };
             out.push((Stop::Page, text, false));
         }
         out
@@ -728,11 +772,11 @@ impl Row {
             Stop::Performance | Stop::PartControls => {
                 self.part_controls = stop == Stop::PartControls;
                 self.page = 0;
-                self.resolve();
+                self.chosen();
             }
             Stop::Page => {
-                self.page += 1;
-                self.resolve();
+                self.page = (self.page % self.banks) + 1;
+                self.chosen();
             }
             Stop::Tile(i) => {
                 let Some(t) = self.slots.get(i).map(|s| s.target) else { return };

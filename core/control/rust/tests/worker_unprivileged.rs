@@ -154,6 +154,14 @@ fn a_root_engines_plugins_run_unprivileged() -> Res {
     }
     assert_eq!(std::fs::metadata(home.join("Performances")).map_err(io)?.mode() & 0o777, 0o700, "the Performances closed to plugins");
 
+    // Its folder, which root's engine empties and reads the recovery records from, cannot be replaced by a link to another's.
+    let line = std::fs::read(format!("/proc/{pid}/cmdline")).map_err(io)?;
+    let own = std::path::PathBuf::from(String::from_utf8_lossy(line.split(|b| *b == 0).nth(5).ok_or("its folder")?).into_owned());
+    let own_is = |f: &Path| std::fs::symlink_metadata(f).map(|m| (m.is_dir(), u64::from(m.uid()), m.mode() & 0o777)).map_err(io);
+    assert_eq!(own_is(&own)?, (true, user, 0o700), "the folder is the worker's alone");
+    let away = Command::new("mv").arg(&own).arg(own.with_extension("away")).uid(user as u32).gid(user as u32).stderr(Stdio::null()).status().map_err(io)?;
+    assert!(!away.success() && own_is(&own)?.0, "the worker's user cannot move its folder away");
+
     // State through folders the worker cannot open, the saved files root's, then back into the same worker.
     assert!(p.set_parameter(7, 0.25), "a parameter set");
     let saved = home.join("Performances/one/nodes/1");

@@ -192,8 +192,6 @@ impl Host {
             total += 1;
             tail = tail.wrapping_add(1);
         }
-        crate::tsan::release(&self.tail);
-        self.tail.store(tail, Ordering::Release);
         let event_slice: &[Event] = if count == 0 { &[] } else { unsafe { std::slice::from_raw_parts(events, count as usize) } };
         for event in event_slice {
             if self.valid(event, frames) {
@@ -305,6 +303,9 @@ impl Host {
             }
             start = end;
         }
+        // Only now that the sets taken are in `values`: a save takes one from the queue until then (saved_value).
+        crate::tsan::release(&self.tail);
+        self.tail.store(tail, Ordering::Release);
         silence(outputs, no, frames);
         let mut nonfinite = false;
         for p in ports.iter() {

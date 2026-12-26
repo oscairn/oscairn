@@ -95,6 +95,9 @@ fn server() -> Server {
 fn ours(url: &str, from: u64, stop: bool) -> String {
     let (mut seen, mut body) = (-1, String::new());
     let got = transport().expect("a transport")(url, from, &mut |status, data| {
+        if data.is_empty() {
+            return true; // asked while nothing came: how often is up to the network
+        }
         assert!(!stop || seen == -1, "the sink is called again after it stopped");
         seen = status;
         if !stop {
@@ -240,6 +243,15 @@ fn a_server_that_stalls_or_drips_does_not_hold_the_fetch() {
     assert!(start.elapsed() < Duration::from_secs(20), "{:?}", start.elapsed());
 }
 
+/// Shutting down cancels a download and waits for it: a server that says nothing must not hold that for the idle limit.
+#[test]
+fn a_stalled_fetch_ends_when_its_sink_has_had_enough() {
+    let server = server();
+    let start = Instant::now();
+    let _ = fetch(&format!("{}/silent", server.base), 0, &mut |_, _| start.elapsed() < Duration::from_millis(500), &LIMITS);
+    assert!(start.elapsed() < Duration::from_secs(5), "{:?}", start.elapsed());
+}
+
 fn openssl(folder: &Path, args: &str) {
     let out = Command::new("openssl").args(args.split(' ')).current_dir(folder).output().expect("runs openssl");
     assert!(out.status.success(), "openssl {args}: {}", String::from_utf8_lossy(&out.stderr));
@@ -312,9 +324,14 @@ fn a_trusted_certificate_is_accepted_for_its_name_and_dates_alone() {
         std::fs::copy(ca.join(file), folder.join(file)).expect("the test authority");
     }
     std::fs::write(folder.join("ext"), "subjectAltName=DNS:localhost\nextendedKeyUsage=serverAuth\n").expect("writes");
-    for (name, days) in [("good", 2), ("expired", -1)] {
+    // openssl ca, which takes dates past: x509 -days -1 is refused by LibreSSL (macOS) and newer OpenSSL.
+    let config = "[ca]\ndefault_ca=test\n[test]\ndatabase=db\nserial=serial\nnew_certs_dir=.\ndefault_md=sha256\nunique_subject=no\npolicy=any\n[any]\ncommonName=supplied\n";
+    for (file, text) in [("cnf", config), ("db", ""), ("serial", "11\n")] {
+        std::fs::write(folder.join(file), text).expect("writes");
+    }
+    for (name, dates) in [("good", "-days 2"), ("expired", "-startdate 200101000000Z -enddate 200102000000Z")] {
         openssl(&folder, &format!("req -new -newkey rsa:2048 -nodes -subj /CN=localhost -keyout {name}.key -out {name}.csr"));
-        openssl(&folder, &format!("x509 -req -days {days} -set_serial {} -in {name}.csr -CA ca.pem -CAkey ca.key -extfile ext -out {name}.pem", days + 9));
+        openssl(&folder, &format!("ca -batch -notext -config cnf -cert ca.pem -keyfile ca.key {dates} -extfile ext -in {name}.csr -out {name}.pem"));
     }
     let good = secure(&folder, "good", &folder.join("ca.pem"));
     let got = limited(&format!("https://localhost:{}/", good.port), 0, &LIMITS);

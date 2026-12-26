@@ -82,8 +82,11 @@ pub fn stored_builds(format: &str, id: &str, version: &str) -> Result<BTreeMap<S
 }
 
 /// Whether `key` signed this build of the plugin: a signature in <build>.sig over its message.
-fn signed_by(key: &str, build: &Path, format: &str, id: &str, version: &str, platform: &str) -> bool {
-    let Ok(digest) = oscairn_package::write::bundle_digest(build) else { return false };
+fn signed_by(key: &str, build: &Path, format: &str, id: &str, version: &str, platform: &str, digest: &dyn Fn(&Path) -> String) -> bool {
+    let digest = digest(build);
+    if digest.is_empty() {
+        return false;
+    }
     let message = build_message(format, id, version, platform, &digest);
     let mut sig = build.as_os_str().to_owned();
     sig.push(".sig");
@@ -94,6 +97,21 @@ fn signed_by(key: &str, build: &Path, format: &str, id: &str, version: &str, pla
 /// covers, both dotted numbers, by a key `trusted` holds, that signed `to`'s build here and an
 /// installed build of the old version.
 pub fn claim_for(p: &PluginVersion, to: &str, trusted: &BTreeSet<String>) -> Result<Option<VersionClaim>, String> {
+    let digest = |build: &Path| oscairn_package::write::bundle_digest(build).unwrap_or_default();
+    claim_with(p, to, trusted, false, &digest)
+}
+
+/// `claim_for`, a build's digest from `digest` (empty when it cannot be read). With `absent`, the claim also holds when no
+/// build of the old version is here to compare signers with (#893: the version a sound names is gone or never was here):
+/// the key is one the user trusts for plugins and signed the build of `to` they installed. A build of the old version that
+/// is here must still be that key's.
+pub(crate) fn claim_with(
+    p: &PluginVersion,
+    to: &str,
+    trusted: &BTreeSet<String>,
+    absent: bool,
+    digest: &dyn Fn(&Path) -> String,
+) -> Result<Option<VersionClaim>, String> {
     let Ok(doc) = store_folder(&p.format, &p.id, to).and_then(|f| slurp(&f.join("plugin.json"))).and_then(|b| parse(&b)) else { return Ok(None) };
     let c = VersionClaim {
         opens_state_from: text(doc.member("opensStateFrom")),
@@ -112,15 +130,19 @@ pub fn claim_for(p: &PluginVersion, to: &str, trusted: &BTreeSet<String>) -> Res
     let here = stored_builds(&p.format, &p.id, to)?;
     let this = platform();
     match here.get(&this) {
-        Some(build) if signed_by(&c.key, build, &p.format, &p.id, to, &this) => {}
+        Some(build) if signed_by(&c.key, build, &p.format, &p.id, to, &this, digest) => {}
         _ => return Ok(None),
     }
-    for (for_platform, build) in stored_builds(&p.format, &p.id, &p.version)? {
-        if signed_by(&c.key, &build, &p.format, &p.id, &p.version, &for_platform) {
+    let old = stored_builds(&p.format, &p.id, &p.version)?;
+    if absent && old.is_empty() {
+        return Ok(Some(c));
+    }
+    for (for_platform, build) in old {
+        if signed_by(&c.key, &build, &p.format, &p.id, &p.version, &for_platform, digest) {
             return Ok(Some(c));
         }
     }
-    Ok(None) // shortcut: the old version's build must be here; an index listing it under the same key (RFC 0043) is not read yet
+    Ok(None)
 }
 
 // ---- paths as std::filesystem has them: weakly_canonical and lexically_relative
@@ -326,7 +348,19 @@ pub(crate) fn rename_error(from: &Path, to: &Path, e: &std::io::Error) -> String
     }
 }
 
+/// What `sync_path` flushed, by the name it had then: the tests' only sight of it, as nothing else shows a flush.
+#[cfg(test)]
+static SYNCED: std::sync::Mutex<Vec<PathBuf>> = std::sync::Mutex::new(Vec::new());
+
+/// What was flushed of `at` and all in it, in order.
+#[cfg(test)]
+pub(crate) fn flushed(at: &Path) -> Vec<PathBuf> {
+    SYNCED.lock().unwrap_or_else(|e| e.into_inner()).iter().filter(|p| p.starts_with(at)).cloned().collect()
+}
+
 pub(crate) fn sync_path(p: &Path) {
+    #[cfg(test)]
+    SYNCED.lock().unwrap_or_else(|e| e.into_inner()).push(p.to_owned());
     let _ = std::fs::File::open(p).and_then(|f| f.sync_all());
 }
 
@@ -358,6 +392,42 @@ pub(crate) fn replace_folder(fresh: &Path, folder: &Path, old: &Path) -> Result<
     sync_path(folder.parent().unwrap_or(Path::new("")));
     let _ = std::fs::remove_dir_all(old);
     Ok(())
+}
+
+/// `fresh` in the place of the installed `target`, if there is one: `replace_folder`, with the old one aside as `.NAME.old`.
+pub(crate) fn install_folder(fresh: &Path, target: &Path) -> Result<(), String> {
+    let old = target.with_file_name(format!(".{}.old", target.file_name().unwrap_or_default().to_string_lossy()));
+    if target.is_dir() {
+        let _ = std::fs::remove_dir_all(&old);
+        return replace_folder(fresh, target, &old);
+    }
+    sync_tree(fresh);
+    std::fs::rename(fresh, target).map_err(|e| rename_error(fresh, target, &e))?;
+    sync_path(target.parent().unwrap_or(Path::new("")));
+    Ok(())
+}
+
+/// What an install that a crash or a power cut ended left set aside (`.NAME.old`), at the engine's start: a plugin build goes
+/// back where none took its place, an asset library's version where the library has no other, and goes for good otherwise.
+pub(crate) fn settle_installs() {
+    let Ok(home) = data_home() else { return };
+    let settle = |folder: &Path, one: bool| {
+        let has_one = |folder: &Path| entries(folder).iter().any(|p| p.is_dir() && !p.file_name().is_some_and(|n| n.to_string_lossy().starts_with('.')));
+        for old in entries(folder) {
+            let leaf = old.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+            let Some(name) = leaf.strip_prefix('.').and_then(|n| n.strip_suffix(".old")).filter(|n| !n.is_empty()) else { continue };
+            let target = folder.join(name);
+            if exists(&target) || (one && has_one(folder)) {
+                let _ = std::fs::remove_dir_all(&old);
+            } else {
+                let _ = std::fs::rename(&old, &target);
+            }
+        }
+    };
+    for format in ["clap", "lv2"] {
+        entries(&home.join("Plugins").join(format)).iter().for_each(|version| settle(version, false));
+    }
+    entries(&home.join("AssetLibraries")).iter().for_each(|library| settle(library, true));
 }
 
 fn write_durably(file: &Path, text: &str) -> Result<(), String> {

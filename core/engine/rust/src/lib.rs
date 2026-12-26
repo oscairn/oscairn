@@ -26,6 +26,7 @@ mod vectors;
 mod edit;
 mod edit_notes;
 mod event;
+mod flush;
 mod gain_lanes;
 #[cfg(feature = "lv2")]
 pub mod lv2;

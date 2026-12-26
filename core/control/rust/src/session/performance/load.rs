@@ -1110,6 +1110,10 @@ pub(super) fn document_placement(nodes: &[Value], wires: &[Value], share: bool) 
 /// saved identity, ports, and the parameters the document (`refs`) and its saved snapshot name.
 pub(super) fn stand_in(node: &Value, snapshot: &Path, refs: &BTreeSet<u32>, reason: &str, refused: bool, bundled: &[PathBuf]) -> Result<Host, String> {
     let plugin = field(node, "plugin")?;
+    // A newer version was to play it (`Session::with_newer`): it stands in as the version it was saved with.
+    let pinned = node.member("pinned");
+    let newer = text(plugin.member("version"))?;
+    let plugin = pinned.unwrap_or(plugin);
     let c = |s: &str| CString::new(s).unwrap_or_default();
     let (id, version) = (text(plugin.member("id"))?, text(plugin.member("version"))?);
     // Where the document said, if that is where an installed build may be; elsewhere only the build's name.
@@ -1168,8 +1172,10 @@ pub(super) fn stand_in(node: &Value, snapshot: &Path, refs: &BTreeSet<u32>, reas
             seconds: Vec::new(),
         })
         .collect();
-    let how = if refused { REFUSED_STATE } else { " is not here (" };
-    let reason = format!("{id} {version}{how}{reason}); its place and saved state are kept");
+    let absent = !refused || (pinned.is_some() && Session::stored_plugin(text(plugin.member("format"))?, id, version).is_none());
+    let how = if absent { " is not here (" } else { REFUSED_STATE };
+    let with = if pinned.is_some() { format!("version {newer} did not play it: ") } else { String::new() };
+    let reason = format!("{id} {version}{how}{with}{reason}); its place and saved state are kept");
     Ok(Host::direct(Instance::stand_in(StandInPlugin { descriptor, inputs, outputs, note_inputs, note_outputs, parameters, reason })))
 }
 /// The builds add() and replace() were given in this process (Session::addedBuild), as written and by canonical path.
@@ -1199,6 +1205,22 @@ fn build_place(at: &Path, bundled: &[PathBuf]) -> bool {
 /// Whether a build may be at an absolute path (`placed`): the caller's own choice, or an installed build's place.
 fn may_hold_a_build(at: &Path, bundled: &[PathBuf]) -> bool {
     at.is_absolute() && (ADDED.lock().unwrap_or_else(PoisonError::into_inner).contains(at) || build_place(at, bundled))
+}
+
+/// What a Performance's new instances need: its estimate less what it may take over of `free` instead of loading, at most what
+/// it needs of each plugin. And its plugins.
+fn new_memory<'a>(e: &super::super::budget::Estimate, free: impl Iterator<Item = &'a Arc<Host>>) -> (u64, BTreeSet<String>) {
+    let (mut need, mut have): (BTreeMap<String, u64>, BTreeMap<String, u64>) = Default::default();
+    for c in &e.plugins {
+        let n = need.entry(c.plugin.clone()).or_default();
+        *n = n.saturating_add(c.memory);
+    }
+    for h in free {
+        let n = have.entry(h.descriptor(|d| d.id.to_string_lossy().into_owned())).or_default();
+        *n = n.saturating_add(h.resident_bytes());
+    }
+    let taken = need.iter().map(|(plugin, bytes)| *bytes.min(have.get(plugin).unwrap_or(&0))).fold(0, u64::saturating_add);
+    (e.memory.saturating_sub(taken), need.into_keys().collect())
 }
 
 impl Session {
@@ -1672,7 +1694,19 @@ impl Session {
 
     /// The same read over an already parsed document. A `sound` is read as its one part's Performance shape, and plays beside
     /// the open Performance's nodes: it may join an engine they share, but takes over or keeps none of their instances.
+    /// A plugin version not here is played by a newer one that sounds the same (#893); where that does not open, the
+    /// document is read as written, a stand-in in the plugin's place.
     pub(super) fn read_value(&mut self, root: &Path, free: &mut [Free], take_playing: bool, sharing: &Sharing, sound: bool, doc: Value) -> Result<Prepared, String> {
+        let Some(newer) = self.with_newer(root, &doc, &mut Default::default())? else { return self.read_as_named(root, free, take_playing, sharing, sound, doc) };
+        match self.read_as_named(root, free, take_playing, sharing, sound, newer) {
+            Err(e) if !memory_refusal(&e) => {
+                eprintln!("oscairn: {} does not open with newer plugin versions, so it is read with those it names: {e}", root.display());
+                self.read_as_named(root, free, take_playing, sharing, sound, doc)
+            }
+            read => read,
+        }
+    }
+    fn read_as_named(&mut self, root: &Path, free: &mut [Free], take_playing: bool, sharing: &Sharing, sound: bool, doc: Value) -> Result<Prepared, String> {
         let stats = ReadStats::default();
         let d = &doc;
         fields(
@@ -1799,7 +1833,7 @@ impl Session {
         for node in nodes {
             fields(
                 node,
-                &["key", "name", "plugin", "engine", "inputs", "outputs", "noteInputs", "noteOutputs", "assets", "enabled", "offMode", "role", "sound", "itemChoices"],
+                &["key", "name", "plugin", "engine", "inputs", "outputs", "noteInputs", "noteOutputs", "assets", "enabled", "offMode", "role", "sound", "itemChoices", "pinned"],
             )?;
             let key = text(node.member("key"))?;
             let digits = key.get(5..).is_some_and(|k| k.bytes().all(|c| c.is_ascii_digit()));
@@ -3810,6 +3844,7 @@ impl Session {
         self.performance.notices = std::mem::take(&mut p.notices); // this Performance's notices in place of the last one's
         // engine.timing: the change's first blocks count as startup, the callback's and each worker's.
         self.warm_up_timing();
+        self.begin_open_loss();
         Ok(())
     }
 
@@ -4004,22 +4039,10 @@ impl Session {
         if self.performance.warm.is_empty() {
             return;
         }
-        // Its new instances: its estimate less what it may take over instead of loading, at most what it needs of each plugin.
-        let (mut need, mut have): (BTreeMap<String, u64>, BTreeMap<String, u64>) = Default::default();
-        for c in &e.plugins {
-            let n = need.entry(c.plugin.clone()).or_default();
-            *n = n.saturating_add(c.memory);
-        }
         let busy = if seamless { self.busy_nodes(released) } else { BTreeSet::new() };
         let playing = self.outgoing().into_iter().filter(|n| !busy.contains(n) && self.performance.loaded.contains_key(n));
         let playing = playing.filter_map(|n| self.graph.node(n).map(|x| &x.host)).filter(|h| h.failure().is_empty());
-        for h in self.performance.warm.iter().filter_map(|w| w.host.as_ref()).chain(playing) {
-            let n = have.entry(h.descriptor(|d| d.id.to_string_lossy().into_owned())).or_default();
-            *n = n.saturating_add(h.resident_bytes());
-        }
-        let taken = need.iter().map(|(plugin, bytes)| *bytes.min(have.get(plugin).unwrap_or(&0))).fold(0, u64::saturating_add);
-        let fresh = e.memory.saturating_sub(taken);
-        let wanted: BTreeSet<String> = need.into_keys().collect();
+        let (fresh, wanted) = new_memory(e, self.performance.warm.iter().filter_map(|w| w.host.as_ref()).chain(playing));
         let mib = |n: u64| n >> 20;
         if self.memory_classes() {
             let used = self.reserved_memory(false).saturating_add(self.budget().margin).saturating_add(self.committed_memory()).saturating_add(fresh);
@@ -4035,25 +4058,42 @@ impl Session {
                 );
             }
         }
+        self.make_system_room(fresh, &wanted);
+    }
+
+    /// Whether a Performance prepared ahead leaves the system its memory (the budget's `available` floor), once instances kept
+    /// warm that it does not use are let go; else it loads when it is cued (issue 901). It takes over none that plays.
+    pub(super) fn room_to_prepare(&mut self, e: &super::super::budget::Estimate) -> bool {
+        let (fresh, wanted) = new_memory(e, self.performance.warm.iter().filter_map(|w| w.host.as_ref()));
+        self.make_system_room(fresh, &wanted)
+    }
+
+    /// Instances kept warm, but none of the plugins `wanted`, let go as far as `fresh` bytes beside the budget's `available`
+    /// floor need by the memory the system really has: whether that is enough. True where it is not known or not watched.
+    fn make_system_room(&mut self, fresh: u64, wanted: &BTreeSet<String>) -> bool {
         let have = if self.budget().available == 0 { 0 } else { Self::system_available() };
         let need = self.budget().available.saturating_add(fresh);
-        if have != 0 && have < need {
-            let freed = self.let_go_residents(need - have, &wanted);
-            if freed != 0 {
-                eprintln!(
-                    "oscairn: let go of {} MiB of instances kept warm for the next Performance: {} MiB available, {} MiB needed (its {} MiB new)",
-                    mib(freed),
-                    mib(have),
-                    mib(need),
-                    mib(fresh)
-                );
-            }
+        if have == 0 || have >= need {
+            return true;
         }
+        let freed = self.let_go_residents(need - have, wanted);
+        if freed != 0 {
+            let mib = |n: u64| n >> 20;
+            eprintln!(
+                "oscairn: let go of {} MiB of instances kept warm for the next Performance: {} MiB available, {} MiB needed (its {} MiB new)",
+                mib(freed),
+                mib(have),
+                mib(need),
+                mib(fresh)
+            );
+        }
+        have.saturating_add(freed) >= need
     }
 
     /// The Performance's part of Session::service: what rang out of the last Performance gone (ringOut), and outgoing
     /// sounds retired (retireSounds).
     pub(in crate::session) fn tend_performance(&mut self) {
+        self.tally_open_loss(); // before ring_out lets a worker go
         self.fade();
         self.ring_out();
         self.retire_sounds();

@@ -24,6 +24,10 @@ impl Output {
 
 /// Every port of a direction as (identifier, name).
 pub fn ports(input: bool) -> Vec<(String, String)> {
+    // Without the sequencer there are none, and ALSA prints an error at each try, every second for `generation` (issue 902).
+    if cfg!(target_os = "linux") && !std::path::Path::new("/dev/snd/seq").exists() {
+        return Vec::new();
+    }
     if input {
         let Ok(midi) = MidiInput::new("oscairn") else { return Vec::new() };
         midi.ports().iter().filter_map(|p| Some((p.id(), midi.port_name(p).ok()?))).collect()

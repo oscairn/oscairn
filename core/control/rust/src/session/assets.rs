@@ -858,6 +858,13 @@ fn package_dependents(data: &Path, root: &Path, id: &str, installed: &[Installed
     out
 }
 
+/// A file just moved to `target`, in a folder perhaps just made: both names on the drive.
+fn sync_names(target: &Path) {
+    for folder in target.ancestors().skip(1).take(2) {
+        crate::files::versions::sync_path(folder);
+    }
+}
+
 /// `Store::import`.
 fn import(root: &Path, file: &str) -> Result<ImportedAsset, String> {
     let src = Path::new(file);
@@ -896,6 +903,7 @@ fn import(root: &Path, file: &str) -> Result<ImportedAsset, String> {
             let _ = std::fs::remove_file(&partial);
             return Err(format!("cannot copy {file}: {e}"));
         }
+        sync_names(&target);
     }
     if hash_of(root, "user", Path::new(&user.path), &relative)? != hash {
         return Err(format!("imported copy does not match: {name}"));
@@ -991,7 +999,9 @@ pub(crate) mod store {
             let relative = format!("{}/{name}", sha.get(..16).unwrap_or(&sha));
             let target = Path::new(&user.path).join(&relative);
             if !target.exists() {
+                crate::files::versions::sync_path(&partial); // before it has the name that says it is whole
                 target.parent().map_or(Ok(()), std::fs::create_dir_all).and_then(|()| std::fs::rename(&partial, &target)).map_err(cannot)?;
+                sync_names(&target);
             }
             if hash_of(root, "user", Path::new(&user.path), &relative)? != sha {
                 return Err(format!("imported copy does not match: {name}"));
@@ -1212,6 +1222,15 @@ mod tests {
         let (file, hash) = resolve_ref(&root, "user", &first.path, "").unwrap();
         assert_eq!((std::fs::read(file).unwrap(), hash), (b"made".to_vec(), sha));
         assert_eq!(std::fs::read_dir(root.join("store")).unwrap().count(), 0, "no partial copy left");
+        // A power cut leaves no short file under the name that says it is whole, nor loses the name (#862).
+        let synced = |at: &Path| crate::files::versions::flushed(&root).iter().any(|p| p.canonicalize().ok() == Some(at.canonicalize().unwrap()));
+        assert!(!crate::files::versions::flushed(&root.join("store")).is_empty(), "the copy is flushed before it is renamed");
+        let imported = import(&root, &library.join("a/tone.txt").to_string_lossy()).unwrap();
+        for asset in [&first, &imported] {
+            let (file, _) = resolve_ref(&root, "user", &asset.path, "").unwrap();
+            let folder = Path::new(&file).parent().unwrap();
+            assert!(synced(folder) && synced(folder.parent().unwrap()), "{file}");
+        }
         assert!(store::create_opened_at(&root, &opened, "../made.wav").is_err());
         // Windows does not open a folder as a file at all.
         assert!(std::fs::File::open(&home).map_or(cfg!(windows), |folder| store::create_opened_at(&root, &folder, "folder").is_err()));

@@ -13,8 +13,9 @@ use crate::client::Error;
 use crate::library::files::size_text;
 use crate::apps::prompt::{Answer, Prompt};
 use crate::library::{install_ended, install_params, offers, older, progress_text, trust_params, why_not, CodeQuestion, CANCELED, Ended, InstallCtx, InstalledPackage, Listing, Package};
-use crate::settings_app::{failed, faint, head, line, row, said, Ctx, Page, Step as Any};
+use crate::settings_app::{failed, faint, head, line, row, said, Ctx, Go, Id, Page, Step as Any};
 use crate::settings_installed::kind_word;
+use crate::settings_plugins::Group;
 use crate::topbar::Tool;
 use crate::{InfoLine, SettingData};
 use serde_json::{json, Value};
@@ -41,6 +42,9 @@ pub enum Step {
     TrustSet(InstallCtx),
     /// packages.cancel of the install under way.
     Cancel,
+    /// plugins.compatibilityReport before an install, and after it.
+    Before,
+    After,
 }
 
 /// The question out: an install or update, or the code this device does not trust.
@@ -50,6 +54,8 @@ enum Ask {
     Code(InstallCtx, Box<CodeQuestion>),
     /// The install prompt (#710): the install it holds back, and the prompt at the page shown.
     Apps(InstallCtx, Box<Prompt>),
+    /// Sounds an update left at an older plugin version: whether to look at them now (#893).
+    Upgrades,
 }
 
 /// A repository to read: its address and this device's name for it.
@@ -137,6 +143,8 @@ pub struct Available {
     said: String,
     /// A failed install, or one a job already running refused: the engine's words.
     failed_install: String,
+    /// The plugin versions sounds were left behind at before the install; none when that could not be read.
+    behind: Option<Vec<Group>>,
 }
 
 impl Available {
@@ -241,8 +249,18 @@ impl Available {
         self.failed_install.clear();
         self.said.clear();
         self.progress = format!("Installing {} {}...", self.naming, ctx.version);
+        self.behind = None;
+        c.ask(Any::Available(Step::Before), "plugins.compatibilityReport", json!({}));
         let params = install_params(&ctx);
         c.ask(Any::Available(Step::Install(ctx)), "packages.install", params);
+    }
+
+    /// Another page's install, shown and followed here.
+    pub fn bring(&mut self, ctx: InstallCtx, name: String, c: &mut Ctx) {
+        self.reset();
+        self.reading = false;
+        self.naming = name;
+        self.install(ctx, c);
     }
 
     /// The install ended, or not (catalog_flow.rs `install_ended`, as the Library reads it): asked again, the question for
@@ -289,7 +307,24 @@ impl Available {
         self.active = false;
         c.ask(Any::Available(Step::Repos), "packages.repositories", json!({}));
         c.ask(Any::Available(Step::Installed), "packages.installed", json!({}));
+        c.ask(Any::Available(Step::After), "plugins.compatibilityReport", json!({}));
     }
+
+    /// Sounds this install left at an older version than the one it brought: said once, with the way to them.
+    fn left_behind(&mut self, report: &Value, c: &mut Ctx) {
+        let Some(before) = self.behind.take() else { return };
+        let left: Vec<Group> = groups(report).into_iter().filter(|g| !before.iter().any(|b| b.same_step(g))).collect();
+        if left.is_empty() || self.asking.is_some() {
+            return;
+        }
+        let which = left.iter().map(Group::sentence).collect::<Vec<_>>().join(" ");
+        c.notice = Some(("Sounds saved with an older version".into(), which, vec!["Review upgrades".into(), "Not now".into()]));
+        self.asking = Some(Ask::Upgrades);
+    }
+}
+
+fn groups(report: &Value) -> Vec<Group> {
+    report["plugins"].as_array().into_iter().flatten().map(Group::from_json).filter(Group::left_behind).collect()
 }
 
 impl Page for Available {
@@ -415,6 +450,7 @@ impl Page for Available {
     fn noticed(&mut self, choice: Option<usize>, c: &mut Ctx) {
         // Nothing until the answer confirms; Cancel, or the question closed, sends nothing.
         match (self.asking.take(), choice) {
+            (Some(Ask::Upgrades), Some(0)) => c.go = Some(Go::Page(Id::Plugins)),
             (Some(Ask::Install(o)), Some(0)) => {
                 self.naming = o.name().to_string();
                 let p = &o.offer.package;
@@ -517,6 +553,13 @@ impl Available {
                 self.trusting_left = keys.len();
                 for params in trust_params(&ctx, &keys, &had) {
                     c.ask(Any::Available(Step::TrustSet(ctx.clone())), "trust.set", params);
+                }
+            }
+            (Step::Before, result) => self.behind = result.ok().map(|r| groups(&r)),
+            // An engine that cannot say asks nothing: the install itself is done.
+            (Step::After, result) => {
+                if let Ok(r) = result {
+                    self.left_behind(&r, c);
                 }
             }
             (Step::Cancel, result) => {

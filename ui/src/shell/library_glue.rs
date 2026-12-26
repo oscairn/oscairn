@@ -243,6 +243,9 @@ impl App {
             if screen == Screen::Library {
                 self.library_act(|l| l.noticed(choice));
             }
+            if screen == Screen::Parts {
+                self.parts_act(|p| p.noticed(choice));
+            }
             if screen == Screen::Setlist {
                 self.on_setlist(|s| s.noticed(choice));
             }

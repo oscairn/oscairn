@@ -327,6 +327,10 @@ fn a_window_over_play_takes_the_knobs_from_the_sound() {
     for open in [|ui: &Shell| ui.global::<Bar>().invoke_tempo_tapped(), |ui: &Shell| ui.global::<Bar>().invoke_more_tapped()] {
         open(&ui);
         assert_eq!(asked(&mut f, "controllers.view"), [json!({"lists": true})]);
+        // The engine's first word on the connection (#861) agrees with the window open: nothing is told again.
+        f.engine.send(&format!("{}\n", json!({"jsonrpc": "2.0", "method": "controllers", "params": {"part": 0, "lists": true, "navigation": {}}})));
+        f.pump();
+        assert_eq!(asked(&mut f, "controllers.view"), Vec::<Value>::new());
         shell::act(Action::Cancel(None));
         assert_eq!(asked(&mut f, "controllers.view"), [json!({"lists": false})]);
     }

@@ -67,6 +67,10 @@ impl Session {
                 }
                 opportunistic = true;
             }
+            if !self.room_to_prepare(&sharing.estimate) {
+                eprintln!("oscairn: not prepared ahead: the system is short of memory for it; it opens at the cue");
+                return Ok(false);
+            }
         }
         let mut prepared = self.read_taking(&root, false, false, &sharing)?;
         prepared.estimated_memory = estimated_memory;
@@ -194,6 +198,10 @@ impl Session {
                 .saturating_add(held);
             if !e.fits || used.saturating_add(e.memory) > b.device {
                 eprintln!("oscairn: not prepared ahead: beside the open Performance and the entries held it would not fit; it opens at the cue");
+                return Ok(None);
+            }
+            if !self.room_to_prepare(&sharing.estimate) {
+                eprintln!("oscairn: not prepared ahead: the system is short of memory for it; it opens at the cue");
                 return Ok(None);
             }
         }

@@ -1358,15 +1358,17 @@ from 300 to 172 MB over a session. What was built:
   after (below `/proc`'s 10 ms resolution). `control-residents-workers` holds each worker kept warm
   to 0.3 % of a core while another Performance plays.
 - **By the memory the system really has.** The profile's `compute.availableMemory` (MiB; the
-  budget's `available`, Linux's MemAvailable) is what must stay available. Once a second, while
+  budget's `available`, Linux's MemAvailable less CmaFree, the free part of the kernel's CMA reserve,
+  which plugins do not get) is what must stay available. Once a second, while
   less is available, instances kept warm are let go, oldest and largest first (the longest idle
   times its resident memory), until those let go held the shortfall; after letting go, the next
   check waits two seconds more, as a worker's memory comes back only as it ends. A Performance
   about to load first lets go of those it does not use until what is available, less its
   estimate (less what instances kept warm of its plugins hold, which it may take), stays above
-  the floor. Admission and the load guard do not change: an estimate still refuses as before;
+  the floor. A Performance prepared ahead does the same, and where that is not enough it is not
+  prepared and loads when it is cued (#901). Admission and the load guard do not change: an estimate still refuses as before;
   instances kept warm are opportunistic and never counted there. The FANTOM-07's profile names
-  200 MiB, above the 172 MB the stalls were seen at (to be measured on the unit). The memory
+  100 MiB ([why](../fantom-0.md); to be measured on the unit). The memory
   pressure trigger (PSI) stays, for what this misses.
 - **A build replaced on disk** (a library install of a new version or build): an instance kept
   warm whose plugin's build digest no longer matches the file at its path can never be taken over

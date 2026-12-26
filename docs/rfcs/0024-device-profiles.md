@@ -141,9 +141,9 @@ An illustrative profile (the values are an example, not a real product's):
   Capture saves (11.5 MB, where 2 minutes cost 46 MB of its 992 MiB).
 
   Optional `availableMemory` (added 2026-11-14, MiB, less than `memory`): what the system must keep
-  available (Linux's MemAvailable); below it plugin instances kept warm for the next change are let
+  available (Linux's MemAvailable less CmaFree); below it plugin instances kept warm for the next change are let
   go, oldest and largest first ([RFC 0045](0045-audio-scheduling-on-small-devices.md#resident-instances-the-agreed-resident-engines)).
-  Omitted or 0: not watched. The FANTOM-07's is 200.
+  Nothing is prepared ahead into it. Omitted or 0: not watched. The FANTOM-07's is 100.
 - **`audio`:** its interface, the sample rates and the block size it runs at, headphones (a cue
   bus). Optional `usbInput` (added 2026-12-24, #438): the input a connected computer's USB audio
   arrives on, named as `device`'s `name` is. Optional `device` (added 2026-11-09): the audio

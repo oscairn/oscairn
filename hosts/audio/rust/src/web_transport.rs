@@ -18,7 +18,8 @@ mod system;
 mod tests;
 
 /// A GET of a URL from a byte (a Range request when not 0), its body to the sink with the status as it arrives, until
-/// the sink returns false; the status, or an error when there is no answer. The same type as the Rust control layer's
+/// the sink returns false; the status, or an error when there is no answer. While nothing arrives the sink is asked with no
+/// bytes, at least about once a second, so that it can end a stalled fetch. The same type as the Rust control layer's
 /// `repository::Transport`, so `repository::set_transport(web_transport::transport())` needs no adapter.
 pub type Transport = Arc<dyn Fn(&str, u64, &mut dyn FnMut(i32, &[u8]) -> bool) -> Result<i32, String> + Send + Sync>;
 

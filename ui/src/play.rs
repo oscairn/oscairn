@@ -439,9 +439,15 @@ impl Screen {
         self.show();
     }
 
-    /// controllers: the control moved last, for Learn.
+    /// A new connection: the knob row takes the part and page the engine's knobs follow.
+    pub fn connected(&mut self) {
+        self.row.connected();
+    }
+
+    /// controllers: what the knobs follow, once a connection, and the control moved last, for Learn.
     pub fn controllers(&mut self, params: &Value) {
         self.row.controllers(params);
+        self.flush();
         self.show();
     }
 

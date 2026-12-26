@@ -91,6 +91,14 @@ pub(super) fn library_install(session: &mut Session, p: &Value) -> Result<String
     let optional = strings_of(p, "optional")?;
     let programs = strings_of(p, "programs")?;
     session.confirm_apps(grant);
+    // A whole archive that needs packages this device lacks: a job, as the control thread waits for no download (#892).
+    if chosen.is_empty() && programs.is_none() {
+        let started = session.install_archive_with_needs(file, as_library, accept_unsigned, optional.as_deref()).transpose();
+        if let Some(started) = started {
+            session.confirm_apps(BTreeMap::new());
+            return map_job_result(started);
+        }
+    }
     let result = session.install_archive_choice(file, as_library, &chosen, programs.as_deref(), accept_unsigned, optional.as_deref());
     session.confirm_apps(BTreeMap::new());
     match result {
@@ -329,9 +337,10 @@ pub(super) fn packages_job(session: &mut Session, p: &Value) -> Result<String> {
         .map(|(id, version)| format!(r#"{{"id":{},"version":{}}}"#, quote(id), quote(version)))
         .collect();
     let mf = models_for_json(j.installed.models_for.as_ref());
+    let missing = if j.installed.missing_items.is_empty() { String::new() } else { format!(r#","missingItems":{}"#, item_refs_json(&j.installed.missing_items)) };
     let progress = j.progress.map_or_else(String::new, |(here, total)| format!(r#","progress":{{"downloaded":{here},"total":{total}}}"#));
     Ok(format!(
-        r#"{{"job":{},"state":{},"error":{},"reason":{},"repository":{},"name":{},"claimedName":{},"rootKey":{},"serial":{},"packages":{},"package":{},"version":{},"installed":{{"added":{},"skipped":{},"notes":{},"code":{},"dependencies":{}{mf}}}{progress}{}}}"#,
+        r#"{{"job":{},"state":{},"error":{},"reason":{},"repository":{},"name":{},"claimedName":{},"rootKey":{},"serial":{},"packages":{},"package":{},"version":{},"installed":{{"added":{},"skipped":{},"notes":{},"code":{},"dependencies":{}{missing}{mf}}}{progress}{}}}"#,
         j.id,
         quote(&j.state),
         quote(&j.error),

@@ -30,7 +30,7 @@ use crate::files::signing::{self, read_signatures, write_signatures};
 use crate::files::{data_home, write_atomically, write_atomically_bytes};
 use crate::json::{self, quote, Value};
 use oscairn_package::container::Container;
-use oscairn_package::manifest::{Item, Kind, Manifest, Part};
+use oscairn_package::manifest::{Dependency, Item, Kind, Manifest, Part};
 use oscairn_package::read::{self as pkg_read, Package as Package4, PartState, Selection, SkipPart};
 use oscairn_package::rules::{plain_id, platform};
 use oscairn_package::signing::{item_message, key_id, verify, Signature};
@@ -204,13 +204,24 @@ struct Staged4 {
     staged: StagedParts,
     into: PathBuf,
     optional: Vec<String>,
+    /// The repository it is recorded from.
+    source: String,
+}
+
+/// The archive a job installs once the packages it needs, its `parts`, are here (#892).
+struct ArchiveInstall {
+    file: String,
+    as_library: bool,
+    optional: Option<Vec<String>>,
+    /// Why the packages it needs that are not among them were not fetched.
+    notes: Vec<String>,
 }
 
 struct PackageWorkShared {
     job: PackageJob,
     unpacked: bool,
     parts: Vec<Staged4>,
-    source: String,
+    archive: Option<ArchiveInstall>,
     models_for_in_repo: bool,
     /// The user canceled the install (`cancel_package_job`), not the session going: its downloads go too.
     canceled: bool,
@@ -420,6 +431,7 @@ fn copy_recursive(from: &Path, to: &Path) -> Result<(), String> {
             fs::create_dir_all(parent).map_err(|e| format!("{}: {e}", parent.display()))?;
         }
         fs::copy(from, to).map_err(|e| format!("{}: {e}", to.display()))?;
+        crate::files::versions::sync_path(to);
     } else if meta.file_type().is_symlink() {
         #[cfg(unix)]
         {
@@ -618,10 +630,7 @@ pub(super) fn store_build(b: &StoreBuild<'_>) -> Result<(), String> {
         let est = format!("{{\"cpu\":{},\"memory\":{}}}\n", format_estimate_cpu(b.cpu), b.memory);
         write_atomically(&partial.join("estimate.json"), &est)?;
     }
-    let target = folder.join(b.for_platform);
-    let _ = fs::remove_dir_all(&target);
-    fs::rename(&partial, &target).map_err(|e| format!("{}: {e}", target.display()))?;
-    Ok(())
+    crate::files::versions::install_folder(&partial, &folder.join(b.for_platform))
 }
 
 fn stored_signed_by(format: &str, id: &str, version: &str, public_key: &str) -> bool {
@@ -749,6 +758,21 @@ fn owner_conflict(kind: &str, id: &str, version: &str, signer: &str, chosen: boo
         return Ok(format!("{what} {here} here is newer than this package's {version}"));
     }
     Ok(String::new())
+}
+
+/// #854: a repository's package belongs to the key that signed it, as a library does (`owner_conflict`). Another key's
+/// package of its ID, or an unsigned one, would replace the record and with it who may update the package, so it is
+/// refused until the installed one is removed. A record from a file is held to no one: an export has the same ID
+/// whoever exports and signs it. Nor is one with no signer (another build kept, or older than recorded signers).
+fn record_conflict(all: &[Recorded], id: &str, signer: &str) -> String {
+    let Some((r, owner)) = all.iter().filter(|r| r.package.id == id && !r.package.repository.is_empty()).find_map(|r| Some((r, r.package.signers.first()?))) else {
+        return String::new();
+    };
+    if owner == signer {
+        return String::new();
+    }
+    let theirs = if signer == "unsigned" { "unsigned".to_owned() } else { format!("signed by {signer}, another publisher") };
+    format!("the package {id} is installed here from {} from the key {owner}; this package is {theirs}. Remove the installed package first to install this one", r.package.repository)
 }
 
 fn owner_kept(kind: &str, id: &str, version: &str, signer: &str, libraries_dir: &Path) -> Result<(), String> {
@@ -1006,9 +1030,20 @@ fn validate_library_part(p4: &Package4, part: &Part, root: &Path, listing_files:
     Ok(StagedLibrary { part_idx: 0, root: root.to_path_buf(), files, types: declared, type_manifests: declared_manifests })
 }
 
-fn stage_parts(p: &Package4, into: &Path, this_platform_only: bool) -> Result<StagedParts, String> {
+fn known_types() -> Result<Vec<ItemType>, String> {
+    open_library().map(|l| l.types).map_err(pkg_bad)
+}
+
+/// Adds the types a staged package declares to those known, for what goes in after it.
+fn declare(types: &mut Vec<ItemType>, staged: &StagedParts) {
+    for t in staged.libraries.iter().flat_map(|l| &l.types) {
+        types.retain(|k| k.id != t.id);
+        types.push(t.clone());
+    }
+}
+
+fn stage_parts(p: &Package4, into: &Path, this_platform_only: bool, known_types: &[ItemType]) -> Result<StagedParts, String> {
     let mut out = StagedParts::default();
-    let known_types = open_library().map(|l| l.types).map_err(pkg_bad)?;
     let licenses = p
         .manifest
         .parts
@@ -1042,7 +1077,7 @@ fn stage_parts(p: &Package4, into: &Path, this_platform_only: bool) -> Result<St
         let listing_files: Vec<(String, String)> = listing.files.iter().map(|f| (f.path.clone(), f.sha256.clone())).collect();
         match part.kind {
             Kind::Library => {
-                let mut lib = validate_library_part(p, part, root, &listing_files, &known_types)?;
+                let mut lib = validate_library_part(p, part, root, &listing_files, known_types)?;
                 lib.part_idx = idx;
                 if !part.optional && !optional_only.is_empty() {
                     for i in &part.items {
@@ -1135,6 +1170,7 @@ fn stage_parts(p: &Package4, into: &Path, this_platform_only: bool) -> Result<St
             Kind::Build | Kind::Licenses | Kind::App => {}
         }
     }
+    crate::files::versions::sync_tree(into); // on the drive before any of it is moved to where it is installed
     Ok(out)
 }
 
@@ -1203,18 +1239,26 @@ fn install_asset_library(id: &str, version: &str, files: &[(String, String)], sr
             }
         }
     }
+    crate::files::versions::sync_tree(&partial);
+    // The old one waits aside until the new one is in its place: a cut between leaves it for `settle_installs`.
     let mut going = Vec::new();
     for o in old {
         if let Some(name) = o.file_name().map(|n| n.to_string_lossy().into_owned()) {
-            let g = folder.join(format!(".{name}.going"));
+            let g = folder.join(format!(".{name}.old"));
             let _ = fs::remove_dir_all(&g);
             if fs::rename(&o, &g).is_ok() {
-                going.push(g);
+                going.push((o, g));
             }
         }
     }
-    fs::rename(&partial, folder.join(version)).map_err(|e| format!("{}: {e}", folder.display()))?;
-    for g in going {
+    if let Err(e) = fs::rename(&partial, folder.join(version)) {
+        for (o, g) in going {
+            let _ = fs::rename(g, o);
+        }
+        return Err(format!("{}: {e}", folder.display()));
+    }
+    crate::files::versions::sync_path(&folder);
+    for (_, g) in going {
         let _ = fs::remove_dir_all(g);
     }
     let mut dep = dependency;
@@ -1583,6 +1627,11 @@ fn check_locked(manifest: &Manifest, locked: &[super::WantedPlugin], this_platfo
     }
 }
 
+/// Whether an installed package is `id` at `least` or later; one recorded without a version counts as any.
+fn satisfies(h: &InstalledPackage, id: &str, least: &str) -> bool {
+    h.id == id && (h.version.is_empty() || !repository::older(&h.version, least))
+}
+
 struct ResolveCtx<'a> {
     from: &'a mut dyn repository::Source,
     index: &'a repository::Index,
@@ -1599,7 +1648,8 @@ struct ResolveCtx<'a> {
     staging_dirs: Vec<PathBuf>,
     order: Vec<usize>,
     chain: Vec<String>,
-    planned: BTreeSet<String>,
+    /// The packages (and asset libraries) found so far, each at the version that comes.
+    planned: BTreeMap<String, String>,
 }
 
 impl ResolveCtx<'_> {
@@ -1628,7 +1678,6 @@ impl ResolveCtx<'_> {
     }
 
     fn visit(&mut self, at: usize) -> Result<(), String> {
-        const DEEPEST: usize = 16;
         let needs: Vec<(String, String, bool)> = {
             let Some(Some(entry)) = self.fetched.get(at) else {
                 return Err("internal error: missing staged dependency".to_owned());
@@ -1652,12 +1701,20 @@ impl ResolveCtx<'_> {
             }
             list
         };
+        self.resolve(needs)?;
+        self.order.push(at);
+        Ok(())
+    }
+
+    /// Fetches each `(ID, least version, whether an asset library)` that is not here, after what it needs in turn.
+    fn resolve(&mut self, needs: Vec<(String, String, bool)>) -> Result<(), String> {
+        const DEEPEST: usize = 16;
         for (d_id, d_ver, asset) in needs {
             if asset {
                 if self.asset_versions.get(&d_id).is_some_and(|a| !repository::older(a, &d_ver)) {
                     continue;
                 }
-            } else if self.have.iter().any(|h| h.id == d_id && (h.version.is_empty() || !repository::older(&h.version, &d_ver))) {
+            } else if self.have.iter().any(|h| satisfies(h, &d_id, &d_ver)) {
                 continue;
             }
             if self.chain.iter().any(|c| c == &d_id) {
@@ -1665,7 +1722,8 @@ impl ResolveCtx<'_> {
                 cycle.push(d_id);
                 return Err(format!("refused: a cycle of package dependencies: {}", cycle.join(" -> ")));
             }
-            if self.planned.contains(&d_id) {
+            // One planned older than this needs is looked for again, so a repository with none new enough is named.
+            if self.planned.get(&d_id).is_some_and(|v| asset || !repository::older(v, &d_ver)) {
                 continue;
             }
             if self.chain.len() >= DEEPEST {
@@ -1710,18 +1768,31 @@ impl ResolveCtx<'_> {
                     self.called
                 ));
             };
-            if self.planned.contains(&dependency.id) {
+            if asset && self.planned.contains_key(&dependency.id) {
                 continue;
             }
             let next = self.fetch(dependency, release, None)?;
-            self.planned.insert(dependency.id.clone());
-            self.planned.insert(d_id.clone());
+            self.planned.insert(d_id.clone(), d_ver);
+            self.planned.insert(dependency.id.clone(), release.version.clone());
             self.chain.push(d_id);
             self.visit(next)?;
             self.chain.pop();
         }
-        self.order.push(at);
         Ok(())
+    }
+
+    /// Stages what was resolved, in order, each judged by the types here and those declared by the ones before it (#892).
+    fn stage(&mut self, types: &mut Vec<ItemType>, source: &str) -> Result<Vec<Staged4>, String> {
+        let mut out = Vec::with_capacity(self.order.len());
+        for at in std::mem::take(&mut self.order) {
+            let Some(entry) = self.fetched.get_mut(at).and_then(Option::take) else {
+                return Err("internal error: missing fetched package".to_owned());
+            };
+            let staged = stage_parts(&entry.package, &entry.into, true, types)?;
+            declare(types, &staged);
+            out.push(Staged4 { package: entry.package, staged, into: entry.into, optional: entry.optional, source: source.to_owned() });
+        }
+        Ok(out)
     }
 
     fn cleanup(&mut self) {
@@ -1729,6 +1800,119 @@ impl ResolveCtx<'_> {
             let _ = fs::remove_dir_all(dir);
         }
     }
+}
+
+/// The revocation lists an install from `index` is held to: its repository's own and the official one's.
+fn lists_of(index: &Index, called: &str, official_name: &str) -> Result<Lists, String> {
+    let official_key = packages::official().key;
+    Ok(Lists {
+        own: vec![index.revoked.clone()],
+        official: if index.root_key == official_key { Vec::new() } else { packages::kept_revocations(&official_key)? },
+        own_name: called.to_owned(),
+        official_name: official_name.to_owned(),
+    })
+}
+
+fn asset_versions(assets_root: &Path) -> BTreeMap<String, String> {
+    asset_installed_libraries(assets_root)
+        .into_iter()
+        .map(|a| {
+            let v = asset_library_version(assets_root, &a);
+            (a, v)
+        })
+        .filter(|(_, v)| !v.is_empty())
+        .collect()
+}
+
+/// What fetching an archive's needs works with, read on the control thread.
+struct Needs {
+    /// The archive's own ID, which none of them may need.
+    archive: String,
+    wanted: Vec<Dependency>,
+    start: JobStart,
+    have: Vec<InstalledPackage>,
+    held: Vec<SkipPart>,
+    asset_versions: BTreeMap<String, String>,
+}
+
+/// The packages an archive needs with what they need in turn, staged in the order they go in, and why any are missing (#892).
+/// Each comes from the repository its entry names, if that one is on here, else from the first that is on and has it; a
+/// repository this device does not know is never asked.
+fn fetch_needs(n: &Needs, download: &Download) -> Result<(Vec<Staged4>, Vec<String>), String> {
+    let on: Vec<&Repository> = n.start.known.iter().filter(|r| r.enabled).collect();
+    let official_name = n.start.known.first().map(|r| r.name.as_str()).unwrap_or_default();
+    let this_platform = platform();
+    let mut types = known_types()?;
+    let mut planned = BTreeMap::new();
+    let mut out: Vec<Staged4> = Vec::new();
+    let (mut unread, mut why) = (Vec::new(), BTreeMap::new());
+    let mut wanted: Vec<&Dependency> = n.wanted.iter().collect();
+    for r in &on {
+        let from_here = |d: &Dependency| {
+            let named = packages::address_of(&d.repository);
+            named == r.address || !on.iter().any(|x| x.address == named)
+        };
+        if download.cancel.load(Ordering::Relaxed) || !wanted.iter().any(|d| from_here(d)) {
+            continue;
+        }
+        let keys = RootKeys { trusted: n.start.trusted.clone(), revoked: n.start.revoked.clone(), expected: vec![r.key.clone()] };
+        let read = read_repository(&r.address, &download.cancel, &keys, &n.start.known, &mut Seen::default())
+            .and_then(|(from, index)| if index.format == 2 { Ok((from, index)) } else { Err("its index is of an older format".to_owned()) })
+            .and_then(|(from, index)| lists_of(&index, &r.name, official_name).map(|lists| (from, index, lists)));
+        let (mut from, index, lists) = match read {
+            Ok(x) => x,
+            Err(e) => {
+                unread.push(format!("{} could not be read: {e}", r.name));
+                continue;
+            }
+        };
+        let mut ctx = ResolveCtx {
+            from: &mut *from,
+            index: &index,
+            lists: &lists,
+            called: &r.name,
+            this_platform: &this_platform,
+            have: &n.have,
+            held: &n.held,
+            asset_versions: &n.asset_versions,
+            download,
+            locked: &[],
+            fetched: Vec::new(),
+            staging_dirs: Vec::new(),
+            order: Vec::new(),
+            chain: vec![n.archive.clone()],
+            planned: std::mem::take(&mut planned),
+        };
+        wanted.retain(|d| {
+            if !from_here(d) {
+                return true;
+            }
+            let (before, mut declared) = (ctx.planned.clone(), types.clone());
+            match ctx.resolve(vec![(d.id.clone(), d.version.clone(), false)]).and_then(|()| ctx.stage(&mut declared, &r.address)) {
+                Ok(staged) => {
+                    types = declared;
+                    out.extend(staged);
+                    false
+                }
+                Err(e) => {
+                    // All of what this one needs is left out with it.
+                    ctx.planned = before;
+                    ctx.order.clear();
+                    ctx.chain.truncate(1);
+                    why.insert(d.id.clone(), e);
+                    true
+                }
+            }
+        });
+        planned = std::mem::take(&mut ctx.planned);
+        ctx.staging_dirs.retain(|dir| !out.iter().any(|x| x.into == *dir));
+        ctx.cleanup();
+    }
+    let mut notes: Vec<String> = wanted.iter().filter_map(|d| why.remove(&d.id)).collect();
+    if !wanted.is_empty() {
+        notes.append(&mut unread);
+    }
+    Ok((out, notes))
 }
 
 fn open_source(source: &str, cancel: Arc<AtomicBool>) -> Result<Box<dyn repository::Source>, String> {
@@ -1907,6 +2091,9 @@ impl Session {
                 signers.push(key_id(&sig.key));
             }
         }
+        // #854: its publisher's own file over a repository's package leaves it that repository's, and so still its publisher's alone.
+        let kept = existing.iter().find(|x| x.package.id == p.manifest.id && !signers.is_empty() && x.package.signers.first() == signers.first());
+        let repository = if repository.is_empty() { kept.map_or("", |x| x.package.repository.as_str()) } else { repository };
         let mut r = Recorded {
             package: InstalledPackage {
                 id: p.manifest.id.clone(),
@@ -2492,7 +2679,7 @@ impl Session {
     ) -> Result<Installed, InstallError> {
         let into = staging_folder("install")?;
         fs::create_dir_all(&into).map_err(|e| format!("{}: {e}", into.display()))?;
-        let staged = match stage_parts(p, &into, false) {
+        let staged = match known_types().and_then(|types| stage_parts(p, &into, false, &types)) {
             Ok(s) => s,
             Err(e) => {
                 let _ = fs::remove_dir_all(&into);
@@ -2526,6 +2713,10 @@ impl Session {
             read_recorded()?.0
         };
         let signer = p.signer();
+        let taken = record_conflict(&records, &p.manifest.id, &signer);
+        if !taken.is_empty() {
+            return Err(InstallError::Failed(refuse(taken)));
+        }
         let lib = open_library()?;
         let libraries_dir = lib.libraries().to_path_buf();
         let assets_dir = data_home()?.join("assets");
@@ -3010,6 +3201,42 @@ impl Session {
         accept_unsigned: bool,
         optional: Option<&[String]>,
     ) -> Result<Installed, InstallError> {
+        self.install_archive_after(file, as_library, chosen, programs, accept_unsigned, optional, Vec::new())
+    }
+
+    /// The staged packages of `needs` that may go in, and why each other may not. The yes to an archive's code is not one to
+    /// theirs, which nobody was shown: code from an unknown source keeps its package out, and what needs that one.
+    fn admit(&mut self, mut needs: Vec<Staged4>, consent: &BTreeMap<String, AppConsent>) -> (Vec<Staged4>, Vec<String>) {
+        let (mut out, mut notes) = (BTreeSet::new(), Vec::new());
+        needs.retain(|x| {
+            let m = &x.package.manifest;
+            let why = match m.dependencies.iter().find(|d| out.contains(&d.id)) {
+                Some(d) => format!("it needs {}", d.id),
+                None => match self.install_staged_parts(&x.package, &x.staged, true, &[], &x.optional, false, true, false, None, consent, false) {
+                    Ok(_) => return true,
+                    Err(InstallError::CodeRefused(e)) => e.message,
+                    Err(InstallError::Invalid(e) | InstallError::Failed(e)) => e,
+                },
+            };
+            notes.push(format!("{} {} was not installed: {why}", m.id, m.release));
+            out.insert(m.id.clone());
+            false
+        });
+        (needs, notes)
+    }
+
+    /// `install_archive_choice`, a whole archive after the packages it `needs`.
+    #[allow(clippy::too_many_arguments)]
+    fn install_archive_after(
+        &mut self,
+        file: &str,
+        as_library: bool,
+        chosen: &[String],
+        programs: Option<&[String]>,
+        accept_unsigned: bool,
+        optional: Option<&[String]>,
+        needs: Vec<Staged4>,
+    ) -> Result<Installed, InstallError> {
         let partial = !chosen.is_empty() || programs.is_some();
         if chosen.is_empty() && programs.is_some_and(<[String]>::is_empty) {
             return Err(InstallError::Invalid("nothing was chosen to install".to_owned()));
@@ -3054,12 +3281,30 @@ impl Session {
                 if !why.is_empty() {
                     return Err(InstallError::Failed(why));
                 }
+                let mut types = known_types()?;
                 if !partial {
-                    let staged = stage_parts(&pkg, &into, false)?;
-                    return self.install_staged_parts(&pkg, &staged, as_library, &[], &picked, accept_unsigned, false, false, Some(""), &consent, false);
+                    let (needs, notes) = self.admit(needs, &consent);
+                    for x in &needs {
+                        declare(&mut types, &x.staged);
+                    }
+                    let staged = stage_parts(&pkg, &into, false, &types)?;
+                    let mut first = Installed { notes, ..Installed::default() };
+                    if !needs.is_empty() {
+                        // Its own code is judged before anything goes in, so an archive refused brings nothing.
+                        self.install_staged_parts(&pkg, &staged, as_library, &[], &picked, accept_unsigned, true, false, None, &consent, false)?;
+                    }
+                    for x in &needs {
+                        let done = self.install_staged_parts(&x.package, &x.staged, true, &[], &x.optional, false, false, false, Some(&x.source), &consent, false)?;
+                        add_installed(&mut first, Installed { missing_items: Vec::new(), ..done });
+                        first.dependencies.push((x.package.manifest.id.clone(), x.package.manifest.release.clone()));
+                    }
+                    let out = self.install_staged_parts(&pkg, &staged, as_library, &[], &picked, accept_unsigned, false, false, Some(""), &consent, false)?;
+                    first.models_for.clone_from(&out.models_for);
+                    add_installed(&mut first, out);
+                    return Ok(first);
                 }
                 let choice = packages_choose::choose(&mut pkg, chosen, programs.unwrap_or_default(), optional.unwrap_or_default())?;
-                let staged = stage_parts(&pkg, &into, false)?;
+                let staged = stage_parts(&pkg, &into, false, &types)?;
                 let mut out =
                     self.install_staged_parts(&pkg, &staged, as_library, &choice.items, &choice.optional, accept_unsigned, false, false, Some(""), &consent, true)?;
                 if !choice.note.is_empty() {
@@ -3328,7 +3573,7 @@ impl Session {
             job: PackageJob { id, state: "running".to_owned(), ..PackageJob::default() },
             unpacked: false,
             parts: Vec::new(),
-            source: String::new(),
+            archive: None,
             models_for_in_repo: false,
             canceled: false,
         }));
@@ -3359,6 +3604,80 @@ impl Session {
             thread: Some(handle),
         });
         id
+    }
+
+    /// `library.install` of a whole archive that needs packages this device lacks (#892): a job that fetches them from the
+    /// repositories that are on, then installs them and the archive. None when it lacks none, or no repository is on: the
+    /// archive installs at once.
+    pub fn install_archive_with_needs(&mut self, file: &str, as_library: bool, accept_unsigned: bool, optional: Option<&[String]>) -> Result<Option<u64>, PackageJobError> {
+        // What is wrong with the file, its install says.
+        let Ok(Some(OpenedPackage4 { manifest, .. })) = open_package4(Path::new(file)) else { return Ok(None) };
+        if manifest.dependencies.is_empty() {
+            return Ok(None);
+        }
+        let have = self.installed_packages().map_err(PackageJobError::Failed)?;
+        let wanted: Vec<Dependency> = manifest.dependencies.iter().filter(|d| !have.iter().any(|h| satisfies(h, &d.id, &d.version))).cloned().collect();
+        if wanted.is_empty() || !self.repositories().map_err(|e| PackageJobError::Failed(e.to_string()))?.iter().any(|r| r.enabled) {
+            return Ok(None);
+        }
+        let start = self.job_start()?;
+        let home = data_home().map_err(PackageJobError::Failed)?;
+        remove_stale_staging(&home);
+        let needs = Needs {
+            archive: manifest.id.clone(),
+            wanted,
+            start,
+            have,
+            held: self.held_listings().map_err(PackageJobError::Failed)?,
+            asset_versions: asset_versions(&home.join("assets")),
+        };
+        let mut archive = ArchiveInstall { file: file.to_owned(), as_library, optional: optional.map(<[String]>::to_vec), notes: Vec::new() };
+        self.packages_install.package_jobs += 1;
+        let id = self.packages_install.package_jobs;
+        let download = Arc::new(Download::default());
+        let shared = Arc::new(Mutex::new(PackageWorkShared {
+            job: PackageJob { id, state: "running".to_owned(), package: manifest.id, version: manifest.release, ..PackageJob::default() },
+            unpacked: false,
+            parts: Vec::new(),
+            archive: None,
+            models_for_in_repo: false,
+            canceled: false,
+        }));
+        let (download_bg, shared_bg) = (Arc::clone(&download), Arc::clone(&shared));
+        self.packages_install.package_work = None;
+        let handle = thread::spawn(move || {
+            let (parts, notes) = fetch_needs(&needs, &download_bg).unwrap_or_else(|e| (Vec::new(), vec![e]));
+            archive.notes = notes;
+            let mut guard = shared_bg.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            guard.parts = parts;
+            guard.archive = Some(archive);
+            guard.unpacked = true;
+            if guard.canceled {
+                guard.end_canceled();
+            }
+        });
+        let consent = self.packages_install.app_consent.clone();
+        self.packages_install.package_work = Some(PackageWork { id, download, install: true, shared, accept_unsigned, consent, replace: false, thread: Some(handle) });
+        Ok(Some(id))
+    }
+
+    /// The last step of that job, on the control thread: the archive goes in after what was fetched.
+    fn finish_archive(&mut self, archive: ArchiveInstall, needs: Vec<Staged4>, accept_unsigned: bool, consent: BTreeMap<String, AppConsent>) -> Result<Installed, InstallError> {
+        let staged: Vec<PathBuf> = needs.iter().map(|x| x.into.clone()).collect();
+        self.confirm_apps(consent);
+        let result = self.install_archive_after(&archive.file, archive.as_library, &[], None, accept_unsigned, archive.optional.as_deref(), needs);
+        self.confirm_apps(BTreeMap::new());
+        for into in staged {
+            let _ = fs::remove_dir_all(into);
+        }
+        match result {
+            Ok(mut out) => {
+                out.notes.extend(archive.notes);
+                Ok(out)
+            }
+            Err(InstallError::Failed(m)) => Err(InstallError::Failed([vec![m], archive.notes].concat().join("; "))),
+            Err(e) => Err(e),
+        }
     }
 
     /// `Session::installFromRepository` (`packages.cpp:498`); with `locked`, only a release holding those builds.
@@ -3395,14 +3714,7 @@ impl Session {
         let expected = packages::recorded_keys(&known, &ships, source, &self.packages_install.preinstall_folder);
         let official_name = known.first().map(|r| r.name.clone()).unwrap_or_default();
         let held = self.held_listings().map_err(PackageJobError::Failed)?;
-        let assets_root = home.join("assets");
-        let mut asset_versions = BTreeMap::new();
-        for a in asset_installed_libraries(&assets_root) {
-            let v = asset_library_version(&assets_root, &a);
-            if !v.is_empty() {
-                asset_versions.insert(a, v);
-            }
-        }
+        let asset_versions = asset_versions(&home.join("assets"));
         let keys = RootKeys { trusted, revoked, expected };
         let consent = self.packages_install.app_consent.clone();
 
@@ -3413,7 +3725,7 @@ impl Session {
             job: PackageJob { id: job_id, state: "running".to_owned(), ..PackageJob::default() },
             unpacked: false,
             parts: Vec::new(),
-            source: packages::address_of(source),
+            archive: None,
             models_for_in_repo: false,
             canceled: false,
         }));
@@ -3448,17 +3760,11 @@ impl Session {
                     name = r.name.clone();
                 }
                 let called = if name.is_empty() { packages::address_of(&source_owned) } else { name.clone() };
-                let official_key = packages::official().key;
-                let lists = Lists {
-                    own: vec![index.revoked.clone()],
-                    official: if index.root_key == official_key {
-                        Vec::new()
-                    } else {
-                        packages::kept_revocations(&official_key)?
-                    },
-                    own_name: called.clone(),
-                    official_name,
-                };
+                let lists = lists_of(&index, &called, &official_name)?;
+                // A folder holding a copy of a repository this device ships (a USB drive, or the packages
+                // that come with the app) is recorded as that repository, where updates come from.
+                let shipped = if packages::web(&source_owned) { None } else { ships.iter().rfind(|s| s.key == index.root_key) };
+                let recorded = shipped.map_or_else(|| packages::address_of(&source_owned), |s| s.address.clone());
                 let Some(package) = index.packages.iter().find(|p| p.id == id_owned) else {
                     return Err(format!("no package {id_owned} in {called}"));
                 };
@@ -3509,7 +3815,7 @@ impl Session {
                     staging_dirs: Vec::new(),
                     order: Vec::new(),
                     chain: vec![id_owned.clone()],
-                    planned: BTreeSet::from([id_owned.clone()]),
+                    planned: BTreeMap::from([(id_owned.clone(), pick.version.clone())]),
                 };
                 // The cache holds one package's downloads: another's, left by an attempt that failed, go first.
                 if !downloads_dir()?.join(format!("manifest-{}", pick.manifest_sha256)).exists() {
@@ -3518,14 +3824,7 @@ impl Session {
                 let res = (|| -> Result<Vec<Staged4>, String> {
                     ctx.fetch(package, pick, optional_owned.as_deref())?;
                     ctx.visit(0)?;
-                    let mut ordered = Vec::with_capacity(ctx.order.len());
-                    for at in ctx.order.clone() {
-                        let Some(entry) = ctx.fetched.get_mut(at).and_then(Option::take) else {
-                            return Err("internal error: missing fetched package".to_owned());
-                        };
-                        let staged = stage_parts(&entry.package, &entry.into, true)?;
-                        ordered.push(Staged4 { package: entry.package, staged, into: entry.into, optional: entry.optional });
-                    }
+                    let ordered = ctx.stage(&mut known_types()?, &recorded)?;
                     if let Some(mf) = ordered.last().and_then(|x| x.package.manifest.models_for.as_ref()) {
                         models_for_in_repo = index
                             .packages
@@ -3542,15 +3841,6 @@ impl Session {
             })();
 
             let mut guard = shared_bg.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-            // A folder holding a copy of a repository this device ships (a USB drive, or the packages
-            // that come with the app) is recorded as that repository, where updates come from.
-            if !packages::web(&source_owned) && !root_key.is_empty() {
-                for s in &ships {
-                    if s.key == root_key {
-                        guard.source = s.address.clone();
-                    }
-                }
-            }
             guard.job.root_key = root_key;
             guard.job.repository = repository_id;
             guard.job.name = name;
@@ -3628,9 +3918,9 @@ impl Session {
             let accept_unsigned = work.accept_unsigned;
             let replace = work.replace;
             let consent = work.consent.clone();
-            let (parts, source, repo_name, models_for_in_repo) = {
+            let (parts, archive, repo_name, models_for_in_repo) = {
                 let mut guard = shared.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-                (std::mem::take(&mut guard.parts), guard.source.clone(), guard.job.name.clone(), guard.models_for_in_repo)
+                (std::mem::take(&mut guard.parts), guard.archive.take(), guard.job.name.clone(), guard.models_for_in_repo)
             };
             let mut done = PackageJob { state: "done".to_owned(), ..PackageJob::default() };
             let record_err = |done: &mut PackageJob, err: InstallError| {
@@ -3646,7 +3936,15 @@ impl Session {
                     }
                 }
             };
-            if let Some(top) = parts.last() {
+            if let Some(archive) = archive {
+                match self.finish_archive(archive, parts, accept_unsigned, consent) {
+                    Ok(installed) => {
+                        done.installed = installed;
+                        clear_downloads();
+                    }
+                    Err(err) => record_err(&mut done, err),
+                }
+            } else if let Some(top) = parts.last() {
                 // Packages with parts (RFC 0050): the package's code judged before anything goes in,
                 // then each package it needs, then the package.
                 if let Err(err) = self.install_staged_parts(
@@ -3677,7 +3975,7 @@ impl Session {
                             accept_unsigned,
                             false,
                             replace && !dependency,
-                            Some(&source),
+                            Some(&x.source),
                             &consent,
                             false,
                         ) {
@@ -3693,7 +3991,7 @@ impl Session {
                                 done.installed.code.extend(installed.code);
                                 if !dependency {
                                     if let Some(mf_spec) = &x.package.manifest.models_for {
-                                        if let Ok(mf) = self.describe_models_for(&mf_spec.id, &mf_spec.version, &source, &repo_name, models_for_in_repo) {
+                                        if let Ok(mf) = self.describe_models_for(&mf_spec.id, &mf_spec.version, &x.source, &repo_name, models_for_in_repo) {
                                             if !mf.installed && !mf.warning.is_empty() && !done.installed.notes.contains(&mf.warning) {
                                                 done.installed.notes.push(mf.warning.clone());
                                             }
@@ -3863,5 +4161,57 @@ mod tests {
         let damaged = pkg_read::read(&Container::open(&file).unwrap(), &home.join("into"), &Selection::default()).err().unwrap();
         assert!(spoils_downloads(&damaged), "{damaged}");
         let _ = fs::remove_dir_all(&home);
+    }
+
+    // What a package brings is on the drive before any of it is moved to where it is installed: a power cut then leaves no
+    // file cut short in an installed library (#862).
+    #[test]
+    fn a_package_is_on_the_drive_before_it_is_installed() {
+        let home = std::env::temp_dir().join(format!("oscairn-stage-flushed-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&home);
+        fs::create_dir_all(home.join("src")).unwrap();
+        fs::write(home.join("src/a.wav"), b"sound").unwrap();
+        let manifest = format!(
+            concat!(
+                r#"{{"format":"oscairn.package","version":4,"id":"org.example.a","name":"A","release":"1.0.0","license":"MIT","dependencies":{{"packages":[]}},"plugins":[],"#,
+                r#""parts":[{{"kind":"assets","role":"required","id":"org.example.a.wav","version":"1.0.0","name":"A","license":"MIT","listing":{{"sha256":"{}","size":1}},"installed":1}}]}}"#,
+            ),
+            "a".repeat(64)
+        );
+        let manifest = oscairn_package::manifest::Manifest::parse(manifest.as_bytes()).unwrap();
+        let file = home.join("a.olib");
+        oscairn_package::write::write(&file, &manifest, &[home.join("src")], None).unwrap();
+        let into = home.join("into");
+        let package = pkg_read::read(&Container::open(&file).unwrap(), &into, &Selection::default()).unwrap();
+        let staged = stage_parts(&package, &into, false, &[]).unwrap();
+        let sound = staged.assets[0].root.join("Assets/a.wav");
+        assert!(sound.is_file() && crate::files::versions::flushed(&into).contains(&sound), "{}", sound.display());
+        let _ = fs::remove_dir_all(&home);
+    }
+
+    // #854: who may replace a package's record, case by case.
+    #[test]
+    fn a_repositorys_record_yields_only_to_its_own_signer() {
+        let record = |repository: &str, signers: &[&str], other_build: bool| Recorded {
+            package: InstalledPackage { id: "org.a".into(), repository: repository.into(), signers: signers.iter().map(|s| (*s).to_owned()).collect(), other_build, ..InstalledPackage::default() },
+            plugins: Vec::new(),
+            needs: Vec::new(),
+            listings: Vec::new(),
+            optional: Vec::new(),
+            grants: Vec::new(),
+            part_builds: Vec::new(),
+        };
+        let theirs = [record("https://repo.test", &["aaaa"], false)];
+        assert_eq!(record_conflict(&theirs, "org.a", "aaaa"), "", "its own signer");
+        assert_eq!(record_conflict(&theirs, "org.b", "bbbb"), "", "another ID");
+        let other = record_conflict(&theirs, "org.a", "bbbb");
+        assert!(other.contains("from https://repo.test from the key aaaa") && other.contains("signed by bbbb, another publisher"), "{other}");
+        assert!(record_conflict(&theirs, "org.a", "unsigned").contains("this package is unsigned"));
+        // A file's record, and one that names no signer, hold no one.
+        assert_eq!(record_conflict(&[record("", &["aaaa"], false)], "org.a", "bbbb"), "");
+        assert_eq!(record_conflict(&[record("https://repo.test", &[], true)], "org.a", "bbbb"), "");
+        assert_eq!(record_conflict(&[record("https://repo.test", &[], false)], "org.a", "bbbb"), "");
+        // Whichever record of the ID comes first.
+        assert!(!record_conflict(&[record("", &[], false), record("https://repo.test", &["aaaa"], false)], "org.a", "bbbb").is_empty());
     }
 }

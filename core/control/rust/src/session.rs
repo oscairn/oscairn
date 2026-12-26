@@ -25,6 +25,7 @@ pub(crate) use samples::{adopt_pack, install_waveforms};
 mod assignments;
 mod audition;
 mod budget;
+mod compat;
 mod controller_input;
 mod controls;
 mod export;
@@ -58,7 +59,7 @@ mod trust;
 mod undo;
 mod versions;
 mod workers;
-pub use workers::{EngineTiming, InstanceTiming, WorkerFailure, WorkerStatus, WorkerTimingReport};
+pub use workers::{EngineTiming, InstanceTiming, Lost, WorkerFailure, WorkerStatus, WorkerTimingReport};
 pub(crate) use assets::store as asset_store;
 pub use assets::{AssetCollection, AssetFolder, AssetLibrary, ImportedAsset};
 pub use item_choice::{ChoiceError, ItemChoice};
@@ -89,6 +90,7 @@ pub struct EffectResources {
 pub use assignments::{role_name, valid_scene_select, Assignment, AssignmentKind, AssignmentOverride, ControlState, ScreenPage};
 pub use audition::{Audition, AuditionError, Compared};
 pub use budget::{AppLaunch, AppLetGoCallback, AppMemory, AppRunningCallback, Budget, Cost, Estimate, MemoryState, Released};
+pub use compat::{CompatItem, CompatLibrary, CompatPlugin, CompatReport, Pruned, Upgrade, UpgradeStarted};
 pub use controller_input::InputKind as ControlInputKind;
 pub use controller_input::{
     bank_kind, navigation_key, ControlGroup, ControlInput, ControlView, ControllerMidi, ControllerPort, ControllerState, GroupMidi, GroupRow, Navigation,
@@ -759,6 +761,7 @@ pub struct Session {
     audition: Option<audition::Auditioning>,
     trust: trust::State,
     library: Option<crate::files::library::Library>,
+    saved_items: BTreeMap<String, (String, Arc<budget::SavedItem>)>, // by folder: the content hash it was read at, and what library.query reads of it
     // What oscairn.assets draft 5's list answers plugins from (RFC 0052): never freed, since copies of the asset table may
     // outlive the session (a version move's workers); emptied when it drops.
     item_listing: &'static crate::files::library::ItemListing,
@@ -1072,6 +1075,7 @@ impl Session {
             recording: recording_state,
             trust: trust::State::default(),
             library: None,
+            saved_items: BTreeMap::new(),
             item_listing: Box::leak(Box::default()),
             exports: Default::default(),
             repositories: repositories::State::default(),
@@ -1087,6 +1091,7 @@ impl Session {
         session.baseline = Some(Arc::new(session.model()));
         session.set_assets(None); // the list's items, with no store until the host lends one
         session.recover_version_moves();
+        crate::files::versions::settle_installs();
         Ok(session)
     }
 
@@ -1222,7 +1227,9 @@ impl Session {
             return Err(oscairn_clap_host::Failure::runtime("Parameter edits are still pending; retry state export after processing"));
         }
         let host = self.graph.node(node).ok_or_else(|| oscairn_clap_host::Failure::invalid(format!("no node {node}")))?.host.clone();
-        host.save_state(directory)
+        host.save_state(directory)?;
+        crate::files::versions::sync_tree(std::path::Path::new(directory)); // before the client hears it is saved
+        Ok(())
     }
 
     /// Session::hasPluginWindow: whether a node exposes a native plugin window.
@@ -2010,6 +2017,12 @@ impl Session {
             return Err("parameter is read-only".into());
         }
         Ok(self.queue(node, param, if begin { ChangeKind::GestureBegin } else { ChangeKind::GestureEnd }, 0.0, true))
+    }
+    /// The end of a gesture whose client is gone: queued past the pending commands' limit, as no one asks again.
+    pub fn close_gesture(&mut self, node: u32, param: u32) {
+        if self.find_parameter(node, param).is_ok() {
+            self.queue(node, param, ChangeKind::GestureEnd, 0.0, false);
+        }
     }
     /// Session::queue: a value replaces the one waiting last for its address; anything else waits after it.
     fn queue(&mut self, node: u32, param: u32, kind: ChangeKind, value: f64, bounded: bool) -> bool {

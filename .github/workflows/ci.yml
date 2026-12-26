@@ -714,12 +714,44 @@ jobs:
           enabled: ${{ github.event.inputs.cache != 'false' && vars.OSCAIRN_CI_CACHE != 'off' }}
           name: ci-control-rust
 
+  https-macos:
+    # The trusted certificate on macOS (#842), whose HTTPS is the system's own and not Linux's libcurl. Its test authority goes into
+    # the system keychain, so always a hosted runner, thrown away after the job: never the Mac mini, never a developer's Mac.
+    name: HTTPS with a trusted certificate (macos-15)
+    needs: changes
+    if: needs.changes.outputs.build == 'true'
+    runs-on: macos-15
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Ninja
+        run: brew list ninja > /dev/null 2>&1 || brew install ninja
+      - name: Install Rust 1.95.0 (samplepack's pinned release)
+        run: tools/install-rust.sh
+      - name: Build what the test runs
+        run: |
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DOSCAIRN_ENGINE=ON
+          cmake --build build --target oscairn-engine_build oscairn_package_sign oscairn_basic_synth kick-clap-fixture-normal
+      - name: Trust a test authority
+        # macOS 15 refuses to let `security authorizationdb` drop the password (-60005), so should the trust ask for one, this ends.
+        # basicConstraints comes from openssl's own settings: a second one, by -addext, makes macOS refuse all the authority signs.
+        timeout-minutes: 5
+        run: |
+          test "$RUNNER_ENVIRONMENT" = github-hosted # the keychain of no machine that is kept
+          ca="$RUNNER_TEMP/test-ca" && mkdir "$ca"
+          openssl req -x509 -newkey rsa:2048 -nodes -days 2 -subj '/CN=Oscairn test authority' \
+            -addext keyUsage=critical,keyCertSign -keyout "$ca/ca.key" -out "$ca/ca.pem"
+          sudo security add-trusted-cert -d -r trustRoot -k /Library/Keychains/System.keychain "$ca/ca.pem"
+          echo "OSCAIRN_TEST_CA=$ca" >> "$GITHUB_ENV"
+      - name: Test fetching over HTTPS
+        run: ctest --test-dir build --output-on-failure --no-tests=error -R '^engine-shell-repository-web$'
+
   result:
     # Passes when every job above passed or was skipped for a change that cannot matter to it; fails if one failed,
     # was cancelled or never ran for another reason. The one name a branch rule requires.
     name: CI result
     if: always()
-    needs: [changes, choose-macos-runner, ui-rust, build, build-and-test, windows, standalone-launch, daw-formats, rust-sanitizer, clap-host-replay-arm, worker-replay, control-rust]
+    needs: [changes, choose-macos-runner, ui-rust, build, build-and-test, windows, standalone-launch, daw-formats, rust-sanitizer, clap-host-replay-arm, worker-replay, control-rust, https-macos]
     runs-on: ubuntu-24.04
     steps:
       - name: Every job passed or was skipped

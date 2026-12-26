@@ -44,7 +44,7 @@ pub(super) fn on_setlist_doc(name: &str, sets: usize, setlist: serde_json::Value
     // A slot's own name stands for its Performance's in the library too (the tiles show the library's).
     let named = |i: usize| setlist["pages"][0]["slots"][i]["name"].as_str().map_or_else(|| song(i), String::from);
     let performances: Vec<_> = (0..40).map(|i| json!({"id": format!("p{i}"), "name": named(i), "color": "", "path": format!("/lib/p{i}")})).collect();
-    f.serve(13, &json!({"setlists": setlists, "performances": performances, "setlist": setlist}));
+    f.serve(12, &json!({"setlists": setlists, "performances": performances, "setlist": setlist}));
     quiet(&mut f);
     f
 }
@@ -747,7 +747,7 @@ fn on_placeholders(name: &str, mode: &str) -> Fixture {
             {"id": "p1", "name": "Red", "color": "#e5484d", "label": ""},
             {"id": "", "name": "Ghost", "color": "#e5484d", "label": ""},
             {"id": "", "name": "Phantom", "color": "#ffe082", "label": ""}]}]});
-    f.serve(13, &json!({"setlists": setlists, "performances": performances, "setlist": doc}));
+    f.serve(12, &json!({"setlists": setlists, "performances": performances, "setlist": doc}));
     quiet(&mut f);
     f
 }

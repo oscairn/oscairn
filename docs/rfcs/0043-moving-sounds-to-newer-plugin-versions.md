@@ -64,6 +64,13 @@ Checked when built and tested; the sections below say how.
       and an audition's set-aside Performance keep the builds they hold, `keptBy` `undo` and
       `audition`, built 2026-12-03, #185)
 - [ ] 7. The offers: the Library, the Catalog's **Update sounds using this**, the Setlist's scope (#185)
+- [x] 8. A version that is not here (#893, [below](#when-the-version-is-not-here)): a newer one that
+      sounds the same plays in its place, `plugins.compatibilityReport` and `plugins.upgradeItems`,
+      a read-only library's sounds at a chosen version, Settings' **Plugins** page, the question
+      after an update that leaves sounds behind, and the Parts view's **Use 0.4.6** and **Install
+      0.4.5** (built 2026-12-25 in the Rust engine and UI. Not built: the same-publisher check through
+      a repository's index, so a claim for a version with no build here rests on its key being
+      trusted for plugins and having signed the newer build)
 
 ## Problem
 
@@ -244,9 +251,34 @@ installs (RFC 0031 Progress step 6: "replaces each item whose files differ"). So
   version that claims to open it says so in the Parts view, with **Use 0.4.6** for that
   Performance.
 - The plan lists locked items as "can't move" with their library's name, never silently skipped.
+- **On this device,** the player may have a library's sounds play at the newer version, its files
+  untouched ([below](#when-the-version-is-not-here)).
 - **Save As New** of a locked item, then moving the copy, stays possible, as today for any edit.
 
 For Oscairn's own libraries the owner is the publisher: the fix ships as a library version.
+
+### When the version is not here
+
+Asked for by the owner in #893, which changes two rules this RFC first had: nothing played at
+another version without an action, and no per-device choice over locked items. No player is left
+with silence and no way on, and no sound changes on stage without being asked for:
+
+- **The same sound plays on its own.** A node whose version is not installed is played by the
+  newest installed version that claims to open its state and has no `soundChanges`. The document
+  is not touched; saving it writes the version that played. Where the newer version does not open
+  the state after all, or its ports differ, the document opens as written, with a stand-in.
+- **A sound that may change waits.** With `soundChanges`, the node is a stand-in, and the Parts
+  view offers both ways on: **Use 0.4.6**, which says what changes first, and **Install 0.4.5**.
+- **All of them at once.** Settings' **Plugins** page groups the sounds by the version they were
+  saved with, says what the newer one changes, and moves all of the player's own or those picked
+  (`plugins.upgradeItems`: a kept move, so `versions.undo` takes it back), and removes the old
+  version afterwards when asked to and nothing uses it.
+- **A locked library** keeps its files. The player may choose the newer version for that library
+  on this device (`compatibility.json` in the data folder), and take the choice back.
+
+The claim is honored without a build of the old version here, as there is none to compare signers
+with: its key must be trusted for plugins, not revoked, and have signed the newer build. A build of
+the old version that is here must still be that key's.
 
 ### Setlists
 
@@ -335,7 +367,8 @@ builds in the same archive. **And it honors it only for the same publisher:** a 
 the old version moves under the claim only when the old version's build in the store carries a
 signature by that same key (its `<bundle>.sig`), or, with the old build not installed, when a
 repository's index lists the old version under the same publisher key. Otherwise the move is
-offered as without a claim. **Decided by the coordinator, 2026-11-28 (for the owner to confirm):**
+offered as without a claim. (Changed by #893: with no build of the old version here, the trusted key alone
+decides, [above](#when-the-version-is-not-here).) **Decided by the coordinator, 2026-11-28 (for the owner to confirm):**
 the claim also counts only while its key is, at the time of the move, a key the trust store trusts
 for plugins and has not revoked; an untrusted or revoked claim key means no claim (one item at a
 time, with `withoutClaim`). This also closes the case of an old build that is not installed whose
@@ -471,7 +504,7 @@ Settings' **Installed content** page, built from `plugins.list` (in Settings' ap
   what will open with a stand-in and asks, and is refused while the open Performance plays it (as
   `plugins.remove` is now).
 - The kept moves, each with **Undo** and **Forget**.
-- Never automatic, and no prompt after a move. RFC 0006's grouped prompt after deleting the last
+- Never automatic, and no prompt after a move (the Plugins page's switch asks for it with the move). RFC 0006's grouped prompt after deleting the last
   user of a version and its per-device retention setting stay RFC 0006's.
 
 Reachability is computed again just before removing, so an item saved between the preview and
@@ -498,6 +531,8 @@ path.
 | `plugins.list` | Each version gains `opensStateFrom`, `soundChanges`, `claimKey`, `newest` and `keptBy` (each `{kind,name}`: `item`, `open`, `undo`, `audition`, `outside`, `move`, `kept`, `unreadable`) | | `system`, as now |
 | `plugins.keep` (new) | `format`, `id`, `version`, `keep` | `{accepted:true}` | `system` |
 | `plugins.removeUnused` (new) | none: the preview; with `remove` (the versions from the preview) | Preview: each unused version and its bytes. With `remove`: per version removed, or kept and why | `system` |
+| `plugins.compatibilityReport` (new) | optional `open` | `{plugins,unreadable}`: each version sounds were saved with that is not here or has a newer one ([protocol](../control-protocol.md)) | `system` |
+| `plugins.upgradeItems` (new) | `pluginId`, `fromVersion`, `toVersion`, `scope`, `items`, `libraries`, `revertLibraries`, `dryRun`, `prune` | `{job,items,pruned}`, the job a version job | `system` |
 | `session.status` | Gains `mixedVersions`: each `{format,id,versions}` | | as now |
 | `packages.lookup` (RFC 0031) | Its candidates' `restoresStateFrom` becomes `opensStateFrom` | | `system` |
 
@@ -559,7 +594,8 @@ All before the first public release, so they break freely (the
    reach.
 4. **Locked library items** move only by their publisher's next library version, with the Parts
    view offering the move for the Performance a locked Sound was loaded into. Recommended. No
-   per-device overlay over locked items.
+   per-device overlay over locked items. **Changed by the owner in #893:** the player may choose the
+   newer version for a locked library on this device ([above](#when-the-version-is-not-here)).
 5. **Setlists follow the Performance** by ID, as the format does today, and RFC 0031's "Rehearsed
    Setlists keep their pinned revisions" (its [updates](0031-package-repository-and-distribution.md#updates),
    and RFC 0021's "Rehearsed work stays put") is to be corrected to say that pinning comes with
@@ -578,6 +614,8 @@ All before the first public release, so they break freely (the
 
 - **Moving on its own,** on install, on update or on open, at any level, even with a checked claim
   (the owner's rule; RFC 0031 [ruled out](0031-package-repository-and-distribution.md#ruled-out)).
+  Still so for what is saved. Since #893 a version that is not here is played by a newer one that
+  claims the same sound, the item left as it is ([above](#when-the-version-is-not-here)).
 - **Converting state between versions in Oscairn.** The plugin reads its own older state or it
   does not; Oscairn does not translate it ([RFC 0006](0006-packages-and-portability.md#state-portability-and-format-migration)).
 - **Picking a version by name or by "newest".** A move names the exact target, installed.

@@ -8,7 +8,7 @@ use super::load::{
     stand_in, text, wire_ref, zones_from, Fault, MAX_AUDIO_CHANNELS, MAX_AUDIO_CONNECTIONS,
 };
 use super::super::controls::control_paths;
-use super::super::parts::{bus_ways, split_paths, BUS_VISITS, SPLIT_VISITS};
+use super::super::parts::{bus_ways, check_room, split_paths, BUS_VISITS, SPLIT_VISITS};
 use super::super::{
     InputKind, Lane, LaneState, Macro, MacroTarget, OffMode, Part, PartState, Scene, Send, Session, Split, SplitKind, TargetKind, Wire, WireKind, WireMix,
     WireOwner, WireRef, GRAPH_INPUT, GRAPH_OUTPUT, SPLIT_MARK,
@@ -164,7 +164,7 @@ impl Session {
                 "lock",
             ],
         )?;
-        merge_lock(&mut self.performance.lock, read_lock(d)?);
+        let lock = read_lock(d)?;
         if text(d.member("format"))? != "oscairn.performance" || integer(field(d, "version")?, u32::MAX)? != 14 {
             return Err(bad("unsupported format version"));
         }
@@ -254,6 +254,7 @@ impl Session {
         let wires_before = self.wires.clone();
         let next_wire_before = self.next_wire;
         let applied = (|| -> Result<(), String> {
+            check_room(self.parts.len() + parts.len(), self.controls.list.len() + macros.len())?;
             self.parts.extend(parts.iter().cloned());
             for mut w in users {
                 w.id = self.next_wire;
@@ -287,6 +288,7 @@ impl Session {
             return Err(e);
         }
 
+        merge_lock(&mut self.performance.lock, lock); // only now: a refused import leaves none
         let mut result_parts = Vec::with_capacity(parts.len());
         for p in &parts {
             self.next_part = self.next_part.max(p.id.saturating_add(1));
@@ -374,7 +376,29 @@ impl Session {
         Ok(n)
     }
 
+    /// The import's nodes, a plugin version not here played by a newer one that sounds the same, as `read_value` has it.
     fn add_imported_nodes(
+        &mut self,
+        d: &Value,
+        root: &Path,
+        added: &mut Vec<u32>,
+        only: Option<&BTreeSet<String>>,
+    ) -> Result<BTreeMap<String, u32>, String> {
+        let Some(newer) = self.with_newer(root, d, &mut Default::default())? else { return self.add_nodes_as_named(d, root, added, only) };
+        let notices = self.performance.notices.len();
+        match self.add_nodes_as_named(&newer, root, added, only) {
+            // Not a refusal for the budget ("adding ...": within_budget), which is the same answer either way.
+            Err(e) if !memory_refusal(&e) && !e.starts_with("adding ") => {
+                eprintln!("oscairn: {} does not import with newer plugin versions, so it is read with those it names: {e}", root.display());
+                added.clear();
+                self.performance.notices.truncate(notices);
+                self.add_nodes_as_named(d, root, added, only)
+            }
+            done => done,
+        }
+    }
+
+    fn add_nodes_as_named(
         &mut self,
         d: &Value,
         root: &Path,
@@ -434,7 +458,7 @@ impl Session {
                 for node in nodes {
                     fields(
                         node,
-                        &["key", "name", "plugin", "engine", "inputs", "outputs", "noteInputs", "noteOutputs", "assets", "enabled", "offMode", "role", "sound", "itemChoices"],
+                        &["key", "name", "plugin", "engine", "inputs", "outputs", "noteInputs", "noteOutputs", "assets", "enabled", "offMode", "role", "sound", "itemChoices", "pinned"],
                     )?;
                     let key = text(node.member("key"))?;
                     let engine = text(node.member("engine"))?;

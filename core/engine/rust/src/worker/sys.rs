@@ -638,6 +638,64 @@ pub fn ignore_broken_pipes() {
 pub fn prepare() {
     ignore_broken_pipes();
 }
+extern "C" {
+    fn getpid() -> c_int;
+    fn getpgrp() -> c_int;
+    fn kill(pid: c_int, signal: c_int) -> c_int;
+}
+/// This worker ended with what its plugins started, all in the process group the engine gave it (os::spawn). Returns only in
+/// a worker started otherwise (a test's), whose group is another's.
+pub fn end_group() {
+    // SAFETY: plain calls; a signal to the group this process leads.
+    unsafe {
+        if getpgrp() == getpid() {
+            kill(0, 9);
+        }
+    }
+}
+/// Ends the worker when the engine died and it does not end itself within 2 s: with its request thread stuck in a plugin it
+/// never reads that its connection closed. Not PR_SET_PDEATHSIG, which Linux sends as the thread that started the worker ends:
+/// a load's or a supervisor's, with the engine alive.
+pub fn end_with_engine(socket: Socket) {
+    let _ = std::thread::Builder::new().stack_size(64 << 10).spawn(move || {
+        engine_ended(socket);
+        std::thread::sleep(Duration::from_secs(2));
+        end_group();
+    });
+}
+/// Waits for the end of the connection, never for a message on it.
+#[cfg(not(target_os = "macos"))]
+fn engine_ended(socket: Socket) {
+    let mut p = PollFd { fd: socket, events: 0, revents: 0 };
+    // SAFETY: one pollfd, ours.
+    while unsafe { poll(&mut p, 1, -1) } <= 0 {}
+}
+/// Waits for the end of the process that started this one: poll there tells of a closed connection only along with messages.
+#[cfg(target_os = "macos")]
+fn engine_ended(_: Socket) {
+    #[repr(C)]
+    struct Kevent {
+        ident: usize,
+        filter: i16,
+        flags: u16,
+        fflags: u32,
+        data: isize,
+        udata: *mut c_void,
+    }
+    extern "C" {
+        fn getppid() -> c_int;
+        fn kqueue() -> c_int;
+        fn kevent(queue: c_int, changes: *const Kevent, count: c_int, events: *mut Kevent, most: c_int, timeout: *const Timespec) -> c_int;
+    }
+    // SAFETY: plain calls; one change and room for one event, ours. EVFILT_PROC, EV_ADD, NOTE_EXIT; an engine gone already is
+    // an event with an error, or launchd as the parent.
+    unsafe {
+        let (queue, engine) = (kqueue(), getppid());
+        let change = Kevent { ident: engine as usize, filter: -5, flags: 1, fflags: 0x8000_0000, data: 0, udata: std::ptr::null_mut() };
+        let mut event = Kevent { ident: 0, filter: 0, flags: 0, fflags: 0, data: 0, udata: std::ptr::null_mut() };
+        while engine > 1 && kevent(queue, &change, 1, &mut event, 1, std::ptr::null()) < 0 && errno() == EINTR {}
+    }
+}
 /// The engine's socket, from the worker's first argument: the descriptor it was started with.
 pub fn engine_socket(argument: &str) -> Result<Socket, String> {
     Ok(argument.trim().parse::<i64>().unwrap_or(0) as Socket)

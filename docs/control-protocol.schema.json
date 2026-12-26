@@ -192,6 +192,15 @@
     "ControllerState": {
       "type": "object",
       "properties": {
+        "part": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "The part the knobs follow, as controllers.view set it; 0 the Performance's controls"
+        },
+        "lists": {
+          "type": "boolean",
+          "description": "Whether the screen shows lists, as controllers.view set it"
+        },
         "positions": {
           "type": "array",
           "items": {
@@ -261,6 +270,8 @@
         }
       },
       "required": [
+        "part",
+        "lists",
         "positions",
         "touched",
         "touches",
@@ -4481,7 +4492,7 @@
             },
             "method": {
               "const": "library.install",
-              "description": "Installs an archive, all of it or the chosen items: as a locked library, or into the user's own Sounds and Performances under new IDs"
+              "description": "Installs an archive, all of it or the chosen items: as a locked library, or into the user's own Sounds and Performances under new IDs. A whole archive that needs packages this device lacks returns {job}, followed with packages.job"
             },
             "params": {
               "type": "object",

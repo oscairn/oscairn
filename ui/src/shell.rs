@@ -212,6 +212,8 @@ pub struct App {
     /// What the bar of the screen's knobs says now (issue #473), as last set: only a change is written.
     knobs: Rc<slint::VecModel<SharedString>>,
     last_meters: Option<Instant>,
+    /// A new connection whose engine has not yet said whether it takes the screen for lists.
+    view_unknown: bool,
     /// The app last told to the engine as in front (apps.front).
     front: Option<&'static str>,
     /// The last status that was acted on, by what the bar and the screens read of it: an identical one costs nothing.
@@ -299,6 +301,9 @@ pub struct App {
     popup_on: bool,
     popup_first: bool,
     popup: slint::Timer,
+    popup_id: u64,                    // the control it shows
+    popup_waits: Option<(u64, f64)>,  // the control the knob moved last plays but has not picked up, and where the knob is (0 to 1)
+    popup_touches: Option<u64>,       // the engine's count of moves when last heard (None: not since connecting)
     /// Whether `controls.changed` is subscribed now.
     subscribed_controls: bool,
     /// Play's controls panel has params.changed subscribed.
@@ -329,7 +334,7 @@ pub struct App {
     bar_list: Vec<topbar::Act>,
     /// The tempo popup (tempo.rs), while it is open.
     tempo: Option<crate::tempo::Popup>,
-    /// Whether the engine was last told that lists are shown (`show_view`); None: not since it connected.
+    /// Whether lists are shown as the engine was last told, or as it was on connecting (`show_view`); None: not connected.
     view_lists: Option<bool>,
     /// The title of the sub window that takes the whole screen, as the bar has it (`show_sub`); None: none does.
     sub_shown: Option<String>,
@@ -750,6 +755,7 @@ pub fn start(id: usize, ui: &Shell, socket: PathBuf, profile: &Profile, post: im
             device_memory: profile.memory,
             shown: Shown::default(),
             last_meters: None,
+            view_unknown: false,
             front: None,
             last_status: None,
             pending_status: None,
@@ -806,6 +812,9 @@ pub fn start(id: usize, ui: &Shell, socket: PathBuf, profile: &Profile, post: im
             popup_on: crate::settings::control_popup(),
             popup_first: false,
             popup: slint::Timer::default(),
+            popup_id: 0,
+            popup_waits: None,
+            popup_touches: None,
             subscribed_controls: false,
             play_params: false,
             text_on_screen: profile.text_on_screen,
@@ -1146,6 +1155,8 @@ impl App {
                 // (a live screen, or the control popup on, issue #513), and its first message is not shown.
                 self.subscribed_controls = follows(self.screen, self.popup_on);
                 self.popup_first = self.subscribed_controls;
+                self.popup_touches = None;
+                self.popup_waits = None;
                 let mut topics = vec!["graph.changed", "controllers", "record", "transport"];
                 // A hidden app window (on Home) does not follow the status; it does again when shown (`go`).
                 if self.id == 0 || self.screen != Screen::Home {
@@ -1155,7 +1166,11 @@ impl App {
                     topics.push("controls.changed");
                 }
                 self.send(Request::Subscribe, "subscribe", json!({"topics": topics}));
-                self.send_view();
+                // What the controls follow is the engine's, which may have played on while no screen was there (#861): its first
+                // `controllers` says it, and only what this screen shows otherwise is sent.
+                self.view_unknown = true;
+                self.view_lists = Some(self.wants_lists()); // what a window or screen shown meanwhile is told against
+                self.on_play(play::Screen::connected);
                 // A new connection (a window just made, an engine started again) is told the app in front afresh: an
                 // apps.front sent before it was dropped, and a new engine knows none.
                 self.front = None;
@@ -1175,6 +1190,7 @@ impl App {
                 self.send(Request::Library(false), "library.query", json!({"kind": "performance", "limit": 1}));
                 self.send(Request::Library(true), "library.query", json!({"kind": "sound", "limit": 1}));
                 self.send(Request::LibraryApp(library::Request::Plugins), "packages.installed", json!({}));
+                self.on_library(library::Screen::ask_audition);
                 self.on_setlist(setlist::Screen::connected);
                 if self.screen == Screen::Library {
                     self.on_library(library::Screen::connected);
@@ -1269,7 +1285,11 @@ impl App {
                 // Read always, so the totals stay current; acted on only by the screen shown.
                 "controllers" => {
                     self.wake_meters();
-                    self.on_play(|p| p.controllers(&params)); // the control moved last, for Learn
+                    if std::mem::take(&mut self.view_unknown) && params["lists"].as_bool() != Some(self.wants_lists()) {
+                        self.send_view();
+                    }
+                    self.popup_waiting(&params);
+                    self.on_play(|p| p.controllers(&params)); // what the knobs follow, and the control moved last, for Learn
                     let shown = self.screen == Screen::Params;
                     self.on_params(|p| p.controllers(&params, shown)); // the hollow handles of controls waiting to pick up (#545)
                     let actions = self.totals.read(&params["navigation"]);
@@ -1572,6 +1592,10 @@ impl App {
             }
             Request::LibraryApp(r) => {
                 let plugins = matches!(r, library::Request::Plugins);
+                if let (library::Request::Audition(library::Aud::Get), Ok(a)) = (&r, &result) {
+                    let id = a["id"].as_str().unwrap_or_default().to_string();
+                    self.on_sounds(|s| s.auditioned(id));
+                }
                 if self.on_library(|l| l.reply(r, result)) {
                     self.ask_performance();
                 }
@@ -2094,16 +2118,53 @@ impl App {
     /// screen names it (graph.get's `controls`, else its id) and its value as that screen shows it (a whole
     /// percent, src/row.rs `percent`), and the popup is hidden 1.5 s after the last move (the issue's number).
     fn popup_changed(&mut self, params: &Value) {
-        if self.popup_first {
-            self.popup_first = false;
+        let moved = params["controls"].as_array().into_iter().flatten().filter_map(|c| Some((c["control"].as_u64()?, c["value"].as_f64().unwrap_or(0.))));
+        let mut last = None;
+        for (id, value) in moved {
+            // The graph keeps each control's value current, for a knob that has yet to pick it up.
+            if let Some(c) = self.last_graph["controls"].as_array_mut().into_iter().flatten().find(|c| c["id"].as_u64() == Some(id)) {
+                c["value"] = json!(value);
+            }
+            last = Some((id, value));
+        }
+        if std::mem::take(&mut self.popup_first) {
             return;
         }
+        if let Some((id, value)) = last {
+            self.show_popup(id, value);
+        }
+    }
+
+    /// `controllers` for the control popup (issue #897): a knob moved that has yet to reach its control's value shows the
+    /// popup from its first move, the value where it is and a hollow handle where the knob is, until they meet.
+    fn popup_waiting(&mut self, params: &Value) {
+        let touches = params["touches"].as_u64().unwrap_or(0);
+        let moved = self.popup_touches.replace(touches).is_some_and(|was| was != touches);
+        self.popup_waits = params["waiting"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .find(|w| w["kind"] == "control" && w["control"] == params["touched"])
+            .and_then(|w| Some((w["id"].as_u64()?, w["position"].as_f64()?)));
+        let value = |id: u64| self.last_graph["controls"].as_array().into_iter().flatten().find(|c| c["id"].as_u64() == Some(id)).and_then(|c| c["value"].as_f64());
+        match self.popup_waits.filter(|_| moved).and_then(|(id, _)| Some((id, value(id)?))) {
+            Some((id, value)) => self.show_popup(id, value),
+            None => self.popup_ghost(), // picked up, or something else moved the value
+        }
+    }
+
+    /// The popup's hollow handle: where the knob is while it waits to pick up the control shown.
+    fn popup_ghost(&self) {
+        let at = self.popup_waits.filter(|(id, _)| *id == self.popup_id).map_or(-1., |(_, at)| at as f32);
+        if let Some(ui) = self.ui() {
+            ui.global::<crate::ControlPopupState>().set_ghost(at);
+        }
+    }
+
+    fn show_popup(&mut self, id: u64, value: f64) {
         if !self.popup_on {
             return;
         }
-        let Some(moved) = params["controls"].as_array().into_iter().flatten().last() else { return };
-        let Some(id) = moved["control"].as_u64() else { return };
-        let value = moved["value"].as_f64().unwrap_or(0.);
         let name = self
             .last_graph["controls"]
             .as_array()
@@ -2113,6 +2174,8 @@ impl App {
             .and_then(|c| c["name"].as_str())
             .filter(|n| !n.is_empty())
             .map_or_else(|| id.to_string(), String::from);
+        self.popup_id = id;
+        self.popup_ghost();
         if let Some(ui) = self.ui() {
             let state = ui.global::<crate::ControlPopupState>();
             state.set_name(name.into());
@@ -3028,6 +3091,7 @@ impl App {
                 self.go(Screen::Routing);
             }
             parts::Outcome::Page(parts::Page::Mixer) => self.go(Screen::Mixer),
+            parts::Outcome::Ask(title, message, choices) => self.open_notice(Screen::Parts, &title, &message, &choices.iter().map(String::as_str).collect::<Vec<_>>()),
             parts::Outcome::Page(parts::Page::Missing) => {
                 let names = self.parts.missing();
                 self.library_for(Screen::Parts, |l| l.missing_for(names));

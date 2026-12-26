@@ -158,6 +158,40 @@ fn nothing_the_old_worker_rendered_is_played_after_a_restart() -> Res {
     Ok(())
 }
 
+/// A listed plugin's block stays with the worker between two calls, and with the audio stopped there is no next one: a worker that
+/// dies then is not restarted, but the plugin can still be let go, and once blocks come again it is.
+#[test]
+fn a_worker_that_dies_while_nothing_plays_does_not_hold_the_plugin() -> Res {
+    let Some((_home, [worker, fixture, ..])) = setup("extra-stopped")? else { return Ok(()) };
+    let stopped = || -> Res<Plugin> {
+        let p = load(&worker, &fixture, "org.kick.test.synth")?;
+        render(&p, &[], false, None);
+        oscairn_engine_core::kill_worker(p.worker().ok_or("in a worker")?.worker_pid());
+        let until = Instant::now() + Duration::from_secs(10);
+        while p.failure().is_empty() && Instant::now() < until {
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        std::thread::sleep(Duration::from_millis(500)); // its supervisor at the restart
+        assert!(!p.failure().is_empty(), "the worker is gone and not back");
+        Ok(p)
+    };
+    let p = stopped()?;
+    let until = Instant::now() + Duration::from_secs(10);
+    while (stats(&p).restarts == 0 || !p.failure().is_empty()) && Instant::now() < until {
+        render(&p, &[], false, None);
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    assert_eq!((stats(&p).restarts, p.failure()), (1, String::new()), "restarted once blocks came again");
+    let p = stopped()?;
+    let (told, answer) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        drop(p);
+        let _ = told.send(());
+    });
+    answer.recv_timeout(Duration::from_secs(10)).map_err(|_| "the plugin was never let go")?;
+    Ok(())
+}
+
 /// A graph: notes into the Basic Synth (listed) into the fixture's effect (not listed), each in a worker, against the same graph
 /// without the extra block, in waves and one step at a time.
 fn graph(parallel: bool) -> Res {

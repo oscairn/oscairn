@@ -146,6 +146,12 @@ fn a_damaged_user_file_is_kept_aside() {
     assert_eq!(std::fs::read_to_string(folder.join("user.damaged.json")).unwrap(), r#"{"favorites":["id-mine"],"rec"#);
     let kept = std::fs::read_to_string(folder.join("user.json")).unwrap();
     assert!(kept.contains("live"), "{kept}");
+    // One damaged later is kept beside the first, not over it (#862).
+    std::fs::write(folder.join("user.json"), "{again").unwrap();
+    let mut session = Session::new(48000.0, 512).unwrap();
+    assert!(call(&mut rpc, &mut session, "library.tag", r##"{"tag":"later","hidden":false,"color":"#112233"}"##).member("result").is_some());
+    assert_eq!(std::fs::read_to_string(folder.join("user.damaged.json")).unwrap(), r#"{"favorites":["id-mine"],"rec"#);
+    assert_eq!(std::fs::read_to_string(folder.join("user.damaged 2.json")).unwrap(), "{again");
 
     let long = |n: usize| format!(r#"{{"favorites":[],"recent":[],"hiddenTags":[],"tagColors":{{}},"folders":["{}"]}}"#, "x".repeat(n));
     let most = (4 << 20) - long(0).len();

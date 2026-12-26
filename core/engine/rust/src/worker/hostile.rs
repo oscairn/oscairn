@@ -25,7 +25,11 @@
 //!   assetgrow: as asset with its one file, held open and grown to 1 TiB (sparse) 10 ms after the request is sent;
 //!   assetfifo, assetlink: for 300 ms the file of the first line asked to be made an asset over and over, while a thread
 //!   puts at that name, by turns, the regular file of the second line and the third line's FIFO (fifo) or a link to the
-//!   third line's file (link); the text "made N refused M" (POSIX only).
+//!   third line's file (link); the text "made N refused M" (POSIX only);
+//!   second: as channels, but only of the plugins after the worker's first;
+//!   fork: a parameter's text asked, a process started that outlives the request; the text its pid (POSIX only);
+//!   hang: as fork, and never answered;
+//!   nomemory: the plugin's memory declaration asked, a refusal.
 use super::{Shared, MAX_CONTEXTS, MAX_VOICE_NOTES};
 use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU32, AtomicU64, AtomicU8, Ordering::Relaxed};
 
@@ -51,6 +55,12 @@ pub const ASSET_GROW: u8 = 10;
 pub const ASSET_FIFO: u8 = 11;
 #[cfg_attr(not(unix), allow(dead_code))]
 pub const ASSET_LINK: u8 = 12;
+pub const SECOND: u8 = 13;
+#[cfg_attr(not(unix), allow(dead_code))]
+pub const FORK: u8 = 14;
+#[cfg_attr(not(unix), allow(dead_code))]
+pub const HANG: u8 = 15;
+pub const NO_MEMORY: u8 = 16;
 static MODE: AtomicU8 = AtomicU8::new(0);
 static POOL_AT: [AtomicU32; 2] = [AtomicU32::new(0), AtomicU32::new(0)]; // the true offsets, put back before each block
 #[cfg_attr(not(unix), allow(dead_code))]
@@ -71,7 +81,10 @@ pub fn read_stall() {
 
 /// OSCAIRN_TEST_WORKER_HOSTILE, read before anything starts.
 pub fn read_mode() {
-    let ways = ["", "pools", "truncate", "channels", "parameters", "flood", "trickle", "drip", "deaf", "asset", "assetgrow", "assetfifo", "assetlink"];
+    let ways = [
+        "", "pools", "truncate", "channels", "parameters", "flood", "trickle", "drip", "deaf", "asset", "assetgrow", "assetfifo", "assetlink", "second",
+        "fork", "hang", "nomemory",
+    ];
     let v = std::env::var("OSCAIRN_TEST_WORKER_HOSTILE").unwrap_or_default();
     MODE.store(ways.iter().position(|w| *w == v).unwrap_or(0) as u8, Relaxed);
 }

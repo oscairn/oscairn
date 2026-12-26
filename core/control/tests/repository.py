@@ -271,20 +271,26 @@ with tempfile.TemporaryDirectory(prefix='oscairn-repository-') as temporary:
 
         def authority(folder):
             folder.mkdir()
+            # basicConstraints comes from openssl's own settings: OpenSSL 1.1.1 writes one given here as a second, which is refused.
             run(openssl, 'req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-days', '2', '-subj', '/CN=Oscairn test authority',
-                '-addext', 'basicConstraints=critical,CA:TRUE', '-addext', 'keyUsage=critical,keyCertSign',
+                '-addext', 'keyUsage=critical,keyCertSign',
                 '-keyout', folder / 'ca.key', '-out', folder / 'ca.pem')
             return folder
 
-        def serve(ca=None, days=2):
-            """A server for the tree on 127.0.0.1, and its address: over HTTPS for localhost, signed by ca for that many days (-1: expired), if given."""
+        def serve(ca=None, expired=False):
+            """A server for the tree on 127.0.0.1, and its address: over HTTPS for localhost, signed by ca, if given."""
             server = http.server.ThreadingHTTPServer(('127.0.0.1', 0), Handler)
             if ca:
-                name = temp / f'localhost-{ca.name}{days}'
+                name = temp / f'localhost-{ca.name}{"-expired" if expired else ""}'
                 run(openssl, 'req', '-new', '-newkey', 'rsa:2048', '-nodes', '-subj', '/CN=localhost', '-keyout', name.with_suffix('.key'), '-out', name.with_suffix('.csr'))
                 name.with_suffix('.ext').write_text('subjectAltName=DNS:localhost\nextendedKeyUsage=serverAuth\nkeyUsage=critical,digitalSignature,keyEncipherment\nauthorityKeyIdentifier=keyid\n')
-                run(openssl, 'x509', '-req', '-days', str(days), '-set_serial', str(int.from_bytes(os.urandom(8), 'big')), '-in', name.with_suffix('.csr'),
-                    '-CA', ca / 'ca.pem', '-CAkey', ca / 'ca.key', '-extfile', name.with_suffix('.ext'), '-out', name.with_suffix('.pem'))
+                # openssl ca, which takes dates past: x509 -days -1 is refused by LibreSSL (macOS) and newer OpenSSL.
+                name.with_suffix('.db').write_text('')
+                name.with_suffix('.serial').write_text(f'01{os.urandom(7).hex()}\n')
+                name.with_suffix('.cnf').write_text(f'[ca]\ndefault_ca=test\n[test]\ndatabase={name}.db\nserial={name}.serial\nnew_certs_dir={temp}\ndefault_md=sha256\npolicy=any\n[any]\ncommonName=supplied\n')
+                run(openssl, 'ca', '-batch', '-notext', '-config', name.with_suffix('.cnf'), '-cert', ca / 'ca.pem', '-keyfile', ca / 'ca.key',
+                    *(['-startdate', '200101000000Z', '-enddate', '200102000000Z'] if expired else ['-days', '2']),
+                    '-extfile', name.with_suffix('.ext'), '-in', name.with_suffix('.csr'), '-out', name.with_suffix('.pem'))
                 context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
                 context.load_cert_chain(name.with_suffix('.pem'), name.with_suffix('.key'))
                 server.socket = context.wrap_socket(server.socket, server_side=True)
@@ -507,6 +513,8 @@ with tempfile.TemporaryDirectory(prefix='oscairn-repository-') as temporary:
             def mirror(to=temp / 'mirrored'):
                 state['log'].clear()
                 out = subprocess.run([sys.executable, '-I', builder.parents[2] / 'mirror.py', '--oscairn-sign', tool, '--out', to, '--repository', base, '--root-key', keys['root'][1]],
+                                     # Homebrew's Python does not read the macOS keychain.
+                                     env={**os.environ, **({'SSL_CERT_FILE': str(trusted / 'ca.pem')} if trusted else {})},
                                      capture_output=True, text=True, timeout=300)
                 return out, to
             made, mirrored = mirror()
@@ -566,7 +574,7 @@ with tempfile.TemporaryDirectory(prefix='oscairn-repository-') as temporary:
                 if trusted:
                     refused = job('packages.list', {'source': base.replace('localhost', '127.0.0.1')})
                     check(refused['state'] == 'failed' and fetched() == [], 'a certificate for another host name is refused: ' + refused['error'])
-                    other, address = serve(trusted, days=-1)
+                    other, address = serve(trusted, expired=True)
                     refused = job('packages.list', {'source': address})
                     check(refused['state'] == 'failed' and fetched() == [], 'an expired certificate is refused: ' + refused['error'])
                     other.shutdown()

@@ -315,20 +315,25 @@ fn user(ours: &mut Value, theirs: &Value, replace: bool) {
 }
 
 /// The user's trusted keys. A key either side revoked stays revoked.
-fn trust(ours: &mut Value, theirs: &Value) {
+pub(super) fn trust(ours: &mut Value, theirs: &Value) {
     let mut keys: Vec<Value> = list(ours, "keys").cloned().collect();
+    let mut at: HashMap<String, usize> = HashMap::new(); // the first of a key, as a search from the start finds it
+    for (i, k) in keys.iter().enumerate() {
+        at.entry(text(k, "key")).or_insert(i);
+    }
     for k in list(theirs, "keys") {
         let (key, name) = (text(k, "key"), text(k, "name"));
         if crate::signing::key_id(&key).is_empty() || name.is_empty() || name.len() > 256 || name.chars().any(crate::rules::is_hidden_or_format) {
             continue;
         }
         let revoked = k["revoked"] == true;
-        if let Some(known) = keys.iter_mut().find(|o| o["key"] == key.as_str()) {
+        if let Some(known) = at.get(&key).and_then(|&i| keys.get_mut(i)) {
             if revoked {
                 known["revoked"] = true.into();
             }
             continue;
         }
+        at.insert(key.clone(), keys.len());
         let scope: Vec<&str> = list(k, "scope").filter_map(Value::as_str).filter(|s| ["apps", "content", "plugins", "repositories"].contains(s)).collect();
         keys.push(json!({"key": key, "name": name, "scope": scope, "revoked": revoked}));
     }
@@ -336,11 +341,12 @@ fn trust(ours: &mut Value, theirs: &Value) {
 }
 
 /// The repositories the user added and which are on. Not `seen`: a serial taken from a file could stop every later update.
-fn repositories(ours: &mut Value, theirs: &Value, replace: bool) {
+pub(super) fn repositories(ours: &mut Value, theirs: &Value, replace: bool) {
     let mut added: Vec<Value> = list(ours, "added").cloned().collect();
+    let mut had: HashSet<String> = added.iter().map(|a| text(a, "address")).collect();
     for r in list(theirs, "added") {
         let (address, name, key) = (text(r, "address"), text(r, "name"), text(r, "key"));
-        if !address.is_empty() && name.len() <= 256 && !crate::signing::key_id(&key).is_empty() && !added.iter().any(|a| a["address"] == address.as_str()) {
+        if !address.is_empty() && name.len() <= 256 && !crate::signing::key_id(&key).is_empty() && had.insert(address.clone()) {
             added.push(json!({"address": address, "name": name, "key": key}));
         }
     }

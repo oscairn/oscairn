@@ -5,6 +5,7 @@
 //! framing, descriptors and the cross-process wait are worker/sys.rs's, shared with the worker.
 #![allow(non_camel_case_types)]
 use crate::worker::sys::{self, Socket};
+use std::collections::BTreeSet;
 use std::ffi::{c_char, c_int, c_void, CString};
 use std::os::fd::AsRawFd;
 use std::sync::Mutex;
@@ -12,6 +13,11 @@ use std::sync::Mutex;
 pub type Pid = c_int;
 pub const SIGKILL: c_int = 9;
 const WNOHANG: c_int = 1;
+#[cfg(target_os = "macos")]
+const WEXITED_NOWAIT: c_int = 0x04 | 0x20;
+#[cfg(not(target_os = "macos"))]
+const WEXITED_NOWAIT: c_int = 0x04 | 0x0100_0000;
+const SPAWN_SETPGROUP: i16 = 2; // POSIX_SPAWN_SETPGROUP
 
 #[cfg(target_os = "macos")]
 const O_FLAGS: (c_int, c_int) = (0x200, 0x800); // O_CREAT, O_EXCL
@@ -47,7 +53,9 @@ extern "C" {
     fn posix_spawn_file_actions_adddup2(actions: *mut c_void, from: c_int, to: c_int) -> c_int;
     fn posix_spawnattr_init(attributes: *mut c_void) -> c_int;
     fn posix_spawnattr_destroy(attributes: *mut c_void) -> c_int;
+    fn posix_spawnattr_setflags(attributes: *mut c_void, flags: i16) -> c_int;
     fn waitpid(pid: Pid, status: *mut c_int, options: c_int) -> Pid;
+    fn waitid(kind: c_int, id: u32, info: *mut c_void, options: c_int) -> c_int;
     fn kill(pid: Pid, signal: c_int) -> c_int;
     fn getpid() -> Pid;
 }
@@ -55,7 +63,6 @@ extern "C" {
 extern "C" {
     static environ: *const *const c_char;
     fn posix_spawn_file_actions_addinherit_np(actions: *mut c_void, fd: c_int) -> c_int;
-    fn posix_spawnattr_setflags(attributes: *mut c_void, flags: i16) -> c_int;
 }
 #[cfg(target_os = "linux")]
 extern "C" {
@@ -84,8 +91,15 @@ fn descriptors() -> super::Held<'static, ()> {
     super::lock(&DESCRIPTORS)
 }
 
-/// A worker program started on a socket pair: the engine's end, and its pid. The worker's end reaches it as descriptor 3,
-/// and nothing else does: a descriptor another part of the process left inheritable (a popen's pipe) kept open in a worker
+/// The workers started here and not reaped yet, which alone are signaled: a pid once reaped may be another process's.
+static CHILDREN: Mutex<BTreeSet<Pid>> = Mutex::new(BTreeSet::new());
+fn children() -> super::Held<'static, BTreeSet<Pid>> {
+    super::lock(&CHILDREN)
+}
+
+/// A worker program started on a socket pair, in a process group of its own, which ends with it (reap, kill_process): the
+/// engine's end, and its pid. The worker's end reaches it as descriptor 3, and nothing else does: a descriptor another part
+/// of the process left inheritable (a popen's pipe) kept open in a worker
 /// for its life would hold that pipe or socket open after its owner closed it. Its arguments: "3", the policy's memory
 /// limit (an address-space backstop on Linux) and its slot; then, unless `user` is 0, the user it becomes and its folder.
 /// `capture`: its output is a pipe, whose read end is given back; else it is the engine's.
@@ -129,12 +143,14 @@ pub fn spawn(program: &str, limit: &str, slot: &str, user: u32, folder: &std::pa
         }
         posix_spawn_file_actions_adddup2(a, pair[1], 3);
         posix_spawnattr_init(t);
+        #[cfg(not(target_os = "macos"))]
+        posix_spawnattr_setflags(t, SPAWN_SETPGROUP); // group 0, the default: one of its own
         #[cfg(target_os = "macos")]
         {
             for std in 0..3 {
                 posix_spawn_file_actions_addinherit_np(a, std);
             }
-            posix_spawnattr_setflags(t, 0x4000); // POSIX_SPAWN_CLOEXEC_DEFAULT
+            posix_spawnattr_setflags(t, SPAWN_SETPGROUP | 0x4000); // POSIX_SPAWN_CLOEXEC_DEFAULT
         }
         #[cfg(target_os = "linux")]
         {
@@ -155,18 +171,18 @@ pub fn spawn(program: &str, limit: &str, slot: &str, user: u32, folder: &std::pa
         sys::close_socket(pair[0]);
         return Err(fail());
     }
+    children().insert(pid);
     Ok((pair[0], pid, from))
 }
 /// The user the next worker runs as and the folder that is its own: a root engine's (Linux) a user apart from the engine's
-/// and from the other workers', its folder made here, no one else's to open; else 0, the engine's own, and `folder` as
-/// named, which the first record makes.
+/// and from the other workers', its folder made here, no one else's to open, and in one of root's, so that the worker cannot
+/// put a link to another folder in its place; else 0, the engine's own, and `folder` as named, which the first record makes.
 /// shortcut: a user is given again after 378 workers, so two alive that far apart share one; count those in use if a device
 /// ever runs that many.
 pub fn worker_user(folder: std::path::PathBuf) -> Result<(u32, std::path::PathBuf), String> {
     #[cfg(target_os = "linux")]
     {
-        use std::hash::{BuildHasher, Hasher};
-        use std::os::unix::fs::{chown, DirBuilderExt};
+        use std::os::unix::fs::{chown, DirBuilderExt, PermissionsExt};
         extern "C" {
             fn geteuid() -> u32;
         }
@@ -175,12 +191,13 @@ pub fn worker_user(folder: std::path::PathBuf) -> Result<(u32, std::path::PathBu
         if unsafe { geteuid() } == 0 {
             let users = oscairn_clap_host::isolated::PLUGIN_USERS;
             let user = users.start + WORKERS.fetch_add(1, std::sync::atomic::Ordering::Relaxed) % users.len() as u32;
-            // A name no plugin can guess and take first; one taken is refused, never used.
-            let mut folder = folder.into_os_string();
-            folder.push(format!("-{:016x}", std::collections::hash_map::RandomState::new().build_hasher().finish()));
-            let folder = std::path::PathBuf::from(folder);
-            let made = std::fs::DirBuilder::new().mode(0o700).create(&folder).and_then(|()| chown(&folder, Some(user), Some(user)));
-            return made.map(|()| (user, folder)).map_err(|e| format!("Cannot make a plugin worker's folder: {e}"));
+            let own = folder.join("own");
+            let make = |f: &std::path::Path| std::fs::DirBuilder::new().mode(0o700).create(f); // one taken is refused, never used
+            let made = make(&folder)
+                .and_then(|()| std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(0o711))) // the worker passes through
+                .and_then(|()| make(&own))
+                .and_then(|()| chown(&own, Some(user), Some(user)));
+            return made.map(|()| (user, own)).map_err(|e| format!("Cannot make a plugin worker's folder: {e}"));
         }
     }
     Ok((0, folder))
@@ -271,16 +288,43 @@ pub fn unshare(fd: c_int, memory: *mut u8, bytes: usize) {
     }
 }
 
-/// waitpid's: the pid when it ended (with its status), 0 while it runs, -1 for none.
+/// waitpid's: the pid when it ended (with its status), 0 while it runs, -1 for none. What the worker's plugins started and
+/// left in its process group ends with it.
 pub fn reap(pid: Pid, wait: bool) -> (Pid, c_int) {
+    let options = if wait { 0 } else { WNOHANG };
+    // siginfo_t, 128 bytes at most, aligned as its pointers. Its third int, si_code: CLD_EXITED, CLD_KILLED or CLD_DUMPED (1 to 3) for
+    // one that ended. 0 while the process runs, but macOS also tells of one only stopped (CLD_STOPPED), though not asked to.
+    let mut info = [0u64; 32];
+    let seen = loop {
+        // SAFETY: P_PID, our buffer. The ended worker is left to waitpid below, so its number stays its own until the group is gone.
+        let n = unsafe { waitid(1, pid as u32, info.as_mut_ptr().cast(), WEXITED_NOWAIT | options) };
+        if n == 0 && !(1..=3).contains(&(info[1] as u32)) {
+            if !wait {
+                return (0, 0);
+            }
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        } else if n == 0 || std::io::Error::last_os_error().kind() != std::io::ErrorKind::Interrupted {
+            break n;
+        }
+    };
+    let mut c = children();
+    if seen == 0 && c.remove(&pid) {
+        // SAFETY: a signal to the group our child leads, not reaped yet.
+        unsafe { kill(-pid, SIGKILL) };
+    }
     let mut status = 0;
     // SAFETY: our status.
-    let n = unsafe { waitpid(pid, &mut status, if wait { 0 } else { WNOHANG }) };
+    let n = unsafe { waitpid(pid, &mut status, options) };
     (n, status)
 }
+/// A signal to a worker and what it started, unless it was reaped.
 pub fn kill_process(pid: Pid, signal: c_int) -> bool {
-    // SAFETY: a signal to our child.
-    unsafe { kill(pid, signal) == 0 }
+    let c = children();
+    // SAFETY: signals to our child and the group it was started to lead (a plugin may have left it), unreaped under the lock.
+    c.contains(&pid) && unsafe {
+        kill(-pid, signal);
+        kill(pid, signal) == 0
+    }
 }
 /// A status's signal, when the child ended by one (WIFSIGNALED, WTERMSIG); else None.
 pub fn signal_of(status: c_int) -> Option<c_int> {
@@ -389,6 +433,38 @@ pub fn send_mapping(socket: Socket, fd: i64, _event: sys::Event) -> Result<(), S
 #[cfg(test)]
 mod tests {
     use super::*;
+    /// A number a worker had may be another process's once the worker was reaped: that one is never signaled.
+    #[test]
+    fn a_process_that_is_no_worker_here_is_not_signaled() {
+        let (socket, pid, _) = spawn("/usr/bin/true", "0", "-1", 0, std::path::Path::new("/"), false).unwrap();
+        assert_eq!(reap(pid, true).0, pid);
+        sys::close_socket(socket);
+        assert!(!kill_process(pid, 0));
+        let mut other = std::process::Command::new("sleep").arg("60").spawn().unwrap();
+        let signaled = kill_process(other.id() as Pid, SIGKILL);
+        std::thread::sleep(std::time::Duration::from_millis(50));
+        let ended = other.try_wait().unwrap();
+        let _ = other.kill();
+        let _ = other.wait();
+        assert!(!signaled && ended.is_none());
+    }
+    /// A worker stopped (a debugger, a busy machine's test) and let go on has not ended: it is not reaped, nor killed for it.
+    #[test]
+    fn a_stopped_worker_is_not_taken_for_an_ended_one() {
+        const STOP_CONT: (c_int, c_int) = if cfg!(target_os = "macos") { (17, 19) } else { (19, 18) };
+        let (socket, pid, _full) = spawn("/bin/cat", "/dev/zero", "/dev/null", 0, std::path::Path::new("/"), true).unwrap(); // waits, its pipe full
+        for signal in [STOP_CONT.0, STOP_CONT.1] {
+            assert!(kill_process(pid, signal));
+            for _ in 0..50 {
+                assert_eq!(reap(pid, false), (0, 0), "after signal {signal}");
+                std::thread::sleep(std::time::Duration::from_millis(1));
+            }
+        }
+        assert!(kill_process(pid, SIGKILL));
+        let (seen, status) = reap(pid, true);
+        assert_eq!((seen, signal_of(status)), (pid, Some(SIGKILL)));
+        sys::close_socket(socket);
+    }
     #[test]
     fn memory_readings() {
         assert_eq!(own_bytes("100 40 10 0 0 0 0", 4096 * 4, 4096), 36 * 4096); // the file pages it began with, at most its shared ones

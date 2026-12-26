@@ -88,6 +88,14 @@ impl Filters {
     }
 }
 
+/// Whether a tag marks a starting point, not a sound: the word "init" or "template", or a package ID (three or more parts
+/// between dots, "org.oscairn.organ"), which is what an engine's init Sound is tagged with.
+pub fn is_template(tag: &str) -> bool {
+    let id = |c: char| c.is_ascii_alphanumeric() || c == '-' || c == '_';
+    tag.split(|c: char| !c.is_alphanumeric()).any(|w| ["init", "template", "templates"].contains(&w.to_lowercase().as_str()))
+        || (tag.split('.').count() > 2 && tag.split('.').all(|part| !part.is_empty() && part.chars().all(id)))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -161,6 +169,16 @@ mod tests {
         assert_eq!(Filters { favorites: true, ..Default::default() }.params(Kind::Performance), json!({"kind": "performance", "limit": 1000, "favorites": true}));
         assert_eq!(Filters { source: "factory".into(), ..Default::default() }.params(Kind::Setlist), json!({"kind": "setlist", "limit": 1000, "source": "factory"}));
         assert_eq!(Filters { source: "factory".into(), chosen: vec!["keys".into()], ..Default::default() }.params(Kind::Setlist), json!({"kind": "setlist", "limit": 1000, "source": "factory", "tags": ["keys"]}));
+    }
+
+    #[test]
+    fn a_starting_points_tag_is_told_from_a_musical_one() {
+        for tag in ["init", "Init", "INIT patch", "template", "Templates", "org.oscairn.organ", "org.oscairn.la-perf"] {
+            assert!(is_template(tag), "{tag}");
+        }
+        for tag in ["keys", "initial", "infinite", "contemplative", "lo-fi", "80s", "vol. 2", "a.b", "e. piano. soft", "..", ""] {
+            assert!(!is_template(tag), "{tag}");
+        }
     }
 
     #[test]

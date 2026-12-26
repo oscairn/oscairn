@@ -11,6 +11,8 @@ use super::*;
 pub enum Kind {
     /// library.install, from an archive.
     Install,
+    /// packages.job of an archive's install that first fetches the packages it needs (#892); its `params` are the install's.
+    InstallPoll(u64),
     /// library.export: where the archive was really written, and the key it was signed with.
     Export(Option<export::ReplaceInfo>, Option<String>),
     /// library.exportLibrary.
@@ -46,6 +48,15 @@ fn with_notes(mut said: String, notes: &Value) -> String {
     said
 }
 
+/// An install's job ended, as `library.install` itself would have answered.
+fn job_ended(state: &Value) -> Result<Value, Error> {
+    if state["state"] == "failed" {
+        let data = json!({"reason": state["reason"], "code": state["installed"]["code"]});
+        return Err(Error { code: -32005, message: state["error"].as_str().unwrap_or_default().into(), data });
+    }
+    Ok(state["installed"].clone())
+}
+
 impl Screen {
     /// Starts a long request: the line says what, and the answer is `Request::Job`'s.
     pub(super) fn start_job(&mut self, kind: Kind, method: &'static str, params: Value, saying: &str) {
@@ -53,8 +64,32 @@ impl Screen {
         self.push(Request::Job(Job { kind, method, params: params.clone() }), method, params);
     }
 
+    fn poll_install(&mut self, job: Job, n: u64) {
+        self.push_after(Duration::from_millis(100), Request::Job(Job { kind: Kind::InstallPoll(n), ..job }), "packages.job", json!({"job": n}));
+    }
+
     /// An answer. True when the Performance changed under the screen.
-    pub(super) fn job_reply(&mut self, job: Job, result: Result<Value, Error>) -> bool {
+    pub(super) fn job_reply(&mut self, mut job: Job, mut result: Result<Value, Error>) -> bool {
+        if let Kind::InstallPoll(n) = job.kind {
+            self.installing = None;
+            let busy = result.as_ref().is_err_and(|e| e.code == BUSY);
+            if busy || result.as_ref().is_ok_and(|state| state["state"] == "running") {
+                if let Ok(state) = &result {
+                    self.progress("what it needs", n, state);
+                }
+                self.poll_install(job, n);
+                return false;
+            }
+            result = result.and_then(|state| job_ended(&state));
+            if result.as_ref().is_err_and(|e| e.data["reason"] == "canceled") {
+                self.say(catalog_flow::CANCELED);
+                return false;
+            }
+            job.kind = Kind::Install;
+        } else if let (Kind::Install, Some(n)) = (&job.kind, result.as_ref().ok().and_then(|r| r["job"].as_u64())) {
+            self.poll_install(job, n);
+            return false;
+        }
         if let Err(e) = &result {
             if e.code == BUSY {
                 let (method, params) = (job.method, job.params.clone());
@@ -102,7 +137,7 @@ impl Screen {
         };
         let imported = kind == Kind::Import;
         let said = match kind {
-            Kind::Install => {
+            Kind::Install | Kind::InstallPoll(_) => {
                 #[cfg(feature = "widgets")]
                 crate::widgets::installed(); // its widgets are checked (RFC 0051)
                 let skipped = r["skipped"].as_u64().unwrap_or(0);

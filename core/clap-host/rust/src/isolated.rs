@@ -111,14 +111,15 @@ fn end(child: &mut Child) {
     let _ = child.kill(); // fails only for one that has ended
 }
 
-/// A pipe read as far as it goes without waiting; false once it ended.
-fn drain(pipe: &mut impl Read, ready: impl Fn() -> bool, mut take: impl FnMut(&[u8]) -> bool) -> bool {
-    let mut buffer = [0u8; 4096];
-    while ready() {
+/// A pipe read as far as it goes without waiting, or until `most` bytes: one filled as fast as it is read would keep the
+/// caller here. False once it ended.
+fn drain(pipe: &mut impl Read, most: usize, ready: impl Fn() -> bool, mut take: impl FnMut(&[u8]) -> bool) -> bool {
+    let (mut buffer, mut taken) = ([0u8; 4096], 0);
+    while taken < most && ready() {
         match pipe.read(&mut buffer) {
             Ok(0) | Err(_) => return false,
             Ok(n) if !take(&buffer[..n]) => return true,
-            Ok(_) => {}
+            Ok(n) => taken += n,
         }
     }
     true
@@ -158,11 +159,13 @@ pub fn run_isolated(
     let (out_pipe, errors_pipe) = (raw(&output), raw(&errors));
     let (mut open, mut errors_open, mut oversized, mut over_memory, mut stopped) = (true, true, false, false, false);
     let mut tail = Vec::new();
-    // Both pipes read as far as they go, stdout up to max_output.
+    // Both pipes read as far as they go: stdout up to max_output, which ends the helper, stderr 64 KiB a time (what a pipe
+    // holds on Linux and macOS), so that a flood of it does not put off the timeout.
     let mut read_all = |open: &mut bool, errors_open: &mut bool, oversized: &mut bool, kept: &mut Vec<u8>| {
         if *open && !*oversized {
             *open = drain(
                 &mut output,
+                usize::MAX,
                 || ready(out_pipe, 0),
                 |b| {
                     *oversized = kept.len() + b.len() > max_output;
@@ -176,6 +179,7 @@ pub fn run_isolated(
         if *errors_open {
             *errors_open = drain(
                 &mut errors,
+                64 << 10,
                 || ready(errors_pipe, 0),
                 |b| {
                     tail.extend_from_slice(b);
@@ -291,7 +295,8 @@ const SHARED: [&str; 6] = ["Plugins", "AssetLibraries", "assets", "Assets", "Ite
 
 /// Root's data folder as a plugin's user finds it: the way to it open (search only), what SHARED names as it is, the rest
 /// (Performances, Sounds, keys, settings) closed to all but root, in each of its Libraries too. Folders another user owns
-/// are left alone, and hidden entries (installs under way).
+/// are left alone, and hidden entries (installs under way) and workers' folders (worker_host's os::worker_user), which their
+/// users pass through when the temporary folder is here.
 /// shortcut: an entry first made while a plugin runs is closed when the next plugin process starts; close it where it is
 /// made if a plugin must never see one.
 #[cfg(target_os = "linux")]
@@ -309,7 +314,8 @@ fn guard_data_home(home: &Path) {
     let close = |folder: &Path| {
         for entry in std::fs::read_dir(folder).into_iter().flatten().flatten() {
             let name = entry.file_name();
-            if !SHARED.iter().any(|s| name == *s) && !name.as_encoded_bytes().starts_with(b".") {
+            let passed = [&b"."[..], b"oscairn-worker-"].iter().any(|start| name.as_encoded_bytes().starts_with(start));
+            if !SHARED.iter().any(|s| name == *s) && !passed {
                 change(&entry.path(), &|mode| mode & !0o077);
             }
         }
@@ -416,7 +422,7 @@ mod tests {
         use std::os::unix::fs::{MetadataExt, PermissionsExt};
         let top = std::env::temp_dir().join(format!("oscairn-guard-{}", std::process::id()));
         let home = top.join("private/oscairn");
-        for d in ["Performances", "Keys", "Plugins/clap", "Libraries/one/Performances", "Libraries/one/Items", ".install-1"] {
+        for d in ["Performances", "Keys", "Plugins/clap", "Libraries/one/Performances", "Libraries/one/Items", ".install-1", "oscairn-worker-1"] {
             std::fs::create_dir_all(home.join(d)).unwrap();
         }
         std::fs::write(home.join("settings.json"), "{}").unwrap();
@@ -432,13 +438,26 @@ mod tests {
             "private/oscairn/Plugins",
             "private/oscairn/Libraries/one/Items",
             "private/oscairn/.install-1",
+            "private/oscairn/oscairn-worker-1",
         ];
-        let before = [0o700, 0o755, 0o755, 0o750, 0o644, 0o755, 0o755, 0o755, 0o755];
+        let before = [0o700, 0o755, 0o755, 0o750, 0o644, 0o755, 0o755, 0o755, 0o755, 0o711];
         paths.iter().zip(before).for_each(|(p, m)| set(p, m));
         guard_data_home(&home);
-        let after = if std::fs::metadata(&home).unwrap().uid() == 0 { [0o701, 0o755, 0o700, 0o700, 0o600, 0o700, 0o755, 0o755, 0o755] } else { before };
+        let after = if std::fs::metadata(&home).unwrap().uid() == 0 { [0o701, 0o755, 0o700, 0o700, 0o600, 0o700, 0o755, 0o755, 0o755, 0o711] } else { before };
         assert_eq!(paths.map(mode), after);
         std::fs::remove_dir_all(&top).unwrap();
+    }
+    /// A pipe that always has more, as a helper flooding its stderr can make it.
+    #[test]
+    fn a_pipe_that_never_empties_is_left_after_its_share() {
+        let mut taken = 0;
+        let take = |b: &[u8]| {
+            taken += b.len();
+            assert!(taken <= 1 << 20, "read on without end");
+            true
+        };
+        assert!(drain(&mut std::io::repeat(b'x'), 64 << 10, || true, take));
+        assert_eq!(taken, 64 << 10);
     }
     #[cfg(windows)]
     fn cmd(script: &str, timeout_ms: u64, max_output: usize) -> Isolated {

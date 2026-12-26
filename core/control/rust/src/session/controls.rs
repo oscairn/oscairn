@@ -8,6 +8,7 @@
 //!
 //! noteBases and settleLanes come with the Performance section that loads controls.
 
+use super::parts::{check_name, check_room};
 use super::scenes::{PartState, Scene, SceneCurve, MIX, MUTES, PARAMETERS};
 use super::{Part, Session, MASTER_SLOTS, SPLIT_MARK};
 use clap_sys::ext::params::{CLAP_PARAM_IS_MODULATABLE, CLAP_PARAM_IS_READONLY, CLAP_PARAM_IS_STEPPED};
@@ -770,6 +771,8 @@ impl Session {
         if part != 0 {
             self.find_part(part)?;
         }
+        check_name("a control", name)?;
+        check_room(0, self.controls.list.len() + 1)?;
         let id = self.controls.next;
         self.controls.list.push(Macro { id, name: name.to_owned(), part, ..Macro::default() });
         self.controls.next += 1;
@@ -794,7 +797,9 @@ impl Session {
 
     /// Session::setMacroName.
     pub fn set_macro_name(&mut self, id: u32, name: &str) -> Result<(), String> {
-        name.clone_into(&mut self.find_macro_mut(id)?.name);
+        let control = self.find_macro_mut(id)?;
+        check_name("a control", name)?;
+        name.clone_into(&mut control.name);
         Ok(())
     }
 

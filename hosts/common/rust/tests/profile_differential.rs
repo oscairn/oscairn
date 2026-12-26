@@ -511,7 +511,9 @@ fn shared_reader(answer: &str) -> bool {
 
 #[test]
 fn built_in_profiles_match_cpp() {
-    let (all, refused) = compare(&BUILT_INS.iter().map(|(_, json)| json.to_string()).chain([FULL.to_string()]).collect::<Vec<_>>());
+    // The C++ was asked while the FANTOM-07's floor was 200 MiB (#901 made it 100).
+    let floor = |json: &str| json.replace("\"availableMemory\": 100", "\"availableMemory\": 200");
+    let (all, refused) = compare(&BUILT_INS.iter().map(|(_, json)| floor(json)).chain([FULL.to_string()]).collect::<Vec<_>>());
     assert_eq!((all, refused), (9, 0));
 }
 
@@ -639,7 +641,12 @@ fn the_session_is_set_up_as_in_cpp() {
             for shell in [0, 50 << 20, 5_000_000_000_000] {
                 let mut session = Session::new(48000.0, 64).unwrap();
                 let expected = cpp(&["session", &profile, &shell.to_string()], &[Path::new(&profile)]);
-                set_up_session(&mut session, &load_profile(&profile).unwrap(), shell).unwrap_or_else(|e| panic!("{profile} {shell}: {e}"));
+                let mut loaded = load_profile(&profile).unwrap();
+                if profile == "fantom-07" {
+                    assert_eq!(loaded.compute.available_memory, 100);
+                    loaded.compute.available_memory = 200; // as when the C++ was asked (#901)
+                }
+                set_up_session(&mut session, &loaded, shell).unwrap_or_else(|e| panic!("{profile} {shell}: {e}"));
                 assert_eq!(told(&session), expected, "{profile} {shell}");
                 for a in session.memory_state().always_available {
                     assert_eq!(a.reserve, if a.app == "oscairn.setlist" { 77 << 20 } else { 0 }, "{profile} {shell}: {}", a.app);

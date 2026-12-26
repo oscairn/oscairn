@@ -439,6 +439,14 @@ impl Screen {
         self.b.show(&name, &title, noun, rows, info);
     }
 
+    /// What the engine says is being tried (`audition.get`); empty: nothing.
+    pub fn auditioned(&mut self, id: String) {
+        if id != self.auditioning {
+            self.auditioning = id;
+            self.show();
+        }
+    }
+
     /// Whether an edit was refused (said).
     pub fn reply(&mut self, request: Request, result: Result<Value, crate::client::Error>) -> bool {
         match (request, result) {

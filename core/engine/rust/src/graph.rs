@@ -2326,6 +2326,7 @@ impl GraphAudio {
         tags: Option<&[u8]>,
         listener: Option<&mut dyn Listener>,
     ) -> bool {
+        let _flush = crate::flush::Flush::new();
         let clear = |outputs: &[*mut f32]| {
             for &o in outputs.iter().filter(|o| !o.is_null()) {
                 // SAFETY: the caller's channel, `frames` long.

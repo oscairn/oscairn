@@ -545,6 +545,13 @@ fn every_manifest_rule_refuses() {
                 m["parts"].as_array_mut().unwrap().push(p);
             }),
         ),
+        (
+            "listings take more than 64 MiB together",
+            change(|m| {
+                m["parts"][2]["listing"]["size"] = json!(32u64 << 20);
+                m["parts"][3]["listing"]["size"] = json!(32u64 << 20);
+            }),
+        ),
         ("`license` is missing", change(|m| m["parts"][2].as_object_mut().unwrap().remove("license").map(drop).unwrap_or(()))),
         ("names no license", change(|m| m["parts"][2]["license"] = json!(""))),
         ("ID, version or name is wrong", change(|m| m["parts"][3]["version"] = json!("1 0"))),
@@ -704,6 +711,44 @@ fn every_listing_rule_refuses() {
     m2["parts"][2]["listing"]["size"] = json!(m["parts"][2]["listing"]["size"].as_u64().unwrap() + 1);
     set_manifest(&f, &m2);
     refused(&f, &t.0, &Selection::default(), "not what its listing says");
+}
+
+/// The listings' sizes together are refused by the manifest alone, at one byte past the limit and with none of them there.
+#[test]
+fn listings_too_large_together_are_refused_before_any_is_read() {
+    let t = Temp::new();
+    let base = folder(&t.0, &valid(&t.0, false, true));
+    let mut m = manifest(&base);
+    let others: u64 = m["parts"].as_array().unwrap().iter().skip(1).map(|p| p["listing"]["size"].as_u64().unwrap()).sum();
+    fs::remove_dir_all(base.join("blobs")).unwrap();
+    m["parts"][0]["listing"]["size"] = json!((64u64 << 20) - others);
+    set_manifest(&base, &m);
+    assert!(read_manifest(&Container::open(&base).unwrap()).is_ok(), "64 MiB together is the most");
+    m["parts"][0]["listing"]["size"] = json!((64u64 << 20) - others + 1);
+    set_manifest(&base, &m);
+    refused(&base, &t.0, &everything(), "listings take more than 64 MiB together");
+    let c = Container::open(&base).unwrap();
+    assert!(crate::read::missing(&c, &everything()).unwrap_err().to_string().contains("64 MiB together"));
+}
+
+/// A listing of 150,000 packs is read, and what it needs listed, in time that grows with its length: comparing each pack
+/// with every one before it took 15 seconds and more.
+#[test]
+fn many_packs_are_read_in_linear_time() {
+    const PACKS: usize = 150_000;
+    let t = Temp::new();
+    let base = folder(&t.0, &valid(&t.0, false, true));
+    let mut m = manifest(&base);
+    let files: Vec<Value> = (0..PACKS).map(|n| json!({"path": format!("Licenses/{n}"), "sha256": "0".repeat(64), "size": 0, "pack": n})).collect();
+    let packs: Vec<Value> = (0..PACKS).map(|n| json!({"sha256": format!("{n:064x}"), "size": 1})).collect();
+    set_listing(&base, 5, &json!({"format": "oscairn.part", "version": 1, "files": files, "packs": packs}));
+    m["parts"][5]["listing"] = manifest(&base)["parts"][5]["listing"].clone();
+    m["parts"][5]["installed"] = json!(0);
+    set_manifest(&base, &m);
+    let began = std::time::Instant::now();
+    let missing = crate::read::missing(&Container::open(&base).unwrap(), &Selection::default()).unwrap();
+    assert_eq!(missing.len(), PACKS);
+    assert!(began.elapsed().as_secs() < 5, "{:?}", began.elapsed());
 }
 
 /// A pack blob rewritten: `entries` are (name, bytes) in order.

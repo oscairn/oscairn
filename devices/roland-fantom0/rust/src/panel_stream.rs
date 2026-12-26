@@ -38,7 +38,7 @@ pub struct PanelStream {
     have: usize,
     turns: TurnAcceleration,
     analog: HashMap<u32, Analog>,
-    down: Vec<PanelEvent>, // the switches pressed (buttons, pads), each as its press came: what `release` lets go
+    held: Vec<PanelEvent>, // what lets go of each switch pressed and sprung control off its rest: `release` plays it
     window: i64,
     logged: u32,
     hidden: u64,
@@ -83,14 +83,13 @@ impl PanelStream {
         self.have = 0;
     }
 
-    /// The stream ended (the holder went) with switches pressed: each is let go through `sink`, as its release
-    /// would have said had it come. Else a pad's note or a held button hangs until that switch is pressed again.
-    // shortcut: the analog controls (a pedal, the lever) keep their last value; the map does not say where they rest (#860).
-    pub fn release(&mut self, mut sink: impl FnMut(PanelEvent)) {
-        for mut e in self.down.drain(..) {
-            (e.kind, e.value, e.input.value, e.navigation) = (Kind::SwitchOff, 0, 0.0, None);
-            sink(e);
-        }
+    /// The stream ended (the holder went) with switches pressed or sprung controls (the map's `rest`: a pedal, the
+    /// lever) away from rest: each is let go through `sink`, as its release would have said had it come. Else a pad's
+    /// note, the sustain or a bend hangs until that control moves again. The controls that stay where they are left keep
+    /// their value; wherever each one is next heard is played, never taken for chatter.
+    pub fn release(&mut self, sink: impl FnMut(PanelEvent)) {
+        self.held.drain(..).for_each(sink);
+        self.analog.clear();
     }
 
     fn feed(
@@ -164,11 +163,8 @@ impl PanelStream {
             } else {
                 stats(&self.stats());
             }
-            if e.input.kind == InputKind::Switch && !e.control.is_empty() {
-                self.down.retain(|d| d.control != e.control);
-                if e.input.value >= 0.5 {
-                    self.down.push(e.clone());
-                }
+            if !e.control.is_empty() && !e.chatter {
+                self.hold(map, &e);
             }
             if e.kind == Kind::Encoder {
                 if let Some(nav) = e.navigation.as_mut() {
@@ -178,6 +174,30 @@ impl PanelStream {
                 }
             }
             sink(e);
+        }
+    }
+
+    /// Remember what lets go of the control `e` moved, or that nothing need.
+    fn hold(&mut self, map: &PanelMap, e: &PanelEvent) {
+        let mut off = PanelEvent { navigation: None, ..e.clone() };
+        let held = match e.input.kind {
+            InputKind::Switch => {
+                (off.kind, off.value, off.input.value) = (Kind::SwitchOff, 0, 0.0);
+                e.input.value >= 0.5
+            }
+            InputKind::Absolute => {
+                let control = map.controls.iter().find(|c| c.mapped && c.kind == Kind::Analog && c.id == e.id);
+                let Some((c, rest)) = control.and_then(|c| Some((c, c.rest?))) else { return };
+                let max = if c.max != 0 { c.max } else { map.analog_max };
+                off.value = ((if c.invert { 1.0 - rest } else { rest }) * max as f64).round() as i64;
+                off.input.value = rest;
+                (e.input.value - rest).abs() > 0.01 // the lever rests a step off its middle
+            }
+            InputKind::Relative => return,
+        };
+        self.held.retain(|h| h.control != e.control);
+        if held {
+            self.held.push(off);
         }
     }
 

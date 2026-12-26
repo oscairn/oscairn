@@ -42,6 +42,7 @@ pub use install::{describe_signer, fingerprint, Signer};
 pub use item::{count, empty_saying, library_line, wrap, Item, Kind, INFO_WIDTH};
 #[cfg(test)]
 pub use libraries::platform;
+pub use open::Aud;
 #[cfg(test)]
 pub use open::Step;
 
@@ -300,8 +301,8 @@ pub struct Screen {
     bubbles: bool,
     /// Compact rows and entries (library-view.txt's "compact"): kept for the next time.
     compact: bool,
-    /// The sidebar's sections folded (the libraries, the tags): the session's, not kept.
-    folded: [bool; 2],
+    /// The sidebar's sections folded (the libraries, the tags, the templates' tags): the session's, not kept.
+    folded: [bool; 3],
     /// The panel is shown, in the sidebar's place (until the screen is left for good: a session's choice, not saved).
     info_on: bool,
     /// The item last pressed or under the cursor: what Options is about.
@@ -397,7 +398,7 @@ impl Screen {
             side_geo: Rc::new(VecModel::default()),
             bubbles: crate::settings::library_view().1,
             compact: crate::settings::library_view().0,
-            folded: [false; 2],
+            folded: [false, false, true],
             info_on: false,
             selected: None,
             auditioning: Auditioning::default(),
@@ -603,6 +604,8 @@ impl Screen {
         if kind != self.kind {
             // The tags chosen for another kind are cleared (LibraryPane.cpp `showKind`).
             self.filters.chosen.clear();
+            // Nor are the old tab's tags offered while the engine reads the new one's (#896).
+            self.tags.clear();
             self.kind = kind;
             self.side_cursor = Cursor::new(0, 1);
             self.b.reset_cursor();
@@ -1562,7 +1565,10 @@ impl Screen {
 
     /// Whether `request` is a long one: the engine may take seconds, and the musician waits on it.
     pub fn waits(request: &Request) -> bool {
-        matches!(request, Request::Open(open::Step::Prepare | open::Step::Load | open::Step::Estimate | open::Step::Save) | Request::Audition(open::Aud::Start | open::Aud::Stop(_)) | Request::Do(Do::NewPart(_)) | Request::Job(_))
+        match request {
+            Request::Job(job) => !matches!(job.kind, jobs::Kind::InstallPoll(_)), // a question while a download runs, which Cancel ends
+            _ => matches!(request, Request::Open(open::Step::Prepare | open::Step::Load | open::Step::Estimate | open::Step::Save) | Request::Audition(open::Aud::Start | open::Aud::Stop(_)) | Request::Do(Do::NewPart(_))),
+        }
     }
 
     /// The menu the screen has ready, to open over it.
@@ -1609,6 +1615,11 @@ impl Screen {
                 self.missing_next(false);
             }
         }
+    }
+
+    /// A new connection: the engine may be playing an item this UI, just started, knows nothing of.
+    pub fn ask_audition(&mut self) {
+        self.push(Request::Audition(open::Aud::Get), "audition.get", json!({}));
     }
 
     /// The Performance's changes come from the engine (`graph.changed`): an audition may have ended.
@@ -1660,6 +1671,7 @@ mod tests {
         for r in [
             Request::Query(0), Request::Inactive, Request::Libraries, Request::Plugins, Request::Setup, Request::Open(open::Step::Info),
             Request::Audition(open::Aud::Get),
+            Request::Job(jobs::Job { kind: jobs::Kind::InstallPoll(1), method: "library.install", params: json!({}) }),
             Request::Setlist(setlist::Step::Find(setlist::Add { id: "a".into(), name: "A".into(), current: None })),
             Request::Lib(libraries::Req::Folders),
             Request::Pkg(catalog_flow::Req::Installed(0)), Request::Do(Do::Favorite), Request::Do(Do::Edit("x".into())),

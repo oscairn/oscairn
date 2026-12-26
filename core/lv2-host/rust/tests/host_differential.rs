@@ -812,3 +812,33 @@ fn emitted_midi_overflow_matches_the_cpp() {
     // C++ drops the 8 excess events and sets outputPanic (so emitted count is 512, dropped_events == 8).
     assert!(expected.contains("events 512\n"));
 }
+
+/// The value for a save is the one set last at every moment of the block that takes it: queued, or already in the plugin (#839).
+#[test]
+fn a_set_is_never_lost_between_the_queue_and_the_plugin() {
+    struct Shared(Box<Host>);
+    // SAFETY: as an engine shares it: one thread calls process alone, the other only the control thread's calls.
+    unsafe impl Sync for Shared {}
+    let Some((root, bundle)) = work("queued") else { return };
+    let host = Shared(load_lv2_plugin(&bundle, "urn:oscairn:test:synth", 48000.0, 32, ProcessingMode::Realtime, Lv2BufferLimits::default()).expect("loads"));
+    let (host, stop) = (&host, &std::sync::atomic::AtomicBool::new(false));
+    let lost = std::thread::scope(|scope| {
+        scope.spawn(move || {
+            while !stop.load(std::sync::atomic::Ordering::Relaxed) {
+                // SAFETY: this thread alone; no buffers, no events.
+                unsafe { host.0.process(std::ptr::null(), 0, std::ptr::null_mut(), 0, 32, std::ptr::null(), 0, std::ptr::null()) };
+            }
+        });
+        let lost = (0..200_000).find_map(|i| {
+            let gain = f64::from(i % 64 + 1) / 64.0;
+            while !host.0.set_parameter(0, gain) {
+                std::thread::yield_now(); // the queue is full
+            }
+            (0..20).map(|_| host.0.saved_value(0)).find(|&v| v != gain).map(|v| (i, gain, v))
+        });
+        stop.store(true, std::sync::atomic::Ordering::Relaxed);
+        lost
+    });
+    assert_eq!(lost, None, "(the set, its value, the value read)");
+    let _ = fs::remove_dir_all(root);
+}

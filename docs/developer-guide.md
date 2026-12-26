@@ -626,6 +626,7 @@ has a temporary folder of its own to write to: `HOME` and `TMPDIR` both name it,
 are unset, it starts empty and it goes with the worker, so keep nothing there that must last;
 save it in the plugin's state. A file handed to `oscairn.assets` must be one the plugin wrote. A
 plugin's bundle or an asset folder that is outside the data folder must be one every user may read.
+A process a plugin starts ends with its worker, and a worker with the engine.
 Workers are not a sandbox: a plugin keeps its user's file and network access, which on a
 desktop is the person's own. In the engine,
 a native plugin memory fault can kill it. Do not describe the scanner

@@ -58,7 +58,7 @@
 ! render 1 512
 < {"silent":true,"hash":"b43a063055adc383"}
 > {"jsonrpc":"2.0","id":16,"method":"controllers.get","params":{}}
-< {"jsonrpc":"2.0","id":16,"result":{"positions":[0],"touched":"button:101","touches":1,"navigation":{},"waiting":[]}}
+< {"jsonrpc":"2.0","id":16,"result":{"part":0,"lists":false,"positions":[0],"touched":"button:101","touches":1,"navigation":{},"waiting":[]}}
 ! midi 3 b03c00
 ! render 8 512
 < {"silent":false,"hash":"7ee0d08edf6b1ca2"}

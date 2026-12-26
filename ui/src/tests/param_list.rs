@@ -269,8 +269,8 @@ fn a_tap_chooses_a_row_and_a_drag_or_a_wheel_changes_it() {
     }
 }
 
-// The list's rows are the theme's compact list row, not a touch target: at the FANTOM's size about twice the rows are in
-// view as with touch-target rows, the cursor stays in view to the end, and a value shows the plugin's own text ("Saw"),
+// The list's rows are the theme's compact list row, one and a half times the body type and its padding (#894), still less
+// than a touch target: at the FANTOM's size about a quarter more rows are in view than with touch-target rows, the cursor stays in view to the end, and a value shows the plugin's own text ("Saw"),
 // as the plugin answered it, not its number.
 #[test]
 fn the_rows_are_compact_and_values_show_the_plugins_text() {
@@ -278,7 +278,9 @@ fn the_rows_are_compact_and_values_show_the_plugins_text() {
     let ui = s.ui.clone_strong();
     let t = ui.global::<crate::Theme>();
     let (row, touch, gap) = (t.get_list_row(), t.get_touch(), t.get_list_gap());
-    assert!(row >= t.get_body(), "the row holds the body text ({row} for {})", t.get_body());
+    let text = t.get_body() + 1.5 * t.get_pad_tight();
+    assert!((row - 1.5 * text).abs() < 0.01 && row < touch, "one and a half times the text's own {text}: {row}, under a touch target's {touch}");
+    assert!(rows(&s).iter().all(|r| r.h == row), "every row drawn is that high");
     act(&mut s, &mut p, Action::Move { pane: None, by: 1 });
     act(&mut s, &mut p, Action::Move { pane: Some(1), by: 1 });
     answer(&mut p);
@@ -294,7 +296,7 @@ fn the_rows_are_compact_and_values_show_the_plugins_text() {
     let view = g.get_view_height();
     let (before, after) = (((view + gap) / (touch + gap)).floor(), ((view + gap) / (row + gap)).floor());
     eprintln!("param list at FANTOM size: row {touch} -> {row}, rows in view {before} -> {after} (view {view})");
-    assert!(after >= 1.7 * before, "about twice the rows in view ({before} to {after})");
+    assert!(after >= 1.2 * before, "more rows in view ({before} to {after})");
     act(&mut s, &mut p, Action::Move { pane: None, by: 1 });
     shot(&s, "dense-long-fantom");
     for k in 1..80 {

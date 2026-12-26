@@ -29,6 +29,7 @@ use oscairn_clap_sys::oscairn_memory_t;
 use std::cell::{Cell, UnsafeCell};
 use std::collections::BTreeMap;
 use std::ffi::c_void;
+use std::hash::{BuildHasher, Hasher};
 #[cfg(target_os = "linux")]
 use std::path::Path;
 use std::path::PathBuf;
@@ -450,6 +451,10 @@ fn say(line: &str) {
         let _ = std::io::Write::write_all(&mut std::io::stderr(), format!("{line}\n").as_bytes());
     }
 }
+/// What goes with a worker's folder: root's around it, where it has one (os::worker_user).
+fn outer(user: u32, records: &std::path::Path) -> &std::path::Path {
+    if user != 0 { records.parent().unwrap_or(records) } else { records }
+}
 /// A worker's folder goes with a start that fails after it was made (Linux as root makes one): only a Process, which
 /// there is none of yet, removes it (issue 876).
 fn home_or_none<T, E>(folder: &std::path::Path, made: Result<T, E>) -> Result<T, E> {
@@ -471,8 +476,11 @@ impl Process {
         // Read here, on the creating thread: OSCAIRN_WORKER_REPLY_SECONDS shortens it for tests; a day at most, so the
         // deadlines' nanoseconds cannot overflow.
         let reply_seconds = std::env::var("OSCAIRN_WORKER_REPLY_SECONDS").ok().map_or(30, |s| atol(&s).clamp(1, 86_400));
-        let (user, records) = os::worker_user(std::env::temp_dir().join(format!("oscairn-worker-{}-{}", os::pid(), COUNTER.fetch_add(1, SeqCst))))?;
-        let (bell_fd, memory, bell_event) = home_or_none(&records, os::doorbell(&format!("/osc-{}-bell-{}", os::pid(), COUNTER.fetch_add(1, SeqCst)), size_of::<Doorbell>()))?;
+        // A name no plugin and no other user can guess and take first.
+        let unguessed = std::collections::hash_map::RandomState::new().build_hasher().finish();
+        let folder = format!("oscairn-worker-{}-{}-{unguessed}", os::pid(), COUNTER.fetch_add(1, SeqCst));
+        let (user, records) = os::worker_user(std::env::temp_dir().join(folder))?;
+        let (bell_fd, memory, bell_event) = home_or_none(outer(user, &records), os::doorbell(&format!("/osc-{}-bell-{}", os::pid(), COUNTER.fetch_add(1, SeqCst)), size_of::<Doorbell>()))?;
         crate::worker::dirty_pages(memory, size_of::<Doorbell>()); // no first write faults on the audio thread (Worker.h)
         let bell = memory.cast::<Doorbell>();
         // SAFETY: our new mapping, a doorbell's size: zeroed, the three indexes none.
@@ -674,6 +682,27 @@ impl Process {
     /// One reply, whole within the receive timeout however slowly its bytes come.
     pub(super) fn receive(&self, socket: Socket) -> wire::Wire<Vec<u8>> {
         wire::receive_by(socket, sys::steady_ns() + self.timeout_seconds.load(SeqCst) * 1_000_000_000)
+    }
+    /// Whether a message of the block's hand-over went through; else the connection is out of step with the worker or gone,
+    /// and so is the worker: the next request would read the wrong reply. Under control.
+    pub(super) fn in_step<T>(&self, went: wire::Wire<T>) -> R<T> {
+        went.map_err(|e| if e == TIMEOUT { self.lost(&e) } else { self.broke(e) })
+    }
+    /// A node the worker just described gets no shared block: the message it waits for says so, and its answer is read.
+    /// Under control.
+    fn without_block(&self) -> R<()> {
+        let socket = self.socket();
+        record!(message(socket, &[0u8], true));
+        self.in_step(wire::send(socket, &[0]))?;
+        expect(self.in_step(self.receive(socket))?).map(|_| ())
+    }
+    /// A described node the engine does not take (attach): let go in the worker, whose other plugins play on. `described`:
+    /// its block is still waited for. Under control.
+    pub(super) fn decline(&self, node: u32, described: bool) {
+        if described && self.without_block().is_err() || self.failed.load(SeqCst) || self.broken.load(SeqCst) {
+            return; // lost, or no node was made there
+        }
+        let _ = self.exchange(&Writer(Vec::new()).u8(wire::DESTROY_NODE).u32(node).0, true);
     }
     /// The worker's index of the node a failure is put down to (u32::MAX: none known), from its doorbell: the thread that
     /// crashed (faulted), the audio thread that hung (rendering), the request not answered (serving).
@@ -1126,7 +1155,15 @@ impl Process {
         {
             let c = &mut self.ctl().cgroup;
             if !c.as_os_str().is_empty() {
-                let _ = std::fs::remove_dir(&*c);
+                if std::fs::remove_dir(&*c).is_err() && os::put(&c.join("cgroup.kill"), "1") {
+                    // What its plugins started out of its process group, ended too (Linux 5.14 and later).
+                    for _ in 0..50 {
+                        std::thread::sleep(Duration::from_millis(2));
+                        if std::fs::remove_dir(&*c).is_ok() {
+                            break;
+                        }
+                    }
+                }
                 c.clear();
             }
         }
@@ -1284,17 +1321,22 @@ impl Process {
             self.say_failed(&self.failure());
             return;
         }
-        if split {
-            s.restarts.clear();
-        }
-        s.restarts.push(now);
         let _control = self.lock_control(); // the nodes stay as they are while restarting
         let mut list = self.listed();
         for n in &list {
             while n.get().busy() {
-                std::thread::sleep(Duration::from_millis(1)); // audio leaves its last block
+                // Audio leaves its last block. One it holds on to (the extra block's, while nothing plays) is waited for at the
+                // next checks, not here: a node that goes, and the session with it, needs the control lock.
+                if sys::steady_ns() - now > 100_000_000 {
+                    return;
+                }
+                std::thread::sleep(Duration::from_millis(1));
             }
         }
+        if split {
+            s.restarts.clear();
+        }
+        s.restarts.push(now);
         for n in &list {
             n.get().capture();
         }
@@ -1358,10 +1400,7 @@ impl Process {
                     if r.data[r.at..] != e.description[..] {
                         return Err("the plugin changed".into());
                     }
-                    let socket = self.socket();
-                    record!(message(socket, &[0u8], true));
-                    wire::send(socket, &[0])?;
-                    expect(self.receive(socket)?)?;
+                    self.without_block()?;
                     from
                 };
                 for n in list {
@@ -1424,13 +1463,15 @@ impl Process {
         own.failed.store(true, SeqCst);
         {
             let _control = own.lock_control();
-            for n in list.iter() {
+            list.retain(|n| {
                 if Arc::ptr_eq(n.get().engine(), engine) {
                     n.get().move_to(&own);
+                    false
+                } else {
+                    true
                 }
-            }
+            });
         }
-        list.retain(|n| !Arc::ptr_eq(n.get().engine(), engine));
         own.supervise_from_now();
         pool::track(&own);
     }
@@ -1482,7 +1523,7 @@ impl Drop for Process {
         }
         self.leave_cgroup();
         free_slot(&mut lock(&SLOTS), self.slot.load(SeqCst)); // its audio thread is gone with it
-        let _ = std::fs::remove_dir_all(&self.records);
+        let _ = std::fs::remove_dir_all(outer(self.user, &self.records));
         os::undoorbell(self.bell_fd, self.bell.cast(), size_of::<Doorbell>(), self.bell_event);
     }
 }
@@ -1827,7 +1868,7 @@ pub(crate) fn load_plugin(
         None => Process::new(program, rate, frames, offline, memory_limit)?, // a worker of its own
     };
     let attempt = |process: &Arc<Process>, pooled: bool, ahead: bool| -> R<Box<Node>> {
-        let _control = process.lock_control();
+        let control = process.lock_control();
         if process.failed.load(SeqCst) {
             return Err(process.failure().into()); // failed in the moment since
         }
@@ -1842,7 +1883,10 @@ pub(crate) fn load_plugin(
         let host = Node::attach(process.clone(), r, engine, true, if pooled { member.clone() } else { None })?;
         process.name_log(host.id());
         say(&format!("oscairn: worker {} runs plugin {}", process.pid.load(Relaxed), String::from_utf8_lossy(host.id())));
-        process.fit_limit(!pooled)?;
+        if let Err(e) = process.fit_limit(!pooled) {
+            drop(control); // which the node's drop takes
+            return Err(e);
+        }
         Ok(host)
     };
     let host = match attempt(&process, pooled, ahead) {
@@ -1950,6 +1994,18 @@ mod tests {
             assert_eq!(worker_allowance(128, 48000.0, Some(bad)), 1_333_333, "{bad} leaves the derived allowance");
         }
     }
+    /// Another user cannot make a worker's folder first: its name is not told by the process and a count alone.
+    #[test]
+    fn a_worker_s_folder_has_a_name_no_one_can_guess() {
+        let last = || {
+            let p = Process::new("none", 48000.0, 64, false, 0).unwrap();
+            let path = p.records.to_string_lossy().into_owned(); // as root, a folder in the named one
+            let name = path.split(['/', '\\']).find(|n| n.starts_with("oscairn-worker-")).unwrap();
+            name.rsplit('-').next().unwrap().parse::<u64>().unwrap()
+        };
+        let (a, b) = (last(), last());
+        assert!(a > 1 << 32 && b > 1 << 32 && a.abs_diff(b) > 1 << 32, "{a} {b}"); // each fails once in 2^32
+    }
     #[test]
     fn spin_window_is_held_to_half_the_allowance() {
         let allowed = 1_333_333;
@@ -1968,7 +2024,8 @@ mod tests {
         assert_eq!(home_or_none(&folder, Ok::<_, String>(1)), Ok(1));
         assert!(folder.is_dir(), "kept by a start that goes on");
         // The doorbell refused, as with no descriptor left: here a name no mapping can have.
-        let refused = home_or_none(&folder, os::doorbell("/osc\0bell", 64));
+        assert_eq!(outer(0, &folder), folder);
+        let refused = home_or_none(outer(1, &folder.join("inner")), os::doorbell("/osc\0bell", 64)); // 1: a user of its own
         assert_eq!(refused.err().as_deref(), Some("Cannot create a worker's doorbell"));
         assert!(!folder.exists(), "and gone with one that fails");
     }

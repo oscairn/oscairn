@@ -461,6 +461,25 @@ Order within a package: the library parts' `Types/` (so their items' types are k
 optional ones, then the record, with the optional parts chosen. Before any of it, every
 build to be added is judged against the trust store (the `checkOnly` pass, as now).
 
+**A repository's package belongs to its signer.** `packages.json` records each installed package
+with the key that signed it and the repository it came from: who may update it, and what the user
+trusted. A package whose ID is installed here from a repository is held to that key before any of
+its parts is looked at, whether it comes as a file or from a repository:
+
+- **The same signer** installs as an update. Its file leaves the record under the repository the
+  package came from, so the rule holds after it too.
+- **Another key's package, or an unsigned one,** is refused, naming the installed package's key and
+  repository. Nothing is installed and the record stays as it was. The user removes the installed
+  package first; then the ID is free. Choosing to replace (`packages.install`'s `replace`) does not
+  change this.
+- **A package installed from a file** is held to no one: an export has the same ID whoever exports
+  and signs it, and users share freely. Its libraries, asset libraries, builds and apps keep their
+  own owner rules, below.
+- A record that names no signer (a different build kept, `otherBuild`, or one older than recorded
+  signers) holds no one to one.
+
+A key is compared by its ID, as for a library and an asset library below.
+
 - **`build`:** into `Plugins/<format>/<id>@<version>/<platform>/` for each plugin it holds, side by
   side per plugin version, with its `<bundle>.sig`, `estimate.json` and `plugin.json` (license, claim)
   as `storeBuild` writes them now. A build already there with the same digest is left. A different
@@ -513,7 +532,8 @@ build to be added is judged against the trust store (the `checkOnly` pass, as no
 - **Models for a plugin:** a package of model items for another package's plugin names it in
   `modelsFor`, not in `dependencies.packages`; its install never fetches that package and warns when
   it is missing ([RFC 0052](0052-models-as-library-items.md#model-packages)).
-- **From a file,** missing dependencies install as now, their names in the notes.
+- **From a file,** missing dependencies come from the repositories that are on, before the archive;
+  those that cannot are named in the notes ([package dependencies](../library-archive.md#package-dependencies), #892).
 
 ### The repository index
 
@@ -709,6 +729,7 @@ A device enforces these, refusing the package with a reason:
 | Parts per package | 4,096 |
 | Plugins per package | 1,024; build entries per part 64 |
 | Listing | 64 MiB, 1,048,576 files, 64 MiB of names, paths at most 1,024 bytes |
+| Listings per package | 64 MiB together, by the sizes in the manifest, before any is read |
 | Pack | 64 MiB as stored, 65,536 entries, each entry at most its listed size |
 | File | 64 GiB (4,096 chunks of 16 MiB) |
 | Chunks per package | 262,144 |

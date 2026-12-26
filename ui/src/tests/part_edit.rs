@@ -673,6 +673,15 @@ fn part_edit_tiles_show_the_parts_meters_one_bar_per_channel() {
     };
     assert!(green(3) > 50, "Rhodes' tile draws its level bars: {} green pixels", green(3));
     assert_eq!(green(1), 0, "the Arp's tile, carrying no audio, draws none");
+    // Each bar fills from its left end (#898), not from the middle of its track: the first green pixel is where the track starts.
+    let start = margin + t.get_stripe() + pad;
+    let y0 = (top + margin + 3. * (touch + pad) + touch - pad - 5.) as usize;
+    let c = t.get_positive();
+    let first = (y0..y0 + 5).flat_map(|y| (0..ui.get_edit_column_w() as usize).map(move |x| (x, y))).filter(|&(x, y)| {
+        let p = f.screen.pixels[y * f.screen.w + x];
+        (p.r, p.g, p.b) == (c.red(), c.green(), c.blue())
+    }).map(|(x, _)| x).min().unwrap();
+    assert!((first as f32 - start).abs() <= 2., "the bar starts at {first}, its track at {start}");
     // The stripe down the tiles' left edge, in each kind's color (Theme.kind-color): the instrument's accent on
     // Rhodes, none of it on the Arp (notes and the rest).
     let edge = |i: usize| {

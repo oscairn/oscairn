@@ -10,7 +10,7 @@ use crate::session::{Session, VersionError, VersionScope};
 
 const MAX_ITEMS: usize = 10_000;
 
-fn map_error(err: VersionError, is_move: bool) -> Failure {
+pub(super) fn map_error(err: VersionError, is_move: bool) -> Failure {
     match err {
         VersionError::Invalid(m) => Failure::new(-32602, m),
         VersionError::Busy(m) => Failure::with_data(-32007, m, r#"{"reason":"busy"}"#),
@@ -24,7 +24,7 @@ fn map_error(err: VersionError, is_move: bool) -> Failure {
     }
 }
 
-fn ids_of(v: Option<&Value>) -> Result<Vec<String>> {
+pub(super) fn ids_of(v: Option<&Value>) -> Result<Vec<String>> {
     let mut out = Vec::new();
     for item in array(v, MAX_ITEMS, 0)? {
         out.push(string(Some(item))?.to_owned());
@@ -180,8 +180,9 @@ pub(super) fn dispatch(session: &mut Session, method: &str, p: &Value) -> Result
                 },
             );
             let move_id = if j.move_id.is_empty() { "null".to_owned() } else { quote(&j.move_id) };
+            let pruned = j.pruned.as_ref().map_or_else(String::new, |p| format!(r#","pruned":{}"#, super::plugins::pruned_json(p)));
             Ok(format!(
-                r#"{{"state":{},"error":{},"checked":{},"total":{},"items":{},"claim":{claim},"move":{move_id}}}"#,
+                r#"{{"state":{},"error":{},"checked":{},"total":{},"items":{},"claim":{claim},"move":{move_id}{pruned}}}"#,
                 quote(&j.state),
                 quote(&j.error),
                 j.checked,

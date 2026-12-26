@@ -585,6 +585,7 @@ unsafe fn mix(node: &Node, live: &[AtomicPtr<Node>], count: u32) {
 /// # Safety
 /// The audio thread's; node live and its block mapped.
 unsafe fn render<const H: u8>(node: &Node, index: u32, bell: &Doorbell, live: &[AtomicPtr<Node>], nodes: u32) {
+    let _flush = crate::flush::Flush::new(); // each block: a plugin may leave its own setting behind
     let s = node.shared;
     let host = &node.host;
     // SAFETY: the caller's; the block's fields are the worker's to write after the request, the engine's before.
@@ -920,7 +921,7 @@ fn describe<const H: u8>(w: &mut Writer, host: &Instance) -> Result<(), Failure>
     } else {
         host.parameters(|p| put_parameters(w, p))?;
     }
-    if hostile::mode::<H>() == hostile::CHANNELS {
+    if hostile::mode::<H>() == hostile::CHANNELS || hostile::mode::<H>() == hostile::SECOND && w.0[..4] != [0; 4] {
         for channels in [u32::MAX, 1] {
             w.u32(1).u32(0).str(b"").u32(channels).u32(0); // one port (id, name, channels, flags) a side
         }
@@ -1248,6 +1249,17 @@ impl<const H: u8> Worker<H> {
                 while self.engine.ask(RESERVE, &ask).is_ok() {}
                 return Err(Failure::runtime("The engine stopped answering"));
             }
+            #[cfg(unix)]
+            PARAMETER_TEXT if matches!(hostile::mode::<H>(), hostile::FORK | hostile::HANG) => {
+                let started = std::process::Command::new("sleep").arg("60").spawn();
+                if hostile::mode::<H>() == hostile::HANG {
+                    loop {
+                        std::thread::park();
+                    }
+                }
+                w.str(started.map_or_else(|e| e.to_string(), |c| c.id().to_string()).as_bytes());
+            }
+            MEMORY if hostile::mode::<H>() == hostile::NO_MEMORY => return Err(Failure::runtime("No memory declaration")),
             PARAMETER_TEXT if hostile::mode::<H>() == hostile::TRICKLE => {
                 sys::write_all(self.socket, &1000u32.to_ne_bytes()).map_err(failure)?;
                 while sys::write_all(self.socket, &[DONE]).is_ok() {
@@ -1504,6 +1516,8 @@ fn load(path: &str, id: &str, rate: f64, frames: u32, offline: bool, room: u64, 
 fn run<const H: u8>(socket: Socket, slot: i32, audio_thread: fn(Arc<Audio>)) -> c_int {
     ROLE.with(|r| r.set(CONTROL));
     sys::on_crash(crashed, mark);
+    #[cfg(unix)] // Windows ends it with the engine's Job Object
+    sys::end_with_engine(socket);
     let audio = Arc::new(Audio {
         bell: AtomicPtr::new(std::ptr::null_mut()),
         ring: AtomicUsize::new(0),
@@ -1590,6 +1604,8 @@ fn run<const H: u8>(socket: Socket, slot: i32, audio_thread: fn(Arc<Audio>)) -> 
     worker.stop_all();
     // SAFETY: clearing the observer.
     unsafe { oscairn_clap_host::services::observe_activations(None, std::ptr::null_mut()) };
+    #[cfg(unix)] // no engine is left to end what the plugins started
+    sys::end_group();
     0
 }
 

@@ -209,8 +209,25 @@ fn sum_channels(ports: &[u32]) -> R<u32> {
 
 impl Node {
     /// Attaches a node the worker just described (index, description), of the engine a plugin loaded (root) or one an effect
-    /// context was made from. Under process control.
-    pub(super) fn attach(worker: Arc<Process>, mut r: Reader, engine: Arc<Engine>, root: bool, member: pool::Member) -> R<Box<Node>> {
+    /// context was made from. One that cannot be is let go in the worker too, which stays in step. Under process control.
+    pub(super) fn attach(worker: Arc<Process>, r: Reader, engine: Arc<Engine>, root: bool, member: pool::Member) -> R<Box<Node>> {
+        let index = Reader { data: r.data.get(..r.at + 4).unwrap_or_default().to_vec(), at: r.at }.u32().unwrap_or(u32::MAX);
+        let n = Node::described(worker.clone(), r, engine, root, member).inspect_err(|_| worker.decline(index, true))?;
+        // From here its drop releases the block (and disowns nothing it was not adopted into).
+        n.connect()?; // refused, the worker made no node
+        n.audio().generation = n.process().generation.load(SeqCst); // a host restarted before this node came is not its restart
+        if n.contexts != 0 {
+            // The sounds present from the start keep their IDs.
+            let present = n.worker_contexts().inspect_err(|_| worker.decline(index, false))?;
+            present.iter().for_each(|c| n.remember(c, c.id));
+        }
+        n.publish_ids();
+        n.process().adopt(&*n);
+        n.attached.store(true, SeqCst);
+        Ok(n)
+    }
+    /// attach's node with its shared block, the worker not yet told of it.
+    fn described(worker: Arc<Process>, mut r: Reader, engine: Arc<Engine>, root: bool, member: pool::Member) -> R<Box<Node>> {
         let node = r.u32()?;
         let at = r.at;
         let _path = r.raw()?;
@@ -293,7 +310,7 @@ impl Node {
         let index = params.iter().enumerate().map(|(i, p)| (p.id, i as u32)).collect();
         let a = Audio::new(&params, out_channels, in_channels, capacity, frames, sysex_in, sysex_out, worker.rate(), &id, worker.offline);
         let offline = AtomicBool::new(worker.offline);
-        let n = Box::new(Node {
+        Ok(Box::new(Node {
             proc_: AtomicPtr::new(Arc::as_ptr(&worker).cast_mut()),
             owner: UnsafeCell::new(worker),
             engine,
@@ -374,24 +391,7 @@ impl Node {
             quiet: AtomicU32::new(0),
             timing: AtomicPtr::new(std::ptr::null_mut()),
             attached: AtomicBool::new(false),
-        });
-        // From here its drop releases the block (and disowns nothing it was not adopted into).
-        let made = (|| -> R<()> {
-            n.connect()?;
-            n.audio().generation = n.process().generation.load(SeqCst); // a host restarted before this node came is not its restart
-                                                                        // The sounds present from the start keep their IDs.
-            if n.contexts != 0 {
-                for c in n.worker_contexts()? {
-                    n.remember(&c, c.id);
-                }
-            }
-            n.publish_ids();
-            Ok(())
-        })();
-        made?; // dropped unattached: its block released, nothing asked of the worker (the C++'s release-and-throw)
-        n.process().adopt(&*n);
-        n.attached.store(true, SeqCst);
-        Ok(n)
+        }))
     }
 
     pub(super) fn process(&self) -> &Process {
@@ -506,7 +506,9 @@ impl Node {
                 }
             }
             let lent = Lent(state::temporary_folder(&std::env::temp_dir()).ok_or("Cannot create state working directory")?);
-            state::copy_bundle(path_of(directory), &lent.0, None).map_err(state_error)?;
+            // A recovery record is in the worker's own folder: only its own files, no link of root's that it put there.
+            let owner = path_of(directory).starts_with(&self.process().records).then_some(self.process().user);
+            state::copy_bundle(path_of(directory), &lent.0, owner).map_err(state_error)?;
             let shared =
                 chown(&lent.0, None, Some(self.process().user)).and_then(|()| std::fs::set_permissions(&lent.0, std::fs::Permissions::from_mode(0o750)));
             shared.map_err(|e| format!("Cannot hand a plugin worker its state: {e}"))?;
@@ -535,13 +537,12 @@ impl Node {
 
     /// Hands the worker this node's shared block, which it maps, then answers. Under control.
     fn connect(&self) -> R<()> {
-        let socket = self.process().socket();
+        let (p, socket) = (self.process(), self.process().socket());
         record!(message(socket, &[1u8], true));
-        wire::send(socket, &[1])?;
+        p.in_step(wire::send(socket, &[1]))?;
         record!(shared(socket, self.shared(), self.bytes));
-        os::send_mapping(socket, self.shm, self.done_event)?;
-        expect(self.process().receive(socket)?)?;
-        Ok(())
+        os::send_mapping(socket, self.shm, self.done_event).map_err(|e| p.lost(&e))?; // the worker waits for it
+        expect(p.in_step(p.receive(socket))?).map(|_| ())
     }
     fn release(&self) {
         os::unblock(self.shm, self.shared.cast(), self.bytes, self.done_event);
@@ -852,17 +853,17 @@ impl Node {
         if !self.effects {
             return Err("Plugin has no native effect contexts".into());
         }
-        let _lock = self.control_for()?;
+        let control = self.control_for()?;
         let p = self.process();
         p.ctl().making = Arc::as_ptr(&self.engine);
         let made = (|| {
             let r = self.ask(&self.header(wire::CREATE_EFFECT_CONTEXT))?;
             let context = Node::attach(self.owner().clone(), r, self.engine.clone(), false, self.member.clone())?;
-            p.fit_limit(false)?;
-            Ok(context)
+            Ok((p.fit_limit(false), context))
         })();
         p.ctl().making = std::ptr::null();
-        made
+        drop(control); // which the context's drop takes, when its limit failed
+        made.and_then(|(fits, context)| fits.map(|()| context))
     }
     pub fn effect_resources(&self) -> R<Option<oscairn_effect_resources_t>> {
         if !self.effects {

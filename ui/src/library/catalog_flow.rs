@@ -533,7 +533,7 @@ impl Screen {
     }
 
     /// An install still running: what has arrived, and Cancel in the top bar.
-    fn progress(&mut self, what: &str, job: u64, state: &Value) {
+    pub(super) fn progress(&mut self, what: &str, job: u64, state: &Value) {
         if state["progress"].is_object() {
             self.installing = Some(job);
         }

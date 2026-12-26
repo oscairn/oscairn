@@ -187,8 +187,6 @@ on the way and nothing allocated; then saved and loaded, the lane taken away, a 
 
 ## Open questions
 
-- A lane that moves the plugin whose sound it follows (an envelope follower on its own part's synth, which the MODX has).
-  Within a block that is a loop, so it is refused; it would need the lane's events a fixed time late, whatever the block size.
 - Should the header be licensed permissively (MIT) so other hosts and plugins can adopt it?
   It is AGPL-3.0-or-later like the rest of the repo for now.
 - Whether to propose it to the CLAP project as a draft extension, and how it should relate to

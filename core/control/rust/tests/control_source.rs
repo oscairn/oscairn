@@ -307,7 +307,8 @@ fn an_lfo_modulates_at_every_point() -> Res {
 }
 
 /// The envelope follower's lane (plugins/envelope-follower) through a control moves B's gain with the loudness of A's sound, in
-/// A's chain or at the end of a wire of its own, every sample checked against the sound played; and never A's own.
+/// A's chain or at the end of a wire of its own, every sample checked against the sound played. A's own gain, 512 samples
+/// late, is `a_follower_moves_the_synth_it_follows`'s (#890).
 #[test]
 fn a_follower_moves_one_sound_with_another() -> Res {
     let Some([follower, fixture]) = fixtures(["OSCAIRN_TEST_ENVELOPE_FOLLOWER", "OSCAIRN_TEST_FIXTURE_V1"]) else { return Ok(()) };
@@ -330,7 +331,6 @@ fn a_follower_moves_one_sound_with_another() -> Res {
             let control = s.add_macro("Loudness", 0)?;
             s.set_macro_targets(control, &[gain_of(b, 0.2, 0.6, false)])?;
             s.set_macro_source(control, f, 0)?;
-            assert!(s.set_macro_targets(control, &[gain_of(a, 0.2, 0.6, false)]).is_err(), "{what}: a follower moving the sound it follows");
             s.commit()?;
             let (mut at, mut level, mut value, mut least, mut most) = (0, 0.0f64, 0.0f64, 1.0f64, 0.0f64);
             for gain in [0.5, 0.01, 0.9] {

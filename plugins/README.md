@@ -251,8 +251,8 @@ source ([RFC 0011](../docs/rfcs/0011-performance-ui-and-editors.md#the-control-t
 - **Following a part, a bus or an audio input:** put it at that place in the chain, or wire the sound
   to it and leave its output unconnected.
 - **It hears what reaches it**: a follower in a part's chain is before the part's fader.
-- **Not what is before it.** A lane cannot move a plugin whose sound it follows: that is a loop, and the
-  host refuses it. Effects after it in the chain, and other parts, are fine.
+- **What is before it, late.** A lane that moves a plugin whose sound it follows reaches it 512 samples
+  late, whatever the block size (#890). Effects after it in the chain, and other parts, are moved at once.
 
 | Parameter ID | Control | Values | Default | |
 | --- | --- | --- | --- | --- |

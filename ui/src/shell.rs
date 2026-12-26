@@ -91,8 +91,8 @@ pub enum Request {
     RecordDo(&'static str),
     /// Something done from quick settings: only a refusal is said.
     Quick,
-    /// edit.history, edit.undo, edit.redo: what undo and redo would now do.
-    History,
+    /// What undo and redo would now do: edit.undo or edit.redo, pressed (true), or edit.history, read (false).
+    History(bool),
     /// library.save, from the top bar.
     Save,
     /// performance.info, asked when the window is closed: are there unsaved changes to ask about.
@@ -255,8 +255,11 @@ pub struct App {
     /// An ask for what undo names was dropped while one was out: asked again when it answers.
     history_again: bool,
     flush: slint::Timer,
-    /// performance.info and graph.get refused while the engine was busy: asked again at the next meters.
+    /// performance.info, graph.get or edit.history refused while the engine was busy: asked again at the next meters, or once
+    /// the engine says it is over.
     stale: bool,
+    /// Other reads and this UI's setup refused as busy (#920): asked again once the engine says it is over (`busy_over`).
+    refused: Vec<Request>,
     watchdog: slint::Timer,
     /// What the player waits on, and what is wrong (wait_glue.rs).
     wait: wait_glue::Wait,
@@ -810,6 +813,7 @@ pub fn start(id: usize, ui: &Shell, socket: PathBuf, profile: &Profile, post: im
             retro: 0.,
             flush: slint::Timer::default(),
             stale: false,
+            refused: Vec::new(),
             watchdog: slint::Timer::default(),
             wait: wait_glue::Wait::default(),
             screen: Screen::Home,
@@ -1171,11 +1175,34 @@ impl App {
         let same = std::mem::discriminant(&request);
         if self.client.waiting(|r| std::mem::discriminant(r) == same).is_none() {
             self.send(request, method, json!({}));
-        } else if matches!(request, Request::History) {
+        } else if matches!(request, Request::History(_)) {
             // What undo names changed while the answer to an earlier ask was on its way: that answer may predate it, so
             // the answer asks again (an edit that is two steps, a drag, is the case).
             self.history_again = true;
         }
+    }
+
+    /// Asks what connecting asks, or what a busy engine refused (`refused`), again.
+    fn ask_setup(&mut self, request: Request) {
+        let (method, params) = match request {
+            Request::Shell => {
+                let Some(bytes) = self.memory_override.or_else(resident_bytes) else { return };
+                #[cfg(target_os = "linux")]
+                crate::apps::host::protect_shell(bytes);
+                ("memory.shell", json!({ "bytes": bytes }))
+            }
+            Request::Reopen => ("performance.reopen", json!({})),
+            Request::Library(sounds) => ("library.query", json!({"kind": if sounds { "sound" } else { "performance" }, "limit": 1})),
+            Request::Front => {
+                self.front = None;
+                return self.front(crate::windows::app_of(self.screen));
+            }
+            Request::Memory => return self.ask(request, "memory.state"),
+            Request::Transport => return self.ask(request, "transport.get"),
+            Request::Record => return self.ask(request, "record.get"),
+            _ => return,
+        };
+        self.send(request, method, params);
     }
 
     fn watch(&mut self) {
@@ -1187,6 +1214,7 @@ impl App {
         match event {
             Event::Connected => {
                 self.connection(None);
+                self.refused.clear();
                 self.last_meters = None;
                 self.last_status = None;
                 self.last_other = None;
@@ -1219,18 +1247,14 @@ impl App {
                 self.front(crate::windows::app_of(self.screen));
                 // The session's setup is the engine's, from the profile (docs/rust-ui.md, "Session
                 // setup"); only this UI's own memory is the UI's to send.
-                if let Some(bytes) = self.memory_override.or_else(resident_bytes) {
-                    #[cfg(target_os = "linux")]
-                    crate::apps::host::protect_shell(bytes);
-                    self.send(Request::Shell, "memory.shell", json!({ "bytes": bytes }));
-                }
+                self.ask_setup(Request::Shell);
                 // The Settings window opens no Performance: the main window's is the one.
                 if self.id == 0 {
-                    self.send(Request::Reopen, "performance.reopen", json!({}));
+                    self.ask_setup(Request::Reopen);
                 }
                 self.ask_performance();
-                self.send(Request::Library(false), "library.query", json!({"kind": "performance", "limit": 1}));
-                self.send(Request::Library(true), "library.query", json!({"kind": "sound", "limit": 1}));
+                self.ask_setup(Request::Library(false));
+                self.ask_setup(Request::Library(true));
                 self.send(Request::LibraryApp(library::Request::Plugins), "packages.installed", json!({}));
                 self.on_library(library::Screen::ask_audition);
                 self.on_setlist(setlist::Screen::connected);
@@ -1238,7 +1262,7 @@ impl App {
                     self.on_library(library::Screen::connected);
                 }
                 if has_actions(self.screen) {
-                    self.ask(Request::History, "edit.history");
+                    self.ask(Request::History(false), "edit.history");
                 }
                 self.play_params = false; // a new connection follows nothing yet
                 self.follow_play_params();
@@ -1287,7 +1311,7 @@ impl App {
                     }
                     self.on_library(library::Screen::changed);
                     if has_actions(self.screen) {
-                        self.ask(Request::History, "edit.history"); // an edit: what undo names changed
+                        self.ask(Request::History(false), "edit.history"); // an edit: what undo names changed
                     }
                 }
                 "session.resync" if self.screen == Screen::Params => {
@@ -1308,7 +1332,7 @@ impl App {
                     // follows it: what undo names is asked here.
                     let set = params["changes"].as_array().is_some_and(|c| c.iter().any(|c| c["source"] == "control" && c["kind"] == "value"));
                     if set && has_actions(self.screen) {
-                        self.ask(Request::History, "edit.history");
+                        self.ask(Request::History(false), "edit.history");
                     }
                 }
                 "controls.changed" => {
@@ -1317,7 +1341,7 @@ impl App {
                     // with no graph.changed: what undo names is asked here.
                     let moved = ["parts", "master"].iter().any(|k| params[k].as_array().is_some_and(|a| !a.is_empty()) || params[k].is_object());
                     if moved && has_actions(self.screen) {
-                        self.ask(Request::History, "edit.history");
+                        self.ask(Request::History(false), "edit.history");
                     }
                     self.master_moved(&params["master"]);
                     self.on_play(|p| p.controls(&params));
@@ -1390,7 +1414,7 @@ impl App {
         self.ask(Request::Info, "performance.info");
         self.ask(Request::Graph, "graph.get");
         if has_actions(self.screen) {
-            self.ask(Request::History, "edit.history");
+            self.ask(Request::History(false), "edit.history");
         }
     }
 
@@ -1630,7 +1654,7 @@ impl App {
                     self.on_library(|l| l.set_chosen(id, sha256, filter_value));
                 }
                 if set && has_actions(self.screen) {
-                    self.ask(Request::History, "edit.history");
+                    self.ask(Request::History(false), "edit.history");
                 }
                 return;
             }
@@ -1679,8 +1703,16 @@ impl App {
         let r = match result {
             Ok(r) => r,
             Err(e) => {
-                if e.code == BUSY && matches!(request, Request::Info | Request::Graph) {
-                    self.stale = true;
+                // Nothing the player did: no message, asked again when the engine says it is over (#920).
+                if e.code == BUSY {
+                    match request {
+                        Request::Info | Request::Graph | Request::History(false) => {
+                            self.stale = true;
+                            return;
+                        }
+                        Request::Shell | Request::Reopen | Request::Library(_) | Request::Front | Request::Memory | Request::Transport | Request::Record => return self.refused.push(request),
+                        _ => {}
+                    }
                 }
                 if matches!(request, Request::Save) && self.quit == Quit::Saving {
                     self.quit = Quit::Idle; // a failed save keeps the window, one the connection dropped under too
@@ -1695,7 +1727,7 @@ impl App {
                         self.ask(Request::Record, "record.get");
                     }
                     Request::Switcher(_) if e.code != 0 => self.say(&crate::client::refusal(&e)),
-                    Request::History | Request::Quick if e.code != 0 => self.say(&crate::client::refusal(&e)),
+                    Request::History(_) | Request::Quick if e.code != 0 => self.say(&crate::client::refusal(&e)),
                     Request::Reload | Request::ReloadCheck | Request::RecallCheck(_) if e.code != 0 => self.say(&crate::client::refusal(&e)),
                     Request::Reopen if e.code != 0 => eprintln!("oscairn-ui: performance.reopen: {}", e.message),
                     Request::Shell if e.code != 0 => eprintln!("oscairn-ui: memory.shell: {}", e.message),
@@ -1705,11 +1737,11 @@ impl App {
             }
         };
         match request {
-            Request::History => {
+            Request::History(_) => {
                 self.history = topbar::History::read(&r);
                 self.show_bar();
                 if std::mem::take(&mut self.history_again) {
-                    self.ask(Request::History, "edit.history");
+                    self.ask(Request::History(false), "edit.history");
                 }
             }
             Request::Save => {
@@ -2617,7 +2649,7 @@ impl App {
         match what {
             topbar::Do::Undo | topbar::Do::Redo => {
                 let method = if what == topbar::Do::Undo { "edit.undo" } else { "edit.redo" };
-                self.send(Request::History, method, json!({}));
+                self.send(Request::History(true), method, json!({}));
                 // The values of a plugin page shown are read again behind it (in order on the same connection).
                 if self.screen == Screen::Params {
                     self.on_params(|p| p.values_again());
@@ -3949,7 +3981,7 @@ impl App {
         }
         self.show_bar();
         if has_actions(screen) {
-            self.ask(Request::History, "edit.history");
+            self.ask(Request::History(false), "edit.history");
         }
         // An app window hidden stops following the status (up to four a second), and follows it again when shown.
         if self.id != 0 && (was == Screen::Home) != (screen == Screen::Home) {

@@ -743,8 +743,10 @@ of the local server's own answers everyone else until it is done:
 - A client connecting meanwhile is accepted and answered as any other (its `session.hello`
   runs), and a client that leaves gives up its place at once, so connecting again and again
   during a load never finds the server full of clients already gone.
-- `session.status`, `parts.meters`, `wires.meters`, `notes.send`, `notes.panic`, `subscribe`
-  and `unsubscribe` run while the load is creating a plugin instance of its own or restoring
+- `subscribe` and `unsubscribe` run as ever too, as they change only the connection's own state:
+  never refused as busy. What the long request changes after them is heard once it ends (a load's
+  `graph.changed`, the `status`).
+- `session.status`, `parts.meters`, `wires.meters`, `notes.send` and `notes.panic` run while the load is creating a plugin instance of its own or restoring
   that new instance's state (most of a load that opens new instances), and act on the
   Performance playing, never the one being read: a note played during a load plays the open
   Performance until the new one is published. Outside those

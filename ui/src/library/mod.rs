@@ -1172,6 +1172,20 @@ impl Screen {
 
     /// An answer. True when the Performance changed under the screen (the shell reads it again).
     pub fn reply(&mut self, request: Request, result: Result<Value, Error>) -> bool {
+        // What the screen reads by itself, refused as busy, is no message: asked again in a moment, as the list below (#920).
+        if result.as_ref().is_err_and(|e| e.code == BUSY) {
+            let method = match request {
+                Request::Libraries => "library.libraries",
+                Request::Plugins => "packages.installed",
+                Request::Setup => "packages.preinstalled",
+                Request::Audition(open::Aud::Get) => "audition.get",
+                _ => "",
+            };
+            if !method.is_empty() {
+                self.push_after(Duration::from_millis(500), request, method, json!({}));
+                return false;
+            }
+        }
         let changed = match request {
             Request::Query(generation) => {
                 match result {

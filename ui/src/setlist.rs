@@ -256,6 +256,8 @@ pub struct Screen {
     ahead: ahead::Ahead,
     /// A load the engine refused as busy is to be asked again after `BUSY_RETRY` (the shell sets the timer).
     retry_wanted: bool,
+    /// The lists were refused as busy: read again once the engine says it is over.
+    reread_wanted: bool,
     stops: Rc<VecModel<BarStop>>,
     rows: Rc<VecModel<SlotData>>,
     state_file: Option<PathBuf>,
@@ -377,6 +379,7 @@ impl Screen {
             bank_next: false,
             ahead: ahead::Ahead::default(),
             retry_wanted: false,
+            reread_wanted: false,
             stops,
             rows,
             state_file,
@@ -397,6 +400,7 @@ impl Screen {
         self.opening = false;
         self.queued = None;
         self.retry_wanted = false;
+        self.reread_wanted = false;
         self.ahead_connected();
         self.reread();
     }
@@ -518,6 +522,7 @@ impl Screen {
                         }
                     }
                     Request::Warmth(_) => {} // the marks stay as they were
+                    Request::Setlists | Request::Performances if e.code == crate::client::BUSY => self.reread_wanted = true,
                     _ => {
                         self.pending = None;
                         self.focus = None;
@@ -610,6 +615,13 @@ impl Screen {
     /// Whether a busy load is to be asked again in `BUSY_RETRY` (taken: the shell sets the timer).
     pub fn take_retry(&mut self) -> bool {
         std::mem::take(&mut self.retry_wanted)
+    }
+
+    /// The engine's long request is over: the lists it refused meanwhile are read.
+    pub fn busy_over(&mut self) {
+        if std::mem::take(&mut self.reread_wanted) {
+            self.reread();
+        }
     }
 
     /// The timer: the load the engine refused is asked again, or the slot chosen since.

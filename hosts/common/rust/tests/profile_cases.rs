@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // The hand-picked mistakes of hosts/common/tests/profile.cpp on the shipped FANTOM-07 profile: each one changed on its own is refused,
-// and the unchanged profile, and the changes that are allowed, are read. (The generic mistakes are in profile_differential.rs.)
+// and the unchanged profile, and the changes that are allowed, are read.
 use oscairn_audio_host::channel_map::AudioConfiguration;
 use oscairn_hosts_common::profile::Profile;
 use oscairn_hosts_common::session_setup::apply_device_profile;
@@ -47,6 +47,46 @@ fn each_hand_picked_mistake_in_the_fantom_07_profile_is_refused() {
     ];
     for (from, to) in mistakes {
         assert!(Profile::parse(&changed(from, to)).is_err(), "{from} -> {to} is read");
+    }
+}
+
+/// Every section and field at once (full.json), at the last value its 4 cores and 4096 MiB allow and the first past them.
+#[test]
+fn limits_across_sections_are_kept() {
+    let full = include_str!("full.json");
+    for (from, last, past) in [
+        ("\"realtimeCores\": 2", "\"realtimeCores\": 4", "\"realtimeCores\": 5"),
+        ("\"audioThreadCores\": [1, 2]", "\"audioThreadCores\": [1, 3]", "\"audioThreadCores\": [1, 4]"),
+        ("\"engineAudioCores\": [3]", "\"engineAudioCores\": [0]", "\"engineAudioCores\": [4]"),
+        ("\"workerAudioCores\": [0, 1]", "\"workerAudioCores\": [0, 3]", "\"workerAudioCores\": [0, 4]"),
+        ("\"performanceMemory\": 900", "\"performanceMemory\": 3796", "\"performanceMemory\": 3797"),
+        ("\"frameRate\": 30", "\"frameRate\": 30, \"subWindows\": \"small\"", "\"frameRate\": 30, \"subWindows\": \"huge\""),
+    ] {
+        assert!(full.contains(from), "{from}");
+        assert!(Profile::parse(&full.replacen(from, last, 1)).is_ok(), "{last} is refused");
+        assert!(Profile::parse(&full.replacen(from, past, 1)).is_err(), "{past} is read");
+    }
+}
+
+/// Cut off anywhere, or with any one value of another kind, a profile is refused, never a panic.
+#[test]
+fn a_damaged_profile_is_no_panic() {
+    let full = include_str!("full.json");
+    for (at, _) in full.char_indices() {
+        assert!(Profile::parse(&full[..at]).is_err(), "cut at {at}");
+    }
+    for (at, _) in full.match_indices(": ") {
+        for value in ["null, \"x\": ", "-1, \"x\": ", "1e300, \"x\": ", "\"a\\u0000b\", \"x\": ", "[[]], \"x\": ", "{}, \"x\": "] {
+            // The old value goes to x, which is no field.
+            assert!(Profile::parse(&format!("{}: {value}{}", &full[..at], &full[at + 2..])).is_err(), "{value} at {at}");
+        }
+    }
+}
+
+#[test]
+fn every_built_in_profile_is_read() {
+    for (id, json) in oscairn_audio_host::profile::BUILT_INS {
+        assert_eq!(Profile::parse(json).map(|p| p.base.id).as_deref(), Ok(*id));
     }
 }
 

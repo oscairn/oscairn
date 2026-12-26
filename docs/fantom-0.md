@@ -1335,7 +1335,7 @@ Linux from `argv[0]` against the working directory, so the app started by its ba
 machine's path compiled in as the last resort. It now reads Linux's own record of it
 (`/proc/self/exe`, [executable.rs](../hosts/common/rust/src/executable.rs)), which in the chroot is
 `/usr/bin/Oscairn`, so it finds `/usr/bin/oscairn-engine` and `/usr/lib/clap` however it is
-started (`executable_file.rs` in `common-rust-differential` starts a program by its bare name from `/`). The start script
+started (`executable_file.rs` in `engine-shell-rust` starts a program by its bare name from `/`). The start script
 still gives the full path and `--plugins /usr/lib/clap`.
 
 ### The map

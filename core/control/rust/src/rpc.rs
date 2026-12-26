@@ -673,7 +673,16 @@ fn invoke(session: &mut Session, client: &mut JsonRpc, relay: Option<&mut (dyn A
             backup(method, params)
         }
         "graph.get" => {
-            fields(p, &[])?;
+            fields(p, &["saved"])?;
+            if p.member("saved").is_some() && boolean(p.member("saved"))? {
+                let saved = session.saved_graph();
+                return Ok(format!(
+                    r#"{{"parts":{},"wires":{},"disabled":{}}}"#,
+                    join(&saved.parts.iter().map(part_json).collect::<Vec<_>>()),
+                    join(&saved.wires.iter().map(wire_json).collect::<Vec<_>>()),
+                    join(&saved.disabled.iter().map(u32::to_string).collect::<Vec<_>>())
+                ));
+            }
             Ok(graph_json(session))
         }
         "effects.create" => {

@@ -242,7 +242,7 @@ fn settings(ui: &Shell, cpu: Show, ram: Show) {
 fn a_text_that_stood_still_repaints_after_many_others_changed() {
     let mut s = Screen::new();
     let ui = s.ui.clone_strong();
-    ui.set_screen(4);
+    ui.set_screen(5);
     let part = ui.global::<crate::PartState>();
     part.set_message("Before".into());
     s.frame();
@@ -2141,7 +2141,7 @@ fn the_engine_is_told_which_app_is_in_front() {
     let mut f = Fixture::new("front");
     f.engine.answer(); // session.hello
     f.pump();
-    for screen in [Screen::Library, Screen::Settings, Screen::Setlist, Screen::Setlist, Screen::Play, Screen::Part] {
+    for screen in [Screen::Library, Screen::Settings, Screen::Setlist, Screen::Setlist, Screen::Play, Screen::Params] {
         shell::goto(screen);
         f.drain();
         while let Some(r) = f.engine.try_request(std::time::Duration::from_millis(30)) {

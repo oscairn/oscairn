@@ -131,7 +131,6 @@ fn each_screen_names_what_its_knobs_do_at_both_placements() {
     for (screen, want) in [
         (S::Home, ["↔", "↔"]),
         (S::Setlist, ["↔", ""]), // no setlist is open: only the bar over it moves
-        (S::Part, ["", ""]),     // no part is chosen
         (S::Chain, ["↕", ""]),
         (S::Parts, ["↔", "↕"]),
         (S::Mixer, ["↔", "↕"]),

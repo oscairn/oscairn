@@ -359,7 +359,7 @@ pub struct Screen {
     /// The host's own page (the PART page, #531): its parameters, values and texts are given whole (`local`), nothing is
     /// asked of the engine, and its pages are tabs along the bottom.
     local: bool,
-    /// The host page's parameters that differ from their reference (the part's sound): its edited marks.
+    /// The host page's parameters that differ from their reference (the last save, the part's sound): its edited marks.
     edited: std::collections::HashSet<u32>,
     /// What each item picker of the layout plays (`assets.chosen`), and the picker a press opened, for the shell to show.
     chosen: Vec<Chosen>,
@@ -1905,7 +1905,9 @@ impl Screen {
             // values have no plugin default to differ from: it says which differ from their reference (#531).
             default: if is_stop || t.param >= self.own {
                 false
-            } else if self.local { self.edited.contains(&p.id) } else { differs_from_default(p, v) || (t.control == Control::Range && self.high(p).is_some_and(|h| differs_from_default(h, self.value(h)))) },
+            } else if self.local {
+                self.edited.contains(&p.id) || (t.control == Control::Range && self.high(p).is_some_and(|h| self.edited.contains(&h.id)))
+            } else { differs_from_default(p, v) || (t.control == Control::Range && self.high(p).is_some_and(|h| differs_from_default(h, self.value(h)))) },
             // A physical control waiting to pick this parameter up: where it sits, on the value's scale.
             ghost: if is_stop { -1. } else { self.waiting.iter().find(|w| w.0 == self.node && w.1 == p.id).map_or(-1., |w| w.2 as f32) },
             modulated: self.modulated_by(t).into(),

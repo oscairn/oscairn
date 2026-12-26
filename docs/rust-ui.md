@@ -704,56 +704,32 @@ a panel under it for what is chosen.
 
 ## Part
 
-`part.rs` and `slint/part.slint`: the JUCE Part page (PartsView.cpp, PartsModel.cpp's `partFields`)
-for one part, opened from Play by selecting it (a press on it, a tap on its name) or from the Parts
-list. Back returns to the one it was opened from; Play's Cancel goes to where Play was opened from.
+`part.rs` and `part/page.rs`: one part's settings (PartsModel.cpp's `partFields` in the JUCE app), shown as Part Edit's
+PART page (below), opened from Play by selecting the part (a press on it, a tap on its name), from the Parts list or
+from Routing. Back returns to the one it was opened from. The page is the parameter page's (`params.rs`) over a layout
+file, `layouts/part.json`, and a parameter list the UI makes itself; there is no other list of a part's settings.
 
-- **Settings** (a list with a border cursor, a view of as many rows as fit): Level (dB), Pan, Mute,
-  Solo; for a part that plays notes also "Plays from" (the devices, below), Lowest key, Highest
-  key, Transpose (+-24, as the JUCE slider), and the Sustain, Sostenuto and Soft pedal each: Every
-  pedal, None, or Its devices' pedals (the JUCE page has one setting for sustain and sostenuto
-  together; here the three are apart, as `receive` has them). A bus or an audio part has the first
-  four only. The last row hands over (below). Read only beside it: the sound (the first Instrument,
-  and the library Sound it came from, "edited" when changed), its engine (the plugin), where it
-  plays, its sends with their levels, its insert effects (each chain node but that instrument, "off"
-  when switched off). It shows what fits; the right knob (pane 1) or the panel's arrows scroll it a view at a time.
-- **Without touch:** the left knob (E1) or the dial moves the cursor (E6 scrolls the panel); a press on a value starts
-  changing it (the row turns accent) and the dial then changes it, each step sent at once (level a
-  fiftieth of the fader's travel through the JUCE skew, pan 0.05, keys and transpose a semitone,
-  a pedal one choice); a press or Cancel ends the change. A press on Mute or Solo toggles it. A
-  press on "Plays from" opens the devices list (Any, Built in, All external, All USB, Network, then
-  each input of `session.status`), where a press ticks or unticks (Any clears), as the JUCE menu;
-  Cancel closes it. Cancel otherwise: ends a change, then drops the cursor, then goes back. Keys:
-  Up and Down move the cursor, Left and Right change the value, Return and Escape.
-- **Touch:** a tap on a row is a press; the - and + beside a value step it; Back at the top left.
-- **Requests:** only existing ones. `parts.level` (level and mute), `parts.pan`, `parts.solo`, and
-  `parts.input` for the devices, the first zone's keys and transpose and the `receive` of each
-  pedal, sent with the part's input as `graph.get` gave it and the one setting changed (a zone
-  that passes everything is dropped and the highest key never goes under the lowest, as the JUCE
-  `setZone`; a pedal at `all` is left out, as a save writes it). From the engine: `graph.get`
-  (the shell's), `controls.changed` while Play or Part is shown (one subscription across both),
-  `session.status` once on opening and its notifications (the inputs). A refusal is said and the
-  graph asked again. The engine core's note router delivers each part's pedals by `receive`
-  (`NoteZones::takesPedal`), so the pedal rows are heard.
-- **Also here** (from the JUCE `partFields`): Input channel (any, 1 to 16; "Several channels" is
-  shown, not picked), Lowest and Highest velocity (0 to 127), Notes at once, Reserved notes (within
-  the limit), Priority (0 to 10), Plays to (Main or a bus), MIDI out (a list of the outputs: Off,
-  each output of `session.status`, rules whose output is not connected) and its channel, a Send to
-  each bus (0 removes it), Name (a press opens the on-screen keyboard, `keyboard.rs`), and Remove
-  part (a second press removes it and goes back to Play). Requests: `parts.input`, `parts.midiOut`,
-  `parts.output`, `parts.send`, `parts.name`, `parts.remove`. Every edit the engine stages (those
-  and the input, the devices, keys, transpose and pedals before them) is followed by `graph.commit`,
-  as each JUCE setter commits: before this the Part screen sent `parts.input` alone, which the
-  engine only stages, so those edits were not compiled until something else committed. Level,
-  pan, mute and solo are live and are not committed.
+- **Settings:** the name, power, Mute, Solo, the sound with Load and Save, Insert effects, Level, Pan, the key and
+  velocity ranges (or a lane for each zone), Transpose and Octave, the screen keys and Remove part (a second press
+  removes it); the devices and channel it plays from, its key input, what it receives and its pedals; where it plays to,
+  its sends and MIDI out; its voices and its key. A bus or an audio part leaves out what is for notes.
+- **Without touch:** as every parameter page: the dial walks the settings, a press starts or ends a change, Cancel ends
+  it, then goes back to the column.
+- **Requests:** `parts.level` (level and mute), `parts.pan`, `parts.solo`, and `parts.input` for the devices, channel,
+  keys, transpose, velocities, voices and the `receive` of each class, sent with the part's input as `graph.get` gave it
+  and the one setting changed (a zone that passes everything is dropped and the highest key never goes under the
+  lowest, as the JUCE `setZone`; a class at `all` is left out, as a save writes it); `parts.lane`, `parts.midiOut`,
+  `parts.output`, `parts.send`, `parts.name`, `parts.remove`, `wires.enable`, `graph.enable` and `harmony.set`. What the
+  engine stages is followed by `graph.commit`; level, pan, mute and solo are live and are not. From the engine:
+  `graph.get`, `controls.changed`, `session.status` (the inputs and outputs) and `harmony.get`. A refusal is said and the
+  graph asked again.
+- **Edited marks:** a setting that differs from the Performance as last saved or opened has the parameter pages' edited
+  mark. The reference is `graph.get` with `saved`, asked as the page opens and whenever the graph is; the sound is marked
+  by the part's `from.modified`. A part added since the save has no reference and no marks but the sound's.
 - **Key** (the JUCE app had no control for it; RFC 0033, `harmony.get` and `harmony.set`, asked on
   opening): the part follows the Performance's key (shown named, "Performance's (D Minor)") or has a
-  root of its own, the dial stepping from "Performance's" through C to B; with a key of its own a
-  Scale row steps through the scales' names (a scale with no name shows as "Custom (0 2 7)"). Each step
-  is `harmony.set` with the part, then `graph.commit`.
-- **Still handed over:** nothing in this screen: the handover row is gone. Not yet built here (the
-  checklist is ui/PERFORMANCE-APP.md): splits and lanes, scenes editing, the knob row and Learn,
-  Controls, Mixer and Routing (the Parts list has their buttons, disabled, saying so).
+  root of its own; with a key of its own a Scale list has the scales' names (a scale with no name shows as
+  "Custom (0 2 7)"). Each is `harmony.set` with the part, then `graph.commit`.
 
 ### Part Edit (#531)
 
@@ -770,7 +746,7 @@ stripe has the Parts list's chip colors; its dot is filled while it plays. A plu
 line through it, the tile dimmed and "Bypassed · passes through" at the top of its pane; silent off (`silent`) is a
 red square, the tile outlined in the danger color and "Off · silent" there. An engine that sends no `offMode` (main)
 says only `enabled`, and every off plugin is drawn bypassed, which is what it does in a chain. PART and a send show
-the Part screen in the pane, a plugin its parameter page; "+ Add" opens the Add menu. The part opens with PART chosen
+the PART page in the pane, a plugin its parameter page; "+ Add" opens the Add menu. The part opens with PART chosen
 and the dial in its settings; Back goes from the pane to the column (the dial then walks the tiles, the pane
 following, and Confirm goes back in), and from the column to where the part was opened from. The bar's Move up and
 Move down (in More where the bar folds) move the chosen plugin one place along its chain: `parts.move` (with the split
@@ -803,8 +779,8 @@ keeps the margin, and a bar docked to its bottom spans its full width. Tests: `s
 
 ### Insert chain, parameter pages and the sound chooser
 
-Three screens opened from the Part screen's "Insert effects", "Sound" rows and a plugin's
-"Parameters" action, sharing the Part component through `browser.rs` (the list, its cursor and the
+Three screens opened from the PART page's "Insert effects" and "Load sound" and a plugin's
+"Parameters" action, sharing the list component (`slint/part.slint`) through `browser.rs` (the list, its cursor and the
 panel; `Nav` turns an action into a press, a dial step, the right knob or back). Their tests are
 `src/tests/pages.rs` and `shellpages.rs`.
 
@@ -873,7 +849,7 @@ panel; `Nav` turns an action into a press, a dial step, the right knob or back).
 
 ### Playing keyboard
 
-`src/piano.rs`, opened from the Part screen's "Keyboard" row (not shown where the profile's `onScreenKeyboard` is false). It plays as the input that plays the part (`notes.send` with `input`; the built-in keys when none), keeps the JUCE KeyboardWindow's behaviors (computer keys from middle C, Z and X, Fixed, Sustain, bands per part, the input's held keys lit from `status`'s `heldNotes`, closing with its input) and lays out two octaves and the next C for the touch screen. Without touch: left knob the octave, right knob or dial the cursor over keys then the header buttons, press plays or acts, Cancel drops the cursor then closes. Multi-touch chords on the real display are unverified.
+`src/piano.rs`, opened from the PART page's "Play on the screen keys" (not shown where the profile's `onScreenKeyboard` is false). It plays as the input that plays the part (`notes.send` with `input`; the built-in keys when none), keeps the JUCE KeyboardWindow's behaviors (computer keys from middle C, Z and X, Fixed, Sustain, bands per part, the input's held keys lit from `status`'s `heldNotes`, closing with its input) and lays out two octaves and the next C for the touch screen. Without touch: left knob the octave, right knob or dial the cursor over keys then the header buttons, press plays or acts, Cancel drops the cursor then closes. Multi-touch chords on the real display are unverified.
 
 ### Text entry
 
@@ -942,7 +918,7 @@ window at both placements, a parameter page's name and live value, a layout file
 The Library app (`ui/src/library/`, `ui/slint/library.slint`, `ui/LIBRARY-APP.md` is the checklist, 45 rows) is ported
 whole and **Home's tile opens it** (the JUCE Library app and the `OSCAIRN_UI_LIBRARY=0` fallback to it were removed, #285). All 45 rows are built (43 ticked, 2 n/a). The first cut:
 
-- **The screen** is the shared list screen (`browser.rs`, the Part screen's component) under one row below the top bar: the
+- **The screen** is the shared list screen (`browser.rs`) under one row below the top bar: the
   kinds (Performances, Sounds, Setlists) as the shared tab family in a strip, the search box (a tap or a press asks for the text on the
   keyboard; the text shows in the box; its cross takes it away; the engine's own match narrows the list and the line under it counts
   the matches) and, at the right, the button that shows the panel. Under the row, the **sidebar** at the left (`slint/library.slint`,

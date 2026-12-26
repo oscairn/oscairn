@@ -23,10 +23,7 @@ impl App {
     pub(super) fn edit_open(&mut self, id: u32) {
         self.edit.open(id, &self.last_graph, None);
         self.edit.pane = true;
-        self.on_part(|p| {
-            p.open(id);
-            p.hidden(); // the part's settings are the PART page's, not the list's
-        });
+        self.on_part(|p| p.open(id));
         self.edit_part_page();
         self.edit_shown();
     }
@@ -34,7 +31,7 @@ impl App {
     /// The PART page (#531): the part's settings drawn from the host's layout file by the plugin pages' renderer, its
     /// values the part's (part/page.rs), with the devices and the keys it lists asked for.
     fn edit_part_page(&mut self) {
-        self.params_from = Screen::Part;
+        self.params_from = Screen::Params;
         self.params.open_local("PART", crate::part::PAGE_LAYOUT);
         self.send(Request::Part(part::Request::Status), "session.status", json!({}));
         self.send(Request::Part(part::Request::Harmony), "harmony.get", json!({}));
@@ -53,7 +50,7 @@ impl App {
     /// The pane shows the chosen tile's editor: a plugin's page, else the part's settings.
     pub(super) fn edit_show_chosen(&mut self) {
         match self.edit.chosen().cloned() {
-            Some(t) if t.node != 0 => self.open_params(t.node, &t.name, Screen::Part),
+            Some(t) if t.node != 0 => self.open_params(t.node, &t.name, Screen::Params),
             _ if self.screen == Screen::Params && self.params.is_local() => {}
             _ => self.edit_part_page(),
         }
@@ -84,7 +81,7 @@ impl App {
     }
 
     pub(super) fn edit_graph(&mut self) {
-        if self.edit.graph(&self.last_graph) && matches!(self.screen, Screen::Part | Screen::Params) {
+        if self.edit.graph(&self.last_graph) && self.screen == Screen::Params {
             // What "+ Add" added is chosen and its editor opens.
             self.edit.pane = true;
             return self.edit_show_chosen();

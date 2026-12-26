@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Part Edit's chain column (#531): the part's tiles in signal order (PART, its plugins, its sends,
 //! "+ Add"), the one chosen, and whether the dial moves the column's cursor or the pane's. The pane
-//! is the Part screen (part.rs) or a plugin's page (params.rs); the shell switches it (shell/edit_glue.rs).
+//! is the PART page (part/page.rs) or a plugin's page (params.rs); the shell switches it (shell/edit_glue.rs).
 
 use serde_json::{json, Value};
 use slint::{ComponentHandle, Model, ModelRc, VecModel};

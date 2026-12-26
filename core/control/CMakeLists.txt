@@ -56,6 +56,7 @@ if(NOT CMAKE_CROSSCOMPILING)
     endif()
     list(APPEND control_rust_env OSCAIRN_TEST_MEMORY=$<TARGET_FILE:kick-clap-fixture-normal>)
     list(APPEND control_rust_env OSCAIRN_TEST_AUDIO_PORTS=$<$<TARGET_EXISTS:oscairn-audio-fixture>:$<TARGET_FILE:oscairn-audio-fixture>>) # for sidechain.rs
+    list(APPEND control_rust_env OSCAIRN_TEST_LEVEL=$<TARGET_FILE:oscairn-level-fixture>) # for control_source.rs
     list(APPEND control_rust_env OSCAIRN_TEST_HOSTILE_NOTES=$<$<TARGET_EXISTS:oscairn-hostile-notes-fixture>:$<TARGET_FILE:oscairn-hostile-notes-fixture>>) # for hostile_notes.rs
     list(APPEND control_rust_env OSCAIRN_TEST_ARRANGER=$<$<TARGET_EXISTS:oscairn-arranger-fixture>:$<TARGET_FILE:oscairn-arranger-fixture>>) # for arranger.rs
     list(APPEND control_rust_env OSCAIRN_TEST_FIXTURE_V1=$<TARGET_FILE:kick-clap-fixture-normal> OSCAIRN_TEST_FIXTURE_V2=$<TARGET_FILE:kick-clap-fixture-v2> OSCAIRN_TEST_SIGN=${package_sign})

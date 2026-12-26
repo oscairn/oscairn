@@ -14,7 +14,7 @@
 //!
 //! shortcut: no ignored inputs from a host profile yet.
 
-use super::assignments::{resolve_controls, Assignment, AssignmentKind, AssignmentSource, ResolvedControl, ScreenPage};
+use super::assignments::{cc_name, resolve_controls, Assignment, AssignmentKind, AssignmentSource, ResolvedControl, ScreenPage};
 use super::controls::{drive, Destination, Drive, LiveValues, Macro, MacroTarget, TargetKind};
 use super::parts::MidiEndpoint;
 use super::scenes::{Launch, LaneState, Scene, SceneCurve, WireMix, WireRef, ENABLED, MAPPINGS, MIX, MUTES, PARAMETERS};
@@ -696,6 +696,25 @@ impl ControllerMapping {
         let Some(r) = resolved.iter().find(|c| c.control == control) else { return Vec::new() };
         let jump = groups.get(r.group).is_some_and(|g| g.jump);
         self.play(r, false, input, s, value, jump)
+    }
+
+    /// A control change from a controller no profile describes (`control`, its cc_name): a knob or fader, or a button, which
+    /// only what it plays tells. A target with a position follows it as a knob's does; one that is on or off (a mute, a
+    /// bypass, a scene, the transport, panic) is switched as the value passes the middle, so a button presses it and a sweep does so once.
+    fn handle_cc(&mut self, s: &AssignmentSource, part: u32, control: &str, x: f64, value: &dyn Fn(&Assignment) -> f64) -> Vec<Action> {
+        let was = self.places.insert(control.to_owned(), x).is_some_and(|x| x >= 0.5);
+        let mut out = Vec::new();
+        for r in resolve_controls(s, &[], part, &[]).into_iter().filter(|r| r.control == control) {
+            for target in targets_of(&r) {
+                let switched = matches!(target.kind, AssignmentKind::PartMute | AssignmentKind::Bypass | AssignmentKind::Transport | AssignmentKind::Panic) || (target.kind == AssignmentKind::Scene && target.id != 0);
+                if switched && was == (x >= 0.5) {
+                    continue;
+                }
+                let input = ControlInput { kind: if switched { InputKind::Switch } else { InputKind::Absolute }, value: x };
+                out.extend(self.play(&ResolvedControl { target, also: Vec::new(), ..r.clone() }, false, input, s, value, false));
+            }
+        }
+        out
     }
 
     /// ControllerMapping::latest: each continuous target (a parameter, control, part level or send) once, at its last value
@@ -1473,11 +1492,41 @@ impl Session {
         if !self.input_controls() {
             return;
         }
-        let Some(bound) = self.controller.bindings.get(&source).cloned() else { return };
+        let bound = self.controller.bindings.get(&source).cloned().unwrap_or_default();
+        // A controller no profile describes: its control changes are controls by channel and number (not the channel mode
+        // messages, and not an input left out).
+        let cc = match *bytes {
+            [status, number, value, ..]
+                if bound.is_empty()
+                    && status & 0xF0 == 0xB0
+                    && number < 120
+                    && self.midi_inputs.iter().any(|i| i.source == source)
+                    && self.ignored_sources().checked_shr(source.into()).unwrap_or(0) & 1 == 0 =>
+            {
+                Some((cc_name((status & 15) + 1, number), f64::from(value & 0x7F) / 127.0))
+            }
+            _ => None,
+        };
         let reach = Reach { graph: &self.graph, shared: &self.shared, playing: self.shared.status_playing.load(SeqCst) };
         let shared = &self.shared;
         let panic = || super::all_notes_off(shared);
         let c = &mut self.controller;
+        if let Some((control, x)) = cc {
+            let actions = {
+                let ControllerInput { mapping, source, part, values, macros, scene, .. } = &mut *c;
+                mapping.handle_cc(source, *part, &control, x, &|a: &Assignment| value_of(values, macros, *scene, reach.playing, a))
+            };
+            c.mapping.held_back = None;
+            if actions.is_empty() {
+                c.touched = control; // it moved, whatever it plays: Learn takes it
+                c.touches += 1;
+            }
+            for action in actions {
+                if c.play(&reach, &panic, action).is_err() {
+                    return;
+                }
+            }
+        }
         for (device, port) in &bound {
             let actions = {
                 let ControllerInput { mapping, source, groups, part, positions, values, macros, scene, .. } = &mut *c;

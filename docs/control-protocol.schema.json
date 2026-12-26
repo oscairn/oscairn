@@ -7880,7 +7880,7 @@
               "properties": {
                 "control": {
                   "type": "string",
-                  "pattern": "^(knob|fader|button|wheel|strip|jog|pedal|footswitch|aftertouch|breath|lever|joystick|ribbon):[1-9][0-9]{0,2}$"
+                  "pattern": "^((knob|fader|button|wheel|strip|jog|pedal|footswitch|aftertouch|breath|lever|joystick|ribbon):[1-9][0-9]{0,2}|cc:([1-9]|1[0-6]):([0-9]|[1-9][0-9]|1[01][0-9]))$"
                 },
                 "linked": {
                   "type": "boolean",
@@ -7918,7 +7918,7 @@
               "properties": {
                 "control": {
                   "type": "string",
-                  "pattern": "^(button|footswitch):[1-9][0-9]{0,2}$"
+                  "pattern": "^((button|footswitch):[1-9][0-9]{0,2}|cc:([1-9]|1[0-6]):([0-9]|[1-9][0-9]|1[01][0-9]))$"
                 },
                 "latch": {
                   "type": "boolean",
@@ -8091,7 +8091,7 @@
               "properties": {
                 "control": {
                   "type": "string",
-                  "pattern": "^(knob|fader|button|wheel|strip|jog|pedal|footswitch|aftertouch|breath|lever|joystick|ribbon):[1-9][0-9]{0,2}$"
+                  "pattern": "^((knob|fader|button|wheel|strip|jog|pedal|footswitch|aftertouch|breath|lever|joystick|ribbon):[1-9][0-9]{0,2}|cc:([1-9]|1[0-6]):([0-9]|[1-9][0-9]|1[01][0-9]))$"
                 },
                 "kind": {
                   "enum": [

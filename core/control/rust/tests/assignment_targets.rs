@@ -141,7 +141,7 @@ fn what_cannot_be_played_is_refused_and_what_is_gone_falls_through() -> Res {
     let (send, bypass) = (r.send_to_hall(), r.bypass());
     let refused = |s: &mut Session, control: &str, t: Assignment, part: u32| s.assign(control, t, part, false).err().unwrap_or_default();
     let back = Assignment { id: r.hall, param: r.keys, ..send };
-    assert_eq!(refused(&mut r.session, "knob:1", TRANSPORT, 0), "the transport is a button's or footswitch's");
+    assert_eq!(refused(&mut r.session, "knob:1", TRANSPORT, 0), "the transport is a button's, a footswitch's or a cc's");
     assert_eq!(refused(&mut r.session, "knob:1", back, 0), "no such send");
     assert_eq!(refused(&mut r.session, "knob:1", Assignment { id: 99, ..send }, 0), "unknown part");
     assert_eq!(refused(&mut r.session, "button:1", Assignment { node: 99, ..bypass }, 0), "unknown node");
@@ -192,8 +192,8 @@ fn they_are_saved_and_a_damaged_one_is_refused() -> Res {
         (send.as_str(), r#""kind":"sendLevel","id":4000000000,"bus":1"#, "unknown send"),
         (send.as_str(), r#""kind":"sendLevel","id":1"#, "bus"),
         (send.as_str(), r#""kind":"none","id":1"#, "invalid assignment kind"),
-        (send.as_str(), r#""kind":"transport","id":0"#, "transport is a button's or footswitch's"),
-        (r#""kind":"transport","id":0"#, r#""kind":"transport","id":7"#, "transport is a button's or footswitch's"),
+        (send.as_str(), r#""kind":"transport","id":0"#, "transport is a button's, a footswitch's or a cc's"),
+        (r#""kind":"transport","id":0"#, r#""kind":"transport","id":7"#, "transport is a button's, a footswitch's or a cc's"),
         (r#""kind":"bypass","node":"#, r#""kind":"bypass","id":0,"node":"#, "unknown or duplicate field"),
         (r#""kind":"bypass","node":"node-2""#, r#""kind":"bypass","node":"output""#, "invalid assignment"),
     ] {

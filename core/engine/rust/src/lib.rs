@@ -652,8 +652,9 @@ pub unsafe extern "C-unwind" fn rust_core_run_adopt(
 ) {
     // SAFETY: the caller's contract.
     unsafe {
-        let (next, current) = (&mut *next, &*current);
-        next.adopt(current, &mut Routes(()), next.notes.as_ref(), current.notes.as_ref(), slice_mut(midi, 1024), &mut *midi_count, AtomicU64::from_ptr(drops));
+        let (next, current) = (&mut *next, &mut *current);
+        let (notes, old) = (next.notes, current.notes);
+        next.adopt(current, &mut Routes(()), notes.as_ref(), old.as_ref(), slice_mut(midi, 1024), &mut *midi_count, AtomicU64::from_ptr(drops));
         (*next.audio.as_ptr()).lanes.carry(&current.audio.as_ref().lanes);
         if ramp {
             (*next.audio.as_ptr()).carry(current.audio.as_ref(), ramp_frames);

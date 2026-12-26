@@ -351,3 +351,95 @@ fn a_knob_moved_before_it_picks_up_is_the_control_moved_last() -> Res {
     assert!(value(&s).is_some_and(|v| near(v, 64.0 / 127.0)), "and it plays from then on");
     Ok(())
 }
+
+// A controller no profile describes (#889): its control changes are controls by channel and number. One moved is the control moved
+// last, for Learn; assigned, it plays, a fader by its position once picked up and a button by its presses; both are saved, and play
+// from any input with no profile. An input with a profile, or one left out, has none, and channel mode messages are no controls.
+#[test]
+fn an_unprofiled_controllers_controls_are_learned_and_saved() -> Res {
+    let home = Home::new("controller-unprofiled")?;
+    place("", 0);
+    let saved = home.path("learned");
+    let target = |kind, id| Assignment { kind, node: 0, param: 0, id };
+    let send = |s: &mut Rig, source: u8, bytes: [u8; 3]| -> Res {
+        s.controller_midi_input().push(source, &bytes);
+        s.service()
+    };
+    let part = |s: &Rig, id: u32| s.parts().iter().find(|p| p.id == id).map(|p| (p.level, p.mute)).ok_or("no such part");
+    let moved = |s: &Rig| (s.controller_state().touched, s.controller_state().touches);
+    let (a, scene) = {
+        let mut s = session(FRAMES)?;
+        let a = s.add_part("A", PartInput::default(), None)?;
+        s.commit()?;
+        let (first, second) = (s.add_scene("Verse")?, s.add_scene("Chorus")?);
+        s.select_scene(first)?;
+        inputs(&mut s, &[("Box", 3), (NAME, SMK), ("Left out", 9)]);
+        s.set_controllers(vec![group("faders", 1, &[20])], vec![ControllerPort { input: NAME.into(), device: "smk".into(), port: 1 }])?;
+        s.ignore_midi_inputs(vec!["Left out".into()]);
+        s.service()?;
+        for (source, bytes) in [(SMK, [0xB1, 74, 1]), (9, [0xB1, 74, 1]), (4, [0xB1, 74, 1]), (3, [0xB1, 120, 0]), (3, [0x91, 74, 1])] {
+            send(&mut s, source, bytes)?;
+        }
+        assert_eq!(moved(&s), (String::new(), 0), "a profile's input, one left out, one not there, a channel mode message and a note are none");
+        send(&mut s, 3, [0xB1, 74, 1])?;
+        assert_eq!(moved(&s), ("cc:2:74".into(), 1), "channel 2's controller 74, though it plays nothing yet");
+        assert!(s.control_states(0).iter().all(|c| !c.control.starts_with("cc:")), "only the device's controls are listed until it is assigned");
+        s.assign("cc:2:74", target(AssignmentKind::PartLevel, a), 0, false)?;
+        s.assign("cc:2:30", target(AssignmentKind::PartMute, a), 0, false)?;
+        s.assign("cc:2:31", target(AssignmentKind::Scene, second), 0, false)?;
+        assert!(s.assign("cc:2:120", target(AssignmentKind::PartLevel, a), 0, false).is_err(), "no such control");
+        s.service()?;
+        let listed: Vec<_> = s.control_states(0).iter().map(|c| (c.control.clone(), c.status)).collect();
+        assert_eq!(listed[1..], [("cc:2:30".to_owned(), "custom"), ("cc:2:31".to_owned(), "custom"), ("cc:2:74".to_owned(), "custom")], "after the device's own");
+        send(&mut s, 3, [0xB1, 74, 64])?;
+        assert!(part(&s, a)?.0 == 1.0 && moved(&s) == ("cc:2:74".into(), 2), "below the part's level: moved, not yet picked up");
+        send(&mut s, 3, [0xB1, 74, 127])?;
+        send(&mut s, 3, [0xB1, 74, 64])?;
+        assert!(near(part(&s, a)?.0, 64.0 / 127.0), "picked up, it plays: {}", part(&s, a)?.0);
+        send(&mut s, 3, [0xB0, 74, 10])?;
+        assert!(near(part(&s, a)?.0, 64.0 / 127.0) && moved(&s).0 == "cc:1:74", "the same number on another channel is another control");
+        for (value, mute, why) in [(127, true, "a press mutes"), (100, true, "still down"), (0, true, "let go"), (127, false, "the next press unmutes")] {
+            send(&mut s, 3, [0xB1, 30, value])?;
+            assert_eq!(part(&s, a)?.1, mute, "{why}");
+        }
+        s.latch("cc:2:30", false)?;
+        s.service()?;
+        for (value, mute) in [(0, false), (127, true), (0, false)] {
+            send(&mut s, 3, [0xB1, 30, value])?;
+            assert_eq!(part(&s, a)?.1, mute, "momentary: muted only while held ({value})");
+        }
+        send(&mut s, 3, [0xB1, 31, 127])?;
+        assert_eq!(s.selected_scene(), second, "a press selects the scene");
+        s.select_scene(first)?;
+        s.service()?;
+        send(&mut s, 3, [0xB1, 31, 0])?;
+        assert_eq!(s.selected_scene(), first, "and letting go does not");
+        s.save_performance(&saved)?;
+        (a, second)
+    };
+    let mut s = session(FRAMES)?;
+    s.load_performance(&saved, false)?;
+    let kept: Vec<_> = s.assignments().iter().map(|o| (o.control.clone(), o.target)).collect();
+    let expected = [("cc:2:74", AssignmentKind::PartLevel, a), ("cc:2:30", AssignmentKind::PartMute, a), ("cc:2:31", AssignmentKind::Scene, scene)];
+    assert_eq!(kept, expected.map(|(c, kind, id)| (c.to_owned(), target(kind, id))));
+    assert_eq!(s.momentary(), ["cc:2:30"]);
+    // Another computer names the controller's port differently.
+    inputs(&mut s, &[("Box MIDI 1", 8)]);
+    s.service()?;
+    for value in [0, 127, 32] {
+        send(&mut s, 8, [0xB1, 74, value])?;
+    }
+    assert!(near(part(&s, a)?.0, 32.0 / 127.0), "it plays from any input no profile describes: {}", part(&s, a)?.0);
+    s.reset_control("cc:2:74")?;
+    s.service()?;
+    send(&mut s, 8, [0xB1, 74, 127])?;
+    assert!(near(part(&s, a)?.0, 32.0 / 127.0), "back to its default, it plays nothing");
+    // The system-wide scene select takes one too.
+    s.set_scene_select("cc:2:75")?;
+    s.service()?;
+    send(&mut s, 8, [0xB1, 75, 127])?;
+    assert_eq!(s.selected_scene(), scene, "its position picks the last scene");
+    send(&mut s, 8, [0xB1, 75, 0])?;
+    assert_ne!(s.selected_scene(), scene, "and the first");
+    Ok(())
+}

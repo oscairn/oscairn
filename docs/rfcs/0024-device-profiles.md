@@ -286,7 +286,8 @@ number never depends on the other buttons: assignable switches (`target: switche
 `button:1` up, and every other assign button (scenes, part mutes) `button:101` up. A device with
 fewer switches than an override names leaves that override unplayed and keeps it. Aftertouch is
 usually the keys' channel pressure, given as a group of its own (`kind: aftertouch`, a group of
-one); a breath controller is `kind: breath`, sending CC 2.
+one); a breath controller is `kind: breath`, sending CC 2. A controller with no profile has
+`cc:CHANNEL:NUMBER` controls instead ([RFC 0011](0011-performance-ui-and-editors.md#a-controller-no-profile-describes)).
 
 **Panic.** A buttons group with `target: panic` plays all notes off on every press of each of
 its buttons (numbered from `button:101` with the scene and mute buttons), unless the Performance

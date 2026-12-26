@@ -210,7 +210,7 @@ scene's setup) the bar also has the screen's actions after the Performance's nam
 "Redo <edit>" (`edit.history`, asked on entering a screen and on each `graph.changed`; `edit.undo`,
 `edit.redo`), "Save" (`library.save`: over a Performance in the library at once, else the name asked
 on the text keyboard; the name on the bar is Save As New) and then the screen's own (`then` in topbar.rs): on Play
-"Scene", "Learn" (where the device has knobs to learn) and, last, "Edit", which opens the Parts list; on the Parts list,
+"Scene", "Learn" (where the device has knobs to learn, or a MIDI input besides its own keys is connected) and, last, "Edit", which opens the Parts list; on the Parts list,
 the Mixer, Controls, Routing and the panel "Play", which goes back to Play. What an action says
 (Saved, the engine's refusal) replaces the Performance's name for four seconds. Without touch the
 bar has a cursor: the third list pane (`move:2`), Tab, or the dial moving up out of the first row of
@@ -551,7 +551,8 @@ opened from); Edit, the last action of the top bar, opens the Parts list (below)
   the cursor keys move the cursor (scenes, the knob row, parts). A part opened from Play is the one
   selected: the Performance/part buttons and the bank button are stops of the row. Learn is the top
   bar's action where the profile has an assign group of knobs (the JUCE condition, a panel with `row:N`
-  knobs, holds on no profile): `controllers` says which control moved, a part's level (or its M, a
+  knobs, holds on no profile) or a MIDI input besides the built-in keys is connected, whose controls need no
+  profile (#889): `controllers` says which control moved, a part's level (or its M, a
   second stop on each strip while Learn waits), a scene or a knob is the target (`assignments.set`).
 - **The control popup** (`ui/slint/popup.slint`, shell.rs `show_popup`, issue #513): a card over every screen, until 1.5 s after the
   last move, with the name and value of the control (macro) a knob moves; the Start page's "Control popup" turns it off. A knob that has

@@ -719,7 +719,7 @@ pub(super) fn assignment_from(a: &Value, node: &dyn Fn(&Value) -> Result<u32, St
         AssignmentKind::Parameter => o.target.param = integer(field(a, "param")?, u32::MAX)?,
         AssignmentKind::SendLevel => o.target.param = integer(field(a, "bus")?, u32::MAX)?,
         AssignmentKind::Panic | AssignmentKind::Transport if o.target.id != 0 || !press_control(&o.control) => {
-            return Err(bad(format!("{kind} is a button's or footswitch's, with id 0")));
+            return Err(bad(format!("{kind} is a button's, a footswitch's or a cc's, with id 0")));
         }
         _ => {}
     }
@@ -3387,7 +3387,7 @@ impl Session {
             let mut seen = BTreeSet::new();
             for (name, v) in members {
                 if !valid_physical_control(name) || !press_control(name) || !seen.insert(name.as_str()) {
-                    return Err(bad("only a button:N or footswitch:N latches or not, once"));
+                    return Err(bad("only a button:N, footswitch:N or cc:CHANNEL:NUMBER latches or not, once"));
                 }
                 fields(v, &["latch"])?;
                 if let Some(l) = v.member("latch") {

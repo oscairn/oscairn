@@ -360,6 +360,104 @@ pub fn api() -> *const c_char {
         std::ptr::null()
     }
 }
+
+/// The atoms a window manager makes, made on the server too: an editor's toolkit may look some up only if they exist and
+/// then use them (JUCE 8 asks for all it uses so, WM_PROTOCOLS too; its XGetWindowProperty of WM_STATE gave BadAtom
+/// without a manager, ending the process). Not KDE's or GNOME's own (_KDE_NET_WM_WINDOW_TYPE_OVERRIDE, _WIN_HINTS,
+/// KWM_WIN_DECORATION): JUCE takes those as the desktop's, and sets them. JUCE
+/// caches them as the plugin starts (its entry, its init, sometimes on a thread of its own): made by prepare, before the
+/// binary loads.
+const MANAGER_ATOMS: [&str; 31] = [
+    "WM_PROTOCOLS",
+    "WM_DELETE_WINDOW",
+    "WM_TAKE_FOCUS",
+    "WM_CHANGE_STATE",
+    "WM_STATE",
+    "_NET_WM_STATE",
+    "_NET_WM_STATE_HIDDEN",
+    "_NET_WM_STATE_FOCUSED",
+    "_NET_WM_STATE_FULLSCREEN",
+    "_NET_WM_STATE_SKIP_TASKBAR",
+    "_NET_FRAME_EXTENTS",
+    "_NET_ACTIVE_WINDOW",
+    "_NET_SUPPORTED",
+    "_NET_WM_NAME",
+    "_NET_WM_PID",
+    "_NET_WM_PING",
+    "_NET_WM_ICON",
+    "_NET_WM_WINDOW_TYPE",
+    "_NET_WM_WINDOW_TYPE_NORMAL",
+    "_NET_WM_WINDOW_TYPE_COMBO",
+    "_NET_WM_STATE_MAXIMIZED_HORZ",
+    "_NET_WM_STATE_MAXIMIZED_VERT",
+    "_NET_WM_STATE_ABOVE",
+    "_NET_WM_ALLOWED_ACTIONS",
+    "_NET_WM_MOVERESIZE",
+    "_NET_WM_USER_TIME",
+    "_NET_WORKAREA",
+    "_MOTIF_WM_HINTS",
+    "_XEMBED",
+    "_XEMBED_INFO",
+    "UTF8_STRING",
+];
+/// XErrorEvent's head (Xlib.h, LP64)
+#[repr(C)]
+struct XErrorEvent {
+    kind: c_int,
+    display: *mut c_void,
+    resource: Xid64,
+    serial: u64,
+    error_code: u8,
+    request_code: u8,
+    minor_code: u8,
+}
+type Xid64 = u64;
+/// An editor's own Xlib connection's error, said, not fatal: Xlib's default handler ends the process, and an editor makes
+/// requests on windows already gone (JUCE's, closing late). Xlib has one handler for the process.
+unsafe extern "C" fn x_error(_: *mut c_void, e: *mut XErrorEvent) -> c_int {
+    // SAFETY: Xlib's event for the call.
+    if let Some(e) = unsafe { e.as_ref() } {
+        eprintln!("X error {} (request {}.{}, resource {:#x}), ignored", e.error_code, e.request_code, e.minor_code, e.resource);
+    }
+    0
+}
+/// Once a process, before a plugin's binary loads, where there is a display: the window manager's atoms on the server, and
+/// libX11's error handler set (libX11 opened for it, as editors use it), so a toolkit that saves the handler it finds
+/// and restores it gets this one back. The connection that made the atoms stays open: a server with no other client
+/// (Xvfb without -noreset) resets when its last one closes, and forgets them.
+pub fn prepare() {
+    static DONE: OnceLock<()> = OnceLock::new();
+    DONE.get_or_init(|| {
+        if !std::env::var_os("DISPLAY").is_some_and(|d| !d.is_empty()) {
+            return;
+        }
+        let Some(x) = library() else { return };
+        let mut number = 0;
+        // SAFETY: xcb_connect's own connection, kept for the process; the names' bytes and lengths; replies malloc's, freed.
+        unsafe {
+            let c = (x.connect)(std::ptr::null(), &mut number);
+            if (x.has_error)(c) == 0 {
+                for name in MANAGER_ATOMS {
+                    libc_free((x.intern_atom_reply)(c, (x.intern_atom)(c, 0, name.len() as u16, name.as_ptr().cast()), std::ptr::null_mut()).cast());
+                }
+            } else {
+                (x.disconnect)(c);
+            }
+        }
+        // SAFETY: libX11's own XSetErrorHandler, by its Xlib.h signature; the library stays open for the process.
+        unsafe {
+            let xlib = dlopen(c"libX11.so.6".as_ptr(), 2);
+            if !xlib.is_null() {
+                let set = dlsym(xlib, c"XSetErrorHandler".as_ptr());
+                if !set.is_null() {
+                    type Handler = unsafe extern "C" fn(*mut c_void, *mut XErrorEvent) -> c_int;
+                    let set: unsafe extern "C" fn(Option<Handler>) -> Option<Handler> = std::mem::transmute::<*mut c_void, _>(set);
+                    set(Some(x_error));
+                }
+            }
+        }
+    });
+}
 pub fn start() {}
 /// The scale the plugin draws at: X11's sizes are pixels. None where the desktop says none.
 pub fn scale() -> Option<f64> {

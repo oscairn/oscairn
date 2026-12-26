@@ -215,6 +215,10 @@ impl Instance {
     pub fn uses_clap_notes(&self, port: u32) -> bool {
         self.0.note_inputs.with(|v| v.get(port as usize).is_some_and(|p| p.supported_dialects & CLAP_NOTE_DIALECT_CLAP != 0))
     }
+    /// A note input port's dialects (CLAP's note-ports extension): (supported, preferred); None past the ports.
+    pub fn note_dialects(&self, port: u32) -> Option<(u32, u32)> {
+        self.0.note_inputs.with(|v| v.get(port as usize).map(|p| (p.supported_dialects, p.preferred_dialect)))
+    }
     pub fn takes_sysex(&self) -> bool {
         self.0.note_inputs.with(|v| midi_port(v))
     }
@@ -227,6 +231,14 @@ impl Instance {
     pub fn sound_context_capacity(&self) -> u32 {
         let h = self.h();
         h.sounds.get().map_or(0, |x| h.live().call(x.capacity, ()))
+    }
+    /// Which window APIs the plugin's editor supports (embedded X11, floating X11, embedded Wayland, floating Wayland),
+    /// asked of the plugin; None without an editor. Main thread.
+    pub fn gui_support(&self) -> Option<[bool; 4]> {
+        if !main(&self.0) {
+            return None;
+        }
+        host::gui_support(self.h())
     }
     pub fn has_window(&self) -> bool {
         !self.0.gui_api.get().is_null()
@@ -268,6 +280,10 @@ impl Instance {
         self.0.metadata_version.get()
     }
     /// Values read again with no output events (PluginHost::valueRevision).
+    /// The plugin's requests to read its values' text again (CLAP_PARAM_RESCAN_TEXT), counted.
+    pub fn text_rescans(&self) -> u64 {
+        self.0.text_rescans.load(Acquire)
+    }
     pub fn value_rescans(&self) -> u64 {
         self.0.value_rescans.load(Acquire)
     }
@@ -324,8 +340,11 @@ impl Instance {
             return Err(failed());
         }
         if !show {
+            // Hidden, kept (CLAP's hide frees nothing): an editor made again for each show is slow, and JUCE's,
+            // closing late, made requests on the window already gone. Destroyed when the person closes the window,
+            // or with the plugin.
             if !h.plugin.get().is_null() {
-                destroy_gui(h)
+                hide_gui(h)
             }
             return Ok(());
         }
@@ -334,6 +353,11 @@ impl Instance {
         }
         let title = CString::new(title.split('\0').next().unwrap_or_default()).unwrap_or_default();
         show_gui(h, &title).inspect_err(|_| destroy_gui(h)).map_err(Failure::runtime)
+    }
+    /// Whether the plugin's window is shown (not hidden, not closed by the person: their close hides it at the next
+    /// service()).
+    pub fn window_open(&self) -> bool {
+        self.0.gui_visible.load(SeqCst)
     }
     pub fn declared_memory(&self) -> Option<oscairn_memory_t> {
         let h = self.h();
@@ -568,6 +592,11 @@ impl Instance {
         let events = self.0.block_output.with(|o| o.as_ptr());
         // SAFETY: the audio thread's block output, n of them, read on it between blocks, as rust_clap_output_events lends it.
         unsafe { std::slice::from_raw_parts(events, n) }
+    }
+    /// The plugin's latency in frames (CLAP's latency extension), as it reported it at its last activation; a
+    /// plugin whose latency changes asks for a restart, and reports the new one then.
+    pub fn latency(&self) -> u32 {
+        self.0.latency_frames.load(std::sync::atomic::Ordering::SeqCst)
     }
     pub fn output_event_drops(&self) -> u64 {
         self.0.output_drops.load(SeqCst)

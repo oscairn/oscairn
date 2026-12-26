@@ -25,6 +25,8 @@ assert engine.settings(fantom)["OSCAIRN_HEADLESS"] == "0"
 assert "OSCAIRN_UI" not in engine.settings(fantom), "the Rust UI is the only one: no choice is handed to the start script"
 assert engine.settings(fantom)["OSCAIRN_UI_ROTATION"] == "90", "the panel turned a quarter"
 assert engine.settings(load("kick"))["OSCAIRN_UI_ROTATION"] == "0"
+assert engine.settings(fantom)["OSCAIRN_UI_GPU"] == "", "no GPU in the profile: the UI in software"
+assert engine.settings({**fantom, "screens": [{**fantom["screens"][0], "gpu": True}]})["OSCAIRN_UI_GPU"] == "1"
 assert engine.settings(fantom)["OSCAIRN_RELIABILITY"] == "instrument"
 assert engine.settings(fantom)["OSCAIRN_PROFILE"] == "fantom-07"
 

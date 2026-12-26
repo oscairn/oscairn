@@ -321,7 +321,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Install the libraries the desktop backend builds against
-        run: sudo rm -f /etc/apt/sources.list.d/microsoft-prod.list && sudo apt-get update && sudo apt-get install -y libfreetype-dev libfontconfig1-dev libx11-dev libxext-dev libxcursor-dev libxi-dev libxrandr-dev libxkbcommon-dev libinput-dev libudev-dev xkb-data
+        run: sudo rm -f /etc/apt/sources.list.d/microsoft-prod.list && sudo apt-get update && sudo apt-get install -y libfreetype-dev libfontconfig1-dev libx11-dev libxext-dev libxcursor-dev libxi-dev libxrandr-dev libxkbcommon-dev libinput-dev libudev-dev libgbm-dev xkb-data
       - name: Install Rust 1.95.0 (ui/rust-toolchain.toml's release)
         run: tools/install-rust.sh
       - name: Restore cargo
@@ -343,6 +343,10 @@ jobs:
         if: matrix.shard == 0
         working-directory: ui
         run: cargo clippy --locked --all-targets -- -D warnings
+      - name: Clippy, a device's build with a GPU (#911), which no image builds yet
+        if: matrix.shard == 0
+        working-directory: ui
+        run: cargo clippy --locked --no-default-features --features gpu,widgets -- -D warnings
       - name: The device's compositor (ui/compositor), tests and clippy
         if: matrix.shard == 0
         working-directory: ui/compositor

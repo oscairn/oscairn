@@ -525,6 +525,14 @@ fn sub_windows_match_cpp() {
     assert_eq!((all, refused), (7, 4));
 }
 
+/// A GPU to draw on (#911), which the C++ never knew: true, false, and nothing else.
+#[test]
+fn a_screens_gpu_is_true_or_false() {
+    let read = |value: &str| Profile::parse(&FULL.replace("\"frameRate\": 30", &format!("\"frameRate\": 30, \"gpu\": {value}")));
+    assert!(read("true").is_ok() && read("false").is_ok());
+    assert!(read("1").is_err() && read("\"yes\"").is_err());
+}
+
 #[test]
 fn each_mistake_is_refused_as_in_cpp() {
     let mut documents = mistakes(FULL);

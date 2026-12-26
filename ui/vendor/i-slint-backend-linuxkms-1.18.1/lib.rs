@@ -32,6 +32,8 @@ mod renderer {
 
     #[cfg(feature = "renderer-femtovg")]
     pub mod femtovg;
+    #[cfg(feature = "renderer-femtovg")]
+    mod software_gl;
     #[cfg(feature = "renderer-femtovg-wgpu")]
     pub mod femtovg_wgpu;
 

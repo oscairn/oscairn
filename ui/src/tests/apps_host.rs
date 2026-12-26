@@ -1177,6 +1177,17 @@ fn an_app_gets_neither_the_shells_environment_nor_its_descriptors() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
+/// The shell straight on the display, on the GPU or not: its backend is not for its apps. The compositor's is.
+#[test]
+fn an_app_never_gets_the_shells_kms_backend() {
+    use crate::apps::host::given;
+    for backend in ["linuxkms-femtovg", "linuxkms-software", "linuxkms", "LinuxKMS-Software"] {
+        assert!(!given("SLINT_BACKEND", backend.as_ref()), "{backend}");
+    }
+    assert!(given("SLINT_BACKEND", "winit-software".as_ref()));
+    assert!(given("WAYLAND_DISPLAY", "wayland-0".as_ref()) && given("LC_ALL", "C".as_ref()) && !given("OSCAIRN_CGROUP", "x".as_ref()));
+}
+
 /// A program that has become a link since its manifest was read is not started.
 #[test]
 fn a_program_that_became_a_link_does_not_start() {

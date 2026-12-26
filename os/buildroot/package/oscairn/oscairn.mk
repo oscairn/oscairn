@@ -87,6 +87,13 @@ OSCAIRN_DEPENDENCIES += udev libinput libxkbcommon wayland fontconfig
 OSCAIRN_CONF_OPTS += -DOSCAIRN_UI=ON
 # Widgets a plugin ships in its layout files (RFC 0051), drawn on the device too (+5.7 MB, the owner's gate).
 OSCAIRN_CONF_OPTS += -DOSCAIRN_UI_WIDGETS=ON
+# Drawing on the GPU (#911): links libgbm, and opens libEGL as it runs.
+ifeq ($(BR2_PACKAGE_OSCAIRN_UI_GPU),y)
+OSCAIRN_DEPENDENCIES += libgbm libegl libgles
+OSCAIRN_CONF_OPTS += -DOSCAIRN_UI_GPU=ON
+else
+OSCAIRN_CONF_OPTS += -DOSCAIRN_UI_GPU=OFF
+endif
 # The log reader (RFC 0038), a mode of the same program: a name of its own, so what counts or ends the UI by name does not
 # take it for one.
 define OSCAIRN_INSTALL_LOG_READER

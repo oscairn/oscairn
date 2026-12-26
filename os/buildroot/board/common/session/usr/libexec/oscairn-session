@@ -1,7 +1,8 @@
 #!/bin/sh
 # The Oscairn session: the engine, and the device's Wayland compositor on the display with the
 # Rust UI in it (docs/rust-ui.md), with no X server; the UI straight on the display through KMS
-# where the compositor can show nothing. Each is restarted if it
+# where the compositor can show nothing, and first of all on the GPU where the profile says the
+# board has one. Each is restarted if it
 # exits. Progress goes to the console; the engine's output and the UI's to the log reader
 # (oscairn-log, the UI's program by another name), which keeps them in RAM in /run/oscairn/log and
 # writes only warnings to the disk; /var/log/oscairn-engine.log and oscairn-ui.log lead there. An
@@ -183,12 +184,17 @@ trap 'kill $keeper 2>/dev/null; exit 0' TERM
 # /run/oscairn/wayland-0; it ends with the UI. Its status 69 says it could show nothing: from then
 # on the UI runs straight on the display (Slint's KMS backend). XKB_CONFIG_ROOT is for the keymap;
 # the rotation is the profile's (OSCAIRN_UI_ROTATION).
+# A profile with a GPU (OSCAIRN_UI_GPU): the UI straight on the display with OpenGL ES, no compositor
+# and so no app's window. Any end of it but a clean one (no driver, no first frame, the GPU lost)
+# goes back to the compositor and software until the session starts again.
 export XKB_CONFIG_ROOT=/usr/share/X11/xkb
-direct=""
+direct="" gpu=${OSCAIRN_UI_GPU:-}
 while true; do
 	# The UI, started by the compositor or here, moves itself into the cgroup; the compositor stays out of it.
 	set -- /usr/bin/oscairn-ui --profile "$OSCAIRN_PROFILE" --socket /run/oscairn/engine.sock
-	if [ -z "$direct" ]; then
+	if [ -n "$gpu" ]; then
+		set -- env SLINT_BACKEND=linuxkms-femtovg SLINT_KMS_ROTATION="${OSCAIRN_UI_ROTATION:-0}" "$@"
+	elif [ -z "$direct" ]; then
 		set -- env XDG_RUNTIME_DIR=/run/oscairn /usr/bin/oscairn-compositor --rotation "${OSCAIRN_UI_ROTATION:-0}" -- "$@"
 	else
 		set -- env SLINT_BACKEND=linuxkms-software SLINT_KMS_ROTATION="${OSCAIRN_UI_ROTATION:-0}" "$@"
@@ -202,7 +208,9 @@ while true; do
 	wait "$pid"
 	status=$?
 	say "Rust UI exited ($status), restarting"
-	if [ $status = 69 ] && [ -z "$direct" ]; then
+	if [ -n "$gpu" ]; then
+		[ $status = 0 ] || { gpu=""; say "the UI did not stay up on the GPU: in software from now on"; }
+	elif [ $status = 69 ] && [ -z "$direct" ]; then
 		direct=1
 		say "the compositor could show nothing: the UI straight on the display"
 	fi

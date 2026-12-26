@@ -20,6 +20,9 @@ fontconfig-dlopen = ["dep:fontique"]
 # A device's: a client of its compositor (compositor/), and straight to the display (DRM dumb buffers, else /dev/fb),
 # touch and keys through libinput, where that cannot run. SLINT_BACKEND says which, winit-software or linuxkms-software.
 kms = ["slint/backend-winit-wayland", "slint/backend-linuxkms-noseat"]
+# A device's whose profile has a GPU with a Mesa driver (`screens[].gpu`, #911): the KMS backend's OpenGL ES renderer too,
+# SLINT_BACKEND=linuxkms-femtovg. Of the KMS backend alone: under the compositor the UI draws into shared memory.
+gpu = ["kms", "dep:i-slint-backend-linuxkms", "i-slint-backend-linuxkms/renderer-femtovg"]
 # Widgets a plugin ships as .slint files, compiled at run time and drawn in the shell's own tree (RFC 0051: the
 # runtime, src/widgets.rs). Off, a widget's place shows its fallback.
 widgets = ["dep:slint-interpreter", "dep:i-slint-core", "dep:i-slint-compiler"]
@@ -48,6 +51,8 @@ slint-interpreter = { version = "=1.18.1", default-features = false, features = 
 # The `widgets` feature: the item tree of a widget's trial instance, to count its elements (the limit of about 1,000);
 # already in Cargo.lock (slint's own core) at this version.
 i-slint-core = { version = "=1.18.1", default-features = false, optional = true }
+# The `gpu` feature: slint's own backend (vendored, below), for its feature alone.
+i-slint-backend-linuxkms = { version = "=1.18.1", default-features = false, optional = true }
 # The `widgets` feature: what a widget compiled to, read before it is drawn (no fonts, timers, popups or images from
 # outside its folder; repeaters over a written count); already in Cargo.lock (slint-interpreter's compiler).
 i-slint-compiler = { version = "=1.18.1", default-features = false, optional = true }

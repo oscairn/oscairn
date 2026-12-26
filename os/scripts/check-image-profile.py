@@ -63,6 +63,11 @@ FEATURES = [
             kernel_off=["CONFIG_DRM", "CONFIG_FB"],
             files=["usr/share/oscairn/themes", "usr/bin/oscairn-ui", "usr/bin/oscairn-compositor"],
             needs=[KEYMAPS], libraries=["libX11.so"]),
+    # The UI on the GPU (#911): Mesa, and the kernel's driver for the GPU, which is the board's own (DRM_PANTHOR, DRM_V3D, ...).
+    Feature("gpu", lambda p: any(s.get("gpu") for s in screens(p)[:1]),
+            options=["BR2_PACKAGE_OSCAIRN_UI_GPU"], packages=["BR2_PACKAGE_MESA3D"],
+            kernel_off=["CONFIG_DRM_PANTHOR", "CONFIG_DRM_PANFROST", "CONFIG_DRM_V3D", "CONFIG_DRM_ETNAVIV"],
+            files=["usr/lib/libEGL.so*", "usr/lib/libgbm.so*", "usr/lib/dri"], libraries=["libgbm.so"]),
     Feature("touch", lambda p: any(s.get("touch") for s in screens(p)),
             kernel_on=["CONFIG_INPUT_TOUCHSCREEN"], kernel_off=["CONFIG_INPUT_TOUCHSCREEN"]),
     Feature("bluetooth", lambda p: bool(p.get("bluetooth")),

@@ -223,7 +223,7 @@ fn a_name_is_typed_and_a_refusal_is_a_question() {
     shell::set_text_on_screen(false);
     shell::goto(shell::Screen::Settings);
     s.serve();
-    ui.global::<crate::SettingsState>().invoke_show_page(8);
+    ui.global::<crate::SettingsState>().invoke_show_page(9);
     s.serve();
     assert_eq!(title(&ui), "Settings › Signing keys");
     ui.global::<PartState>().invoke_tapped(1);
@@ -1354,7 +1354,7 @@ fn a_factory_reset_by_the_dial_alone() {
     nav(&mut s, "move", 0); // the counts' start
     shell::goto(shell::Screen::Settings);
     s.serve();
-    ui.global::<crate::SettingsState>().invoke_show_page(13);
+    ui.global::<crate::SettingsState>().invoke_show_page(14);
     s.serve();
     assert_eq!(title(&ui), "Settings › About");
     let last = labels(&ui).len() - 1;

@@ -3002,7 +3002,8 @@ mod tests {
             eprintln!("OSCAIRN_TEST_PLUGIN not set: skipped");
             return Ok(());
         };
-        let folder = std::env::temp_dir().join(format!("oscairn-state-flush-{}", std::process::id()));
+        let temporary = std::env::temp_dir().canonicalize().map_err(|e| e.to_string())?; // as the save names it (macOS: /private/var)
+        let folder = temporary.join(format!("oscairn-state-flush-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&folder);
         let mut session = Session::new(48000.0, 256)?;
         let node = session.add("synth", &synth, "")?;

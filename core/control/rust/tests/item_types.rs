@@ -94,6 +94,23 @@ fn a_package_declares_only_types_under_its_own_id_and_never_oscairns_folders() {
     assert!(s.install_archive(ok.to_str().unwrap(), true, &[], true, None).is_ok(), "a type under its own package's ID is accepted");
 }
 
+// #924: a model whose info block says its id and name alone is listed; one whose member is of another type is not.
+#[test]
+fn an_item_with_only_an_id_and_a_name_is_listed() {
+    let home = Home::new("types-minimal").unwrap();
+    let file = home.0.join("Minimal.olib");
+    let model = |info: &str| format!(r#"{{"format":"com.example.grooves.pattern","version":1,"info":{info},"steps":16}}"#);
+    pack(&file, "com.example.grooves", &[("Types/com.example.grooves/pattern.json", PATTERN_TYPE.into())], &[], "");
+    let (mut s, data) = device(&home, "a");
+    s.install_archive(file.to_str().unwrap(), true, &[], true, None).unwrap();
+    let items = data.join("Items/com.example.grooves.pattern");
+    put(&items.join("Basic.ogroove/groove.json"), model(r#"{"id":"1111aaaa2222bbbb","name":"Basic"}"#));
+    put(&items.join("Broken.ogroove/groove.json"), model(r#"{"id":"3333cccc4444dddd","name":"Broken","tags":"drums"}"#));
+    s.library_rescan().unwrap();
+    let listed = of_type(&mut s, PATTERN);
+    assert_eq!(listed.iter().map(|i| (i.id.as_str(), i.name.as_str(), i.tags.len(), i.color.as_str())).collect::<Vec<_>>(), [("1111aaaa2222bbbb", "Basic", 0, "")]);
+}
+
 #[test]
 fn a_type_installed_by_a_package_is_listed_queried_copied_exported_and_installed_by_type() {
     let home = Home::new("types-flow").unwrap();

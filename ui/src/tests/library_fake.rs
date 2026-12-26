@@ -387,6 +387,17 @@ impl Library {
                 self.changed();
                 Ok(json!({"loaded": true}))
             }
+            "performance.new" => {
+                self.fields(p, &["sound"], &[])?;
+                let name = match p["sound"].as_str() {
+                    Some(id) => self.find(id)?.name.clone(),
+                    None => String::new(),
+                };
+                self.open = (String::new(), name, false);
+                self.auditioning = None;
+                self.changed();
+                Ok(json!({"loaded": true}))
+            }
             "packages.repositories" => {
                 self.fields(p, &[], &[])?;
                 Ok(json!({"repositories": self.repos.iter().map(|(a, n, e)| json!({"address": a, "name": n, "key": "k", "id": "0123456789abcdef", "origin": "user", "enabled": e})).collect::<Vec<_>>()}))

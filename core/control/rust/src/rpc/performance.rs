@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! `performance.prepare`, `performance.warmth`, `performance.contents`, `performance.import`,
-//! `performance.importBlock` (#17) and `performance.reopen`, matching `core/control/src/json_rpc.cpp:863-885, 1641-1657, 1669`.
+//! `performance.importBlock` (#17) and `performance.reopen`, matching `core/control/src/json_rpc.cpp:863-885, 1641-1657, 1669`,
+//! and `performance.new` (#921), which only this engine has.
 
 use super::{array, boolean, fields, integer, invalid, join, string, Failure, Result};
 use crate::json::{quote, Value};
@@ -100,4 +101,11 @@ pub(super) fn reopen(session: &mut Session, p: &Value) -> Result<String> {
     fields(p, &[])?;
     let notice = session.reopen_performance().map_err(|_| Failure::new(-32603, "Internal error"))?;
     Ok(format!(r#"{{"notice":{}}}"#, quote(&notice)))
+}
+
+pub(super) fn new(session: &mut Session, p: &Value) -> Result<String> {
+    fields(p, &["sound"])?;
+    let sound = p.member("sound").map(|v| string(Some(v))).transpose()?;
+    session.new_performance(sound).map_err(|e| Failure::new(-32005, e))?;
+    Ok(r#"{"loaded":true}"#.to_owned())
 }

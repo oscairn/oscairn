@@ -134,6 +134,8 @@ pub(super) struct State {
     loading: Option<Loading>,
     /// A fresh load: every plugin read afresh (fresh_).
     fresh: bool,
+    /// The document of a new Performance being opened (`new_performance`), read in place of one in the folder.
+    new: Option<crate::json::Value>,
     pub(super) info: PerformanceInfo,
     /// The folder the open Performance's saved files are in (openRoot_), as given.
     pub(super) open_root: Option<String>,

@@ -21,6 +21,11 @@ impl<F: FnMut(Value)> Keys<F> {
         Keys { map: serde_json::from_str(MAP).unwrap(), totals: Default::default(), send }
     }
 
+    /// Answers what the shell asks, with nothing pressed: the totals stay (lower ones would count as new presses).
+    pub fn serve(&mut self) {
+        (self.send)(json!(self.totals));
+    }
+
     /// Presses a button, or turns a knob by one step (`by` 1 or -1).
     fn move_control(&mut self, control: &str, by: i64) {
         let entry = self.map["controls"].as_array().unwrap().iter().find(|c| c["control"] == control).unwrap_or_else(|| panic!("no {control} on the panel"));
@@ -64,20 +69,20 @@ impl<F: FnMut(Value)> Keys<F> {
     }
 
     /// The top bar's action `label`, from wherever the cursor is: LEFT to the bar and along it, ENTER; in "More" where the
-    /// bar folds its actions into that.
+    /// bar folds its actions into that, or only "More" has it.
     #[track_caller]
     pub fn action(&mut self, ui: &Shell, label: &str) {
         let bar = ui.global::<Bar>();
         for _ in 0..12 {
-            self.press("cursorLeft");
             if bar.get_actions().iter().any(|a| a.cursor && a.label == label) {
                 return self.press("enter");
             }
-            if bar.get_more() && bar.get_more_cursor() {
+            if bar.get_more_cursor() && (bar.get_more() || bar.get_actions().iter().all(|a| a.label != label)) {
                 self.press("enter");
                 self.dial(1, || ui.global::<MenuState>().get_rows().iter().any(|r| r.cursor && r.label == label));
                 return self.press("enter");
             }
+            self.press("cursorLeft");
         }
         panic!("LEFT does not get to {label}");
     }

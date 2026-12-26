@@ -264,6 +264,7 @@ const GRANTS: &[(&str, u32)] = &[
     ("versions.forget", LIBRARY),
     ("performance.save", LIBRARY),
     ("performance.load", LIBRARY),
+    ("performance.new", LIBRARY),
     ("performance.reload", LIBRARY),
     ("performance.prepare", LIBRARY),
     ("performance.warmth", LIBRARY),
@@ -1089,6 +1090,7 @@ fn invoke(session: &mut Session, client: &mut JsonRpc, relay: Option<&mut (dyn A
             let part = session.part_from_sound(id).map_err(|e| Failure::new(-32005, e))?;
             Ok(format!(r#"{{"part":{part}}}"#))
         }
+        "performance.new" => performance::new(session, p),
         "performance.reload" => {
             fields(p, &[])?;
             session.reload_performance().map_err(|e| Failure::new(-32005, e))?;

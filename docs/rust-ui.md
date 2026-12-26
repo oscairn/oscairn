@@ -160,7 +160,7 @@ the screens' .slint for one). The bar's left side is Home, Back, the open apps (
 Performance's name and scene in a field on Play, where a tap is Save As New; "Keys", "Keys › Insert effects › Chorus",
 "Parts › Mixer" below it), shortened from the left (`… › `), then its last part shrunk to 70% of the type, then cut. Then
 the screen's own actions (the parameter pages' Search, Routing's "+ Plugin", "Parts collapsed" and "Meters", the Mixer's
-strip and send pagers), then Undo, Redo, Save and the rest, then the recording mark, the tempo and the meters. "Reload fresh" (`performance.reload`; asked about first when `performance.info` says there are unsaved edits, the loading chip while it runs, the engine's refusal said as a notice) is menu-only: never a button, it is in "More", which a wide bar shows as a button after its actions; on a panel SHIFT with WRITE (`navigation`'s `reload`) does the same from any screen, unless a question is open. A narrow bar
+strip and send pagers), then Undo, Redo, Save and the rest, then the recording mark, the tempo and the meters. "Reload fresh" (`performance.reload`; asked about first when `performance.info` says there are unsaved edits, the loading chip while it runs, the engine's refusal said as a notice) is menu-only: never a button, it is in "More", which a wide bar shows as a button after its actions; on a panel SHIFT with WRITE (`navigation`'s `reload`) does the same from any screen, unless a question is open. "New Performance" (`performance.new`, issue 921) is menu-only too, on the Performance app's screens and the Library's Performances: an empty Performance in place of the open one, unsaved changes asked about first. A narrow bar
 folds all the actions to icons and then into one "More" before it cuts anything; Back and the recording mark stay. "More" is
 an icon button (the three dots, `ellipsis-vertical.svg`, labeled "More" for accessibility) at the right end of the action
 area, directly left of the meters, in the cursor's same order (after the title); the room it gives up goes to the title.
@@ -970,7 +970,9 @@ whole and **Home's tile opens it** (the JUCE Library app and the `OSCAIRN_UI_LIB
   `budget.estimate`, `performance.prepare` when it fits beside the open one, `library.load`. The engine answers every
   other request as busy (-32009) while one of them runs, so each step is asked again after 100 ms; the line under the list
   says "Opening X... N s", the row says "Opening", the top bar shows "Loading X" (see "Waits" below), and the screen keeps
-  answering the dial. A Performance chosen meanwhile waits and replaces any waiting.
+  answering the dial. A Performance chosen meanwhile waits and replaces any waiting. A new one ("New Performance" in the top
+  bar's "More", or in a Sound's menu for one part that plays it) is the same question, then `performance.new`; asked for from
+  another screen, how it ended is said on the top bar. The question left by going to another screen is as canceled.
 - **A question over the screen** (`notice.rs`, `slint/notice.slint`): the JUCE app's alert window as a title, a wrapping
   message and buttons down a panel; the border cursor starts nowhere, a press chooses, Cancel closes with no choice.
   A choice that must not be made by a press (`Notice::hold`, erasing everything) is held for three seconds instead, by a finger, Enter or the panel's

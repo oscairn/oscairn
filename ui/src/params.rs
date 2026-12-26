@@ -1027,18 +1027,17 @@ impl Screen {
     fn split_placed(&self, groups: Vec<Group>) -> (Vec<(usize, plugin_layout::Place)>, Vec<Group>) {
         let (Some(l), true) = (self.picked.map(|k| &self.layouts[k]), self.search.is_empty()) else { return (vec![], groups) };
         let (page, tab) = self.entries.get(self.entry).map_or((0, None), |e| (e.page, e.tab));
-        // A widget drawn hides its fallback's controls (a parameter the page shows elsewhere too stays).
+        // A widget drawn hides its fallback's controls (a parameter this page shows elsewhere too stays, at its place there).
         let items = l.pages.get(page).map_or(&[][..], |p| &p.items[..]);
         let widgets = self.page_widgets();
         let drawn: Vec<&plugin_layout::Widget> = widgets.iter().zip(&self.stops).filter(|(_, s)| s.is_some()).map(|(w, _)| w).collect();
-        let hidden = |i: usize| {
-            let fallback = |k: usize| drawn.iter().any(|w| w.items.contains(&k));
-            items.iter().enumerate().any(|(k, x)| x.param == i && fallback(k)) && !items.iter().enumerate().any(|(k, x)| x.param == i && !fallback(k))
-        };
+        let fallback = |k: usize| drawn.iter().any(|w| w.items.contains(&k));
+        let shown = |i: usize| items.iter().enumerate().find(|(k, x)| x.param == i && x.tab == tab && !fallback(*k)).map(|(_, x)| x);
+        let hidden = |i: usize| items.iter().enumerate().any(|(k, x)| x.param == i && fallback(k)) && shown(i).is_none();
         let groups: Vec<Group> = groups.into_iter().map(|(h, m)| (h, m.into_iter().filter(|&i| !hidden(i)).collect::<Vec<_>>())).filter(|g| !g.1.is_empty()).collect();
         let mut placed: Vec<(usize, plugin_layout::Place)> = vec![];
         for i in groups.iter().flat_map(|g| g.1.iter().copied()) {
-            if let Some(at) = l.pages.get(page).and_then(|p| p.items.iter().find(|x| x.param == i && x.tab == tab)).and_then(|x| x.place) {
+            if let Some(at) = shown(i).and_then(|x| x.place) {
                 placed.push((i, at));
             }
         }

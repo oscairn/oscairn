@@ -157,6 +157,23 @@ assert refused(knob_widget([[0], [-1]])), 'a negative knob parameter index is re
 assert refused(knob_widget([[0], [128]])), 'a knob parameter index past 127 is refused'
 assert refused(knob_widget([[0], [0]] * 33)), 'more than 64 knob entries is refused'
 
+# A widget's fallback (#914): one control, range, label or view, or a list of 1 to 128 of them.
+def fallback_widget(fallback):
+    return {**base, 'version': 2, 'pages': [{'id': 'p', 'title': 'P', 'elements': [
+        {'element': 'widget', 'source': 'widgets/w.slint', 'component': 'W', 'api': 1,
+         'place': {'x': 0, 'y': 0, 'w': 1, 'h': 1}, 'fallback': fallback}]}]}
+
+
+label = {'element': 'label', 'text': 'Upper'}
+for ok in (stepper, [stepper], [stepper, range_, label, {'element': 'view', 'name': 'fm'}], [label] * 128):
+    assert refused(fallback_widget(ok)) == [], refused(fallback_widget(ok))
+for bad in ([], [label] * 129, [[label]], [label, 1], [label, {'element': 'stepper'}],
+            [label, fallback_widget(label)['pages'][0]['elements'][0]],
+            [label, {'element': 'table', 'id': 't', 'rows': 1, 'columns': []}],
+            [label, {'element': 'detail', 'from': 't', 'elements': []}],
+            [label, {'element': 'selection', 'id': 's', 'count': 2}], [label, picker]):
+    assert refused(fallback_widget(bad)), bad
+
 # A page's own screen knobs (#473): parameters with an optional label, on a version 2 page of elements.
 own = {**leaf, 'knobs': [{'parameter': stepper['parameter'], 'label': 'Key'}, {'parameter': {'id': 3}}]}
 v2 = {**base, 'version': 2}

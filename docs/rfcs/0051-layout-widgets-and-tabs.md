@@ -281,8 +281,8 @@ Layout format version 2 adds one element (version 1 files still read, unchanged)
 - `knobs` (optional, #736) names, per entry of the shared `selection`, the indices into `parameters` the screen knobs
   play for the chosen entry; it requires `selection`, has as many entries as the selection, and each index is a bound
   parameter. The knobs follow the selection without a `detail`, after any detail's controls.
-- `fallback` is any vocabulary element (or a `label`): it is drawn where widgets are compiled out, where the
-  host does not support `api`, where the file fails to compile or breaks its limits at run time. Required, so
+- `fallback` is one control, `range`, `label` or `view`, or a list of 1 to 128 of them (#914): it is drawn where
+  widgets are compiled out, where the host does not support `api`, where the file fails to compile or breaks its limits at run time. Required, so
   a widget never leaves a hole.
 - A widget has no `visible` of its own semantics: it takes the element's `visible` as every element does.
 

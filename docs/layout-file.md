@@ -247,10 +247,22 @@ A version 2 file may draw a widget the plugin ships: a `.slint` file the host co
 ```
 
 `parameters` are references as anywhere else (`{i}` inside a `detail`). `fallback` is one control (`knob`, `slider`,
-`drawbar`, `switch`, `list`, `stepper`, `button`, `range`), a `label` or a `view`, checked as that element is (its
-JSON path is `.../fallback/0`); a widget never leaves a hole. A host built without widgets, a host that does not
-support `api`, and a widget that fails the check or a limit while drawn all draw the fallback. `selection` names a
-`selection` (or a `table`) on the same page whose choice the widget shares ([A shared selection](#a-shared-selection)).
+`drawbar`, `switch`, `list`, `stepper`, `button`, `range`), a `label` or a `view`, or a list of 1 to 128 of them, each
+checked as that element is (the first one's JSON path is `.../fallback/0`, for a single one too); a widget never leaves
+a hole. A single fallback without a `place` is drawn at the widget's. In a list each element is placed as any other on
+the page, so give each a `place` inside the widget's (one without is flowed under the placed controls), and a `label`
+without a `place` heads only the list's elements after it. All of them are hidden while the widget is drawn:
+
+```json
+"fallback": [
+  { "element": "drawbar", "label": "16'", "parameter": { "module": "Upper", "field": "", "index": 0 },
+    "place": { "x": 0, "y": 0, "w": 1, "h": 2 } },
+  { "element": "drawbar", "label": "8'", "parameter": { "module": "Upper", "field": "", "index": 1 },
+    "place": { "x": 1, "y": 0, "w": 1, "h": 2 } } ]
+```
+
+A host built without widgets, a host that does not support `api`, and a widget that fails the check or a limit while
+drawn all draw the fallback. `selection` names a `selection` (or a `table`) on the same page whose choice the widget shares ([A shared selection](#a-shared-selection)).
 `knobs` (optional, #736) puts the chosen entry's parameters on the screen knobs without a `detail`: one list per entry
 of the `selection` (or `table`) named by `selection`, each a list of at most 128 indices into `parameters`, in the
 order the knobs play them. It needs a `selection`, has exactly as many entries as that selection has, and every index
@@ -420,7 +432,8 @@ the JSON path and the problem, when:
   is not a name, its `api` is not a whole number from 1, it lacks a `place` or a `fallback`, it binds more than 128
   `parameters`, `data` is not a list of names, its `selection` is no selection or table on the page, its `knobs` lacks a
   `selection`, has another number of entries than the selection, or names an index past its bound parameters (or not a
-  whole number), or its `fallback` is not a control, a `label` or a `view` (or fails as that element would);
+  whole number), or its `fallback` is not a control, a `label` or a `view`, or a list of 1 to 128 of them (or one fails as
+  that element would);
 - a `selection` lacks `id` or `count` (a whole number from 1 to 64), or is inside a `detail`;
 - an `item-picker` lacks a valid `id` or `type`, has an invalid `none` or `maxVersion`, reuses a picker `id`
   in the same file, has a malformed `filter`, or names a filter parameter that is not stepped

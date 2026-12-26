@@ -377,7 +377,20 @@
           "description": "A widget's plugin-computed feeds, by name."
         },
         "fallback": {
-          "$ref": "#/$defs/fallback"
+          "description": "What a widget draws in its place where it cannot be drawn: one element, or a list of them.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/fallback"
+            },
+            {
+              "type": "array",
+              "minItems": 1,
+              "maxItems": 128,
+              "items": {
+                "$ref": "#/$defs/fallback"
+              }
+            }
+          ]
         },
         "count": {
           "type": "integer",
@@ -884,7 +897,7 @@
       }
     },
     "fallback": {
-      "description": "What a widget draws in its place where it cannot be drawn: one control, label or view.",
+      "description": "An element of a widget's fallback: one control, label or view.",
       "$ref": "#/$defs/element",
       "required": [
         "element"

@@ -300,7 +300,7 @@ version; [Packages and signing](#packages-and-signing) has the promise word by w
   compares a stepped parameter's value with the item's `info.fits.<field>`. Give the picker the same `id` and
   `type` in the full and the compact file, as it is one choice.
 - **Write a widget only when no element or view draws what the plugin is** ([Writing a widget](layout-widgets.md)).
-  A widget is a `.slint` file in the layout folder's `widgets/`, with a fallback element.
+  A widget is a `.slint` file in the layout folder's `widgets/`, with a fallback element or a list of them.
   - **Under 33 ms a frame** (**checked**), on the FANTOM-0 too. That device draws in software, so the cost is mostly the
     area repainted: a `Path` spanning the widget repaints all of it at every change
     ([measured](rfcs/0051-layout-widgets-and-tabs.md#device-cost)). Prefer rectangles, and keep any `Path` small,
@@ -952,7 +952,7 @@ also draw [custom widgets](layout-widgets.md), each with a fallback.
 ### Custom widgets
 
 Use a vocabulary element or view first. When none draws what the plugin is, a version 2 layout may draw a widget the plugin
-ships, a `.slint` file in the layout folder's `widgets/`, with a fallback element drawn wherever the widget cannot be. For a whole custom
+ships, a `.slint` file in the layout folder's `widgets/`, with a fallback element (or a list of them) drawn wherever the widget cannot be. For a whole custom
 editor, use [the plugin's window](#the-plugins-window), the escape hatch. The contract, library and `Theme`, data feeds,
 allow list and limits, testing, checklist, example and upstreaming: [Writing a widget](layout-widgets.md).
 

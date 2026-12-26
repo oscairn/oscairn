@@ -507,7 +507,7 @@ mod unix {
 mod windows {
     use super::{Identity, PollFd};
     use oscairn_private_file::{descriptor, user_sddl};
-    pub use oscairn_private_file::{disk_space, private_file, random, write_private_file};
+    pub use oscairn_private_file::{disk_space, private_file, random};
     use std::io;
     use std::io::Write;
     use std::os::windows::ffi::OsStrExt;

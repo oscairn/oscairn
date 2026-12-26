@@ -5,7 +5,7 @@
 # own on /run and /tmp, and the system's /run/udev on its /run/udev. A mount already there is kept, so it can run again while the bundle
 # is in use. Nothing else outside the bundle changes; stop-chroot.sh unmounts them.
 #
-# The user's content (RFC 0028): when the file data-folder in the boot folder (/home/root/oscairn-boot)
+# The user's content (RFC 0028): when the file userdata in the boot folder (/home/root/oscairn-boot)
 # names a folder outside the bundle, that folder is mounted as the bundle's data folder,
 # root/.local/share/oscairn, so every bundle uses the one folder and an update replaces none of it.
 # It fails, starting nothing, when the folder is not there or the bundle's own holds content, which
@@ -49,7 +49,7 @@ if ! mounted /run/media; then
 	fi
 fi
 
-data=/root/.local/share/oscairn named=${OSCAIRN_BOOT_DIR:-/home/root/oscairn-boot}/data-folder
+data=/root/.local/share/oscairn named=${OSCAIRN_BOOT_DIR:-/home/root/oscairn-boot}/userdata
 if [ -e "$named" ] && ! mounted "$data"; then
 	outside=$(head -n 1 "$named")
 	case "$outside" in

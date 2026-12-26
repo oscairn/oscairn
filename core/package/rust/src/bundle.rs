@@ -129,7 +129,7 @@ impl Device {
     fn content(&self) -> Result<PathBuf> {
         let why =
             "the user's content is inside the system an update would replace; move it out first (docs/fantom-0.md, \"The data folder outside the bundle\")";
-        let named = self.note("data-folder").map(PathBuf::from).ok_or_else(|| other(why))?;
+        let named = self.note("userdata").map(PathBuf::from).ok_or_else(|| other(why))?;
         let content = fs::canonicalize(&named).map_err(|e| Error::io(e, &named))?;
         if content.is_dir() {
             Ok(content)

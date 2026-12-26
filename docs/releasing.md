@@ -95,6 +95,9 @@ these in the Actions cache between runs, the first two through one composite act
   release scripts need no change). ccache keys each object on the compiler's bytes, its flags and every header it
   reads, so a hit is the object the compiler would have made. The cache entry's own key names the job, the OS and
   CPU, the compiler's version and the build's variant: a job's cache is its own and shares nothing with another job's.
+  It is in the runner's temporary folder (`$RUNNER_TEMP/ccache`), not in `~/.ccache`: the self-hosted Mac's runners work at once
+  under one home, and a build crashed (SIGBUS) while others used the same folder. The Actions cache finds an entry only under the
+  path it was saved from, so a self-hosted runner's name is in its key and each has its own entry.
 - **cargo**, for the jobs that build `oscairn-ui` (the desktop releases; no CI job builds it): the registry and
   download folders (`~/.cargo/registry/{index,cache}`, `~/.cargo/git/db`) and the build folder's target folders
   (`ui-cargo`, `engine-core-cargo`, `samplepack-cargo`). Only `ui/` has crates from crates.io (531 in

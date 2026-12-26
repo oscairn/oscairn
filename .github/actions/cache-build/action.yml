@@ -41,11 +41,16 @@ runs:
         os="$RUNNER_OS-$RUNNER_ARCH"
         # The compiler as the build will find it (cc for C, c++ for C++, which CMake takes by default).
         cxx=$(c++ --version | sed -n 1p | tr -c 'A-Za-z0-9.\n' _ | cut -c1-90)
-        prefix="ccache-${{ inputs.name }}-$os-$cxx-${{ inputs.variant }}-"
+        # The Actions cache finds an entry only under the path it was saved from, which is a self-hosted runner's own: so an entry each
+        # (its name before the variant: a hosted runner's prefix must not take in these when it deletes older entries).
+        runner=
+        if [ "$RUNNER_ENVIRONMENT" = self-hosted ]; then runner="$(printf %s "$RUNNER_NAME" | tr -c 'A-Za-z0-9.' _)-"; fi
+        prefix="ccache-${{ inputs.name }}-$os-$cxx-$runner${{ inputs.variant }}-"
         {
           echo "OSCAIRN_CCACHE_PREFIX=$prefix"
           echo "OSCAIRN_CCACHE_KEY=${prefix}${{ github.run_id }}-${{ github.run_attempt }}"
-          echo "CCACHE_DIR=$HOME/.ccache"
+          # Each runner's own: the self-hosted Mac's run at once under one home, and ccaches that share a folder crash each other (SIGBUS, #919).
+          echo "CCACHE_DIR=$RUNNER_TEMP/ccache"
           echo "CCACHE_MAXSIZE=${{ inputs.ccache-size }}"
           # The compiler's own bytes, not its date, tell ccache that it is the same compiler.
           echo "CCACHE_COMPILERCHECK=content"
@@ -63,7 +68,7 @@ runs:
           echo "OSCAIRN_CARGO_PREFIX=cargo-${{ inputs.name }}-$os-" >> "$GITHUB_ENV"
           echo "OSCAIRN_CARGO_KEY=cargo-${{ inputs.name }}-$os-${version}-${rustc}${{ inputs.variant }}${CARGO_PROFILE_RELEASE_LTO:+-lto-$CARGO_PROFILE_RELEASE_LTO}-$locks" >> "$GITHUB_ENV"
         fi
-        mkdir -p "$HOME/.ccache"
+        mkdir -p "$RUNNER_TEMP/ccache"
         ccache --version | sed -n 1p
 
     - name: Restore ccache
@@ -71,7 +76,7 @@ runs:
       if: inputs.enabled == 'true' && inputs.phase == 'restore'
       uses: actions/cache/restore@v4
       with:
-        path: ~/.ccache
+        path: ${{ runner.temp }}/ccache
         key: ${{ env.OSCAIRN_CCACHE_KEY }}
         restore-keys: ${{ env.OSCAIRN_CCACHE_PREFIX }}
 
@@ -123,7 +128,7 @@ runs:
       if: inputs.enabled == 'true' && inputs.phase == 'save' && !cancelled() && (github.ref == 'refs/heads/main' || env.OSCAIRN_CCACHE_RESTORED == '' || (env.OSCAIRN_CCACHE_MISSES != '0' && env.OSCAIRN_CCACHE_MISSES != ''))
       uses: actions/cache/save@v4
       with:
-        path: ~/.ccache
+        path: ${{ runner.temp }}/ccache
         key: ${{ env.OSCAIRN_CCACHE_KEY }}
 
     - name: Save cargo

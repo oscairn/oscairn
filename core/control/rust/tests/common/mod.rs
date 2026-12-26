@@ -240,15 +240,15 @@ pub fn failures(s: &Session) -> String {
     s.session_status().failures.iter().map(|f| format!("{}: {}; ", f.name, f.reason)).collect()
 }
 
-/// The plugin worker processes this one started, by pid.
-pub fn workers() -> Vec<String> {
-    let out = std::process::Command::new("pgrep").args(["-P", &std::process::id().to_string(), "-f", "oscairn-plugin-worker"]).output();
-    out.map(|o| String::from_utf8_lossy(&o.stdout).split_whitespace().map(str::to_owned).collect()).unwrap_or_default()
+/// The plugin worker processes this one started and has not reaped, by pid.
+pub fn workers() -> Vec<i64> {
+    oscairn_engine_core::worker_pids()
 }
 pub fn kill_workers() -> Res {
     let pids = workers();
     assert!(!pids.is_empty(), "there are workers to kill");
-    std::process::Command::new("kill").arg("-9").args(pids).status().map(|_| ()).map_err(|e| e.to_string())
+    pids.into_iter().for_each(oscairn_engine_core::kill_worker);
+    Ok(())
 }
 
 /// A request's whole reply.
@@ -286,6 +286,16 @@ pub fn steady_now() -> i64 {
     // SAFETY: our timespec.
     unsafe { libc::clock_gettime(clock, &mut t) };
     t.tv_sec * 1_000_000_000 + t.tv_nsec
+}
+/// steady_clock's nanoseconds, the engine's own reading of the performance counter.
+#[cfg(windows)]
+pub fn steady_now() -> i64 {
+    oscairn_engine_core::bench::steady_ns()
+}
+/// This thread in MMCSS's Pro Audio task, as the engine's audio thread; where the system refuses it stays as it was.
+#[cfg(windows)]
+pub fn realtime(period: Duration) {
+    let _ = oscairn_engine_core::bench::make_realtime(period);
 }
 /// This thread real-time, as a device's callback is (worker_common.cpp's makeRealtime), so it wakes on time; where the
 /// system refuses (a container, CI) it stays as it was.
@@ -360,7 +370,6 @@ impl GraphRig {
     /// `blocks` blocks of `frames` on a real-time thread paced at the period, as a device's callback plays them, the events
     /// `notes(graph, block)` gives each. `left`: the time the callback is given after the block (its deadline), as a host
     /// without one has none. `took` gets each block's wall time in microseconds. Nothing services the graph's plugins between blocks (a test that wants it does so in `notes`).
-    #[cfg(unix)] // realtime and steady_now
     pub fn play(&mut self, frames: usize, blocks: u32, left: Left, took: Option<&mut Vec<f64>>, mut notes: impl FnMut(&mut oscairn_engine_core::graph::Graph, u32) -> Vec<oscairn_engine_core::Event> + Send) {
         let period = Duration::from_nanos((frames as f64 / self.graph.rate() * 1e9) as u64);
         let whole = (period.as_nanos() as f64 * 0.85) as i64; // worker::mixingReserve
@@ -426,7 +435,6 @@ impl GraphRig {
     }
 }
 /// What `GraphRig::play` leaves a callback after each block.
-#[cfg(unix)]
 #[derive(Clone, Copy)]
 pub enum Left {
     None,

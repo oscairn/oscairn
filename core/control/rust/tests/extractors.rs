@@ -3,7 +3,6 @@
 //! in-place type are read out of process, off the control thread, one process per file, each with a timeout, a memory
 //! limit, an output limit and its stderr kept. One that hangs, crashes, floods, grows or lies costs that file its fields
 //! only. Then Oscairn's own audio extractor, in the scan helper: retagging a file keeps its identity.
-#![cfg(unix)]
 #![allow(clippy::unwrap_used, clippy::indexing_slicing)]
 
 use oscairn_clap_host::isolated::{run_isolated, Isolated, Outcome};

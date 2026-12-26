@@ -4,7 +4,6 @@
 //! plugin whose host says it did not ask (wants_events), and goes on sending them to one that did. Told apart by invalid ones: a
 //! plugin's host counts the events it drops as malformed before it knows whether the plugin asked, so an invalid beat or harmony
 //! that reaches a host shows in its dropped events.
-#![cfg(unix)]
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 mod common;
 use common::*;

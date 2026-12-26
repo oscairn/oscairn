@@ -279,7 +279,6 @@ const TICK: Duration = Duration::from_millis(10);
 /// joined restart with the engine's last record and those parts' snapshot prepared again: no failure listed, their sounds
 /// there, selected on their channels, and they play.
 #[test]
-#[cfg(unix)] // killed by a signal
 fn workers_killed_in_a_ring_out_restart_with_their_sounds() -> Res {
     let Some(fx) = fx("stress-restart")? else { return Ok(()) };
     let Some(worker) = std::env::var("OSCAIRN_VERSIONS_WORKER").ok().filter(|p| !p.is_empty()) else { return Ok(()) };
@@ -390,10 +389,10 @@ fn a_pedaled_chord_rings_on_through_every_change_among_the_units_shapes() -> Res
 
 /// The pids of this process's workers, killed, then waited for until they are dead and not yet reaped (WNOWAIT: their
 /// supervisor reaps them), before a supervisor's tick (every 10 ms) can have seen it.
-#[cfg(unix)]
+#[cfg(unix)] // waitid
 #[allow(unsafe_code)] // libc's waitid; the crate denies unsafe elsewhere
 fn kill_and_wait_for_death() -> Res {
-    let pids: Vec<i32> = workers().iter().filter_map(|p| p.parse().ok()).collect();
+    let pids: Vec<i32> = workers().into_iter().filter_map(|p| p.try_into().ok()).collect();
     assert!(!pids.is_empty(), "the Performance plays in workers");
     kill_workers()?;
     for pid in pids {
@@ -446,7 +445,7 @@ fn opened_with_the_documents_state(g: &mut Rig, how: &str) -> Res {
 /// same, its plugins loaded afresh where it would have taken over the dead instances, with the document's state, it sounds,
 /// and a notice says which had stopped. Before, the restore into a dead instance threw "connection lost".
 #[test]
-#[cfg(unix)]
+#[cfg(unix)] // kill_and_wait_for_death's waitid
 fn a_switch_at_every_workers_death_opens() -> Res {
     let Some(fx) = fx("stress-kill")? else { return Ok(()) };
     for (name, worker, hosts) in placements().into_iter().filter(|p| !p.1.is_empty()) {
@@ -471,7 +470,7 @@ fn a_switch_at_every_workers_death_opens() -> Res {
 /// supervisor would, loads its plugins afresh with the document's state, and opens, with the notice, and sounds; it waits out no
 /// reply timeout (30 s).
 #[test]
-#[cfg(unix)]
+#[cfg(unix)] // SIGSTOP, which Windows has no counterpart of
 fn a_switch_at_every_worker_stopped_opens() -> Res {
     let Some(fx) = fx("stress-stop")? else { return Ok(()) };
     for (name, worker, hosts) in placements().into_iter().filter(|p| !p.1.is_empty()) {
@@ -486,7 +485,7 @@ fn a_switch_at_every_worker_stopped_opens() -> Res {
             let mut g = session(FRAMES)?;
             g.load_performance(&p[0], false)?;
             blocks(&mut g, FRAMES, 8)?;
-            let pids = workers();
+            let pids: Vec<String> = workers().iter().map(i64::to_string).collect();
             assert!(!pids.is_empty(), "{name}: the Performance plays in workers");
             assert!(std::process::Command::new("kill").arg("-STOP").args(&pids).status().map_err(|e| e.to_string())?.success());
             let killer = (round == 1).then(|| {
@@ -516,7 +515,6 @@ fn a_switch_at_every_worker_stopped_opens() -> Res {
 /// instances of its own, not into the failed shared engines, which refused every later Performance using those plugins
 /// ("cannot restore ... not restarted").
 #[test]
-#[cfg(unix)] // killed by a signal
 fn a_performance_whose_workers_were_given_up_does_not_refuse_the_next() -> Res {
     let Some(fx) = fx("stress-given-up")? else { return Ok(()) };
     for (name, worker, hosts) in placements().into_iter().filter(|p| !p.1.is_empty()) {
@@ -568,10 +566,9 @@ fn a_random_run_of_switches_prepares_and_refusals() -> Res {
                 while !stop.load(SeqCst) {
                     std::thread::sleep(Duration::from_millis(300 + krng.below(1200)));
                     let pids = workers();
-                    if let Some(pid) = pids.get(krng.below(pids.len() as u64) as usize) {
-                        if std::process::Command::new("kill").args(["-9", pid]).stderr(std::process::Stdio::null()).status().is_ok_and(|s| s.success()) {
-                            killed.fetch_add(1, SeqCst);
-                        }
+                    if let Some(&pid) = pids.get(krng.below(pids.len() as u64) as usize) {
+                        oscairn_engine_core::kill_worker(pid);
+                        killed.fetch_add(1, SeqCst);
                     }
                 }
             })

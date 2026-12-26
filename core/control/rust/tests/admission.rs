@@ -167,12 +167,10 @@ fn a_workers_code_is_set_aside() -> Res {
     Ok(())
 }
 
-#[cfg(unix)]
 fn pid(s: &Rig, node: u32) -> Res<Vec<i64>> {
     Ok(s.graph().node(node).ok_or("no node")?.host.workers().iter().map(|w| w.worker_pid()).collect())
 }
 /// The plugin hosts place by what each plugin cost when last measured, before its instances play.
-#[cfg(unix)]
 #[test]
 fn plugin_hosts_place_by_the_measured_cost() -> Res {
     let Some([synth, fixture, worker]) = fixtures(["OSCAIRN_TEST_PLUGIN", "OSCAIRN_TEST_FIXTURE_V1", "OSCAIRN_VERSIONS_WORKER"]) else { return Ok(()) };
@@ -218,7 +216,6 @@ fn plugin_hosts_place_by_the_measured_cost() -> Res {
 }
 
 /// A plugin given up on is not kept for a Performance to take over.
-#[cfg(unix)]
 #[test]
 fn a_failed_plugin_is_not_kept_warm() -> Res {
     let Some([crash, normal, worker]) = fixtures(["OSCAIRN_TEST_CRASH", "OSCAIRN_TEST_FIXTURE_V1", "OSCAIRN_VERSIONS_WORKER"]) else { return Ok(()) };

@@ -6,7 +6,6 @@
 //! the group there, notes from the input, a note connection draining, a node retiring, a played change whose gains ramp and one
 //! taking a plugin out of the path. Each case says which nodes it expects grouped. Then a host killed while a group plays.
 //! Its own test binary: the environment and the placement policy are the process's.
-#![cfg(unix)]
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 mod common;
 use common::*;
@@ -373,8 +372,7 @@ fn a_killed_host_brings_its_group_back_grouped() -> Res {
             before = sounding(&p);
             if let Some(h) = plugin_hosts().iter().find(|h| h.pooled && h.pid > 0 && !h.plugins.is_empty()) {
                 killed = h.pid;
-                // SAFETY: the pid of a host process of ours.
-                unsafe { libc::kill(killed as libc::pid_t, libc::SIGKILL) };
+                oscairn_engine_core::kill_worker(killed);
             }
         }
         if block > 200 && block % 100 > 5 && block % 100 < 95 && !sounding(&p) {
@@ -443,7 +441,7 @@ struct Wide {
     nodes: BTreeMap<String, u32>,
     normal: String,
     paced: bool,
-    stopped: libc::pid_t, // a worker stopped for the next block's audio, or 0
+    stopped: i64, // a worker stopped for the next block's audio, or 0
 }
 impl Wide {
     fn new(normal: &str) -> Wide {
@@ -486,7 +484,6 @@ impl Wide {
     fn host(&self, n: &str) -> Arc<Host> {
         self.graph.node(self.nodes[n]).unwrap().host.clone()
     }
-    #[allow(unsafe_code)] // SIGCONT of a worker
     fn play(&mut self, block: u32, events: &[Event]) {
         for i in 0..FRAMES {
             let v = (0.2 * (0.013 * f64::from(block * FRAMES as u32 + i as u32)).sin()) as f32;
@@ -502,8 +499,7 @@ impl Wide {
         self.audio.set_callback_deadline(0);
         if self.stopped > 0 {
             // Before the service, which would wait for the stopped worker until it counts as hung.
-            // SAFETY: the pid of a worker process of ours.
-            unsafe { libc::kill(self.stopped, libc::SIGCONT) };
+            stop(self.stopped, false);
             self.stopped = 0;
         }
         self.graph.service();
@@ -512,6 +508,17 @@ impl Wide {
         self.buffer[2 * port as usize * FRAMES..][..2 * FRAMES].iter().fold(0f32, |m, x| m.max(x.abs()))
     }
 }
+
+/// Stops a worker of ours (`stop`), as a busy machine does, or lets it go on.
+#[cfg(unix)]
+#[allow(unsafe_code)] // SIGSTOP and SIGCONT
+fn stop(pid: i64, stop: bool) {
+    // SAFETY: the pid of a worker process of ours.
+    unsafe { libc::kill(pid as libc::pid_t, if stop { libc::SIGSTOP } else { libc::SIGCONT }) };
+}
+/// Windows has no signal that stops a process, so kill_one_chain's stall is not run there.
+#[cfg(not(unix))]
+fn stop(_pid: i64, _stop: bool) {}
 
 /// Sick tines: one shared Basic Synth playing five parts (sound contexts on buses 0 to 4), each part a serial chain of four effects,
 /// all five into one Master EQ with the part's level and pan and two sends tapped after the last insert.
@@ -856,8 +863,7 @@ fn kill_one_chain(worker: &str, normal: &str, synth: &str, policy: Policy, stall
         stalled |= back && n != skips;
         skips = n;
         if b == 350 && pid > 0 {
-            // SAFETY: the pid of a worker process of ours.
-            unsafe { libc::kill(pid as libc::pid_t, libc::SIGKILL) };
+            oscairn_engine_core::kill_worker(pid);
         }
         let held = b % 100 > 10 && b % 100 < 90;
         if b > 350 && held {
@@ -878,10 +884,9 @@ fn kill_one_chain(worker: &str, normal: &str, synth: &str, policy: Policy, stall
         // From this thread, before the next block, until one is missed: a thread of its own can run only after the last block on a busy
         // machine (issue 350). The pid is asked now, as a worker restarted since has another.
         if stall && back && !stalled {
-            w.stopped = instrument.0.workers().first().map_or(0, |x| x.worker_pid()) as libc::pid_t;
+            w.stopped = instrument.0.workers().first().map_or(0, |x| x.worker_pid());
             if w.stopped > 0 { // 0 while it restarts, and kill(0) is this process
-                // SAFETY: the pid of the instrument's worker, ours.
-                unsafe { libc::kill(w.stopped, libc::SIGSTOP) };
+                stop(w.stopped, true);
             }
         }
         if b < 300 && held {
@@ -932,7 +937,9 @@ fn killing_one_chains_process_silences_only_that_part_and_it_comes_back() -> Res
     let _home = Home::new("plugin-groups-kill")?;
     fixture_env("OSCAIRN_WORKER_BUDGET_US", Some("200000"));
     kill_one_chain(&worker, &normal, &synth, Policy::Chain, false);
-    kill_one_chain(&worker, &normal, &synth, Policy::Chain, true);
+    if cfg!(unix) {
+        kill_one_chain(&worker, &normal, &synth, Policy::Chain, true);
+    }
     if std::env::var("KILL_PLUGIN").is_ok() {
         kill_one_chain(&worker, &normal, &synth, Policy::Plugin, false);
     }

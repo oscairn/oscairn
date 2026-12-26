@@ -3,7 +3,6 @@
 //! reservations and letting go, connections handed over, app budgets and shares of the host's queue, and a controller that
 //! leaves or dies while audio plays. Framing, pressure, client failures, the managed engine's lifetime and the relay's
 //! basics are tests of src/local_socket.rs; what checks only the C++ client (RemoteControl) stays with the C++ test.
-#![cfg(unix)]
 #![allow(clippy::unwrap_used, clippy::indexing_slicing)]
 
 use oscairn_control::local_socket::{LocalClient, LocalServer, MAX_REQUESTS_PER_APP};
@@ -553,6 +552,7 @@ fn controller_process() {
 /// A controller in another process is killed: the note it held is let go (#328), a note played after it sounds, its connection is
 /// collected, and a new controller finds the state and plays.
 #[test]
+#[cfg(unix)] // its socket folder's mode, and the controller's end by signal 9
 fn a_controller_that_dies() {
     let Some(plugin) = std::env::var("OSCAIRN_TEST_CONTROL").ok().filter(|p| !p.is_empty()) else {
         eprintln!("OSCAIRN_TEST_CONTROL not set: skipped");

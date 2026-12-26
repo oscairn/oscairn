@@ -92,7 +92,7 @@ fn memory_pressure_gives_up_the_farthest_neighbor_first() -> Res {
 
 /// The plugins of entries prepared ahead get the main-thread calls they ask for: the fixture asks for one and sets a
 /// timer as it starts, and counts both.
-#[cfg(unix)]
+#[cfg(unix)] // the fixture is opened with dlopen
 #[test]
 #[allow(unsafe_code)] // the fixture's own exported counter
 fn prepared_neighbors_get_their_main_thread_calls() -> Res {

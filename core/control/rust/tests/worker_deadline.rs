@@ -4,7 +4,6 @@
 //! last one is collected only if it is done; without a deadline (a host with no device) the allowance stands. With step 6
 //! (OSCAIRN_WORKER_DEADLINE) a chain slower than its allowance plays within the deadline. Then the extra block in real time.
 //! Its own test binary: the environment and the placement policy are the process's.
-#![cfg(unix)] // steady_now
 mod common;
 use common::*;
 use oscairn_control::session::{ChainPlace, PartInput};

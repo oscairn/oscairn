@@ -189,7 +189,6 @@ fn events_handed_are_counted() -> Res {
 
 /// worker_bench.cpp's check: six parts, the last through an insert, each sending to three effect buses, every plugin in its
 /// own worker, played with a callback's deadline: each plays in a worker and is timed, and so is the callback.
-#[cfg(unix)] // steady_now
 #[test]
 fn every_worker_of_a_performance_is_timed() -> Res {
     let Some([fixture, worker]) = fixtures(["OSCAIRN_TEST_FIXTURE_V1", "OSCAIRN_VERSIONS_WORKER"]) else { return Ok(()) };

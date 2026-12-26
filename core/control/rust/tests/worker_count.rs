@@ -2,7 +2,6 @@
 //! worker_count.cpp on the Rust Session: the plugin workers alive stay bounded across adding, removing, undoing and loading
 //! (the Performance's own, what its undo history holds and the ones kept warm), with a worker each and in plugin hosts.
 //! Its own test binary: the environment and the placement policy are the process's.
-#![cfg(unix)] // finds the workers with pgrep
 mod common;
 use common::*;
 use oscairn_control::session::{ChainPlace, PartInput};

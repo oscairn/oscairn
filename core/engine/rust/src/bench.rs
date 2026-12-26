@@ -20,6 +20,12 @@ pub mod rest;
 #[cfg(unix)]
 pub mod session;
 
+pub use crate::worker::sys::{steady_ns, thread_cpu_ns};
+/// This thread scheduled as the engine's audio thread; false where the system refused.
+pub fn make_realtime(period: std::time::Duration) -> bool {
+    crate::worker::sys::make_realtime(period.as_secs_f64() * 1e6, crate::worker::sys::ENGINE_AUDIO)
+}
+
 use crate::bindings::{oscairn_voice_budget_context_t as Context, oscairn_voice_budget_importance_t as Listed, oscairn_voice_budget_least_t as Least};
 use crate::budget::Activity;
 use crate::event::{Event, CORE_SPACE, MIDI, NOTE_CHOKE, NOTE_END, NOTE_ID, NOTE_OFF, NOTE_ON, NOTE_SIZE};

@@ -9,7 +9,6 @@
 //! sheddable however it takes notes or reports its voices.
 //! Timed: the cases are `ignore`d here and run alone by control-rust-timing; on a CI runner (CI set) only what must hold on a
 //! loaded machine is checked, and the spike cases are measured up to five times, standing when one measurement shows the rule.
-#![cfg(unix)]
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 mod common;
 use common::*;

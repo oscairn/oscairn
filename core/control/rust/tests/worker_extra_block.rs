@@ -6,7 +6,6 @@
 //! rendered is played. In a graph, the delayed part and the effect after it come out one block late, rendered either way.
 //! Identical results, not timing: a period more for every block on a loaded machine (the budget is 500 ms). Where CI says so, the
 //! check that no block was late is skipped; the sound is still compared.
-#![cfg(unix)]
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 mod common;
 use clap_sys::events::CLAP_EVENT_PARAM_VALUE;

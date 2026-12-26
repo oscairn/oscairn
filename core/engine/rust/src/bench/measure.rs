@@ -3,8 +3,8 @@
 //! callback, and the worker processes running plugins.
 
 use crate::graph::{Connection, Graph, GraphAudio, Zone, GRAPH_OUTPUT};
-pub use crate::worker::sys::{steady_ns, thread_cpu_ns};
-use crate::worker::sys::{self, ENGINE_AUDIO};
+pub use super::{make_realtime, steady_ns, thread_cpu_ns};
+use crate::worker::sys;
 pub(crate) use crate::worker_host::plugin_processes;
 use crate::Event;
 use std::ffi::c_int;
@@ -15,10 +15,6 @@ pub const FRAMES: u32 = 128;
 /// realtime.h's mixingReserve: the part of a callback no worker is waited for in.
 const MIXING_RESERVE: f64 = 0.15;
 
-/// This thread scheduled as the engine's audio thread; false where the system refused.
-pub fn make_realtime(period: Duration) -> bool {
-    sys::make_realtime(period.as_secs_f64() * 1e6, ENGINE_AUDIO)
-}
 /// This process's CPU time, every thread's, in nanoseconds.
 pub fn process_cpu_ns() -> i64 {
     sys::clock(if cfg!(target_os = "macos") { 12 } else { 2 }) // CLOCK_PROCESS_CPUTIME_ID

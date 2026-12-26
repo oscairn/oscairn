@@ -5,7 +5,6 @@
 //! four Samplers each playing its own sample, four Basic Synths, each part through its own Delay context. The C++ test also
 //! timed the change and read resident memory; those figures are a benchmark, not a check, and are not here (held_removed.rs
 //! has the freed-once-rung-out count).
-#![cfg(unix)]
 #![allow(clippy::unwrap_used)]
 mod common;
 use common::*;

@@ -4,7 +4,6 @@
 //! Linux a worker's shared memory is one), its threads, its worker processes with none left a zombie, their folders in the
 //! temporary folder, the bytes its allocator has given out (its plugins' too) and its workers' memory within a bound.
 //! heap_growth.rs counts the engine's own Rust heap to the byte; this counts what the system sees. Its own test binary: the placement policy and the children are the process's.
-#![cfg(unix)]
 mod common;
 use common::*;
 use oscairn_control::session::{ChainPlace, PartInput};

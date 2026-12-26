@@ -3,7 +3,6 @@
 //! (step 3): a type a package declares is indexed, queried, copied, exported and installed by type, read-only once its
 //! package goes; a package may declare only types under its own ID and never takes another's folder; a type stored in
 //! place indexes the folders the user chose, where they are. Manifest rules are in files/item_types.rs.
-#![cfg(unix)]
 #![allow(clippy::unwrap_used, clippy::indexing_slicing)]
 
 mod common;
@@ -234,6 +233,7 @@ fn a_type_stored_in_place_indexes_the_folders_chosen_where_they_are() {
 }
 
 #[test]
+#[cfg(unix)] // a FIFO and a symlink
 fn a_fifo_is_not_opened_as_a_type_manifest_and_a_link_is_hashed_by_its_lexical_path() {
     use std::os::unix::fs::symlink;
     let home = Home::new("types-fifo").unwrap();

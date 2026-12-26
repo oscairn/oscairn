@@ -396,6 +396,11 @@ pub fn load_in_worker(
     WorkerPlugin::new(node).map_err(failure)
 }
 
+/// The worker processes this process started and has not reaped yet, by pid, for kill_worker.
+pub fn worker_pids() -> Vec<i64> {
+    super::os::child_pids().into_iter().map(i64::from).collect()
+}
+
 /// Ends a worker of this process at once, by its WorkerPlugin::worker_pid (0: none): a request waiting on it fails.
 pub fn kill_worker(pid: i64) {
     if let Ok(pid @ 1..) = super::os::Pid::try_from(pid) {

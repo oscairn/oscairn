@@ -3,7 +3,6 @@
 //! good the state it is given back (oscairn#331). The restarts are given up within the minute; that part stays failed, with
 //! one notice saying the state was refused (not the crash that began it), and the other part plays on.
 //! Its own test binary: the environment and the placement policy are the process's.
-#![cfg(unix)] // finds the workers with pgrep
 mod common;
 use common::*;
 use oscairn_control::session::{ChainPlace, PartInput};

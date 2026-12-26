@@ -6,7 +6,6 @@
 //! whole: the Basic Synth with its prepared sounds and selections (and a snapshot's beside them), Delay with an effect context.
 //! (The test Sampler's sound through the asset store and the placement overrides are not here.)
 //! Played at the block's pace so the supervisor works in real time; the restart is waited for, never assumed to take a number of blocks.
-#![cfg(unix)]
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 mod common;
 use common::*;
@@ -69,8 +68,9 @@ fn setup(plugin_worker: &str) -> Res<Home> {
 
 /// Kills this process's plugin workers, as a crash would.
 fn kill_workers() -> usize {
-    let out = std::process::Command::new("pgrep").args(["-P", &std::process::id().to_string(), "-f", "oscairn-plugin-worker"]).output().expect("pgrep");
-    String::from_utf8_lossy(&out.stdout).lines().filter_map(|l| l.trim().parse::<i32>().ok()).filter(|&pid| std::process::Command::new("kill").args(["-9", &pid.to_string()]).status().is_ok_and(|s| s.success())).count()
+    let pids = workers();
+    pids.iter().copied().for_each(oscairn_engine_core::kill_worker);
+    pids.len()
 }
 
 #[test]

@@ -52,7 +52,7 @@ fn the_synth_plays_220_hz_at_every_rate_in_the_engine_and_in_a_worker_and_keeps_
 }
 
 /// The kick fixture's diagnostics, which its module exports.
-#[cfg(unix)]
+#[cfg(unix)] // dlopen
 #[allow(unsafe_code)] // dlopen and dlsym, for the fixture's own exports
 mod fixture {
     use std::ffi::{c_void, CString};
@@ -89,7 +89,7 @@ mod fixture {
     }
 }
 
-#[cfg(unix)]
+#[cfg(unix)] // the fixture is opened with dlopen
 #[allow(unsafe_code)] // calls into the fixture's exports
 #[test]
 fn every_plugin_is_activated_again_at_the_new_rate_and_never_while_it_processes() -> Res {

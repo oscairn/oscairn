@@ -4,7 +4,6 @@
 //! oscairn.item-choice/draft-1, and one that refuses set_item(NULL) are each refused, with the reason. Content: the sample
 //! fixture is silent until it has content; --state and --asset, --library and --sound, and --state-from (RFC 0043) pass or fail
 //! with the tool's own words.
-#![cfg(unix)]
 #![allow(clippy::unwrap_used, clippy::indexing_slicing, dead_code)] // the sample files are shared with other tests
 
 mod common;

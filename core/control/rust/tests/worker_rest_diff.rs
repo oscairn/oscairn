@@ -10,7 +10,6 @@
 //! ends, parameter changes and a panic while asleep, the instrument waking itself (request_process from its main thread,
 //! KICK_FIXTURE_SELF_WAKE), the transport starting, crossing a bar and stopping while they rest. With all, the rested counts rise
 //! at rest and each note's block calls the instrument (no block late).
-#![cfg(unix)]
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing, clippy::panic)]
 mod common;
 use common::*;

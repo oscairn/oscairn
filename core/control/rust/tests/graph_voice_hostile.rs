@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! The hostile part of voice_extension.cpp on the Rust engine's Graph: a worker writing out-of-range counts, costs and levels into its
 //! voice-budget report after each block (the hostile worker, hostile.rs's REPORT) is read bounded, and the budget goes on with it.
-#![cfg(unix)]
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 mod common;
 use common::*;

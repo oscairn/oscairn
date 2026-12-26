@@ -5,7 +5,6 @@
 //! fixture's, in workers of their own except where a case says the engine's process. Played paced on a real-time thread, so
 //! the cases are `ignore`d here and run alone by control-rust-timing; where the machine is a loaded CI runner (CI set) only
 //! the claim that notes give way is checked, not how soon the losses stop.
-#![cfg(unix)]
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 mod common;
 use common::*;

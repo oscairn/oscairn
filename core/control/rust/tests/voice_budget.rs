@@ -9,7 +9,6 @@
 //! (the three parts one lane, as the budget's total takes them). The C++ test's parallel variant has no counterpart: the Rust engine has no
 //! audio helpers yet, so its parallel and serial renders are the same for plugins in the engine.
 //! Timed: run alone by control-rust-timing; where CI says so, only the states are claimed.
-#![cfg(unix)]
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 mod common;
 use common::*;

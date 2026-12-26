@@ -39,7 +39,7 @@ mod worker;
 mod worker_host;
 pub use worker_host::face::{
     check_workers, drop_spare_workers, order_memory, join_engine_cgroup, placement_group, placement_groups, placement_policy, plugin_hosts, PluginHostInfo, prestart_workers, set_placement_policy, set_plugin_cost,
-    set_answer, worker_failures, worker_requests, Answer, PlacementGroup, PlacementScope, ReplyBound, WorkerPlugin, load_in_worker, kill_worker,
+    set_answer, worker_failures, worker_requests, Answer, PlacementGroup, PlacementScope, ReplyBound, WorkerPlugin, load_in_worker, kill_worker, worker_pids,
 };
 pub use worker_host::{PlacementMode, PlacementPolicy};
 /// The window of a plugin placed in this process, for the engine's main loop each tick; a worker runs its own.

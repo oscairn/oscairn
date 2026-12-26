@@ -6,7 +6,6 @@
 //! memory asks, also before a load. The four are plain instruments, not the C++'s Samplers, whose samples need the host's
 //! asset store.
 //! Its own test binary: the environment and the placement policy are the process's.
-#![cfg(unix)]
 use oscairn_control::session::{Budget, ChainPlace, PartInput, Session, SessionAudio};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -62,9 +61,7 @@ fn instances(s: &mut Session, in_use: bool) -> BTreeMap<String, usize> {
 }
 /// This process's plugin workers.
 fn workers() -> Result<BTreeSet<i32>, String> {
-    let me = std::process::id().to_string();
-    let found = Command::new("pgrep").args(["-P", &me, "-f", "oscairn-plugin-worker"]).output().map_err(|e| e.to_string())?;
-    Ok(String::from_utf8_lossy(&found.stdout).split_whitespace().filter_map(|p| p.parse().ok()).collect())
+    Ok(oscairn_engine_core::worker_pids().into_iter().filter_map(|p| p.try_into().ok()).collect())
 }
 
 /// A process's CPU time so far, in seconds.
@@ -81,7 +78,7 @@ fn cpu(pid: i32) -> Option<f64> {
     };
     (read == size).then(|| (info.pti_total_user + info.pti_total_system) as f64 * f64::from(base.numer) / f64::from(base.denom) / 1e9)
 }
-#[cfg(not(target_os = "macos"))]
+#[cfg(all(unix, not(target_os = "macos")))]
 fn cpu(pid: i32) -> Option<f64> {
     let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
     let mut fields = stat.rsplit_once(')')?.1.split_whitespace().skip(11); // utime and stime, in Linux's ticks of 10 ms
@@ -151,6 +148,7 @@ const ONE: &str = "org.kick.test.midi";
 const FOUR: &str = "org.kick.test.synth";
 
 #[test]
+#[cfg(unix)] // a worker's CPU time, from /proc or proc_pidinfo
 fn instances_kept_warm_cost_no_cpu_and_are_released() -> Result<(), String> {
     let _alone = ALONE.lock().unwrap_or_else(PoisonError::into_inner);
     let Some(saved) = saved()? else { return Ok(()) };
@@ -233,9 +231,13 @@ fn instances_kept_warm_go_when_replaced_or_when_memory_is_short() -> Result<(), 
     let own = saved.home.join("own");
     std::fs::create_dir_all(&own).map_err(|e| e.to_string())?;
     let own = own.canonicalize().map_err(|e| e.to_string())?;
-    let copied = Command::new("cp").arg("-R").arg(&saved.fixture).arg(&own).status().map_err(|e| e.to_string())?;
-    assert!(copied.success(), "the fixture is copied");
     let build = own.join(Path::new(&saved.fixture).file_name().ok_or("a fixture's name")?);
+    if Path::new(&saved.fixture).is_dir() { // a bundle (macOS)
+        let copied = Command::new("cp").arg("-R").arg(&saved.fixture).arg(&own).status().map_err(|e| e.to_string())?;
+        assert!(copied.success(), "the fixture is copied");
+    } else {
+        std::fs::copy(&saved.fixture, &build).map_err(|e| e.to_string())?;
+    }
     saved.folders.push(own);
     let replaced = saved.home.join("replaced").to_string_lossy().into_owned();
     save(&replaced, &[&[(&build.to_string_lossy(), ONE)]])?;

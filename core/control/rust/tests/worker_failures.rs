@@ -5,7 +5,6 @@
 //! instrument plays next to it in the same graph, paced in real time; its sound must be identical to the same instrument playing
 //! alone, every block must finish within the block's time, and the failure must be detected and named. The healthy instrument's
 //! worker reports the CPU time it used. Timed: run alone by control-rust-timing; where CI says so, only the states are claimed.
-#![cfg(unix)]
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 mod common;
 use common::*;
@@ -16,6 +15,7 @@ const RATE: f64 = 48000.0;
 const FRAMES: usize = 128;
 
 /// Involuntary context switches of this process so far: the machine taking the processor from a thread of it.
+#[cfg(unix)]
 #[allow(unsafe_code)] // libc's getrusage, our own struct
 fn switched() -> i64 {
     // SAFETY: a zeroed rusage the call fills.
@@ -23,6 +23,11 @@ fn switched() -> i64 {
     // SAFETY: as above.
     unsafe { libc::getrusage(libc::RUSAGE_SELF, &mut u) };
     u.ru_nivcsw as i64
+}
+/// Windows counts no switches for a process: there every late block is counted an overrun.
+#[cfg(not(unix))]
+fn switched() -> i64 {
+    0
 }
 
 /// `slow`: `failing` finishes every block late, so it never fails: played for 4 s.

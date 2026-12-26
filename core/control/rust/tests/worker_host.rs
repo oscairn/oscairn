@@ -5,7 +5,6 @@
 //! RFC 0019 step 4), CLAP's render mode, oscairn.assets' library_root and a worker writing huge sizes into the shared block.
 //! The C++ test's "a plugin asleep in a worker reports sleep" is worker_sleep.rs's first case.
 //! Its own test binary: the environment and the placement policy are the process's.
-#![cfg(unix)]
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 mod common;
 use clap_sys::events::{clap_event_note, clap_event_param_value, clap_event_transport, CLAP_CORE_EVENT_SPACE_ID, CLAP_EVENT_NOTE_CHOKE, CLAP_EVENT_NOTE_END, CLAP_EVENT_NOTE_OFF, CLAP_EVENT_NOTE_ON, CLAP_EVENT_PARAM_VALUE, CLAP_EVENT_TRANSPORT};
@@ -472,8 +471,8 @@ fn a_window_edits_while_audio_plays_also_over_a_restart() -> Res {
             assert_eq!(silent.load(SeqCst), 0, "no block was silent while its window opened, edited and closed: {} of {}", silent.load(SeqCst), blocks.load(SeqCst));
             restarting.store(true, SeqCst);
             let pid = effect.worker().ok_or("a worker")?.worker_pid();
-            // SAFETY: the pid of a worker process of ours.
-            assert_eq!(unsafe { libc::kill(pid as libc::pid_t, libc::SIGKILL) }, 0, "its worker killed");
+            assert!(workers().contains(&pid), "its worker is ours");
+            oscairn_engine_core::kill_worker(pid);
             assert!(until(&|| effect.statistics().restarts == 1 && level_now() > 0.0), "its worker restarted: {}", effect.worker().map(|w| w.failure()).unwrap_or_default());
             std::thread::sleep(Duration::from_millis(50)); // past the fade-in
             restarting.store(false, SeqCst);

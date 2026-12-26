@@ -127,6 +127,10 @@ static CHILDREN: Mutex<BTreeMap<Pid, Child>> = Mutex::new(BTreeMap::new());
 fn children() -> std::sync::MutexGuard<'static, BTreeMap<Pid, Child>> {
     CHILDREN.lock().unwrap_or_else(|e| e.into_inner())
 }
+/// The workers started here and not reaped yet.
+pub fn child_pids() -> Vec<Pid> {
+    children().keys().copied().collect()
+}
 
 /// A job's extended limits (JOBOBJECT_EXTENDED_LIMIT_INFORMATION, 144 bytes: LimitFlags at byte 16, ProcessMemoryLimit at
 /// 112): those of `flags`, a process's commit at most `memory` where they say so.

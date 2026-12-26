@@ -4,7 +4,6 @@
 //! Performance whose asset is gone from the store is refused while the live graph keeps its revision and keeps rendering.
 //! The C++ test did this with the LV2 eg-sampler (its sample property is in the LV2 test below, which needs that plugin);
 //! here the shipped test sampler plays the same file. Typed property encoding is in src/rpc/properties.rs.
-#![cfg(unix)]
 #![allow(clippy::unwrap_used, clippy::indexing_slicing)]
 mod common;
 use common::*;

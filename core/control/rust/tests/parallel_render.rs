@@ -3,7 +3,6 @@
 //! renders one part after another: every sample, and the events each node gets and sends, in the same order. Run once with plugins in
 //! the engine and once with every plugin in a worker, and in plugin hosts.
 //! Its own test binary: the environment and the placement policy are the process's.
-#![cfg(unix)]
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 mod common;
 use common::*;

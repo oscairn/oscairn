@@ -7,7 +7,6 @@
 //! A block a worker loses (late or silenced) is never one rested and begins its hold again, so each allows that worker one more
 //! hold in that rest. Where CI says so, with more real-time threads than cores, lost blocks are not held against the run, and a
 //! run that loses some is measured again, up to three times. Timed: run alone by control-rust-timing.
-#![cfg(unix)]
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 mod common;
 use common::*;

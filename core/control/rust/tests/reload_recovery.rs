@@ -4,7 +4,6 @@
 //! Lateness while loading is neither "too slow" (no worker is restarted or failed) nor the plugin's cost, whose certain
 //! figures stay as they were; then an empty Performance and the first again open.
 //! Its own test binary: the environment and the placement policy are the process's.
-#![cfg(unix)] // the voice fixture is
 mod common;
 use common::*;
 use oscairn_control::session::{Budget, ChainPlace, PartInput};

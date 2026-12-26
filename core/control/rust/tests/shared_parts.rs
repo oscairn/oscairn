@@ -195,7 +195,6 @@ fn document(folder: &str) -> Res<String> {
     std::fs::read_to_string(Path::new(folder).join("performance.json")).map_err(|e| e.to_string())
 }
 /// The workers killed, reported and restarted.
-#[cfg(unix)]
 fn restart(s: &mut Rig) -> Res {
     use std::time::Duration;
     kill_workers()?;
@@ -206,7 +205,6 @@ fn restart(s: &mut Rig) -> Res {
 /// Three parts on one instance, edited since they were made (a level, a control's value on one joiner and its modulation of
 /// the other, the mod wheel up), sound as before once its worker restarts: each sound selected on its channel, on its bus,
 /// with its values.
-#[cfg(unix)]
 fn restored(s: &mut Rig, what: &str) -> Res {
     assert!(engines(s) == 1 && shared(s).len() == 3, "{what}: one instance");
     let (one, two) = (synth_of(s, 1)?, synth_of(s, 2)?);
@@ -367,7 +365,6 @@ fn lone(s: &mut Rig) -> Res {
     Ok(())
 }
 
-#[cfg(unix)]
 #[test]
 fn an_instance_added_to_is_restored_when_its_worker_restarts() -> Res {
     let Some([synth, fixture, worker]) = fixtures(["OSCAIRN_TEST_PLUGIN", "OSCAIRN_TEST_FIXTURE_V1", "OSCAIRN_VERSIONS_WORKER"]) else { return Ok(()) };
@@ -380,7 +377,6 @@ fn an_instance_added_to_is_restored_when_its_worker_restarts() -> Res {
 }
 
 /// Its worker crashed past its restarts: the Session goes on servicing, its parts silent.
-#[cfg(unix)]
 #[test]
 fn a_shared_instance_given_up_does_not_stop_the_session() -> Res {
     use std::time::Duration;
@@ -684,7 +680,6 @@ fn every_load_gives_the_same_layout() -> Res {
     Ok(())
 }
 
-#[cfg(unix)]
 #[test]
 fn an_opened_instance_is_restored_when_its_worker_restarts() -> Res {
     let Some([synth, fixture, worker]) = fixtures(["OSCAIRN_TEST_PLUGIN", "OSCAIRN_TEST_FIXTURE_V1", "OSCAIRN_VERSIONS_WORKER"]) else { return Ok(()) };

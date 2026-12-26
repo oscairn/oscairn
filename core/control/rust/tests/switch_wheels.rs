@@ -100,7 +100,6 @@ fn a_new_performance_takes_the_wheels_where_they_are() -> Res {
 
 /// A worker's restart plays its plugin what it was last sent: only what this Performance sent.
 #[test]
-#[cfg(unix)]
 fn a_restart_brings_no_bend_of_the_last_performance_back() -> Res {
     let Some([synth, worker]) = fixtures(["OSCAIRN_TEST_PLUGIN", "OSCAIRN_VERSIONS_WORKER"]) else { return Ok(()) };
     let _home = Home::new("switch-wheels-restart")?;

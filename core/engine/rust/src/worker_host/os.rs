@@ -95,6 +95,10 @@ static CHILDREN: Mutex<BTreeSet<Pid>> = Mutex::new(BTreeSet::new());
 fn children() -> super::Held<'static, BTreeSet<Pid>> {
     super::lock(&CHILDREN)
 }
+/// The workers started here and not reaped yet.
+pub fn child_pids() -> Vec<Pid> {
+    children().iter().copied().collect()
+}
 
 /// A worker program started on a socket pair, in a process group of its own, which ends with it (reap, kill_process): the
 /// engine's end, and its pid. The worker's end reaches it as descriptor 3, and nothing else does: a descriptor another part

@@ -276,6 +276,8 @@ pub fn wake(_: &AtomicU32, event: Event) {
     unsafe { SetEvent(event as Handle) };
 }
 
+/// make_realtime's slot for the engine's own audio threads, as on POSIX; Windows' scheduling takes no slot.
+pub const ENGINE_AUDIO: i32 = -2;
 /// MMCSS's Pro Audio task at critical priority: the thread joins the multimedia scheduler's real-time class for as long as
 /// it lives. The period is the scheduler's to know from the task.
 pub fn make_realtime(_period_us: f64, _slot: i32) -> bool {

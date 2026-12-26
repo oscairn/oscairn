@@ -7,7 +7,6 @@
 //! busier, with six no more ordinary blocks missed, a long block costing at most two, and the output's left and right channels equal
 //! throughout, a missed block's fade included. The best of three runs of each, as a busy machine only adds misses. Timed: run alone by
 //! control-rust-timing; where CI says so, only the stereo claim is checked.
-#![cfg(unix)]
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 mod common;
 use common::*;
@@ -74,12 +73,8 @@ fn notes_at(block: i32) -> Vec<Event> {
         Vec::new()
     }
 }
-#[allow(unsafe_code)] // libc's clock_gettime on this thread's own clock
 fn thread_cpu() -> f64 {
-    let mut t = libc::timespec { tv_sec: 0, tv_nsec: 0 };
-    // SAFETY: our timespec.
-    unsafe { libc::clock_gettime(libc::CLOCK_THREAD_CPUTIME_ID, &mut t) };
-    t.tv_sec as f64 + t.tv_nsec as f64 * 1e-9
+    oscairn_engine_core::bench::thread_cpu_ns() as f64 * 1e-9
 }
 struct Run {
     over: i32,

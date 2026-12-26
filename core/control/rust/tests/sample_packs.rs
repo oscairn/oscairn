@@ -7,7 +7,6 @@
 //! the same way; a Performance's export carries the required library of its plugin's package as published (#803). What the
 //! C++ test checked of damaged samples and of waveforms whose id is not their name is in src/session/samples.rs.
 //! Needs the samplepack tool (OSCAIRN_TEST_SAMPLEPACK) and the sample fixture (OSCAIRN_TEST_INSTRUMENT).
-#![cfg(unix)]
 #![allow(clippy::unwrap_used, clippy::indexing_slicing)]
 
 mod common;

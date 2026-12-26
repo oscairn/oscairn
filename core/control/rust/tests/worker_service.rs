@@ -3,7 +3,6 @@
 //! 20 ms, OSCAIRN_WORKER_SERVICE_MS), a tick makes at most one request, a service only once due and serviced once due; a worker with
 //! nothing to say for 25 services is asked every fifth interval until it says something or is asked anything else (a parameter set),
 //! then as often as before. Timed, in its own test binary: the interval is read once, and CTest's control-rust-timing runs it alone.
-#![cfg(unix)]
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 mod common;
 use common::*;

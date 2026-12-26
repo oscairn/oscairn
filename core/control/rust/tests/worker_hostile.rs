@@ -7,7 +7,6 @@
 //! (a worker's asset made only of a plain file in the temporary folder, of a bounded size, read once through the engine's descriptor),
 //! second and nomemory (a load refused after the worker made the plugin), and fork and hang (what a plugin started ends with its
 //! worker, and the worker with the engine).
-#![cfg(unix)]
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 mod common;
 use common::*;

@@ -15,7 +15,6 @@
 //!
 //! In every case no part goes silent and every plugin keeps to its caps. A claim a slow machine could fail by itself is checked only
 //! when the guard counted no lost block on the part it is about. Timed: run alone by control-rust-timing.
-#![cfg(unix)]
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 mod common;
 use common::*;

@@ -7,7 +7,6 @@
 //! splits into workers of their own rather than silencing them all.
 //! The cases share the process's pool of hosts and are written to follow one another, as in the C++ test, so they are one test.
 //! Timed: run alone by control-rust-timing; where CI says so, only the states are claimed.
-#![cfg(unix)]
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 mod common;
 use common::*;
@@ -223,8 +222,7 @@ fn killed(f: &Fixtures, worker: &str) {
         // From another thread, as a crash comes: not a system call of the audio thread's.
         if block == kill && victim > 0 {
             std::thread::spawn(move || {
-                // SAFETY: the pid of a host process of ours.
-                unsafe { libc::kill(victim as libc::pid_t, libc::SIGKILL) };
+                oscairn_engine_core::kill_worker(victim);
             });
         }
         if !play(&mut hosted) {

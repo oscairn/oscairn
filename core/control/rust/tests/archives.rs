@@ -4,7 +4,6 @@
 //! library, chosen items, another device's archive, the plugin store, signatures and claims, library updates, asset
 //! libraries, two libraries sharing an ID, samples and waveforms as content, and what does not fit a device's budget. Not here: version 3 archives, which the Rust does not install, built-in
 //! keys stood in for (no setter), and oscairn-sign's own checks; those stay with the C++ test. Exports of models (RFC 0052) are in library_export.rs.
-#![cfg(unix)]
 #![allow(clippy::unwrap_used, clippy::indexing_slicing)]
 
 use oscairn_control::files::library::{LibraryItem, LibraryQuery};
@@ -311,6 +310,7 @@ fn an_archive_made_for_another_device() {
 }
 
 #[test]
+#[cfg(unix)] // symlinks, which Windows gives only to administrators
 fn what_an_install_cut_short_left_is_cleared() {
     let Some(t) = bench("stale") else { return };
     let home = t.at("o");
@@ -370,6 +370,7 @@ fn a_plugin_rebuilt_in_place_is_exported_as_rebuilt() {
 }
 
 #[test]
+#[cfg(unix)] // symlinks, which Windows gives only to administrators
 fn a_store_reached_through_a_link_says_the_open_performance_plays_its_build() {
     let Some(t) = bench("link") else { return };
     t.packed();
@@ -552,8 +553,11 @@ fn a_signed_export_and_who_is_trusted() {
     let version = signed_export(&t, &author, false, "Signed.olib");
     let signed = t.file("Signed.olib");
     let mut h = t.device("Signed.olib-home");
-    use std::os::unix::fs::PermissionsExt;
-    assert_eq!(fs::metadata(t.at("Signed.olib-home/Keys/mine.key")).unwrap().permissions().mode() & 0o777, 0o600, "only the user reads the key");
+    #[cfg(unix)] // Windows has no such modes
+    {
+        use std::os::unix::fs::PermissionsExt;
+        assert_eq!(fs::metadata(t.at("Signed.olib-home/Keys/mine.key")).unwrap().permissions().mode() & 0o777, 0o600, "only the user reads the key");
+    }
     let mine = h.signing_keys().unwrap().remove(0);
     assert_eq!((mine.name.as_str(), &mine.id), ("mine", &key_id(&mine.key)));
     assert!(h.make_signing_key("mine").is_err(), "a key is not made over another");
@@ -774,6 +778,7 @@ fn a_library_id_names_its_folder() {
 }
 
 #[test]
+#[cfg(unix)] // symlinks, which Windows gives only to administrators
 fn a_link_where_an_item_goes_is_kept() {
     let Some(t) = bench("links") else { return };
     let root = t.at("m-root");
@@ -818,6 +823,7 @@ fn a_copy_under_the_archives_own_id_is_skipped() {
 
 /// RFC 0031's Updates: a locked library's new version replaces, adds and drops items; nothing else moves.
 #[test]
+#[cfg(unix)] // hard links compared by inode
 fn a_librarys_new_version() {
     let Some(t) = bench("update") else { return };
     use std::os::unix::fs::MetadataExt;
@@ -861,6 +867,7 @@ fn a_librarys_new_version() {
 }
 
 #[test]
+#[cfg(unix)] // hard links compared by inode, and file modes
 fn an_asset_library_its_versions_and_who_needs_it() {
     let Some(t) = bench("assets") else { return };
     use std::os::unix::fs::MetadataExt;

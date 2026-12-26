@@ -345,6 +345,70 @@ fn part_edit_takes_a_plugins_mapping_up_by_the_dial() {
     assert_eq!(ui.global::<crate::GridState>().get_message(), "Nothing new to take up", "the answer is said on the page");
 }
 
+// The sound's second version (#497) by the dial and presses, no touch: made by the bar's Morph, whose menu then goes to B;
+// the title follows the position live, and shows it at once as the page opens again.
+#[test]
+fn part_edit_makes_and_moves_a_morph_by_the_dial() {
+    let mut graph = super::part::part_graph();
+    graph["controls"] = json!([]);
+    let mut f = super::bar::play_on_the_shell("part-edit-morph", json!({"id": "p1", "name": "Grand", "unsaved": false}), graph.clone());
+    let mut saw = Vec::new();
+    serve(&mut f, &graph, &mut saw);
+    let ui = f.screen.ui.clone_strong();
+    let shown = |ui: &Shell| ui.global::<Bar>().get_actions().iter().map(|a| a.label.to_string()).find(|l| l.contains("Morph"));
+    let rhodes = |morph: &str| s(7, &format!("Part 1 · Keys › Rhodes · {morph}"), "Rhodes", true);
+    let press = |ui: &Shell, label: &str| {
+        let on = || ui.global::<Bar>().get_actions().iter().any(|a| a.label == label && a.cursor);
+        if !on() {
+            shell::act(Action::Move { pane: Some(2), by: 1 });
+        }
+        for _ in 0..20 {
+            if !on() {
+                shell::act(Action::Move { pane: None, by: 1 });
+            }
+        }
+        assert!(on(), "{label}");
+        shell::act(Action::Confirm(None));
+    };
+    ui.global::<crate::PlayState>().invoke_part_tapped(0);
+    serve(&mut f, &graph, &mut saw);
+    assert_eq!(shown(&ui), None, "the PART page is no plugin's");
+    shell::act(Action::Cancel(None));
+    shell::act(Action::Move { pane: None, by: 2 });
+    serve(&mut f, &graph, &mut saw);
+    assert_eq!(at(&ui), s(7, "Part 1 · Keys › Rhodes", "Rhodes", true));
+    assert_eq!(shown(&ui).as_deref(), Some("+ Morph"));
+    graph["controls"] = json!([{"id": 3, "part": 10, "name": "Morph", "value": 0.0, "targets": [], "morph": 0}]);
+    saw.clear();
+    press(&ui, "+ Morph");
+    serve(&mut f, &graph, &mut saw);
+    assert!(saw.contains(&("controls.addMorph".into(), json!({"part": 10}))), "{saw:?}");
+    assert_eq!((shown(&ui).as_deref(), at(&ui)), (Some("Morph"), rhodes("Morph A")), "the graph was read again");
+
+    press(&ui, "Morph");
+    assert_eq!(ui.global::<crate::MenuState>().get_title().as_str(), "Morph: A and B are the same");
+    shell::act(Action::Move { pane: None, by: 1 });
+    saw.clear();
+    shell::act(Action::Confirm(None)); // Edit B
+    serve(&mut f, &graph, &mut saw);
+    assert!(saw.contains(&("controls.set".into(), json!({"control": 3, "value": 1.0}))), "{saw:?}");
+    assert_eq!(at(&ui), rhodes("Morph B"));
+
+    f.engine.send(&format!("{}\n", json!({"jsonrpc": "2.0", "method": "controls.changed", "params": {"controls": [{"control": 3, "value": 0.25}]}})));
+    f.pump();
+    assert_eq!(at(&ui), rhodes("Morph 25%"), "a knob, a scene or a lane moved it");
+    // The page is closed: its plugin's part has the morph as it opens again.
+    graph["controls"][0]["value"] = json!(0.25);
+    ui.global::<Bar>().invoke_home();
+    ui.global::<HomeState>().invoke_tapped(0);
+    serve(&mut f, &graph, &mut saw);
+    ui.global::<crate::PlayState>().invoke_part_tapped(0);
+    shell::act(Action::Cancel(None));
+    shell::act(Action::Move { pane: None, by: 2 });
+    assert_eq!(at(&ui), rhodes("Morph 25%"), "at once, from the graph known");
+    assert!(shell::follows(crate::shell::Screen::Params, false), "the page follows the position with the control popup off too");
+}
+
 // The keyboard's bar (1280x720 at 1.55, 826 across) has no room for the part switcher, Routing, Undo, Redo, Save,
 // Record and Capture even as icons, so by the bar's rule they fold into "More": there the switcher says what it does,
 // and the dial and a touch reach the next part and Routing through it.
@@ -422,11 +486,11 @@ fn part_edit_moves_a_plugin_by_the_dial_and_touch() {
     shell::act(Action::Confirm(None));
     f.screen.frame();
     let rows = menu_rows(&ui);
-    assert_eq!(rows[..4].iter().map(|r| (r.0.as_str(), r.1)).collect::<Vec<_>>(), [("Take up", true), ("Routing", true), ("Move up", false), ("Move down", true)]);
+    assert_eq!(rows[..5].iter().map(|r| (r.0.as_str(), r.1)).collect::<Vec<_>>(), [("+ Morph", true), ("Take up", true), ("Routing", true), ("Move up", false), ("Move down", true)]);
     f.screen.frame();
     png(&f.screen, "part-edit-move-fantom-more");
     saw.clear();
-    shell::act(Action::Move { pane: None, by: 2 }); // past Routing; Move up is grayed
+    shell::act(Action::Move { pane: None, by: 3 }); // past Take up and Routing; Move up is grayed
     shell::act(Action::Confirm(None));
     serve(&mut f, &graph, &mut saw);
     assert_eq!(sent(&saw), [("parts.move".to_string(), json!({"part": 10, "from": 0, "to": 1})), ("graph.commit".into(), json!({}))]);

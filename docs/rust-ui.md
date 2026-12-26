@@ -632,6 +632,14 @@ By scene swaps the rows for a table of every mapping against every scene.
   + Target menu), `params.get` (Now...). The JUCE page sends no `graph.commit` after these, and neither does
   this. Now... is a port of `setRangeToPresent` (the C++ control layer's, since deleted).
 
+- **A morph** between two versions of a part's sound (#497) is a control with a name, a fader and Remove: no + Target, and
+  its row says of which part. It is made on a plugin's page by the top bar's **+ Morph** (`controls.addMorph`), with a
+  layout file and in the generated editor alike. From then on the title says after the plugin's name which version is
+  heard and edited, **Morph A** or **Morph B**, or the place between (**Morph 37%**, followed live by
+  `controls.changed`), and turning a parameter edits that version. The action, now **Morph**, opens a menu whose title
+  says how many parameters differ: Edit A, Edit B, Position (in tenths; the Controls page's fader and an assigned knob go
+  between), Copy A to B, Copy B to A (`controls.copyMorph`) and Remove, which keeps what plays.
+
 ## Routing
 
 `wires.rs`, `routing.rs`, `slint/routing.slint`: the routing page of the JUCE Edit view (PartsView.cpp,

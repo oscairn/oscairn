@@ -2,7 +2,7 @@
 //! Inspecting and importing parts and scenes from another Performance
 //! (`performanceContents` and `importPerformance` in `core/control/src/performance.cpp`).
 
-use super::load::{read_groups, 
+use super::load::{read_groups,
     array, assignment_from, boolean, check_host_ports, check_note_ports, field, fields, has_param, in_room, input_from, integer, key_from, master_from, memory_refusal, midi_out_from, number,
     apart_sibling_host, off_main, parameter_refs, part_source_from, read_document, read_lock, saved_sound, scene_moves, scene_scope, scene_tempo, sibling_stand_in, sound_of,
     stand_in, text, wire_ref, zones_from, Fault, MAX_AUDIO_CHANNELS, MAX_AUDIO_CONNECTIONS,

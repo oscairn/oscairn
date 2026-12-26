@@ -3354,6 +3354,12 @@ impl App {
         self.params_from = from;
         self.params.open(node, name);
         self.params.graph(&self.last_graph);
+        self.params_plugin(node);
+        self.go(Screen::Params);
+    }
+
+    /// What the page reads of its plugin in the graph.
+    fn params_plugin(&mut self, node: u64) {
         let found = self.last_graph["nodes"].as_array().and_then(|n| n.iter().find(|n| n["id"].as_u64() == Some(node)));
         self.params.set_shared(found.is_some_and(|n| n["shared"].is_object()));
         self.params.set_part(self.edit.part);
@@ -3365,7 +3371,6 @@ impl App {
         // Its widgets' files are under that folder's widgets/, compiled once per plugin version (RFC 0051).
         let text = |k: &str| plugin.and_then(|p| p[k].as_str()).unwrap_or_default().to_string();
         self.params.set_plugin(id, &text("version"), plugin.and_then(|p| p["path"].as_str()).map(|b| crate::plugin_layout::folder(b, id)));
-        self.go(Screen::Params);
     }
 
     fn chain_act(&mut self, f: impl FnOnce(&mut chain::Screen) -> chain::Outcome) {

@@ -327,12 +327,19 @@ impl Column {
         self.follow = true;
     }
 
-    /// The graph read again: the tiles anew, the same plugin kept chosen when it is still there.
+    /// The graph read again: the tiles anew, the same plugin kept chosen when it is still there (by its name where a
+    /// Performance loaded gave it a new node).
     /// Whether what "+ Add" added is there now and chosen.
     pub fn graph(&mut self, graph: &Value) -> bool {
         let (was, was_row) = (self.chosen().cloned(), self.chosen_row());
         self.tiles = tiles(graph, self.part);
-        self.at = was.and_then(|w| self.tiles.iter().position(|t| (t.node != 0 && t.node == w.node) || (t.node == 0 && t.kind == w.kind && t.name == w.name))).unwrap_or(0);
+        let named = |t: &Tile, w: &Tile| t.kind == w.kind && t.name == w.name;
+        self.at = was
+            .and_then(|w| {
+                let same = self.tiles.iter().position(|t| (t.node != 0 && t.node == w.node) || (t.node == 0 && named(t, &w)));
+                same.or_else(|| self.tiles.iter().position(|t| w.node != 0 && named(t, &w)))
+            })
+            .unwrap_or(0);
         let wanted = self.want.as_ref().and_then(|(n, name)| self.tiles.iter().position(|t| if *n != 0 { t.node == *n } else { t.name == *name }));
         if let Some(i) = wanted {
             self.at = i;

@@ -90,6 +90,23 @@ impl App {
             return self.edit_show_chosen();
         }
         self.edit_shown();
+        self.edit_rebind();
+    }
+
+    /// A Performance loaded (Reload fresh too) gives every plugin a new node: the page open goes on with the plugin of its
+    /// name (a Performance has each name once), and with none in the part it is the PART page.
+    fn edit_rebind(&mut self) {
+        let shown = self.screen == Screen::Params;
+        let here = |n: &Value| n["id"].as_u64() == Some(self.params.node());
+        if !(shown || self.library.picking().is_some()) || self.params.is_local() || self.edit.tiles.is_empty() || self.last_graph["nodes"].as_array().is_some_and(|n| n.iter().any(here)) {
+            return;
+        }
+        if let Some(node) = self.edit.tiles.iter().find(|t| t.node != 0 && t.name == self.params.name()).map(|t| t.node) {
+            self.params_plugin(node);
+            self.on_params(|p| p.rebind(node));
+        } else if shown {
+            self.edit_show_chosen();
+        }
     }
 
     /// "+ Add": the menu of what can be added where (edit::Column::add_menu).

@@ -677,7 +677,7 @@ jobs:
     # the system keychain, so always a hosted runner, thrown away after the job: never the Mac mini, never a developer's Mac.
     name: HTTPS with a trusted certificate (macos-15)
     needs: changes
-    if: needs.changes.outputs.build == 'true'
+    if: needs.changes.outputs.https_macos == 'true'
     runs-on: macos-15
     timeout-minutes: 60
     steps:
@@ -720,4 +720,4 @@ jobs:
           echo "$NEEDS" | grep '"result"'
           if echo "$NEEDS" | grep -q '"result": "\(failure\|cancelled\)"'; then echo "a job failed or was cancelled" >&2; exit 1; fi
           # skipped is right only for a change that skips the builds, or for a path-gated job whose paths did not change
-          if [ "$BUILD" = true ] && echo "$NEEDS" | jq -e 'del(.["ui-rust"], .["daw-formats"], .["standalone-launch"], .["rust-sanitizer"], .["control-rust"], .["windows"]) | [.[].result] | index("skipped")' > /dev/null; then echo "a job was skipped though the change builds" >&2; exit 1; fi
+          if [ "$BUILD" = true ] && echo "$NEEDS" | jq -e 'del(.["ui-rust"], .["daw-formats"], .["standalone-launch"], .["rust-sanitizer"], .["control-rust"], .["windows"], .["https-macos"]) | [.[].result] | index("skipped")' > /dev/null; then echo "a job was skipped though the change builds" >&2; exit 1; fi

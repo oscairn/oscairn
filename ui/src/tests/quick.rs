@@ -191,6 +191,7 @@ fn keys_held_on_an_input_light_the_midi_mark_and_move_nothing() {
 }
 
 // The time shows where the profile's clock is known and it costs no action its place, and never on a computer.
+#[cfg(unix)] // Windows is a computer: no clock of ours (topbar.rs local_time)
 #[test]
 fn the_time_shows_where_it_is_known_and_there_is_room() {
     let file = std::env::temp_dir().join(format!("oscairn-ui-clock-{}.json", std::process::id()));

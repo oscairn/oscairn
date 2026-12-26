@@ -143,11 +143,11 @@
 > {"jsonrpc":"2.0","id":65,"method":"assignments.set","params":{"control":"knob:1","kind":"scene","id":9}}
 < {"jsonrpc":"2.0","id":65,"error":{"code":-32003,"message":"unknown scene","data":null}}
 > {"jsonrpc":"2.0","id":66,"method":"assignments.set","params":{"control":"knob:1","kind":"panic"}}
-< {"jsonrpc":"2.0","id":66,"error":{"code":-32003,"message":"panic is a button's or footswitch's","data":null}}
+< {"jsonrpc":"2.0","id":66,"error":{"code":-32003,"message":"panic is a button's, a footswitch's or a cc's","data":null}}
 > {"jsonrpc":"2.0","id":67,"method":"assignments.set","params":{"control":"slider:1","kind":"none"}}
-< {"jsonrpc":"2.0","id":67,"error":{"code":-32003,"message":"a physical control is knob:N, fader:N, button:N, wheel:N, strip:N, jog:N, pedal:N, footswitch:N, aftertouch:N or breath:N, lever:N, joystick:N or ribbon:N","data":null}}
+< {"jsonrpc":"2.0","id":67,"error":{"code":-32003,"message":"a physical control is knob:N, fader:N, button:N, wheel:N, strip:N, jog:N, pedal:N, footswitch:N, aftertouch:N, breath:N, lever:N, joystick:N, ribbon:N or cc:CHANNEL:NUMBER","data":null}}
 > {"jsonrpc":"2.0","id":68,"method":"assignments.set","params":{"control":"knob:01","kind":"none"}}
-< {"jsonrpc":"2.0","id":68,"error":{"code":-32003,"message":"a physical control is knob:N, fader:N, button:N, wheel:N, strip:N, jog:N, pedal:N, footswitch:N, aftertouch:N or breath:N, lever:N, joystick:N or ribbon:N","data":null}}
+< {"jsonrpc":"2.0","id":68,"error":{"code":-32003,"message":"a physical control is knob:N, fader:N, button:N, wheel:N, strip:N, jog:N, pedal:N, footswitch:N, aftertouch:N, breath:N, lever:N, joystick:N, ribbon:N or cc:CHANNEL:NUMBER","data":null}}
 > {"jsonrpc":"2.0","id":69,"method":"assignments.set","params":{"control":"knob:1","kind":"partLevel","id":1,"part":1}}
 < {"jsonrpc":"2.0","id":69,"error":{"code":-32003,"message":"a Sound's assignment plays its own plugins and controls","data":null}}
 > {"jsonrpc":"2.0","id":70,"method":"assignments.set","params":{"control":"knob:1","kind":"parameter","node":"room","param":1,"part":1}}
@@ -216,7 +216,7 @@
 > {"jsonrpc":"2.0","id":100,"method":"assignments.link","params":{"control":"lever:1"}}
 < {"jsonrpc":"2.0","id":100,"error":{"code":-32602,"message":"Expected a boolean","data":null}}
 > {"jsonrpc":"2.0","id":101,"method":"assignments.link","params":{"control":"lever:x","linked":false}}
-< {"jsonrpc":"2.0","id":101,"error":{"code":-32003,"message":"a physical control is knob:N, fader:N, button:N, wheel:N, strip:N, jog:N, pedal:N, footswitch:N, aftertouch:N, breath:N, lever:N, joystick:N or ribbon:N","data":null}}
+< {"jsonrpc":"2.0","id":101,"error":{"code":-32003,"message":"a physical control is knob:N, fader:N, button:N, wheel:N, strip:N, jog:N, pedal:N, footswitch:N, aftertouch:N, breath:N, lever:N, joystick:N, ribbon:N or cc:CHANNEL:NUMBER","data":null}}
 > {"jsonrpc":"2.0","id":102,"method":"assignments.link","params":{"control":"lever:2","linked":false}}
 < {"jsonrpc":"2.0","id":102,"result":{"accepted":true}}
 > {"jsonrpc":"2.0","id":103,"method":"assignments.link","params":{"control":"lever:1","linked":false}}
@@ -228,9 +228,9 @@
 > {"jsonrpc":"2.0","id":106,"method":"assignments.link","params":{"control":"wheel:1","linked":false}}
 < {"jsonrpc":"2.0","id":106,"result":{"accepted":true}}
 > {"jsonrpc":"2.0","id":107,"method":"assignments.latch","params":{"control":"knob:1","latch":false}}
-< {"jsonrpc":"2.0","id":107,"error":{"code":-32003,"message":"only a button:N or footswitch:N latches or not","data":null}}
+< {"jsonrpc":"2.0","id":107,"error":{"code":-32003,"message":"only a button:N, footswitch:N or cc:CHANNEL:NUMBER latches or not","data":null}}
 > {"jsonrpc":"2.0","id":108,"method":"assignments.latch","params":{"control":"button:x","latch":false}}
-< {"jsonrpc":"2.0","id":108,"error":{"code":-32003,"message":"only a button:N or footswitch:N latches or not","data":null}}
+< {"jsonrpc":"2.0","id":108,"error":{"code":-32003,"message":"only a button:N, footswitch:N or cc:CHANNEL:NUMBER latches or not","data":null}}
 > {"jsonrpc":"2.0","id":109,"method":"assignments.latch","params":{"control":"footswitch:1","latch":false}}
 < {"jsonrpc":"2.0","id":109,"result":{"accepted":true}}
 > {"jsonrpc":"2.0","id":110,"method":"assignments.latch","params":{"control":"button:2","latch":false}}

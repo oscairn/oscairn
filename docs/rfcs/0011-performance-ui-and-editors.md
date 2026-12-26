@@ -22,6 +22,7 @@ Checked when built and tested; the sections below say how.
       generated editors ([status](#step-5-status)); what modulates each knob and the Modular
       grid remain (#63)
 - [ ] 6. Physical controls: default layers, overrides, learn, banks (layers, banks, overrides saved, learn on a panel's knobs, plugin roles and screen knobs following the editor page done; [status](#step-6-status)) (#64)
+  - [x] [learn from a controller no profile describes](#a-controller-no-profile-describes) (#889)
   - [x] [instant controls](#instant-controls): live gains for part levels, mutes, pans, send levels, the master and scene glides ([status](#live-gains-status))
   - [x] a plugin's parameters played by a controller heard without the control thread ([status](#live-gains-status))
   - [x] morphs played by a controller heard without the control thread, what plays live ([status](#live-gains-status))
@@ -931,7 +932,7 @@ value, its saved state, undo or the saved Performance (which loads with the knob
 again), a target taken away taking its modulation with it, a chain of two controls by a knob and
 by the sequencer's lane, and the effect fixture's gain, which takes no modulation, getting the
 summed value; `control-parts`' summing rule and present ends run on that gain. Not yet:
-default Assign controls from each sound, MIDI CC learn, and part faders as direct gain
+default Assign controls from each sound, and part faders as direct gain
 updates rather than a new graph plan per move.
 
 ### Overrides
@@ -947,6 +948,38 @@ to assign:
 Overrides are stored by logical control identity. Opening a performance on a device that
 lacks a control falls back to the defaults for the others, and the performance reports any
 override it could not apply.
+
+#### A controller no profile describes
+
+A MIDI input that no controller profile plays has controls too (#889): each control change it sends,
+controllers 0 to 119 (120 to 127 are channel mode messages), is one, named by the channel and number it is
+sent on, `cc:CHANNEL:NUMBER` (`cc:1:74`, the channel from 1). Nothing has to be described first, and it
+plays nothing until it is assigned: moved while Learn waits, it is the control moved last
+(`controllers.get`), and is assigned and saved in the Performance's `assignments` as any other.
+
+- **The input is not part of the name.** Another computer or keyboard names the same controller's port
+  differently, so the name holds only what the controller itself sends: a Performance plays from the
+  controller wherever it is plugged in. Two such controllers sending the same number on the same channel are
+  one control; another channel on one of them, or a profile, tells them apart.
+- **Another device** keeps the assignment, and any input there with no profile plays it. Where none sends
+  that message, or the controller has a profile (its controls then have the profile's names), it is
+  kept and plays nothing; the Panel screen lists it, to reset.
+- **What it is is not known**, a knob or a button, so the target decides. A target with a range (a parameter,
+  a control, a part's level, scene select by value) follows its position with pickup, as a knob's does. A mute,
+  a scene or Panic is switched as the value passes the middle (64) upward, so a button presses it, and a knob turned
+  through the middle does so once; a mute toggles on each press, or with latch off
+  (`assignments.latch`) is on only while the value is above it, which also suits a button that
+  keeps its own state.
+- Its message still reaches the parts as the controller it is, as every message of the input does.
+- An encoder that sends steps, and controls that send notes, pitch bend or pressure, need a profile
+  ([RFC 0024](0024-device-profiles.md#controllers)); so do the default layers (banks, part levels).
+
+A profile made as the controls are moved was the other choice. It would have to be saved apart from the Performance,
+which would then not play elsewhere without it, and its numbering would depend on the order of the
+moves.
+
+`control-controller-input` checks an unprofiled controller's control learned, played, saved and
+opened with its port named differently, the switched targets, and which inputs and messages are none.
 
 ## Build order and gates
 
@@ -1514,7 +1547,7 @@ the protocol. A converter writes, for "controller X to the reverb send", a contr
 Not yet: name matching beyond exact names (per-oscillator levels, other spellings); the
 Legacy Sampler's roles; no panel layout binds faders, buttons or a row-switching group, so
 those resolve but are not yet played, and row buttons have no layout binding; targets for
-bypass and the transport; overrides in a Performance import; MIDI CC learn; reporting
+bypass and the transport; overrides in a Performance import; reporting
 overrides a device could not apply.
 
 ## Play status

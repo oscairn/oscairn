@@ -3306,7 +3306,7 @@ impl Session {
                     "panic" => {
                         o.target.kind = AssignmentKind::Panic;
                         if id != 0 || !press_control(&o.control) {
-                            return Err(bad("panic is a button's or footswitch's, with id 0"));
+                            return Err(bad("panic is a button's, a footswitch's or a cc's, with id 0"));
                         }
                     }
                     _ => return Err(bad("invalid assignment kind")),
@@ -3335,7 +3335,7 @@ impl Session {
             let mut seen = BTreeSet::new();
             for (name, v) in members {
                 if !valid_physical_control(name) || !press_control(name) || !seen.insert(name.as_str()) {
-                    return Err(bad("only a button:N or footswitch:N latches or not, once"));
+                    return Err(bad("only a button:N, footswitch:N or cc:CHANNEL:NUMBER latches or not, once"));
                 }
                 fields(v, &["latch"])?;
                 if let Some(l) = v.member("latch") {

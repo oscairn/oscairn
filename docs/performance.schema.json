@@ -378,11 +378,11 @@
           },
           {
             "type": "object",
-            "description": "Panic: all notes off on every press, a button's or footswitch's, the Performance's own",
+            "description": "Panic: all notes off on every press, a button's, a footswitch's or a cc's, the Performance's own",
             "properties": {
               "control": {
                 "type": "string",
-                "pattern": "^(button|footswitch):([1-9]|[1-9][0-9]|[1-9][0-9][0-9])$"
+                "pattern": "^((button|footswitch):([1-9]|[1-9][0-9]|[1-9][0-9][0-9])|cc:([1-9]|1[0-6]):([0-9]|[1-9][0-9]|1[01][0-9]))$"
               },
               "kind": {
                 "const": "panic"
@@ -415,8 +415,8 @@
     "physicalControls": {
       "type": "object",
       "maxProperties": 256,
-      "description": "Settings of the physical controls themselves, by logical identity, each stored only when not the default (absent: none). An assignable switch's latch (button:N or footswitch:N): true, the default, each press toggles what it plays; false, momentary, on only while held. A property of the control: it applies to every assignment the control drives",
-      "propertyNames": { "pattern": "^(button|footswitch):[1-9][0-9]{0,2}$" },
+      "description": "Settings of the physical controls themselves, by logical identity, each stored only when not the default (absent: none). An assignable switch's latch (button:N, footswitch:N or cc:CHANNEL:NUMBER): true, the default, each press toggles what it plays; false, momentary, on only while held. A property of the control: it applies to every assignment the control drives",
+      "propertyNames": { "pattern": "^((button|footswitch):[1-9][0-9]{0,2}|cc:([1-9]|1[0-6]):([0-9]|[1-9][0-9]|1[01][0-9]))$" },
       "additionalProperties": {
         "type": "object",
         "properties": { "latch": { "type": "boolean" } },
@@ -447,7 +447,7 @@
           "description": "Names shown in place of what a control plays, by its logical identity",
           "maxProperties": 256,
           "propertyNames": {
-            "pattern": "^(knob|fader|button|wheel|strip|jog|pedal|footswitch|aftertouch|breath|lever|joystick|ribbon):[1-9][0-9]{0,2}$"
+            "pattern": "^((knob|fader|button|wheel|strip|jog|pedal|footswitch|aftertouch|breath|lever|joystick|ribbon):[1-9][0-9]{0,2}|cc:([1-9]|1[0-6]):([0-9]|[1-9][0-9]|1[01][0-9]))$"
           },
           "additionalProperties": {
             "type": "string",
@@ -580,7 +580,7 @@
     },
     "PhysicalControl": {
       "type": "string",
-      "pattern": "^(knob|fader|button|wheel|strip|jog|pedal|footswitch|aftertouch|breath|lever|joystick|ribbon):[1-9][0-9]{0,2}$"
+      "pattern": "^((knob|fader|button|wheel|strip|jog|pedal|footswitch|aftertouch|breath|lever|joystick|ribbon):[1-9][0-9]{0,2}|cc:([1-9]|1[0-6]):([0-9]|[1-9][0-9]|1[01][0-9]))$"
     },
     "NodeKey": {
       "type": "string",

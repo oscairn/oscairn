@@ -369,7 +369,7 @@
 < {"jsonrpc":"2.0","id":133,"result":{"saved":true}}
 ! replace <data>/bad11/performance.json "control":"button:2","kind":"panic" "control":"knob:7","kind":"panic"
 > {"jsonrpc":"2.0","id":134,"method":"performance.load","params":{"directory":"<data>/bad11"}}
-< {"jsonrpc":"2.0","id":134,"error":{"code":-32005,"message":"Performance: panic is a button's or footswitch's, with id 0","data":null}}
+< {"jsonrpc":"2.0","id":134,"error":{"code":-32005,"message":"Performance: panic is a button's, a footswitch's or a cc's, with id 0","data":null}}
 > {"jsonrpc":"2.0","id":135,"method":"performance.save","params":{"directory":"<data>/bad12"}}
 < {"jsonrpc":"2.0","id":135,"result":{"saved":true}}
 ! replace <data>/bad12/performance.json "unlinked":["lever:1","wheel:2"] "unlinked":["lever:1","lever:1"]
@@ -379,7 +379,7 @@
 < {"jsonrpc":"2.0","id":137,"result":{"saved":true}}
 ! replace <data>/bad13/performance.json "button:3":{"latch":false} "knob:3":{"latch":false}
 > {"jsonrpc":"2.0","id":138,"method":"performance.load","params":{"directory":"<data>/bad13"}}
-< {"jsonrpc":"2.0","id":138,"error":{"code":-32005,"message":"Performance: only a button:N or footswitch:N latches or not, once","data":null}}
+< {"jsonrpc":"2.0","id":138,"error":{"code":-32005,"message":"Performance: only a button:N, footswitch:N or cc:CHANNEL:NUMBER latches or not, once","data":null}}
 > {"jsonrpc":"2.0","id":139,"method":"performance.save","params":{"directory":"<data>/bad14"}}
 < {"jsonrpc":"2.0","id":139,"result":{"saved":true}}
 ! replace <data>/bad14/performance.json "aftertouch":"channel" "aftertouch":"mono"

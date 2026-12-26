@@ -64,13 +64,32 @@ pub struct AssignmentOverride {
     pub passes: bool,
 }
 
-/// pressControl: what Panic may be assigned to, and what latches or not.
+/// pressControl: what Panic may be assigned to, and what latches or not. A control no profile describes may be a button.
 pub fn press_control(control: &str) -> bool {
+    switch_control(control) || cc_control(control).is_some()
+}
+/// What has no position: only pressed and let go.
+fn switch_control(control: &str) -> bool {
     control.starts_with("button:") || control.starts_with("footswitch:")
 }
 
-/// validPhysicalControl: a kind, a colon and 1 to 999.
+/// The identity of a control on a controller no profile describes: `cc:CHANNEL:NUMBER`, the channel 1 to 16 and the
+/// controller 0 to 119 (above are the channel mode messages) it sends.
+pub(super) fn cc_name(channel: u8, number: u8) -> String {
+    format!("cc:{channel}:{number}")
+}
+fn cc_control(control: &str) -> Option<(u8, u8)> {
+    let (channel, number) = control.strip_prefix("cc:")?.split_once(':')?;
+    let (channel, number) = (channel.parse().ok()?, number.parse().ok()?);
+    // Written one way only: no sign, no leading zero.
+    ((1..=16).contains(&channel) && number < 120 && cc_name(channel, number) == control).then_some((channel, number))
+}
+
+/// validPhysicalControl: a kind, a colon and 1 to 999; or a cc_name.
 pub fn valid_physical_control(control: &str) -> bool {
+    if cc_control(control).is_some() {
+        return true;
+    }
     const KINDS: [&str; 13] =
         ["knob", "fader", "button", "wheel", "strip", "jog", "pedal", "footswitch", "aftertouch", "breath", "lever", "joystick", "ribbon"];
     let Some((kind, number)) = control.split_once(':') else { return false };
@@ -79,7 +98,7 @@ pub fn valid_physical_control(control: &str) -> bool {
 
 /// validSceneSelect: a physical control but no button or footswitch, or empty.
 pub fn valid_scene_select(control: &str) -> bool {
-    control.is_empty() || (valid_physical_control(control) && !press_control(control))
+    control.is_empty() || (valid_physical_control(control) && !switch_control(control))
 }
 
 /// The system-wide scene select the last engine saved (issue #15), beside the other persistent settings; a file that
@@ -191,6 +210,8 @@ pub struct AssignmentSource {
     pub(super) scenes: Vec<(u32, String)>,
     pub(super) nodes: BTreeMap<u32, AssignableNode>,
     overrides: Vec<AssignmentOverride>,
+    /// The controls no profile describes that something is assigned to, by channel and number.
+    ccs: BTreeSet<(u8, u8)>,
     pub(super) momentary: Vec<String>,
     /// The control selecting scenes by value in every Performance; empty: none.
     pub(super) scene_select: String,
@@ -226,8 +247,8 @@ impl Bank {
     }
 }
 
-/// ResolvedControl: a control of the device with what it plays now, and which group's control it is.
-#[derive(Clone, Debug)]
+/// ResolvedControl: a control of the device with what it plays now, and which group's control it is (NO_GROUP: a cc_name).
+#[derive(Clone, Debug, Default)]
 pub struct ResolvedControl {
     pub control: String,
     pub group: usize,
@@ -244,6 +265,8 @@ pub struct ResolvedControl {
     pub follows: String,
     pub rest: f64,
 }
+
+const NO_GROUP: usize = usize::MAX;
 
 /// oscairn.ui's roles by number (control.h's roleName).
 pub fn role_name(role: u32) -> &'static str {
@@ -687,6 +710,14 @@ pub fn resolve_controls(s: &AssignmentSource, groups: &[ControlGroup], part: u32
             out.push(r);
         }
     }
+    // After the device's own, the assigned controls no profile describes: nothing by default.
+    for &(channel, number) in &s.ccs {
+        let control = cc_name(channel, number);
+        let momentary = s.momentary.binary_search(&control).is_ok();
+        let mut r = ResolvedControl { control, group: NO_GROUP, momentary, rest: f64::NAN, ..ResolvedControl::default() };
+        overridden(&mut r);
+        out.push(r);
+    }
     out
 }
 
@@ -720,7 +751,7 @@ pub(super) struct Physical {
 }
 
 const NOT_A_CONTROL: &str =
-    "a physical control is knob:N, fader:N, button:N, wheel:N, strip:N, jog:N, pedal:N, footswitch:N, aftertouch:N, breath:N, lever:N, joystick:N or ribbon:N";
+    "a physical control is knob:N, fader:N, button:N, wheel:N, strip:N, jog:N, pedal:N, footswitch:N, aftertouch:N, breath:N, lever:N, joystick:N, ribbon:N or cc:CHANNEL:NUMBER";
 
 impl Session {
     /// assignmentSource, from the graph state as it is now (Session::graphState) and the overrides given.
@@ -730,6 +761,8 @@ impl Session {
             controls: self.controls.list.clone(),
             scenes: self.scenes.list.iter().map(|x| (x.id, x.name.clone())).collect(),
             overrides,
+            // The Performance's whatever `overrides` leaves out, so a control has a place among the defaults too.
+            ccs: self.physical.assignments.iter().map(|o| o.control.as_str()).chain([self.scene_select.as_str()]).filter_map(cc_control).collect(),
             ..AssignmentSource::default()
         };
         for p in &self.parts {
@@ -842,7 +875,7 @@ impl Session {
     /// Session::latch: a button or footswitch toggles (latches), or is on only while held.
     pub fn latch(&mut self, control: &str, latch: bool) -> Result<(), String> {
         if !valid_physical_control(control) || !press_control(control) {
-            return Err("only a button:N or footswitch:N latches or not".to_owned());
+            return Err("only a button:N, footswitch:N or cc:CHANNEL:NUMBER latches or not".to_owned());
         }
         let m = &mut self.physical.momentary;
         match (m.binary_search_by(|c| c.as_str().cmp(control)), latch) {
@@ -897,7 +930,7 @@ impl Session {
 
     fn assign_to(&mut self, control: &str, target: Assignment, part: u32, passes: bool, stack: bool) -> Result<(), String> {
         if !valid_physical_control(control) {
-            return Err("a physical control is knob:N, fader:N, button:N, wheel:N, strip:N, jog:N, pedal:N, footswitch:N, aftertouch:N or breath:N, lever:N, joystick:N or ribbon:N".to_owned());
+            return Err(NOT_A_CONTROL.to_owned());
         }
         if part != 0 {
             // A Sound's own assignment plays only its own plugins and controls.
@@ -935,7 +968,7 @@ impl Session {
             }
             AssignmentKind::Panic => {
                 if !press_control(control) {
-                    return Err("panic is a button's or footswitch's".to_owned());
+                    return Err("panic is a button's, a footswitch's or a cc's".to_owned());
                 }
             }
         }
@@ -1061,10 +1094,10 @@ mod tests {
 
     #[test]
     fn physical_controls_are_named_strictly() {
-        for good in ["knob:1", "button:999", "ribbon:10"] {
+        for good in ["knob:1", "button:999", "ribbon:10", "cc:1:0", "cc:16:119"] {
             assert!(valid_physical_control(good), "{good}");
         }
-        for bad in ["knob:0", "knob:01", "knob:1000", "knob:", "slider:1", "knob1", "knob:-1", "knob:1:2", "knob:\u{661}"] {
+        for bad in ["knob:0", "knob:01", "knob:1000", "knob:", "slider:1", "knob1", "knob:-1", "knob:1:2", "knob:\u{661}", "cc:1", "cc:0:7", "cc:17:7", "cc:1:120", "cc:1:07", "cc:+1:7", "cc:1:7:7", "cc:1:"] {
             assert!(!valid_physical_control(bad), "{bad}");
         }
     }

@@ -440,10 +440,10 @@ fn the_tool_answers_a_screen_in_json() {
     assert!(looked["skipped"].as_array().unwrap().len() == 1 && looked["skipped"][0].as_str().unwrap().contains("does not trust"), "{looked}");
     u.untouched("looking at a drive");
     // Content still inside the system: said before anything is tried.
-    let named = u.note("data-folder").unwrap();
-    fs::remove_file(u.device.boot.join("data-folder")).unwrap();
+    let named = u.note("userdata").unwrap();
+    fs::remove_file(u.device.boot.join("userdata")).unwrap();
     assert!(run(&["status"])["blocked"].as_str().unwrap().contains("content is inside the system"));
-    put(&u.device.boot.join("data-folder"), &named);
+    put(&u.device.boot.join("userdata"), &named);
 
     program(&u.device.base.join("oscairn-0.9.0/oscairn-fantom-start"));
     put(&u.device.base.join("oscairn-0.9.0/etc/oscairn-release"), "0.9.0\n");

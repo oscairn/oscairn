@@ -214,6 +214,54 @@ Version: the table kind and the wider start and end came in without a version ch
 the Sound's 8): a file using them is refused by a host from before them ("invalid curve", "invalid
 control target range"), and every older file reads as it did.
 
+### Part and Sound LFOs
+
+An LFO that moves an effect's parameter (a MODX part or sound LFO on an insertion or rotary effect) is a plugin with a
+parameter-target lane in the part's chain, and a control of the part with that lane as its `source`, with one target per
+destination. No field is its own; a Performance and a Sound write it alike:
+
+- **The LFO** is a node, `org.oscairn.lfo` ([its parameters](../plugins/README.md#lfo)), in the part's `chain`. A plugin with
+  lanes alone lets the part's notes and sound by, wherever it stands; first in the chain, it hears the part's notes, which its
+  Retrigger needs. An engine that offers its own LFO as a lane is a `source` in the same way, with no LFO node.
+- **The control** has the `part` as its owner and `"source": {"node": <the LFO's key>, "lane": 0}`. A part's control takes only
+  a plugin of that part as its source and only that part's plugins, sends and controls as targets; for a rotary outside the
+  part's chain, use a control of the Performance (`"part": 0`), which a Sound does not hold.
+- **Depth d**, a fraction of the destination's range either way of its stored value, on a relative target whose `base` is that
+  stored value: with a bipolar LFO, its Depth 0.5 and Polarity 0, the control's `value` 0.5, `start` 0.5 − d and `end` 0.5 + d;
+  with a unipolar one, its Depth 1 and Polarity 1, `value` 0, `start` 0.5 and `end` 0.5 + d. A negative d turns it over. The
+  LFO's amount is added to the control's `value` and held to 0..1, so a bipolar LFO at Depth 1 around 0.5 is cut off at
+  half its swing.
+- **Several destinations** of one LFO (slots 1 to 3) are several targets of the one control, each with its own `start` and `end`.
+- **With controller boxes** on the same parameter the offsets add around the one `base`, the same on every target, and the sum is
+  clamped, as for several boxes.
+- The lane's points are 32 samples apart or closer, each at its own sample. A stepped destination is rounded, as under a box.
+
+Part 3 with the LFO on parameter 12 of its insertion A, a fifth of its range either way around 0.4, and its mod wheel's box on
+the same parameter:
+
+```json
+"parts": [{"id": 3, "chain": ["part-3-lfo", "part-3-synth", "part-3-insertion-a"], ...}],
+"controls": [
+  {"id": 8, "part": 3, "name": "Part LFO", "value": 0.5, "source": {"node": "part-3-lfo", "lane": 0}, "targets": [
+    {"kind": "parameter", "node": "part-3-insertion-a", "param": 12,
+     "start": 0.3, "end": 0.7, "curve": "linear", "relative": true, "base": 0.4, "offIn": []}
+  ]},
+  {"id": 9, "part": 3, "name": "Mod Wheel", "value": 0, "targets": [
+    {"kind": "parameter", "node": "part-3-insertion-a", "param": 12,
+     "start": 0.5, "end": 0.7, "curve": "linear", "relative": true, "base": 0.4, "offIn": []}
+  ]}
+],
+"assignments": [{"control": "wheel:2", "kind": "control", "id": 9, "part": 3}]
+```
+
+A `sound.json` has the same `controls` and `assignments`, its chain in `part`. The LFO node's snapshot holds its rate, shape,
+depth and polarity (`parameters 1`, [below](#snapshot-rules)). Its shapes are sine, triangle, saw, square and sample and hold;
+it has no delay or fade-in. Switched off (`enabled` false), it still lets the part by, and still sends its lane: a scene
+that is to stop its modulation holds its Depth at 0.
+
+The versions did not change for this: a host from before 2026-12-25 reads such a file, but its part is silent (the LFO
+ended its chain).
+
 ### Where plugins are published
 
 Specified 2026-11-11 for Performance version 14 and Sound version 9

@@ -45,7 +45,7 @@ runs:
         # (its name before the variant: a hosted runner's prefix must not take in these when it deletes older entries).
         runner=
         if [ "$RUNNER_ENVIRONMENT" = self-hosted ]; then runner="$(printf %s "$RUNNER_NAME" | tr -c 'A-Za-z0-9.' _)-"; fi
-        prefix="ccache-${{ inputs.name }}-$os-$cxx-$runner${{ inputs.variant }}-"
+        prefix="ccache-${{ inputs.name }}-$os-$cxx-${runner}${{ inputs.variant }}-"
         {
           echo "OSCAIRN_CCACHE_PREFIX=$prefix"
           echo "OSCAIRN_CCACHE_KEY=${prefix}${{ github.run_id }}-${{ github.run_attempt }}"

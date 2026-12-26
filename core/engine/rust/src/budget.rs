@@ -54,6 +54,7 @@ pub struct Activity {
     pub per_note_scale: F32,
     pub voice_limit: AtomicU32,
     pub over_limit: AtomicU32,
+    pub notes_lately: F32, // the most notes live lately, falling slowly (observe); in over_limit's padding
     pub faded_for_loss: AtomicU64,
     pub lost: AtomicU64,
     pub faded_for_deadline: AtomicU64,
@@ -88,6 +89,7 @@ impl Default for Activity {
             per_note_scale: F32::new(1.0),
             voice_limit: AtomicU32::new(0),
             over_limit: AtomicU32::new(0),
+            notes_lately: F32::new(0.0),
             faded_for_loss: AtomicU64::new(0),
             lost: AtomicU64::new(0),
             faded_for_deadline: AtomicU64::new(0),
@@ -120,8 +122,13 @@ impl Activity {
     }
     /// A block took `micros` with `notes` live: with none, its cost at rest; with some, the time above
     /// rest shared among them. A sample counts at most four times the estimate, and an estimate falls
-    /// faster than it rises, so a block held up from outside soon passes.
+    /// faster than it rises, so a block held up from outside soon passes. A block counts toward the cost per note by its
+    /// notes against the most live lately (#930): the estimate is then the time above rest over the notes, summed over
+    /// blocks, so a tail's last voices, carrying a cost the plugin takes whenever any note sounds, cannot raise it alone.
+    /// One only ever playing one note is measured by every block.
     pub fn observe(&self, micros: f32, notes: u32) {
+        /// Per block the most notes lately falls by: about 140 blocks to half, a second or more at 256 frames.
+        const NOTES_LATELY_KEPT: f32 = 0.995;
         let follow = |value: &F32, mut sample: f32, rise: f32, fall: f32| {
             let v = value.get();
             if v > 0.0 {
@@ -132,7 +139,10 @@ impl Activity {
         if notes == 0 {
             follow(&self.rest, micros, 0.05, 0.5);
         } else {
-            follow(&self.per_note, 0f32.max(micros - self.rest_now()) / notes as f32, 0.1, 0.3);
+            let lately = (notes as f32).max(NOTES_LATELY_KEPT * self.notes_lately.get());
+            self.notes_lately.set(lately);
+            let share = notes as f32 / lately;
+            follow(&self.per_note, 0f32.max(micros - self.rest_now()) / notes as f32, 0.1 * share, 0.3 * share);
         }
     }
 }
@@ -1108,6 +1118,31 @@ mod tests {
         assert!(key(RELEASED, 5, -30.0) < key(RELEASED, 5, -20.0));
         assert!(audibility(-20.0, 5000.0) < audibility(-20.0, 1000.0));
         assert_eq!(audibility(-20.0, 60_000.0), audibility(-20.0, 10_000.0));
+    }
+    /// #930: a cost the plugin takes only while any note sounds (its reverb or bus woken), shared among a chord's notes,
+    /// is shared among a tail's last one or two alone. Those blocks must not raise the cost per note the next chord is
+    /// judged by; a plugin only ever playing one note is still measured exactly.
+    #[test]
+    fn a_tail_does_not_raise_the_cost_per_note() {
+        let (rest, awake, voice) = (10.0, 20.0, 2.0);
+        let block = |notes: u32| rest + if notes > 0 { awake + voice * notes as f32 } else { 0.0 };
+        let organ = Activity::default();
+        organ.observe(block(0), 0);
+        for _ in 0..200 {
+            organ.observe(block(50), 50);
+        }
+        let chord = organ.per_note.get();
+        assert!((chord - (voice + awake / 50.0)).abs() < 1e-3, "{chord}");
+        for _ in 0..30 {
+            organ.observe(block(1), 1);
+        }
+        assert!(organ.per_note.get() < 1.25 * chord, "{} after the tail, {chord} in the chord", organ.per_note.get());
+        let mono = Activity::default();
+        mono.observe(block(0), 0);
+        for _ in 0..200 {
+            mono.observe(block(1), 1);
+        }
+        assert!((mono.per_note.get() - (voice + awake)).abs() < 1e-3, "{}", mono.per_note.get());
     }
     /// A retiring tail's voice (the last Performance's, ringing out) goes before every live voice of its tier, however
     /// loud and whatever its part's priority, and after every voice of the tier under it.

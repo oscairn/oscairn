@@ -579,6 +579,50 @@ fn package_and_part_removal_warn_for_saved_model_users() -> Result<(), String> {
     Ok(())
 }
 
+// #792: what goes with the removed library is no user of it.
+#[test]
+fn removal_warnings_do_not_name_what_is_removed_with_the_model() -> Result<(), String> {
+    let _guard = ENV_LOCK.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let home = TempHome::new("own-warning")?;
+    let kind = "org.example.model";
+    write_file(
+        &home.path.join("Types/org.example/org.example.model.json"),
+        br#"{"format":"oscairn.type","version":1,"id":"org.example.model","name":"Model","plural":"Models","recognize":{"folder":".omodel","document":"model.json","format":"org.example.model"},"storage":"managed","folder":"Items/org.example.model","identity":"id"}"#,
+    )?;
+    write_file(&home.path.join("Libraries/models/library.json"), br#"{"format":"oscairn.library","version":1,"id":"models","name":"Models"}"#)?;
+    write_file(
+        &home.path.join("Libraries/models/Items/org.example.model/One.omodel/model.json"),
+        br#"{"format":"org.example.model","version":1,"info":{"id":"model-one","name":"One","description":"","tags":[],"color":"","revision":"r","parent":"","hash":"","origin":null},"payload":"one"}"#,
+    )?;
+    write_packages_json(
+        &home.path,
+        r#"{"id":"suite","version":"1.0.0","kind":"package","repository":"","plugins":[],"sha256":"","signers":[],"otherBuild":false,"needs":[],"name":"Suite","parts":[{"kind":"library","role":"optional","id":"models","version":"1.0.0","platform":"","name":"Models","items":3,"installed":10,"listing":"aaaa"}],"optional":["models"]}"#,
+    )?;
+    let mut session = Session::new(48000.0, 256)?;
+    let mut rpc = JsonRpc::new();
+    let listed = call(&mut rpc, &mut session, "assets.items", &format!(r#"{{"type":"{kind}"}}"#))?;
+    let items = as_array(listed.member("result").and_then(|r| r.member("items")))?;
+    let hash = as_str(items.first().and_then(|i| i.member("sha256")))?.to_owned();
+    // The library's own Performance and Sound use its model, and so does the user's Performance.
+    for (path, format, version, id, name) in [
+        ("Libraries/models/Performances/Demo.oscairn/performance.json", "oscairn.performance", 14, "aaaaaaaaaaaaaaaa", "Demo"),
+        ("Libraries/models/Sounds/Demo.osound/sound.json", "oscairn.sound", 9, "bbbbbbbbbbbbbbbb", "Demo Sound"),
+        ("Performances/Mine.oscairn/performance.json", "oscairn.performance", 14, "cccccccccccccccc", "Mine"),
+    ] {
+        write_file(&home.path.join(path), saved_model_document(format, version, id, name, kind, "model-one", &hash).as_bytes())?;
+    }
+    let _ = call(&mut rpc, &mut session, "library.rescan", "{}")?;
+    let own = call(&mut rpc, &mut session, "library.query", "{}")?;
+    assert_eq!(as_array(own.member("result").and_then(|r| r.member("items")))?.len(), 4, "the three and the model are listed");
+    for (method, params) in [("packages.removal", r#"{"id":"suite"}"#), ("packages.removePart", r#"{"id":"suite","part":"models"}"#)] {
+        let reply = call(&mut rpc, &mut session, method, params)?;
+        let warnings = as_array(reply.member("result").and_then(|r| r.member("warnings")))?;
+        let names: Vec<_> = warnings.iter().filter_map(|w| as_str(w.member("name")).ok()).collect();
+        assert_eq!(names, ["Mine"], "{method}");
+    }
+    Ok(())
+}
+
 #[test]
 fn another_exact_copy_suppresses_removal_warnings() -> Result<(), String> {
     let _guard = ENV_LOCK.lock().unwrap_or_else(std::sync::PoisonError::into_inner);

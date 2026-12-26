@@ -1795,6 +1795,7 @@ impl Session {
         let nodes: Vec<u32> = self.nodes.keys().copied().collect();
         for node in nodes {
             let Some(host) = self.graph.node(node).map(|n| n.host.clone()) else { continue };
+            self.open_modes(node);
             // A plugin whose worker restarted and refused the state it was given back is left a silent failed part (it gives up
             // after a few restarts): said once, as the engine says it at an open (oscairn#331).
             let fail = host.failure();

@@ -183,7 +183,8 @@
 < {"jsonrpc":"2.0","id":72,"result":{"items":[{"type":"org.kick.test.model","id":"1298d8161580cf99","name":"Hall","sha256":"dffa8ad88b103f83b350410e4497c087df1e56073f8da4815ca3d3bea4732313","library":"","path":"<data>/Items/org.kick.test.model/Hall.tmodel/model.json","version":1}],"truncated":false}}
 
 # Reloaded, the map is kept: back at Mode 2 Hall again. (The fixture's own state keeps its choices too, so primary opens
-# at Plate, named by its ID with its library gone, and filtered at the Hall it saved, which the map's Mode 2 entry matches.)
+# at Plate, named by its ID with its library gone. Mode 3, set before the load's first tick, takes Hall away (#792), and
+# Mode 2 brings back the map's: the installed copy, by its hash.)
 > {"jsonrpc":"2.0","id":67,"method":"performance.load","params":{"directory":"<data>/picked"}}
 < {"jsonrpc":"2.0","id":67,"result":{"loaded":true}}
 > {"jsonrpc":"2.0","id":68,"method":"params.set","params":{"values":[{"node":"stepped","param":9,"value":3}]}}
@@ -195,4 +196,15 @@
 ! render 2 64
 < {"silent":true,"hash":"c8a6259ce7a13383"}
 > {"jsonrpc":"2.0","id":70,"method":"assets.chosen","params":{"node":"stepped"}}
-< {"jsonrpc":"2.0","id":70,"result":{"choices":[{"picker":"primary","type":"org.kick.test.model","id":"plate","sha256":"44a9821eee94b9a8e90bf67180ad5023d6baa506991fc523c127c2ed9d850ea6","name":"plate","builtIn":false,"state":"ok"},{"picker":"filtered","type":"org.kick.test.model","id":"hall","sha256":"dffa8ad88b103f83b350410e4497c087df1e56073f8da4815ca3d3bea4732313","name":"Hall","builtIn":false,"state":"ok","filterValue":2}]}}
+< {"jsonrpc":"2.0","id":70,"result":{"choices":[{"picker":"primary","type":"org.kick.test.model","id":"plate","sha256":"44a9821eee94b9a8e90bf67180ad5023d6baa506991fc523c127c2ed9d850ea6","name":"plate","builtIn":false,"state":"ok"},{"picker":"filtered","type":"org.kick.test.model","id":"1298d8161580cf99","sha256":"dffa8ad88b103f83b350410e4497c087df1e56073f8da4815ca3d3bea4732313","name":"Hall","builtIn":false,"state":"ok","filterValue":2}]}}
+
+# Loaded once more, and Mode 3 set before the load's first control tick: a mode change all the same (#792), so once a block
+# has played it, filtered plays the built-in.
+> {"jsonrpc":"2.0","id":74,"method":"performance.load","params":{"directory":"<data>/picked"}}
+< {"jsonrpc":"2.0","id":74,"result":{"loaded":true}}
+> {"jsonrpc":"2.0","id":75,"method":"params.set","params":{"values":[{"node":"stepped","param":9,"value":3}]}}
+< {"jsonrpc":"2.0","id":75,"result":{"values":[{"node":3,"param":9,"value":3}]}}
+! render 2 64
+< {"silent":true,"hash":"c8a6259ce7a13383"}
+> {"jsonrpc":"2.0","id":76,"method":"assets.chosen","params":{"node":"stepped"}}
+< {"jsonrpc":"2.0","id":76,"result":{"choices":[{"picker":"primary","type":"org.kick.test.model","id":"plate","sha256":"44a9821eee94b9a8e90bf67180ad5023d6baa506991fc523c127c2ed9d850ea6","name":"plate","builtIn":false,"state":"ok"},{"picker":"filtered","type":"org.kick.test.model","id":"","sha256":"","name":"Oscairn","builtIn":true,"state":"ok","filterValue":3}]}}

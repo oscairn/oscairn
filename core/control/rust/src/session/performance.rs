@@ -415,7 +415,10 @@ pub(crate) fn saved_item_dependencies(document: &json::Value) -> Result<Vec<Item
 /// The load rule's pick (RFC 0052, "Which item a state gets") among the installed items of its type in assets.items'
 /// order: the step that found it, 1 to 3, with the item (its path its folder); None when none does (step 4).
 pub(crate) fn pick_item(d: &ItemDependency, types: &[crate::files::item_types::ItemType], all: &[crate::files::library::LibraryItem]) -> Option<(u8, crate::files::library::LibraryItem)> {
-    let listed = super::library::asset_items_of(types, all, &d.kind, 0).ok()?.items; // a type not known here: none
+    pick_listed(d, &super::library::asset_items_of(types, all, &d.kind, 0).ok()?.items) // a type not known here: none
+}
+/// pick_item from its type's items already listed, for a caller with many dependencies.
+pub(crate) fn pick_listed(d: &ItemDependency, listed: &[crate::files::library::LibraryItem]) -> Option<(u8, crate::files::library::LibraryItem)> {
     for step in 1..=3u8 {
         if let Some(i) = listed.iter().find(|i| match step {
             1 => i.id == d.id && i.hash == d.sha256,

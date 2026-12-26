@@ -2117,8 +2117,8 @@ or a plugin package (`kind` `plugin`: plugin builds and no items).
   or something uses it.
   Its answer is `{accepted:true,warnings?}`. `warnings` names each saved Performance or Sound whose
   `dependencies.items` is satisfied at load-rule steps 1 or 2 by an item in the removed part, each
-  `{kind,id,name}` with `kind` `performance` or `sound`. Nothing is refused; another remaining copy
-  that is the load-rule pick suppresses the warning.
+  `{kind,id,name}` with `kind` `performance` or `sound`. One removed by the same request is not named.
+  Nothing is refused; another remaining copy that is the load-rule pick suppresses the warning.
 - **Apps in packages** ([RFC 0022](rfcs/0022-apps-and-requests.md#packaging), #156). An `app` part
   installs this device's build only, after the libraries: into `Apps/<id>@<version>/<platform>/` in the
   data folder, the program its `app.json` names for this platform made runnable and nothing else (a

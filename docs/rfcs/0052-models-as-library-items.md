@@ -600,8 +600,8 @@ lists models as at any load; a model missing there is reported and does not fail
 ## Removing a model
 
 `packages.removal`, `packages.removePart` and `library.delete` name the saved Performances and Sounds
-whose `dependencies.items` the removed items satisfy at steps 1 or 2, as a warning. Nothing is refused:
-those Performances then play by the load rule, and say so.
+whose `dependencies.items` the removed items satisfy at steps 1 or 2, as a warning; not those removed with
+them. Nothing is refused: those Performances then play by the load rule, and say so.
 
 ## Ruled out
 

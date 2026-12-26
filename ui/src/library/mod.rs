@@ -64,6 +64,8 @@ use std::time::Duration;
 pub enum Request {
     /// library.query: the generation it was asked in, so a late answer to an older query is let go.
     Query(u64),
+    /// library.query without the tag chosen, in the same generation: the tags to choose from (#923).
+    Tags(u64),
     /// library.query of every kind: whether any item is inactive, which shows their tab.
     Inactive,
     /// library.libraries: the installed libraries, for the Library filter.
@@ -467,8 +469,31 @@ impl Screen {
             self.show();
             return;
         }
+        self.ask_list(None);
+    }
+
+    /// Asks for the list, and first, while a tag narrows it, for the tags of all it was narrowed from.
+    fn ask_list(&mut self, after: Option<Duration>) {
         let params = self.query_params();
-        self.push(Request::Query(self.generation), "library.query", params);
+        if !self.filters.chosen.is_empty() {
+            self.ask_tags(after);
+        }
+        self.out.push(Send { request: Request::Query(self.generation), method: "library.query", params, after });
+    }
+
+    fn ask_tags(&mut self, after: Option<Duration>) {
+        let mut params = self.query_params();
+        if let Some(p) = params.as_object_mut() {
+            p.remove("tags");
+        }
+        if !self.lists_inactive() {
+            params["limit"] = json!(1); // the counts are over every match; the inactive items' are counted here, from the items
+        }
+        self.out.push(Send { request: Request::Tags(self.generation), method: "library.query", params, after });
+    }
+
+    fn lists_inactive(&self) -> bool {
+        self.kind == Kind::Inactive && self.pick.is_none()
     }
 
     fn query_params(&self) -> Value {
@@ -1182,13 +1207,20 @@ impl Screen {
                     Err(e) if e.code == BUSY && generation == self.generation => {
                         // The engine is busy with a load: the list is asked again in a moment (the JUCE pane's timer).
                         self.generation += 1;
-                        let params = self.query_params();
-                        self.push_after(Duration::from_millis(500), Request::Query(self.generation), "library.query", params);
+                        self.ask_list(Some(Duration::from_millis(500)));
                     }
                     Err(e) if e.code != 0 && generation == self.generation => {
                         self.answered = generation;
                         self.say(crate::client::refusal(&e))
                     }
+                    _ => {}
+                }
+                false
+            }
+            Request::Tags(generation) => {
+                match result {
+                    Ok(r) if generation == self.generation => self.tags = self.tags_of(&r),
+                    Err(e) if e.code == BUSY && generation == self.generation => self.ask_tags(Some(Duration::from_millis(500))),
                     _ => {}
                 }
                 false
@@ -1246,15 +1278,13 @@ impl Screen {
         let on = self.cursor_item().and_then(|i| self.items.get(i)).map(|i| i.id.clone());
         self.items = r["items"].as_array().into_iter().flatten().filter_map(Item::from_json).collect();
         self.total = r["total"].as_u64().unwrap_or(self.items.len() as u64);
-        self.tags = r["tags"].as_array().into_iter().flatten().filter_map(|t| Some((t["tag"].as_str()?.to_string(), t["count"].as_u64().unwrap_or(0)))).collect();
-        if self.kind == Kind::Inactive && self.pick.is_none() {
-            // The engine gave every kind: the inactive ones are kept, and the counts are theirs.
+        if self.lists_inactive() {
+            // The engine gave every kind: the inactive ones are kept.
             self.items.retain(Item::inactive);
             self.total = self.items.len() as u64;
-            for (tag, n) in &mut self.tags {
-                *n = self.items.iter().filter(|i| i.tags.contains(tag)).count() as u64;
-            }
-            self.tags.retain(|t| t.1 > 0);
+        }
+        if self.filters.chosen.is_empty() {
+            self.tags = self.tags_of(r); // with one chosen these are its matches' alone: `Request::Tags` brings the rest
         }
         self.tag_colors = r["tagColors"].as_array().into_iter().flatten().filter_map(|t| Some((t["tag"].as_str()?.to_string(), t["color"].as_str().unwrap_or_default().to_string()))).collect();
         self.hidden = r["hiddenTags"].as_array().into_iter().flatten().filter_map(Value::as_str).map(String::from).collect();
@@ -1270,6 +1300,19 @@ impl Screen {
         if self.selected.as_ref().is_some_and(|s| !self.items.iter().any(|i| i.id == *s)) {
             self.selected = None;
         }
+    }
+
+    /// The tags an answer counts; of the inactive items' tab, where the engine gave every kind, the inactive ones' alone.
+    fn tags_of(&self, r: &Value) -> Vec<(String, u64)> {
+        let mut tags: Vec<(String, u64)> = r["tags"].as_array().into_iter().flatten().filter_map(|t| Some((t["tag"].as_str()?.to_string(), t["count"].as_u64().unwrap_or(0)))).collect();
+        if self.lists_inactive() {
+            let items: Vec<Item> = r["items"].as_array().into_iter().flatten().filter_map(Item::from_json).filter(Item::inactive).collect();
+            for (tag, n) in &mut tags {
+                *n = items.iter().filter(|i| i.tags.contains(tag)).count() as u64;
+            }
+            tags.retain(|t| t.1 > 0);
+        }
+        tags
     }
 
     /// The line while the packages that come with the release install, from `packages.preinstalled`.
@@ -1697,7 +1740,7 @@ mod tests {
             assert!(Screen::waits(&r), "{r:?}");
         }
         for r in [
-            Request::Query(0), Request::Inactive, Request::Libraries, Request::Plugins, Request::Setup, Request::Open(open::Step::Info),
+            Request::Query(0), Request::Tags(0), Request::Inactive, Request::Libraries, Request::Plugins, Request::Setup, Request::Open(open::Step::Info),
             Request::Audition(open::Aud::Get),
             Request::Job(jobs::Job { kind: jobs::Kind::InstallPoll(1), method: "library.install", params: json!({}) }),
             Request::Setlist(setlist::Step::Find(setlist::Add { id: "a".into(), name: "A".into(), current: None })),

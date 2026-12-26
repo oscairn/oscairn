@@ -947,7 +947,7 @@ whole and **Home's tile opens it** (the JUCE Library app and the `OSCAIRN_UI_LIB
   `src/library/side.rs`: Favorites and Recent, the libraries (All, My own, each installed library with its count), the tags with their
   counts, those of the tab shown only (none of the old tab's while the engine reads the new one), then, folded at first and only when
   there are some, **Templates**: the tags of starting points ("init", "template", the package ID an engine's init Sound is tagged with);
-  one line each, a touch target tall, the chosen ticked, several tags all of which must match; its own scroll bar; its width
+  one line each, a touch target tall, the chosen ticked, one tag at a time, the others staying to be chosen in its place (#923); its own scroll bar; its width
   `Theme.sidebar-share`, 29% of the content) and the items at the right: name ("Untitled" without one), tags, "Locked",
   "Auditioning", at the trailing end a warning icon (the engine's `unfit`: the Performance does not fit this device; the reason is the
   panel's, the line under the list's and the row's accessible label; the list answer has no finer level and no missing plugins) and

@@ -2,7 +2,7 @@
 //! The Library's sidebar (LibraryPane.cpp's left column, ui/LIBRARY-APP.md A5 to A8): Favorites and Recent, then the
 //! libraries (All, My own, each one installed, with its count), then the tags with their counts. One line an entry,
 //! or, as bubbles, entries that wrap along a line (the JUCE pane's pills); the ones chosen ticked or lit; a choice narrows
-//! the list at once (the engine is asked again), several tags may be chosen and all must match. It has its own cursor and
+//! the list at once (the engine is asked again), and a tag takes the place of the one chosen before. It has its own cursor and
 //! view, and its own scroll bar for touch.
 
 use super::filters::is_template;
@@ -97,7 +97,7 @@ impl Screen {
             out.push(line(Side::Source(i), &name, n, id == self.filters.source, None, bubble));
         }
         out.push(head(1, "Tags"));
-        let tags = self.filters.tag_list(&self.tags);
+        let tags = Filters::tag_list(&self.tags);
         let (templates, musical): (Vec<_>, Vec<_>) = tags.iter().enumerate().partition(|(_, (tag, _))| is_template(tag));
         let tag_line = |(i, (tag, count)): (usize, &(String, u64))| line(Side::Tag(i), tag, count.to_string(), self.filters.chosen.contains(tag), self.tag_color(tag), String::new());
         if !self.folded[1] {
@@ -337,7 +337,7 @@ impl Screen {
                 self.push(Request::Libraries, "library.libraries", json!({}));
             }
             Side::Tag(i) => {
-                let Some((tag, _)) = self.filters.tag_list(&self.tags).get(i).cloned() else { return };
+                let Some((tag, _)) = Filters::tag_list(&self.tags).get(i).cloned() else { return };
                 self.filters.toggle_tag(&tag);
             }
             Side::Heading(n) => {
@@ -376,7 +376,7 @@ impl Screen {
             return None;
         }
         match self.side_cells().get(self.side_cursor.at?)?.side {
-            Side::Tag(i) => self.filters.tag_list(&self.tags).get(i).map(|t| t.0.clone()),
+            Side::Tag(i) => Filters::tag_list(&self.tags).get(i).map(|t| t.0.clone()),
             _ => None,
         }
     }

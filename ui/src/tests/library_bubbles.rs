@@ -141,7 +141,7 @@ fn the_cursor_moves_between_bubbles_and_chooses() {
     s.serve();
     assert_eq!(s.e.called("library.query").last().unwrap()["source"], "mine");
     assert!(lib.get_side_rows().iter().any(|r| r.on && r.label == "My own"));
-    // Down to the tags, two chosen together.
+    // Down to the tags, a second chosen in place of the first.
     shell::act(Action::Arrow { dx: 0, dy: 1 });
     assert_eq!(side_cursor(&ui).as_deref(), Some("A Friend's"), "the library that wraps");
     shell::act(Action::Arrow { dx: 0, dy: 1 });
@@ -156,7 +156,7 @@ fn the_cursor_moves_between_bubbles_and_chooses() {
     shell::act(Action::Confirm(None));
     s.serve();
     let chosen = s.e.called("library.query").last().unwrap()["tags"].clone();
-    assert_eq!(chosen, json!([first_tag, second_tag]), "several tags, all must match");
+    assert_eq!(chosen, json!([second_tag]), "the tag before is let go");
     assert_eq!(s.e.called("library.query").last().unwrap()["source"], "mine", "with the library");
     // Right at the end of a line leaves for the list; up from the first line reaches the tabs.
     for _ in 0..20 {

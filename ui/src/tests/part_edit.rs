@@ -963,3 +963,157 @@ fn part_edit_column_scrolls_by_the_dial_a_finger_and_the_bar() {
     assert_eq!(e.get_offset(), 0);
     assert!(e.get_rows_view() > n * 1000 && !thumb_at(&f, 4.), "it all fits: no bar");
 }
+
+/// A fake engine for Reload fresh: a load gives every plugin a node 10 on, a node it has let go is refused, and a value set is
+/// kept until the load.
+struct Reloading {
+    /// How much the nodes are up from `part_graph`'s.
+    up: u64,
+    /// The Performance's saved files have the Chorus.
+    saved: bool,
+    values: std::collections::HashMap<u64, f64>,
+}
+
+impl Reloading {
+    fn graph(&self) -> serde_json::Value {
+        let mut g = super::part::part_graph();
+        for n in g["nodes"].as_array_mut().unwrap() {
+            n["id"] = json!(n["id"].as_u64().unwrap() + self.up);
+            n["parameterRevision"] = json!(self.up + 1);
+        }
+        for p in g["parts"].as_array_mut().unwrap() {
+            for n in p["chain"].as_array_mut().unwrap() {
+                *n = json!(n.as_u64().unwrap() + self.up);
+            }
+        }
+        if self.up > 0 && !self.saved {
+            g["nodes"].as_array_mut().unwrap().remove(1);
+            g["parts"][0]["chain"].as_array_mut().unwrap().remove(0);
+        }
+        g
+    }
+
+    /// Answers until the shell is quiet; the methods asked.
+    fn quiet(&mut self, f: &mut Fixture) -> Vec<String> {
+        let mut asked = vec![];
+        while let Some(r) = f.engine.try_request(std::time::Duration::from_millis(100)) {
+            let method = r["method"].as_str().unwrap_or_default().to_string();
+            let p = &r["params"];
+            let sent = p["values"].as_array().cloned().unwrap_or_default();
+            let graph = self.graph();
+            let gone = |v: &serde_json::Value| v["node"].is_u64() && !graph["nodes"].as_array().unwrap().iter().any(|n| n["id"] == v["node"]);
+            let result = match method.as_str() {
+                m if m.starts_with("params.") && (gone(p) || sent.iter().any(gone)) => {
+                    f.reply(&r, json!({"error": {"code": -32005, "message": "no such graph node"}}));
+                    asked.push(method);
+                    continue;
+                }
+                "performance.info" => json!({"id": "p1", "name": "Grand", "unsaved": !self.values.is_empty()}),
+                "performance.reload" => {
+                    self.up += 10;
+                    self.values.clear();
+                    json!({"reloaded": true})
+                }
+                "params.list" => super::param_list::grouped(),
+                "params.set" => {
+                    self.values.extend(sent.iter().map(|v| (v["param"].as_u64().unwrap(), v["value"].as_f64().unwrap())));
+                    json!({})
+                }
+                "params.get" => json!({"values": sent.iter().map(|v| json!({"node": v["node"], "param": v["param"], "value": self.values.get(&v["param"].as_u64().unwrap()).copied().unwrap_or(0.)})).collect::<Vec<_>>()}),
+                _ => quiet_result(&r, &graph),
+            };
+            f.reply(&r, json!({"result": result}));
+            asked.push(method);
+        }
+        std::thread::sleep(std::time::Duration::from_millis(30)); // shown a frame later
+        f.screen.frame();
+        asked
+    }
+
+    /// Part Edit on the Chorus, a value changed on its first page, then its Effects page shown and the switch there turned on.
+    fn edited(name: &str, saved: bool) -> (Fixture, Reloading) {
+        let mut e = Reloading { up: 0, saved, values: Default::default() };
+        let mut f = super::bar::play_on_the_shell(name, json!({"id": "p1", "name": "Grand", "unsaved": false}), e.graph());
+        e.quiet(&mut f);
+        let ui = f.screen.ui.clone_strong();
+        ui.global::<crate::PlayState>().invoke_part_tapped(0);
+        e.quiet(&mut f);
+        ui.global::<EditState>().invoke_tapped(1);
+        e.quiet(&mut f);
+        let g = ui.global::<crate::GridState>();
+        g.invoke_wheel(2, 1);
+        e.quiet(&mut f);
+        g.invoke_show_page(1);
+        e.quiet(&mut f);
+        g.invoke_wheel(0, 1);
+        e.quiet(&mut f);
+        f.engine.send(&format!("{}\n", json!({"jsonrpc": "2.0", "method": "graph.changed", "params": {}})));
+        f.pump();
+        e.quiet(&mut f);
+        assert!(e.values.get(&3).is_some_and(|v| *v > 0.) && e.values.get(&11) == Some(&1.), "both were set: {:?}", e.values);
+        assert_eq!(page(&ui), (1, vec![("Chorus".into(), 1., true), ("Mix".into(), 0., false)]));
+        assert!(ui.global::<Bar>().get_edited());
+        (f, e)
+    }
+
+    /// Reload fresh from the panel, its question answered.
+    fn reload(&mut self, f: &mut Fixture) {
+        let ui = f.screen.ui.clone_strong();
+        f.navigation(json!({"reload": 1}));
+        f.navigation(json!({"reload": 2}));
+        self.quiet(f);
+        ui.global::<crate::NoticeState>().invoke_tapped(0); // Reload
+        assert!(self.quiet(f).iter().any(|m| m == "performance.reload"));
+    }
+}
+
+/// The plugin page shown: its place, and each control's name, position and mark.
+fn page(ui: &Shell) -> (i32, Vec<(String, f32, bool)>) {
+    let g = ui.global::<crate::GridState>();
+    (g.get_page(), g.get_tiles().iter().map(|t| (t.name.to_string(), t.norm, t.default)).collect())
+}
+
+// Reload fresh on a plugin's page (#927): every plugin has a new node, and the page goes on with it where it was, its values
+// and marks the saved ones at once.
+#[test]
+fn reload_fresh_on_a_plugins_page_shows_the_saved_values_there() {
+    let (mut f, mut e) = Reloading::edited("reload-params", true);
+    let ui = f.screen.ui.clone_strong();
+    let before = at(&ui);
+    e.reload(&mut f);
+    assert_eq!(at(&ui), before, "the same plugin, chosen in the column too");
+    assert_eq!(page(&ui), (1, vec![("Chorus".into(), 0., false), ("Mix".into(), 0., false)]), "the same page, as saved");
+    assert!(!ui.global::<Bar>().get_edited());
+    assert_eq!(ui.global::<crate::GridState>().get_message(), "");
+    // What is changed now goes to the new node: the engine refuses the old one.
+    ui.global::<crate::GridState>().invoke_wheel(0, 1);
+    e.quiet(&mut f);
+    assert_eq!(e.values.get(&11), Some(&1.));
+    // The other page was read again too: it shows the saved value before the engine answers what turning to it asks.
+    ui.global::<crate::GridState>().invoke_show_page(0);
+    assert_eq!(page(&ui).1[2], ("Detune".into(), 0., false));
+}
+
+// Reload fresh while another screen shows: the page is the reloaded plugin's when it is shown again.
+#[test]
+fn a_plugins_page_left_for_home_is_the_reloaded_ones_on_return() {
+    let (mut f, mut e) = Reloading::edited("reload-params-home", true);
+    let ui = f.screen.ui.clone_strong();
+    let before = at(&ui);
+    shell::go_in(0, shell::Screen::Home);
+    e.quiet(&mut f);
+    e.reload(&mut f);
+    shell::go_in(0, shell::Screen::Params);
+    e.quiet(&mut f);
+    assert_eq!(at(&ui), before);
+    assert_eq!(page(&ui), (1, vec![("Chorus".into(), 0., false), ("Mix".into(), 0., false)]));
+}
+
+// The plugin was never saved, so the reload has none: the page is not left on a plugin that is gone.
+#[test]
+fn reload_fresh_without_the_plugin_shows_the_part_page() {
+    let (mut f, mut e) = Reloading::edited("reload-params-gone", false);
+    let ui = f.screen.ui.clone_strong();
+    e.reload(&mut f);
+    assert_eq!((at(&ui).1, at(&ui).2), ("Part 1 · Keys".to_string(), "PART".to_string()));
+}

@@ -477,6 +477,26 @@ impl Screen {
         self.show();
     }
 
+    /// The page's plugin is `node` now (its Performance loaded again): all of it is read again, and the page, the tab and the
+    /// cursor stay. What was being held or asked was the old one's.
+    pub fn rebind(&mut self, node: u64) {
+        self.node = node;
+        self.revision = None;
+        self.gestures.clear();
+        self.view_held = None;
+        self.drag_at = None;
+        self.backlog.clear();
+        self.message.clear();
+        self.feeds.clear();
+        self.feed_timer.stop();
+        if let Some(pick) = self.pick_return.as_mut() {
+            pick.node = node;
+        }
+        self.out.push((Request::List, "params.list", json!({"node": node})));
+        self.values_again();
+        self.show();
+    }
+
     /// The host's own page drawn from its layout file (the PART page, #531): nothing is asked of the engine; `local` gives
     /// the parameters, and the values set go out as `params.set` for the shell to apply.
     pub fn open_local(&mut self, name: &str, layout: &str) {
@@ -494,6 +514,10 @@ impl Screen {
 
     pub fn is_local(&self) -> bool {
         self.local
+    }
+
+    pub fn node(&self) -> u64 {
+        self.node
     }
 
     /// The host page's parameters (as `params.list` words them), values and value texts, whole: listed again only when

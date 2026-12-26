@@ -129,6 +129,34 @@ fn choose(m: &mut Menu, c: &mut Controls, path: &[&str]) {
     }
 }
 
+// A morph between two versions of a part's sound (#497) is a control with a name, a fader and Remove: it takes no targets,
+// says whose it is, and another control can drive it.
+#[test]
+fn a_morph_is_a_control_without_targets() {
+    let mut s = Screen::new();
+    let mut g = graph();
+    g["controls"].as_array_mut().unwrap().insert(0, json!({"id": 5, "part": 10, "name": "Morph", "value": 0.25, "source": null, "targets": [], "morph": 3}));
+    g["controls"][1]["targets"][1] = target("control", json!({"control": 5}));
+    let mut c = controls_screen(&mut s, &g);
+    answer(&mut c);
+    let ui = &s.ui.clone_strong();
+    let row = |i: usize| ui.global::<ControlsState>().get_rows().row_data(i).unwrap();
+    assert_eq!((row(0).name.as_str(), row(0).value, row(0).morph), ("Morph  ·  Keys", 0.25, true));
+    assert_eq!((row(1).name.as_str(), row(1).morph), ("Brightness", false));
+    assert_eq!(row(3).name.as_str(), "→ Morph  ·  Keys");
+    // The dial: the name, the fader, Remove, then the next control's name.
+    let mut at = vec![];
+    for _ in 0..4 {
+        mv(&mut c, None, 1);
+        at.push(cursor(ui).unwrap());
+    }
+    assert_eq!(at, [(0, 0), (0, 1), (0, 3), (1, 0)]);
+    edits(&mut c);
+    assert_eq!(c.tap(0, 0), Outcome::Prompt("Rename Morph".into(), "Morph".into()), "its own name, without the part's");
+    c.tap(0, 3);
+    assert_eq!(edits(&mut c), [("controls.remove", json!({"control": 5}))]);
+}
+
 // graph.get as the JUCE controls page reads it: each control with its targets, what a target drives named in
 // the JUCE words (a parameter by the node's and the parameter's name once params.list has said it, else its
 // number), the curves and ends, the scenes it is off in.
@@ -158,6 +186,33 @@ fn the_page_reads_controls_and_names_what_targets_drive() {
     changed["nodes"][0]["parameterRevision"] = json!(2);
     c.graph(&changed);
     assert_eq!(c.out.iter().map(|o| o.0.clone()).collect::<Vec<_>>(), [Request::List(1)]);
+}
+
+// Several controls on one destination add up there (RFC 0011's summing rule, #544): each of their rows names the others, once
+// each, in the list and By scene. Two targets of one control are both in view, and a control two controls move does not sum.
+#[test]
+fn a_target_names_the_other_controls_that_add_up_on_it() {
+    let mut g = graph();
+    let foot = json!({"id": 3, "part": 0, "name": "Foot", "value": 0.0, "source": null, "targets": [
+        target("partLevel", json!({"part": 10, "relative": true})),
+        target("partLevel", json!({"part": 10, "relative": true})),
+        target("control", json!({"control": 1})),
+    ]});
+    let wheel = json!({"id": 4, "part": 0, "name": "Wheel", "value": 0.0, "source": null, "targets": [target("partLevel", json!({"part": 10}))]});
+    g["controls"].as_array_mut().unwrap().extend([foot, wheel]);
+    let mut s = Screen::sized(1280, 1600);
+    let mut c = controls_screen(&mut s, &g);
+    let shown = |ui: &Shell| rows(ui).into_iter().filter(|r| r.0 == 1).map(|r| r.1).collect::<Vec<_>>();
+    assert_eq!(
+        shown(&s.ui),
+        [
+            "Rhodes · 7", "Keys level (+ Foot, Wheel)", "Morph Verse → Chorus", "→ Brightness", "Keys level (+ Brightness, Wheel)", "Keys level (+ Brightness, Wheel)",
+            "→ Brightness", "Keys level (+ Brightness, Foot)"
+        ]
+    );
+    c.tap_tool(0);
+    let table: Vec<String> = s.ui.global::<ControlsState>().get_table_rows().iter().map(|r| r.label.to_string()).collect();
+    assert!(table.contains(&"Wheel  ·  Keys level (+ Brightness, Foot)".to_string()), "{table:?}");
 }
 
 // The curves' shapes and a target's point in its range are the engine's (Graph::ControlCurve).

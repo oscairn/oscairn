@@ -20,6 +20,7 @@ use crate::event::Event;
 use crate::math;
 use crate::notes::Notes;
 use crate::plan;
+pub use crate::plan::hears;
 pub use crate::pool::Host;
 /// Graph::MidiMessage: one message for hardware MIDI outputs, its ports the outputs' numbers, a bit each.
 pub use crate::bindings::oscairn_midi as MidiMessage;
@@ -50,6 +51,10 @@ const MIXING_RESERVE: f32 = 0.15; // worker::mixingReserve
 const MAX_MIDI_OUT: usize = 1024; // Graph::maxMidiOut
 const RETIRED: usize = 8; // Graph::Retired's room
 const QUEUED_PARAMETERS: usize = 256; // Graph::queuedParameters
+const QUEUED_MODULATION: u64 = 1 << 32; // in a queued parameter's second word
+const QUEUED_GLIDE: u64 = 1 << 33;
+const GLIDE_SECONDS: f64 = 0.01; // `Graph::glide_parameter`
+const GLIDE_PIECE: u32 = 32; // frames between a gliding parameter's points, where the block's events have room for them
 const PARAM_IS_STEPPED: u32 = 1; // CLAP_PARAM_IS_STEPPED
 const BEAT_SPACE: u16 = 1001; // kick::clap::Host::beatSpace
 const BEAT_FACTOR: f64 = (1u64 << 31) as f64; // CLAP_BEATTIME_FACTOR
@@ -135,6 +140,7 @@ pub fn curve_shape(kind: u8, low: f64, high: f64, exponent: f64, points: &[f64],
                 _ => 0.0, // validCurve keeps two at least
             }
         }
+        7 => f64::from(x >= 0.5), // a stepped parameter under a morph (#497): one version's value or the other's
         _ => x,
     }
 }
@@ -305,7 +311,7 @@ struct Exchange {
     live_ramp_from: [AtomicU32; LIVE_GAINS], // see Graph::ramp_live_gain
     live_playing: [AtomicU32; LIVE_GAINS], // where the lanes that move a gain have it, written by the audio thread
     // Graph::queued_: parameter values and modulation for the next block, one producer (the control thread), one consumer.
-    queued: [[AtomicU64; 3]; QUEUED_PARAMETERS], // node, param (bit 32: a modulation), the value's or amount's bits
+    queued: [[AtomicU64; 4]; QUEUED_PARAMETERS], // node, param (with QUEUED_MODULATION or QUEUED_GLIDE), the value's or amount's bits, a glide's start
     queue_head: AtomicUsize,
     queue_tail: AtomicUsize,
     frames: AtomicU64, // the frames processed, written by the audio thread alone (Graph::frames_)
@@ -397,6 +403,24 @@ impl Default for NoteCost {
     }
 }
 
+/// A parameter on its way to a value (`Graph::glide_parameter`): where it is, and the frames left.
+struct Glide {
+    node: u32,
+    param: u32,
+    at: f64,
+    to: f64,
+    left: u32,
+}
+
+/// A parameter's value or modulation as the plugin gets it, at `time`.
+fn param_event(node: u32, param: u32, kind: u16, value: f64, time: u32) -> oscairn_param {
+    let mut m = Event::header(crate::event::PARAM_SIZE, time, crate::event::CORE_SPACE, kind, 1); // CLAP_EVENT_IS_LIVE
+    m.set_u32(16, param);
+    m.set_address(crate::event::PARAM_NOTE, -1, -1, -1, -1);
+    m.set_f64(48, value); // a value and an amount alike
+    oscairn_param { node, event: m }
+}
+
 /// The audio thread's graph: the plan playing and the block's own state.
 pub struct GraphAudio {
     exchange: Arc<Exchange>,
@@ -414,6 +438,7 @@ pub struct GraphAudio {
     midi: Box<[oscairn_midi]>, // MAX_MIDI_OUT, made with the graph: off the stack of whoever builds or moves it
     midi_count: u32,
     params: Box<[oscairn_param]>, // QUEUED_PARAMETERS: this block's queued values and modulation (Graph::blockParameters_)
+    glides: Vec<Glide>,                         // room for QUEUED_PARAMETERS, never grown
     panic_input: bool,                          // the next block releases the graph input's notes (Graph::panicInput)
     gone: u64,                                  // sources whose controls the next block puts at rest (sources_gone)
     panic_notes: bool,                          // the next block resets every plugin that takes notes (Graph::panicNotes)
@@ -503,6 +528,7 @@ impl Graph {
             midi: vec![oscairn_midi { time: 0, ports: 0, size: 0, bytes: [0; 3] }; MAX_MIDI_OUT].into_boxed_slice(),
             midi_count: 0,
             params: (0..QUEUED_PARAMETERS).map(|_| oscairn_param { node: 0, event: Event([0; 64]) }).collect(),
+            glides: Vec::with_capacity(QUEUED_PARAMETERS),
             panic_input: false,
             gone: 0,
             panic_notes: false,
@@ -1144,6 +1170,10 @@ impl Graph {
         self.param_targets.insert((source, lane), (target, param));
         Ok(())
     }
+    /// Whether a lane may move the plugin its own follows, late (RFC 0002): only where no block is longer than the delay.
+    pub fn delays_lanes(&self) -> bool {
+        self.max_frames <= crate::run::LANE_DELAY
+    }
     /// Graph::unmapParamTarget.
     pub fn unmap_param_target(&mut self, source: u32, lane: u32) {
         self.param_targets.remove(&(source, lane));
@@ -1177,13 +1207,22 @@ impl Graph {
     }
     /// Graph::queueParameter: a parameter's plain value at the next block, without a plan. False: the queue is full.
     pub fn queue_parameter(&self, node: u32, param: u32, value: f64) -> bool {
-        self.queue(node, param, value, false)
+        self.queue(node, param, value, 0, 0.0)
     }
     /// Graph::queueModulation: a parameter's CLAP modulation, plain, at the next block. False: the queue is full.
     pub fn queue_modulation(&self, node: u32, param: u32, amount: f64) -> bool {
-        self.queue(node, param, amount, true)
+        self.queue(node, param, amount, QUEUED_MODULATION, 0.0)
     }
-    fn queue(&self, node: u32, param: u32, value: f64, modulation: bool) -> bool {
+    /// A parameter's plain value reached in a straight line over `glide_frames`, from the next block on: from `from`, or from
+    /// where a glide it is still in has brought it. A value queued plainly ends the glide. False: the queue is full.
+    pub fn glide_parameter(&self, node: u32, param: u32, from: f64, to: f64) -> bool {
+        self.queue(node, param, to, QUEUED_GLIDE, from)
+    }
+    /// How long a glide takes.
+    pub fn glide_frames(&self) -> u32 {
+        ((self.rate * GLIDE_SECONDS) as u32).max(1)
+    }
+    fn queue(&self, node: u32, param: u32, value: f64, kind: u64, from: f64) -> bool {
         let x = &*self.exchange;
         let head = x.queue_head.load(Relaxed);
         if head - x.queue_tail.load(Acquire) == QUEUED_PARAMETERS {
@@ -1191,8 +1230,9 @@ impl Graph {
         }
         if let Some(slot) = x.queued.get(head % QUEUED_PARAMETERS) {
             slot[0].store(u64::from(node), Relaxed);
-            slot[1].store(u64::from(param) | u64::from(modulation) << 32, Relaxed);
+            slot[1].store(u64::from(param) | kind, Relaxed);
             slot[2].store(value.to_bits(), Relaxed);
+            slot[3].store(from.to_bits(), Relaxed);
         }
         x.queue_head.store(head + 1, Release);
         true
@@ -1501,6 +1541,7 @@ impl Graph {
         let mut input = plan::Input {
             ramped: false, // a played change keeps the nodes it reaches out of plugin groups instead (end_routes' ramping)
             worker_groups: env("OSCAIRN_WORKER_GROUPS").is_none_or(|v| v != "0"),
+            delays: self.delays_lanes(),
             worker_rest: worker_rest(),
             max_frames: self.max_frames,
             layout_inputs: self.inputs.iter().map(|p| plan::Port { id: p.id, channels: p.channels }).collect(),
@@ -1832,6 +1873,7 @@ impl Graph {
                         notes: r.notes,
                         channel: r.channel,
                         control: r.control,
+                        delayed: r.delayed,
                     })
                     .collect()
             })
@@ -2481,17 +2523,48 @@ impl GraphAudio {
         let (mut tail, head) = (x.queue_tail.load(Relaxed), x.queue_head.load(Acquire));
         while tail != head {
             if let (Some(q), Some(p)) = (x.queued.get(tail % QUEUED_PARAMETERS), self.params.get_mut(param_count)) {
-                let param = q[1].load(Relaxed);
-                let kind = if param >> 32 != 0 { crate::event::PARAM_MOD } else { crate::event::PARAM_VALUE }; // the same layout, value or amount at 48
-                let mut m = Event::header(crate::event::PARAM_SIZE, 0, crate::event::CORE_SPACE, kind, 1); // CLAP_EVENT_IS_LIVE
-                m.set_u32(16, param as u32);
-                m.set_address(crate::event::PARAM_NOTE, -1, -1, -1, -1);
-                m.set_f64(48, f64::from_bits(q[2].load(Relaxed)));
-                *p = oscairn_param { node: q[0].load(Relaxed) as u32, event: m };
-                param_count += 1;
+                let (node, word, value) = (q[0].load(Relaxed) as u32, q[1].load(Relaxed), f64::from_bits(q[2].load(Relaxed)));
+                let param = word as u32;
+                let modulation = word & QUEUED_MODULATION != 0;
+                let moving = if modulation { None } else { self.glides.iter().position(|g| (g.node, g.param) == (node, param)) };
+                // shortcut: past QUEUED_PARAMETERS moving at once a glide is a jump; more room if a morph ever needs it
+                if word & QUEUED_GLIDE != 0 && (moving.is_some() || self.glides.len() < QUEUED_PARAMETERS) {
+                    let left = ((self.rate * GLIDE_SECONDS) as u32).max(1);
+                    match moving.and_then(|i| self.glides.get_mut(i)) {
+                        Some(g) => (g.to, g.left) = (value, left),
+                        None => self.glides.push(Glide { node, param, at: f64::from_bits(q[3].load(Relaxed)), to: value, left }),
+                    }
+                } else {
+                    if let Some(i) = moving {
+                        self.glides.swap_remove(i);
+                    }
+                    *p = param_event(node, param, if modulation { crate::event::PARAM_MOD } else { crate::event::PARAM_VALUE }, value, 0);
+                    param_count += 1;
+                }
             }
             tail += 1;
             x.queue_tail.store(tail, Release);
+        }
+        if !self.glides.is_empty() {
+            // The room left, shared alike; a glide without any waits where it is.
+            let pieces = ((QUEUED_PARAMETERS - param_count) / self.glides.len()).clamp(1, (frames / GLIDE_PIECE).max(1) as usize) as u32;
+            let mut out = self.params.iter_mut().skip(param_count);
+            self.glides.retain_mut(|g| {
+                let (mut start, left, from) = (0, g.left, g.at);
+                for k in 1..=pieces {
+                    let Some(p) = out.next() else { break };
+                    let end = (u64::from(frames) * u64::from(k) / u64::from(pieces)) as u32;
+                    g.at = if end >= left { g.to } else { from + (g.to - from) * (f64::from(end) / f64::from(left)) };
+                    g.left = left.saturating_sub(end);
+                    *p = param_event(g.node, g.param, crate::event::PARAM_VALUE, g.at, start);
+                    param_count += 1;
+                    start = end;
+                    if g.left == 0 {
+                        break;
+                    }
+                }
+                g.left > 0
+            });
         }
         if self.current.is_null() {
             clear(outputs);

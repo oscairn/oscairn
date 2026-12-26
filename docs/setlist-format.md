@@ -40,7 +40,7 @@ names a new folder after the setlist (letters, digits, spaces, `-` and `_`; othe
 | Field | Meaning |
 | --- | --- |
 | `format`, `version` | Exactly `oscairn.setlist` and the integer `2`; any other is refused. Version 1 (the Setlist app's own files, below) is not read |
-| `info` | As a Performance's ([format](performance-format.md)): `id` (1 to 64 bytes; any text, a library's own are 16 hex digits), `name` (at most 256 bytes), `description` (at most 4096), `tags` (at most 32, each 1 to 64 bytes), `color` (`#rrggbb` or empty), `revision`, `parent`, `hash` (each text, empty allowed) and `origin` (`null`, or `{library,item,hash}` for a copy installed from an archive). Every member is required |
+| `info` | As a Performance's ([format](performance-format.md)): `id` (1 to 64 bytes; any text, a library's own are 16 hex digits), `name` (at most 256 bytes), `description` (at most 4096), `tags` (at most 32, each 1 to 64 bytes), `color` (`#rrggbb` or empty), `revision`, `parent`, `hash` (each text, empty allowed) and `origin` (`null`, or `{library,item,hash}` for a copy installed from an archive). `name` is required; any other member left out is empty (`origin`: `null`). A listed setlist needs its `id` |
 | `display` | How the Setlist app shows it: `mode` is `list` (a list with Previous and Next), `scroll` (a list to scroll and tap) or `grid` (each page as `columns` × `rows` cells, with Previous and Next). `columns` and `rows` are integers 1 to 8, required in every mode |
 | `pages` | 1 to 100 pages, in playing order: each `{name, slots}`, its name at most 256 bytes (empty allowed) |
 | `slots` | A page's slots, in playing order; at most 1000 in the whole setlist. Each is `null` (an empty slot) or `{id, name, color, label}` |
@@ -62,7 +62,7 @@ A slot's members, all four required, all text:
   name, marked as not in the library, and does not open. Once that Performance is installed, it
   opens.
 - The same Performance may be in several slots.
-- A reader refuses a member it does not know, at every level, and a missing one.
+- A reader refuses a member it does not know, at every level, and a missing one but those `info` may leave out.
 
 ### Writing one by hand
 

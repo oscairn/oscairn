@@ -95,8 +95,8 @@ if [ -n "$link" ]; then
 	say "Oscairn is installed already ($old)"
 fi
 
-# The user's content: in the folder data-folder names, or still inside the old system, but not in both.
-data=$(line "$boot/data-folder")
+# The user's content: in the folder userdata names, or still inside the old system, but not in both.
+data=$(line "$boot/userdata")
 named=$data
 data=${data:-/home/root/oscairn-data} data=${data%/}
 case "$data/" in
@@ -147,7 +147,7 @@ else
 	mkdir -p "$target$data"
 fi
 sync
-[ -n "$named" ] || put "$boot/data-folder" "$data" # after the folder: a second run refuses a name without one
+[ -n "$named" ] || put "$boot/userdata" "$data" # after the folder: a second run refuses a name without one
 for n in "$old" "$name" "$(line "$boot/update-spare")" "$(line "$boot/update-next")" "$(line "$boot/update-trying")"; do drop "$n"; done
 # An update waiting for its trial, or a start that did not finish, is the old system's.
 rm -f "$boot/update-spare" "$boot/update-next" "$boot/update-trying" "$boot/update-result" "$boot/attempt"

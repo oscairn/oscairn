@@ -28,6 +28,7 @@
 
 use crate::grid::{self, by_priority, Control, Laid, Param};
 use crate::knobs::Override;
+use crate::menu::Item;
 use crate::modulation::Wiring;
 use crate::nav::{Action, Cursor};
 use crate::plugin_layout;
@@ -149,6 +150,11 @@ pub enum Request {
     /// assignments.controls, for the menu of the controls this parameter (of this plugin) may be given to; assignments.set of the one chosen.
     Assignable(u64, u32),
     Assign,
+    /// An edit of the part's two versions (#497) from this plugin's page: accepted, the graph is read again, as no
+    /// controls.* request commits.
+    Morph(u64),
+    /// controls.set of the morph's position, from this plugin's page: nothing to read again.
+    MorphAt(u64),
     /// session.status while a range's end is learned: the keys held (`heldNotes`).
     Held,
     /// params.text for this parameter and value.
@@ -200,6 +206,41 @@ pub enum Outcome {
     /// The on-screen keyboard for the search: its title and the text now.
     Prompt(String, String),
 }
+
+/// An action of the page on the top bar.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum BarTool {
+    Search,
+    Morph,
+    View,
+    TakeUp,
+    Assign,
+}
+
+/// The part's two versions of its sound as `graph.get`'s controls give them (#497): the morph's control, its position
+/// (0 is A, 1 is B) and in how many parameters the versions differ.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Morph {
+    control: u64,
+    at: f64,
+    apart: u64,
+}
+
+impl Morph {
+    fn label(&self) -> String {
+        match self.at {
+            at if at <= 0. => "Morph A".into(),
+            at if at >= 1. => "Morph B".into(),
+            at => format!("Morph {}%", (at * 100.).round().clamp(1., 99.)),
+        }
+    }
+}
+
+/// The choices of the Morph menu; the positions follow, a tenth apart.
+const COPY_TO_B: usize = 0;
+const COPY_TO_A: usize = 1;
+const REMOVE_MORPH: usize = 2;
+const MORPH_AT: usize = 3;
 
 /// A row of tabs the cursor can be on.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -268,6 +309,9 @@ pub fn after(module: &str, n: usize) -> String {
 pub struct Screen {
     /// The part the plugin is in (`set_part`); 0: none known.
     part: u32,
+    /// The part's morph between two versions, if it has one, and its menu or the Assign one ready to open.
+    morph: Option<Morph>,
+    ready_menu: Option<(String, Vec<Item>)>,
     shared: bool,
     ui: slint::Weak<Shell>,
     node: u64,
@@ -312,8 +356,7 @@ pub struct Screen {
     /// A view's handle held by touch: the panel and the handle.
     view_held: Option<(usize, views::Held)>,
     message: String,
-    /// The menu of controls ready to open, and the parameter and the controls its choices give it to.
-    ready_menu: Option<(String, Vec<crate::menu::Item>)>,
+    /// The parameter the menu of controls ready to open (`ready_menu`) is for, and the controls its choices give it to.
     assigning: (u64, u32, Vec<String>),
     /// The page last published to the screen knobs.
     published: Value,
@@ -359,7 +402,7 @@ pub struct Screen {
     /// The host's own page (the PART page, #531): its parameters, values and texts are given whole (`local`), nothing is
     /// asked of the engine, and its pages are tabs along the bottom.
     local: bool,
-    /// The host page's parameters that differ from their reference (the part's sound): its edited marks.
+    /// The host page's parameters that differ from their reference (the last save, the part's sound): its edited marks.
     edited: std::collections::HashSet<u32>,
     /// What each item picker of the layout plays (`assets.chosen`), and the picker a press opened, for the shell to show.
     chosen: Vec<Chosen>,
@@ -434,6 +477,26 @@ impl Screen {
         self.show();
     }
 
+    /// The page's plugin is `node` now (its Performance loaded again): all of it is read again, and the page, the tab and the
+    /// cursor stay. What was being held or asked was the old one's.
+    pub fn rebind(&mut self, node: u64) {
+        self.node = node;
+        self.revision = None;
+        self.gestures.clear();
+        self.view_held = None;
+        self.drag_at = None;
+        self.backlog.clear();
+        self.message.clear();
+        self.feeds.clear();
+        self.feed_timer.stop();
+        if let Some(pick) = self.pick_return.as_mut() {
+            pick.node = node;
+        }
+        self.out.push((Request::List, "params.list", json!({"node": node})));
+        self.values_again();
+        self.show();
+    }
+
     /// The host's own page drawn from its layout file (the PART page, #531): nothing is asked of the engine; `local` gives
     /// the parameters, and the values set go out as `params.set` for the shell to apply.
     pub fn open_local(&mut self, name: &str, layout: &str) {
@@ -451,6 +514,10 @@ impl Screen {
 
     pub fn is_local(&self) -> bool {
         self.local
+    }
+
+    pub fn node(&self) -> u64 {
+        self.node
     }
 
     /// The host page's parameters (as `params.list` words them), values and value texts, whole: listed again only when
@@ -482,6 +549,8 @@ impl Screen {
         Screen {
             ui: slint::Weak::default(),
             part: 0,
+            morph: None,
+            ready_menu: None,
             shared: false,
             node: 0,
             name: String::new(),
@@ -509,7 +578,6 @@ impl Screen {
             gestures: vec![],
             view_held: None,
             message: String::new(),
-            ready_menu: None,
             assigning: Default::default(),
             published: Value::Null,
             height: 0.,
@@ -1041,18 +1109,17 @@ impl Screen {
     fn split_placed(&self, groups: Vec<Group>) -> (Vec<(usize, plugin_layout::Place)>, Vec<Group>) {
         let (Some(l), true) = (self.picked.map(|k| &self.layouts[k]), self.search.is_empty()) else { return (vec![], groups) };
         let (page, tab) = self.entries.get(self.entry).map_or((0, None), |e| (e.page, e.tab));
-        // A widget drawn hides its fallback's controls (a parameter the page shows elsewhere too stays).
+        // A widget drawn hides its fallback's controls (a parameter this page shows elsewhere too stays, at its place there).
         let items = l.pages.get(page).map_or(&[][..], |p| &p.items[..]);
         let widgets = self.page_widgets();
         let drawn: Vec<&plugin_layout::Widget> = widgets.iter().zip(&self.stops).filter(|(_, s)| s.is_some()).map(|(w, _)| w).collect();
-        let hidden = |i: usize| {
-            let fallback = |k: usize| drawn.iter().any(|w| w.items.contains(&k));
-            items.iter().enumerate().any(|(k, x)| x.param == i && fallback(k)) && !items.iter().enumerate().any(|(k, x)| x.param == i && !fallback(k))
-        };
+        let fallback = |k: usize| drawn.iter().any(|w| w.items.contains(&k));
+        let shown = |i: usize| items.iter().enumerate().find(|(k, x)| x.param == i && x.tab == tab && !fallback(*k)).map(|(_, x)| x);
+        let hidden = |i: usize| items.iter().enumerate().any(|(k, x)| x.param == i && fallback(k)) && shown(i).is_none();
         let groups: Vec<Group> = groups.into_iter().map(|(h, m)| (h, m.into_iter().filter(|&i| !hidden(i)).collect::<Vec<_>>())).filter(|g| !g.1.is_empty()).collect();
         let mut placed: Vec<(usize, plugin_layout::Place)> = vec![];
         for i in groups.iter().flat_map(|g| g.1.iter().copied()) {
-            if let Some(at) = l.pages.get(page).and_then(|p| p.items.iter().find(|x| x.param == i && x.tab == tab)).and_then(|x| x.place) {
+            if let Some(at) = shown(i).and_then(|x| x.place) {
                 placed.push((i, at));
             }
         }
@@ -1499,6 +1566,8 @@ impl Screen {
             // An assignment is announced by no graph.changed: read again with each graph (a screen opened, any edit).
             self.out.push((Request::Assignments, "assignments.get", json!({})));
         }
+        let morph = graph["controls"].as_array().into_iter().flatten().find(|c| c["part"].as_u64() == Some(u64::from(self.part)) && c["morph"].is_u64());
+        self.morph = morph.and_then(|c| Some(Morph { control: c["id"].as_u64()?, at: c["value"].as_f64()?, apart: c["morph"].as_u64()? }));
         let node = graph["nodes"].as_array().and_then(|n| n.iter().find(|n| n["id"].as_u64() == Some(self.node)));
         let Some(now) = node.and_then(|n| n["parameterRevision"].as_u64()) else { return };
         if self.revision.replace(now).is_some_and(|was| was != now) {
@@ -1646,7 +1715,14 @@ impl Screen {
                 self.show();
                 return true;
             }
-            (Request::TakeUp(node), _) if node != self.node => {} // another plugin's page by now
+            (Request::Morph(node), Ok(_)) => {
+                if node == self.node {
+                    self.message.clear();
+                    self.show();
+                }
+                return true;
+            }
+            (Request::TakeUp(node) | Request::Morph(node) | Request::MorphAt(node), _) if node != self.node => {} // another plugin's page by now
             (Request::Assignable(node, _), _) if node != self.node => {}
             (Request::Assignable(node, param), Ok(r)) => {
                 let (labels, controls): (Vec<_>, Vec<_>) = crate::panel::assignable(&r).into_iter().unzip();
@@ -1663,7 +1739,7 @@ impl Screen {
                 self.message = crate::panel::took_up(&r);
                 self.out.push((Request::Assignments, "assignments.get", json!({})));
             }
-            (Request::Set | Request::List | Request::TakeUp(_) | Request::Assignable(..) | Request::Assign, Err(e)) if e.code != 0 => {
+            (Request::Set | Request::List | Request::TakeUp(_) | Request::Assignable(..) | Request::Assign | Request::Morph(_) | Request::MorphAt(_), Err(e)) if e.code != 0 => {
                 self.message = crate::client::refusal(&e);
                 self.show();
                 return true;
@@ -1710,6 +1786,61 @@ impl Screen {
                 self.backlog.push_back(ask);
             }
         }
+    }
+
+    /// controls.changed: the morph moved.
+    pub fn controls(&mut self, params: &Value) {
+        let Some(m) = &mut self.morph else { return };
+        for c in params["controls"].as_array().into_iter().flatten().filter(|c| c["control"].as_u64() == Some(m.control)) {
+            m.at = c["value"].as_f64().unwrap_or(m.at);
+        }
+    }
+
+    /// Which version of the part's sound the page shows and edits, or how far between the two; none with one version.
+    pub fn morph_place(&self) -> Option<String> {
+        self.morph.filter(|_| !self.local).map(|m| m.label())
+    }
+
+    /// The menu a press on the bar's Morph or Assign made ready.
+    pub fn take_menu(&mut self) -> Option<(String, Vec<Item>)> {
+        self.ready_menu.take()
+    }
+
+    fn morph_menu(m: &Morph) -> (String, Vec<Item>) {
+        let places = (0..=10).map(|k| Item::ticked(format!("{}%", k * 10), MORPH_AT + k, (m.at * 10. - k as f64).abs() < 1e-6)).collect();
+        let copy = |label, id| if m.apart == 0 { Item::choice(label, id).off() } else { Item::choice(label, id) };
+        let items = vec![
+            Item::ticked("Edit A", MORPH_AT, m.at <= 0.),
+            Item::ticked("Edit B", MORPH_AT + 10, m.at >= 1.),
+            Item::sub("Position", places),
+            copy("Copy A to B", COPY_TO_B),
+            copy("Copy B to A", COPY_TO_A),
+            Item::choice("Remove, keep what plays", REMOVE_MORPH),
+        ];
+        let apart = match m.apart {
+            0 => "A and B are the same".to_string(),
+            1 => "1 parameter differs".to_string(),
+            n => format!("{n} parameters differ"),
+        };
+        (format!("Morph: {apart}"), items)
+    }
+
+    /// A choice of the Morph menu, or of Assign's.
+    pub fn chosen(&mut self, id: usize) {
+        if !self.assigning.2.is_empty() {
+            return self.assign(id);
+        }
+        let Some(m) = &mut self.morph else { return };
+        let edit = Request::Morph(self.node);
+        self.out.push(match id {
+            COPY_TO_B => (edit, "controls.copyMorph", json!({"control": m.control, "to": "b"})),
+            COPY_TO_A => (edit, "controls.copyMorph", json!({"control": m.control, "to": "a"})),
+            REMOVE_MORPH => (edit, "controls.remove", json!({"control": m.control})),
+            _ => {
+                m.at = (id - MORPH_AT) as f64 / 10.;
+                (Request::MorphAt(self.node), "controls.set", json!({"control": m.control, "value": m.at}))
+            }
+        });
     }
 
     /// params.changed: the values that moved, for this plugin.
@@ -1906,7 +2037,9 @@ impl Screen {
             // values have no plugin default to differ from: it says which differ from their reference (#531).
             default: if is_stop || t.param >= self.own {
                 false
-            } else if self.local { self.edited.contains(&p.id) } else { differs_from_default(p, v) || (t.control == Control::Range && self.high(p).is_some_and(|h| differs_from_default(h, self.value(h)))) },
+            } else if self.local {
+                self.edited.contains(&p.id) || (t.control == Control::Range && self.high(p).is_some_and(|h| self.edited.contains(&h.id)))
+            } else { differs_from_default(p, v) || (t.control == Control::Range && self.high(p).is_some_and(|h| differs_from_default(h, self.value(h)))) },
             // A physical control waiting to pick this parameter up: where it sits, on the value's scale.
             ghost: if is_stop { -1. } else { self.waiting.iter().find(|w| w.0 == self.node && w.1 == p.id).map_or(-1., |w| w.2 as f32) },
             modulated: self.modulated_by(t).into(),
@@ -2914,40 +3047,47 @@ impl Screen {
         &self.name
     }
 
-    /// The screen's own action, which the top bar carries: the search, for a plugin of more than 24 parameters; the
-    /// text searched for while one is on.
-    pub fn bar_tools(&self) -> Vec<crate::topbar::Tool> {
+    /// The page's actions, which the top bar carries: the search, for a plugin of more than 24 parameters (the text
+    /// searched for while one is on), the morph between the part's two versions (#497), the view toggle,
+    /// Take up and Assign.
+    fn bar(&self) -> Vec<(BarTool, crate::topbar::Tool)> {
+        use crate::topbar::Tool;
         let mut tools = vec![];
         if self.search_shown() {
-            tools.push(crate::topbar::Tool::new(if self.search.is_empty() { "Search".to_string() } else { format!("Search: {}", self.search) }));
+            tools.push((BarTool::Search, Tool::new(if self.search.is_empty() { "Search".to_string() } else { format!("Search: {}", self.search) })));
+        }
+        if self.part != 0 && !self.local {
+            tools.push((BarTool::Morph, Tool::new(if self.morph.is_some() { "Morph" } else { "+ Morph" })));
         }
         // The view toggle, where the plugin has a layout: on while the generated editor is shown.
         if !self.layouts.is_empty() && !self.local {
-            tools.push(crate::topbar::Tool { on: self.generated, ..crate::topbar::Tool::new("Generated editor") });
+            tools.push((BarTool::View, Tool { on: self.generated, ..Tool::new("Generated editor") }));
         }
         // The panel's mapping of this plugin, kept for the Performance with the page closed (#287).
         if self.part != 0 && !self.local {
-            tools.push(crate::topbar::Tool::new("Take up"));
-            tools.push(crate::topbar::Tool::new("Assign"));
+            tools.push((BarTool::TakeUp, Tool::new("Take up")));
+            tools.push((BarTool::Assign, Tool::new("Assign")));
         }
         tools
     }
 
+    pub fn bar_tools(&self) -> Vec<crate::topbar::Tool> {
+        self.bar().into_iter().map(|t| t.1).collect()
+    }
+
     /// The bar's action `i` of `bar_tools`.
     pub fn tool(&mut self, i: usize) -> Outcome {
-        if self.search_shown() && i == 0 {
-            return self.search_tap();
+        match self.bar().get(i).map(|t| t.0) {
+            Some(BarTool::Search) => return self.search_tap(),
+            Some(BarTool::Morph) => match &self.morph {
+                Some(m) => (self.ready_menu, self.assigning) = (Some(Screen::morph_menu(m)), Default::default()),
+                None => self.out.push((Request::Morph(self.node), "controls.addMorph", json!({"part": self.part}))),
+            },
+            Some(BarTool::View) => self.toggle_view(),
+            Some(BarTool::TakeUp) => self.out.push((Request::TakeUp(self.node), "assignments.takeUp", json!({"part": self.part, "node": self.node}))),
+            Some(BarTool::Assign) => self.ask_assignable(),
+            None => {}
         }
-        let from_end = self.bar_tools().len().checked_sub(i).filter(|_| self.part != 0 && !self.local);
-        if from_end == Some(1) {
-            self.ask_assignable();
-            return Outcome::Stay;
-        }
-        if from_end == Some(2) {
-            self.out.push((Request::TakeUp(self.node), "assignments.takeUp", json!({"part": self.part, "node": self.node})));
-            return Outcome::Stay;
-        }
-        self.toggle_view();
         Outcome::Stay
     }
 
@@ -2963,14 +3103,9 @@ impl Screen {
         }
     }
 
-    /// The menu of controls, once: the shell opens it.
-    pub fn take_menu(&mut self) -> Option<(String, Vec<crate::menu::Item>)> {
-        self.ready_menu.take()
-    }
-
     /// The control chosen in the menu plays the parameter from now on.
-    pub fn assign(&mut self, id: usize) {
-        let (node, param, controls) = &self.assigning;
+    fn assign(&mut self, id: usize) {
+        let (node, param, controls) = &std::mem::take(&mut self.assigning);
         if let Some(control) = controls.get(id) {
             self.out.push((Request::Assign, "assignments.set", json!({"control": control, "kind": "parameter", "node": node, "param": param})));
         }

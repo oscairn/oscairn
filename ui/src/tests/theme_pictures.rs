@@ -236,7 +236,7 @@ fn the_keyboard_in_the_light_theme_draws_the_themes_ink() {
     let light = theme::chosen(&theme::Places::default(), "oscairn-light", "");
     let mut s = Screen::sized(1280, 720);
     let _k = crate::keyboard::Keyboard::open(&s.ui, "Name of the part", "Keys", true);
-    s.ui.set_screen(4);
+    s.ui.set_screen(5);
     theme::apply(&s.ui, &light);
     s.frame();
     let g = s.ui.global::<crate::Theme>();

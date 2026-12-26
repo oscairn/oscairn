@@ -82,7 +82,7 @@ impl Unit {
         ] {
             put(&base.join("oscairn-data").join(path), text);
         }
-        put(&base.join("oscairn-boot/data-folder"), &format!("{}\n", base.join("oscairn-data").display()));
+        put(&base.join("oscairn-boot/userdata"), &format!("{}\n", base.join("oscairn-data").display()));
         put(&base.join("oscairn-boot/update-keys/mine.pub"), &format!("{}\n", key(7).public_key()));
         put(&root.join("mounts"), "proc /proc proc rw 0 0\n");
         let device = Device { boot: base.join("oscairn-boot"), base, profile: PROFILE.into(), mounts: root.join("mounts"), free: |_| Some(u64::MAX) };
@@ -231,9 +231,9 @@ fn a_full_drive_refuses_before_and_while_unpacking() {
 fn content_inside_the_system_refuses_an_update() {
     let u = Unit::new();
     let file = u.update("1.1.0");
-    fs::remove_file(u.device.boot.join("data-folder")).unwrap();
+    fs::remove_file(u.device.boot.join("userdata")).unwrap();
     u.refuses(&file, "move it out first");
-    put(&u.device.boot.join("data-folder"), "/no/such/folder\n");
+    put(&u.device.boot.join("userdata"), "/no/such/folder\n");
     u.refuses(&file, "/no/such/folder");
 }
 
@@ -280,9 +280,9 @@ fn a_system_with_content_or_a_mount_in_it_is_never_deleted() {
     fs::remove_dir_all(old.join("root")).unwrap();
     // The content's folder inside it.
     fs::create_dir_all(old.join("elsewhere")).unwrap();
-    put(&u.device.boot.join("data-folder"), &old.join("elsewhere").display().to_string());
+    put(&u.device.boot.join("userdata"), &old.join("elsewhere").display().to_string());
     refuses("holds the user's content");
-    put(&u.device.boot.join("data-folder"), &u.device.base.join("oscairn-data").display().to_string());
+    put(&u.device.boot.join("userdata"), &u.device.base.join("oscairn-data").display().to_string());
     // A spare that is a link, the running system, or a name of something else: never followed.
     put(&u.device.boot.join("update-spare"), "oscairn-1.0.0\n");
     refuses("not a system that is out of use");
@@ -337,7 +337,7 @@ fn a_drive_gives_its_newest_update_and_says_why_not_the_others() {
     u.update_of("9.0.0", PROFILE, 9, "system", |_| ());
     fs::write(drive.join("junk.oupdate"), "junk").unwrap();
     let (found, not) = u.device.find(&[u.root.join("none"), drive]).unwrap();
-    assert_eq!(u.device.install(&found.unwrap(), false).unwrap(), "1.10.0");
+    assert_eq!(u.device.install(&found.unwrap().1, false).unwrap(), "1.10.0");
     assert_eq!(not.len(), 3, "{not:?}");
     assert_eq!(u.kept(), u.before);
 }
@@ -415,4 +415,46 @@ fn the_tool_installs_and_says_what_is_next() {
     let (code, said) = run(&["install", u.update_of("1.1.0", PROFILE, 9, "system", |_| ()).to_str().unwrap()]);
     assert!(code == 1 && said.starts_with("oscairn-update: ") && said.contains("does not trust"), "{said}");
     u.untouched("the tool's refusal");
+}
+
+/// What Settings' Update page reads: one line whatever happens, what was found, and the status after it. The page looks
+/// before it installs, so looking changes nothing at all.
+#[test]
+fn the_tool_answers_a_screen_in_json() {
+    let u = Unit::new();
+    let run = |args: &[&str]| {
+        let place = ["--json", "--device", PROFILE, "--base", u.device.base.to_str().unwrap(), "--boot", u.device.boot.to_str().unwrap()];
+        let out = Command::new(env!("CARGO_BIN_EXE_oscairn-update")).args(place).args(args).output().unwrap();
+        let line = String::from_utf8(out.stdout).unwrap();
+        assert_eq!(line.matches('\n').count(), 1, "{line}");
+        serde_json::from_str::<serde_json::Value>(&line).unwrap()
+    };
+    let drive = u.root.join("drive");
+    let all = |v: &serde_json::Value| ["did", "error", "available", "running", "next", "previous", "failed", "blocked"].map(|k| v[k].as_str().unwrap().to_owned());
+    assert_eq!(all(&run(&["status"])), ["status", "", "", "1.0.0", "", "", "", ""]);
+    assert_eq!(run(&["look"])["error"], "no USB drive is mounted");
+    u.update("1.1.0");
+    u.update_of("9.0.0", PROFILE, 9, "system", |_| ());
+    let looked = run(&["look", drive.to_str().unwrap()]);
+    assert_eq!(all(&looked), ["look", "", "1.1.0", "1.0.0", "", "", "", ""]);
+    assert!(looked["skipped"].as_array().unwrap().len() == 1 && looked["skipped"][0].as_str().unwrap().contains("does not trust"), "{looked}");
+    u.untouched("looking at a drive");
+    // Content still inside the system: said before anything is tried.
+    let named = u.note("userdata").unwrap();
+    fs::remove_file(u.device.boot.join("userdata")).unwrap();
+    assert!(run(&["status"])["blocked"].as_str().unwrap().contains("content is inside the system"));
+    put(&u.device.boot.join("userdata"), &named);
+
+    program(&u.device.base.join("oscairn-0.9.0/oscairn-fantom-start"));
+    put(&u.device.base.join("oscairn-0.9.0/etc/oscairn-release"), "0.9.0\n");
+    put(&u.device.boot.join("update-spare"), "oscairn-0.9.0\n");
+    put(&u.device.boot.join("update-result"), "ok oscairn-1.0.0\n");
+    assert_eq!(run(&["status"])["previous"], "0.9.0");
+    put(&u.device.boot.join("update-result"), "failed oscairn-0.9.0: it did not start\n");
+    let failed = run(&["status"]);
+    assert_eq!((failed["previous"].as_str().unwrap(), failed["failed"].as_str().unwrap()), ("", "0.9.0: it did not start"));
+    // (Without a spare: the tool reads the real /proc/mounts before it deletes one.)
+    fs::remove_file(u.device.boot.join("update-spare")).unwrap();
+    assert_eq!(all(&run(&["usb", drive.to_str().unwrap()])), ["usb", "", "", "1.0.0", "1.1.0", "", "", ""]);
+    assert_eq!(u.kept(), u.before);
 }

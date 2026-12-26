@@ -77,6 +77,7 @@ export component Notice inherits SubWindow {
     bar := ScrollBar {
         visible: root.long;
         x: root.inner-width - Theme.scroll-lane - Theme.pad;
+        reach: Theme.pad;
         y: scroller.y;
         width: Theme.scroll-lane;
         height: root.view-h;
@@ -109,8 +110,10 @@ export component Notice inherits SubWindow {
         scroller := Rectangle {
             height: root.view-h;
             clip: true;
-            // The message and the space between the choices.
+            // The message and the space between the choices, not the bar's lane: this lies over the bar.
             DragGap {
+                x: 0px;
+                width: parent.width - root.lane;
                 drag-move(dy) => { root.dz-move(dy); }
                 drag-end() => { root.dz-end(); }
             }

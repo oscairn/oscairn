@@ -216,7 +216,7 @@ impl Session {
         }
         let mut controls = Vec::new();
         for control in load::array(load::field(d, "controls")?, 4096)? {
-            load::fields(control, &["id", "part", "name", "value", "targets", "source"])?;
+            load::fields(control, &["id", "part", "name", "value", "targets", "source", "morph"])?;
             // loadSoundInto accepts only parameter and control targets, not the Performance reader's part targets.
             for target in load::array(load::field(control, "targets")?, 256)? {
                 let kind = load::text(Some(load::field(target, "kind")?))?;
@@ -252,6 +252,12 @@ impl Session {
             ("priority", number(0)),
             ("receive", constant("{}")?),
         ]);
+        let from = object(vec![
+            ("sound", string(&info.id)),
+            ("revision", string(&info.revision)),
+            ("name", string(&info.name)),
+            ("modified", Value::Bool(false)),
+        ]);
         let mut part = vec![
             ("id", number(part_id)),
             ("name", string(&info.name)),
@@ -267,7 +273,7 @@ impl Session {
             ("sends", constant("[]")?),
             ("midiOut", constant(r#"{"devices":[],"channel":0}"#)?),
             ("key", Value::Null),
-            ("from", Value::Null),
+            ("from", from),
         ];
         part.extend(sound_part.member("groups").map(|g| ("groups", g.clone())));
         let part = object(part);
@@ -313,8 +319,8 @@ impl Session {
         ]))
     }
 
-    /// Read a Sound's nodes and its one part beside the playing graph, without taking over instances.
-    pub(super) fn read_sound(&mut self, root: &Path, part_id: u32) -> Result<Prepared, String> {
+    /// The Sound in the folder `root` as a one-part Performance document, `target` its part; and the folder, canonical.
+    fn sound_document(&mut self, root: &Path, target: &Part) -> Result<(PathBuf, Value), String> {
         let root = std::fs::canonicalize(root)
             .map_err(|e| oscairn_clap_host::state::std_fs_error("canonical", &e, &[root, Path::new("")]).message)?;
         super::validate_tree(&root)?;
@@ -324,9 +330,15 @@ impl Session {
             return Err(bad(error));
         }
         let doc = json::parse(&bytes).ok_or_else(|| bad("invalid JSON"))?;
-        let target = self.find_part(part_id)?.clone();
         let types = self.library()?.types.clone();
-        let performance = self.sound_performance(&doc, &target, &bytes, &types)?;
+        let performance = self.sound_performance(&doc, target, &bytes, &types)?;
+        Ok((root, performance))
+    }
+
+    /// Read a Sound's nodes and its one part beside the playing graph, without taking over instances.
+    pub(super) fn read_sound(&mut self, root: &Path, part_id: u32) -> Result<Prepared, String> {
+        let target = self.find_part(part_id)?.clone();
+        let (root, performance) = self.sound_document(root, &target)?;
         let prepared = self.read_value(&root, &mut [], false, &Sharing { share: Self::shares_parts(), ..Sharing::default() }, true, performance);
         // A plugin it was to join is its engine's first node now, though the Sound was not read.
         let prepared = prepared.inspect_err(|_| self.unstage())?;
@@ -720,6 +732,70 @@ impl Session {
         })();
         self.end_together();
         result
+    }
+
+    /// An empty Performance at its defaults, playing to this engine's outputs.
+    fn blank_document(&self) -> Result<Value, String> {
+        let outputs: Vec<String> = self.graph.output_ports().iter().map(|p| format!(r#"{{"id":{},"channels":{},"flags":0}}"#, p.id, p.channels)).collect();
+        constant(&format!(
+            r#"{{"format":"oscairn.performance","version":14,"info":{{"id":"new","name":"","description":"","tags":[],"color":"","revision":"","parent":"","hash":"","origin":null}},"libraries":[],"dependencies":{{"items":[]}},"transport":{{"tempo":120,"clockSource":"internal"}},"audioInputs":[],"audioOutputs":[{}],"nodes":[],"wires":[],"parts":[],"mappings":[],"pads":{},"key":{},"master":{{"level":1,"pan":0}},"scenes":[],"sceneUntouched":[],"scene":0,"controls":[],"assignments":[],"lock":{{"plugins":[]}}}}"#,
+            outputs.join(","),
+            crate::rpc::pads_json(&Default::default()),
+            super::musical_key_text(&Default::default())
+        ))
+    }
+
+    /// `performance.new`: a new Performance in place of the open one, empty or with one part that plays the library Sound `id`
+    /// and named after it. It opens as a saved one does: refused, it changes nothing. It is in no library until it is saved.
+    pub fn new_performance(&mut self, sound: Option<&str>) -> Result<(), String> {
+        let blank = self.blank_document()?;
+        let Some(id) = sound else {
+            // The estimate reads a folder, so the document is in one while it opens.
+            let folder = oscairn_clap_host::state::temporary_folder(&std::env::temp_dir()).ok_or_else(|| bad("no temporary folder for a new one"))?;
+            let written = std::fs::write(folder.join("performance.json"), r#"{"nodes":[],"wires":[],"parts":[]}"#).map_err(|e| e.to_string());
+            let opened = written.and_then(|()| self.open_new(&folder, blank));
+            let _ = std::fs::remove_dir_all(&folder);
+            return opened;
+        };
+        let path = {
+            let library = self.library()?;
+            library.find(id).filter(|item| item.kind == "sound").map(|item| PathBuf::from(&item.path)).ok_or_else(|| bad("no such Sound in the library"))?
+        };
+        let target = Part {
+            id: 1,
+            name: String::new(),
+            input: PartInput::default(),
+            chain: Vec::new(),
+            splits: Vec::new(),
+            output: self.graph.output_ports().first().map(|p| p.id).ok_or("the graph has no audio outputs")?,
+            level: 1.0,
+            pan: 0.0,
+            mute: false,
+            solo: false,
+            bus: 0,
+            sends: Vec::new(),
+            from: PartSource::default(),
+            midi_out: Default::default(),
+            key: None,
+            groups: Vec::new(),
+        };
+        let (root, mut document) = self.sound_document(&path, &target)?;
+        // What sound_performance takes from the open Performance is not this one's.
+        for name in ["transport", "pads", "key", "master"] {
+            document = replace_member(&document, name, load::field(&blank, name)?.clone());
+        }
+        self.open_new(&root, document)?;
+        self.library()?.used(id)
+    }
+
+    fn open_new(&mut self, root: &Path, document: Value) -> Result<(), String> {
+        self.performance.new = Some(document);
+        // Fresh: a Sound's folder says nothing of when it was written, so no instance is known to hold its state still.
+        let opened = self.load_performance(&root.to_string_lossy(), true);
+        self.performance.new = None;
+        opened?;
+        self.performance.info = super::PerformanceInfo { name: std::mem::take(&mut self.performance.info.name), ..Default::default() };
+        Ok(())
     }
 }
 

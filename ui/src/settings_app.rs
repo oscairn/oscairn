@@ -55,11 +55,12 @@ pub enum Id {
     About,
     Start,
     Diagnostics,
+    Update,
 }
 
 impl Id {
     /// In the order the tabs show them: what a player changes most first.
-    pub const ALL: [Id; 15] = [Id::Appearance, Id::TopBar, Id::Controllers, Id::Audio, Id::Link, Id::Repositories, Id::Installed, Id::Available, Id::Plugins, Id::Keys, Id::Backup, Id::Apps, Id::Start, Id::Diagnostics, Id::About];
+    pub const ALL: [Id; 16] = [Id::Appearance, Id::TopBar, Id::Controllers, Id::Audio, Id::Link, Id::Repositories, Id::Installed, Id::Available, Id::Plugins, Id::Keys, Id::Backup, Id::Apps, Id::Start, Id::Diagnostics, Id::Update, Id::About];
 
     pub fn title(self) -> &'static str {
         match self {
@@ -78,13 +79,15 @@ impl Id {
             Id::About => "About",
             Id::Start => "Start",
             Id::Diagnostics => "Diagnostics",
+            Id::Update => "Update",
         }
     }
 
-    /// Whether the profile has the page (ui/SETTINGS-APP.md, "The three kinds"): every page is on every profile. Audio is too:
-    /// it holds the capture length, which every profile has; a device the profile fixes shows on it read-only (issue #19).
-    pub fn applies(self, _profile: &Profile) -> bool {
-        true
+    /// Whether the profile has the page (ui/SETTINGS-APP.md, "The three kinds"): every page is on every profile but Update, which is
+    /// where Oscairn updates itself. Audio is on all: it holds the capture length, which every profile has; a device the
+    /// profile fixes shows on it read-only (issue #19).
+    pub fn applies(self, profile: &Profile) -> bool {
+        self != Id::Update || profile.updates
     }
 }
 
@@ -102,6 +105,7 @@ pub enum Step {
     Backup(crate::settings_backup::Step),
     About(crate::settings_keys::AboutStep),
     Diagnostics(crate::settings_diagnostics::Step),
+    Update(crate::settings_update::Step),
 }
 
 /// A request as the shell sends it, kept whole so a busy engine's refusal can be answered by asking it again.
@@ -285,6 +289,7 @@ pub struct Screen {
     apps: crate::settings_apps::Apps,
     about: About,
     diagnostics: Diagnostics,
+    update: crate::settings_update::Update,
     ctx: Ctx,
     /// Whether this screen is the one shown: the list and the tabs are written only then.
     active: bool,
@@ -317,6 +322,7 @@ impl Screen {
             apps: Default::default(),
             about: About::new().rolands_system(profile.roland_next_boot),
             diagnostics: Diagnostics::new(&profile.id, profile.on_device),
+            update: Default::default(),
             ctx: Ctx::default(),
             active: false,
             tabs_shown: None,
@@ -390,6 +396,7 @@ impl Screen {
             Id::About => &self.about,
             Id::Start => &self.start,
             Id::Diagnostics => &self.diagnostics,
+            Id::Update => &self.update,
         }
     }
 
@@ -411,6 +418,7 @@ impl Screen {
             Id::About => f(&mut self.about, &mut self.ctx),
             Id::Start => f(&mut self.start, &mut self.ctx),
             Id::Diagnostics => f(&mut self.diagnostics, &mut self.ctx),
+            Id::Update => f(&mut self.update, &mut self.ctx),
         };
         self.take_up();
         r
@@ -792,6 +800,7 @@ impl Screen {
             Step::Backup(s) => self.backup.reply(s, result, &mut self.ctx),
             Step::About(s) => self.about.reply(s, result, &mut self.ctx),
             Step::Diagnostics(s) => self.diagnostics.reply(s, result, &mut self.ctx),
+            Step::Update(s) => self.update.reply(s, result, &mut self.ctx),
         }
         self.take_up();
         self.show();
@@ -805,7 +814,7 @@ mod tests {
     #[test]
     fn the_pages_are_the_tabs_each_its_own_title() {
         let titles: Vec<&'static str> = Id::ALL.iter().map(|&id| id.title()).collect();
-        assert_eq!(titles, ["Appearance", "Top bar", "MIDI controllers", "Audio", "Ableton Link", "Package repositories", "Installed", "Available", "Plugins", "Signing keys", "Backup", "Apps", "Start", "Diagnostics", "About"]);
+        assert_eq!(titles, ["Appearance", "Top bar", "MIDI controllers", "Audio", "Ableton Link", "Package repositories", "Installed", "Available", "Plugins", "Signing keys", "Backup", "Apps", "Start", "Diagnostics", "Update", "About"]);
         let mut sorted = titles.clone();
         sorted.sort_unstable();
         sorted.dedup();
@@ -813,12 +822,14 @@ mod tests {
     }
 
     #[test]
-    fn every_page_applies_to_a_profile_that_fixes_the_device_too() {
+    fn every_page_applies_to_a_profile_that_fixes_the_device_too_and_update_where_the_device_updates_itself() {
         let mut fixed = Profile::default();
         fixed.audio_fixed = true;
-        for id in Id::ALL {
+        for id in Id::ALL.into_iter().filter(|id| *id != Id::Update) {
             assert!(id.applies(&Profile::default()) && id.applies(&fixed), "{id:?} applies to every profile");
         }
+        let load = |id| Id::Update.applies(&Profile::load(id).unwrap());
+        assert!(load(Some("fantom-07")) && !load(None) && !load(Some("qemu-aarch64")));
     }
 
     #[test]

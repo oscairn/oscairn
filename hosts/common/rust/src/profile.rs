@@ -33,6 +33,8 @@ pub struct Profile {
     pub always_available: Vec<String>,
     pub repositories: Vec<Repository>,
     pub hide_official: bool,
+    /// The most files of a package fetched at once, 1 to 4; 0: the engine's own 4 (RFC 0050).
+    pub downloads: i32,
     pub estimated: Vec<String>,
 }
 
@@ -60,6 +62,7 @@ impl Default for Profile {
             always_available: Vec::new(),
             repositories: Vec::new(),
             hide_official: false,
+            downloads: 0,
             estimated: Vec::new(),
         }
     }
@@ -380,8 +383,12 @@ impl Profile {
             }
         }
         if let Some(v) = present(&root, "repositories") {
-            fields(v, &["list", "hideOfficial"], "repositories")?;
+            fields(v, &["list", "hideOfficial", "downloads"], "repositories")?;
             p.hide_official = flag(v, "hideOfficial")?;
+            p.downloads = count(v, "downloads", 4)?;
+            if p.downloads == 0 && present(v, "downloads").is_some() {
+                return Err("profile: repositories.downloads is 1 to 4".into());
+            }
             if let Some(list) = present(v, "list") {
                 for v in array(list, 64, "repositories.list must be a list")? {
                     p.repositories.push(repository(v)?);
@@ -574,8 +581,9 @@ fn channels(device: &Value, key: &str, end: i32) -> Result<Channels, String> {
 }
 
 fn screen(v: &Value) -> Result<Screen, String> {
-    // frameRate, topBar, rotation and subWindows are the Rust UI's and the start script's (docs/rust-ui.md).
-    fields(v, &["width", "height", "touch", "diagonal", "surface", "layout", "theme", "textEntry", "frameRate", "topBar", "rotation", "subWindows"], "a screen")?;
+    // frameRate, topBar, rotation, subWindows and gpu are the Rust UI's and the start script's (docs/rust-ui.md).
+    fields(v, &["width", "height", "touch", "diagonal", "surface", "layout", "theme", "textEntry", "frameRate", "topBar", "rotation", "subWindows", "gpu"], "a screen")?;
+    flag(v, "gpu")?;
     let s = Screen {
         width: count(v, "width", 16384)?,
         height: count(v, "height", 16384)?,
@@ -674,7 +682,7 @@ pub fn read_profile(name_or_file: &str) -> Result<Profile, String> {
 mod tests {
     use super::*;
 
-    /// The clock field (RFC 0030). No built-in profile has it yet, and profile_differential.rs's recorded answers have no case of it.
+    /// The clock field (RFC 0030). No built-in profile has it yet.
     #[test]
     fn a_profiles_clock_is_one_the_shell_knows() {
         let with = |clock: &str| {

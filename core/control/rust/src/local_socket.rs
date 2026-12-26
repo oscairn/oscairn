@@ -43,8 +43,8 @@ const COSTLY_BURST: f64 = 16.0;
 const APP_FLOOD_NS: u64 = 3_000_000_000;
 const APP_FLOOD_GAP_NS: u64 = 1_000_000_000;
 
-const CONTROL_FREE: &[&str] = &["session.hello", "apps.connect", "apps.request", "apps.answer", "apps.pong"];
-const DURING_LOAD: &[&str] = &["session.status", "parts.meters", "wires.meters", "notes.send", "notes.panic", "subscribe", "unsubscribe"];
+const CONTROL_FREE: &[&str] = &["session.hello", "apps.connect", "apps.request", "apps.answer", "apps.pong", "subscribe", "unsubscribe"];
+const DURING_LOAD: &[&str] = &["session.status", "parts.meters", "wires.meters", "notes.send", "notes.panic"];
 // local_socket.cpp:99-116: every method not listed here is expensive for an app's budget.
 const CHEAP_METHODS: &[&str] = &[
     "session.hello", "session.status", "subscribe", "unsubscribe", "hardware.capabilities",
@@ -58,7 +58,7 @@ const CHEAP_METHODS: &[&str] = &[
     "parts.input", "parts.output", "parts.send", "parts.level", "parts.name", "parts.solo", "parts.pan", "parts.midiOut", "parts.lane",
     "wires.enable", "wires.mix", "wires.zones",
     "scenes.remove", "scenes.name", "scenes.scope", "scenes.transition", "scenes.tempo", "scenes.untouched",
-    "controls.add", "controls.remove", "controls.name", "controls.targets", "controls.source",
+    "controls.add", "controls.remove", "controls.name", "controls.targets", "controls.source", "controls.addMorph", "controls.copyMorph",
     "library.types", "library.folders", "library.libraries", "performance.info",
     "audition.get", "record.get", "record.takes", "record.storage", "record.exportJob", "record.exportCancel", "assets.libraries", "versions.job",
     "controllers.get", "controllers.view", "controllers.inputs", "panel.lamps",
@@ -205,6 +205,7 @@ struct ServerState {
     runner_follows: bool, // `status`: its rpc is away while it runs
     run_line: Vec<u8>,
     run_since: Instant,
+    run_sequence: u64, // the Session's change sequence as it began: who subscribes meanwhile hears what it changes
     run_method: String,
     served: bool,
     refused: BTreeSet<u64>,
@@ -240,6 +241,7 @@ impl Default for ServerState {
             runner_follows: false,
             run_line: Vec::new(),
             run_since: now,
+            run_sequence: 0,
             run_method: String::new(),
             served: false,
             refused: BTreeSet::new(),
@@ -887,9 +889,10 @@ impl ServerState {
     }
 
     fn refuse_or_serve(&mut self, peer_id: u64, line: &[u8], session: Option<&mut Session>) -> (Option<String>, bool) {
+        let sequence = self.run_sequence;
         let parsed = if json::preflight(line, MAX_DEPTH).is_some() { None } else { json::parse(line) };
         let Some(doc) = parsed.filter(|d| matches!(d, Value::Object(_) | Value::Array(_))) else {
-            let reply = self.peer_by_id_mut(peer_id).and_then(|p| p.rpc.as_mut()).and_then(|r| r.dispatch_control_free(line, None));
+            let reply = self.peer_by_id_mut(peer_id).and_then(|p| p.rpc.as_mut()).and_then(|r| r.dispatch_control_free(sequence, line, None));
             return (reply, false);
         };
         if matches!(doc, Value::Object(_)) {
@@ -900,7 +903,7 @@ impl ServerState {
                     };
                     let perms = rpc.permissions();
                     let mut relay = LockedRelay { state: self, peer_id, perms };
-                    let reply = rpc.dispatch_control_free(line, Some(&mut relay));
+                    let reply = rpc.dispatch_control_free(sequence, line, Some(&mut relay));
                     if let Some(p) = self.peer_by_id_mut(peer_id) {
                         p.rpc = Some(rpc);
                     }
@@ -1043,8 +1046,8 @@ impl Drop for ActiveServerGuard {
 }
 
 /// Runs `work` on the current (control) thread while temporarily lending `session` to a scoped helper
-/// thread so safe requests (`session.status`, `parts.meters`, `wires.meters`, `notes.send`, `notes.panic`,
-/// `subscribe`, `unsubscribe`) can be answered during a long load (`control.h`'s `LoadWindow`).
+/// thread so safe requests (`session.status`, `parts.meters`, `wires.meters`, `notes.send`, `notes.panic`)
+/// can be answered during a long load (`control.h`'s `LoadWindow`).
 /// Outside `LocalServer::poll`, or when nested inside an outer `load_window`, runs `work` directly.
 pub fn load_window<R>(session: &mut Session, work: impl FnOnce() -> R) -> R {
     let shared = ACTIVE_SERVER.with(|cell| cell.borrow().clone());
@@ -1330,6 +1333,7 @@ impl LocalServer {
             s.run_line.clear();
             s.run_line.extend_from_slice(line);
             s.run_since = Instant::now();
+            s.run_sequence = session.change_sequence();
             s.served = false;
             {
                 let mut g = lock_run(&self.shared.run.0);
@@ -2754,12 +2758,13 @@ mod tests {
         let release = Arc::new(AtomicBool::new(false));
         let (e1, r1) = (entered.clone(), release.clone());
         DISPATCH_HOOK.with(|cell| {
-            *cell.borrow_mut() = Some(Box::new(move |_sess, line| {
+            *cell.borrow_mut() = Some(Box::new(move |sess, line| {
                 if std::str::from_utf8(line).is_ok_and(|t| t.contains("transport.get")) {
                     e1.store(true, Ordering::Release);
                     while !r1.load(Ordering::Acquire) {
                         std::thread::sleep(Duration::from_millis(2));
                     }
+                    sess.commit().unwrap(); // as a load that lands: a graph change
                 }
             }));
         });
@@ -2774,11 +2779,22 @@ mod tests {
                 std::thread::sleep(Duration::from_millis(45));
                 let hello = watcher.call("session.hello", "{}", SECOND).unwrap();
                 let status = watcher.call("session.status", "{}", SECOND).unwrap();
+                let subscribed = watcher.call("subscribe", r#"{"topics":["status","graph.changed"]}"#, SECOND).unwrap();
+                let left = watcher.call("unsubscribe", r#"{"topics":["record"]}"#, SECOND).unwrap();
+                let unknown = watcher.call("subscribe", r#"{"topics":["nothing"]}"#, SECOND).unwrap();
                 r2.store(true, Ordering::Release);
-                (hello, status)
+                (watcher, hello, status, subscribed, left, unknown)
             });
             server.poll(&mut s, 0);
-            let (hello, status) = w_handle.join().unwrap();
+            let (mut watcher, hello, status, subscribed, left, unknown) = w_handle.join().unwrap();
+            // Connection-local, so never refused as busy (#920); what the request changed after it is heard, and the status.
+            assert!(subscribed.contains(r#""accepted":true"#) && left.contains(r#""accepted":true"#), "{subscribed} {left}");
+            assert!(unknown.contains("Unknown subscription topic"), "{unknown}");
+            server.poll(&mut s, 0);
+            watcher.poll().unwrap();
+            let heard = watcher.take_notifications();
+            assert!(heard.iter().any(|n| n.contains(r#""method":"status""#)), "status follows: {heard:?}");
+            assert!(heard.iter().any(|n| n.contains(r#""method":"graph.changed""#)), "the running request's own change is heard: {heard:?}");
             assert!(hello.contains("protocolVersion"), "hello runs outside load_window: {hello}");
             assert!(status.contains("-32009"), "session.status refused outside load_window: {status}");
         });

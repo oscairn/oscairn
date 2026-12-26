@@ -17,7 +17,7 @@ inside=root/.local/share/oscairn
 sys=$t/system
 mkdir -p "$sys/etc" "$sys/$inside"
 for s in oscairn-fantom-boot oscairn-fantom-start oscairn-fantom-stop start-chroot.sh; do printf '#!/bin/sh\nexit 3\n' > "$sys/$s"; chmod 755 "$sys/$s"; done
-echo "# data-folder" >> "$sys/start-chroot.sh"
+echo "# userdata" >> "$sys/start-chroot.sh"
 echo new > "$sys/marker"
 tar -czf "$t/system.tar.gz" -C "$sys" .
 newkey() { "$sign" key "$1" | grep -oE '[0-9a-f]{64}' | tail -n 1; }
@@ -90,7 +90,7 @@ used() { # system's name, content's folder
 	content "$2"; before=$(snap "$2")
 	echo log > "$h/oscairn-boot/boot.log"; : > "$h/oscairn-boot/stock-next-boot"
 }
-outside() { used "$1" "$h/oscairn-data"; echo /home/root/oscairn-data > "$h/oscairn-boot/data-folder"; }
+outside() { used "$1" "$h/oscairn-data"; echo /home/root/oscairn-data > "$h/oscairn-boot/userdata"; }
 install() { sh "$t/install.sh" "$t/drive" > "$t/out" 2>&1; status=$?; }
 log() { cat "$t/drive/OSCAIRN-INSTALL.txt" 2>/dev/null; }
 clean() { ! ls -A "$h" | grep -qE '^\.oscairn|\.part$'; }
@@ -99,7 +99,7 @@ installed() {
 		[ "$(cat "$h/oscairn-current/marker")" = new ] && [ "$(cat "$h/oscairn-current/etc/oscairn-release")" = 1.2.0 ] && clean
 }
 rolands() { cmp -s "$h/mi078" "$t/$1" && [ "$(cat "$h/ROLAND/FANTOM.SVD")" = sound ] && cmp -s "$h/go.sh.stock" "$t/go.sh"; }
-kept() { [ "$(snap "$h/oscairn-data")" = "$before" ] && [ "$(cat "$h/oscairn-boot/data-folder")" = /home/root/oscairn-data ] && [ -z "$(ls -A "$h/oscairn-current/$inside")" ]; }
+kept() { [ "$(snap "$h/oscairn-data")" = "$before" ] && [ "$(cat "$h/oscairn-boot/userdata")" = /home/root/oscairn-data ] && [ -z "$(ls -A "$h/oscairn-current/$inside")" ]; }
 # Refused with this in the drive's log, and not one file, link, inode or time on the keyboard different.
 refused() { # what, why
 	was=$(snap "$k"); install; now=$(snap "$k")
@@ -112,7 +112,7 @@ for v in 108 150; do
 	check "fresh, System Program $v: installed" "installed && log | grep -q '^Roland System Program 1.${v#1}$'"
 	check "fresh, $v: Roland's files are as they were but for the hook line in go.sh, just before Roland's app" \
 		"rolands app$v && [ \"\$(diff '$t/go.sh' '$h/go.sh')\" = \"\$(printf '5a6\n> \t%s' \"\$hook\")\" ] && [ \"\$(stat -c %a '$h/go.sh')\" = 755 ]"
-	check "fresh, $v: a data folder outside the system, which an update asks for" "[ \"\$(cat '$h/oscairn-boot/data-folder')\" = /home/root/oscairn-data ] && [ -d '$h/oscairn-data' ]"
+	check "fresh, $v: a data folder outside the system, which an update asks for" "[ \"\$(cat '$h/oscairn-boot/userdata')\" = /home/root/oscairn-data ] && [ -d '$h/oscairn-data' ]"
 done
 
 # The power-ons after it, with go.sh as the installer left it and the real boot script.
@@ -155,7 +155,7 @@ stock app108; : > "$OSCAIRN_PROC/mounts"; refused "the system partition not moun
 stock app108; echo "dev $h/oscairn-1/dev ext4 rw 0 0" >> "$OSCAIRN_PROC/mounts"; refused "a mount inside" "mounted inside"
 by_hand; content "$h/oscairn-data"; refused "content in both places" "both oscairn-abc123 and"
 outside oscairn-1.1.0; mv "$h/oscairn-data" "$h/elsewhere"; refused "the data folder missing" "is missing"
-outside oscairn-1.1.0; echo /home/root/oscairn-boot/../x > "$h/oscairn-boot/data-folder"; refused "a data folder with .. in it" "cannot check\|can check"
+outside oscairn-1.1.0; echo /home/root/oscairn-boot/../x > "$h/oscairn-boot/userdata"; refused "a data folder with .. in it" "cannot check\|can check"
 outside oscairn-1.1.0; rm "${h:?}/oscairn-current"; ln -s ROLAND "$h/oscairn-current"; refused "a link to something else" "not an Oscairn system"
 outside oscairn-1.1.0; content "$h/oscairn-1.2.0/$inside"; refused "a system of this name that holds content" "holds content"
 mkdir "$t/full"; printf '#!/bin/sh\necho Filesystem; echo "dev 9 9 200000 1%% /"\n' > "$t/full/df"; chmod +x "$t/full/df"

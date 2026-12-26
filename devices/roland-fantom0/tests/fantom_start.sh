@@ -553,8 +553,10 @@ sums() { ( cd "$1" && find . | sort && find . -type f -exec cksum {} + | sort );
 mtimes() { ( cd "$1" && find . -type f -exec stat -c '%n %Y' {} + | sort ); }
 snap() { sums "$1"; ( cd "$1" && find . -type f -exec stat -c '%i' {} + | sort ); mtimes "$1"; }
 before=$(snap "$data") content=$(sums "$data") times=$(mtimes "$data")
+printf '#!/bin/sh\necho "update $*" >> "$(dirname "$0")/ran"\n' > "$bundle/oscairn-fantom-update"; chmod +x "$bundle/oscairn-fantom-update"
 out=$(OSCAIRN_PROC=$live OSCAIRN_SYS=$bundle/nosys "$bundle/oscairn-fantom-start" 2>&1); status=$?
 check "a start for real: the engine answers and the Rust UI runs" "[ $status = 0 ] && echo \"\$out\" | grep -q 'the Rust UI runs on the display'"
+check "what does Settings' updates started before the engine, which is told its pipe as its chroot sees it" "[ \"\$(grep -e '^update' -e 'engine started' '$bundle/ran' | head -n 2 | tr '\\n' ' ')\" = 'update serve engine started ' ] && grep -q 'setsid env .*OSCAIRN_UPDATE_PIPE=/var/oscairn/run/update .*oscairn-engine-run' '$scripts/oscairn-fantom-start'"
 check "a panel holder of another build: asked to hand the panel over, never stopped" "grep -q '^holder: /usr/bin/oscairn-panel-holder $OSCAIRN_PANEL_DEVICE --take-over$' '$bundle/ran' && grep -q 'the panel is held' '$log' && ! grep -q WARNING '$log'"
 check "the tickgen pids reset before the engine started, its output logged" "[ \"\$(grep -e tickgen-reset -e 'engine started' '$bundle/ran' | head -n 2 | tr '\\n' ' ')\" = 'tickgen-reset engine started ' ] && grep -q 'tickgen stand-in: reset' '$log'"
 check "the kernel's console quiet while it runs, the level it had recorded" "[ \"\$(cat '$live/sys/kernel/printk')\" = '4 4 1 7' ] && grep -q '^7.4.1.7$' '$bundle/var/oscairn/run/printk'"

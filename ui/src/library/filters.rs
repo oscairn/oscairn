@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! What narrows the Library's list (LibraryPane.cpp `query_`): a search text, Favorites, Recent, the library the
-//! items come from and the tags chosen (all of them must match). The Library's sidebar (side.rs) chooses them; the sound
-//! chooser (sounds.rs) has its own rows for the same choices, and the query they make is the same.
+//! items come from and the tag chosen. The Library's sidebar (side.rs) chooses them; the sound chooser (sounds.rs) has
+//! its own rows for the same choices (there several tags may be chosen), and the query they make is the same.
 
 use super::item::Kind;
 use serde_json::{json, Value};
@@ -21,8 +21,23 @@ pub struct Filters {
     pub recent: bool,
     /// "" everything, "mine" the user's own, or an installed library's ID.
     pub source: String,
-    /// The tags chosen: all must match.
+    /// The tag chosen, or none (a list, as `library.query` takes them).
     pub chosen: Vec<String>,
+}
+
+/// What the items of the kind listed come from and are tagged with (`library.query`'s `sources` and `typeTags`): the only
+/// libraries and tags worth offering for it.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Offered {
+    pub sources: Vec<String>,
+    pub tags: Vec<String>,
+}
+
+impl Offered {
+    pub fn from_json(r: &Value) -> Offered {
+        let list = |key: &str| r[key].as_array().into_iter().flatten().filter_map(Value::as_str).map(String::from).collect();
+        Offered { sources: list("sources"), tags: list("typeTags") }
+    }
 }
 
 impl Filters {
@@ -63,28 +78,35 @@ impl Filters {
         }
     }
 
-    /// The libraries to choose from: everything, the user's own, then each installed one.
-    pub fn sources(&self, libraries: &[Installed]) -> Vec<(String, String, Option<u64>)> {
-        let mut out = vec![(String::new(), "Everything".to_string(), None), ("mine".into(), "My own".into(), None)];
+    /// The libraries to choose from: everything, then the user's own and each installed one that `offered` names.
+    pub fn sources(&self, libraries: &[Installed], offered: &Offered) -> Vec<(String, String, Option<u64>)> {
+        let mut out = vec![("mine".into(), "My own".into(), None)];
         out.extend(libraries.iter().map(|l| (l.id.clone(), l.name.clone(), Some(l.items))));
+        out.retain(|(id, ..)| offered.sources.contains(id));
+        out.insert(0, (String::new(), "Everything".to_string(), None));
         out
     }
 
-    /// The tags to choose from: the chosen first, then the most used (stable).
-    pub fn tag_list(&self, tags: &[(String, u64)]) -> Vec<(String, u64)> {
+    /// Lets go of a library or a tag chosen that `offered` does not name; whether there was one.
+    pub fn keep_offered(&mut self, offered: &Offered) -> bool {
+        let before = (self.source.len(), self.chosen.len());
+        if !offered.sources.contains(&self.source) {
+            self.source.clear();
+        }
+        self.chosen.retain(|t| offered.tags.contains(t));
+        before != (self.source.len(), self.chosen.len())
+    }
+
+    /// The tags to choose from, the most used first (stable). The one chosen keeps its place, under the finger that chose it.
+    pub fn tag_list(tags: &[(String, u64)]) -> Vec<(String, u64)> {
         let mut tags = tags.to_vec();
-        tags.sort_by_key(|(t, count)| (!self.chosen.contains(t), std::cmp::Reverse(*count)));
+        tags.sort_by_key(|(_, count)| std::cmp::Reverse(*count));
         tags
     }
 
-    /// A tag chosen or let go.
+    /// A tag chosen in place of the one before, or let go (#923).
     pub fn toggle_tag(&mut self, tag: &str) {
-        match self.chosen.iter().position(|t| t == tag) {
-            Some(at) => {
-                self.chosen.remove(at);
-            }
-            None => self.chosen.push(tag.to_string()),
-        }
+        self.chosen = if self.chosen.iter().any(|t| t == tag) { vec![] } else { vec![tag.to_string()] };
     }
 }
 
@@ -116,26 +138,28 @@ mod tests {
     }
 
     #[test]
-    fn tags_chosen_come_first_then_the_most_used() {
+    fn a_tag_takes_the_place_of_the_one_before() {
         let mut f = Filters::default();
-        f.toggle_tag("pad");
-        let tags = vec![("keys".to_string(), 5), ("bass".to_string(), 7), ("pad".to_string(), 1), ("lead".to_string(), 5)];
-        let names: Vec<String> = f.tag_list(&tags).into_iter().map(|t| t.0).collect();
-        assert_eq!(names, ["pad", "bass", "keys", "lead"]);
+        f.toggle_tag("keys");
+        f.toggle_tag("bass");
+        assert_eq!(f.chosen, ["bass"]);
+        f.toggle_tag("bass");
+        assert!(f.chosen.is_empty(), "pressed again it is let go");
     }
 
     #[test]
-    fn a_chosen_tag_comes_first_even_rare_and_nothing_chosen_is_most_used() {
-        let mut f = Filters::default();
-        f.toggle_tag("rare");
-        let tags = vec![("hot".to_string(), 99), ("rare".to_string(), 1)];
-        let names: Vec<String> = f.tag_list(&tags).into_iter().map(|t| t.0).collect();
-        assert_eq!(names, ["rare", "hot"]);
-        // nothing chosen: the most used lead, the ties keep their order.
+    fn the_most_used_tags_come_first() {
+        let tags = vec![("keys".to_string(), 5), ("bass".to_string(), 7), ("pad".to_string(), 1), ("lead".to_string(), 5)];
+        let names: Vec<String> = Filters::tag_list(&tags).into_iter().map(|t| t.0).collect();
+        assert_eq!(names, ["bass", "keys", "lead", "pad"]);
+    }
+
+    #[test]
+    fn tags_used_as_often_keep_their_order() {
         let tags = vec![("a".to_string(), 2), ("b".to_string(), 9), ("c".to_string(), 2)];
-        let names: Vec<String> = Filters::default().tag_list(&tags).into_iter().map(|t| t.0).collect();
+        let names: Vec<String> = Filters::tag_list(&tags).into_iter().map(|t| t.0).collect();
         assert_eq!(names, ["b", "a", "c"]);
-        assert!(Filters::default().tag_list(&[]).is_empty(), "no tags at all lists none");
+        assert!(Filters::tag_list(&[]).is_empty(), "no tags at all lists none");
     }
 
     #[test]
@@ -150,18 +174,35 @@ mod tests {
     }
 
     #[test]
-    fn the_libraries_to_choose_are_everything_my_own_then_each_installed() {
+    fn the_libraries_to_choose_are_everything_my_own_then_each_installed_that_has_the_kind() {
         let f = Filters::default();
-        assert_eq!(f.sources(&[]), vec![
+        let offered = |ids: &[&str]| Offered { sources: ids.iter().map(|s| s.to_string()).collect(), tags: vec![] };
+        assert_eq!(f.sources(&[], &offered(&["mine"])), vec![
             (String::new(), "Everything".to_string(), None),
             ("mine".into(), "My own".to_string(), None),
         ]);
-        let libraries = [Installed { id: "factory".into(), name: "Factory".into(), items: 40 }];
-        assert_eq!(f.sources(&libraries), vec![
+        let libraries = [Installed { id: "factory".into(), name: "Factory".into(), items: 40 }, Installed { id: "synths".into(), name: "Synths".into(), items: 9 }];
+        assert_eq!(f.sources(&libraries, &offered(&["factory", "mine"])), vec![
             (String::new(), "Everything".to_string(), None),
             ("mine".into(), "My own".to_string(), None),
             ("factory".to_string(), "Factory".to_string(), Some(40)),
         ]);
+        assert_eq!(f.sources(&libraries, &offered(&[])), vec![(String::new(), "Everything".to_string(), None)]);
+    }
+
+    #[test]
+    fn a_choice_the_kind_does_not_have_is_let_go() {
+        let offered = Offered { sources: vec!["factory".into()], tags: vec!["keys".into()] };
+        let mut f = Filters { source: "factory".into(), chosen: vec!["keys".into()], search: "x".into(), ..Default::default() };
+        assert!(!f.keep_offered(&offered));
+        assert_eq!((f.source.as_str(), f.chosen.len()), ("factory", 1));
+        f.chosen.push("organ".into()); // as the sound chooser, which takes several
+        assert!(f.keep_offered(&offered));
+        assert_eq!((f.source.as_str(), f.chosen.join(" ").as_str(), f.search.as_str()), ("factory", "keys", "x"));
+        f.source = "mine".into();
+        assert!(f.keep_offered(&offered));
+        assert_eq!(f.source, "");
+        assert!(!Filters::default().keep_offered(&Offered::default()), "nothing chosen, nothing let go");
     }
 
     #[test]

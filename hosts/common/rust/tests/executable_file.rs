@@ -1,8 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! executableFile() when the program is started by its bare name through PATH, from another working directory, as a script starts
-//! the app: its own file, where its helpers are found beside it, not a file of that name in the working directory
-//! (hosts/common/tests/executable_file.cpp). The test starts itself that way, with OSCAIRN_EXECUTABLE_CHILD set to the folder
-//! it must find itself in.
+//! the app: its own file, where its helpers are found beside it, not a file of that name in the working directory.
+//! The test starts itself that way, with OSCAIRN_EXECUTABLE_CHILD set to the folder it must find itself in.
 #![cfg(unix)]
 
 use oscairn_hosts_common::executable::executable_file;

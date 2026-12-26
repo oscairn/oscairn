@@ -167,6 +167,8 @@ pub enum Do {
     Save,
     /// Reload fresh: the open Performance rebuilt from its saved files (`performance.reload`), asked about first when it has unsaved edits. Menu-only.
     Reload,
+    /// A new, empty Performance in place of the open one (`performance.new`), asked about first when it has unsaved edits. Menu-only.
+    New,
     /// The playing scene's setup (Play's only).
     Scene,
     /// Learn (Play's, on a device with knobs): a control moved on the panel plays what is touched next.

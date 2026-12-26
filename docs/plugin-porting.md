@@ -162,7 +162,9 @@ An item type ([RFC 0023](rfcs/0023-item-types.md)) says how a kind of library it
 | `managed`: a folder holding a document | `Items/<type-id>/<Entry>.<suffix>/<document>.json` | `Items/com.example.organ.voicing/Bright.ovoicing/voicing.json` |
 | `content`, kept by a handler: one file named by its content's SHA-256 | `Items/<type-id>/<sha256>.<ext>` | `Items/org.oscairn.sample-types.sample/<sha256>.osp` |
 
-A managed item's document names its `format`, its `version` and an `info` block with `id` and `name`.
+A managed item's document names its `format`, its `version` and an `info` block with `id` and `name`. The block's other
+members (`description`, `tags`, `color`, `revision`, `parent`, `hash`, `origin`) may be left out; one that is there must be
+of its type, or the library does not list the item.
 `oscairn-sign package --library` lists items by itself: each `Items/<type-id>/<entry>/` folder must hold exactly one JSON
 document with `format`, `info.id` and `info.name`, or packing fails (**checked**).
 
@@ -312,7 +314,7 @@ version; [Packages and signing](#packages-and-signing) has the promise word by w
   compares a stepped parameter's value with the item's `info.fits.<field>`. Give the picker the same `id` and
   `type` in the full and the compact file, as it is one choice.
 - **Write a widget only when no element or view draws what the plugin is** ([Writing a widget](layout-widgets.md)).
-  A widget is a `.slint` file in the layout folder's `widgets/`, with a fallback element.
+  A widget is a `.slint` file in the layout folder's `widgets/`, with a fallback element or a list of them.
   - **Under 33 ms a frame** (**checked**), on the FANTOM-0 too. That device draws in software, so the cost is mostly the
     area repainted: a `Path` spanning the widget repaints all of it at every change
     ([measured](rfcs/0051-layout-widgets-and-tabs.md#device-cost)). Prefer rectangles, and keep any `Path` small,
@@ -429,6 +431,11 @@ An `oscairn.ui` extension without `param_hint` is ignored, not refused.
   plugin processes as `CLAP_EVENT_PARAM_VALUE` events at sample 0 of a block. One played on a hardware controller
   (on its own, by a control, by a control's morph between scenes or by a scene button) arrives at the next block and may arrive again, the same value, a block or so later: take a
   repeated value as no change.
+- **Two versions of a sound (a morph):** the host keeps a part's second set of values and moves between the two; a plugin does nothing for
+  it. While the position moves, each parameter arrives as `CLAP_EVENT_PARAM_VALUE` events about 32 frames apart
+  for 10 ms, so a continuous parameter needs no smoothing beyond that. A stepped parameter (`CLAP_PARAM_IS_STEPPED`)
+  switches at half way. One that must stay the same in both versions (a structural choice, a voice count) is declared without
+  `CLAP_PARAM_IS_AUTOMATABLE`, which also keeps scenes from touching it.
 - **Modulation versus value changes:** a control's **relative** target, however the control is
   driven (a knob on screen, a hardware controller, a scene, another plugin's lane), arrives as
   `CLAP_EVENT_PARAM_MOD` on a parameter that declares `CLAP_PARAM_IS_MODULATABLE`: an amount in
@@ -502,7 +509,7 @@ development; rebuild against the current headers.
 | Snapshots prepared beside (`oscairn.sound-snapshots/draft-4`) | Instant Performance changes without loading a snapshot into an instance; tails ringing out through the outgoing Performance's effects; parts sharing one instance | [sound-snapshots](https://github.com/oscairn/oscairn-clap/blob/main/docs/sound-snapshots.md) | Basic Synth |
 | Voice budget (`oscairn.voice-budget/draft-2`, or draft 1 without the importance report) | The instrument gives up its own least important voices (a layer, an element) within a limit from the shared CPU budget, instead of the host fading whole notes, and reports which matter least so the host weighs them against every other part's | [voice-budget](https://github.com/oscairn/oscairn-clap/blob/main/docs/voice-budget.md), SDK [voice-budget-plugin](https://github.com/oscairn/oscairn-clap/blob/main/docs/voice-budget-plugin.md) | Basic Synth; test fixture (`voice_fixture.cpp`, layered) |
 | Native effect contexts (`oscairn.effect-contexts/draft`) | Many effect slots sharing one engine's memory, with tails reported; the next Performance's effects as new contexts while the old ones ring out | [effect-contexts](https://github.com/oscairn/oscairn-clap/blob/main/docs/effect-contexts.md) | Delay |
-| Parameter-target lanes (`oscairn.param-target`, `oscairn.param-target-lanes/draft`) | For sequencers and modulators: change other plugins' parameters at an exact sample in the same block, directly or through a control | [param-target](https://github.com/oscairn/oscairn-clap/blob/main/docs/param-target.md) | Step Sequencer, LFO |
+| Parameter-target lanes (`oscairn.param-target`, `oscairn.param-target-lanes/draft`) | For sequencers and modulators: change other plugins' parameters at an exact sample in the same block (512 samples late on a plugin whose sound yours hears), directly or through a control | [param-target](https://github.com/oscairn/oscairn-clap/blob/main/docs/param-target.md) | Step Sequencer, LFO |
 | Free-running beat (`oscairn.beat`) | For arpeggiators and clocks: a beat position shared by every plugin that runs while the transport is stopped | [beat](https://github.com/oscairn/oscairn-clap/blob/main/docs/beat.md) | Test fixture (`follower_fixture.cpp`) |
 | Harmony (`oscairn.harmony`, `oscairn.harmony/draft`) | For harmonizers, chord memories and scripts: the part's key, scale and held chord | [harmony](https://github.com/oscairn/oscairn-clap/blob/main/docs/harmony.md) | Test fixture (`follower_fixture.cpp`) |
 | Sound assets (`oscairn.assets/draft-5`, `oscairn.asset-dependencies/draft-2`, `oscairn.item-choice/draft-1`) | For samplers and model plugins: the host resolves sample files, and Performances list their samples so they can be checked and moved between machines; draft 4 adds samples in Oscairn Sample Packs and waveforms by id (`sample:<id>`, `waveform:<id>`), a sample resolved to its pack and record offset by `resolve_sample` ([library archive](library-archive.md#samples-and-waveforms)); draft 5 lists the installed library items of a type (`item_count`, `item_get`: [models as library items](#models-as-library-items)); `oscairn.item-choice/draft-1` lets the host's picker hand a chosen item (or NULL for the built-in choice) to the plugin per picker on the main thread while audio runs (`set_item`, `get_item`) | [assets](https://github.com/oscairn/oscairn-clap/blob/main/docs/assets.md) | Legacy Sampler; asset libraries' preset providers (Oscairn Analog's factory patches); the sample fixture (`core/engine/tests/sample_fixture.cpp`) for draft 4; the stepped fixture (`core/clap-host/tests/Fixture.cpp`) for `item-choice` |
@@ -970,7 +977,7 @@ also draw [custom widgets](layout-widgets.md), each with a fallback.
 ### Custom widgets
 
 Use a vocabulary element or view first. When none draws what the plugin is, a version 2 layout may draw a widget the plugin
-ships, a `.slint` file in the layout folder's `widgets/`, with a fallback element drawn wherever the widget cannot be. For a whole custom
+ships, a `.slint` file in the layout folder's `widgets/`, with a fallback element (or a list of them) drawn wherever the widget cannot be. For a whole custom
 editor, use [the plugin's window](#the-plugins-window), the escape hatch. The contract, library and `Theme`, data feeds,
 allow list and limits, testing, checklist, example and upstreaming: [Writing a widget](layout-widgets.md).
 

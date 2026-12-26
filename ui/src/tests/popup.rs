@@ -27,7 +27,12 @@ fn settled(name: &str) -> Fixture {
 }
 
 /// The shell started, opened to Home and settled.
-fn settle(mut f: Fixture) -> Fixture {
+fn settle(f: Fixture) -> Fixture {
+    settle_on(f, popup_graph())
+}
+
+/// The shell started, opened to Home and settled on `graph`.
+fn settle_on(mut f: Fixture, graph: serde_json::Value) -> Fixture {
     f.engine.answer(); // session.hello
     f.pump();
     let mut seen_graph = false;
@@ -38,7 +43,7 @@ fn settle(mut f: Fixture) -> Fixture {
         let result = match method.as_str() {
             "performance.reopen" => json!({"notice": ""}),
             "performance.info" => json!({"id": "p1", "name": "Grand", "unsaved": false}),
-            "graph.get" => popup_graph(),
+            "graph.get" => graph.clone(),
             _ => json!({}),
         };
         f.reply(&request, json!({"result": result}));
@@ -328,4 +333,42 @@ fn a_waiting_knob_that_does_not_move_shows_no_popup() {
     assert!(!popup(&f.screen.ui).0, "the knob did not move");
     moved(&mut f, 3, 0.5);
     assert_eq!((popup(&f.screen.ui).1, ghost(&f.screen.ui)), ("Overdrive".to_string(), -1.));
+}
+
+/// The next request for `method`, any other before it answered as a quiet engine would, a params.list with the organ's
+/// one stepped parameter (the popup is not the only one to ask it).
+fn asked(f: &mut Fixture, method: &str) -> serde_json::Value {
+    loop {
+        let r = f.engine.request();
+        if r["method"] == method {
+            return r;
+        }
+        let list = json!({"node": 5, "parameters": [{"id": 2, "name": "Bass Coupler", "minimum": 0.0, "maximum": 1.0, "stepped": true}]});
+        f.reply(&r, json!({"result": if r["method"] == "params.list" { list } else { json!({}) }}));
+    }
+}
+
+// #929: a control on one parameter shows the parameter's own text (Off and On, a choice, 1.2 kHz), not a percent, and a
+// stepped one's bar at its step; each move asks the value and its text.
+#[test]
+fn a_control_on_one_parameter_shows_its_text_and_step() {
+    let mut graph = popup_graph();
+    graph["nodes"] = json!([{"id": 5, "name": "Organ", "parameterRevision": 2}]);
+    graph["controls"].as_array_mut().unwrap().push(json!({"id": 9, "name": "Bass Coupler", "value": 0.0, "targets": [{"kind": "parameter", "node": 5, "param": 2, "relative": false}]}));
+    let mut f = settle_on(Fixture::on("popup-parameter", Some("fantom-07")), graph);
+    moved(&mut f, 3, 0.4); // the first, not shown
+    let text = |f: &Fixture| f.screen.ui.global::<ControlPopupState>().get_text().to_string();
+    for (at, plain, said) in [(0.8, 1.0, "On"), (0.3, 0.0, "Off")] {
+        moved(&mut f, 9, at);
+        let r = asked(&mut f, "params.get");
+        assert_eq!(r["params"]["values"], json!([{"node": 5, "param": 2}]), "{at}");
+        f.reply(&r, json!({"result": {"values": [{"node": 5, "param": 2, "value": plain}]}}));
+        assert_eq!(popup(&f.screen.ui), (true, "Bass Coupler".to_string(), plain as f32), "the bar at the step, not the control's {at}");
+        let r = asked(&mut f, "params.text");
+        assert_eq!((r["params"]["param"].clone(), r["params"]["value"].as_f64()), (json!(2), Some(plain)));
+        f.reply(&r, json!({"result": {"text": said}}));
+        assert_eq!(text(&f), said, "the plugin's own text, no percent");
+    }
+    moved(&mut f, 3, 0.25);
+    assert_eq!(text(&f), "25%", "a control on no one parameter: a percent");
 }

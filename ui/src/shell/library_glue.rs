@@ -164,8 +164,11 @@ impl App {
     }
 
     pub(super) fn close_notice(&mut self) {
-        if let Some((_, mut n)) = self.question.take() {
+        if let Some((screen, mut n)) = self.question.take() {
             n.close();
+            if screen == Screen::Library {
+                self.on_library(super::library::Screen::not_answered);
+            }
         }
         self.question_gone();
     }

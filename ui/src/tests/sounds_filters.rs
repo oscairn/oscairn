@@ -59,7 +59,7 @@ fn sounds() -> serde_json::Value {
         {"id": "s2", "name": "", "tags": [], "library": "factory"},
         {"id": "s3", "name": "Huge Pad", "tags": ["pad"], "unfit": "needs 3 GB"},
         {"id": "s4", "name": "Fat Bass", "tags": ["bass", "keys"]},
-    ], "total": 4, "tags": [{"tag": "keys", "count": 2}, {"tag": "bass", "count": 1}, {"tag": "pad", "count": 1}, {"tag": "warm", "count": 1}]})
+    ], "total": 4, "tags": [{"tag": "keys", "count": 2}, {"tag": "bass", "count": 1}, {"tag": "pad", "count": 1}, {"tag": "warm", "count": 1}], "sources": ["factory", "friend", "mine"]})
 }
 
 // The row of a Sound says its name ("Untitled" without one), its tags and description, "Locked" for a library's,
@@ -94,7 +94,7 @@ fn a_sounds_row_is_the_library_panes() {
 }
 
 // Filters: a row summing up what is on; Favorites and Recent switch on and off and ask again; the library is
-// chosen from everything, my own and the installed ones (asked for when the list opens); tags from the matches'
+// chosen from everything, my own and the installed ones that have a Sound (asked for when the list opens); tags from the matches'
 // own with their counts, the chosen first, all of them must match; a library gone while chosen is let go.
 #[test]
 fn the_filters_make_the_query() {
@@ -103,7 +103,7 @@ fn the_filters_make_the_query() {
     let mut c = open(&s);
     assert_eq!(sent(&mut c.out), [("library.query", json!({"kind": "sound", "limit": 1000})), ("library.libraries", json!({}))]);
     c.reply(Request::Query, Ok(sounds()));
-    c.reply(Request::Libraries, Ok(json!({"libraries": [{"id": "factory", "name": "Factory", "items": 40}, {"id": "friend", "name": "A Friend's", "items": 3}]})));
+    c.reply(Request::Libraries, Ok(json!({"libraries": [{"id": "factory", "name": "Factory", "items": 40}, {"id": "friend", "name": "A Friend's", "items": 3}, {"id": "organs", "name": "Organ Models", "items": 8}]})));
     assert_eq!(value_of(ui, "Filters"), "none ›");
     press_row(&mut c, ui, "Filters");
     assert_eq!(ui.global::<crate::PartState>().get_title().as_str(), "Sound: filters");
@@ -500,7 +500,7 @@ fn walk_settle(f: &mut Fixture, ctx: &Ctx) {
             "record.get" => json!({"recording": 0, "retro": {"seconds": 30}, "takes": []}),
             "parts.meters" => json!({"meters": []}),
             "library.libraries" => ctx.libraries.clone(),
-            "library.query" => json!({"items": ctx.items, "total": total, "tags": ctx.tags, "tagColors": [], "hiddenTags": ctx.hidden}),
+            "library.query" => json!({"items": ctx.items, "total": total, "tags": ctx.tags, "tagColors": [], "hiddenTags": ctx.hidden, "sources": ["factory", "mine"]}),
             "parts.loadSound" | "parts.fromSound" | "audition.start" | "audition.stop" | "library.favorite" | "parts.saveSound" | "library.tag" => json!({"accepted": true, "flagged": []}),
             _ => json!({}),
         };

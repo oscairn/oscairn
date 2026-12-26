@@ -15,6 +15,8 @@ use super::super::{
     SceneCurve, Session, TargetKind, Wire, WireKind, WireMix, WireOwner, WireRef, GRAPH_INPUT, GRAPH_OUTPUT, SCENE_CURVES, SCENE_KINDS, SCENE_LAUNCHES,
 };
 use super::super::budget::Sharing;
+use super::super::controls::parameter_info;
+use super::super::morph::{apart, MORPH_VALUES};
 use super::super::parts::{bus_ways, split_paths, BUS_VISITS, RELEASE_SLOT, RETIRING_SLOT, SPLIT_VISITS};
 use super::super::export::{bundle_name, lexically_normal};
 use super::{bad, weakly_canonical, check_item_dependencies, check_info, item_dependency, item_load_notices, lv2_path, saved_item_dependencies, validate_tree, LockEntry, PerformanceInfo};
@@ -680,6 +682,7 @@ pub(super) fn parameter_refs(d: &Value) -> Result<BTreeMap<String, BTreeSet<u32>
     if let Some(Value::Array(controls)) = d.member("controls") {
         for c in controls {
             each(c.member("targets"), "node", "param")?;
+            each(c.member("morph"), "node", "param")?;
         }
     }
     each(d.member("assignments"), "node", "param")?;
@@ -719,7 +722,7 @@ pub(super) fn assignment_from(a: &Value, node: &dyn Fn(&Value) -> Result<u32, St
         AssignmentKind::Parameter => o.target.param = integer(field(a, "param")?, u32::MAX)?,
         AssignmentKind::SendLevel => o.target.param = integer(field(a, "bus")?, u32::MAX)?,
         AssignmentKind::Panic | AssignmentKind::Transport if o.target.id != 0 || !press_control(&o.control) => {
-            return Err(bad(format!("{kind} is a button's or footswitch's, with id 0")));
+            return Err(bad(format!("{kind} is a button's, a footswitch's or a cc's, with id 0")));
         }
         _ => {}
     }
@@ -728,6 +731,21 @@ pub(super) fn assignment_from(a: &Value, node: &dyn Fn(&Value) -> Result<u32, St
 /// Whether the node in `graph` has parameter `param`.
 pub(super) fn has_param(graph: &Graph, node: u32, param: u32) -> bool {
     graph.node(node).is_some_and(|n| n.host.parameters(|ps| ps.iter().any(|p| p.id == param)))
+}
+/// A saved morph's parameters, `[{node, param, a, b}]`, each value plain. One the plugin no longer has, or whose range
+/// brings the two together, is the same in both versions.
+pub(super) fn read_morph(list: &Value, graph: &Graph, node: impl Fn(&Value) -> Result<u32, String>) -> Result<Vec<MacroTarget>, String> {
+    let (mut out, mut seen) = (Vec::new(), BTreeSet::new());
+    for e in array(list, MORPH_VALUES)? {
+        fields(e, &["node", "param", "a", "b"])?;
+        let (node, param) = (node(field(e, "node")?)?, integer(field(e, "param")?, u32::MAX)?);
+        let (a, b) = (number(field(e, "a")?)?, number(field(e, "b")?)?);
+        if !graph.contains(node) || !seen.insert((node, param)) {
+            return Err(bad("invalid morph value"));
+        }
+        out.extend(parameter_info(graph, node, param).and_then(|p| apart(&p, node, a, b)));
+    }
+    Ok(out)
 }
 /// A port list as the document has it: each port's ID, channels and flags.
 fn read_ports(list: &Value) -> Result<Vec<(u32, u32, u32)>, String> {
@@ -1499,7 +1517,10 @@ impl Session {
             }
         }
         self.evict_opportunistic();
-        if !keep {
+        if self.performance.new.is_some() {
+            // Never saved: nothing to reload, and the next start opens the last one saved.
+            (self.performance.opened, self.performance.open_root) = (true, None);
+        } else if !keep {
             self.remember(&root);
             self.performance.open_root = Some(root.to_string_lossy().into_owned());
         }
@@ -1760,11 +1781,16 @@ impl Session {
         }
     }
 
+    /// The document an open reads: a new Performance's own, else the one in `root`.
+    pub(super) fn document(&self, root: &Path) -> Result<Value, String> {
+        self.performance.new.clone().map_or_else(|| read_document(root), Ok)
+    }
+
     /// Session::read: the document in `root` read into a replacement graph beside the playing one.
     fn read(&mut self, root: &Path, free: &mut [Free], take_playing: bool, sharing: &Sharing) -> Result<Prepared, String> {
         let began = Instant::now();
         validate_tree(root)?;
-        let doc = read_document(root)?;
+        let doc = self.document(root)?;
         let mut prepared = self.read_value(root, free, take_playing, sharing, false, doc)?;
         prepared.stats.read = began.elapsed().as_secs_f64() * 1000.0;
         Ok(prepared)
@@ -2902,7 +2928,7 @@ impl Session {
             if bus_ways(&parts) > BUS_VISITS {
                 return Err(bad("a bus reaches other buses by more than 256 ways"));
             }
-            if split_paths(&parts, &disabled, &off_modes) > SPLIT_VISITS {
+            if split_paths(&next, &parts, &disabled, &off_modes) > SPLIT_VISITS {
                 return Err(bad("a part's splits make more than 4096 paths"));
             }
         }
@@ -3223,7 +3249,7 @@ impl Session {
             }
         }
         for m in list {
-            fields(m, &["id", "part", "name", "value", "targets", "source"])?;
+            fields(m, &["id", "part", "name", "value", "targets", "source", "morph"])?;
             let mut mc = Macro {
                 id: integer(field(m, "id")?, u32::MAX)?,
                 part: integer(field(m, "part")?, u32::MAX)?,
@@ -3232,6 +3258,7 @@ impl Session {
                 targets: Vec::new(),
                 source_node: 0,
                 source_lane: 0,
+                morph: m.member("morph").is_some(),
             };
             if let Some(source) = m.member("source") {
                 fields(source, &["node", "lane"])?;
@@ -3245,6 +3272,13 @@ impl Session {
             }
             if !(0.0..=1.0).contains(&mc.value) {
                 return Err(bad("invalid control value"));
+            }
+            if let Some(list) = m.member("morph") {
+                // One to a part, and all of its targets here.
+                if mc.part == 0 || !array(field(m, "targets")?, 256)?.is_empty() || out.macros.iter().any(|x| x.morph && x.part == mc.part) {
+                    return Err(bad("invalid morph"));
+                }
+                mc.targets = read_morph(list, next, node)?;
             }
             for t in array(field(m, "targets")?, 256)? {
                 let mut target = MacroTarget::default();
@@ -3387,7 +3421,7 @@ impl Session {
             let mut seen = BTreeSet::new();
             for (name, v) in members {
                 if !valid_physical_control(name) || !press_control(name) || !seen.insert(name.as_str()) {
-                    return Err(bad("only a button:N or footswitch:N latches or not, once"));
+                    return Err(bad("only a button:N, footswitch:N or cc:CHANNEL:NUMBER latches or not, once"));
                 }
                 fields(v, &["latch"])?;
                 if let Some(l) = v.member("latch") {
@@ -3812,6 +3846,7 @@ impl Session {
         self.performance.edited.clear();
         self.pending.clear();
         self.command_count = 0;
+        self.glides = Default::default();
         self.output_drops.clear();
         self.parameter_revisions.clear();
         self.value_revisions.clear();
@@ -3875,8 +3910,11 @@ impl Session {
                     (w.faders, w.fixed, w.unsent, w.fixed_mute, w.live) = (b.faders.clone(), b.fixed, b.unsent, b.fixed_mute, b.live);
                 }
             }
-            self.wires = read;
-            self.next_wire = kept_next;
+            // A new one's part, a Sound's, has its wires to the input and the outputs only from build_parts.
+            if self.performance.new.is_none() {
+                self.wires = read;
+                self.next_wire = kept_next;
+            }
             self.sync_wires()?;
             self.graph.commit(false).map_err(|r| r.0.to_owned())?;
             self.staged = false;

@@ -11,8 +11,8 @@ on devices (`ui/Cargo.toml`'s feature `kms`, through `[patch.crates-io]`).
   SHA-256 `0f519a8611a4982921e46e391015e5e40ceac5cc63813333ef91ada77df180d8`), from Slint's
   repository `https://github.com/slint-ui/slint` at commit
   `372cf0ee5577c3dfec309a45e7b778ba4e81b734`, `internal/backends/linuxkms`
-  (`.cargo_vcs_info.json`). Every file is as published except the four the patch changes and
-  the one it adds.
+  (`.cargo_vcs_info.json`). Every file is as published except the six the two patches change and
+  the two they add.
 - **License:** `GPL-3.0-only OR LicenseRef-Slint-Royalty-free-2.0 OR LicenseRef-Slint-Software-3.0`
   (its `Cargo.toml`; the texts in `LICENSES/`, kept as they are). Oscairn, AGPL-3.0-or-later,
   uses it, as all of Slint, under its GPLv3 option (the Setlist prototype's README, branch
@@ -47,6 +47,12 @@ on devices (`ui/Cargo.toml`'s feature `kms`, through `[patch.crates-io]`).
     a frame waits for the flip before it to finish before it draws (upstream drew during it),
     at most one refresh and only when frames follow closer than a refresh after a present.
     `ui/src/tests.rs` renders by `age.rs` on any computer; the rest is compiled only for Linux.
+- **The second patch:** `gpu-only.patch` (#911; applied the same way), in `lib.rs`, `renderer/femtovg.rs`
+  and the new `renderer/software_gl.rs`: the OpenGL renderer (`ui/Cargo.toml`'s feature `gpu`) refuses
+  an OpenGL that Mesa draws on the CPU (llvmpipe, softpipe), which Mesa gives where the display has no
+  GPU driver; upstream takes it. `ui/src/tests.rs` checks the names on any computer. And where OpenGL fails it lets go
+  of the display (DRM master), which EGL would hold on to: without that the software renderer that
+  comes next could show nothing ("Permission denied", seen in a virtual machine).
 
 ## i-slint-renderer-software 1.18.1
 

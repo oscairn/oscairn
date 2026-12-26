@@ -20,6 +20,10 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
 const MAX_BLOCK_EVENTS: usize = 512; // Host::maxBlockEvents
 const MAX_PROCESS_EVENTS: usize = 2 * MAX_BLOCK_EVENTS + 1 + 32; // Host::maxProcessEvents
 const MAX_MIDI_OUT: u32 = 1024; // Graph::maxMidiOut
+/// How late a lane's events reach a plugin that lane's own follows, in samples (RFC 0002, issue 890): the longest block a
+/// device or a DAW gives a graph, so an event always lands in a later block, at the same sample whatever the blocks' size.
+pub const LANE_DELAY: u32 = 512;
+const MAX_DELAYED: usize = 2 * MAX_BLOCK_EVENTS; // a target's events waiting: two full blocks'
 const PARAM_TARGET_SPACE: u16 = 1000; // Host::paramTargetSpace; OSCAIRN_EVENT_PARAM_TARGET is 0
 const HARMONY_SPACE: u16 = 1002; // Host::harmonySpace; OSCAIRN_EVENT_HARMONY is 0
 const MAX_CONTEXTS: usize = 16; // OSCAIRN_VOICE_BUDGET_MAX_CONTEXTS
@@ -104,6 +108,14 @@ pub struct StepIn {
     pub may_rest: bool,
 }
 
+/// A lane's event on its way to a step: how many samples from the next block's start, and where it is from, so that a
+/// new plan drops it where the lane no longer reaches that parameter.
+struct Delayed {
+    event: Event,
+    source: usize, // the lane's host
+    lane: u32,
+}
+
 pub struct Step {
     host: usize,
     id: u32,
@@ -115,6 +127,7 @@ pub struct Step {
     release_overflow: bool,
     lanes: Vec<(Event, i16)>, // lane events for it this block, each with the note connection it addresses
     lanes_in: bool,
+    delayed: Vec<Delayed>, // lane events for later blocks, their times from this one's start
     contexts_in: Vec<Event>, // its contexts' parameters this block, on their channels
     merged: Vec<Event>,
     merged_count: usize,
@@ -337,6 +350,10 @@ impl Run {
         controls: Vec<Control>,
         contexts: impl Fn(usize) -> usize,
     ) -> Run {
+        let mut late = vec![false; steps.len()];
+        for r in steps.iter().flat_map(|s| &s.routes).filter(|r| r.delayed) {
+            late[r.target as usize] = true;
+        }
         let steps: Vec<Step> = steps
             .into_iter()
             .enumerate()
@@ -351,6 +368,7 @@ impl Run {
                 release_overflow: false,
                 lanes: Vec::with_capacity(if s.lanes_in { MAX_BLOCK_EVENTS } else { 0 }),
                 lanes_in: s.lanes_in,
+                delayed: Vec::with_capacity(if late[i] { MAX_DELAYED } else { 0 }),
                 contexts_in: Vec::with_capacity(if contexts(i) > 0 { MAX_BLOCK_EVENTS } else { 0 }),
                 merged: vec![Event::default(); MAX_PROCESS_EVENTS],
                 merged_count: 0,
@@ -389,7 +407,7 @@ impl Run {
     /// `self` replaces `was` (Graph::beginBlock): connections leaving the plan retired into the steps'
     /// releases, plugins leaving it holding notes stranded and those coming back choked, taps gone let go.
     #[allow(clippy::too_many_arguments)]
-    pub fn adopt(&mut self, was: &Run, rs: &mut Routes, notes: &Notes, old: &Notes, midi: &mut [Midi], count: &mut u32, drops: &AtomicU64) {
+    pub fn adopt(&mut self, was: &mut Run, rs: &mut Routes, notes: &Notes, old: &Notes, midi: &mut [Midi], count: &mut u32, drops: &AtomicU64) {
         self.held.copy(&was.held);
         let push = |releases: &mut Vec<Event>, e: &Event, channel: i16| {
             releases.len() < MAX_BLOCK_EVENTS && {
@@ -425,6 +443,20 @@ impl Run {
                         step.release_overflow |= !route::settle(rs, kept.route, kept.channel, holding.clone(), &mut |e| push(releases, e, kept.channel));
                         rs[kept.route].opened = false;
                     }
+                }
+            }
+        }
+        // Delayed lane events go on to the same plugin while the same lane still reaches the parameter, late and the same way.
+        for ostep in &mut was.steps {
+            let Some(t) = self.steps.iter().position(|s| s.host == ostep.host) else { continue };
+            for d in ostep.delayed.drain(..) {
+                let (absolute, channel) = (d.event.kind() == PARAM_VALUE, d.event.address(PARAM_NOTE).2);
+                let same = |r: &LaneRoute| {
+                    let way = usize::try_from(r.control).map_or(true, |c| self.controls[c].modulate != absolute);
+                    r.delayed && r.lane == d.lane && r.target as usize == t && r.param == d.event.u32_at(16) && (r.channel < 0 || r.channel == channel) && way
+                };
+                if self.steps.iter().any(|s| s.host == d.source && s.routes.iter().any(same)) {
+                    self.steps[t].delayed.push(d); // as many as it held at most
                 }
             }
         }
@@ -507,6 +539,21 @@ impl Run {
         audio.begin(&b.inputs, &mut b.outputs, frames as usize);
         // A lane's point on a fader moves it over 3 ms, about the fader's own ramp across a 128-frame block, whatever the block.
         audio.lanes.begin(b.live_from, b.live_to, b.live_set, frames, 3 * b.fade);
+        // The delayed lane events due in this block, before any step renders; the others wait a block less.
+        for step in self.steps.iter_mut().filter(|s| !s.delayed.is_empty()) {
+            let Step { delayed, lanes, .. } = step;
+            delayed.retain_mut(|d| {
+                let at = d.event.time();
+                if at >= frames {
+                    d.event.set_time(at - frames);
+                    return true;
+                }
+                if !keep_point(lanes, MAX_BLOCK_EVENTS, (d.event, -1), |p| &p.0) {
+                    b.drops.fetch_add(1, Relaxed);
+                }
+                false
+            });
+        }
         // RFC 0033: each part's harmony at sample 0, then each change its input's keys make.
         for part in &mut self.parts {
             let s = &mut part.s;
@@ -752,7 +799,7 @@ impl Run {
             for q in b.params.iter().filter(|q| q.node == step.id) {
                 total += 1;
                 if keys.len() < capacity {
-                    key(keys, &q.event, 0, -1, UNTAGGED, false);
+                    key(keys, &q.event, q.event.time(), -1, UNTAGGED, false);
                 } else {
                     overflow = true;
                 }
@@ -765,7 +812,7 @@ impl Run {
                 total += 1;
                 if step.contexts_in.len() < MAX_BLOCK_EVENTS && keys.len() < capacity {
                     step.contexts_in.push(e.on_channel(context.channel));
-                    key(keys, step.contexts_in.last().expect("pushed"), 0, -1, UNTAGGED, false);
+                    key(keys, step.contexts_in.last().expect("pushed"), e.time(), -1, UNTAGGED, false);
                 } else {
                     overflow = true;
                 }
@@ -983,18 +1030,34 @@ impl Run {
             );
             // A target's block full of lane points: the newest replaces the last one waiting for the same
             // parameter, so its stream thins but ends at its latest value; each point lost is counted.
-            let target = &mut self.steps[r.target as usize];
-            if target.lanes.len() < if target.lanes_in { MAX_BLOCK_EVENTS } else { 0 } {
-                target.lanes.push((out, notes_of));
-                continue;
+            let kept = if r.delayed {
+                // The block is over for the target: from the next one's start.
+                out.set_time(e.time().min(frames - 1) + LANE_DELAY - frames);
+                let source = self.steps[s].host;
+                keep_point(&mut self.steps[r.target as usize].delayed, MAX_DELAYED, Delayed { event: out, source, lane }, |d| &d.event)
+            } else {
+                let target = &mut self.steps[r.target as usize];
+                keep_point(&mut target.lanes, if target.lanes_in { MAX_BLOCK_EVENTS } else { 0 }, (out, notes_of), |p| &p.0)
+            };
+            if !kept {
+                drops.fetch_add(1, Relaxed);
             }
-            let same = |a: &Event| a.kind() == out.kind() && a.u32_at(16) == out.u32_at(16) && a.address(PARAM_NOTE) == out.address(PARAM_NOTE);
-            if let Some(slot) = target.lanes.iter_mut().rev().find(|(a, _)| same(a)) {
-                *slot = (out, notes_of);
-            }
-            drops.fetch_add(1, Relaxed);
         }
     }
+}
+
+/// `point` into `list`, or where it holds `most`, in place of the last one for the same parameter: false, a point lost.
+fn keep_point<T>(list: &mut Vec<T>, most: usize, point: T, event: impl Fn(&T) -> &Event) -> bool {
+    if list.len() < most {
+        list.push(point);
+        return true;
+    }
+    let out = event(&point);
+    let same = |a: &Event| a.kind() == out.kind() && a.u32_at(16) == out.u32_at(16) && a.address(PARAM_NOTE) == out.address(PARAM_NOTE);
+    if let Some(slot) = list.iter_mut().rev().find(|a| same(event(a))) {
+        *slot = point;
+    }
+    false
 }
 
 fn micros_since(p: &Plugins, began: i64) -> f32 {
@@ -1013,6 +1076,7 @@ mod tests {
     struct World {
         sent: Vec<Event>,
         clock: Cell<i64>,
+        sorted: Cell<bool>, // every block handed on so far in time order
     }
     fn world<'a>(c: *mut c_void) -> &'a World {
         // SAFETY: the test's World, alive for every call it is passed to.
@@ -1027,7 +1091,11 @@ mod tests {
     extern "C-unwind" fn yes(_: *mut c_void, s: u32) -> bool {
         s.is_multiple_of(2)
     }
-    extern "C-unwind" fn play(_: *mut c_void, _: u32, _: *const Event, _: u32) -> bool {
+    extern "C-unwind" fn play(c: *mut c_void, _: u32, events: *const Event, n: u32) -> bool {
+        // SAFETY: the run's events, for this call.
+        let events = unsafe { std::slice::from_raw_parts(events, n as usize) };
+        let w = world(c);
+        w.sorted.set(w.sorted.get() && events.is_sorted_by_key(Event::time));
         true
     }
     extern "C-unwind" fn nothing(_: *mut c_void, _: u32) {}
@@ -1081,7 +1149,7 @@ mod tests {
         let mut whole = Event::header(48, 40, PARAM_TARGET_SPACE, 0, 0); // no note's: a live gain takes only these
         whole.set_i32(24, -1);
         whole.set_f64(40, 0.6);
-        let w = World { sent: vec![note, Event::note(false, 60, 0.0, 90, 0, 0), lane, whole], clock: Cell::new(1_000_000) };
+        let w = World { sent: vec![note, Event::note(false, 60, 0.0, 90, 0, 0), lane, whole], clock: Cell::new(1_000_000), sorted: Cell::new(true) };
         let activity = [Activity::default(), Activity::default(), Activity::default()];
         let zones = Zones::default();
         let routes = [rust_core_route_new(1, 1, 64), rust_core_route_new(1, 0, 0), rust_core_route_new(16, 0, 0), rust_core_route_new(16, 0, 0)];
@@ -1093,8 +1161,10 @@ mod tests {
         let contexts = [oscairn_context { channel: 0, activity: a(1), id: 10 }, oscairn_context { channel: 1, activity: a(2), id: 11 }];
         let curve = crate::bindings::oscairn_curve { kind: 3, start: 0.1, end: 0.9, shift: 0.0, low: -60.0, high: 0.0, exponent: 2.0, points: std::ptr::null(), point_count: 0 };
         let control = oscairn_control { path: &curve, count: 1, origin: 0.5, modulate: false };
-        let lane_route = LaneRoute { lane: 0, target: 1, param: 3, minimum: 0.0, maximum: 10.0, stepped: false, notes: 0, channel: -1, control: 0 };
-        let lane_routes = [lane_route, LaneRoute { lane: 0, target: -1, param: 1, minimum: 0.0, maximum: 1.0, stepped: false, notes: -1, channel: -1, control: 0 }];
+        let lane_route = LaneRoute { lane: 0, target: 1, param: 3, minimum: 0.0, maximum: 10.0, stepped: false, notes: 0, channel: -1, control: 0, delayed: false };
+        let lane_routes = [lane_route, LaneRoute { lane: 0, target: -1, param: 1, minimum: 0.0, maximum: 1.0, stepped: false, notes: -1, channel: -1, control: 0, delayed: false }];
+        // Step 1's lane back to step 0, late (issue 890).
+        let back = LaneRoute { lane: 0, target: 0, param: 5, minimum: 0.0, maximum: 1.0, stepped: false, notes: -1, channel: -1, control: -1, delayed: true };
         let step = |s: usize| oscairn_step {
             activity: a(0),
             sources: &sources[s],
@@ -1109,9 +1179,9 @@ mod tests {
             host: std::ptr::null::<u8>().wrapping_add(s + 1).cast(),
             id: s as u32,
             harmony: if s == 0 { 0 } else { -1 },
-            lane_routes: if s == 0 { lane_routes.as_ptr() } else { std::ptr::null() },
-            lane_route_count: if s == 0 { 2 } else { 0 },
-            lanes_in: s == 1,
+            lane_routes: if s == 0 { lane_routes.as_ptr() } else { &back },
+            lane_route_count: if s == 0 { 2 } else { 1 },
+            lanes_in: true,
             may_rest: true,
         };
         let steps = [step(0), step(1)];
@@ -1161,6 +1231,8 @@ mod tests {
         let (beat, live, mut out) = (Event::header(40, 0, 1001, 0, 0), [1f32; 256], [0f32; 256]);
         let (mut next_id, mut drops, mut midi) = (0u32, 0u64, [NO_MIDI; 1024]);
         let mut midi_count: u32;
+        // A point of a glide in the block's middle (Graph::glide_parameter), for a step and for a context.
+        let params = [0, 10].map(|node| oscairn_param { node, event: Event::header(PARAM_SIZE, 50, CORE_SPACE, PARAM_VALUE, 0) });
         let input = [Event::note(true, 64, 0.5, 3, 0, 0), Event::midi(0xb0, 64, 127, 0), Event::note(false, 64, 0.0, 60, 0, 0)];
         let make = |budgeted: &mut [bool; 2]| {
             // SAFETY: arrays that outlive the run; its notes and audio freed after it.
@@ -1175,7 +1247,7 @@ mod tests {
         let ((n1, a1, r1), (n2, a2, r2)) = (make(&mut b1), make(&mut b2));
         let o = out.as_mut_ptr();
         let outputs = [o, o.wrapping_add(128)];
-        let (mut taps, mut moved) = (0, false);
+        let (mut taps, mut moved, mut late) = (0, false, 0);
         COUNTING.with(|c| c.set(true));
         for b in 0..300u32 {
             midi_count = 0;
@@ -1189,8 +1261,8 @@ mod tests {
                 events: input.as_ptr(),
                 count: if b % 3 == 0 { 3 } else { 0 },
                 tags: std::ptr::null(),
-                params: std::ptr::null(),
-                param_count: 0,
+                params: params.as_ptr(),
+                param_count: 2,
                 beat: &beat,
                 panic_input: b % 50 == 7,
                 panic_notes: false,
@@ -1218,6 +1290,9 @@ mod tests {
                 rust_core_run_block(if b < 150 { r1 } else { r2 }, &block, &plugins);
             }
             taps += midi_count;
+            // SAFETY: the run the block above was, nothing else using it.
+            let first = unsafe { &(&(*if b < 150 { r1 } else { r2 }).steps)[0] };
+            late += first.merged().iter().filter(|e| e.space() == CORE_SPACE && e.kind() == PARAM_VALUE && e.u32_at(16) == 5 && e.time() == 40).count();
             let mut gain = 1.0;
             // SAFETY: a live audio half, its block done, and a place to write.
             let slot = unsafe { crate::rust_core_audio_lane_gain(if b < 150 { a1 } else { a2 }, 0, &mut gain) };
@@ -1227,6 +1302,9 @@ mod tests {
         assert!(taps > 0 && next_id > 0, "the tap and the notes ran");
         assert_eq!(ALLOCATIONS.load(Relaxed), 0);
         assert!(moved, "the lane moved the gain");
+        // Six blocks are a panic's, which drops what comes with it.
+        assert_eq!(late, 300 - 4 - 6, "each block's point for all notes came four blocks late, at its sample, through the change of plan");
+        assert!(w.sorted.get(), "each step's events in time order");
         // SAFETY: made above, freed once, each run before its notes and audio.
         unsafe {
             for (n, a, r) in [(n1, a1, r1), (n2, a2, r2)] {
@@ -1379,7 +1457,7 @@ mod tests {
     #[test]
     fn cost_budget() {
         const STEPS: usize = 8;
-        let w = World { sent: Vec::new(), clock: Cell::new(1_000_000) };
+        let w = World { sent: Vec::new(), clock: Cell::new(1_000_000), sorted: Cell::new(true) };
         let activity: [Activity; STEPS] = std::array::from_fn(|_| Activity::default());
         for a in &activity {
             a.rest.set(-1.0);

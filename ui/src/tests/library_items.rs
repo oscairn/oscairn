@@ -46,7 +46,7 @@ fn the_menu_is_by_kind_and_ownership() {
     r.c.show_page(1);
     r.settle();
     let sound = options_for(&mut r, "Soft Felt");
-    assert_eq!(sound.iter().map(|m| m.0.as_str()).collect::<Vec<_>>()[..3], ["New part", "Audition", "Add to favorites"]);
+    assert_eq!(sound.iter().map(|m| m.0.as_str()).collect::<Vec<_>>()[..4], ["New part", "New Performance", "Audition", "Add to favorites"]);
     // An item indexed in place or whose type's package is gone: read only, and not exported or deleted in place.
     let mut items = library();
     items[3].read_only = true;

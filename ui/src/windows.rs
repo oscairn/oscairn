@@ -389,7 +389,7 @@ mod tests {
             assert_eq!((window_of(*first), app_of(*first)), (i + 1, Some(*app)), "{app}");
         }
         // The Performance app's screens all share its window.
-        for screen in [Screen::Part, Screen::Chain, Screen::Sounds, Screen::Params, Screen::Scene, Screen::Parts, Screen::Mixer, Screen::Controls, Screen::Routing, Screen::Panel] {
+        for screen in [Screen::Chain, Screen::Sounds, Screen::Params, Screen::Scene, Screen::Parts, Screen::Mixer, Screen::Controls, Screen::Routing, Screen::Panel] {
             assert_eq!(window_of(screen), 1, "{screen:?}");
         }
     }

@@ -143,13 +143,17 @@ fn only_a_named_device_plays_its_own_parts() {
 
 #[test]
 fn the_part_screen_offers_it_where_the_profile_does() {
-    let s = Screen::new();
-    let mut part = super::part::part_screen(&s, &super::part::part_graph(), 10);
-    let labels = |ui: &Shell| ui.global::<crate::PartState>().get_rows().iter().map(|r| r.label.to_string()).collect::<Vec<_>>();
-    assert!(labels(&s.ui).contains(&"Keyboard".to_string()));
+    let graph = super::part::part_graph();
+    // The layout file shows the button by this fact (parameter 96).
+    let offered = |part: &crate::part::Screen| part.page().1.into_iter().find(|v| v.0 == 96).map(|v| v.1);
+    let mut part = super::part::part_screen(&graph, 10);
+    assert_eq!(offered(&part), Some(1.));
     part.keys = false;
-    part.graph(&super::part::part_graph());
-    assert!(!labels(&s.ui).contains(&"Keyboard".to_string()), "hidden when onScreenKeyboard is false");
+    assert_eq!(offered(&part), Some(0.), "hidden when onScreenKeyboard is false");
+    assert_eq!(offered(&super::part::part_screen(&graph, 12)), Some(0.), "a bus has no notes to play");
+    let layout: serde_json::Value = serde_json::from_str(crate::part::PAGE_LAYOUT).unwrap();
+    let button = layout["pages"].as_array().unwrap().iter().flat_map(|p| p["elements"].as_array().unwrap()).find(|e| e["parameter"]["id"] == 17).unwrap();
+    assert_eq!(button["visible"], json!({"parameter": {"id": 96}, "value": 1}));
     assert!(!crate::profile::Profile::load(Some("fantom-07")).unwrap().on_screen_keyboard);
     assert!(crate::profile::Profile::load(None).unwrap().on_screen_keyboard);
     assert!(!crate::profile::Profile::parse(r#"{"format":"oscairn.profile","controls":[{"kind":"keys","role":"notes"}]}"#).unwrap().on_screen_keyboard);

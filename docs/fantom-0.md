@@ -905,12 +905,18 @@ key exists yet, so put yours in `/home/root/oscairn-boot/update-keys/<name>.pub`
 
 ```sh
 cd /home/root/oscairn-current
+./oscairn-fantom-update look                 # is there a newer update on a mounted USB drive?
 ./oscairn-fantom-update usb                  # the newest update on a mounted USB drive
 ./oscairn-fantom-update install FILE         # or this one; --older for one not newer than what runs
 ./oscairn-fantom-update check                # is there a newer release? download installs it
 ./oscairn-fantom-update status               # what runs, what is tried next, how the last one went
 ./oscairn-fantom-update previous             # back to the bundle before, at the next power-on
 ```
+
+Settings › Update does the same without a shell (all but `install` and `--older`): the engine's chroot reaches
+neither the other bundles nor the boot folder, so `oscairn-fantom-start` starts `oscairn-fantom-update serve`
+outside it, which takes the page's words through the pipe `var/oscairn/run/update` at the lowest CPU and drive
+priority, and `oscairn-fantom-stop` ends it. Its log is `var/oscairn/log/update.log`.
 
 Oscairn plays on meanwhile, and nothing changes until the next power-on, which tries the new bundle and
 goes back to the old one if it does not start or does not keep running for a minute. The old bundle
@@ -959,7 +965,7 @@ content as the old one's.
 
 ### The data folder outside the bundle
 
-`start-chroot.sh` mounts the folder that `/home/root/oscairn-boot/data-folder` names as the bundle's
+`start-chroot.sh` mounts the folder that `/home/root/oscairn-boot/userdata` names as the bundle's
 data folder, and `stop-chroot.sh` unmounts it first; then every bundle uses the one folder and an update
 copies nothing. Not yet done on a unit. The [USB installer](devices/roland-fantom-0/usb-install.md) sets this up, on
 a fresh unit and over an existing install. By hand, the move, once, with Oscairn stopped (`oscairn-fantom-stop --panel`,
@@ -969,13 +975,13 @@ which unmounts everything), on a bundle whose `start-chroot.sh` knows the file:
 cd /home/root && in=oscairn-current/root/.local/share/oscairn
 rmdir oscairn-data                      # fails, and stop there, if it is not empty
 mv $in oscairn-data && mkdir $in        # a rename in one file system: no copy, no room needed
-echo /home/root/oscairn-data > oscairn-boot/data-folder && sync
+echo /home/root/oscairn-data > oscairn-boot/userdata && sync
 ```
 
 Power-cycle and check that the Performances and libraries are there. To go back: stop Oscairn the same way,
-remove `data-folder`, `rmdir $in` and move `oscairn-data` back to `$in`. With the mount in place never
+remove `userdata`, `rmdir $in` and move `oscairn-data` back to `$in`. With the mount in place never
 delete a bundle's folder by hand without `./stop-chroot.sh` first: the delete would go through the mount
-into the content. A bundle whose own data folder holds content does not start while `data-folder` is there.
+into the content. A bundle whose own data folder holds content does not start while `userdata` is there.
 
 ### Bringing up a fresh unit
 
@@ -1284,7 +1290,7 @@ finds its place again after garbage or a lost byte, and messages split across re
 Each message is decoded through the **panel map** and handed to the engine, which plays the
 control it names through the controller-mapping layer a MIDI controller's controls go through
 (`Session::controllerControl`, RFC 0011's instant controls): analog controls are positions with
-pickup, encoders step from the current value, switches toggle on each press. A pad (`pad:N`)
+pickup, encoders step from the current value (a stepped parameter a whole step a detent, #929), switches toggle on each press. A pad (`pad:N`)
 plays through the Performance's pad map, on the control thread, at full velocity unless its
 assignment sets one: the panel's pads have none. An analog control's chatter (the map's
 `analogDeadband`: the same value again, or a turn back of that many steps or fewer, short of
@@ -1335,7 +1341,7 @@ Linux from `argv[0]` against the working directory, so the app started by its ba
 machine's path compiled in as the last resort. It now reads Linux's own record of it
 (`/proc/self/exe`, [executable.rs](../hosts/common/rust/src/executable.rs)), which in the chroot is
 `/usr/bin/Oscairn`, so it finds `/usr/bin/oscairn-engine` and `/usr/lib/clap` however it is
-started (`executable_file.rs` in `common-rust-differential` starts a program by its bare name from `/`). The start script
+started (`executable_file.rs` in `engine-shell-rust` starts a program by its bare name from `/`). The start script
 still gives the full path and `--plugins /usr/lib/clap`.
 
 ### The map

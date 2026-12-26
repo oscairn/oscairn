@@ -5,7 +5,7 @@
 // (part.slint's Part, which the shell lays in the area this leaves: content-x, content-y, content-width and
 // content-height); this component draws the row and the sidebar.
 
-import { Theme, TabBar, TabLabel, Field, Cursor, FitText, Button, Section } from "theme.slint";
+import { Theme, TabBar, TabLabel, Field, Cursor, FitText, Button, Section, SectionStyle } from "theme.slint";
 import { Row, ScrollBar, SettingData, PartState } from "part.slint";
 
 // Where a sidebar line is in the view: its line (counted from the view's first), and for bubbles its place along it,
@@ -330,6 +330,10 @@ export component Library inherits Rectangle {
         y: root.content-y;
         width: root.side-width;
         height: root.side-height;
+        // It cuts what it holds, its joined line too: its own border instead.
+        divider: false;
+        border-width: Theme.sections == SectionStyle.joined ? Theme.hair : Theme.edge-width;
+        border-color: Theme.sections == SectionStyle.joined ? Theme.joined-edge : Theme.edge-color;
         clip: true;
         for text[i] in PartState.info: FitText {
             x: Theme.pad;
@@ -365,8 +369,9 @@ export component Library inherits Rectangle {
     Rectangle {
         x: Theme.margin;
         y: root.content-y;
-        width: root.side-width;
-        height: root.side-height;
+        // A hair past the right and bottom, where a joined section's last line is.
+        width: root.side-width + Theme.hair;
+        height: root.side-height + Theme.hair;
         clip: true;
         for row[i] in LibraryState.side-rows: Rectangle {
             property <SideGeo> geo: LibraryState.side-geo[i];

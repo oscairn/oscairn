@@ -12,6 +12,7 @@
 use super::assignments::AssignmentOverride;
 use super::controls::{part_nodes, same_macros, Macro};
 use super::item_choice::{ChoiceStep, StoredChoice};
+use super::morph::MorphEdit;
 use super::{ChangeKind, MusicalKey, OffMode, PadMap, Part, Scene, Session, SplitKind, Wire, WireKind, WireOwner};
 use oscairn_engine_core::graph::{Hosted, Mapping};
 use std::collections::{BTreeMap, BTreeSet};
@@ -49,12 +50,22 @@ pub(super) struct Model {
     item_choices: BTreeMap<u32, Vec<StoredChoice>>, // RFC 0052
 }
 
+/// The parts, their wires and the plugins off as last saved or opened: what a page's edited marks differ from (#531). Without
+/// the nodes a Model holds, so it keeps no plugin loaded.
+#[derive(Clone, Default)]
+pub struct SavedGraph {
+    pub parts: Vec<Part>,
+    pub wires: Vec<Wire>,
+    pub disabled: BTreeSet<u32>,
+}
+
 #[derive(Clone, Copy)]
 pub(super) struct ParameterChange {
     node: u32,
     param: u32,
     from: f64,
     to: f64,
+    morph: Option<MorphEdit>, // the version of a morph it set, or both
 }
 
 /// One step: a model step (before and after), or a parameter step, or several values of one request.
@@ -69,6 +80,7 @@ pub(super) struct Step {
     param: u32,
     from: f64,
     to: f64,
+    morph: Option<MorphEdit>,
     changes: Vec<ParameterChange>, // undone last to first
     choice: Option<Arc<ChoiceStep>>, // else an item picker's choice (RFC 0052)
     pub(super) serial: u64,        // the state it leaves (Session::state)
@@ -76,7 +88,7 @@ pub(super) struct Step {
 
 impl Step {
     fn new(label: String, key: String) -> Step {
-        Step { label, key, when: Instant::now(), before: None, after: None, node: 0, param: 0, from: 0.0, to: 0.0, changes: Vec::new(), choice: None, serial: 0 }
+        Step { label, key, when: Instant::now(), before: None, after: None, node: 0, param: 0, from: 0.0, to: 0.0, morph: None, changes: Vec::new(), choice: None, serial: 0 }
     }
 
     pub(super) fn held_paths(&self, into: &mut BTreeSet<String>) {
@@ -87,6 +99,14 @@ impl Step {
                 }
             }
         }
+    }
+}
+
+/// A later edit of the same parameter in one step: the first one's before, the last one's after.
+fn merge_morph(first: &mut Option<MorphEdit>, last: Option<MorphEdit>) {
+    match (first, last) {
+        (Some(first), Some(last)) => first.to = last.to,
+        (first, last) => *first = first.or(last),
     }
 }
 
@@ -278,6 +298,15 @@ impl Session {
         self.serial += 1;
         (self.floor, self.saved) = (self.serial, self.serial);
         self.baseline = Some(Arc::new(self.model()));
+        self.keep_saved_graph();
+    }
+
+    fn keep_saved_graph(&mut self) {
+        self.saved_graph = SavedGraph { parts: self.parts.clone(), wires: self.wires.clone(), disabled: self.disabled.clone() };
+    }
+    /// The graph as last saved or opened.
+    pub fn saved_graph(&self) -> &SavedGraph {
+        &self.saved_graph
     }
 
     /// Session::state: the serial of what is there now, the last step's, or the floor with none left to undo.
@@ -297,6 +326,7 @@ impl Session {
         self.record();
         self.saved = self.state();
         self.mergeable = false;
+        self.keep_saved_graph();
         self.saved_in_audition();
     }
 
@@ -316,6 +346,17 @@ impl Session {
         self.baseline = Some(Arc::new(self.model()));
     }
 
+    /// A morph's version copied over the other (morph.rs): what each parameter was and is, as one step.
+    pub(super) fn push_morph_copy(&mut self, label: &str, changes: Vec<(u32, u32, f64, f64, MorphEdit)>) {
+        let mut step = Step::new(label.to_owned(), String::new());
+        step.changes = changes.into_iter().map(|(node, param, from, to, morph)| ParameterChange { node, param, from, to, morph: Some(morph) }).collect();
+        self.push(step);
+        let nodes: BTreeSet<u32> = self.undo.last().map(|s| s.changes.iter().map(|c| c.node).collect()).unwrap_or_default();
+        for node in nodes {
+            self.mark_edited_node(node);
+        }
+    }
+
     /// Session::push: a step, merged into the last when they change the same thing within the merge window.
     fn push(&mut self, mut step: Step) {
         step.when = Instant::now();
@@ -327,9 +368,11 @@ impl Session {
                     } else if !step.changes.is_empty() {
                         for (l, c) in last.changes.iter_mut().zip(&step.changes) {
                             l.to = c.to; // the same values, in the same order
+                            merge_morph(&mut l.morph, c.morph);
                         }
                     } else {
                         last.to = step.to;
+                        merge_morph(&mut last.morph, step.morph);
                     }
                     last.when = step.when;
                     self.serial += 1;
@@ -374,16 +417,21 @@ impl Session {
             if self.grouping == 0 {
                 self.record(); // an edit waiting for its step comes first (beginStep did, in a group)
             }
+            let morph = self.edit_morph(node, param, before, applied);
+            if let Some(e) = morph {
+                self.note_written(node, param);
+                self.morph_edited(e.from.is_some() != e.to.is_some())?;
+            }
             let name = self.find_parameter(node, param).map_or_else(|_| param.to_string(), |p| p.name.to_string_lossy().into_owned());
             let label = self.nodes.get(&node).map_or(String::new(), |n| format!("{n} ")) + &name;
             if self.grouping > 0 {
                 if self.grouped.is_empty() {
                     self.group_label = label;
                 }
-                self.grouped.push(ParameterChange { node, param, from: before, to: applied });
+                self.grouped.push(ParameterChange { node, param, from: before, to: applied, morph });
             } else {
                 let mut step = Step::new(label, format!("param:{node}:{param}"));
-                (step.node, step.param, step.from, step.to) = (node, param, before, applied);
+                (step.node, step.param, step.from, step.to, step.morph) = (node, param, before, applied, morph);
                 self.push(step);
             }
             self.mark_edited_node(node);
@@ -445,7 +493,7 @@ impl Session {
             [] => return,
             [c] => {
                 let mut step = Step::new(std::mem::take(&mut self.group_label), format!("param:{}:{}", c.node, c.param));
-                (step.node, step.param, step.from, step.to) = (c.node, c.param, c.from, c.to);
+                (step.node, step.param, step.from, step.to, step.morph) = (c.node, c.param, c.from, c.to, c.morph);
                 step
             }
             _ => {
@@ -481,11 +529,11 @@ impl Session {
         } else if !step.changes.is_empty() {
             for c in step.changes.iter().rev() {
                 if self.graph.contains(c.node) {
-                    self.apply_parameter(c.node, c.param, c.from)?;
+                    self.step_parameter(c.node, c.param, c.from, c.morph.map(|m| (m.control, m.from)))?;
                 }
             }
         } else if self.graph.contains(step.node) {
-            self.apply_parameter(step.node, step.param, step.from)?;
+            self.step_parameter(step.node, step.param, step.from, step.morph.map(|m| (m.control, m.from)))?;
         }
         self.redo.push(step);
         Ok(true)
@@ -506,11 +554,11 @@ impl Session {
         } else if !step.changes.is_empty() {
             for c in &step.changes {
                 if self.graph.contains(c.node) {
-                    self.apply_parameter(c.node, c.param, c.to)?;
+                    self.step_parameter(c.node, c.param, c.to, c.morph.map(|m| (m.control, m.to)))?;
                 }
             }
         } else if self.graph.contains(step.node) {
-            self.apply_parameter(step.node, step.param, step.to)?;
+            self.step_parameter(step.node, step.param, step.to, step.morph.map(|m| (m.control, m.to)))?;
         }
         self.undo.push(step);
         Ok(true)

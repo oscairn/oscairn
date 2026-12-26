@@ -122,8 +122,7 @@ fn each_zone_has_its_lane_over_the_keyboard() {
     assert_eq!((sent[0].0.as_str(), &sent[0].1["split"], &sent[0].1["lane"], &sent[0].1["level"], &sent[0].1["pan"]), ("parts.lane", &json!(5), &json!(1), &json!(0.9), &json!(0.1)));
     assert_eq!(sent[0].1["zones"][0]["keys"], json!([47, 127]));
     // On the model: a velocity goes to its lane; the part's own range comes back once it limits, and stays when widened.
-    let s = Screen::new();
-    let mut part = super::part::part_screen(&s, &graph, 10);
+    let mut part = super::part::part_screen(&graph, 10);
     let value = |part: &crate::part::Screen, id: u32| part.page().1.into_iter().find(|v| v.0 == id).map(|v| v.1).unwrap();
     let _ = part.page_set(&[(112, 64.)]);
     assert_eq!(part.out[0].2["zones"][0]["velocities"], json!([64. / 127., 1]));
@@ -216,9 +215,8 @@ fn an_end_is_learned_by_a_tapped_key() {
 // stays off. With nothing remembered (the app restarted) all wake. PART's tile says so.
 #[test]
 fn power_is_the_whole_parts() {
-    let s = Screen::new();
     let mut graph = zoned();
-    let mut part = super::part::part_screen(&s, &graph, 10);
+    let mut part = super::part::part_screen(&graph, 10);
     let power = |part: &mut crate::part::Screen, on: f64| -> Vec<(&'static str, serde_json::Value)> {
         part.out.clear();
         let _ = part.page_set(&[(2, on)]);
@@ -233,7 +231,7 @@ fn power_is_the_whole_parts() {
     }
     part.graph(&graph);
     assert_eq!(power(&mut part, 1.), [enable(1, true), enable(5, true), commit.clone()]);
-    let mut fresh = super::part::part_screen(&s, &graph, 10);
+    let mut fresh = super::part::part_screen(&graph, 10);
     assert_eq!(power(&mut fresh, 1.), [enable(1, true), enable(2, true), enable(5, true), commit]);
     // The column.
     let mut c = Column::default();

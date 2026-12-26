@@ -57,7 +57,8 @@ How (a) works:
 - Backends: Slint's ordinary windowed backend (winit) on macOS and Linux desktops, so the same
   screens run on a computer; for a device, the cargo feature `kms`: winit on Wayland, as the client
   of [the device's compositor](#the-devices-compositor), and `linuxkms` (no seat daemon:
-  `backend-linuxkms-noseat`) straight on the display. `SLINT_BACKEND` picks. (The panel needs no code of the device's in the UI: the engine reads
+  `backend-linuxkms-noseat`) straight on the display. `SLINT_BACKEND` picks. The feature `gpu` adds
+  OpenGL ES to the latter ([On the GPU](#on-the-gpu)). (The panel needs no code of the device's in the UI: the engine reads
   it and counts what it does to lists, below.)
 - CMake: `-DOSCAIRN_UI=ON` builds it with cargo and installs `bin/oscairn-ui`; off by default,
   as the JUCE options are, because cargo downloads its crates on the first build. The device
@@ -70,7 +71,7 @@ How (a) works:
   fontconfig license), and nothing of a GPU or of X.org; the keymaps it reads are `xkeyboard-config`'s
   (MIT), which the option selects too.
   Its crates are the `oscairn-ui-crates` package: every crate `ui/Cargo.lock` and the other
-  locks the image builds from name (`ui/compositor`, `hosts/audio-device`, `core`, the MIDI monitor; 618), each a Buildroot extra download from crates.io checked
+  locks the image builds from name (`ui/compositor`, `hosts/audio-device`, `core`, the MIDI monitor; 634), each a Buildroot extra download from crates.io checked
   against the lock's own checksum in the package's `.hash`, unpacked as a cargo directory source;
   cargo then runs `--offline` (`OSCAIRN_UI_VENDOR`). Buildroot's own cargo vendoring needs a
   downloaded source archive, which `ui/` in this tree is not. The list and hashes come from
@@ -121,7 +122,7 @@ profile, through one shared function; only what is a UI's own is sent by that UI
 | --- | --- | --- |
 | The budget: `budget.set` with `cpu` (the reliability level's share, 0.75 at `instrument`), `memory` (80% of `compute.memory`), `available` (`compute.availableMemory`) and the memory classes (`device`, `system` = `osMemory`, `floor` = `performanceMemory`, `margin` 5%), off when they do not fit | the profile's `reliability` and `compute` | `set_up_session` (hosts/common/rust/src/session_setup.rs), applied by the engine at start with `--device-profile` (hosts/audio/rust) and by the JUCE app to an engine it starts (hosts/standalone/Main.cpp); before, Main.cpp's `started()` alone |
 | The always-available apps: `memory.alwaysAvailable` | the profile's `alwaysAvailable` (default `oscairn.performance`, `oscairn.library`), each at its manifest's `memory.reserve` (the Apps folder, hosts/common/rust/src/app_manifest.rs; no built-in app has a manifest since the JUCE Setlist and Settings apps were removed, #285), or nothing for an app inside the UI, whose memory is `memory.shell`'s (#12) | the same |
-| The device's package repositories: `packages.setDeviceRepositories` | the profile's `repositories`, `hideOfficial` | the same |
+| The device's package repositories: `packages.setDeviceRepositories`; and the most downloads at once, which has no request | the profile's `repositories`: `list`, `hideOfficial`; `downloads` | the same |
 | Capture's buffer: `record.retro` | the configuration folder's `capture` (Settings' choice), else `compute.captureSeconds`, else 120 or 600 s by memory (`read_capture_seconds`, session_setup.rs) | the engine at start; the JUCE app for its own engine (Main.cpp, not for `--snapshot`) |
 | The UI's own memory: `memory.shell` (new) | the UI process's resident memory | each UI, on connecting: the JUCE app with its setup (it was part of `budget.set`'s `system`), the Rust shell (ui/src/shell.rs) |
 | The Performance last open: `performance.reopen` | the engine's own record | the engine itself at its start, not managed nor with `--startup-performance` (hosts/engine/rust/src/main.rs); the UI too (shell.rs), which keeps what an engine that asked already opened |
@@ -159,7 +160,7 @@ the screens' .slint for one). The bar's left side is Home, Back, the open apps (
 Performance's name and scene in a field on Play, where a tap is Save As New; "Keys", "Keys › Insert effects › Chorus",
 "Parts › Mixer" below it), shortened from the left (`… › `), then its last part shrunk to 70% of the type, then cut. Then
 the screen's own actions (the parameter pages' Search, Routing's "+ Plugin", "Parts collapsed" and "Meters", the Mixer's
-strip and send pagers), then Undo, Redo, Save and the rest, then the recording mark, the tempo and the meters. "Reload fresh" (`performance.reload`; asked about first when `performance.info` says there are unsaved edits, the loading chip while it runs, the engine's refusal said as a notice) is menu-only: never a button, it is in "More", which a wide bar shows as a button after its actions; on a panel SHIFT with WRITE (`navigation`'s `reload`) does the same from any screen, unless a question is open. A narrow bar
+strip and send pagers), then Undo, Redo, Save and the rest, then the recording mark, the tempo and the meters. "Reload fresh" (`performance.reload`; asked about first when `performance.info` says there are unsaved edits, the loading chip while it runs, the engine's refusal said as a notice) is menu-only: never a button, it is in "More", which a wide bar shows as a button after its actions; on a panel SHIFT with WRITE (`navigation`'s `reload`) does the same from any screen, unless a question is open. "New Performance" (`performance.new`, issue 921) is menu-only too, on the Performance app's screens and the Library's Performances: an empty Performance in place of the open one, unsaved changes asked about first. A narrow bar
 folds all the actions to icons and then into one "More" before it cuts anything; Back and the recording mark stay. "More" is
 an icon button (the three dots, `ellipsis-vertical.svg`, labeled "More" for accessibility) at the right end of the action
 area, directly left of the meters, in the cursor's same order (after the title); the room it gives up goes to the title.
@@ -209,7 +210,7 @@ scene's setup) the bar also has the screen's actions after the Performance's nam
 "Redo <edit>" (`edit.history`, asked on entering a screen and on each `graph.changed`; `edit.undo`,
 `edit.redo`), "Save" (`library.save`: over a Performance in the library at once, else the name asked
 on the text keyboard; the name on the bar is Save As New) and then the screen's own (`then` in topbar.rs): on Play
-"Scene", "Learn" (where the device has knobs to learn) and, last, "Edit", which opens the Parts list; on the Parts list,
+"Scene", "Learn" (where the device has knobs to learn, or a MIDI input besides its own keys is connected) and, last, "Edit", which opens the Parts list; on the Parts list,
 the Mixer, Controls, Routing and the panel "Play", which goes back to Play. What an action says
 (Saved, the engine's refusal) replaces the Performance's name for four seconds. Without touch the
 bar has a cursor: the third list pane (`move:2`), Tab, or the dial moving up out of the first row of
@@ -328,7 +329,9 @@ normal wait (a fraction of a second to a few seconds; 4 to 20 s for a big one on
   other's), and with an engine that tells no count (an older one). The Setlist slot's and the Library row's bars sweep.
 - **Busy answers** during a load are never errors: reads and steps are asked again as before (after `client::BUSY_RETRY`,
   100 ms, the Library's and the Setlist's alike: the Setlist's refused load stays "opening" meanwhile), and a screen that shows a refusal
-  says "Still opening a Performance. Try again in a moment." (`client::refusal`), not the engine's text. An edit refused during a
+  says "Still opening a Performance. Try again in a moment." (`client::refusal`), not the engine's text. What the UI asks by
+  itself says nothing: what it asks on connecting (its memory, `performance.reopen`, the Performance, the counts, the setlists)
+  while the engine still opens the last Performance is asked again on `engine.busy`, or for the Library's reads after 500 ms. An edit refused during a
   load is not retried: it would land on the Performance that opens next.
 - **The banner** under the bar stays for four cases and says what is happening in plain words, in the danger color so it
   reads as something other than the yellow chip; it takes its own room (the screen starts under it, nothing is hidden) and the
@@ -550,12 +553,15 @@ opened from); Edit, the last action of the top bar, opens the Parts list (below)
   the cursor keys move the cursor (scenes, the knob row, parts). A part opened from Play is the one
   selected: the Performance/part buttons and the bank button are stops of the row. Learn is the top
   bar's action where the profile has an assign group of knobs (the JUCE condition, a panel with `row:N`
-  knobs, holds on no profile): `controllers` says which control moved, a part's level (or its M, a
+  knobs, holds on no profile) or a MIDI input besides the built-in keys is connected, whose controls need no
+  profile (#889): `controllers` says which control moved, a part's level (or its M, a
   second stop on each strip while Learn waits), a scene or a knob is the target (`assignments.set`).
 - **The control popup** (`ui/slint/popup.slint`, shell.rs `show_popup`, issue #513): a card over every screen, until 1.5 s after the
   last move, with the name and value of the control (macro) a knob moves; the Start page's "Control popup" turns it off. A knob that has
   not picked the value up yet shows it from its first move (issue #897): the filled handle stays at the value and a hollow one is where
-  the knob is (`controllers`' `waiting`), until they meet.
+  the knob is (`controllers`' `waiting`), until they meet. A control with one parameter target (not a relative one) shows that
+  parameter's own text (`params.text`: Off and On, a choice, 1.2 kHz) in place of a percent, and a stepped one's bar at its step
+  (issue #929): the node's `params.list` once at its `parameterRevision`, then `params.get` and `params.text`, one at a time.
 - **The controls panel** (`play_controls.rs`, issue #513): a cell for each physical control the Performance assigns, and only
   those, in the order of the profile's control groups and then by number: the control's name, what it plays, its value in the
   target's own words and a bar of where that stands. The label is the target's name (a drawbar parameter's own, "16'"), the first
@@ -659,6 +665,14 @@ By scene swaps the rows for a table of every mapping against every scene.
   + Target menu), `params.get` (Now...). The JUCE page sends no `graph.commit` after these, and neither does
   this. Now... is a port of `setRangeToPresent` (the C++ control layer's, since deleted).
 
+- **A morph** between two versions of a part's sound (#497) is a control with a name, a fader and Remove: no + Target, and
+  its row says of which part. It is made on a plugin's page by the top bar's **+ Morph** (`controls.addMorph`), with a
+  layout file and in the generated editor alike. From then on the title says after the plugin's name which version is
+  heard and edited, **Morph A** or **Morph B**, or the place between (**Morph 37%**, followed live by
+  `controls.changed`), and turning a parameter edits that version. The action, now **Morph**, opens a menu whose title
+  says how many parameters differ: Edit A, Edit B, Position (in tenths; the Controls page's fader and an assigned knob go
+  between), Copy A to B, Copy B to A (`controls.copyMorph`) and Remove, which keeps what plays.
+
 ## Routing
 
 `wires.rs`, `routing.rs`, `slint/routing.slint`: the routing page of the JUCE Edit view (PartsView.cpp,
@@ -702,56 +716,32 @@ a panel under it for what is chosen.
 
 ## Part
 
-`part.rs` and `slint/part.slint`: the JUCE Part page (PartsView.cpp, PartsModel.cpp's `partFields`)
-for one part, opened from Play by selecting it (a press on it, a tap on its name) or from the Parts
-list. Back returns to the one it was opened from; Play's Cancel goes to where Play was opened from.
+`part.rs` and `part/page.rs`: one part's settings (PartsModel.cpp's `partFields` in the JUCE app), shown as Part Edit's
+PART page (below), opened from Play by selecting the part (a press on it, a tap on its name), from the Parts list or
+from Routing. Back returns to the one it was opened from. The page is the parameter page's (`params.rs`) over a layout
+file, `layouts/part.json`, and a parameter list the UI makes itself; there is no other list of a part's settings.
 
-- **Settings** (a list with a border cursor, a view of as many rows as fit): Level (dB), Pan, Mute,
-  Solo; for a part that plays notes also "Plays from" (the devices, below), Lowest key, Highest
-  key, Transpose (+-24, as the JUCE slider), and the Sustain, Sostenuto and Soft pedal each: Every
-  pedal, None, or Its devices' pedals (the JUCE page has one setting for sustain and sostenuto
-  together; here the three are apart, as `receive` has them). A bus or an audio part has the first
-  four only. The last row hands over (below). Read only beside it: the sound (the first Instrument,
-  and the library Sound it came from, "edited" when changed), its engine (the plugin), where it
-  plays, its sends with their levels, its insert effects (each chain node but that instrument, "off"
-  when switched off). It shows what fits; the right knob (pane 1) or the panel's arrows scroll it a view at a time.
-- **Without touch:** the left knob (E1) or the dial moves the cursor (E6 scrolls the panel); a press on a value starts
-  changing it (the row turns accent) and the dial then changes it, each step sent at once (level a
-  fiftieth of the fader's travel through the JUCE skew, pan 0.05, keys and transpose a semitone,
-  a pedal one choice); a press or Cancel ends the change. A press on Mute or Solo toggles it. A
-  press on "Plays from" opens the devices list (Any, Built in, All external, All USB, Network, then
-  each input of `session.status`), where a press ticks or unticks (Any clears), as the JUCE menu;
-  Cancel closes it. Cancel otherwise: ends a change, then drops the cursor, then goes back. Keys:
-  Up and Down move the cursor, Left and Right change the value, Return and Escape.
-- **Touch:** a tap on a row is a press; the - and + beside a value step it; Back at the top left.
-- **Requests:** only existing ones. `parts.level` (level and mute), `parts.pan`, `parts.solo`, and
-  `parts.input` for the devices, the first zone's keys and transpose and the `receive` of each
-  pedal, sent with the part's input as `graph.get` gave it and the one setting changed (a zone
-  that passes everything is dropped and the highest key never goes under the lowest, as the JUCE
-  `setZone`; a pedal at `all` is left out, as a save writes it). From the engine: `graph.get`
-  (the shell's), `controls.changed` while Play or Part is shown (one subscription across both),
-  `session.status` once on opening and its notifications (the inputs). A refusal is said and the
-  graph asked again. The engine core's note router delivers each part's pedals by `receive`
-  (`NoteZones::takesPedal`), so the pedal rows are heard.
-- **Also here** (from the JUCE `partFields`): Input channel (any, 1 to 16; "Several channels" is
-  shown, not picked), Lowest and Highest velocity (0 to 127), Notes at once, Reserved notes (within
-  the limit), Priority (0 to 10), Plays to (Main or a bus), MIDI out (a list of the outputs: Off,
-  each output of `session.status`, rules whose output is not connected) and its channel, a Send to
-  each bus (0 removes it), Name (a press opens the on-screen keyboard, `keyboard.rs`), and Remove
-  part (a second press removes it and goes back to Play). Requests: `parts.input`, `parts.midiOut`,
-  `parts.output`, `parts.send`, `parts.name`, `parts.remove`. Every edit the engine stages (those
-  and the input, the devices, keys, transpose and pedals before them) is followed by `graph.commit`,
-  as each JUCE setter commits: before this the Part screen sent `parts.input` alone, which the
-  engine only stages, so those edits were not compiled until something else committed. Level,
-  pan, mute and solo are live and are not committed.
+- **Settings:** the name, power, Mute, Solo, the sound with Load and Save, Insert effects, Level, Pan, the key and
+  velocity ranges (or a lane for each zone), Transpose and Octave, the screen keys and Remove part (a second press
+  removes it); the devices and channel it plays from, its key input, what it receives and its pedals; where it plays to,
+  its sends and MIDI out; its voices and its key. A bus or an audio part leaves out what is for notes.
+- **Without touch:** as every parameter page: the dial walks the settings, a press starts or ends a change, Cancel ends
+  it, then goes back to the column.
+- **Requests:** `parts.level` (level and mute), `parts.pan`, `parts.solo`, and `parts.input` for the devices, channel,
+  keys, transpose, velocities, voices and the `receive` of each class, sent with the part's input as `graph.get` gave it
+  and the one setting changed (a zone that passes everything is dropped and the highest key never goes under the
+  lowest, as the JUCE `setZone`; a class at `all` is left out, as a save writes it); `parts.lane`, `parts.midiOut`,
+  `parts.output`, `parts.send`, `parts.name`, `parts.remove`, `wires.enable`, `graph.enable` and `harmony.set`. What the
+  engine stages is followed by `graph.commit`; level, pan, mute and solo are live and are not. From the engine:
+  `graph.get`, `controls.changed`, `session.status` (the inputs and outputs) and `harmony.get`. A refusal is said and the
+  graph asked again.
+- **Edited marks:** a setting that differs from the Performance as last saved or opened has the parameter pages' edited
+  mark. The reference is `graph.get` with `saved`, asked as the page opens and whenever the graph is; the sound is marked
+  by the part's `from.modified`. A part added since the save has no reference and no marks but the sound's.
 - **Key** (the JUCE app had no control for it; RFC 0033, `harmony.get` and `harmony.set`, asked on
   opening): the part follows the Performance's key (shown named, "Performance's (D Minor)") or has a
-  root of its own, the dial stepping from "Performance's" through C to B; with a key of its own a
-  Scale row steps through the scales' names (a scale with no name shows as "Custom (0 2 7)"). Each step
-  is `harmony.set` with the part, then `graph.commit`.
-- **Still handed over:** nothing in this screen: the handover row is gone. Not yet built here (the
-  checklist is ui/PERFORMANCE-APP.md): splits and lanes, scenes editing, the knob row and Learn,
-  Controls, Mixer and Routing (the Parts list has their buttons, disabled, saying so).
+  root of its own; with a key of its own a Scale list has the scales' names (a scale with no name shows as
+  "Custom (0 2 7)"). Each is `harmony.set` with the part, then `graph.commit`.
 
 ### Part Edit (#531)
 
@@ -768,7 +758,7 @@ stripe has the Parts list's chip colors; its dot is filled while it plays. A plu
 line through it, the tile dimmed and "Bypassed · passes through" at the top of its pane; silent off (`silent`) is a
 red square, the tile outlined in the danger color and "Off · silent" there. An engine that sends no `offMode` (main)
 says only `enabled`, and every off plugin is drawn bypassed, which is what it does in a chain. PART and a send show
-the Part screen in the pane, a plugin its parameter page; "+ Add" opens the Add menu. The part opens with PART chosen
+the PART page in the pane, a plugin its parameter page; "+ Add" opens the Add menu. The part opens with PART chosen
 and the dial in its settings; Back goes from the pane to the column (the dial then walks the tiles, the pane
 following, and Confirm goes back in), and from the column to where the part was opened from. The bar's Move up and
 Move down (in More where the bar folds) move the chosen plugin one place along its chain: `parts.move` (with the split
@@ -801,8 +791,8 @@ keeps the margin, and a bar docked to its bottom spans its full width. Tests: `s
 
 ### Insert chain, parameter pages and the sound chooser
 
-Three screens opened from the Part screen's "Insert effects", "Sound" rows and a plugin's
-"Parameters" action, sharing the Part component through `browser.rs` (the list, its cursor and the
+Three screens opened from the PART page's "Insert effects" and "Load sound" and a plugin's
+"Parameters" action, sharing the list component (`slint/part.slint`) through `browser.rs` (the list, its cursor and the
 panel; `Nav` turns an action into a press, a dial step, the right knob or back). Their tests are
 `src/tests/pages.rs` and `shellpages.rs`.
 
@@ -863,7 +853,7 @@ panel; `Nav` turns an action into a press, a dial step, the right knob or back).
   `audition.stop`, and `parts.saveSound` (over its Sound, or new with a name typed). The engine's refusals
   (staged edits, the library busy) are said. As the library pane narrows the list: a Filters row opens
   Favorites and Recent (switches), Library (everything, my own, or an installed library from
-  `library.libraries`) and Tags (those of the matches with their counts, the chosen first, all of the chosen
+  `library.libraries`, those with a Sound alone) and Tags (those of the matches with their counts, the chosen first, all of the chosen
   must match), each change asking `library.query` again with `favorites`, `recent`, `source`, `tags`; a Sound's
   row has its tags and description, "Locked", "Does not fit this device", "Auditioning" and a star, its color as
   the theme puts a row's, and its actions add it to the favorites or take it out (`library.favorite`).
@@ -871,7 +861,7 @@ panel; `Nav` turns an action into a press, a dial step, the right knob or back).
 
 ### Playing keyboard
 
-`src/piano.rs`, opened from the Part screen's "Keyboard" row (not shown where the profile's `onScreenKeyboard` is false). It plays as the input that plays the part (`notes.send` with `input`; the built-in keys when none), keeps the JUCE KeyboardWindow's behaviors (computer keys from middle C, Z and X, Fixed, Sustain, bands per part, the input's held keys lit from `status`'s `heldNotes`, closing with its input) and lays out two octaves and the next C for the touch screen. Without touch: left knob the octave, right knob or dial the cursor over keys then the header buttons, press plays or acts, Cancel drops the cursor then closes. Multi-touch chords on the real display are unverified.
+`src/piano.rs`, opened from the PART page's "Play on the screen keys" (not shown where the profile's `onScreenKeyboard` is false). It plays as the input that plays the part (`notes.send` with `input`; the built-in keys when none), keeps the JUCE KeyboardWindow's behaviors (computer keys from middle C, Z and X, Fixed, Sustain, bands per part, the input's held keys lit from `status`'s `heldNotes`, closing with its input) and lays out two octaves and the next C for the touch screen. Without touch: left knob the octave, right knob or dial the cursor over keys then the header buttons, press plays or acts, Cancel drops the cursor then closes. Multi-touch chords on the real display are unverified.
 
 ### Text entry
 
@@ -940,14 +930,14 @@ window at both placements, a parameter page's name and live value, a layout file
 The Library app (`ui/src/library/`, `ui/slint/library.slint`, `ui/LIBRARY-APP.md` is the checklist, 45 rows) is ported
 whole and **Home's tile opens it** (the JUCE Library app and the `OSCAIRN_UI_LIBRARY=0` fallback to it were removed, #285). All 45 rows are built (43 ticked, 2 n/a). The first cut:
 
-- **The screen** is the shared list screen (`browser.rs`, the Part screen's component) under one row below the top bar: the
+- **The screen** is the shared list screen (`browser.rs`) under one row below the top bar: the
   kinds (Performances, Sounds, Setlists) as the shared tab family in a strip, the search box (a tap or a press asks for the text on the
   keyboard; the text shows in the box; its cross takes it away; the engine's own match narrows the list and the line under it counts
   the matches) and, at the right, the button that shows the panel. Under the row, the **sidebar** at the left (`slint/library.slint`,
-  `src/library/side.rs`: Favorites and Recent, the libraries (All, My own, each installed library with its count), the tags with their
+  `src/library/side.rs`: Favorites and Recent, the libraries (All, then My own and each installed library with its count, where they have an item of the tab's kind or the picker's type), the tags with their
   counts, those of the tab shown only (none of the old tab's while the engine reads the new one), then, folded at first and only when
   there are some, **Templates**: the tags of starting points ("init", "template", the package ID an engine's init Sound is tagged with);
-  one line each, a touch target tall, the chosen ticked, several tags all of which must match; its own scroll bar; its width
+  one line each, a touch target tall, the chosen ticked, one tag at a time, the others staying to be chosen in its place (#923); its own scroll bar; its width
   `Theme.sidebar-share`, 29% of the content) and the items at the right: name ("Untitled" without one), tags, "Locked",
   "Auditioning", at the trailing end a warning icon (the engine's `unfit`: the Performance does not fit this device; the reason is the
   panel's, the line under the list's and the row's accessible label; the list answer has no finer level and no missing plugins) and
@@ -982,7 +972,9 @@ whole and **Home's tile opens it** (the JUCE Library app and the `OSCAIRN_UI_LIB
   `budget.estimate`, `performance.prepare` when it fits beside the open one, `library.load`. The engine answers every
   other request as busy (-32009) while one of them runs, so each step is asked again after 100 ms; the line under the list
   says "Opening X... N s", the row says "Opening", the top bar shows "Loading X" (see "Waits" below), and the screen keeps
-  answering the dial. A Performance chosen meanwhile waits and replaces any waiting.
+  answering the dial. A Performance chosen meanwhile waits and replaces any waiting. A new one ("New Performance" in the top
+  bar's "More", or in a Sound's menu for one part that plays it) is the same question, then `performance.new`; asked for from
+  another screen, how it ended is said on the top bar. The question left by going to another screen is as canceled.
 - **A question over the screen** (`notice.rs`, `slint/notice.slint`): the JUCE app's alert window as a title, a wrapping
   message and buttons down a panel; the border cursor starts nowhere, a press chooses, Cancel closes with no choice.
   A choice that must not be made by a press (`Notice::hold`, erasing everything) is held for three seconds instead, by a finger, Enter or the panel's
@@ -1240,6 +1232,27 @@ by the same option as the UI.
 `cargo test` in `ui/compositor` runs real Wayland clients against it with memory as the display (on Linux;
 elsewhere only the painting and the messages are tested). `os/build.sh test` starts a second program on a
 QEMU image and checks that it shows below the top bar and that the UI comes back.
+
+## On the GPU
+
+A board whose GPU has a driver in Mesa and the mainline kernel can draw the UI with it (#911): RK3588
+(Mali-G610, `panthor`), Raspberry Pi 5 (`v3d`), i.MX 8M (`etnaviv`), x86. No profile asks for it yet, and it
+has run on no such board: only in QEMU on 2026-12-25, whose virtual display has no GPU driver, so that OpenGL is refused and
+the session goes back to software (with the refusal taken out for the test, it drew Home through OpenGL).
+
+- **In the image only where the profile says so.** `"gpu": true` on the profile's first screen needs
+  `BR2_PACKAGE_OSCAIRN_UI_GPU` (CMake's `OSCAIRN_UI_GPU`, the cargo feature `gpu`) with Mesa's GBM, EGL and
+  OpenGL ES, and the GPU's drivers in Mesa and the kernel. Without it the program has no OpenGL and links no `libgbm`, and
+  `os/scripts/check-image-profile.py` fails an image where the two disagree. A FANTOM-0 build with it is refused.
+- **How it runs.** The session starts the UI straight on the display with `SLINT_BACKEND=linuxkms-femtovg`:
+  Slint's KMS backend, drawing with FemtoVG over OpenGL ES 2.
+- **The way back to software.** No GPU driver, an error or a crash in it, or no first frame within 8 seconds ends the
+  UI; after any end but a clean one the session starts it in the compositor, drawn in software, until the
+  session starts again. OpenGL drawn on the CPU (llvmpipe) counts as no GPU. By hand, `SLINT_BACKEND=linuxkms` goes on to the software
+  renderer in the same process when OpenGL does not start.
+- **The compositor** takes pictures in shared memory only, so under it the UI draws in software in a GPU build too. While the
+  UI is on the GPU there is no compositor, and an app that draws a window has nowhere to show it, as on
+  a FANTOM. An app is never given the shell's KMS backend (`ui/src/apps/host.rs`, `given`).
 
 ## On a device: the run recipe (not yet run on a unit)
 

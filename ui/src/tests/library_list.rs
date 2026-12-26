@@ -44,7 +44,7 @@ fn search_narrows_by_what_is_typed() {
 }
 
 // The sidebar's choices make the query: Favorites and Recent switches that ask again, the library (All, my own or an
-// installed one, with its count), the tags with their counts (the chosen first), all chosen must match, and a library gone
+// installed one, with its count), the tags with their counts, one chosen at a time, and a library gone
 // while chosen is let go.
 #[test]
 fn the_sidebar_makes_the_query() {
@@ -66,16 +66,52 @@ fn the_sidebar_makes_the_query() {
     assert!(r.e.methods().contains(&"library.libraries".to_string()), "which libraries are installed is asked again");
     assert_eq!(r.side().iter().filter(|x| x.on).map(|x| x.label.to_string()).collect::<Vec<_>>(), ["A Friend's"]);
     r.pick("All");
-    // Tags: counted over the matches, the chosen first.
+    // Tags: counted over all the tab lists, whichever is chosen (#923).
     assert_eq!(r.side().iter().find(|x| x.label == "warm").unwrap().value, "2");
     r.pick("strings");
     r.pick("warm");
-    assert_eq!(r.e.called("library.query").last().unwrap(), &json!({"kind": "performance", "limit": 1000, "tags": ["strings", "warm"]}));
-    assert_eq!(r.side_labels()[7..9], ["strings", "warm"]);
-    assert_eq!(r.side().iter().find(|x| x.label == "warm").unwrap().value, "✓ 1");
-    assert_eq!(labels(r.ui()), ["Evening Strings"]);
+    assert_eq!(r.e.called("library.query").last().unwrap(), &json!({"kind": "performance", "limit": 1000, "tags": ["warm"]}));
+    assert_eq!(r.side().iter().find(|x| x.label == "warm").unwrap().value, "✓ 2");
+    assert_eq!(labels(r.ui()), ["Brass Corner", "Evening Strings"]);
     r.pick("warm");
-    assert_eq!(r.e.called("library.query").last().unwrap(), &json!({"kind": "performance", "limit": 1000, "tags": ["strings"]}), "a tag let go");
+    assert_eq!(r.e.called("library.query").last().unwrap(), &json!({"kind": "performance", "limit": 1000}), "a tag let go");
+}
+
+// A tag chosen leaves every tag of the tab in its place with its count, itself ticked, so the next is one tap away, one that no
+// item shares with it too (#923). The library chosen still narrows them, and what the engine was too busy to answer is asked again.
+#[test]
+fn a_tag_chosen_leaves_the_others_to_choose() {
+    let mut r = Rig::new(library());
+    let tags = |r: &Rig| -> Vec<(String, String)> { r.side().iter().skip_while(|x| x.label != "Tags").skip(1).map(|x| (x.label.to_string(), x.value.replace("✓ ", ""))).collect() };
+    let ticked = |r: &Rig| -> Vec<String> { r.side().iter().skip_while(|x| x.label != "Tags").filter(|x| x.on).map(|x| x.label.to_string()).collect() };
+    let all = tags(&r);
+    assert_eq!(all.iter().map(|t| t.0.as_str()).collect::<Vec<_>>(), ["warm", "brass", "strings", "choir", "pad"]);
+    for (tag, items) in [("brass", vec!["Brass Corner"]), ("choir", vec!["Glass Choir"]), ("warm", vec!["Brass Corner", "Evening Strings"])] {
+        r.pick(tag);
+        assert_eq!((tags(&r), ticked(&r)), (all.clone(), vec![tag.to_string()]), "{tag} chosen");
+        assert_eq!(labels(r.ui()), items, "{tag}: its own items, not those of the one before");
+    }
+    r.e.items.push(stored("performance", "p9", "Encore").tags(&["fresh"]));
+    r.e.busy = 1; // the tags' question refused, the list's not
+    r.pick("brass");
+    r.later_all();
+    assert!(tags(&r).contains(&("fresh".into(), "1".into())), "asked again, the new item's tag is there: {:?}", tags(&r));
+    assert_eq!(ticked(&r), ["brass"]);
+    r.e.items.pop();
+    r.e.busy = 2; // both
+    r.pick("choir");
+    r.later_all();
+    assert_eq!((tags(&r), ticked(&r), labels(r.ui())), (all, vec!["choir".to_string()], vec!["Glass Choir".to_string()]), "both asked again");
+    r.pick("A Friend's");
+    let friends: Vec<String> = r.e.items.iter().filter(|i| i.library == "friend" && i.kind == "performance").flat_map(|i| i.tags.clone()).collect();
+    assert_eq!(tags(&r).into_iter().map(|t| t.0).filter(|t| t != "No tags").collect::<Vec<_>>(), friends, "the library's own");
+    r.pick("All");
+    r.c.show_page(1);
+    r.settle();
+    r.pick("keys");
+    let mut sounds: Vec<String> = tags(&r).into_iter().map(|t| t.0).collect();
+    sounds.sort();
+    assert_eq!((sounds, ticked(&r)), (["keys", "warm", "woodwind"].map(String::from).to_vec(), vec!["keys".to_string()]), "the Sounds' own");
 }
 
 // A library uninstalled while it was chosen: everything shows (LibraryPane.cpp timerCallback).
@@ -290,6 +326,11 @@ fn items_whose_plugin_is_not_installed_are_listed_grayed() {
     r.act(Action::Confirm(None));
     assert_eq!(labels(r.ui()), ["Old", "Old Organ"]);
     assert_eq!(footer(r.ui()).1, "Inactive items 1–2 of 2");
+    let organ = |r: &Rig| r.side().iter().skip_while(|x| x.label != "Tags").skip(1).map(|x| (x.label.to_string(), x.value.to_string())).collect::<Vec<_>>();
+    assert_eq!(organ(&r), [("organ".to_string(), "2".to_string())]);
+    r.pick("organ");
+    assert_eq!(organ(&r), [("organ".to_string(), "✓ 2".to_string())], "with a tag chosen too the tags are the inactive items' alone (#923)");
+    r.pick("organ");
     for row in rows(r.ui()) {
         assert!(row.off, "grayed");
         assert_eq!((row.value.as_str(), row.accessible.to_string()), ("Needs the plugin, not installed  ·  organ", format!("{}, Needs the plugin, not installed", row.label)));
@@ -297,6 +338,7 @@ fn items_whose_plugin_is_not_installed_are_listed_grayed() {
     let organ = r.side().into_iter().find(|s| s.label == "organ").expect("the items' tag");
     assert_eq!(organ.value, "2", "the tags count the inactive items alone");
     assert!(!r.side_labels().contains(&"warm".to_string()), "and the other kinds' tags are not there");
+    assert!(r.side_labels().contains(&"A Friend's".to_string()) && !r.side_labels().contains(&"My own".to_string()), "nor a library without one: {:?}", r.side_labels());
     // A press opens nothing: the menu, whose edits are off.
     r.e.calls.clear();
     r.act(Action::Arrow { dx: 0, dy: 1 });

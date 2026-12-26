@@ -48,6 +48,7 @@ pub(super) struct Auditioning {
     redo: Vec<undo::Step>,
     floor: u64,
     saved: u64,
+    saved_graph: undo::SavedGraph,
     info: PerformanceInfo,
     root: Option<String>,
     opened: bool,
@@ -88,6 +89,7 @@ impl Session {
     pub(super) fn saved_in_audition(&mut self) {
         if let Some(a) = self.audition.as_mut().filter(|a| a.what.kind == "sound" || a.info.id == self.performance.info.id) {
             a.saved = u64::MAX;
+            a.saved_graph = self.saved_graph.clone(); // what its files hold now
         }
     }
 
@@ -150,6 +152,7 @@ impl Session {
             redo: self.redo.clone(),
             floor: self.floor,
             saved: self.saved,
+            saved_graph: self.saved_graph.clone(),
             info: self.performance.info.clone(),
             root: self.performance.open_root.clone(),
             opened: self.performance.opened,
@@ -290,6 +293,7 @@ impl Session {
         self.redo = a.redo;
         self.floor = a.floor;
         self.saved = a.saved;
+        self.saved_graph = a.saved_graph;
         self.mergeable = false;
         if a.what.kind == "performance" {
             self.performance.info = a.info;

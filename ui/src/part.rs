@@ -1,43 +1,19 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! The Part screen: the settings of one part, as the JUCE Part page (hosts/standalone/PartsView.cpp,
-//! PartsModel.cpp's partFields) has them for the stage, on the shell. Opened from Play by selecting
-//! a part. A list of settings (level, pan, mute, solo, which devices play it, its key range and
-//! transpose, and the sustain, sostenuto and soft pedals each: every pedal, none or its devices')
-//! with a border cursor, and what the part is made of beside it, read only: its sound and engine,
-//! where it plays and its sends, its insert effects.
-//!
-//! Without touch: the left knob (pane 0) or the dial moves the cursor; a press on a value starts changing it,
-//! after which the dial changes it (each step is sent, as the JUCE sliders send each move) and a
-//! press or Cancel ends that; a press on mute or solo toggles it; on "Plays from" opens the list of
-//! devices, where a press ticks one; Cancel closes the list, then drops the cursor, then goes back.
-//! The right knob (pane 1) scrolls the read-only panel when it holds more than fits, a view at a
-//! time, with the same cursor. Touch: a tap does what a press does, - and + step a value, and the
-//! panel's arrows scroll it.
+//! One part's settings, what Part Edit's PART page (part/page.rs, #531) shows and edits: the mixer's, which devices play
+//! it, its key range and transpose, what it receives, where it plays to, its voices and its key.
 //!
 //! Everything is read from `graph.get` (asked by the shell on each `graph.changed`), the levels and
 //! mutes that move live from `controls.changed` and the inputs from `session.status`. Edits are
 //! `parts.level`, `parts.pan`, `parts.solo` and `parts.input` (the part's own input as `graph.get`
-//! gives it with the one setting changed, as the JUCE page's editInput does).
+//! gives it with the one setting changed), `parts.midiOut`, `parts.output`, `parts.send`, `parts.lane`,
+//! `parts.name` and `parts.remove`, each followed by `graph.commit`.
 //!
-//! Also here, as the JUCE page's partFields list them: the name (a press opens the on-screen
-//! keyboard), where the part plays to (Main or a bus), the input channel, the velocities, notes at
-//! once, reserved notes, priority, MIDI out (a list of the outputs, and its channel), a send per
-//! bus, and Remove part (a second press confirms). Every edit that the engine stages (the input, MIDI
-//! out, output, sends, name, removal) is followed by `graph.commit`, as the JUCE page's setters commit.
-//!
-//! The part's key (RFC 0033; the JUCE app has no control for it): "Key" follows the Performance's (named from
-//! `harmony.get`) or is a root of its own, then "Scale" names its scale; `harmony.set` with the part.
-//!
-//! Not here yet: choosing the sound, the chain's plugins and splits (ui/PERFORMANCE-APP.md, C15 to D12).
+//! The part's key (RFC 0033): "Key" follows the Performance's (named from `harmony.get`) or is a root of its own, then
+//! "Scale" names its scale; `harmony.set` with the part.
 
-use crate::nav::{Action, Cursor};
-use crate::play::{chain_nodes, devices_name, fraction, is_instrument, level_at, note_name};
-use crate::setlist::{update, update_held};
-use crate::{InfoLine, PartState, SettingData, Shell};
+use crate::play::{chain_nodes, devices_name, is_instrument};
 use serde_json::{json, Value};
-use slint::{ComponentHandle, ModelRc, VecModel};
 use std::collections::HashMap;
-use std::rc::Rc;
 
 mod page;
 pub use page::LAYOUT as PAGE_LAYOUT;
@@ -47,6 +23,8 @@ pub(crate) use page::{played, sounding};
 pub enum Request {
     /// session.status: the MIDI inputs the devices list offers.
     Status,
+    /// graph.get with `saved`: the Performance as last saved or opened.
+    Saved,
     /// harmony.get: the Performance's key and the names of the scales.
     Harmony,
     /// Any edit: its refusal is said.
@@ -58,8 +36,6 @@ pub type Out = (Request, &'static str, Value);
 #[derive(Debug, PartialEq)]
 pub enum Outcome {
     Stay,
-    /// Cancel with nothing to drop: back to Play.
-    Back,
     /// The part was removed: out of Part Edit, to where it was opened from.
     Removed,
     /// The insert chain, and the sound chooser.
@@ -71,13 +47,10 @@ pub enum Outcome {
     Prompt(String, String),
 }
 
+/// What a press acts on, and the choices.
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Item {
     Name,
-    Sound,
-    Effects,
-    Level,
-    Pan,
     Mute,
     Solo,
     /// The part's note input (its input wires): off, it takes no new notes and held ones end.
@@ -87,21 +60,12 @@ enum Item {
     Output,
     Key,
     Scale,
-    Devices,
     Channel,
-    LowKey,
-    HighKey,
-    LowVelocity,
-    HighVelocity,
-    Transpose,
     MaxNotes,
     Reserve,
     Priority,
     Keyboard,
-    Pedal(usize),
-    MidiOut,
     MidiChannel,
-    Send(u64),
     Remove,
 }
 
@@ -115,10 +79,8 @@ enum Menu {
 /// Notes at once and reserved notes, as the JUCE menus offer them (0: any, none).
 const NOTE_CHOICES: [i64; 14] = [1, 2, 3, 4, 5, 6, 7, 8, 10, 12, 16, 24, 32, 64];
 
-const PEDALS: [&str; 3] = ["sustain", "sostenuto", "soft"];
-const PEDAL_NAMES: [&str; 3] = ["Sustain pedal", "Sostenuto pedal", "Soft pedal"];
-/// A pedal's receive as the file says it and the JUCE page words it.
-const RECEIVE: [(&str, &str); 3] = [("all", "Every pedal"), ("none", "None"), ("own", "Its devices' pedals")];
+/// What a part receives of a class of controls, as the file says it: every device's, none, its own devices'.
+const RECEIVE: [&str; 3] = ["all", "none", "own"];
 const TRANSPOSE: i64 = 24;
 /// The twelve roots, as the pad editor names them.
 const ROOTS: [&str; 12] = ["C", "C♯", "D", "D♯", "E", "F", "F♯", "G", "G♯", "A", "A♯", "B"];
@@ -155,11 +117,11 @@ fn signed(n: i64) -> String {
     }
 }
 
+#[derive(Clone, Default)]
 pub struct Screen {
-    ui: slint::Weak<Shell>,
     graph: Value,
     id: u64,
-    /// The part as graph.get gives it, with the edits made since: successive dial steps build on each other.
+    /// The part as graph.get gives it, with the edits made since: successive steps build on each other.
     part: Value,
     /// session.status's midiInputs and midiOutputs.
     inputs: Vec<Value>,
@@ -167,22 +129,9 @@ pub struct Screen {
     /// harmony.get: the Performance's key (`root`, `scale`, `name`; null until read) and the scales' names.
     perf_key: Value,
     scales: Vec<String>,
-    cursor: Cursor,
-    /// The dial changes the value under the cursor.
-    editing: bool,
-    /// A devices list, open: which, and its own cursor.
-    menu: Option<(Menu, Cursor)>,
     /// Remove part was pressed once: the next press removes it.
     removing: bool,
-    /// The name's keyboard is open.
-    asking: bool,
-    /// This is the screen shown: the chain, sounds and parameter screens share the window's list.
-    active: bool,
-    /// The read-only panel's own cursor: its view turns a page at a time.
-    info_cursor: Cursor,
-    rows: Rc<VecModel<SettingData>>,
-    info: Rc<VecModel<InfoLine>>,
-    /// The profile offers the on-screen playing keyboard (a "Keyboard" row).
+    /// The profile offers the on-screen playing keyboard ("Play on the screen keys").
     pub keys: bool,
     /// What was said last (a refusal), for the PART page too.
     said: String,
@@ -196,20 +145,13 @@ pub struct Screen {
     /// Each part's plugins that played when its power went off: power on brings back those, not the ones already off.
     /// shortcut: kept while the app runs; after a restart power on wakes every plugin. The engine would have to store it.
     asleep: HashMap<u64, Vec<u64>>,
+    /// graph.get's answer with `saved`: what the edited marks differ from; null until read.
+    saved: Value,
     /// Requests for the shell to send.
     pub out: Vec<Out>,
 }
 
 impl Screen {
-    pub fn new(window: &Shell) -> Screen {
-        let rows = Rc::new(VecModel::default());
-        let info = Rc::new(VecModel::default());
-        let state = window.global::<PartState>();
-        state.set_rows(ModelRc::from(rows.clone()));
-        state.set_info(ModelRc::from(info.clone()));
-        Screen { ui: window.as_weak(), graph: Value::Null, id: 0, part: Value::Null, inputs: vec![], outputs: vec![], perf_key: Value::Null, scales: vec![], removing: false, asking: false, active: false, cursor: Cursor::new(0, 1), editing: false, menu: None, info_cursor: Cursor::new(0, 1), rows, info, keys: true, said: String::new(), octave: None, limited: false, asleep: HashMap::new(), out: vec![] }
-    }
-
     /// The input that plays this part, for its keyboard: the first device rule that names a connected
     /// input; else the built-in keys (empty).
     fn keys_input(&self) -> String {
@@ -222,50 +164,18 @@ impl Screen {
         String::new()
     }
 
-    /// The part to show, from the graph already read.
-    /// The cursor is on the first row, at rest: moving up leaves for the top bar's actions.
-    pub fn at_top(&self) -> bool {
-        self.cursor.at == Some(0) && !self.editing && self.menu.is_none()
-    }
-
-    /// The list the part's settings give way to (devices, outputs), named for the bar's title.
-    pub fn menu_name(&self) -> Option<&'static str> {
-        self.menu.map(|(m, _)| if m == Menu::Devices { "Plays from" } else { "MIDI out" })
-    }
-
-    /// Back from anywhere on the screen: a list of devices closes, else the screen goes. What is being
-    /// changed is applied already, so nothing is lost.
-    pub fn back(&mut self) -> Outcome {
-        self.removing = false;
-        self.editing = false;
-        self.cursor = self.cursor.clear();
-        if self.menu.take().is_some() {
-            self.show();
-            return Outcome::Stay;
-        }
-        Outcome::Back
-    }
-
     pub fn open(&mut self, id: u32) {
         self.id = id as u64;
-        self.active = true;
-        self.cursor = Cursor::new(0, 1);
-        self.editing = false;
-        self.menu = None;
         self.removing = false;
-        self.asking = false;
         self.octave = None;
         self.limited = false;
-        self.info_cursor = Cursor::new(0, 1);
         self.say(String::new());
         self.load();
-        self.show();
     }
 
     pub fn graph(&mut self, graph: &Value) {
         self.graph = graph.clone();
         self.load();
-        self.show();
     }
 
     fn load(&mut self) {
@@ -274,14 +184,14 @@ impl Screen {
         self.limited |= (low, high) != (0, 127) || self.velocities() != (0, 127);
     }
 
-    /// controls.changed: this part's level, pan and mute moved live (its level and pan not while the dial has them).
+    /// controls.changed: this part's level, pan and mute moved live.
     pub fn controls(&mut self, params: &Value) {
         if !self.part.is_object() {
             return;
         }
         for c in params["parts"].as_array().into_iter().flatten().filter(|c| c["part"].as_u64() == Some(self.id)) {
             for key in ["level", "pan"] {
-                if let (false, Some(v)) = (self.editing, c[key].as_f64()) {
+                if let Some(v) = c[key].as_f64() {
                     self.part[key] = json!(v);
                 }
             }
@@ -289,7 +199,6 @@ impl Screen {
                 self.part["mute"] = json!(m);
             }
         }
-        self.show();
     }
 
     /// session.status, as a reply or a notification: the MIDI inputs, when it has them.
@@ -300,19 +209,16 @@ impl Screen {
         if let Some(outputs) = status["midiOutputs"].as_array() {
             self.outputs = outputs.clone();
         }
-        if self.menu.is_some() {
-            self.show();
-        }
     }
 
     /// Whether an edit was refused: the shell then asks the graph again, which puts the page right.
     pub fn reply(&mut self, request: Request, result: Result<Value, crate::client::Error>) -> bool {
         match (request, result) {
             (Request::Status, Ok(r)) => self.endpoints(&r),
+            (Request::Saved, Ok(r)) => self.saved = r,
             (Request::Harmony, Ok(r)) => {
                 self.perf_key = r["key"].clone();
                 self.scales = r["scales"].as_array().into_iter().flatten().filter_map(|n| n.as_str().map(String::from)).collect();
-                self.show();
             }
             (Request::Edit, Err(e)) if e.code != 0 => {
                 self.say(crate::client::refusal(&e));
@@ -324,58 +230,7 @@ impl Screen {
     }
 
     fn say(&mut self, text: String) {
-        self.said = text.clone();
-        if let Some(ui) = self.ui.upgrade() {
-            ui.global::<PartState>().set_message(text.into());
-        }
-    }
-
-    fn items(&self) -> Vec<Item> {
-        if !self.part.is_object() {
-            return vec![];
-        }
-        let mut items = vec![Item::Level, Item::Pan, Item::Mute, Item::Solo];
-        let notes = self.part["input"]["kind"] == "notes";
-        if notes {
-            items.extend([
-                Item::Devices,
-                Item::LowKey,
-                Item::HighKey,
-                Item::Transpose,
-                Item::Pedal(0),
-                Item::Pedal(1),
-                Item::Pedal(2),
-                Item::Channel,
-                Item::LowVelocity,
-                Item::HighVelocity,
-                Item::MaxNotes,
-                Item::Reserve,
-                Item::Priority,
-            ]);
-        }
-        items.push(Item::Output);
-        // Its own key and scale (RFC 0033), or the Performance's; the scale only with a key of its own.
-        items.push(Item::Key);
-        if self.part["key"].is_object() {
-            items.push(Item::Scale);
-        }
-        if self.part["input"]["kind"] != "bus" {
-            items.extend([Item::MidiOut, Item::MidiChannel]);
-        }
-        items.extend(self.buses().into_iter().map(|(id, _)| Item::Send(id)));
-        if self.keys && self.part["input"]["kind"] != "bus" {
-            items.push(Item::Keyboard);
-        }
-        // The three states a scene stores, with mute above: input off and the plugin off.
-        if !self.input_wires().is_empty() {
-            items.push(Item::InputOn);
-        }
-        items.extend([Item::Sound, Item::Effects]);
-        if self.instrument().is_some() {
-            items.push(Item::PluginOn);
-        }
-        items.extend([Item::Name, Item::Remove]);
-        items
+        self.said = text;
     }
 
     /// The buses a part can play to or send to: every bus but itself, as the JUCE page lists them.
@@ -434,10 +289,6 @@ impl Screen {
     fn zone(&self) -> (i64, i64, i64) {
         let z = &self.part["input"]["zones"][0];
         (z["keys"][0].as_i64().unwrap_or(0), z["keys"][1].as_i64().unwrap_or(127), z["transpose"].as_i64().unwrap_or(0))
-    }
-
-    fn pedal(&self, i: usize) -> usize {
-        RECEIVE.iter().position(|r| self.part["input"]["receive"][PEDALS[i]] == r.0).unwrap_or(0)
     }
 
     /// The first zone's velocities as MIDI values.
@@ -519,51 +370,6 @@ impl Screen {
         self.part["sends"].as_array().into_iter().flatten().find(|s| s["bus"].as_u64() == Some(bus)).and_then(|s| s["level"].as_f64()).unwrap_or(0.)
     }
 
-    fn setting(&self, item: Item) -> SettingData {
-        let level = self.part["level"].as_f64().unwrap_or(1.);
-        let (low, high, transpose) = self.zone();
-        let (low_velocity, high_velocity) = self.velocities();
-        let flag = |key: &str| self.part[key].as_bool().unwrap_or(false);
-        let choice = |item: Item| {
-            let (_, now) = self.choices(item).unwrap_or_default();
-            self.choice_text(item, now)
-        };
-        let (label, value, kind, on): (String, String, i32, bool) = match item {
-            Item::Name => ("Name".into(), format!("{} ›", self.part["name"].as_str().unwrap_or_default()), 2, false),
-            Item::Level => ("Level".into(), db(level), 0, false),
-            Item::Pan => ("Pan".into(), pan_text(self.part["pan"].as_f64().unwrap_or(0.)), 0, false),
-            Item::Mute => ("Mute".into(), if flag("mute") { "On" } else { "Off" }.into(), 1, flag("mute")),
-            Item::Solo => ("Solo".into(), if flag("solo") { "On" } else { "Off" }.into(), 1, flag("solo")),
-            Item::InputOn => ("Input".into(), if self.input_on() { "On" } else { "Off" }.into(), 1, !self.input_on()),
-            Item::PluginOn => ("Plugin".into(), if self.plugin_on() { "On" } else { "Off" }.into(), 1, !self.plugin_on()),
-            Item::Output => ("Plays to".into(), choice(item), 0, false),
-            Item::Key => ("Key".into(), choice(item), 0, false),
-            Item::Scale => ("Scale".into(), choice(item), 0, false),
-            Item::Devices => ("Plays from".into(), devices_name(&self.part["input"]["devices"]) + " ›", 3, false),
-            Item::Channel => ("Input channel".into(), choice(item), 0, false),
-            Item::LowKey => ("Lowest key".into(), note_name(low), 0, false),
-            Item::HighKey => ("Highest key".into(), note_name(high), 0, false),
-            Item::LowVelocity => ("Lowest velocity".into(), low_velocity.to_string(), 0, false),
-            Item::HighVelocity => ("Highest velocity".into(), high_velocity.to_string(), 0, false),
-            Item::Transpose => ("Transpose".into(), signed(transpose), 0, false),
-            Item::MaxNotes => ("Notes at once".into(), choice(item), 0, false),
-            Item::Reserve => ("Reserved notes".into(), choice(item), 0, false),
-            Item::Priority => ("Priority".into(), choice(item), 0, false),
-            Item::Pedal(i) => (PEDAL_NAMES[i].into(), RECEIVE[self.pedal(i)].1.into(), 0, false),
-            Item::MidiOut => ("MIDI out".into(), self.midi_out_name() + " ›", 3, false),
-            Item::MidiChannel => ("MIDI out channel".into(), choice(item), 0, false),
-            Item::Send(bus) => {
-                let name = self.buses().into_iter().find(|b| b.0 == bus).map(|b| b.1).unwrap_or_default();
-                (format!("Send to {name}"), db(self.send_level_of(bus)), 0, false)
-            }
-            Item::Keyboard => ("Keyboard".into(), "plays this part ›".into(), 2, false),
-            Item::Sound => ("Sound".into(), self.sound_name() + " ›", 2, false),
-            Item::Effects => ("Insert effects".into(), "›".into(), 2, false),
-            Item::Remove => ("Remove part".into(), if self.removing { "Press again to remove" } else { "Press twice" }.into(), 2, self.removing),
-        };
-        SettingData { label: label.into(), value: value.into(), kind, on, cursor: false, editing: false, switch: false, ..Default::default() }
-    }
-
     /// The part's sound as the panel names it: the first instrument.
     fn sound_name(&self) -> String {
         let nodes: HashMap<u64, &Value> = self.graph["nodes"].as_array().into_iter().flatten().filter_map(|n| Some((n["id"].as_u64()?, n))).collect();
@@ -633,99 +439,6 @@ impl Screen {
         self.say(String::new());
     }
 
-    /// What the part is made of, read only: its sound and engine, where it plays, its sends and effects.
-    fn info(&self) -> Vec<InfoLine> {
-        if !self.part.is_object() {
-            return vec![];
-        }
-        let nodes: HashMap<u64, &Value> = self.graph["nodes"].as_array().into_iter().flatten().filter_map(|n| Some((n["id"].as_u64()?, n))).collect();
-        let mut flat = Vec::new();
-        chain_nodes(&self.part["chain"], &self.part["splits"], 0, &mut flat);
-        let instrument = flat.iter().copied().find(|n| nodes.get(n).is_some_and(|n| is_instrument(n)));
-        let text = |n: Option<&&Value>, key: &str| n.and_then(|n| n[key].as_str()).unwrap_or_default().to_string();
-        let head = |t: &str| InfoLine { head: true, text: t.into(), ..Default::default() };
-        let line = |t: String| InfoLine { head: false, text: t.into(), ..Default::default() };
-        let mut lines = vec![head("Sound")];
-        lines.push(line(instrument.map(|i| text(nodes.get(&i), "name")).unwrap_or_else(|| "No instrument".into())));
-        if let Some(from) = self.part["from"]["name"].as_str().filter(|n| !n.is_empty()) {
-            lines.push(line(format!("From “{from}”{}", if self.part["from"]["modified"] == true { ", edited" } else { "" })));
-        }
-        if let Some(i) = instrument {
-            lines.extend([head("Engine"), line(nodes.get(&i).map_or_else(String::new, |n| n["plugin"]["name"].as_str().unwrap_or_default().to_string()))]);
-        }
-        let bus_name = |id: u64| self.graph["parts"].as_array().and_then(|p| p.iter().find(|p| p["id"].as_u64() == Some(id))).and_then(|p| p["name"].as_str()).unwrap_or("a bus").to_string();
-        let through = self.part["bus"].as_u64().unwrap_or(0);
-        lines.extend([head("Plays to"), line(if through == 0 { "Main".into() } else { bus_name(through) })]);
-        lines.push(head("Sends"));
-        let sends: Vec<String> = self.part["sends"].as_array().into_iter().flatten().map(|s| format!("{}  {}", bus_name(s["bus"].as_u64().unwrap_or(0)), db(s["level"].as_f64().unwrap_or(0.)))).collect();
-        lines.extend(if sends.is_empty() { vec![line("None".into())] } else { sends.into_iter().map(line).collect() });
-        lines.push(head("Insert effects"));
-        let effects: Vec<String> = flat
-            .iter()
-            .filter(|n| Some(**n) != instrument)
-            .map(|n| {
-                let node = nodes.get(n);
-                let off = node.is_some_and(|n| n["enabled"] == false);
-                format!("{}{}", text(node, "name"), if off { " (off)" } else { "" })
-            })
-            .collect();
-        lines.extend(if effects.is_empty() { vec![line("None".into())] } else { effects.into_iter().map(line).collect() });
-        lines
-    }
-
-    /// Cursors and the view's size, then the window's view of it, each row set only when it changed.
-    fn show(&mut self) {
-        let Some(ui) = self.ui.upgrade().filter(|_| self.active) else { return };
-        let state = ui.global::<PartState>();
-        let per_view = state.get_rows_per_view().max(1) as usize;
-        let view = state.get_rows_view().max(1) as usize;
-        let items = self.items();
-        self.cursor = self.cursor.fitted(items.len(), per_view, view);
-        let options = self.menu.map_or_else(Vec::new, |(m, _)| self.options(m));
-        if let Some((m, c)) = self.menu {
-            self.menu = Some((m, c.fitted(options.len(), per_view, view)));
-        }
-        let (rows, cursor): (Vec<SettingData>, Cursor) = match self.menu {
-            Some((m, c)) => {
-                let rules = self.rules(m);
-                let ticked = |o: &Option<Value>| match o {
-                    None => rules.is_empty(),
-                    Some(r) => rules.contains(r),
-                };
-                (options.iter().map(|(label, o)| SettingData { label: label.as_str().into(), value: if ticked(o) { "✓" } else { "" }.into(), kind: 1, on: ticked(o), ..Default::default() }).collect(), c)
-            }
-            None => (items.iter().map(|i| self.setting(*i)).collect(), self.cursor),
-        };
-        let shown_rows = cursor.range();
-        let whole = cursor.whole();
-        let shown: Vec<SettingData> = rows
-            .into_iter()
-            .enumerate()
-            .skip(shown_rows.start)
-            .take(shown_rows.len())
-            .map(|(i, r)| SettingData { cursor: cursor.at == Some(i), editing: self.editing && self.menu.is_none() && cursor.at == Some(i), ..r })
-            .collect();
-        update_held(&self.rows, shown, state.get_held() && cursor.limit() > 0);
-        let lines = self.info();
-        let per = state.get_info_per_view().max(1) as usize;
-        self.info_cursor = self.info_cursor.fitted(lines.len(), per, 0);
-        state.set_info_more(lines.len() > per);
-        update(&self.info, lines.into_iter().skip(self.info_cursor.first).take(per).collect());
-        state.set_name(self.part["name"].as_str().unwrap_or_default().into());
-        state.set_title(self.menu_name().unwrap_or_default().into());
-        let what = match self.menu {
-            Some((Menu::Devices, _)) => "Devices",
-            Some((Menu::MidiOut, _)) => "Outputs",
-            None => "Settings",
-        };
-        // The list's size and the first row shown, for its scroll bar: a drag or a tap on the bar
-        // (part.slint) asks for a view, and a finger drag on a row scrolls it, as the lists do.
-        state.set_total(cursor.count as i32);
-        state.set_first(cursor.first as i32);
-        state.set_shift(cursor.shift as i32);
-        state.set_view(if cursor.count == 0 { String::new() } else { format!("{what} {}–{} of {}", whole.start + 1, whole.end, cursor.count) }.into());
-    }
-
     /// An edit, followed by `graph.commit` as every JUCE setter does (what the engine stages is
     /// compiled; after a live one, a fader or a pan, it compiles nothing).
     fn edit(&mut self, method: &'static str, params: Value) {
@@ -788,81 +501,6 @@ impl Screen {
             kept.clear();
         }
         self.part["input"]["zones"] = Value::Array(kept);
-    }
-
-    /// The value under the cursor stepped `by`, sent when it changed.
-    fn dial(&mut self, item: Item, by: i64) {
-        let (low, high, transpose) = self.zone();
-        let (low_velocity, high_velocity) = self.velocities();
-        match item {
-            Item::Level => {
-                let was = self.part["level"].as_f64().unwrap_or(1.);
-                let level = stepped_level(was, by);
-                if level != was {
-                    self.part["level"] = json!(level);
-                    self.send_level();
-                }
-            }
-            Item::Pan => {
-                let was = self.part["pan"].as_f64().unwrap_or(0.);
-                let pan = ((was + 0.05 * by as f64).clamp(-1., 1.) * 100.).round() / 100.;
-                if pan != was {
-                    self.part["pan"] = json!(pan);
-                    let params = json!({"part": self.id, "pan": pan});
-                    self.edit("parts.pan", params);
-                }
-            }
-            Item::LowKey | Item::HighKey | Item::Transpose => {
-                let (l, h, t) = match item {
-                    Item::LowKey => {
-                        let l = (low + by).clamp(0, 127);
-                        (l, high.max(l), transpose)
-                    }
-                    Item::HighKey => (low, (high + by).clamp(low, 127), transpose),
-                    _ => (low, high, (transpose + by).clamp(-TRANSPOSE, TRANSPOSE)),
-                };
-                if (l, h, t) != (low, high, transpose) {
-                    self.set_zone(l, h, t);
-                    self.send_input();
-                }
-            }
-            Item::LowVelocity | Item::HighVelocity => {
-                let (l, h) = if item == Item::LowVelocity {
-                    let l = (low_velocity + by).clamp(0, 127);
-                    (l, high_velocity.max(l))
-                } else {
-                    (low_velocity, (high_velocity + by).clamp(low_velocity, 127))
-                };
-                if (l, h) != (low_velocity, high_velocity) {
-                    self.set_velocities(l, h);
-                    self.send_input();
-                }
-            }
-            Item::Pedal(i) => {
-                let to = (self.pedal(i) as i64 + by).clamp(0, 2) as usize;
-                if to != self.pedal(i) {
-                    if !self.part["input"]["receive"].is_object() {
-                        self.part["input"]["receive"] = json!({});
-                    }
-                    let receive = &mut self.part["input"]["receive"];
-                    if to == 0 {
-                        receive.as_object_mut().map(|r| r.remove(PEDALS[i]));
-                    } else {
-                        receive[PEDALS[i]] = json!(RECEIVE[to].0);
-                    }
-                    self.send_input();
-                }
-            }
-            Item::Channel | Item::MaxNotes | Item::Reserve | Item::Priority | Item::MidiChannel | Item::Output | Item::Key | Item::Scale => self.dial_choice(item, by),
-            Item::Send(bus) => {
-                let was = self.send_level_of(bus);
-                let level = stepped_level(was, by);
-                if level != was {
-                    self.set_send(bus, level);
-                }
-            }
-            Item::Mute | Item::Solo | Item::InputOn | Item::PluginOn | Item::Devices | Item::MidiOut | Item::Name | Item::Remove | Item::Sound | Item::Effects | Item::Keyboard => {}
-        }
     }
 
     /// A send's level; without a level the send is removed, as the JUCE page's setSendLevel does at 0.
@@ -969,18 +607,6 @@ impl Screen {
         }
     }
 
-    /// A press on the item under the cursor.
-    fn confirm(&mut self) -> Outcome {
-        if let Some((menu, c)) = self.menu {
-            if let Some(o) = c.at.and_then(|at| self.options(menu).into_iter().nth(at)) {
-                self.toggle(menu, o.1);
-            }
-            return Outcome::Stay;
-        }
-        let Some(item) = self.cursor.at.and_then(|at| self.items().get(at).copied()) else { return Outcome::Stay };
-        self.press(item)
-    }
-
     /// A press on an item: what it switches, opens or asks.
     fn press(&mut self, item: Item) -> Outcome {
         if item != Item::Remove {
@@ -1009,20 +635,11 @@ impl Screen {
                 self.out.push((Request::Edit, "graph.commit", json!({})));
                 self.say(String::new());
             }
-            Item::PluginOn => {
-                if self.instrument().is_some() {
-                    self.set_power(!self.plugin_on());
-                }
-            }
-            Item::Devices => self.menu = Some((Menu::Devices, Cursor::new(0, 1))),
-            Item::MidiOut => self.menu = Some((Menu::MidiOut, Cursor::new(0, 1))),
+            Item::PluginOn if self.instrument().is_some() => self.set_power(!self.plugin_on()),
             Item::Name => {
-                self.asking = true;
                 return Outcome::Prompt("Name of the part".into(), self.part["name"].as_str().unwrap_or_default().into());
             }
-            Item::Sound => return Outcome::Sound,
             Item::Keyboard => return Outcome::Keys(self.keys_input()),
-            Item::Effects => return Outcome::Chain,
             Item::Remove if !self.removing => self.removing = true,
             Item::Remove => {
                 self.removing = false;
@@ -1030,14 +647,13 @@ impl Screen {
                 self.edit("parts.remove", params);
                 return Outcome::Removed;
             }
-            _ => self.editing = !self.editing,
+            _ => {}
         }
         Outcome::Stay
     }
 
     /// The keyboard's text, after Done: the part's new name. Nothing typed keeps the name it has.
     pub fn entered(&mut self, text: &str) {
-        self.asking = false;
         let text = text.trim();
         if text.is_empty() || self.part["name"].as_str() == Some(text) {
             return;
@@ -1045,152 +661,6 @@ impl Screen {
         self.part["name"] = json!(text);
         let params = json!({"part": self.id, "name": text});
         self.edit("parts.name", params);
-        self.show();
-    }
-
-    /// The keyboard closed without a name.
-    pub fn not_entered(&mut self) {
-        self.asking = false;
-    }
-
-    /// What the screen's first and last knobs do here (issue #473).
-    pub fn knobs(&self) -> [&'static str; 2] {
-        let list = if self.items().is_empty() {
-            ""
-        } else if self.editing && self.menu.is_none() {
-            "Value"
-        } else {
-            "↕"
-        };
-        [list, if self.info_cursor.count > self.info_cursor.per_page { "Info" } else { "" }]
-    }
-
-    /// A navigation action. Any pane moves the one list: its cursor, or the value being changed.
-    /// Keys: Up and Down move the cursor, Left and Right change a value, Home and End the first and
-    /// last, Page Up and Down a view, Return confirms, Escape cancels.
-    pub fn act(&mut self, action: Action) -> Outcome {
-        let item = self.cursor.at.and_then(|at| self.items().get(at).copied());
-        match action {
-            // The right knob scrolls the read-only panel; the others, and the dial, the list.
-            Action::Move { pane: Some(1), by } => self.info_cursor = self.info_cursor.moved(by as i64),
-            Action::Move { by, .. } => self.step(by as i64, item),
-            Action::Arrow { dx: 0, dy } => self.step(dy as i64, item),
-            Action::Arrow { dx, .. } => match item.filter(|_| self.editing && self.menu.is_none()) {
-                Some(item) => self.dial(item, dx as i64),
-                None => self.step(dx as i64, item),
-            },
-            Action::Page(by) => self.shift(by as i64 * self.cursor.per_page as i64),
-            Action::End(by) => self.shift(by as i64 * 10_000),
-            Action::Confirm(_) => {
-                let outcome = self.confirm();
-                self.show();
-                return outcome;
-            }
-            Action::Reset => {}
-            Action::Cancel(_) => {
-                if self.menu.take().is_some() {
-                    // the list closes
-                } else if self.editing {
-                    self.editing = false;
-                } else if self.removing {
-                    self.removing = false;
-                } else if self.cursor.at.is_some() {
-                    self.cursor = self.cursor.clear();
-                } else {
-                    return Outcome::Back;
-                }
-            }
-        }
-        self.show();
-        Outcome::Stay
-    }
-
-    /// The dial or a knob by `by`: the value under the cursor when it is being changed, else the cursor.
-    fn step(&mut self, by: i64, item: Option<Item>) {
-        match item.filter(|_| self.editing && self.menu.is_none()) {
-            Some(item) => self.dial(item, by),
-            None => self.shift(by),
-        }
-    }
-
-    fn shift(&mut self, by: i64) {
-        match &mut self.menu {
-            Some((_, c)) => *c = c.moved(by),
-            None if !self.editing => {
-                self.cursor = self.cursor.moved(by);
-                self.removing = false;
-            }
-            None => {}
-        }
-    }
-
-    /// The item of the row `row` of the view, as an index into the list shown.
-    fn at(&self, row: i32) -> usize {
-        self.menu.map_or(self.cursor, |m| m.1).first + row.max(0) as usize
-    }
-
-    /// A tap: the cursor to the row and what a press does; on a value, the dial then changes it.
-    pub fn tap(&mut self, row: i32) -> Outcome {
-        let at = self.at(row);
-        match &mut self.menu {
-            Some((_, c)) => *c = c.to(at),
-            None => self.cursor = self.cursor.to(at),
-        }
-        self.editing = false;
-        let outcome = self.confirm();
-        self.show();
-        outcome
-    }
-
-    /// The scroll bar's or a finger drag's view is at `offset` thousandths of a row from the top (a touch only: it selects
-    /// nothing, so the cursor drops); the view goes exactly there, between the first row's top and the last row's foot.
-    pub fn scroll_to(&mut self, offset: i32) {
-        match &mut self.menu {
-            Some((_, c)) => *c = Cursor { at: None, ..*c }.scrolled(offset.max(0) as usize),
-            None => {
-                self.cursor = Cursor { at: None, ..self.cursor }.scrolled(offset.max(0) as usize);
-                self.removing = false;
-            }
-        }
-        self.show();
-    }
-
-    /// The panel's up or down button: a view.
-    pub fn scroll_info(&mut self, by: i32) {
-        self.info_cursor = self.info_cursor.moved(by as i64 * self.info_cursor.per_page as i64);
-        self.show();
-    }
-
-    /// - or + on a row: that value stepped.
-    pub fn step_row(&mut self, row: i32, by: i32) {
-        let at = self.at(row);
-        if self.menu.is_none() {
-            self.cursor = self.cursor.to(at);
-            if let Some(item) = self.items().get(at).copied() {
-                self.dial(item, by as i64);
-            }
-        }
-        self.show();
-    }
-
-    /// The cursor drops when the screen goes, as on focus loss in the JUCE lists.
-    pub fn hidden(&mut self) {
-        self.cursor = self.cursor.clear();
-        self.editing = false;
-        self.menu = None;
-        self.removing = false;
-        self.active = false;
-    }
-
-    /// Shown: the view's size may have changed while it was not.
-    pub fn shown(&mut self) {
-        self.active = true;
-        if let Some(ui) = self.ui.upgrade() {
-            let state = ui.global::<PartState>();
-            state.set_rows(ModelRc::from(self.rows.clone()));
-            state.set_info(ModelRc::from(self.info.clone()));
-        }
-        self.show();
     }
 }
 
@@ -1215,21 +685,6 @@ pub(crate) fn edit_zones(mut list: Vec<Value>, change: impl FnOnce(&mut Value)) 
 /// A zone that passes every note, as `graph.get` words it.
 pub(crate) fn default_zone() -> Value {
     json!({"keys": [0, 127], "velocities": [0, 1], "channels": 65535, "transpose": 0, "curve": 1, "fixedVelocity": 0})
-}
-
-/// A level stepped `by` fader steps, as the Play strip's fader moves.
-fn stepped_level(was: f64, by: i64) -> f64 {
-    if by == 0 {
-        return was;
-    }
-    let mut f = (fraction(was, 1.) + 0.02 * by as f32).clamp(0., 1.);
-    let mut level = level_at(f, 1.);
-    // Near silence a step is less than a thousandth: go on until it is heard.
-    while level == was && f > 0. && f < 1. {
-        f = (f + 0.02 * by.signum() as f32).clamp(0., 1.);
-        level = level_at(f, 1.);
-    }
-    level
 }
 
 #[cfg(test)]
@@ -1295,26 +750,6 @@ mod tests {
     }
 
     #[test]
-    fn fit_clamps_cursor_to_one_item_or_an_empty_list() {
-        let empty = Cursor::new(0, 1).fitted(0, 1, 0);
-        assert_eq!(empty, Cursor::new(0, 1));
-        let one = Cursor { at: Some(5), first: 5, ..Cursor::new(5, 1) }.fitted(1, 1, 0);
-        assert_eq!(one, Cursor { at: Some(0), ..Cursor::new(1, 1) });
-    }
-
-    #[test]
-    fn fit_holds_the_view_inside_the_list_whatever_the_cursor() {
-        // No cursor: the view stays where it was (to the pixel), held inside the content.
-        let within = Cursor { at: None, first: 5, shift: 400, ..Cursor::new(10, 3) }.fitted(10, 3, 0);
-        assert_eq!((within.first, within.shift), (5, 400));
-        let past = Cursor { at: None, first: 12, ..Cursor::new(5, 3) }.fitted(5, 3, 0);
-        assert_eq!((past.first, past.shift), (2, 0), "the view ends at the last row, not past it");
-        // A cursor beyond the list's end lands on the last item, shown whole.
-        let beyond = Cursor { at: Some(9), first: 8, ..Cursor::new(10, 2) }.fitted(5, 2, 0);
-        assert_eq!((beyond.at, beyond.first), (Some(4), 3));
-    }
-
-    #[test]
     fn default_zone_passes_every_note() {
         assert_eq!(default_zone(), json!({"keys": [0, 127], "velocities": [0, 1], "channels": 65535, "transpose": 0, "curve": 1, "fixedVelocity": 0}));
     }
@@ -1343,16 +778,4 @@ mod tests {
         z
     }
 
-    #[test]
-    fn stepped_level_steps_fader_pretty_round() {
-        // One step down from unity, and one up from silence: the first step past the quiet.
-        assert_eq!(stepped_level(1., -1), 0.96);
-        assert_eq!(stepped_level(1., 1), 1.);
-        assert_eq!(stepped_level(0., 1), 0.002);
-        assert_eq!(stepped_level(0., -1), 0.);
-        // A step of zero changes nothing (and never spins trying to be heard).
-        assert_eq!(stepped_level(1., 0), 1.);
-        assert_eq!(stepped_level(0.5, 0), 0.5);
-        assert_eq!(stepped_level(0., 0), 0.);
-    }
 }

@@ -134,6 +134,8 @@ pub(super) struct State {
     loading: Option<Loading>,
     /// A fresh load: every plugin read afresh (fresh_).
     fresh: bool,
+    /// The document of a new Performance being opened (`new_performance`), read in place of one in the folder.
+    new: Option<crate::json::Value>,
     pub(super) info: PerformanceInfo,
     /// The folder the open Performance's saved files are in (openRoot_), as given.
     pub(super) open_root: Option<String>,
@@ -913,6 +915,7 @@ impl Session {
         if self.staged {
             return Err(bad("commit staged graph edits before saving"));
         }
+        self.end_glides();
         self.service()?; // as the C++ throws out of it
         if !self.pending.is_empty() {
             return Err(bad("parameter edits are still pending; retry after processing"));
@@ -1079,7 +1082,13 @@ impl Session {
                 continue;
             }
             let mut targets = Vec::new();
-            for t in &m.targets {
+            let mut morph = Vec::new(); // a part's two versions, both plain: a control of theirs has no other targets
+            for (node, param, a, b) in if m.morph { self.morph_values(m) } else { Vec::new() } {
+                if let Some(k) = keys.get(&node) {
+                    morph.push(format!(r#"{{"node":{},"param":{param},"a":{},"b":{}}}"#, quote(k)?, numeric(a)?, numeric(b)?));
+                }
+            }
+            for t in m.targets.iter().filter(|_| !m.morph) {
                 if t.kind == TargetKind::Parameter && !keys.contains_key(&t.node) {
                     continue; // a plugin moved out of the part since
                 }
@@ -1092,8 +1101,9 @@ impl Session {
                 Some(k) if m.source_node != 0 => format!(r#","source":{{"node":{},"lane":{}}}"#, quote(k)?, m.source_lane), // a plugin's lane drives it
                 _ => String::new(),
             };
+            let morph = if m.morph { format!(r#","morph":{}"#, join(&morph)) } else { String::new() };
             controls.push(format!(
-                r#"{{"id":{},"part":{},"name":{},"value":{},"targets":{}{source}}}"#,
+                r#"{{"id":{},"part":{},"name":{},"value":{},"targets":{}{source}{morph}}}"#,
                 m.id,
                 m.part,
                 quote(&m.name)?,

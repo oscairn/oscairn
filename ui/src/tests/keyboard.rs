@@ -318,7 +318,7 @@ fn keyboard_with_a_typing_keyboard() {
 fn keyboard_draws_in_every_theme() {
     let mut s = Screen::new();
     let _k = Keyboard::open(&s.ui, "Name of the part", "Keys", true);
-    s.ui.set_screen(4);
+    s.ui.set_screen(5);
     let loaded = all_themes();
     for t in &loaded {
         theme::apply(&s.ui, t);
@@ -337,7 +337,7 @@ fn the_keyboard_is_an_overlay_on_the_lower_part_of_the_screen() {
         let mut s = Screen::sized(w, h);
         s.set_scale(scale);
         let _k = Keyboard::open(&s.ui, "Name of the part", "Keys", true);
-        s.ui.set_screen(4);
+        s.ui.set_screen(5);
         s.frame();
         s.frame();
         let want = s.ui.global::<crate::KeyboardState>().get_overlay_height();
@@ -363,7 +363,7 @@ fn a_long_name_fits_the_keyboard_at_the_devices_sizes() {
         let name = "An unusually long part or scene name that keeps going past forty characters";
         assert!(name.chars().count() > 40, "a long name to test with");
         let _k = Keyboard::open(&s.ui, name, name, true);
-        s.ui.set_screen(4);
+        s.ui.set_screen(5);
         s.frame();
         let want = s.ui.global::<crate::KeyboardState>().get_overlay_height();
         let screen = h as f32 / scale;
@@ -381,7 +381,7 @@ fn at_rest_it_costs_no_request_and_no_frame() {
     let mut s = Screen::new();
     let ui = &s.ui;
     let _k = Keyboard::open(ui, "Name of the part", "Keys", true);
-    s.ui.set_screen(4);
+    s.ui.set_screen(5);
     assert!(s.frame().is_some(), "the keyboard draws once when shown");
     for _ in 0..20 {
         assert!(!s.animating(), "nothing on the keyboard animates");

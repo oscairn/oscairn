@@ -1429,7 +1429,11 @@
             },
             "params": {
               "type": "object",
-              "properties": {},
+              "properties": {
+                "saved": {
+                  "type": "boolean"
+                }
+              },
               "required": [],
               "additionalProperties": false
             }
@@ -2842,6 +2846,38 @@
             "params": {
               "type": "object",
               "properties": {},
+              "required": [],
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "jsonrpc",
+            "method",
+            "params"
+          ],
+          "additionalProperties": true
+        },
+        {
+          "type": "object",
+          "properties": {
+            "jsonrpc": {
+              "const": "2.0"
+            },
+            "id": {
+              "$ref": "#/$defs/Id"
+            },
+            "method": {
+              "const": "performance.new",
+              "description": "An empty Performance, or one with one part that plays the Sound, in place of the open one (issue 921); it is in no library until it is saved"
+            },
+            "params": {
+              "type": "object",
+              "properties": {
+                "sound": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              },
               "required": [],
               "additionalProperties": false
             }
@@ -7880,7 +7916,7 @@
               "properties": {
                 "control": {
                   "type": "string",
-                  "pattern": "^(knob|fader|button|wheel|strip|jog|pedal|footswitch|aftertouch|breath|lever|joystick|ribbon):[1-9][0-9]{0,2}$"
+                  "pattern": "^((knob|fader|button|wheel|strip|jog|pedal|footswitch|aftertouch|breath|lever|joystick|ribbon):[1-9][0-9]{0,2}|cc:([1-9]|1[0-6]):([0-9]|[1-9][0-9]|1[01][0-9]))$"
                 },
                 "linked": {
                   "type": "boolean",
@@ -7918,7 +7954,7 @@
               "properties": {
                 "control": {
                   "type": "string",
-                  "pattern": "^(button|footswitch):[1-9][0-9]{0,2}$"
+                  "pattern": "^((button|footswitch):[1-9][0-9]{0,2}|cc:([1-9]|1[0-6]):([0-9]|[1-9][0-9]|1[01][0-9]))$"
                 },
                 "latch": {
                   "type": "boolean",
@@ -8091,7 +8127,7 @@
               "properties": {
                 "control": {
                   "type": "string",
-                  "pattern": "^(knob|fader|button|wheel|strip|jog|pedal|footswitch|aftertouch|breath|lever|joystick|ribbon):[1-9][0-9]{0,2}$"
+                  "pattern": "^((knob|fader|button|wheel|strip|jog|pedal|footswitch|aftertouch|breath|lever|joystick|ribbon):[1-9][0-9]{0,2}|cc:([1-9]|1[0-6]):([0-9]|[1-9][0-9]|1[01][0-9]))$"
                 },
                 "kind": {
                   "enum": [
@@ -9149,6 +9185,77 @@
                 }
               },
               "required": [],
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "jsonrpc",
+            "method"
+          ],
+          "additionalProperties": true
+        },
+        {
+          "type": "object",
+          "properties": {
+            "jsonrpc": {
+              "const": "2.0"
+            },
+            "id": {
+              "$ref": "#/$defs/Id"
+            },
+            "method": {
+              "const": "controls.addMorph"
+            },
+            "params": {
+              "type": "object",
+              "properties": {
+                "part": {
+                  "type": "integer",
+                  "minimum": 1
+                }
+              },
+              "required": [
+                "part"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "jsonrpc",
+            "method"
+          ],
+          "additionalProperties": true
+        },
+        {
+          "type": "object",
+          "properties": {
+            "jsonrpc": {
+              "const": "2.0"
+            },
+            "id": {
+              "$ref": "#/$defs/Id"
+            },
+            "method": {
+              "const": "controls.copyMorph"
+            },
+            "params": {
+              "type": "object",
+              "properties": {
+                "control": {
+                  "type": "integer",
+                  "minimum": 1
+                },
+                "to": {
+                  "enum": [
+                    "a",
+                    "b"
+                  ]
+                }
+              },
+              "required": [
+                "control",
+                "to"
+              ],
               "additionalProperties": false
             }
           },
@@ -12883,6 +12990,11 @@
               "additionalProperties": false
             }
           ]
+        },
+        "morph": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Only on a morph between two versions of its part's sound: in how many parameters they differ"
         }
       },
       "required": [

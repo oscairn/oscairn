@@ -405,6 +405,30 @@ fn a_device_without_assignable_knobs_has_no_learn() {
     let mut play = crate::play::Screen::new(&s.ui);
     play.knobs(vec![]);
     assert!(!play.can_learn(), "a computer's four knobs have nothing to move");
+    play.status(&json!({"midiInputs": [{"source": 0, "name": "Keys", "kind": "builtIn", "port": 0}]}));
+    assert!(!play.can_learn(), "nor have the built-in keys");
+}
+
+// A computer with a MIDI controller connected has Learn (#889): a control no profile describes, which the engine names by
+// its channel and number, is named and assigned as a profile's is.
+#[test]
+fn a_controller_no_profile_describes_is_learned() {
+    let s = Screen::new();
+    let mut play = crate::play::Screen::new(&s.ui);
+    play.knobs(vec![]);
+    play.status(&json!({"midiInputs": [{"source": 3, "name": "Box", "kind": "usb", "port": 0}]}));
+    assert!(play.can_learn());
+    play.graph(&graph());
+    play.learn_toggle();
+    play.reply(PlayRequest::Knobs(Request::Touches), Ok(json!({"touched": "", "touches": 0})));
+    let state = s.ui.global::<crate::PlayState>();
+    assert_eq!(state.get_learn_text().as_str(), "Learn: move a knob on the controller");
+    play.controllers(&json!({"touched": "cc:2:74", "touches": 1}));
+    assert_eq!(state.get_learn_text().as_str(), "CC 74 (channel 2): touch what it should play: a strip, its M, a scene or a knob");
+    play.out.clear();
+    play.tap_mute(1);
+    let set: Vec<_> = play.out.iter().filter(|o| o.1 == "assignments.set").map(|o| o.2.clone()).collect();
+    assert_eq!(set, [json!({"control": "cc:2:74", "kind": "partMute", "id": 11})]);
 }
 
 // The row on the shell's windows: laid out for any width and under every theme, inside its area, in the

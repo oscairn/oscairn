@@ -144,6 +144,8 @@ channel-specific sound/mapping selection. Audible acceptance is tracked separate
 `org.oscairn.lfo` (`oscairn-lfo.clap`, 0.1.1) has no audio output and no sound: it sends on one
 param-target lane, **LFO** (lane 0, [RFC 0002](../docs/rfcs/0002-param-target.md)), which the
 user maps to a parameter or makes a control's source ([RFC 0011](../docs/rfcs/0011-performance-ui-and-editors.md#the-control-tree)).
+In a part's chain it lets the part's notes and sound by, wherever it stands, and a control of the part may move the part's
+effects with it ([Part and Sound LFOs](../docs/performance-format.md#part-and-sound-lfos)).
 It sends a point every 32 samples of its own count (1.5 kHz at 48 kHz), whatever the host's
 block size, and one at each note that restarts it, each the shape's value at that sample. Above
 about 94 Hz (at 48 kHz) the points come closer, to keep at least 16 a cycle, down to one every
@@ -249,8 +251,8 @@ source ([RFC 0011](../docs/rfcs/0011-performance-ui-and-editors.md#the-control-t
 - **Following a part, a bus or an audio input:** put it at that place in the chain, or wire the sound
   to it and leave its output unconnected.
 - **It hears what reaches it**: a follower in a part's chain is before the part's fader.
-- **Not what is before it.** A lane cannot move a plugin whose sound it follows: that is a loop, and the
-  host refuses it. Effects after it in the chain, and other parts, are fine.
+- **What is before it, late.** A lane that moves a plugin whose sound it follows reaches it 512 samples
+  late, whatever the block size (#890). Effects after it in the chain, and other parts, are moved at once.
 
 | Parameter ID | Control | Values | Default | |
 | --- | --- | --- | --- | --- |

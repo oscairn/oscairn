@@ -41,8 +41,11 @@ pub struct Panel {
     pub view_h: usize,
 }
 
-/// "fader:1" as "Fader 1".
+/// "fader:1" as "Fader 1", and a control no profile describes, "cc:2:74", as "CC 74 (channel 2)".
 pub fn control_name(id: &str) -> String {
+    if let Some((channel, number)) = id.strip_prefix("cc:").and_then(|c| c.split_once(':')) {
+        return format!("CC {number} (channel {channel})");
+    }
     let (kind, number) = id.split_once(':').unwrap_or((id, ""));
     let mut kind = kind.to_string();
     if let Some(first) = kind.get_mut(..1) {
@@ -72,7 +75,7 @@ impl Panel {
         let place = |control: &str| {
             let (kind, number) = control.split_once(':').unwrap_or((control, ""));
             let group = groups.iter().position(|g| g.kind.strip_suffix('s').unwrap_or(&g.kind) == kind || (kind == "knob" && g.is_knobs())).unwrap_or(groups.len());
-            (group, if group == groups.len() { kind.to_string() } else { String::new() }, number.parse::<u32>().unwrap_or(u32::MAX))
+            (group, if group == groups.len() { kind.to_string() } else { String::new() }, number.split(':').map(|n| n.parse().unwrap_or(u32::MAX)).collect::<Vec<u32>>())
         };
         cells.sort_by_cached_key(|c| place(&c.control));
         let at = on.and_then(|on| cells.iter().position(|c| c.control == on));
@@ -138,6 +141,9 @@ mod tests {
         assert_eq!(p.cells[0].target, Target::Control(3), "the first of several");
         p.assigned(&all, &[group("knobs"), group("faders")]);
         assert_eq!(controls(&p)[0], "knob:2", "another panel's order");
+        p.assigned(&[plays("cc:2:7", 1), plays("cc:1:74", 2), plays("fader:1", 3), plays("cc:1:8", 4)], &[group("faders")]);
+        assert_eq!(controls(&p), ["fader:1", "cc:1:8", "cc:1:74", "cc:2:7"], "those of no profile last, by channel and number");
+        p.assigned(&all, &[group("knobs"), group("faders")]);
         // The cursor stays on its control, and goes with it.
         p.cursor = p.cursor.to(3);
         p.assigned(&[plays("pedal:1", 9)], &[]);
@@ -177,6 +183,7 @@ mod tests {
         p.scroll_to(99_000);
         assert_eq!(p.offset(), 1000, "no further than the last row");
         assert_eq!(control_name("fader:1"), "Fader 1");
+        assert_eq!(control_name("cc:2:74"), "CC 74 (channel 2)");
         assert_eq!((control_name("aftertouch").as_str(), control_name("").as_str()), ("Aftertouch", ""));
     }
 }

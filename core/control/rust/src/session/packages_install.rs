@@ -272,6 +272,8 @@ impl Drop for PackageWork {
 pub(super) struct State {
     pub(super) app_consent: BTreeMap<String, AppConsent>,
     pub(super) package_jobs: u64,
+    /// `Download::at_once` of the jobs started from now on.
+    downloads_at_once: usize,
     package_work: Option<PackageWork>,
     pub(super) preinstall_folder: PathBuf,
     pub(super) preinstall: super::Preinstall,
@@ -3564,6 +3566,15 @@ impl Session {
         Ok(JobStart { trusted, revoked, known })
     }
 
+    /// The most files of a package this device fetches at once (its profile's `repositories.downloads`); 0: as many as
+    /// the source takes. A job already running keeps its number.
+    pub fn set_downloads_at_once(&mut self, most: usize) {
+        self.packages_install.downloads_at_once = most;
+    }
+    pub fn downloads_at_once(&self) -> usize {
+        self.packages_install.downloads_at_once
+    }
+
     /// Runs a job that installs nothing on its own thread, filling in what `packages.job` answers when it ends.
     pub(super) fn start_job(&mut self, run: impl FnOnce(&mut PackageJob, Arc<AtomicBool>) -> Result<(), String> + Send + 'static) -> u64 {
         self.packages_install.package_jobs += 1;
@@ -3634,7 +3645,7 @@ impl Session {
         let mut archive = ArchiveInstall { file: file.to_owned(), as_library, optional: optional.map(<[String]>::to_vec), notes: Vec::new() };
         self.packages_install.package_jobs += 1;
         let id = self.packages_install.package_jobs;
-        let download = Arc::new(Download::default());
+        let download = Arc::new(Download { at_once: self.packages_install.downloads_at_once, ..Download::default() });
         let shared = Arc::new(Mutex::new(PackageWorkShared {
             job: PackageJob { id, state: "running".to_owned(), package: manifest.id, version: manifest.release, ..PackageJob::default() },
             unpacked: false,
@@ -3720,7 +3731,7 @@ impl Session {
 
         self.packages_install.package_jobs += 1;
         let job_id = self.packages_install.package_jobs;
-        let download = Arc::new(Download::default());
+        let download = Arc::new(Download { at_once: self.packages_install.downloads_at_once, ..Download::default() });
         let shared = Arc::new(Mutex::new(PackageWorkShared {
             job: PackageJob { id: job_id, state: "running".to_owned(), ..PackageJob::default() },
             unpacked: false,

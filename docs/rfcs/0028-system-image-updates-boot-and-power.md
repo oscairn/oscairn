@@ -139,8 +139,12 @@ Built 2026-12-22 (#218, #219, #220), tested off the unit, **not yet run on one**
   an update is refused while it is not. A bundle with anything mounted in it, or with content in its own
   data folder, is never deleted.
 
-Left: the owner's release key; the release workflow making and signing the package (#219); a screen for
-it (it is a command today, and the engine's chroot sees neither the bundles nor the boot folder); the
+- **The screen** (#219, built 2026-12-26, tested off the unit, not yet run on one): Settings › Update, on a
+  profile whose `install.update` is `bundle-swap`: look online or on a drive, install, go back. The engine's
+  chroot sees neither the bundles nor the boot folder, so `system.update` passes a word through a pipe to
+  `oscairn-fantom-update serve` outside it, which runs the command and leaves its answer in a file.
+
+Left: the owner's release key; a first published update; the
 data folder's move and a first update on the unit. A new bundle that changed the content's format before it
 failed leaves the old one to read it: content formats must stay readable by the release before, from the
 first public release on.
@@ -285,7 +289,7 @@ The mount is built (2026-12-22); the move of a unit's data is not done. The chro
 `/home/root/oscairn-data` would point at nothing inside the chroot, and the engine's
 `OSCAIRN_DATA_HOME` is read there. The way that works is a bind mount of the outside folder on
 the bundle's `root/.local/share/oscairn`, made by `start-chroot.sh` (as it mounts `/proc` and
-the rest) when the file `data-folder` in the boot folder names one, and unmounted first by
+the rest) when the file `userdata` in the boot folder names one, and unmounted first by
 `stop-chroot.sh`. Without the file the layout is as it was. The start is refused when the named folder
 is not there, or when the bundle's own folder holds content, which the mount would hide (an empty
 library on the next start). A bundle deleted by hand with the mount still up would take the

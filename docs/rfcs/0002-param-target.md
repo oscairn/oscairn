@@ -10,6 +10,7 @@ Checked when built and tested; the sections below say how.
 - [x] Mappings in the graph, converted to the target's parameter events in the same block
 - [x] Lock lanes in the step sequencer; Basic Synth parameters to lock
 - [x] `oscairn-render --map`
+- [x] A lane moves the plugin whose sound it follows, 512 samples late ([below](#a-lane-on-the-plugin-it-follows), #890)
 - [x] A lane drives a control of [RFC 0011's control tree](0011-performance-ui-and-editors.md#the-control-tree), flattened into the graph at commit ([below](#lanes-driving-controls))
 
 ## Problem
@@ -39,7 +40,7 @@ A small CLAP extension, defined in `core/clap-ext/include/oscairn-clap/param-tar
   remapped through the source-to-target note connection; without that connection the
   per-note lane event is dropped and counted. Target plugins need
   no knowledge of the extension.
-- **Same block, sample ordered.** A mapping is a dependency: the target is processed after
+- **Same block, sample ordered** (but for [a lane on the plugin it follows](#a-lane-on-the-plugin-it-follows)). A mapping is a dependency: the target is processed after
   the source in every block, so the converted events arrive in the block they were sent, at
   their exact sample. Global/channel/key locks are ordered before notes at the same sample,
   so a step's lock applies to that step's note. Explicit per-note events follow same-sample
@@ -107,6 +108,25 @@ is flattened into a target for each thing its two scenes hold differently (#828)
 A direct mapping of a lane (`mapParamTarget`) is kept as it was, beside any control the lane
 drives: the sequencer's locks use it.
 
+### A lane on the plugin it follows
+
+Decided 2026-12-25 (#890). An envelope follower's lane may move the plugin whose sound it follows, such as the synth of the
+part it sits in. The source then renders after its target, so its events cannot arrive in the block they were sent.
+
+- **They arrive 512 samples late** (`LANE_DELAY`, 10.7 ms at 48 kHz), each at the sample it was sent plus 512, the same at
+  every block size, in process and in workers. The value is worked out when the lane sends it.
+- **Which lanes:** where the target's sound reaches the source, by audio connections or through the notes and sound of
+  the plugins between (an arpeggiator before the synth as well). The planner finds them at each commit; there is no setting, and
+  nothing is saved. Every other lane keeps its same-block delivery.
+- **What is still refused:** a loop of sound or of notes, a lane on its own plugin, and a loop that comes back only
+  through notes or other lanes, as they have no such delay.
+- **512 is the longest block** the audio host and the DAW plugin give the graph. A graph made for longer blocks
+  (`oscairn-render --block 1024`) refuses such a lane.
+- A target holds up to 1,024 events on their way, with no allocation on the audio thread; past that the newest replaces the
+  last one for the same parameter and is counted as dropped. A new plan takes over the events on their way to a plugin that stays,
+  unless the lane no longer reaches that parameter.
+- Part levels and what a morph moves are as before: where the lane's plugin hears them, they follow only the knob.
+
 ## Implementation
 
 - `core/clap-host`: the host offers `clap.event-registry`, accepts param-target events from
@@ -125,7 +145,7 @@ drives: the sequencer's locks use it.
 - `core/control` (`Session::setMacroSource`, `flattenControls`): a control's `source`, saved in
   the Performance and Sound, undoable, `controls.source` and each control's `source` in the
   control protocol; a lane that would reach its own plugin, through the controls and the
-  graph's connections, is refused.
+  graph's connections, is refused, except where it [arrives late](#a-lane-on-the-plugin-it-follows).
 
 ## Verification
 
@@ -159,12 +179,14 @@ relative target changes its sound while Brightness keeps its value. At 1,000 Hz 
 The envelope follower (`plugins/envelope-follower`) in `control_source.rs`: its lane through a control moves one test
 instrument's gain with another's sound, in that sound's chain and at the end of a wire of its own, with 256- and
 37-sample blocks, in the engine, in workers and in plugin hosts; every sample is what the follower's rule gives for the
-sound played. A target on the instrument it follows is refused.
+sound played.
+`control-source` also has a level follower's lane move the gain of the synth it hears, every sample checked against the gain
+worked out 512 samples back, in blocks of 512, 256, 100 and 37, in process, in workers and in plugin hosts, with commits
+on the way and nothing allocated; then saved and loaded, the lane taken away, a loop of sound refused, and the lane refused in a graph of
+1,024-sample blocks.
 
 ## Open questions
 
-- A lane that moves the plugin whose sound it follows (an envelope follower on its own part's synth, which the MODX has).
-  Within a block that is a loop, so it is refused; it would need the lane's events a fixed time late, whatever the block size.
 - Should the header be licensed permissively (MIT) so other hosts and plugins can adopt it?
   It is AGPL-3.0-or-later like the rest of the repo for now.
 - Whether to propose it to the CLAP project as a draft extension, and how it should relate to

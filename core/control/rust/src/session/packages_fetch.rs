@@ -23,13 +23,15 @@ pub(super) const CANCELED: &str = "the install was canceled; nothing was install
 /// package it needs adds its own once its listings are read).
 #[derive(Default)]
 pub(super) struct Download {
+    /// The most blobs at once on this device (its profile's `repositories.downloads`); 0: as many as the source takes.
+    pub at_once: usize,
     pub cancel: std::sync::Arc<AtomicBool>,
     pub here: AtomicU64,
     pub total: AtomicU64,
 }
 
-/// `blobs` (each SHA-256 once) into `cache`, each whole and checked as `<sha256>`; up to `Source::at_once` at a time. The
-/// first failure is the answer: those in flight end, no other is begun, and what is whole stays for the next attempt.
+/// `blobs` (each SHA-256 once) into `cache`, each whole and checked as `<sha256>`; up to `Source::at_once` at a time,
+/// fewer where the device says so. The first failure is the answer: those in flight end, no other is begun, and what is whole stays for the next attempt.
 pub(super) fn fetch_all(from: &dyn Source, blobs: &[(String, u64)], cache: &Path, download: &Download) -> Result<(), String> {
     download.total.fetch_add(blobs.iter().fold(0, |sum: u64, (_, size)| sum.saturating_add(*size)), Relaxed);
     let next = AtomicUsize::new(0);
@@ -50,8 +52,9 @@ pub(super) fn fetch_all(from: &dyn Source, blobs: &[(String, u64)], cache: &Path
             }
         }
     };
+    let at_once = if download.at_once == 0 { from.at_once() } else { from.at_once().min(download.at_once) };
     thread::scope(|s| {
-        for _ in 1..from.at_once().min(blobs.len()) {
+        for _ in 1..at_once.min(blobs.len()) {
             if thread::Builder::new().spawn_scoped(s, work).is_err() {
                 break; // fewer at once
             }

@@ -54,7 +54,7 @@ use crate::setlist::color;
 use crate::tabs;
 use crate::topbar::Tool;
 use crate::{InfoLine, LibraryState, SettingData, Shell, SideGeo, TabLabel};
-use filters::Filters;
+use filters::{Filters, Offered};
 use serde_json::{json, Value};
 use slint::{ComponentHandle, ModelRc, VecModel};
 use std::rc::Rc;
@@ -64,6 +64,8 @@ use std::time::Duration;
 pub enum Request {
     /// library.query: the generation it was asked in, so a late answer to an older query is let go.
     Query(u64),
+    /// library.query without the tag chosen, in the same generation: the tags to choose from (#923).
+    Tags(u64),
     /// library.query of every kind: whether any item is inactive, which shows their tab.
     Inactive,
     /// library.libraries: the installed libraries, for the Library filter.
@@ -267,6 +269,8 @@ pub struct Screen {
     kind: Kind,
     /// Some item's plugin is not installed: the tab of inactive items shows.
     inactive: bool,
+    /// What the inactive items come from and are tagged with.
+    inactive_offered: Offered,
     filters: Filters,
     mode: Mode,
     /// The query asked last, and the last one answered (a picker shows a loading row between).
@@ -284,6 +288,8 @@ pub struct Screen {
     total: u64,
     /// The tags of the matches with their counts, as the engine gave them.
     tags: Vec<(String, u64)>,
+    /// The libraries and tags the items of the kind shown have.
+    offered: Offered,
     /// The colors the user gave tags (`tagColors`), and the tags they hid (`hiddenTags`).
     tag_colors: Vec<(String, String)>,
     hidden: Vec<String>,
@@ -378,6 +384,7 @@ impl Screen {
             b: Browser::new(ui),
             kind: Kind::Performance,
             inactive: false,
+            inactive_offered: Offered::default(),
             filters: Filters::default(),
             mode: Mode::List,
             generation: 0,
@@ -390,6 +397,7 @@ impl Screen {
             row_builds: Default::default(),
             total: 0,
             tags: vec![],
+            offered: Offered::default(),
             tag_colors: vec![],
             hidden: vec![],
             libraries: vec![],
@@ -467,8 +475,31 @@ impl Screen {
             self.show();
             return;
         }
+        self.ask_list(None);
+    }
+
+    /// Asks for the list, and first, while a tag narrows it, for the tags of all it was narrowed from.
+    fn ask_list(&mut self, after: Option<Duration>) {
         let params = self.query_params();
-        self.push(Request::Query(self.generation), "library.query", params);
+        if !self.filters.chosen.is_empty() {
+            self.ask_tags(after);
+        }
+        self.out.push(Send { request: Request::Query(self.generation), method: "library.query", params, after });
+    }
+
+    fn ask_tags(&mut self, after: Option<Duration>) {
+        let mut params = self.query_params();
+        if let Some(p) = params.as_object_mut() {
+            p.remove("tags");
+        }
+        if !self.lists_inactive() {
+            params["limit"] = json!(1); // the counts are over every match; the inactive items' are counted here, from the items
+        }
+        self.out.push(Send { request: Request::Tags(self.generation), method: "library.query", params, after });
+    }
+
+    fn lists_inactive(&self) -> bool {
+        self.kind == Kind::Inactive && self.pick.is_none()
     }
 
     fn query_params(&self) -> Value {
@@ -529,6 +560,7 @@ impl Screen {
         self.items.clear();
         self.total = 0;
         self.tags.clear();
+        self.offered = Offered::default();
         self.tag_colors.clear();
         self.hidden.clear();
         self.selected = None;
@@ -621,8 +653,9 @@ impl Screen {
         if kind != self.kind {
             // The tags chosen for another kind are cleared (LibraryPane.cpp `showKind`).
             self.filters.chosen.clear();
-            // Nor are the old tab's tags offered while the engine reads the new one's (#896).
+            // Nor are the old tab's tags and libraries offered while the engine reads the new one's (#896, #925).
             self.tags.clear();
+            self.offered = Offered::default();
             self.kind = kind;
             self.side_cursor = Cursor::new(0, 1);
             self.b.reset_cursor();
@@ -1139,6 +1172,16 @@ impl Screen {
             .collect()
     }
 
+    /// The bar's "More" has New Performance: on the list of Performances, not while something is picked from it.
+    pub fn offers_new(&self) -> bool {
+        self.kind == Kind::Performance && !self.bar_tools().is_empty()
+    }
+
+    /// The line under the list.
+    pub fn said(&self) -> &str {
+        &self.message
+    }
+
     /// Does bar action `i`.
     pub fn tool(&mut self, i: usize) -> Outcome {
         let Some(act) = self.acts().get(i).copied().filter(|_| self.pick.is_none() && self.for_slot.is_none() && !self.sourcing) else { return Outcome::Stay };
@@ -1172,6 +1215,20 @@ impl Screen {
 
     /// An answer. True when the Performance changed under the screen (the shell reads it again).
     pub fn reply(&mut self, request: Request, result: Result<Value, Error>) -> bool {
+        // What the screen reads by itself, refused as busy, is no message: asked again in a moment, as the list below (#920).
+        if result.as_ref().is_err_and(|e| e.code == BUSY) {
+            let method = match request {
+                Request::Libraries => "library.libraries",
+                Request::Plugins => "packages.installed",
+                Request::Setup => "packages.preinstalled",
+                Request::Audition(open::Aud::Get) => "audition.get",
+                _ => "",
+            };
+            if !method.is_empty() {
+                self.push_after(Duration::from_millis(500), request, method, json!({}));
+                return false;
+            }
+        }
         let changed = match request {
             Request::Query(generation) => {
                 match result {
@@ -1182,8 +1239,7 @@ impl Screen {
                     Err(e) if e.code == BUSY && generation == self.generation => {
                         // The engine is busy with a load: the list is asked again in a moment (the JUCE pane's timer).
                         self.generation += 1;
-                        let params = self.query_params();
-                        self.push_after(Duration::from_millis(500), Request::Query(self.generation), "library.query", params);
+                        self.ask_list(Some(Duration::from_millis(500)));
                     }
                     Err(e) if e.code != 0 && generation == self.generation => {
                         self.answered = generation;
@@ -1193,12 +1249,28 @@ impl Screen {
                 }
                 false
             }
+            Request::Tags(generation) => {
+                match result {
+                    Ok(r) if generation == self.generation => self.tags = self.tags_of(&r),
+                    Err(e) if e.code == BUSY && generation == self.generation => self.ask_tags(Some(Duration::from_millis(500))),
+                    _ => {}
+                }
+                false
+            }
             Request::Inactive => {
                 if let Ok(r) = result {
                     // shortcut: seen among the first 1000 items by name (`library.query`'s most); a larger library needs a filter in the engine.
-                    self.inactive = r["items"].as_array().into_iter().flatten().filter_map(Item::from_json).any(|i| i.inactive());
+                    let items: Vec<Item> = r["items"].as_array().into_iter().flatten().filter_map(Item::from_json).filter(Item::inactive).collect();
+                    self.inactive = !items.is_empty();
+                    // The engine has no kind for them: what they come from and are tagged with is read off them.
+                    self.inactive_offered = Offered {
+                        sources: items.iter().map(|i| if i.library.is_empty() { "mine".to_string() } else { i.library.clone() }).collect(),
+                        tags: items.into_iter().flat_map(|i| i.tags).collect(),
+                    };
                     if !self.inactive && self.kind == Kind::Inactive {
                         self.show_page(0); // their plugins came, or they went
+                    } else if self.kind == Kind::Inactive && self.pick.is_none() {
+                        self.offer(self.inactive_offered.clone());
                     }
                 }
                 false
@@ -1240,21 +1312,32 @@ impl Screen {
         changed
     }
 
+    /// The libraries and tags to offer. One chosen that nothing of this kind has is let go: it would list nothing (#925).
+    fn offer(&mut self, offered: Offered) {
+        self.offered = offered;
+        if self.filters.keep_offered(&self.offered) {
+            self.query();
+        }
+    }
+
     /// A list the engine gave.
     fn listed(&mut self, r: &Value) {
         // The cursor stays on the item it was on, by its ID, wherever the new list has it (LibraryPane.cpp `timerCallback`).
         let on = self.cursor_item().and_then(|i| self.items.get(i)).map(|i| i.id.clone());
         self.items = r["items"].as_array().into_iter().flatten().filter_map(Item::from_json).collect();
         self.total = r["total"].as_u64().unwrap_or(self.items.len() as u64);
-        self.tags = r["tags"].as_array().into_iter().flatten().filter_map(|t| Some((t["tag"].as_str()?.to_string(), t["count"].as_u64().unwrap_or(0)))).collect();
-        if self.kind == Kind::Inactive && self.pick.is_none() {
-            // The engine gave every kind: the inactive ones are kept, and the counts are theirs.
+        if self.lists_inactive() {
+            // The engine gave every kind: the inactive ones are kept.
             self.items.retain(Item::inactive);
             self.total = self.items.len() as u64;
-            for (tag, n) in &mut self.tags {
-                *n = self.items.iter().filter(|i| i.tags.contains(tag)).count() as u64;
-            }
-            self.tags.retain(|t| t.1 > 0);
+        }
+        if self.filters.chosen.is_empty() {
+            self.tags = self.tags_of(r); // with one chosen these are its matches' alone: `Request::Tags` brings the rest
+        }
+        if self.lists_inactive() {
+            self.offer(self.inactive_offered.clone());
+        } else {
+            self.offer(Offered::from_json(r));
         }
         self.tag_colors = r["tagColors"].as_array().into_iter().flatten().filter_map(|t| Some((t["tag"].as_str()?.to_string(), t["color"].as_str().unwrap_or_default().to_string()))).collect();
         self.hidden = r["hiddenTags"].as_array().into_iter().flatten().filter_map(Value::as_str).map(String::from).collect();
@@ -1270,6 +1353,19 @@ impl Screen {
         if self.selected.as_ref().is_some_and(|s| !self.items.iter().any(|i| i.id == *s)) {
             self.selected = None;
         }
+    }
+
+    /// The tags an answer counts; of the inactive items' tab, where the engine gave every kind, the inactive ones' alone.
+    fn tags_of(&self, r: &Value) -> Vec<(String, u64)> {
+        let mut tags: Vec<(String, u64)> = r["tags"].as_array().into_iter().flatten().filter_map(|t| Some((t["tag"].as_str()?.to_string(), t["count"].as_u64().unwrap_or(0)))).collect();
+        if self.lists_inactive() {
+            let items: Vec<Item> = r["items"].as_array().into_iter().flatten().filter_map(Item::from_json).filter(Item::inactive).collect();
+            for (tag, n) in &mut tags {
+                *n = items.iter().filter(|i| i.tags.contains(tag)).count() as u64;
+            }
+            tags.retain(|t| t.1 > 0);
+        }
+        tags
     }
 
     /// The line while the packages that come with the release install, from `packages.preinstalled`.
@@ -1591,6 +1687,14 @@ impl Screen {
         self.show();
     }
 
+    /// The question about unsaved changes left by going to another screen: as canceled, so the next opening does not wait on it.
+    pub fn not_answered(&mut self) {
+        if self.notice_for == Some(NoticeFor::SaveFirst) {
+            self.notice_for = None;
+            self.save_canceled();
+        }
+    }
+
     /// Whether `request` is a long one: the engine may take seconds, and the musician waits on it.
     pub fn waits(request: &Request) -> bool {
         match request {
@@ -1697,7 +1801,7 @@ mod tests {
             assert!(Screen::waits(&r), "{r:?}");
         }
         for r in [
-            Request::Query(0), Request::Inactive, Request::Libraries, Request::Plugins, Request::Setup, Request::Open(open::Step::Info),
+            Request::Query(0), Request::Tags(0), Request::Inactive, Request::Libraries, Request::Plugins, Request::Setup, Request::Open(open::Step::Info),
             Request::Audition(open::Aud::Get),
             Request::Job(jobs::Job { kind: jobs::Kind::InstallPoll(1), method: "library.install", params: json!({}) }),
             Request::Setlist(setlist::Step::Find(setlist::Add { id: "a".into(), name: "A".into(), current: None })),

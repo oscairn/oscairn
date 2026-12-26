@@ -393,7 +393,7 @@ mod tests {
         ("edit", "change the open Performance: its parts, sounds, routing and parameters", &[
             "assets.choose", "assignments.controls", "assignments.get", "assignments.latch", "assignments.link",
             "assignments.reset", "assignments.set", "assignments.takeUp", "controllers",
-            "controllers.get", "controls.add", "controls.changed", "controls.name",
+            "controllers.get", "controls.add", "controls.addMorph", "controls.changed", "controls.copyMorph", "controls.name",
             "controls.remove", "controls.source", "controls.targets", "edit.history",
             "edit.redo", "edit.undo", "effects.create", "effects.resources",
             "graph.add", "graph.changed", "graph.commit", "graph.connect",
@@ -426,7 +426,7 @@ mod tests {
             "library.libraries", "library.load", "library.query", "library.removeFolder",
             "library.rescan", "library.save", "library.tag", "library.types",
             "library.uninstall", "performance.contents", "performance.export", "performance.import", "performance.importBlock",
-            "performance.info", "performance.load", "performance.prepare", "performance.reload",
+            "performance.info", "performance.load", "performance.new", "performance.prepare", "performance.reload",
             "performance.save", "performance.setInfo", "performance.warmth", "record",
             "record.delete", "record.export", "record.exportCancel", "record.exportJob",
             "record.get", "record.play", "record.rename", "record.retro",

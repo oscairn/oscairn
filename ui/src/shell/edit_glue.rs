@@ -23,10 +23,7 @@ impl App {
     pub(super) fn edit_open(&mut self, id: u32) {
         self.edit.open(id, &self.last_graph, None);
         self.edit.pane = true;
-        self.on_part(|p| {
-            p.open(id);
-            p.hidden(); // the part's settings are the PART page's, not the list's
-        });
+        self.on_part(|p| p.open(id));
         self.edit_part_page();
         self.edit_shown();
     }
@@ -34,7 +31,7 @@ impl App {
     /// The PART page (#531): the part's settings drawn from the host's layout file by the plugin pages' renderer, its
     /// values the part's (part/page.rs), with the devices and the keys it lists asked for.
     fn edit_part_page(&mut self) {
-        self.params_from = Screen::Part;
+        self.params_from = Screen::Params;
         self.params.open_local("PART", crate::part::PAGE_LAYOUT);
         self.send(Request::Part(part::Request::Status), "session.status", json!({}));
         self.send(Request::Part(part::Request::Harmony), "harmony.get", json!({}));
@@ -53,7 +50,7 @@ impl App {
     /// The pane shows the chosen tile's editor: a plugin's page, else the part's settings.
     pub(super) fn edit_show_chosen(&mut self) {
         match self.edit.chosen().cloned() {
-            Some(t) if t.node != 0 => self.open_params(t.node, &t.name, Screen::Part),
+            Some(t) if t.node != 0 => self.open_params(t.node, &t.name, Screen::Params),
             _ if self.screen == Screen::Params && self.params.is_local() => {}
             _ => self.edit_part_page(),
         }
@@ -84,12 +81,29 @@ impl App {
     }
 
     pub(super) fn edit_graph(&mut self) {
-        if self.edit.graph(&self.last_graph) && matches!(self.screen, Screen::Part | Screen::Params) {
+        if self.edit.graph(&self.last_graph) && self.screen == Screen::Params {
             // What "+ Add" added is chosen and its editor opens.
             self.edit.pane = true;
             return self.edit_show_chosen();
         }
         self.edit_shown();
+        self.edit_rebind();
+    }
+
+    /// A Performance loaded (Reload fresh too) gives every plugin a new node: the page open goes on with the plugin of its
+    /// name (a Performance has each name once), and with none in the part it is the PART page.
+    fn edit_rebind(&mut self) {
+        let shown = self.screen == Screen::Params;
+        let here = |n: &Value| n["id"].as_u64() == Some(self.params.node());
+        if !(shown || self.library.picking().is_some()) || self.params.is_local() || self.edit.tiles.is_empty() || self.last_graph["nodes"].as_array().is_some_and(|n| n.iter().any(here)) {
+            return;
+        }
+        if let Some(node) = self.edit.tiles.iter().find(|t| t.node != 0 && t.name == self.params.name()).map(|t| t.node) {
+            self.params_plugin(node);
+            self.on_params(|p| p.rebind(node));
+        } else if shown {
+            self.edit_show_chosen();
+        }
     }
 
     /// "+ Add": the menu of what can be added where (edit::Column::add_menu).

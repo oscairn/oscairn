@@ -8,7 +8,8 @@
 mod common;
 use common::*;
 use oscairn_control::session::{
-    ChainPlace, Curve, InputKind, Launch, MacroTarget, PartInput, RecordTap, RecordWhen, SceneCurve, TapKind, TargetKind, GRAPH_INPUT, GRAPH_OUTPUT,
+    Assignment, AssignmentKind, ChainPlace, ControlGroup, ControlInput, ControlInputKind, Curve, DeviceRule, EndpointKind, InputKind, Launch, MacroTarget, MidiEndpoint,
+    PartInput, PartMidiOut, RecordTap, RecordWhen, SceneCurve, SplitKind, TapKind, TargetKind, GRAPH_INPUT, GRAPH_OUTPUT,
 };
 use oscairn_control::Session;
 use oscairn_engine_core::graph::{Connection, Port};
@@ -306,7 +307,8 @@ fn an_lfo_modulates_at_every_point() -> Res {
 }
 
 /// The envelope follower's lane (plugins/envelope-follower) through a control moves B's gain with the loudness of A's sound, in
-/// A's chain or at the end of a wire of its own, every sample checked against the sound played; and never A's own.
+/// A's chain or at the end of a wire of its own, every sample checked against the sound played. A's own gain, 512 samples
+/// late, is `a_follower_moves_the_synth_it_follows`'s (#890).
 #[test]
 fn a_follower_moves_one_sound_with_another() -> Res {
     let Some([follower, fixture]) = fixtures(["OSCAIRN_TEST_ENVELOPE_FOLLOWER", "OSCAIRN_TEST_FIXTURE_V1"]) else { return Ok(()) };
@@ -329,7 +331,6 @@ fn a_follower_moves_one_sound_with_another() -> Res {
             let control = s.add_macro("Loudness", 0)?;
             s.set_macro_targets(control, &[gain_of(b, 0.2, 0.6, false)])?;
             s.set_macro_source(control, f, 0)?;
-            assert!(s.set_macro_targets(control, &[gain_of(a, 0.2, 0.6, false)]).is_err(), "{what}: a follower moving the sound it follows");
             s.commit()?;
             let (mut at, mut level, mut value, mut least, mut most) = (0, 0.0f64, 0.0f64, 1.0f64, 0.0f64);
             for gain in [0.5, 0.01, 0.9] {
@@ -480,6 +481,142 @@ fn a_save_holds_no_modulation() -> Res {
             assert!(near(s.parameter(node, GAIN)?, 0.4), "{name}: its target where the control puts it: {}", s.parameter(node, GAIN)?);
         }
     }
+    Ok(())
+}
+
+/// Issue 916: an LFO in a part's chain, wherever it stands, lets the part's notes and sound by and moves the part's own effect at
+/// every one of its points; the part's mod wheel, a controller box, sums on the same parameter. Saved and loaded with the
+/// Performance, and as a Sound.
+#[test]
+fn an_lfo_and_a_controller_move_the_parts_effect() -> Res {
+    let Some([lfo, fixture]) = fixtures(["OSCAIRN_TEST_LFO", "OSCAIRN_TEST_FIXTURE_V1"]) else { return Ok(()) };
+    let home = begin("source-part-effect")?;
+    // The synth's 0.5 through the effect's gain: its base 0.5, the LFO's 0.2 either way, and the wheel's box.
+    let swings = |take: &Take, from: usize, wheel: f64, what: &str| {
+        let all = points(SINE, 3.0, take.end());
+        let mut checked = 0;
+        for (&(at, w), &(next, _)) in all.iter().zip(all.iter().skip(1)).filter(|((at, _), _)| *at >= from) {
+            for sample in [at, next - 1] {
+                let expected = 0.5 * (0.5 + 0.2 * w + wheel);
+                assert!(near(take.at(0, sample), expected), "{what}: sample {sample} is {}, not {expected}", take.at(0, sample));
+            }
+            checked += 1;
+        }
+        assert!(checked > 300, "{what}: {checked} points");
+    };
+    let wheels = |s: &mut Rig| s.set_controllers(vec![ControlGroup { kind: "wheels".into(), count: 2, functions: vec!["pitchBend".into(), "modulation".into()], ..ControlGroup::default() }], Vec::new());
+    let turn = |s: &mut Rig, value: f64| s.controller_control("wheel:2", ControlInput { kind: ControlInputKind::Absolute, value });
+    for (name, worker, hosts) in placements() {
+        place(&worker, hosts);
+        for position in 0..3u32 {
+            let what = format!("{name}, the LFO at {position}");
+            let mut s = two_outputs(BLOCK)?;
+            wheels(&mut s)?;
+            let (l, synth, fx) = (s.add("lfo", &lfo, "")?, s.add("synth", &fixture, "org.kick.test.synth")?, s.add("fx", &fixture, "org.kick.test.effect")?);
+            for (param, value) in [(LFO_RATE, rate_position(3.0)), (LFO_SHAPE, f64::from(SINE)), (LFO_DEPTH, 0.5)] {
+                s.set_parameter(l, param, value)?;
+            }
+            s.set_parameter(fx, GAIN, 0.5)?;
+            let part = s.add_part("Keys", PartInput::default(), None)?;
+            s.insert_into_part(part, 0, synth, ChainPlace::default())?;
+            s.insert_into_part(part, 1, fx, ChainPlace::default())?;
+            s.insert_into_part(part, position, l, ChainPlace::default())?;
+            let (slot, control) = (s.add_macro("Part LFO 1", part)?, s.add_macro("Mod Wheel", part)?);
+            s.set_macro(slot, 0.5)?;
+            s.set_macro_targets(slot, &[gain_of(fx, 0.3, 0.7, true)])?;
+            s.set_macro_source(slot, l, 0)?;
+            s.set_macro_targets(control, &[gain_of(fx, 0.5, 0.7, true)])?;
+            s.assign("wheel:2", Assignment { kind: AssignmentKind::Control, id: control, ..Assignment::default() }, part, false)?;
+            s.commit()?;
+            let saved = home.path(&format!("effect-{name}-{position}"));
+            s.save_performance(&saved)?;
+            let sound = s.save_part_as_sound(part, &format!("Effect {name} {position}"), false)?.id;
+
+            let mut t = two_outputs(BLOCK)?;
+            wheels(&mut t)?;
+            t.load_performance(&saved, false)?;
+            let mut u = two_outputs(BLOCK)?;
+            wheels(&mut u)?;
+            u.part_from_sound(&sound)?;
+            u.commit()?;
+            for (s, from) in [(&mut s, "played"), (&mut t, "loaded"), (&mut u, "as a Sound")] {
+                let what = format!("{what}, {from}");
+                let mut at = 0;
+                swings(&render(s, BLOCK, &mut at, 0.3, true)?, 0, 0.0, &what);
+                turn(s, 0.0); // picked up where the control is
+                turn(s, 1.0);
+                let take = render(s, BLOCK, &mut at, 0.3, false)?;
+                swings(&take, take.start + 2 * BLOCK, 0.2, &format!("{what}, the wheel up"));
+                // The wheel's box edited mid-swing: the base is what it was.
+                let control = s.macros().iter().find(|m| m.name == "Mod Wheel").cloned().ok_or("no wheel control")?;
+                s.set_macro_targets(control.id, &control.targets)?;
+                s.commit()?;
+                let take = render(s, BLOCK, &mut at, 0.3, false)?;
+                swings(&take, take.start + 2 * BLOCK, 0.2, &format!("{what}, its box edited"));
+                assert_eq!(s.session_status().graph_event_drops, 0, "{what}: none dropped");
+            }
+
+            // Switched off, it still lets the part by.
+            s.set_node_enabled(l, false)?;
+            s.commit()?;
+            let take = render(&mut s, BLOCK, &mut 0, 0.1, false)?;
+            assert!((take.start..take.end()).all(|i| take.at(0, i) > 0.1), "{what}: off, the part plays on");
+        }
+    }
+    Ok(())
+}
+
+/// Issue 916: a part's MIDI output plays what its instruments play: an LFO that hears the part's keys (to restart at each) before a
+/// note effect sends no second copy of them.
+#[test]
+fn an_lfo_in_a_part_sends_no_midi() -> Res {
+    let Some([lfo, transpose, fixture]) = fixtures(["OSCAIRN_TEST_LFO", "OSCAIRN_TEST_TRANSPOSE", "OSCAIRN_TEST_FIXTURE_V1"]) else { return Ok(()) };
+    let _home = begin("source-midi-out")?;
+    place("", 0);
+    let mut s = two_outputs(BLOCK)?;
+    s.set_midi_outputs(vec![MidiEndpoint { kind: EndpointKind::Usb, source: 3, name: "TR-8S".into(), port: 0 }]);
+    let part = s.add_part("Keys", PartInput::default(), None)?;
+    let (l, up, synth) = (s.add("lfo", &lfo, "")?, s.add("up", &transpose, "")?, s.add("synth", &fixture, "org.kick.test.synth")?);
+    let semitones = s.parameters(up)?.first().map(|p| p.id).ok_or("no parameter")?;
+    s.set_parameter(up, semitones, 12.0)?;
+    for (index, node) in (0..).zip([l, up, synth]) {
+        s.insert_into_part(part, index, node, ChainPlace::default())?;
+    }
+    s.set_part_midi_out(part, PartMidiOut { devices: vec![DeviceRule::default()], channel: 0 })?;
+    s.commit()?;
+    let mut out = [(); 4].map(|()| vec![0f32; BLOCK]);
+    let [l, r, bl, br] = &mut out;
+    s.service()?;
+    assert!(s.audio.process_with(&[], &[l.as_mut_ptr(), r.as_mut_ptr(), bl.as_mut_ptr(), br.as_mut_ptr()], BLOCK as u32, &[Event::midi(0x90, 60, 100, 0)], &[], &[]));
+    let keys: Vec<u8> = s.audio.midi_output().iter().filter(|m| m.bytes.first().is_some_and(|b| b & 0xf0 == 0x90)).filter_map(|m| m.bytes.get(1).copied()).collect();
+    assert_eq!(keys, [72], "the key once, as the instrument plays it");
+    Ok(())
+}
+
+/// Issue 916: what a plugin with only lanes lets by counts in the bound on a part's split paths, so a hostile chain is refused as
+/// it is without it.
+#[test]
+fn an_lfo_between_splits_does_not_hide_their_paths() -> Res {
+    let Some([lfo]) = fixtures(["OSCAIRN_TEST_LFO"]) else { return Ok(()) };
+    let _home = begin("source-splits")?;
+    place("", 0);
+    let most = |with: bool| -> Res<u32> {
+        let mut s = two_outputs(BLOCK)?;
+        let part = s.add_part("Keys", PartInput::default(), None)?;
+        for n in 0..64 {
+            let end = s.parts().first().map_or(0, |p| p.chain.len() as u32);
+            if s.add_split(part, end, ChainPlace::default(), SplitKind::Copy, 0, 0).is_err() {
+                return Ok(n);
+            }
+            if with && n < 4 {
+                let l = s.add(&format!("lfo {n}"), &lfo, "")?;
+                s.insert_into_part(part, end + 1, l, ChainPlace::default())?;
+            }
+        }
+        Err("never refused".into())
+    };
+    let (without, with) = (most(false)?, most(true)?);
+    assert!(with <= without, "{with} splits with LFOs between them, {without} without");
     Ok(())
 }
 
@@ -873,5 +1010,83 @@ fn a_recorded_part_has_the_lanes_fades() -> Res {
     }
     let [(_, a), (_, b)] = files.as_slice() else { return Err(format!("two files: {:?}", files.iter().map(|f| &f.0).collect::<Vec<_>>())) };
     assert!(a.len() > 100_000 && a.iter().any(|v| *v != 0) && a == b, "{} and {} bytes, first apart at {:?}", a.len(), b.len(), a.iter().zip(b).position(|(x, y)| x != y));
+    Ok(())
+}
+
+/// A synth through a level follower to Main, whose lane drives a control over the synth's own gain.
+fn followed(level: &str, fixture: &str, frames: usize) -> Res<(Rig, [u32; 2], u32)> {
+    let mut s = two_outputs(frames)?;
+    let (a, l) = (s.add("a", fixture, "")?, s.add("level", level, "")?);
+    s.connect_notes(GRAPH_INPUT, a)?;
+    s.connect_route(&Connection { from: (a, 0, 0), to: (l, 0, 0), channels: 1, gain: 1.0, live: [0; 4] })?;
+    wire(&mut s, l, 0, 0)?;
+    let control = s.add_macro("Follow", 0)?;
+    s.set_macro_targets(control, &[gain_of(a, 0.1, 0.7, false)])?;
+    s.commit()?;
+    Ok((s, [a, l], control))
+}
+/// Issue 890: a lane moves the plugin whose sound it follows, 512 samples late, whatever the blocks and wherever the plugins
+/// run, through a change of plan too: from its 0.5 the gain becomes 0.1 and 0.6 of what it was at the follower's point 512
+/// samples before. Nothing is allocated, and a longer block, or a loop of sound, is refused.
+#[test]
+fn a_follower_moves_the_synth_it_follows() -> Res {
+    const LATE: usize = 512;
+    let Some([level, fixture]) = fixtures(["OSCAIRN_TEST_LEVEL", "OSCAIRN_TEST_FIXTURE_V1"]) else { return Ok(()) };
+    let home = begin("source-follower")?;
+    let follows = |take: &Take, from: f64, what: &str| {
+        let mut expected = vec![from; LATE];
+        for i in LATE..take.end() {
+            let point = expected.get((i - LATE) / 32 * 32).copied().unwrap_or(f64::NAN);
+            expected.push(0.1 + 0.6 * point);
+        }
+        for (i, &e) in expected.iter().enumerate().skip(take.start) {
+            assert!(near(take.at(0, i), e), "{what}: sample {i} is {}, not {e}", take.at(0, i));
+        }
+    };
+    let down = [Event::midi(0x90, 60, 100, 0)];
+    for (name, worker, hosts) in placements() {
+        place(&worker, hosts);
+        for block in [512, 256, 100, 37] {
+            let (mut s, [_, l], control) = followed(&level, &fixture, 512)?;
+            s.set_macro_source(control, l, 0)?;
+            s.commit()?;
+            let mut take = Take { start: 0, out: Default::default() };
+            for i in 0..8 * LATE / block {
+                if i % 5 == 3 {
+                    s.commit()?; // a plan in place of the last, points on their way
+                }
+                s.service()?;
+                let mut out = [(); 4].map(|()| vec![0f32; block]);
+                let outs = out.each_mut().map(|o| o.as_mut_ptr());
+                assert!(forbid_allocation(|| s.audio.process_with(&[], &outs, block as u32, if i == 0 { &down } else { &[] }, &[], &[])));
+                take.out.iter_mut().zip([0, 2, 1, 3]).for_each(|(whole, o)| whole.extend(out.get(o).into_iter().flatten()));
+            }
+            follows(&take, 0.5, &format!("{name}, blocks of {block}"));
+            assert_eq!(s.session_status().graph_event_drops, 0);
+        }
+    }
+    place("", 0);
+
+    // Saved and loaded. The lane taken away, no point on its way arrives any more.
+    let (mut s, [a, l], control) = followed(&level, &fixture, 512)?;
+    s.set_macro_source(control, l, 0)?;
+    s.commit()?;
+    let saved = home.path("follower");
+    s.save_performance(&saved)?;
+    let mut t = two_outputs(512)?;
+    t.load_performance(&saved, false)?;
+    follows(&render(&mut t, 128, &mut 0, 0.1, true)?, 0.1, "loaded, the control at 0");
+    render(&mut s, 128, &mut 0, 0.1, true)?;
+    s.set_macro_source(control, 0, 0)?;
+    s.set_parameter(a, GAIN, 0.9)?;
+    s.commit()?;
+    let take = render(&mut s, 128, &mut 0, 0.1, false)?;
+    assert!((128..take.end()).all(|i| near(take.at(0, i), 0.9)), "the gain set stays");
+
+    // Sound fed back is refused as ever, and so is the lane where a block may be longer than the delay.
+    let back = Connection { from: (l, 0, 0), to: (l, 0, 0), channels: 2, gain: 1.0, live: [0; 4] };
+    assert!(s.connect_route(&back).and_then(|()| s.commit()).is_err());
+    let (mut long, [_, l], control) = followed(&level, &fixture, 1024)?;
+    assert!(long.set_macro_source(control, l, 0).is_err());
     Ok(())
 }

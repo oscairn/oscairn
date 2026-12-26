@@ -695,6 +695,10 @@
             "description": "Degrees the picture is turned for the panel, clockwise, where the panel is mounted turned (the FANTOM-07's 90). The start script turns the Rust UI's picture by it (SLINT_KMS_ROTATION) and its touch (a libinput calibration matrix). Absent: 0",
             "enum": [0, 90, 180, 270]
           },
+          "gpu": {
+            "description": "The board has a GPU with a Mesa driver, and the Rust UI draws on it (docs/rust-ui.md, On the GPU): its image is built with OpenGL ES (BR2_PACKAGE_OSCAIRN_UI_GPU), and the session starts the UI straight on the display with it, without the compositor; where that fails it draws in software. Of the first screen only. Absent: false, with nothing of it in the image",
+            "type": "boolean"
+          },
           "topBar": {
             "description": "What the Rust UI's top bar shows in its resource section (docs/rust-ui.md): cpu, how full the CPU is (session.status's cpuLoad, the audio callback's share of each block's time), and ram, the device's memory in use (compute.memory less what the system has available), each as a bar and a percent (both), a bar, a percent or not at all (none). Absent: both for each. The user's choice in Settings, Top bar, goes over it",
             "type": "object",
@@ -979,6 +983,12 @@
         "hideOfficial": {
           "type": "boolean",
           "description": "Heavily discouraged (RFC 0031): the official repository off by default, and its publisher's key (org.oscairn) not trusted out of the box. It is never removed: Settings keeps it one switch away, and no profile can take that switch out"
+        },
+        "downloads": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 4,
+          "description": "RFC 0050: the most files of a package fetched at once from the web, for a device whose CPU or Wi-Fi four at once would strain. Absent: 4. From a folder or drive it is always one"
         }
       },
       "additionalProperties": false

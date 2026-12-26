@@ -82,6 +82,8 @@ pub enum Request {
     Transport,
     /// The tempo popup's: transport.set (true), or transport.get as it opens (false).
     Tempo(bool),
+    /// The control popup's one parameter (issue #929).
+    Popup(PopupAsk),
     Memory,
     /// memory.lock, memory.unlock or memory.letGo from the app switcher: the apps it closes.
     Switcher(Vec<String>),
@@ -91,8 +93,8 @@ pub enum Request {
     RecordDo(&'static str),
     /// Something done from quick settings: only a refusal is said.
     Quick,
-    /// edit.history, edit.undo, edit.redo: what undo and redo would now do.
-    History,
+    /// What undo and redo would now do: edit.undo or edit.redo, pressed (true), or edit.history, read (false).
+    History(bool),
     /// library.save, from the top bar.
     Save,
     /// performance.info, asked when the window is closed: are there unsaved changes to ask about.
@@ -123,6 +125,17 @@ pub enum Request {
     SettingsApp(settings_app::Call),
     RecorderApp(recorder::Call),
 }
+
+/// What the control popup asks of the one parameter its control sets: the node's params.list (at its parameterRevision),
+/// the value (params.get), the value's text (params.text).
+pub enum PopupAsk {
+    List(u64, u64),
+    Value(u64, u32),
+    Text(u64, u32),
+}
+
+/// A parameter's id, minimum, maximum and whether it is stepped, as the control popup keeps them.
+type PopupRange = (u32, f64, f64, bool);
 
 impl Request {
     /// The engine taking long over it is shown: the musician waits on it.
@@ -173,11 +186,9 @@ pub enum Screen {
     Setlist = 1,
     /// The Performance's scenes, parts and meters (play.rs).
     Play = 3,
-    /// One part's settings (part.rs), opened from Play.
-    Part = 4,
-    /// A part's insert chain (chain.rs), opened from the Part screen.
+    /// A part's insert chain (chain.rs), opened from the PART page.
     Chain = 5,
-    /// The sound chooser (sounds.rs), opened from the Part screen.
+    /// The sound chooser (sounds.rs), opened from the PART page.
     Sounds = 6,
     /// A plugin's parameter pages (params.rs), opened from the chain or Part Edit.
     Params = 7,
@@ -255,8 +266,11 @@ pub struct App {
     /// An ask for what undo names was dropped while one was out: asked again when it answers.
     history_again: bool,
     flush: slint::Timer,
-    /// performance.info and graph.get refused while the engine was busy: asked again at the next meters.
+    /// performance.info, graph.get or edit.history refused while the engine was busy: asked again at the next meters, or once
+    /// the engine says it is over.
     stale: bool,
+    /// Other reads and this UI's setup refused as busy (#920): asked again once the engine says it is over (`busy_over`).
+    refused: Vec<Request>,
     watchdog: slint::Timer,
     /// What the player waits on, and what is wrong (wait_glue.rs).
     wait: wait_glue::Wait,
@@ -324,6 +338,11 @@ pub struct App {
     popup_id: u64,                    // the control it shows
     popup_waits: Option<(u64, f64)>,  // the control the knob moved last plays but has not picked up, and where the knob is (0 to 1)
     popup_touches: Option<u64>,       // the engine's count of moves when last heard (None: not since connecting)
+    /// A popup control's one parameter target (issue #929): it shows that parameter's text, asked once at a time, again
+    /// when the control moved meanwhile; each node's parameters (min, max, stepped) at its parameterRevision.
+    popup_param: Option<(u64, u32)>,
+    popup_again: bool,
+    popup_ranges: std::collections::HashMap<u64, (u64, Vec<PopupRange>)>,
     /// Whether `controls.changed` is subscribed now.
     subscribed_controls: bool,
     /// Play's controls panel has params.changed subscribed.
@@ -424,7 +443,7 @@ pub fn probe_edit(plugin: &str, page: Option<i32>) -> Option<u64> {
         let Some((part, tile)) = parts.into_iter().find_map(|part| crate::edit::tiles(&a.last_graph, part).into_iter().find(|t| t.node != 0 && holds(t.node)).map(|t| (part, t))) else { return };
         a.part_from = Screen::Play;
         a.edit_open(part);
-        a.edit_open_node(tile.node, &tile.name, Screen::Part);
+        a.edit_open_node(tile.node, &tile.name, Screen::Params);
     });
     opened
 }
@@ -489,16 +508,16 @@ pub(crate) fn poster() -> impl Fn(Job) + Send {
 
 /// The Performance app's screens, which carry the top bar's actions (undo, redo, save).
 fn has_actions(screen: Screen) -> bool {
-    matches!(screen, Screen::Play | Screen::Part | Screen::Parts | Screen::Mixer | Screen::Controls | Screen::Routing | Screen::Chain | Screen::Sounds | Screen::Params | Screen::Scene | Screen::Panel)
+    matches!(screen, Screen::Play | Screen::Parts | Screen::Mixer | Screen::Controls | Screen::Routing | Screen::Chain | Screen::Sounds | Screen::Params | Screen::Scene | Screen::Panel)
 }
 
 /// The screens that follow levels and mutes moved live (controls.changed).
 fn live(screen: Screen) -> bool {
-    matches!(screen, Screen::Play | Screen::Part | Screen::Parts | Screen::Mixer | Screen::Controls)
+    matches!(screen, Screen::Play | Screen::Params | Screen::Parts | Screen::Mixer | Screen::Controls)
 }
 
 /// Whether `controls.changed` is subscribed: while a live screen shows, or while the control popup is on (issue #513).
-fn follows(screen: Screen, popup: bool) -> bool {
+pub(crate) fn follows(screen: Screen, popup: bool) -> bool {
     live(screen) || popup
 }
 
@@ -810,6 +829,7 @@ pub fn start(id: usize, ui: &Shell, socket: PathBuf, profile: &Profile, post: im
             retro: 0.,
             flush: slint::Timer::default(),
             stale: false,
+            refused: Vec::new(),
             watchdog: slint::Timer::default(),
             wait: wait_glue::Wait::default(),
             screen: Screen::Home,
@@ -822,7 +842,7 @@ pub fn start(id: usize, ui: &Shell, socket: PathBuf, profile: &Profile, post: im
             lamps: lamps::Lamps::default(),
             setlist: setlist::Screen::new(ui, state),
             play: play::Screen::new(ui),
-            part: part::Screen::new(ui),
+            part: part::Screen::default(),
             parts: parts::Screen::new(ui),
             mixer: mixer::Screen::new(ui),
             controls: controls::Screen::new(ui),
@@ -856,6 +876,9 @@ pub fn start(id: usize, ui: &Shell, socket: PathBuf, profile: &Profile, post: im
             popup_id: 0,
             popup_waits: None,
             popup_touches: None,
+            popup_param: None,
+            popup_again: false,
+            popup_ranges: std::collections::HashMap::new(),
             subscribed_controls: false,
             play_params: false,
             text_on_screen: profile.text_on_screen,
@@ -1171,11 +1194,34 @@ impl App {
         let same = std::mem::discriminant(&request);
         if self.client.waiting(|r| std::mem::discriminant(r) == same).is_none() {
             self.send(request, method, json!({}));
-        } else if matches!(request, Request::History) {
+        } else if matches!(request, Request::History(_)) {
             // What undo names changed while the answer to an earlier ask was on its way: that answer may predate it, so
             // the answer asks again (an edit that is two steps, a drag, is the case).
             self.history_again = true;
         }
+    }
+
+    /// Asks what connecting asks, or what a busy engine refused (`refused`), again.
+    fn ask_setup(&mut self, request: Request) {
+        let (method, params) = match request {
+            Request::Shell => {
+                let Some(bytes) = self.memory_override.or_else(resident_bytes) else { return };
+                #[cfg(target_os = "linux")]
+                crate::apps::host::protect_shell(bytes);
+                ("memory.shell", json!({ "bytes": bytes }))
+            }
+            Request::Reopen => ("performance.reopen", json!({})),
+            Request::Library(sounds) => ("library.query", json!({"kind": if sounds { "sound" } else { "performance" }, "limit": 1})),
+            Request::Front => {
+                self.front = None;
+                return self.front(crate::windows::app_of(self.screen));
+            }
+            Request::Memory => return self.ask(request, "memory.state"),
+            Request::Transport => return self.ask(request, "transport.get"),
+            Request::Record => return self.ask(request, "record.get"),
+            _ => return,
+        };
+        self.send(request, method, params);
     }
 
     fn watch(&mut self) {
@@ -1187,6 +1233,7 @@ impl App {
         match event {
             Event::Connected => {
                 self.connection(None);
+                self.refused.clear();
                 self.last_meters = None;
                 self.last_status = None;
                 self.last_other = None;
@@ -1219,18 +1266,14 @@ impl App {
                 self.front(crate::windows::app_of(self.screen));
                 // The session's setup is the engine's, from the profile (docs/rust-ui.md, "Session
                 // setup"); only this UI's own memory is the UI's to send.
-                if let Some(bytes) = self.memory_override.or_else(resident_bytes) {
-                    #[cfg(target_os = "linux")]
-                    crate::apps::host::protect_shell(bytes);
-                    self.send(Request::Shell, "memory.shell", json!({ "bytes": bytes }));
-                }
+                self.ask_setup(Request::Shell);
                 // The Settings window opens no Performance: the main window's is the one.
                 if self.id == 0 {
-                    self.send(Request::Reopen, "performance.reopen", json!({}));
+                    self.ask_setup(Request::Reopen);
                 }
                 self.ask_performance();
-                self.send(Request::Library(false), "library.query", json!({"kind": "performance", "limit": 1}));
-                self.send(Request::Library(true), "library.query", json!({"kind": "sound", "limit": 1}));
+                self.ask_setup(Request::Library(false));
+                self.ask_setup(Request::Library(true));
                 self.send(Request::LibraryApp(library::Request::Plugins), "packages.installed", json!({}));
                 self.on_library(library::Screen::ask_audition);
                 self.on_setlist(setlist::Screen::connected);
@@ -1238,7 +1281,7 @@ impl App {
                     self.on_library(library::Screen::connected);
                 }
                 if has_actions(self.screen) {
-                    self.ask(Request::History, "edit.history");
+                    self.ask(Request::History(false), "edit.history");
                 }
                 self.play_params = false; // a new connection follows nothing yet
                 self.follow_play_params();
@@ -1287,7 +1330,7 @@ impl App {
                     }
                     self.on_library(library::Screen::changed);
                     if has_actions(self.screen) {
-                        self.ask(Request::History, "edit.history"); // an edit: what undo names changed
+                        self.ask(Request::History(false), "edit.history"); // an edit: what undo names changed
                     }
                 }
                 "session.resync" if self.screen == Screen::Params => {
@@ -1308,7 +1351,7 @@ impl App {
                     // follows it: what undo names is asked here.
                     let set = params["changes"].as_array().is_some_and(|c| c.iter().any(|c| c["source"] == "control" && c["kind"] == "value"));
                     if set && has_actions(self.screen) {
-                        self.ask(Request::History, "edit.history");
+                        self.ask(Request::History(false), "edit.history");
                     }
                 }
                 "controls.changed" => {
@@ -1317,7 +1360,7 @@ impl App {
                     // with no graph.changed: what undo names is asked here.
                     let moved = ["parts", "master"].iter().any(|k| params[k].as_array().is_some_and(|a| !a.is_empty()) || params[k].is_object());
                     if moved && has_actions(self.screen) {
-                        self.ask(Request::History, "edit.history");
+                        self.ask(Request::History(false), "edit.history");
                     }
                     self.master_moved(&params["master"]);
                     self.on_play(|p| p.controls(&params));
@@ -1325,6 +1368,9 @@ impl App {
                     self.on_parts(|p| p.controls(&params));
                     self.on_mixer(|m| m.controls(&params));
                     self.on_controls(|c| c.changed(&params));
+                    if self.screen == Screen::Params {
+                        self.on_params(|p| p.controls(&params));
+                    }
                     self.popup_changed(&params);
                 }
                 // Read always, so the totals stay current; acted on only by the screen shown.
@@ -1388,10 +1434,18 @@ impl App {
     fn ask_performance(&mut self) {
         self.stale = false;
         self.ask(Request::Info, "performance.info");
+        if self.screen == Screen::Params && self.params.is_local() {
+            self.ask_saved(); // a save or an open may be what changed
+        }
         self.ask(Request::Graph, "graph.get");
         if has_actions(self.screen) {
-            self.ask(Request::History, "edit.history");
+            self.ask(Request::History(false), "edit.history");
         }
+    }
+
+    /// What the PART page's edited marks differ from (#531).
+    fn ask_saved(&mut self) {
+        self.send(Request::Part(part::Request::Saved), "graph.get", json!({"saved": true}));
     }
 
     /// What a status says to the bar and the screens: what the shell reads of it (the inputs and outputs, the failures,
@@ -1630,11 +1684,12 @@ impl App {
                     self.on_library(|l| l.set_chosen(id, sha256, filter_value));
                 }
                 if set && has_actions(self.screen) {
-                    self.ask(Request::History, "edit.history");
+                    self.ask(Request::History(false), "edit.history");
                 }
                 return;
             }
             Request::Tempo(set) => return self.tempo_reply(set, result),
+            Request::Popup(ask) => return self.popup_reply(ask, result),
             Request::Scene(r) => {
                 if self.on_scene(|c| c.reply(r, result)) {
                     self.ask_performance();
@@ -1665,8 +1720,13 @@ impl App {
                     let id = a["id"].as_str().unwrap_or_default().to_string();
                     self.on_sounds(|s| s.auditioned(id));
                 }
+                let making = self.library.making();
                 if self.on_library(|l| l.reply(r, result)) {
                     self.ask_performance();
+                }
+                if making && !self.library.making() && self.screen != Screen::Library {
+                    let said = self.library.said().to_owned();
+                    self.say(&said);
                 }
                 if plugins {
                     let n = self.library.plugins();
@@ -1679,8 +1739,16 @@ impl App {
         let r = match result {
             Ok(r) => r,
             Err(e) => {
-                if e.code == BUSY && matches!(request, Request::Info | Request::Graph) {
-                    self.stale = true;
+                // Nothing the player did: no message, asked again when the engine says it is over (#920).
+                if e.code == BUSY {
+                    match request {
+                        Request::Info | Request::Graph | Request::History(false) => {
+                            self.stale = true;
+                            return;
+                        }
+                        Request::Shell | Request::Reopen | Request::Library(_) | Request::Front | Request::Memory | Request::Transport | Request::Record => return self.refused.push(request),
+                        _ => {}
+                    }
                 }
                 if matches!(request, Request::Save) && self.quit == Quit::Saving {
                     self.quit = Quit::Idle; // a failed save keeps the window, one the connection dropped under too
@@ -1695,7 +1763,7 @@ impl App {
                         self.ask(Request::Record, "record.get");
                     }
                     Request::Switcher(_) if e.code != 0 => self.say(&crate::client::refusal(&e)),
-                    Request::History | Request::Quick if e.code != 0 => self.say(&crate::client::refusal(&e)),
+                    Request::History(_) | Request::Quick if e.code != 0 => self.say(&crate::client::refusal(&e)),
                     Request::Reload | Request::ReloadCheck | Request::RecallCheck(_) if e.code != 0 => self.say(&crate::client::refusal(&e)),
                     Request::Reopen if e.code != 0 => eprintln!("oscairn-ui: performance.reopen: {}", e.message),
                     Request::Shell if e.code != 0 => eprintln!("oscairn-ui: memory.shell: {}", e.message),
@@ -1705,11 +1773,11 @@ impl App {
             }
         };
         match request {
-            Request::History => {
+            Request::History(_) => {
                 self.history = topbar::History::read(&r);
                 self.show_bar();
                 if std::mem::take(&mut self.history_again) {
-                    self.ask(Request::History, "edit.history");
+                    self.ask(Request::History(false), "edit.history");
                 }
             }
             Request::Save => {
@@ -1823,7 +1891,7 @@ impl App {
                 let total = r["total"].as_u64();
                 self.show(|s| *if sounds { &mut s.sounds } else { &mut s.performances } = total)
             }
-            Request::Subscribe | Request::Quick | Request::Tempo(_) | Request::Shell | Request::Front | Request::View | Request::Notes | Request::Lamps | Request::Setlist(_) | Request::Play(_) | Request::Part(_) | Request::Parts(_) | Request::Mixer(_) | Request::Controls(_) | Request::Routing(_) | Request::Chain(_) | Request::Sounds(_) | Request::Params(_) | Request::Scene(_) | Request::Panel(_) | Request::LibraryApp(_) | Request::SettingsApp(_) | Request::RecorderApp(_) => {}
+            Request::Subscribe | Request::Quick | Request::Tempo(_) | Request::Popup(_) | Request::Shell | Request::Front | Request::View | Request::Notes | Request::Lamps | Request::Setlist(_) | Request::Play(_) | Request::Part(_) | Request::Parts(_) | Request::Mixer(_) | Request::Controls(_) | Request::Routing(_) | Request::Chain(_) | Request::Sounds(_) | Request::Params(_) | Request::Scene(_) | Request::Panel(_) | Request::LibraryApp(_) | Request::SettingsApp(_) | Request::RecorderApp(_) => {}
         }
     }
 
@@ -1848,14 +1916,13 @@ impl App {
         if self.bar_at.is_some() {
             return ["↔"; 2];
         }
-        if matches!(self.screen, Screen::Part | Screen::Params) && self.edit.has_focus() {
+        if self.screen == Screen::Params && self.edit.has_focus() {
             return ["↕"; 2];
         }
         match self.screen {
             Screen::Home => ["↔"; 2],
             Screen::Play => ["Scenes", "Parts"],
             Screen::Setlist => self.setlist.knobs(),
-            Screen::Part => self.part.knobs(),
             Screen::Chain => self.chain.knobs(),
             Screen::Sounds => self.sounds.knobs(),
             Screen::Params => self.params.knobs(),
@@ -2110,7 +2177,7 @@ impl App {
         if self.bar_enter(action) {
             return;
         }
-        if matches!(self.screen, Screen::Part | Screen::Params) && self.edit.has_focus() {
+        if self.screen == Screen::Params && self.edit.has_focus() {
             return self.edit_act(action);
         }
         match (self.screen, action) {
@@ -2147,7 +2214,6 @@ impl App {
                     play::Outcome::Stay => {}
                 }
             }
-            (Screen::Part, _) => self.part_act(|p| p.act(action)),
             (Screen::Parts, _) => self.parts_act(|p| p.act(action)),
             (Screen::Controls, _) => self.controls_act(|c| c.act(action)),
             (Screen::Routing, _) => self.routing_act(|r| r.act(action)),
@@ -2265,17 +2331,90 @@ impl App {
             .and_then(|c| c["name"].as_str())
             .filter(|n| !n.is_empty())
             .map_or_else(|| id.to_string(), String::from);
+        // A control on one parameter (not modulating it) shows that parameter's own text; any other, a percent.
+        let targets = self.last_graph["controls"].as_array().into_iter().flatten().find(|c| c["id"].as_u64() == Some(id)).and_then(|c| c["targets"].as_array());
+        let param = targets.filter(|t| t.len() == 1).and_then(|t| t.first()).filter(|t| t["kind"] == "parameter" && t["relative"] != true).and_then(|t| Some((t["node"].as_u64()?, t["param"].as_u64()? as u32)));
+        let same = param.is_some() && param == self.popup_param && id == self.popup_id;
         self.popup_id = id;
+        self.popup_param = param;
         self.popup_ghost();
         if let Some(ui) = self.ui() {
             let state = ui.global::<crate::ControlPopupState>();
             state.set_name(name.into());
-            state.set_value(value as f32);
-            state.set_text(crate::row::percent(value).into());
+            if !same {
+                // Until the parameter's own come, or kept from the last while the next is asked.
+                state.set_value(value as f32);
+                state.set_text(crate::row::percent(value).into());
+            } else if self.popup_range().is_some_and(|r| !r.2) {
+                state.set_value(value as f32);
+            }
             state.set_open(true);
+        }
+        if param.is_some() {
+            self.popup_again = true;
+            self.popup_ask();
         }
         // Hidden 1.5 s after the last move (the issue's number), never before.
         self.popup.start(slint::TimerMode::SingleShot, Duration::from_millis(1500), later(|a| a.hide_popup()));
+    }
+
+    /// The popup parameter's minimum, maximum and whether it is stepped, from its node's list at the graph's revision.
+    fn popup_range(&self) -> Option<(f64, f64, bool)> {
+        let (node, param) = self.popup_param?;
+        let (rev, list) = self.popup_ranges.get(&node)?;
+        if *rev != self.popup_revision(node) {
+            return None;
+        }
+        list.iter().find(|p| p.0 == param).map(|p| (p.1, p.2, p.3))
+    }
+    fn popup_revision(&self, node: u64) -> u64 {
+        self.last_graph["nodes"].as_array().into_iter().flatten().find(|n| n["id"].as_u64() == Some(node)).and_then(|n| n["parameterRevision"].as_u64()).unwrap_or(0)
+    }
+
+    /// The next of the popup parameter's asks, one at a time: its node's list when not known, else its value.
+    fn popup_ask(&mut self) {
+        let Some((node, param)) = self.popup_param.filter(|_| self.popup_again) else { return };
+        if self.client.waiting(|r| matches!(r, Request::Popup(_))).is_some() {
+            return;
+        }
+        let rev = self.popup_revision(node);
+        if self.popup_ranges.get(&node).is_none_or(|r| r.0 != rev) {
+            self.send(Request::Popup(PopupAsk::List(node, rev)), "params.list", json!({"node": node}));
+            return;
+        }
+        self.popup_again = false;
+        self.send(Request::Popup(PopupAsk::Value(node, param)), "params.get", json!({"values": [{"node": node, "param": param}]}));
+    }
+
+    /// An answer to the popup's ask: a stepped parameter's bar at its step, the text as the plugin writes it.
+    fn popup_reply(&mut self, ask: PopupAsk, result: Result<Value, Error>) {
+        let Ok(r) = result else {
+            self.popup_again = false; // no asking in a loop; the next move asks again
+            return;
+        };
+        match ask {
+            PopupAsk::List(node, rev) => {
+                let list = r["parameters"].as_array().into_iter().flatten();
+                let ranges = list.filter_map(|p| Some((p["id"].as_u64()? as u32, p["minimum"].as_f64()?, p["maximum"].as_f64()?, p["stepped"].as_bool().unwrap_or(false))));
+                self.popup_ranges.insert(node, (rev, ranges.collect()));
+            }
+            PopupAsk::Value(node, param) if self.popup_param == Some((node, param)) => {
+                if let Some(v) = r["values"].as_array().and_then(|v| v.first()).and_then(|v| v["value"].as_f64()) {
+                    if let (Some((min, max, true)), Some(ui)) = (self.popup_range(), self.ui()) {
+                        ui.global::<crate::ControlPopupState>().set_value(if max > min { ((v - min) / (max - min)) as f32 } else { 0. });
+                    }
+                    self.send(Request::Popup(PopupAsk::Text(node, param)), "params.text", json!({"node": node, "param": param, "value": v}));
+                    return;
+                }
+            }
+            PopupAsk::Text(node, param) if self.popup_param == Some((node, param)) => {
+                if let (Some(t), Some(ui)) = (r["text"].as_str(), self.ui()) {
+                    ui.global::<crate::ControlPopupState>().set_text(t.into());
+                }
+            }
+            _ => {}
+        }
+        self.popup_ask();
     }
 
     /// The control popup is hidden (its 1.5 s are up, or the Settings' switch turned it off).
@@ -2425,10 +2564,6 @@ impl App {
                 let s = &self.shown;
                 parts.push(if s.scene.is_empty() { s.performance.clone() } else { format!("{}  ·  {}", s.performance, s.scene) });
             }
-            Screen::Part => {
-                parts.push(self.edit.title(&self.last_graph));
-                parts.extend(self.part.menu_name().map(String::from));
-            }
             Screen::Chain | Screen::Sounds => {
                 // The part, what the screen is, then the level open in it (the list's own title: a plugin, a lane, filters).
                 let what = if self.screen == Screen::Chain { "Insert effects" } else { "Sound" };
@@ -2447,7 +2582,9 @@ impl App {
             Screen::Params => {
                 parts.push(self.edit.title(&self.last_graph));
                 if !self.params.is_local() {
-                    parts.push(self.params.name().to_string());
+                    // In the title, as the bar's actions fold into "More" on a small screen.
+                    let morph = self.params.morph_place().map_or(String::new(), |m| format!(" · {m}"));
+                    parts.push(format!("{}{morph}", self.params.name()));
                 }
             }
             Screen::Parts => parts.push("Parts".into()),
@@ -2469,7 +2606,6 @@ impl App {
             Screen::Routing => self.routing.bar_tools(),
             Screen::Mixer => self.mixer.bar_tools(),
             Screen::Panel => self.panel.bar_tools(),
-            Screen::Part => self.edit.bar_tools(),
             Screen::Chain => self.chain.bar_tools(),
             Screen::Params => self.params.bar_tools().into_iter().chain(self.edit.bar_tools()).collect(),
             Screen::Library => self.library.bar_tools(),
@@ -2493,9 +2629,12 @@ impl App {
         let recording = self.shown.recording.clone();
         list.push(topbar::Act { what: topbar::Do::Record, label: if recording.is_some() { "Stop recording" } else { "Record" }.into(), enabled: true, on: recording.is_some(), menu_only: false });
         list.push(topbar::Act { what: topbar::Do::Capture, label: "Capture".into(), enabled: self.retro > 0., on: false, menu_only: false });
-        // Play view and Reload fresh are only in "More", never buttons, whatever the width.
+        // Play view, New Performance and Reload fresh are only in "More", never buttons, whatever the width.
         if self.screen == Screen::Play {
             list.push(topbar::Act { what: topbar::Do::PlayView, label: "Play view".into(), enabled: true, on: false, menu_only: true });
+        }
+        if has_actions(self.screen) || (self.screen == Screen::Library && self.library.offers_new()) {
+            list.push(topbar::Act { what: topbar::Do::New, label: "New Performance".into(), enabled: true, on: false, menu_only: true });
         }
         if has_actions(self.screen) {
             list.push(topbar::Act { what: topbar::Do::Reload, label: "Reload fresh".into(), enabled: true, on: false, menu_only: true });
@@ -2617,7 +2756,7 @@ impl App {
         match what {
             topbar::Do::Undo | topbar::Do::Redo => {
                 let method = if what == topbar::Do::Undo { "edit.undo" } else { "edit.redo" };
-                self.send(Request::History, method, json!({}));
+                self.send(Request::History(true), method, json!({}));
                 // The values of a plugin page shown are read again behind it (in order on the same connection).
                 if self.screen == Screen::Params {
                     self.on_params(|p| p.values_again());
@@ -2625,6 +2764,8 @@ impl App {
             }
             topbar::Do::Save => self.save(false),
             topbar::Do::Reload => self.send(Request::ReloadCheck, "performance.info", json!({})),
+            // The Library's opening, whatever screen is shown: its question, its wait and its busy engine.
+            topbar::Do::New => self.on_library(|l| l.new_performance(None)),
             topbar::Do::Record => match self.shown.recording.as_ref().map(|r| r.take) {
                 Some(take) => self.send(Request::RecordDo("stop"), "record.stop", json!({"take": take})),
                 None => self.send(Request::RecordDo("start"), "record.start", json!({})),
@@ -2662,7 +2803,6 @@ impl App {
             Screen::Routing => self.on_routing(|r| r.tap_tool(i as i32)),
             Screen::Mixer => self.on_mixer(|m| m.bar_tool(i)),
             Screen::Panel => self.on_panel(|p| p.bar_tool(i)),
-            Screen::Part => self.edit_tool(i),
             Screen::Chain => self.on_chain(chain::Screen::tool),
             Screen::Params => match i.checked_sub(self.params.bar_tools().len()) {
                 Some(i) => self.edit_tool(i),
@@ -2799,7 +2939,6 @@ impl App {
         match self.screen {
             Screen::Home => self.home.at_top(),
             Screen::Play => self.play.at_top(),
-            Screen::Part => self.part.at_top(),
             Screen::Parts => self.parts.at_top(),
             Screen::Mixer => self.mixer.at_top(),
             Screen::Controls => self.controls.at_top(),
@@ -2961,9 +3100,6 @@ impl App {
         for (request, method, params) in std::mem::take(&mut self.part.out) {
             self.send(Request::Part(request), method, params);
         }
-        if self.screen == Screen::Part {
-            self.show_bar();
-        }
         self.part_page();
         r
     }
@@ -2980,9 +3116,8 @@ impl App {
     /// A navigation action or tap for the Part screen, and where it takes the shell.
     fn part_act(&mut self, f: impl FnOnce(&mut part::Screen) -> part::Outcome) {
         match self.on_part(f) {
-            part::Outcome::Back => self.edit_back(),
             part::Outcome::Removed => self.go(self.part_from),
-            part::Outcome::Prompt(title, text) => self.open_keyboard(Screen::Part, &title, &text),
+            part::Outcome::Prompt(title, text) => self.open_keyboard(Screen::Params, &title, &text),
             part::Outcome::Chain => {
                 self.chain.open(self.part.id());
                 self.start_scan();
@@ -3166,7 +3301,7 @@ impl App {
                     self.on_panel(|p| p.chosen(id));
                 }
                 if screen == Some(Screen::Params) {
-                    self.on_params(|p| p.assign(id));
+                    self.on_params(|p| p.chosen(id));
                 }
                 if screen == Some(Screen::Routing) {
                     self.on_routing(|r| r.chosen(id));
@@ -3353,10 +3488,16 @@ impl App {
     fn open_params(&mut self, node: u64, name: &str, from: Screen) {
         self.params_from = from;
         self.params.open(node, name);
+        self.params.set_part(self.edit.part);
         self.params.graph(&self.last_graph);
+        self.params_plugin(node);
+        self.go(Screen::Params);
+    }
+
+    /// What the page reads of its plugin in the graph.
+    fn params_plugin(&mut self, node: u64) {
         let found = self.last_graph["nodes"].as_array().and_then(|n| n.iter().find(|n| n["id"].as_u64() == Some(node)));
         self.params.set_shared(found.is_some_and(|n| n["shared"].is_object()));
-        self.params.set_part(self.edit.part);
         // Its layout files, beside its build on this machine (RFC 0048 tier 2), its id's own in a bundle of several; none:
         // the generated editor.
         let plugin = found.map(|n| &n["plugin"]);
@@ -3365,7 +3506,6 @@ impl App {
         // Its widgets' files are under that folder's widgets/, compiled once per plugin version (RFC 0051).
         let text = |k: &str| plugin.and_then(|p| p[k].as_str()).unwrap_or_default().to_string();
         self.params.set_plugin(id, &text("version"), plugin.and_then(|p| p["path"].as_str()).map(|b| crate::plugin_layout::folder(b, id)));
-        self.go(Screen::Params);
     }
 
     fn chain_act(&mut self, f: impl FnOnce(&mut chain::Screen) -> chain::Outcome) {
@@ -3453,7 +3593,6 @@ impl App {
     /// The list screen shown, laid out again for the rows its window now holds.
     fn refit(&mut self) {
         match self.screen {
-            Screen::Part => self.on_part(part::Screen::shown),
             Screen::Chain => self.on_chain(chain::Screen::shown),
             Screen::Sounds => self.on_sounds(sounds::Screen::shown),
             Screen::Scene => self.on_scene(scene::Screen::shown),
@@ -3484,8 +3623,7 @@ impl App {
             Screen::Setlist if self.setlist.editing() => self.on_setlist(setlist::Screen::back_editor),
             Screen::Setlist => self.go(Screen::Home),
             Screen::Play => self.go(self.play_from),
-            Screen::Part | Screen::Params if self.edit.has_focus() => self.go(self.part_from),
-            Screen::Part => self.part_act(|p| p.back()),
+            Screen::Params if self.edit.has_focus() => self.go(self.part_from),
             Screen::Parts => self.go(Screen::Play),
             Screen::Mixer | Screen::Controls | Screen::Routing | Screen::Panel => self.go(Screen::Parts),
             Screen::Chain => self.chain_act(|c| c.back()),
@@ -3499,11 +3637,7 @@ impl App {
     }
 
     fn list_tap(&mut self, i: i32) {
-        if self.screen == Screen::Part {
-            self.edit_focus_pane(true);
-        }
         match self.screen {
-            Screen::Part => self.part_act(|p| p.tap(i)),
             Screen::Chain => self.chain_act(|c| c.tap(i)),
             Screen::Sounds => self.sounds_act(|c| c.tap(i)),
             Screen::Scene => self.scene_act(|c| c.tap(i)),
@@ -3517,7 +3651,6 @@ impl App {
 
     fn list_step(&mut self, i: i32, by: i32) {
         match self.screen {
-            Screen::Part => self.on_part(|p| p.step_row(i, by)),
             Screen::Chain => self.on_chain(|c| c.step_row(i, by)),
             Screen::Sounds => self.on_sounds(|c| c.step_row(i, by)),
             Screen::Scene => self.on_scene(|c| c.step_row(i, by)),
@@ -3532,7 +3665,6 @@ impl App {
     /// The scroll bar's request: the list's view starts at row `first`.
     fn list_scroll_to(&mut self, first: i32) {
         match self.screen {
-            Screen::Part => self.on_part(|p| p.scroll_to(first)),
             Screen::Chain => self.on_chain(|c| c.scroll_to(first)),
             Screen::Sounds => self.on_sounds(|c| c.scroll_to(first)),
             Screen::Scene => self.on_scene(|c| c.scroll_to(first)),
@@ -3546,7 +3678,6 @@ impl App {
 
     fn list_scroll(&mut self, by: i32) {
         match self.screen {
-            Screen::Part => self.on_part(|p| p.scroll_info(by)),
             Screen::Chain => self.on_chain(|c| c.scroll_info(by)),
             Screen::Sounds => self.on_sounds(|c| c.scroll_info(by)),
             Screen::Scene => self.on_scene(|c| c.scroll_info(by)),
@@ -3633,8 +3764,8 @@ impl App {
         }
         match (screen, typed) {
             (Screen::Play, Some(text)) => self.on_play(|p| p.labeled(&text)),
-            (Screen::Part, Some(text)) => self.on_part(|p| p.entered(&text)),
-            (Screen::Part, None) => self.on_part(part::Screen::not_entered),
+            // The PART page asks for the part's name only.
+            (Screen::Params, Some(text)) if self.params.is_local() => self.on_part(|p| p.entered(&text)),
             (Screen::Controls, Some(text)) => self.on_controls(|p| p.entered(&text)),
             (Screen::Controls, None) => self.on_controls(controls::Screen::not_entered),
             (Screen::Chain, Some(text)) => self.on_chain(|c| c.entered(&text)),
@@ -3677,10 +3808,10 @@ impl App {
         self.meters.start(slint::TimerMode::Repeated, every, later(|a| a.poll_meters()));
     }
 
-    /// Part Edit's chain column is drawn: the Part screen or a plugin's page with the part's tiles (shell.slint's
+    /// Part Edit's chain column is drawn: the PART page or a plugin's, with the part's tiles (shell.slint's
     /// `part-edit`).
     fn part_edit_shown(&self) -> bool {
-        matches!(self.screen, Screen::Part | Screen::Params) && !self.edit.tiles.is_empty()
+        self.screen == Screen::Params && !self.edit.tiles.is_empty()
     }
 
     /// Whether the screen shown draws meters.
@@ -3688,7 +3819,7 @@ impl App {
         match self.screen {
             Screen::Play | Screen::Parts | Screen::Mixer => true,
             Screen::Routing => self.routing.metering(),
-            Screen::Part | Screen::Params => self.part_edit_shown(),
+            Screen::Params => self.part_edit_shown(),
             _ => false,
         }
     }
@@ -3771,7 +3902,6 @@ impl App {
             if self.saving.take().is_some() && self.quit == Quit::Saving {
                 self.quit = Quit::Idle; // the name never given: the window stays
             }
-            self.on_part(part::Screen::not_entered);
             self.on_sounds(sounds::Screen::not_entered);
             self.on_library(library::Screen::not_entered);
             self.on_settings(settings_app::Screen::not_entered);
@@ -3805,7 +3935,7 @@ impl App {
             if self.screen == Screen::Play {
                 self.play.hidden();
             }
-            if matches!(self.screen, Screen::Play | Screen::Parts | Screen::Mixer | Screen::Part | Screen::Params) {
+            if matches!(self.screen, Screen::Play | Screen::Parts | Screen::Mixer | Screen::Params) {
                 self.meters.stop();
             }
             if self.screen == Screen::Parts {
@@ -3820,9 +3950,6 @@ impl App {
             if self.screen == Screen::Routing {
                 self.on_routing(routing::Screen::hidden);
                 self.meters.stop();
-            }
-            if self.screen == Screen::Part {
-                self.on_part(part::Screen::hidden);
             }
             if self.screen == Screen::Chain {
                 self.on_chain(chain::Screen::hidden);
@@ -3931,12 +4058,6 @@ impl App {
             self.on_params(params::Screen::shown);
             self.on_params(params::Screen::ask_chosen);
         }
-        if screen == Screen::Part {
-            self.ask_performance();
-            self.send(Request::Part(part::Request::Status), "session.status", json!({}));
-            self.send(Request::Part(part::Request::Harmony), "harmony.get", json!({}));
-            self.on_part(part::Screen::shown);
-        }
         // Part Edit's tiles' level bars: the same meters the Parts list asks, at the Mixer's rate.
         if self.part_edit_shown() && !self.meters.running() {
             self.start_meters(crate::edit::METER_INTERVAL);
@@ -3949,7 +4070,7 @@ impl App {
         }
         self.show_bar();
         if has_actions(screen) {
-            self.ask(Request::History, "edit.history");
+            self.ask(Request::History(false), "edit.history");
         }
         // An app window hidden stops following the status (up to four a second), and follows it again when shown.
         if self.id != 0 && (was == Screen::Home) != (screen == Screen::Home) {

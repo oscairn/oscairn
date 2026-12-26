@@ -25,9 +25,10 @@ Checked when built and tested; the sections below say how.
       shared asset libraries and their holders, rollback across parts, `packages.json` version 2 and
       its migration (#541)
 - [ ] 4. Downloads: parallel and resumable per blob, chunks, reuse of what the device already has,
-      the download cache, free space (#541). Built, with byte progress and `packages.cancel`, in the Rust
-      control layer. The C++ one (deleted in RFC 0049's step 5) had all but the parallel fetches and
-      the reuse of chunks and files. Not built: a profile's lower number of fetches at once, and reuse of a
+      the download cache, free space (#541). Built, with byte progress, `packages.cancel` and a
+      profile's lower number of fetches at once (`repositories.downloads`), in the Rust control layer.
+      The C++ one (deleted in RFC 0049's step 5) had all but the parallel fetches and the reuse of
+      chunks and files. Not built: reuse of a
       pack's small files.
 - [ ] 5. `oscairn-sign`: `package`, the `part` lines in `verify`, and the one-kind commands writing
       version 4 (#541)

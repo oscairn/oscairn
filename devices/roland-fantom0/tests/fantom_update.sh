@@ -1,7 +1,8 @@
 #!/bin/sh
 # Updates on the FANTOM off the unit (RFC 0028, #218, #220; Linux): start-chroot.sh and stop-chroot.sh with
 # the user's content in a folder outside the bundle, with stand-ins for mount, umount and chroot; and
-# oscairn-fantom-boot trying a new bundle at power-on, with stand-ins for the bundles' start and stop. The
+# oscairn-fantom-boot trying a new bundle at power-on, with stand-ins for the bundles' start and stop; and
+# oscairn-fantom-update serve, which does what Settings asks for, with a stand-in for oscairn-update. The
 # content folder's names, bytes, inodes and times are compared at the end of each half.
 #   fantom_update.sh SCRIPTS_DIR OVERLAY_DIR
 set -u
@@ -9,7 +10,7 @@ scripts=$1 overlay=$2 fail=0
 check() { if eval "$2"; then echo "ok: $1"; else echo "FAIL: $1"; fail=1; fi; }
 t=$(cd -P "$(mktemp -d)" && pwd -P)
 [ -n "$t" ] && [ "$t" != / ] || exit 1
-trap 'kill ${boot:-} 2>/dev/null; rm -rf "${t:?}"' EXIT
+trap 'kill ${boot:-} ${serve:-} 2>/dev/null; rm -rf "${t:?}"' EXIT
 export OSCAIRN_PROC="$t/proc" OSCAIRN_MEDIA="$t/media" OSCAIRN_BOOT_DIR="$t/oscairn-boot" OSCAIRN_BOOT_RUN="$t/run"
 data=$t/oscairn-data inside=root/.local/share/oscairn
 mkdir -p "$t/proc" "$t/bin" "$t/run" "$OSCAIRN_BOOT_DIR" "$data/Performances/Gig" "$data/Libraries/l" "$data/recordings"
@@ -38,21 +39,21 @@ PATH=$t/bin:$PATH; export PATH
 b=$t/oscairn-1
 mkdir -p "$b/run" "$b/tmp"
 cp "$overlay/start-chroot.sh" "$overlay/stop-chroot.sh" "$b/"
-clean() { : > "$t/proc/mounts"; : > "$t/proc/umounts"; rm -rf "${b:?}/root"; rm -f "$OSCAIRN_BOOT_DIR/data-folder"; }
+clean() { : > "$t/proc/mounts"; : > "$t/proc/umounts"; rm -rf "${b:?}/root"; rm -f "$OSCAIRN_BOOT_DIR/userdata"; }
 
 clean; out=$("$b/start-chroot.sh" true 2>&1); status=$?
 check "no folder named: the bundle's own data folder, nothing mounted on it" "[ $status = 0 ] && [ \"\$out\" = 'in $b' ] && ! grep -q '$inside' '$t/proc/mounts' && [ ! -e '$b/$inside' ]"
-clean; echo "$data" > "$OSCAIRN_BOOT_DIR/data-folder"
+clean; echo "$data" > "$OSCAIRN_BOOT_DIR/userdata"
 "$b/start-chroot.sh" true > /dev/null 2>&1 && "$b/start-chroot.sh" true > /dev/null 2>&1; status=$?
 check "a folder named: mounted once, its content seen in the bundle" "[ $status = 0 ] && [ \"\$(grep -c ' $b/$inside ' '$t/proc/mounts')\" = 1 ] && [ \"\$(cat '$b/$inside/trust.json')\" = '{\"trust\":1}' ]"
 "$b/stop-chroot.sh"; status=$?
 check "the stop unmounts it before anything else, and the bundle's own is empty again" "[ $status = 0 ] && [ \"\$(head -n 1 '$t/proc/umounts')\" = '$b/$inside' ] && [ ! -s '$t/proc/mounts' ] && [ ! -L '$b/$inside' ] && [ -z \"\$(ls -A '$b/$inside')\" ]"
 refused() { out=$("$b/start-chroot.sh" true 2>&1); status=$?; [ $status = 1 ] && echo "$out" | grep -q "$1" && ! echo "$out" | grep -q '^in ' && ! grep -q "$inside" "$t/proc/mounts"; }
-clean; echo "$data" > "$OSCAIRN_BOOT_DIR/data-folder"; mkdir -p "$b/$inside"; echo mine > "$b/$inside/audio.json"
+clean; echo "$data" > "$OSCAIRN_BOOT_DIR/userdata"; mkdir -p "$b/$inside"; echo mine > "$b/$inside/audio.json"
 check "content in the bundle's own folder too: refused, neither hidden nor changed" "refused 'holds content' && [ \"\$(cat '$b/$inside/audio.json')\" = mine ]"
 for bad in "$t/none" "." "" "$b/run"; do
-	clean; echo "$bad" > "$OSCAIRN_BOOT_DIR/data-folder"
-	check "data-folder naming '${bad#"$t"/}': refused" "refused start-chroot.sh && [ ! -e '$t/none' ]"
+	clean; echo "$bad" > "$OSCAIRN_BOOT_DIR/userdata"
+	check "userdata naming '${bad#"$t"/}': refused" "refused start-chroot.sh && [ ! -e '$t/none' ]"
 done
 clean; rm -rf "${b:?}"
 check "the bundle deleted: the content is as it was" "kept"
@@ -156,5 +157,52 @@ check "the takeover tries it too, warm, and its script goes on as a takeover's" 
 fresh; : > "$t/oscairn-2/fails"; takeover
 check "and gives it up for this bundle" "stays oscairn-1 && ran 'oscairn-2 start ,oscairn-2 stop ,oscairn-1 start ,' && [ \"\$(link)\" = oscairn-1 ]"
 power_off
+
+# Settings' updates: a word through the pipe, the answer in the file beside it, which the engine takes away as it asks.
+u=$t/oscairn-1 run=$t/oscairn-1/var/oscairn/run
+mkdir -p "$u/lib" "$u/usr/bin" "$u/etc/default" "$run"
+cp "$scripts/oscairn-fantom-update" "$scripts/oscairn-fantom-stop" "$u/"
+printf '#!/bin/sh\nexit 0\n' > "$u/stop-chroot.sh"
+echo OSCAIRN_PROFILE=fantom-07 > "$u/etc/default/oscairn-engine"
+printf '#!/bin/sh\nshift 2\nexec "$@"\n' > "$u/lib/ld-linux-aarch64.so.1"
+cat > "$u/usr/bin/oscairn-update" <<'EOS'
+#!/bin/sh
+echo "$*" >> "$OSCAIRN_BOOT_RUN/asked"
+while [ -e "$OSCAIRN_BOOT_RUN/slow" ]; do sleep 0.1; done
+[ -e "$OSCAIRN_BOOT_RUN/dies" ] || echo '{"did":"it"}'
+EOS
+chmod +x "$u/stop-chroot.sh" "$u/lib"/* "$u/usr/bin/oscairn-update"
+printf '/dev/sda1 /run/media/sda1 vfat rw 0 0\n/dev/sdb1 /run/media/my\\040drive vfat rw 0 0\n/dev/sda1 %s/run/media/sda1 vfat rw 0 0\n/dev/mmcblk0p1 /boot vfat rw 0 0\n' "$u" > "$t/proc/mounts"
+answered() { i=0; until [ -e "$run/update.json" ] || [ $i -ge 50 ]; do sleep 0.1; i=$((i + 1)); done; [ -e "$run/update.json" ]; }
+say() { timeout 5 sh -c 'echo "$1" > "$2"' say "$1" "$run/update"; } # a pipe nothing reads fails, not hangs
+ask() { rm -f "$run/update.json"; say "$1" && answered; }
+last() { tail -n 1 "$t/run/asked"; }
+place="--device fantom-07 --base $t --boot $OSCAIRN_BOOT_DIR"
+echo '{"did":"an earlier power-on"}' > "$run/update.json"; : > "$t/run/slow"
+"$u/oscairn-fantom-update" serve & serve=$!
+i=0; until [ -s "$t/run/asked" ] || [ $i -ge 50 ]; do sleep 0.1; i=$((i + 1)); done
+check "an earlier power-on's answer is gone before the first one of this" "[ ! -e '$run/update.json' ]"
+rm "$t/run/slow"
+check "it says how things stand as it starts" "answered && [ \"\$(cat '$run/update.json')\" = '{\"did\":\"it\"}' ] && [ \"\$(last)\" = '--json $place status' ]"
+check "a check asks the published address" "ask check && last | grep -q -- '^--json $place check https://'"
+check "a look at the drives: each once, not again in the bundle, nor what is no drive" "ask look && [ \"\$(last)\" = '--json $place look /run/media/sda1 /run/media/my drive' ]"
+check "a word that is none of its own runs nothing but the status" "ask 'install /x; touch $t/run/hacked' && [ \"\$(last)\" = '--json $place status' ] && [ ! -e '$t/run/hacked' ]"
+: > "$t/run/dies"
+check "no answer from the tool is an empty one, not a wait without end" "ask download && [ ! -s '$run/update.json' ]"
+rm "$t/run/dies"
+timeout 5 "$u/oscairn-fantom-update" serve; status=$?
+check "a second one leaves the pipe to the first" "[ $status = 0 ] && [ \"\$(cat '$run/update.pid')\" = $serve ] && ask status"
+: > "$t/run/slow"; rm -f "$run/update.json"; say usb
+i=0; until last | grep -q ' usb ' || [ $i -ge 50 ]; do sleep 0.1; i=$((i + 1)); done
+check "while it works there is no answer" "last | grep -q ' usb ' && [ ! -e '$run/update.json' ]"
+"$u/oscairn-fantom-stop" > /dev/null 2>&1; rm "$t/run/slow"
+i=0; while kill -0 $serve 2>/dev/null && [ $i -lt 30 ]; do sleep 0.1; i=$((i + 1)); done
+check "oscairn-fantom-stop ends it, and nothing reads the pipe" "! kill -0 $serve 2>/dev/null && [ ! -e '$run/update.pid' ] && ! dd if=/dev/null of='$run/update' oflag=nonblock 2>/dev/null"
+serve=""
+sleep 30 & other=$!
+echo $other > "$run/update.pid"; "$u/oscairn-fantom-stop" > /dev/null 2>&1
+check "a pid from before a power cut, another program's now, is left alone" "kill -0 $other"
+kill $other
+
 check "the content is as it was after every trial" "kept"
 exit $fail

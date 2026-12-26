@@ -109,6 +109,8 @@ pub struct LibraryQueryResult {
     pub total: u32,
     pub tag_colors: Vec<(String, String)>,
     pub hidden_tags: Vec<String>,
+    pub sources: Vec<String>,
+    pub type_tags: Vec<String>,
 }
 
 /// The result of `assets.items` (RFC 0052).
@@ -318,7 +320,7 @@ impl Session {
             let paths: BTreeSet<&str> = all.iter().map(|i| i.path.as_str()).collect();
             self.saved_items.retain(|path, _| paths.contains(path.as_str())); // items gone
         }
-        Ok(LibraryQueryResult { items, tags: result.tags, total: result.total, tag_colors: result.tag_colors, hidden_tags: result.hidden_tags })
+        Ok(LibraryQueryResult { items, tags: result.tags, total: result.total, tag_colors: result.tag_colors, hidden_tags: result.hidden_tags, sources: result.sources, type_tags: result.type_tags })
     }
 
     /// `Session::libraryFavorite`.

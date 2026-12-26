@@ -688,12 +688,10 @@ impl Screen {
         state.set_knob_bank(self.row.bank().into());
         state.set_learning(self.row.learning());
         let learn = if self.row.learning_from() {
-            let control = self.row.learn_from().replace(':', " ");
-            let mut chars = control.chars();
-            let name: String = chars.next().map(|c| c.to_uppercase().collect::<String>() + chars.as_str()).unwrap_or_default();
+            let name = control_name(self.row.learn_from());
             format!("{name}: touch what it should play: a strip, its M, a scene or a knob")
         } else {
-            "Learn: move a knob on the panel".to_string()
+            (if self.row.can_learn() { "Learn: move a knob on the panel" } else { "Learn: move a knob on the controller" }).to_string()
         };
         state.set_learn_text(learn.into());
         state.set_learn_reset_shown(self.row.learning_from());
@@ -1076,9 +1074,9 @@ impl Screen {
         }
     }
 
-    /// The device has knobs to Learn: a top bar action.
+    /// The device has knobs to Learn, or a MIDI input that may have some: a top bar action.
     pub fn can_learn(&self) -> bool {
-        self.row_on && self.row.can_learn()
+        self.row_on && (self.row.can_learn() || self.midi_connected)
     }
 
     pub fn learning(&self) -> bool {

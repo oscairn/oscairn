@@ -38,7 +38,7 @@ Programs built on the core: a file renderer, a live audio/MIDI engine and a desk
 - The Rust UI, `oscairn-ui`, is in [`ui/`](../ui) and is not built by default ([Rust UI](../docs/rust-ui.md)).
 - `common/`: what the engine and the apps share, apart from any UI, in `common/rust`: device profiles (`profile.rs`, `profiles/`),
   session setup (`session_setup.rs`), app manifests (`app_manifest.rs`), `executable.rs`, the built-in themes (`themes/`,
-  which the Rust UI embeds) and their tests (`common-rust-differential`, held to the deleted C++'s recorded answers).
+  which the Rust UI embeds) and their tests (`engine-shell-rust`, with the engine's).
 - `standalone/`: the desktop app's build: no program of its own. `oscairn-ui` ([Rust UI](../docs/rust-ui.md), "On a computer")
   is the app; it starts `oscairn-engine` from beside it, restarts it when it ends, and stops it on quit. The folder holds
   the CMake target that puts them together (the macOS bundle `Oscairn.app`, or a folder), the bundle's `Info.plist.in`, the

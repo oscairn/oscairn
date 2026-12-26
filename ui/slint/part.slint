@@ -1,9 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-// The Part screen (src/part.rs), the JUCE Part page's settings for one part: a list of settings on
-// the left (each its name and value; a cursor is a focus border, a value being changed with the
-// dial an accent one), what the part is made of on the right, read only.
+// The list the Chain, Sounds and other list screens share (src/browser.rs): rows on the left (each its name and value;
+// a cursor is a focus border, a value being changed with the dial an accent one), lines about it on the right, read only.
 
-import { Theme, Section, Button, Cursor, FitText, RowMark, RowStyle } from "theme.slint";
+import { Theme, Section, SectionStyle, Button, Cursor, FitText, RowMark, RowStyle } from "theme.slint";
 import { KeyStrip, StripState } from "strip.slint";
 import { Loading } from "loading.slint";
 
@@ -284,10 +283,12 @@ export component Row inherits Section {
 // than `Theme.scroll-thumb-min`) at the view's exact place, a drag of the thumb moves the view as far as the finger (`scrolled`),
 // and a tap on the track above or below the thumb moves it by one view. Offsets and sizes are thousandths of a row (`total` rows
 // of 1000, a view of `view`); the bar is not a cursor stop and draws nothing while the list fits.
+// A touch takes the bar's own width and `reach` right of it, the container's space there, and nothing left of it: that is the rows' (#922).
 export component ScrollBar inherits Rectangle {
     in property <int> total;
     in property <int> offset;
     in property <int> view;
+    in property <length> reach: Theme.margin;
     callback scrolled(int);
     out property <length> thumb-w: root.width;
     property <int> room: max(1, root.total * 1000 - root.view);
@@ -317,6 +318,8 @@ export component ScrollBar inherits Rectangle {
         }
     }
     TouchArea {
+        x: 0px;
+        width: root.width + root.reach;
         pointer-event(e) => {
             if (e.button == PointerEventButton.left && e.kind == PointerEventKind.down) {
                 if (self.mouse-y >= root.thumb-y && self.mouse-y <= root.thumb-y + root.thumb-h) {
@@ -409,16 +412,18 @@ export component Part inherits Rectangle {
     Rectangle {
         x: Theme.margin;
         y: root.list-y;
-        width: root.list-width - root.lane;
-        height: root.list-height;
+        // A hair past the right and bottom, where a joined section's last line is.
+        width: root.list-width - root.lane + Theme.hair;
+        height: root.list-height + Theme.hair;
         clip: true;
         DragGap {
             drag-move(dy) => { root.dz-move(dy); }
             drag-end() => { root.dz-end(); }
         }
         for row[i] in PartState.rows: Row {
+            x: 0px;
             y: i * root.pitch - PartState.shift * root.pitch / 1000;
-            width: parent.width;
+            width: parent.width - Theme.hair;
             height: root.row-h;
             data: row;
             tapped => { PartState.tapped(i); }
@@ -444,6 +449,10 @@ export component Part inherits Rectangle {
         y: root.list-y;
         width: root.width - self.x - Theme.margin;
         height: root.list-height;
+        // It cuts what it holds, its joined line too: its own border instead.
+        divider: false;
+        border-width: Theme.sections == SectionStyle.joined ? Theme.hair : Theme.edge-width;
+        border-color: Theme.sections == SectionStyle.joined ? Theme.joined-edge : Theme.edge-color;
         clip: true;
         if StripState.shown: KeyStrip {
             x: Theme.pad;

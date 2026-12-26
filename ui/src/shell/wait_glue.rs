@@ -98,9 +98,17 @@ impl App {
         self.refresh_wait();
     }
 
+    /// `engine.busy`: the long request is over, so what was refused meanwhile is asked again.
     pub(super) fn busy_over(&mut self) {
         self.wait.busy = None;
         self.wait.loading = None;
+        for request in std::mem::take(&mut self.refused) {
+            self.ask_setup(request);
+        }
+        if self.stale {
+            self.ask_performance();
+        }
+        self.on_setlist(setlist::Screen::busy_over);
         self.refresh_wait();
     }
 

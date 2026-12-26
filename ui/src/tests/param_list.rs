@@ -10,7 +10,7 @@ use super::*;
 use crate::params::Request;
 
 /// A grouped plugin: two pages (Voice and Effects), Voice's parameters under the headings of their second-level modules.
-fn grouped() -> serde_json::Value {
+pub fn grouped() -> serde_json::Value {
     let p = |id: u32, name: &str, module: &str, min: f64, max: f64, stepped: bool| {
         json!({"id": id, "name": name, "module": module, "minimum": min, "maximum": max, "defaultValue": min, "stepped": stepped, "flags": 0, "widget": "auto", "priority": 0, "group": 0})
     };

@@ -670,8 +670,9 @@ export component Play inherits Rectangle {
     if PlayState.panel != 0: Rectangle {
         x: root.panel-x;
         y: root.strips-y;
-        width: root.panel-width;
-        height: root.strips-height;
+        // A hair past the right and bottom, where a joined section's last line is.
+        width: root.panel-width + Theme.hair;
+        height: root.strips-height + Theme.hair;
         clip: true;
         for c[i] in PlayState.cells: CellBox {
             x: mod(i, root.panel-columns) * (root.cell-width + root.gap);
@@ -692,10 +693,10 @@ export component Play inherits Rectangle {
             wrap: word-wrap;
         }
         if root.panel-long: ScrollBar {
-            x: parent.width - Theme.scroll-lane;
+            x: root.panel-width - Theme.scroll-lane;
             y: 0px;
             width: Theme.scroll-lane;
-            height: parent.height;
+            height: root.strips-height;
             total: root.panel-rows;
             offset: PlayState.panel-offset;
             view: root.panel-view;

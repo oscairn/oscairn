@@ -173,7 +173,7 @@ export component Setlist inherits Rectangle {
     Rectangle {
         y: root.slots-y;
         width: root.width;
-        height: root.slots-height;
+        height: root.slots-height + Theme.hair; // a joined section's last line
         clip: true;
         for slot[i] in SetlistState.slots: slot-box := Section {
             property <color> base: slot.playing ? Theme.raised : Theme.surface;

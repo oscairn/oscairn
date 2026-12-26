@@ -319,14 +319,18 @@ export component Section inherits Rectangle {
     in property <color> fill: Theme.surface;
     // Whether a line is drawn on the edge it shares with its neighbors (joined sections), else its own edge and corners.
     in property <bool> divider: Theme.sections == SectionStyle.joined;
-    background: root.fill;
+    background: root.divider ? transparent : root.fill;
     border-radius: Theme.section-radius;
     border-width: root.divider ? 0px : Theme.edge-width;
     border-color: Theme.edge-color;
     if root.divider: Rectangle {
-        // One pixel past the right and bottom: the neighbor's first pixel, so two sections draw one line.
+        // One pixel past the right and bottom: the neighbor's first pixel, so two sections draw one line. Placed, as a
+        // child larger than its parent is else centered: its top line half a pixel above, cut where the section is at a view's top.
+        x: 0px;
+        y: 0px;
         width: parent.width + Theme.hair;
         height: parent.height + Theme.hair;
+        background: root.fill; // up to the line, whatever the scale rounds it to
         border-width: Theme.hair;
         border-color: Theme.joined-edge;
     }

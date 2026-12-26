@@ -407,7 +407,8 @@ struct Glide {
     to: f64,
     left: u32,
 }
-/// A block's event for a parameter: its value or its modulation, at `time`.
+
+/// A parameter's value or modulation as the plugin gets it, at `time`.
 fn param_event(node: u32, param: u32, kind: u16, value: f64, time: u32) -> oscairn_param {
     let mut m = Event::header(crate::event::PARAM_SIZE, time, crate::event::CORE_SPACE, kind, 1); // CLAP_EVENT_IS_LIVE
     m.set_u32(16, param);

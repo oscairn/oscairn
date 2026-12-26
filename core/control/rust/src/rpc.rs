@@ -222,6 +222,8 @@ const GRANTS: &[(&str, u32)] = &[
     ("scenes.tempo", EDIT),
     ("scenes.untouched", EDIT),
     ("controls.add", EDIT),
+    ("controls.addMorph", EDIT),
+    ("controls.copyMorph", EDIT),
     ("controls.remove", EDIT),
     ("controls.name", EDIT),
     ("controls.targets", EDIT),
@@ -748,7 +750,8 @@ fn invoke(session: &mut Session, client: &mut JsonRpc, relay: Option<&mut (dyn A
         "scenes.add" | "scenes.store" | "scenes.select" | "scenes.remove" | "scenes.name" | "scenes.scope" | "scenes.transition" | "scenes.tempo"
         | "scenes.untouched" => scenes::scenes(session, method, p),
         "master.set" => scenes::master_set(session, p),
-        "controls.add" | "controls.remove" | "controls.name" | "controls.targets" | "controls.source" | "controls.set" => {
+        "controls.add" | "controls.remove" | "controls.name" | "controls.targets" | "controls.source" | "controls.set" | "controls.addMorph"
+        | "controls.copyMorph" => {
             controls::controls(session, method, p)
         }
         "graph.map" | "graph.unmap" => controls::graph_map(session, p, method == "graph.map"),

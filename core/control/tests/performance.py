@@ -103,6 +103,12 @@ try:
             rpc('controls.source', {'control': driven, 'node': 999, 'lane': 0}, True)
             protocol_validator.validate({'jsonrpc': '2.0', 'id': 1, 'method': 'controls.source', 'params': {'control': driven}})
             rpc('graph.enable', {'node': synth, 'enabled': True})
+            # Two versions of the part's sound (#497), one parameter apart.
+            morph = rpc('controls.addMorph', {'part': part})['result']['control']
+            before = rpc('params.get', {'values': [{'node': synth, 'param': 2}]})['result']['values'][0]['value']
+            rpc('params.set', {'values': [{'node': synth, 'param': 2, 'value': before / 2}]})
+            for method, params in [('controls.addMorph', {'part': part}), ('controls.copyMorph', {'control': morph, 'to': 'b'})]:
+                protocol_validator.validate({'jsonrpc': '2.0', 'id': 1, 'method': method, 'params': params})
             rpc('master.set', {'level': 0.8, 'pan': 0.25})
             rpc('graph.role', {'node': synth, 'role': 'insertion-a'})
             rpc('graph.role', {'node': synth, 'role': 'chorus'}, True)
@@ -115,6 +121,7 @@ try:
             assert graph['scenes'][0]['off'] == [synth] and graph['scenes'][0]['scope'] == ['enabled', 'mappings'] and graph['controls'][0]['targets'][0]['offIn'] == [scene]
             assert graph['controls'][0]['targets'][0]['curve'] == fader and graph['controls'][0]['targets'][1]['curve'] == power
             assert graph['controls'][0]['source'] is None and graph['controls'][1]['source'] == {'node': synth, 'lane': 1}
+            assert graph['controls'][2]['id'] == morph and graph['controls'][2]['morph'] == 1 and graph['controls'][2]['targets'] == []
             assert graph['parts'][0]['name'] == 'Check' and any(w['owner'] == 'part' for w in graph['wires'])
             assert graph['parts'][0]['chain'] == [{'split': split}] and graph['parts'][0]['splits'][0]['lanes'][1]['level'] == 0.5
             protocol_validator.validate({'jsonrpc':'2.0','id':1,'result':graph})
@@ -130,6 +137,8 @@ try:
             jsonschema.validate(split_manifest, json.loads(schema.read_text()))
             assert [t['curve'] for t in split_manifest['controls'][0]['targets']] == [fader, power]
             assert 'source' not in split_manifest['controls'][0] and split_manifest['controls'][1]['source']['lane'] == 1
+            kept, = split_manifest['controls'][2]['morph']
+            assert (kept['param'], kept['a'], kept['b']) == (2, before / 2, before) and 'morph' not in split_manifest['controls'][0]
             assert split_manifest['master'] == {'level': 0.8, 'pan': 0.25}
             assert split_manifest['nodes'][0]['role'] == 'insertion-a'
             rpc('graph.role', {'node': synth, 'role': None})

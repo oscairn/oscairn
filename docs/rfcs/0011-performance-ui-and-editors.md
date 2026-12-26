@@ -41,6 +41,7 @@ Checked when built and tested; the sections below say how.
   - [x] the desktop's controls for it
   - [x] transitions: a glide per scene along a curve, launching on the beat or bar, and a control morphing between two scenes ([status](#scenes-status))
   - [x] the mappings' scenes laid out as one table ([status](#scenes-status))
+- [x] Two versions of a part's sound and a control that morphs between them, for every plugin ([control protocol](../control-protocol.md), #497)
 - [x] Plugins as control sources ([the control tree](#the-control-tree)): a plugin's lane drives a control, the tree flattened into the graph at commit; a first-party LFO (`plugins/lfo`); control lines in the Routing view ([status](#step-4-status))
 
 ## Problem

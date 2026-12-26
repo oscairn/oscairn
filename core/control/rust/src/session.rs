@@ -33,6 +33,7 @@ mod hosts;
 mod install_undo;
 mod item_choice;
 mod meters;
+mod morph;
 pub use meters::{PartMeter, WireMeter};
 pub mod timing;
 mod library;
@@ -681,6 +682,7 @@ pub struct Session {
     // Parameter values and gestures waiting for their plugins, by address, and how many in all.
     pending: BTreeMap<(u32, u32), VecDeque<(ChangeKind, f64)>>,
     command_count: usize,
+    glides: morph::Glides,
     observed: BTreeMap<(u32, u32), f64>,
     output_drops: BTreeMap<u32, u64>,
     parameter_revisions: BTreeMap<u32, u64>,
@@ -1017,6 +1019,7 @@ impl Session {
             sequence: 0,
             history: VecDeque::new(),
             pending: BTreeMap::new(),
+            glides: morph::Glides::default(),
             command_count: 0,
             observed: BTreeMap::new(),
             output_drops: BTreeMap::new(),
@@ -1222,6 +1225,7 @@ impl Session {
         if self.graph.node(node).is_none() {
             return Err(oscairn_clap_host::Failure::invalid(format!("no node {node}")));
         }
+        self.end_glides();
         let _ = self.service();
         if self.pending.iter().any(|((n, _), q)| *n == node && !q.is_empty()) {
             return Err(oscairn_clap_host::Failure::runtime("Parameter edits are still pending; retry state export after processing"));
@@ -1281,6 +1285,7 @@ impl Session {
         let gone: usize = self.pending.iter().filter(|((n, _), _)| *n == node).map(|(_, q)| q.len()).sum();
         self.command_count -= gone;
         self.pending.retain(|(n, _), _| *n != node);
+        self.forget_glides(node);
         self.observed.retain(|(n, _), _| *n != node);
         self.scenes.untouched.retain(|at| at.0 != node);
     }
@@ -1789,13 +1794,19 @@ impl Session {
                     let p: clap_event_param_value = event.get();
                     if p.note_id == -1 && p.port_index == -1 && p.channel == -1 && p.key == -1 && self.has_parameter(node, p.param_id) {
                         self.publish(ChangeKind::Value, node, p.param_id, p.value, true);
-                        self.observed.insert((node, p.param_id), p.value);
+                        let before = self.observed.insert((node, p.param_id), p.value);
+                        if self.glides.held.contains(&(node, p.param_id)) {
+                            self.edited_in_window(node, p.param_id, before.unwrap_or(p.value), p.value)?;
+                        }
                     }
                 } else if h.type_ == CLAP_EVENT_PARAM_GESTURE_BEGIN || h.type_ == CLAP_EVENT_PARAM_GESTURE_END {
                     let p: clap_event_param_gesture = event.get();
                     let kind = if h.type_ == CLAP_EVENT_PARAM_GESTURE_BEGIN { ChangeKind::GestureBegin } else { ChangeKind::GestureEnd };
                     if kind == ChangeKind::GestureBegin {
                         self.performance.edited.insert(node); // edited in its own editor: not the state it opened with
+                        self.glides.held.insert((node, p.param_id));
+                    } else {
+                        self.glides.held.remove(&(node, p.param_id));
                     }
                     self.publish(kind, node, p.param_id, 0.0, true);
                 }
@@ -1810,6 +1821,9 @@ impl Session {
             let current: Vec<(u32, f64)> = host.parameters(|ps| ps.iter().map(|p| (p.id, host.parameter_value(p.id))).collect());
             self.values_compared += current.len() as u64;
             for (param, value) in current {
+                if self.gliding_to(node, param).is_some() {
+                    continue; // on its way
+                }
                 if self.observed.insert((node, param), value) != Some(value) {
                     self.publish(ChangeKind::Value, node, param, value, true);
                 }
@@ -1826,6 +1840,7 @@ impl Session {
 
     /// The parameter values and gestures waiting, to their plugins: what each takes now (Session::sendParameters).
     fn send_parameters(&mut self) {
+        self.tend_glides();
         let addresses: Vec<(u32, u32)> = self.pending.keys().copied().collect();
         for (node, param) in addresses {
             let writable = self.find_parameter(node, param).is_ok_and(|p| p.flags & CLAP_PARAM_IS_READONLY == 0);
@@ -1920,6 +1935,9 @@ impl Session {
         if let Some(value) = self.pending.get(&(node, param)).and_then(|c| c.iter().rev().find(|c| c.0 == ChangeKind::Value)) {
             return Ok(value.1);
         }
+        if let Some(to) = self.gliding_to(node, param) {
+            return Ok(to);
+        }
         Ok(self.graph.node(node).map_or(0.0, |n| n.host.parameter_value(param)))
     }
     /// Session::parameterText: a value as the plugin writes it.
@@ -2008,6 +2026,9 @@ impl Session {
         let mut value = value.clamp(p.minimum, p.maximum);
         if p.flags & CLAP_PARAM_IS_STEPPED != 0 {
             value = value.trunc();
+        }
+        if self.glides_on(node, param, value) {
+            return Ok((true, value));
         }
         Ok((self.queue(node, param, ChangeKind::Value, value, bounded), value))
     }
@@ -2415,6 +2436,7 @@ impl Session {
             return Err(ReplaceError::Invalid("Unknown node".into()));
         };
         let old_host = old_hosted.host.clone();
+        let same_plugin = old_host.descriptor(|d| d.id.to_bytes() == plugin_id.as_bytes());
         let old_inputs: Vec<u32> = old_host.ports(true, |ps| ps.iter().map(|p| p.id).collect());
         let old_outputs: Vec<u32> = old_host.ports(false, |ps| ps.iter().map(|p| p.id).collect());
         let old_main_in = old_host.main_ports(true).unwrap_or_default();
@@ -2494,6 +2516,12 @@ impl Session {
                 true
             }
         });
+        self.forget_glides(node);
+        // The same plugin's other build has the two versions; another plugin, or a preset, is both.
+        let morph = self.take_morph(node);
+        if same_plugin && preset.is_empty() {
+            self.put_morph(node, morph);
+        }
         self.observed.retain(|(n, _), _| *n != node);
         self.output_drops.remove(&node);
         self.parameter_revisions.remove(&node);

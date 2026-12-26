@@ -413,7 +413,8 @@ impl Session {
         // Only values that differ are sent, past the pending commands' limit if need be: a plugin takes what it can
         // each tick and the rest follow at the next.
         if has(PARAMETERS) {
-            for &((node, param), value) in &scene.values {
+            let morphed = super::morph::governed(&self.controls.list, &scene.macros); // where their morph's position put them
+            for &((node, param), value) in scene.values.iter().filter(|v| !morphed.contains(&v.0)) {
                 if self.graph.contains(node) && self.has_parameter(node, param) && self.parameter(node, param)? != value {
                     self.apply_value(node, param, value, false)?;
                 }

@@ -191,6 +191,8 @@ request members.
 | `controls.targets` | `control`, `targets`: each `kind` (`parameter` with `node`, `param`; `partLevel` or `partMute` with `part`; `sendLevel` with `part` and `bus`, one of the part's sends, a gain as a part level is (a part's own control may target only its own part's sends); `control` with `control`; `morph` with `from` and `to`, two scenes: the control moves between them, as below; `tempo` with none of these: the transport's tempo, its range 1 to 1000 BPM (0.119119 is 120), set at once as the control moves, only by a control of the Performance's own and never `relative`), optional `start`, `end` (fractions of the destination's range, each within −2..3 (a controller box's swing past its base); end below start reverses), `curve` (`linear`, `exponential`, `logarithmic`, `s-curve`, `{"kind":"db","min":M,"max":X}` with −144 ≤ M < X ≤ 0, `{"kind":"power","exponent":E}` with 0.1 ≤ E ≤ 10, or a measured `{"kind":"table","points":[...]}` with 2 to 128 points within −1..1, as [RFC 0011](rfcs/0011-performance-ui-and-editors.md#the-control-tree) defines them; `graph.get` gives them the same way), `relative`, and `offIn` (the scenes it is off in) | `{"accepted":true}` |
 | `controls.source` | `control`, optional `node` and `lane`: the plugin's param-target lane that drives the control (below); without `node`, nothing does. Refused for a node outside the control's part, or a lane that would reach its own plugin through the controls and the graph. Takes effect at `graph.commit`, saved and undone as any edit | `{"accepted":true}` |
 | `controls.set` | `control`, `value` (0..1): sets its targets, and theirs | `{"accepted":true}` |
+| `controls.addMorph` | `part`: a second version of the part's sound, B beside A (below), and the control that moves between them, at A; one per part. It and `controls.copyMorph` are not in `session.hello`'s list | numeric `control` |
+| `controls.copyMorph` | `control`, `to` (`a` or `b`): that version made the same as the other. An edit, undone with `edit.undo` | `{"accepted":true}` |
 | `pads.get` | omitted or `{}` | the pad map: `bank` and eight `banks` of 16 pads, each `note`, `channel` (-1 follows the player), `velocity` (0 as played), `pressure` (`none`, `poly`, `channel`) |
 | `pads.set` | `map` (as `pads.get` returns it) | `{"accepted":true}` |
 | `pads.play` | `pad` (0..15, from the bottom-left), `on`, optional `velocity` and `channel` (the player's) | `{"accepted":true}` |
@@ -449,6 +451,18 @@ out of the summing rule's stored value, the value `params.get` reads and the sav
 Several on one parameter add up into one amount. On a parameter that does not take modulation,
 and on part levels and mutes, a relative target moves the value by the summing rule. Assignments
 that would loop are refused. Scenes store control values (`controls` in each scene).
+
+**Two versions of a sound** (a morph, `controls.addMorph`): the part's control holds every parameter the two versions
+differ in with both values, for any plugin, with nothing asked of it. In `graph.get` such a control has `morph`, the number of those parameters, and no
+targets; `controls.targets` is refused on it, and everything else that sets, names, drives, stores or removes a control
+works. At 0 the sound is A, at 1 B, between them every continuous parameter lies between its two values and a stepped one
+switches at half way. A parameter that is not automatable (`CLAP_PARAM_IS_AUTOMATABLE`) or is read-only is shared by both, as is all that is no
+parameter (samples, a plugin's own state). An edit goes to the version heard: at 0 to A, at 1 to B, and between them to both,
+by the same amount (a stepped parameter's to the side heard). Loading a preset or another plugin makes both versions what was
+loaded; the same plugin in another build keeps them. A parameter the morph moves glides there over 10 ms on the audio thread, unless a plugin's lane drives the control, which
+moves it at the lane's samples. A scene that holds the control's value sets those parameters through it, not from the values it
+stored. Limits: 1024 parameters may differ, and an edit of one more goes to both; of more than 256
+parameters gliding at once the rest jump; a preset chosen in a plugin's own window, with no gestures around its changes, moves both versions.
 
 **A part's three states** (RFC 0011): `parts.level`'s `mute` silences where it plays and its sends, and notes still reach its plugins (unmuted mid-note, a held note is heard); `wires.enable` on the part's note input wires (`graph.get` `wires`, `owner` `part`, `kind` `notes`, `from` the graph input, 4294967294) is its input off: no new notes, held ones end normally; `graph.enable` on its plugin is the plugin disabled: held notes play on until released, the tail rings out (`ringing`), then it is not run, and `budget.estimate` (of the open Performance) leaves its CPU out (its memory stays counted: it is still loaded; switching it on again restores its state with no reload). All three are stored by scenes (`mutes`, `enabled`) and `wires.enable` and `graph.enable` are edits, committed as any.
 

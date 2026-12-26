@@ -965,7 +965,7 @@ content as the old one's.
 
 ### The data folder outside the bundle
 
-`start-chroot.sh` mounts the folder that `/home/root/oscairn-boot/data-folder` names as the bundle's
+`start-chroot.sh` mounts the folder that `/home/root/oscairn-boot/userdata` names as the bundle's
 data folder, and `stop-chroot.sh` unmounts it first; then every bundle uses the one folder and an update
 copies nothing. Not yet done on a unit. The [USB installer](devices/roland-fantom-0/usb-install.md) sets this up, on
 a fresh unit and over an existing install. By hand, the move, once, with Oscairn stopped (`oscairn-fantom-stop --panel`,
@@ -975,13 +975,13 @@ which unmounts everything), on a bundle whose `start-chroot.sh` knows the file:
 cd /home/root && in=oscairn-current/root/.local/share/oscairn
 rmdir oscairn-data                      # fails, and stop there, if it is not empty
 mv $in oscairn-data && mkdir $in        # a rename in one file system: no copy, no room needed
-echo /home/root/oscairn-data > oscairn-boot/data-folder && sync
+echo /home/root/oscairn-data > oscairn-boot/userdata && sync
 ```
 
 Power-cycle and check that the Performances and libraries are there. To go back: stop Oscairn the same way,
-remove `data-folder`, `rmdir $in` and move `oscairn-data` back to `$in`. With the mount in place never
+remove `userdata`, `rmdir $in` and move `oscairn-data` back to `$in`. With the mount in place never
 delete a bundle's folder by hand without `./stop-chroot.sh` first: the delete would go through the mount
-into the content. A bundle whose own data folder holds content does not start while `data-folder` is there.
+into the content. A bundle whose own data folder holds content does not start while `userdata` is there.
 
 ### Bringing up a fresh unit
 

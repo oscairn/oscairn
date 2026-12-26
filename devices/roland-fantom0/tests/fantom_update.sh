@@ -39,21 +39,21 @@ PATH=$t/bin:$PATH; export PATH
 b=$t/oscairn-1
 mkdir -p "$b/run" "$b/tmp"
 cp "$overlay/start-chroot.sh" "$overlay/stop-chroot.sh" "$b/"
-clean() { : > "$t/proc/mounts"; : > "$t/proc/umounts"; rm -rf "${b:?}/root"; rm -f "$OSCAIRN_BOOT_DIR/data-folder"; }
+clean() { : > "$t/proc/mounts"; : > "$t/proc/umounts"; rm -rf "${b:?}/root"; rm -f "$OSCAIRN_BOOT_DIR/userdata"; }
 
 clean; out=$("$b/start-chroot.sh" true 2>&1); status=$?
 check "no folder named: the bundle's own data folder, nothing mounted on it" "[ $status = 0 ] && [ \"\$out\" = 'in $b' ] && ! grep -q '$inside' '$t/proc/mounts' && [ ! -e '$b/$inside' ]"
-clean; echo "$data" > "$OSCAIRN_BOOT_DIR/data-folder"
+clean; echo "$data" > "$OSCAIRN_BOOT_DIR/userdata"
 "$b/start-chroot.sh" true > /dev/null 2>&1 && "$b/start-chroot.sh" true > /dev/null 2>&1; status=$?
 check "a folder named: mounted once, its content seen in the bundle" "[ $status = 0 ] && [ \"\$(grep -c ' $b/$inside ' '$t/proc/mounts')\" = 1 ] && [ \"\$(cat '$b/$inside/trust.json')\" = '{\"trust\":1}' ]"
 "$b/stop-chroot.sh"; status=$?
 check "the stop unmounts it before anything else, and the bundle's own is empty again" "[ $status = 0 ] && [ \"\$(head -n 1 '$t/proc/umounts')\" = '$b/$inside' ] && [ ! -s '$t/proc/mounts' ] && [ ! -L '$b/$inside' ] && [ -z \"\$(ls -A '$b/$inside')\" ]"
 refused() { out=$("$b/start-chroot.sh" true 2>&1); status=$?; [ $status = 1 ] && echo "$out" | grep -q "$1" && ! echo "$out" | grep -q '^in ' && ! grep -q "$inside" "$t/proc/mounts"; }
-clean; echo "$data" > "$OSCAIRN_BOOT_DIR/data-folder"; mkdir -p "$b/$inside"; echo mine > "$b/$inside/audio.json"
+clean; echo "$data" > "$OSCAIRN_BOOT_DIR/userdata"; mkdir -p "$b/$inside"; echo mine > "$b/$inside/audio.json"
 check "content in the bundle's own folder too: refused, neither hidden nor changed" "refused 'holds content' && [ \"\$(cat '$b/$inside/audio.json')\" = mine ]"
 for bad in "$t/none" "." "" "$b/run"; do
-	clean; echo "$bad" > "$OSCAIRN_BOOT_DIR/data-folder"
-	check "data-folder naming '${bad#"$t"/}': refused" "refused start-chroot.sh && [ ! -e '$t/none' ]"
+	clean; echo "$bad" > "$OSCAIRN_BOOT_DIR/userdata"
+	check "userdata naming '${bad#"$t"/}': refused" "refused start-chroot.sh && [ ! -e '$t/none' ]"
 done
 clean; rm -rf "${b:?}"
 check "the bundle deleted: the content is as it was" "kept"

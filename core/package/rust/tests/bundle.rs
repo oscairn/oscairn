@@ -82,7 +82,7 @@ impl Unit {
         ] {
             put(&base.join("oscairn-data").join(path), text);
         }
-        put(&base.join("oscairn-boot/data-folder"), &format!("{}\n", base.join("oscairn-data").display()));
+        put(&base.join("oscairn-boot/userdata"), &format!("{}\n", base.join("oscairn-data").display()));
         put(&base.join("oscairn-boot/update-keys/mine.pub"), &format!("{}\n", key(7).public_key()));
         put(&root.join("mounts"), "proc /proc proc rw 0 0\n");
         let device = Device { boot: base.join("oscairn-boot"), base, profile: PROFILE.into(), mounts: root.join("mounts"), free: |_| Some(u64::MAX) };
@@ -231,9 +231,9 @@ fn a_full_drive_refuses_before_and_while_unpacking() {
 fn content_inside_the_system_refuses_an_update() {
     let u = Unit::new();
     let file = u.update("1.1.0");
-    fs::remove_file(u.device.boot.join("data-folder")).unwrap();
+    fs::remove_file(u.device.boot.join("userdata")).unwrap();
     u.refuses(&file, "move it out first");
-    put(&u.device.boot.join("data-folder"), "/no/such/folder\n");
+    put(&u.device.boot.join("userdata"), "/no/such/folder\n");
     u.refuses(&file, "/no/such/folder");
 }
 
@@ -280,9 +280,9 @@ fn a_system_with_content_or_a_mount_in_it_is_never_deleted() {
     fs::remove_dir_all(old.join("root")).unwrap();
     // The content's folder inside it.
     fs::create_dir_all(old.join("elsewhere")).unwrap();
-    put(&u.device.boot.join("data-folder"), &old.join("elsewhere").display().to_string());
+    put(&u.device.boot.join("userdata"), &old.join("elsewhere").display().to_string());
     refuses("holds the user's content");
-    put(&u.device.boot.join("data-folder"), &u.device.base.join("oscairn-data").display().to_string());
+    put(&u.device.boot.join("userdata"), &u.device.base.join("oscairn-data").display().to_string());
     // A spare that is a link, the running system, or a name of something else: never followed.
     put(&u.device.boot.join("update-spare"), "oscairn-1.0.0\n");
     refuses("not a system that is out of use");

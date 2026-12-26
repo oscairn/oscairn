@@ -67,7 +67,7 @@ def unpacked_kb(system):
                 sys.exit(f"the system holds files where the user's content goes: {m.name}")
             if m.isfile() and m.mode & 0o100:
                 programs.add(name)
-                if name == "start-chroot.sh" and b"data-folder" not in tar.extractfile(m).read():
+                if name == "start-chroot.sh" and b"userdata" not in tar.extractfile(m).read():
                     sys.exit("the system is too old: it would not find the user's content outside itself")
             kb += 4 + (m.size + 4095) // 4096 * 4
     if missing := [p for p in PROGRAMS if p not in programs]:

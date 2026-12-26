@@ -120,6 +120,8 @@ pub struct Screen {
     tags: Vec<(String, u64)>,
     /// The installed libraries: id, name, items.
     libraries: Vec<(String, String, u64)>,
+    /// The sources that have a Sound (`library.query`'s `sources`): the only ones offered.
+    offered: Vec<String>,
     search: String,
     favorites: bool,
     recent: bool,
@@ -155,6 +157,7 @@ impl Screen {
             picked: String::new(),
             compact: crate::settings::library_view().0,
             libraries: vec![],
+            offered: vec![],
             search: String::new(),
             favorites: false,
             recent: false,
@@ -243,10 +246,12 @@ impl Screen {
         }
     }
 
-    /// The libraries to choose from: everything, the user's own, then each installed one.
+    /// The libraries to choose from: everything, then the user's own and each installed one that has a Sound.
     fn sources(&self) -> Vec<(String, String, Option<u64>)> {
-        let mut out = vec![(String::new(), "Everything".to_string(), None), ("mine".into(), "My own".into(), None)];
+        let mut out = vec![("mine".into(), "My own".into(), None)];
         out.extend(self.libraries.iter().map(|l| (l.0.clone(), l.1.clone(), Some(l.2))));
+        out.retain(|(id, ..)| self.offered.contains(id));
+        out.insert(0, (String::new(), "Everything".to_string(), None));
         out
     }
 
@@ -454,6 +459,7 @@ impl Screen {
                 self.items = r["items"].as_array().cloned().unwrap_or_default();
                 self.total = r["total"].as_u64().unwrap_or(self.items.len() as u64);
                 self.tags = r["tags"].as_array().into_iter().flatten().filter_map(|t| Some((t["tag"].as_str()?.to_string(), t["count"].as_u64().unwrap_or(0)))).collect();
+                self.offered = r["sources"].as_array().into_iter().flatten().filter_map(Value::as_str).map(String::from).collect();
                 self.tag_colors = r["tagColors"].as_array().into_iter().flatten().filter_map(|t| Some((t["tag"].as_str()?.to_string(), t["color"].as_str()?.to_string()))).collect();
                 self.hidden = r["hiddenTags"].as_array().into_iter().flatten().filter_map(|t| t.as_str().map(String::from)).collect();
             }
@@ -738,6 +744,7 @@ mod tests {
             picked: String::new(),
             compact: false,
             libraries: vec![],
+            offered: vec![],
             search: String::new(),
             favorites: false,
             recent: false,
@@ -813,6 +820,7 @@ mod tests {
         let s = empty();
         let mut s = s;
         s.libraries = vec![("factory".into(), "Factory".into(), 42), ("friend".into(), "Friend".into(), 7)];
+        s.offered = vec!["factory".into(), "mine".into()];
         assert_eq!(s.source_name(""), "Everything");
         assert_eq!(s.source_name("mine"), "My own");
         assert_eq!(s.source_name("factory"), "Factory");
@@ -821,6 +829,7 @@ mod tests {
         assert_eq!(srcs[0], (String::new(), "Everything".into(), None));
         assert_eq!(srcs[1], ("mine".into(), "My own".into(), None));
         assert_eq!(srcs[2], ("factory".into(), "Factory".into(), Some(42)));
+        assert_eq!(srcs.len(), 3, "a library without a Sound is not offered");
     }
 
     #[test]

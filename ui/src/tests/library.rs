@@ -253,6 +253,41 @@ fn a_tab_never_offers_another_tabs_tags() {
     }
 }
 
+// A tab offers the libraries its own items come from (#925), and one chosen that has none of the new tab's is let go when the
+// list comes; one that has some stays chosen.
+#[test]
+fn a_tab_offers_its_own_libraries_and_lets_go_of_anothers() {
+    let mut r = Rig::new(library());
+    r.e.items.push(stored("performance", "p5", "Verse").locked("stage"));
+    r.e.libraries.push(("stage".into(), "Stage Pack".into()));
+    r.c.open();
+    r.settle();
+    let libraries = |r: &Rig| r.side_labels().into_iter().skip_while(|l| l != "All").take_while(|l| l != "Tags").collect::<Vec<_>>();
+    assert_eq!(libraries(&r), ["All", "My own", "A Friend's", "Stage Pack"]);
+    r.pick("A Friend's");
+    r.c.show_page(1);
+    assert_eq!(libraries(&r), ["All"], "none of the old tab's before the Sounds are listed");
+    r.settle();
+    assert_eq!(libraries(&r), ["All", "My own", "A Friend's"], "the pack without a Sound is not offered");
+    assert_eq!(labels(r.ui()), ["Hollow Reed"], "a library with Sounds stays chosen");
+    r.c.show_page(0);
+    r.settle();
+    r.pick("Stage Pack");
+    assert_eq!(labels(r.ui()), ["Verse"]);
+    r.e.calls.clear();
+    r.c.show_page(1);
+    r.settle();
+    assert_eq!(r.e.called("library.query"), [json!({"kind": "sound", "limit": 1000, "source": "stage"}), json!({"kind": "sound", "limit": 1000})]);
+    assert_eq!(labels(r.ui()), ["Hollow Reed", "Soft Felt"], "let go: every Sound");
+    assert_eq!(r.side().iter().filter(|x| x.on).map(|x| x.label.to_string()).collect::<Vec<_>>(), ["All"]);
+    // The last item with a chosen tag loses it: the tag is let go too.
+    r.pick("woodwind");
+    r.e.items.iter_mut().for_each(|i| i.tags.retain(|t| t != "woodwind"));
+    r.c.open();
+    r.settle();
+    assert_eq!(labels(r.ui()), ["Hollow Reed", "Soft Felt"]);
+}
+
 // What marks a starting point is not a musical tag (#896): "init", "template" and the package ID an engine's init Sound is
 // tagged with are in a Templates section of their own under the tags, folded at first; there is none without such a tag.
 // The dial reaches it, a press opens it, and a tag in it narrows as any other does.

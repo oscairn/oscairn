@@ -18,6 +18,7 @@ const TAGS: [&str; 14] = ["keys", "brass", "pad", "studio", "live", "warm", "bri
 pub(super) fn tagged(name: &str) -> Shelf {
     let mut s = scene(name, 10);
     s.e.items = (0..10).map(|i| stored("performance", &format!("p{i}"), &format!("Bright Strings {:03}", i + 2)).tags(&[TAGS[i], TAGS[(i + 4) % 14], TAGS[(i + 9) % 14]])).collect();
+    s.e.items[9].library = "friend".into(); // a library is offered only with an item of the kind
     shell::goto(shell::Screen::Home);
     shell::goto(shell::Screen::Library);
     s.serve();
@@ -441,15 +442,15 @@ fn a_narrow_bubble_hides_its_count_and_shows_its_name_whole() {
     eprintln!("H1 narrow name: {} characters, bubble {} of {room}", LONG.len(), g.w);
     assert!((g.w - room).abs() < 0.5, "a name too wide for the bubble fills the sidebar, not overflowing it");
     // The count yields first: a bubble too narrow for the name and the number together hides the count and draws the
-    // name whole. Proof: the same long name drawn without a count is pixel-identical here, because no room is borrowed
+    // name whole. Proof: the same long name drawn with another count is pixel-identical here, because no room is borrowed
     // from the name (under the old behavior the count kept its room and the name was cut, so the two bubbles differed).
-    let plain = count_bubbles("h1-long0", LONG, 0);
+    let plain = count_bubbles("h1-long4", LONG, 4);
     let band = bubble_band(&s, LONG);
     let band0 = bubble_band(&plain, LONG);
     assert_eq!(band.len(), band0.len(), "both bubbles fill the sidebar, the same width");
     let diffs = band_diffs(&band, &band0);
-    eprintln!("H1 narrow: {} differing pixels against the no-count bubble of {}", diffs.len(), band.len());
-    assert!(diffs.is_empty(), "the count yields space first: the name with a count is drawn whole exactly as without one, differences at {:?} of {}", diffs.first(), band.len());
+    eprintln!("H1 narrow: {} differing pixels against the other count's bubble of {}", diffs.len(), band.len());
+    assert!(diffs.is_empty(), "the count yields space first: the name with a count is drawn whole exactly as with another, differences at {:?} of {}", diffs.first(), band.len());
     lib_png(&s, "h1-long-library-count");
 }
 

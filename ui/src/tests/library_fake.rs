@@ -239,10 +239,11 @@ impl Library {
         if types.len() == 1 {
             kind = types[0].trim_start_matches("oscairn.");
         }
-        let mut hits: Vec<&Stored> = self
-            .items
-            .iter()
-            .filter(|i| (kind.is_empty() || i.kind == kind) && (id.is_empty() || i.id == id))
+        let of_kind = || self.items.iter().filter(|i| kind.is_empty() || i.kind == kind);
+        let sources: std::collections::BTreeSet<&str> = of_kind().map(|i| if i.library.is_empty() { "mine" } else { i.library.as_str() }).collect();
+        let type_tags: std::collections::BTreeSet<&String> = of_kind().flat_map(|i| &i.tags).filter(|t| !self.hidden.contains(t)).collect();
+        let mut hits: Vec<&Stored> = of_kind()
+            .filter(|i| id.is_empty() || i.id == id)
             .filter(|i| source.is_empty() || (source == "mine" && i.library.is_empty()) || i.library == source)
             .filter(|i| !favorites || i.favorite)
             .filter(|i| !recent || i.recent > 0)
@@ -271,6 +272,8 @@ impl Library {
             "total": total,
             "tagColors": self.tag_colors.iter().map(|(t, c)| json!({"tag": t, "color": c})).collect::<Vec<_>>(),
             "hiddenTags": self.hidden,
+            "sources": sources,
+            "typeTags": type_tags,
         }))
     }
 

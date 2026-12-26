@@ -39,7 +39,7 @@ with tempfile.TemporaryDirectory(prefix='oscairn-library-') as temporary:
         # The app's start (RFC 0028): nothing to reopen yet, and from now on what opens or saves is remembered.
         assert rpc('performance.reopen') == {'notice': ''}
         last = lambda: json.loads((home / 'library/last.json').read_text())['performance']
-        assert rpc('library.query') == {'items': [], 'tags': [], 'total': 0, 'tagColors': [], 'hiddenTags': []}
+        assert rpc('library.query') == {'items': [], 'tags': [], 'total': 0, 'tagColors': [], 'hiddenTags': [], 'sources': [], 'typeTags': []}
         assert rpc('performance.info') == {'id': '', 'name': '', 'description': '', 'tags': [], 'color': '', 'unsaved': False}
         info = rpc('performance.setInfo', {'name': 'Warm Pad', 'description': 'slow strings', 'tags': ['pad', 'warm'], 'color': '#3a7bd5'})
         assert info['unsaved'] is True  # info a save would write

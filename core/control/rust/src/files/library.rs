@@ -127,6 +127,10 @@ pub struct LibraryResult {
     pub total: u32,
     pub tag_colors: Vec<(String, String)>,
     pub hidden_tags: Vec<String>,
+    /// What the items of the types asked for (their version and fits too) come from and are tagged with, whatever else
+    /// narrowed the matches: the sources (`mine`, a library's ID) and the tags but those hidden (#925).
+    pub sources: Vec<String>,
+    pub type_tags: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -1222,18 +1226,24 @@ impl Library {
         let source = if q.source == "mine" { "" } else { q.source.as_str() };
         // Matches by reference, with what they are sorted by; only those returned are copied (step 5).
         let mut found: Vec<(&LibraryItem, u32, String)> = Vec::new();
+        let (mut sources, mut type_tags) = (BTreeSet::new(), BTreeSet::new());
         for item in &self.items {
+            if (!q.kind.is_empty() && item.kind != q.kind)
+                || (!kinds.is_empty() && !kinds.contains(&item.kind))
+                || (q.max_version != 0 && item.version > q.max_version)
+                || q.fits.as_ref().is_some_and(|(field, value)| !super::info::item_fits(&item.fits, field, *value))
+            {
+                continue;
+            }
+            sources.insert(if item.library.is_empty() { "mine" } else { item.library.as_str() });
+            type_tags.extend(&item.tags);
             let rank = recent.get(&item.id).copied().unwrap_or(0);
             // Every chosen tag (AND), the text in its name, tags or description, and the toggles.
             if !q.tags.iter().all(|t| item.tags.contains(t))
                 || (q.favorites && !favorites.contains(&item.id))
-                || (!q.kind.is_empty() && item.kind != q.kind)
-                || (!kinds.is_empty() && !kinds.contains(&item.kind))
                 || (!q.id.is_empty() && item.id != q.id)
                 || (!q.source.is_empty() && item.library != source)
                 || (q.recent && rank == 0)
-                || (q.max_version != 0 && item.version > q.max_version)
-                || q.fits.as_ref().is_some_and(|(field, value)| !super::info::item_fits(&item.fits, field, *value))
             {
                 continue;
             }
@@ -1260,6 +1270,8 @@ impl Library {
             tag_colors: self.tag_colors.iter().map(|(k, v)| (k.clone(), v.clone())).collect(),
             hidden_tags: self.hidden_tags.clone(),
             total: found.len() as u32,
+            sources: sources.into_iter().map(str::to_owned).collect(),
+            type_tags: type_tags.into_iter().filter(|t| !self.hidden_tags.contains(t)).cloned().collect(),
             items: Vec::new(),
         };
         // Recent first when asked for, else by name.

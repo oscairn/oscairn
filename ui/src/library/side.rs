@@ -90,7 +90,7 @@ impl Screen {
         } else {
             vec![line(Side::Favorites, "Favorites", String::new(), self.filters.favorites, None, String::new()), line(Side::Recent, "Recent", String::new(), self.filters.recent, None, String::new()), head(0, "Libraries")]
         };
-        for (i, (id, name, items)) in self.filters.sources(&self.libraries).into_iter().enumerate().filter(|_| !self.folded[0]) {
+        for (i, (id, name, items)) in self.filters.sources(&self.libraries, &self.offered).into_iter().enumerate().filter(|_| !self.folded[0]) {
             let name = if id.is_empty() { "All".to_string() } else if picking && id == "mine" { "Mine".to_string() } else { name };
             let n = items.map(|n| n.to_string()).unwrap_or_default();
             let bubble = if id == self.filters.source { format!("✓ {n}").trim_end().to_string() } else { n.clone() };
@@ -331,7 +331,7 @@ impl Screen {
             Side::Favorites => self.filters.favorites = !self.filters.favorites,
             Side::Recent => self.filters.recent = !self.filters.recent,
             Side::Source(i) => {
-                let Some((id, _, _)) = self.filters.sources(&self.libraries).get(i).cloned() else { return };
+                let Some((id, _, _)) = self.filters.sources(&self.libraries, &self.offered).get(i).cloned() else { return };
                 self.filters.source = id;
                 // Which libraries are installed, asked again: one gone while chosen is let go (LibraryPane.cpp `timerCallback`).
                 self.push(Request::Libraries, "library.libraries", json!({}));

@@ -70,7 +70,7 @@ fn slint_marks(ui: &Shell) -> (Vec<String>, Vec<String>) {
 }
 
 /// Visible text and its window rectangle, for checking that a compact row really draws its status.
-fn slint_text_rects(ui: &Shell) -> Vec<(String, (f32, f32, f32, f32))> {
+pub(super) fn slint_text_rects(ui: &Shell) -> Vec<(String, (f32, f32, f32, f32))> {
     use slint::private_unstable_api::re_exports::{ComplexText, ItemRc, SimpleText, WindowInner};
     let root = WindowInner::from_pub(ui.window()).try_component().expect("the window's component");
     let mut stack = vec![ItemRc::new_root(root)];
@@ -441,7 +441,7 @@ impl Picker {
                 self.waiting.push(send);
             } else {
                 let r = match send.method {
-                    "library.libraries" => json!({"libraries": [{"id": "friend", "name": "A Friend's", "items": 3}]}),
+                    "library.libraries" => json!({"libraries": [{"id": "friend", "name": "A Friend's", "items": 3}, {"id": "synths", "name": "Synth Pack", "items": 40}]}),
                     "packages.installed" => json!({"packages": []}),
                     _ => json!({"state": "idle"}),
                 };
@@ -467,7 +467,10 @@ impl Picker {
                 }
             }
             let items: Vec<Value> = matched.iter().take(limit).map(|i| json!({"id": i.0, "name": i.1, "type": "org.example.reverb-model", "tags": i.2, "hash": i.4, "version": 1})).collect();
-            let r = json!({"items": items, "total": matched.len(), "tags": counts.iter().map(|c| json!({"tag": c.0, "count": c.1})).collect::<Vec<_>>()});
+            let of_type: Vec<&Stock> = self.items.iter().filter(|i| i.3.as_ref().is_none_or(|m| fits.is_none_or(|f| m.contains(&f)))).collect();
+            let type_tags: std::collections::BTreeSet<&str> = of_type.iter().flat_map(|i| i.2.iter().copied()).collect();
+            let sources = if of_type.is_empty() { json!([]) } else { json!(["friend", "mine"]) };
+            let r = json!({"items": items, "total": matched.len(), "sources": sources, "typeTags": type_tags, "tags": counts.iter().map(|c| json!({"tag": c.0, "count": c.1})).collect::<Vec<_>>()});
             self.c.reply(send.request, Ok(r));
         }
         self.ask();
@@ -541,6 +544,32 @@ fn the_built_in_is_pinned_first_under_every_filter() {
     p.answer();
     assert_eq!(labels(p.ui()).first().map(String::as_str), Some("Oscairn"));
     assert!(labels(p.ui()).contains(&"Model 0003".to_string()), "a mode 3 model fits now");
+}
+
+// The picker offers the libraries and tags its type's items have and no other (#925): not an installed pack of Sounds. One
+// chosen that the type no longer has once the filter's parameter moved is let go when the list comes, and the list asked
+// again without it, so it is never empty for a choice that cannot be seen.
+#[test]
+fn only_the_types_own_libraries_and_tags_are_offered() {
+    let mut p = Picker::new(vec![
+        ("a".into(), "Hall".into(), vec!["bright"], Some(vec![1]), "h-a".into()),
+        ("b".into(), "Room".into(), vec!["dark"], None, "h-b".into()),
+    ]);
+    p.answer();
+    assert_eq!(p.side_labels(), ["Libraries", "All", "Mine", "A Friend's", "Tags", "bright", "dark"]);
+    p.act(Action::Move { pane: Some(0), by: 1 });
+    p.act(Action::Move { pane: None, by: 5 });
+    p.act(Action::Confirm(None));
+    assert_eq!(p.queries.last().map(|q| q["tags"].clone()), Some(json!(["bright"])));
+    p.answer();
+    assert_eq!(labels(p.ui()), ["Oscairn", "Hall"]);
+    p.c.refit(3); // nothing bright fits it
+    p.ask();
+    p.answer();
+    assert_eq!(p.queries.last().map(|q| (q["tags"].clone(), q["fits"]["value"].clone())), Some((Value::Null, json!(3))), "asked again without the tag");
+    p.answer();
+    assert_eq!(labels(p.ui()), ["Oscairn", "Room"]);
+    assert_eq!(p.side_labels(), ["Libraries", "All", "Mine", "A Friend's", "Tags", "dark"]);
 }
 
 // The dial moves the cursor and nothing is chosen (or auditioned) until Enter; Enter on an item names its id and hash,

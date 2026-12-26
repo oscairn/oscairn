@@ -3,9 +3,7 @@
 //! Objective-C runtime's C calls; Win32 on Windows; X11 on Linux, through libxcb (window/x11.rs); none elsewhere, where
 //! only a plugin that floats its own window shows one. All on the main thread.
 
-use std::ffi::c_void;
-#[cfg(not(target_os = "linux"))]
-use std::ffi::{c_char, c_int};
+use std::ffi::{c_char, c_int, c_void};
 
 /// The person closed the window (it has hidden itself; the host destroys the plugin's view later).
 pub type Closing = unsafe extern "C" fn(context: *mut c_void);
@@ -712,4 +710,95 @@ mod platform {
     }
 }
 
-pub use platform::*;
+pub use platform::Window;
+
+/// A process's own windows in place of the platform's (set_provider, before the first plugin window): a C table, so a
+/// host written in C can give its toolkit's (clapjack's GTK windows). `api` is the CLAP window API its views are
+/// ("x11"); the functions are the platform's below, a window an opaque pointer of the provider's.
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct Provider {
+    pub api: *const c_char,
+    pub create: unsafe extern "C" fn(*const c_char, u32, u32, bool, *mut c_void, Closing, Resized) -> *mut c_void,
+    pub view: unsafe extern "C" fn(*mut c_void) -> *mut c_void,
+    pub title: unsafe extern "C" fn(*mut c_void, *const c_char),
+    pub size: unsafe extern "C" fn(*mut c_void, u32, u32),
+    pub resizable: unsafe extern "C" fn(*mut c_void, bool),
+    pub show: unsafe extern "C" fn(*mut c_void, bool),
+    pub free: unsafe extern "C" fn(*mut c_void),
+    pub run_events: unsafe extern "C" fn(c_int, c_int) -> bool,
+}
+// SAFETY: the provider's functions are called on the main thread only; the table itself is plain data.
+unsafe impl Send for Provider {}
+// SAFETY: as Send.
+unsafe impl Sync for Provider {}
+static PROVIDER: std::sync::OnceLock<Provider> = std::sync::OnceLock::new();
+/// The process's windows from `provider` from now on, once; false when one was set already.
+pub fn set_provider(provider: Provider) -> bool {
+    PROVIDER.set(provider).is_ok()
+}
+
+pub fn api() -> *const c_char {
+    PROVIDER.get().map_or_else(platform::api, |p| p.api)
+}
+/// Before a plugin's binary loads (any thread, once a process counts): what its editor's toolkit finds there already
+/// (X11: the window manager's atoms, a non-fatal error handler). Nothing for a provider's windows (its toolkit's own,
+/// set before) or elsewhere.
+pub fn prepare() {
+    #[cfg(target_os = "linux")]
+    if PROVIDER.get().is_none() {
+        platform::prepare()
+    }
+}
+pub fn start() {
+    if PROVIDER.get().is_none() {
+        platform::start()
+    }
+}
+/// The platform's scale; none for a provider's windows (its toolkit scales them)
+pub fn scale() -> Option<f64> {
+    if PROVIDER.get().is_some() {
+        return None;
+    }
+    platform::scale()
+}
+/// # Safety
+/// The platform's (and so the provider's) calls: the main thread, a NUL-terminated title, callbacks valid while the
+/// window is.
+pub unsafe fn create(title: *const c_char, width: u32, height: u32, resizable: bool, calls: Calls) -> *mut Window {
+    match PROVIDER.get() {
+        // SAFETY: the caller's.
+        Some(p) => unsafe { (p.create)(title, width, height, resizable, calls.context, calls.closing, calls.resized) }.cast(),
+        // SAFETY: the caller's.
+        None => unsafe { platform::create(title, width, height, resizable, calls) },
+    }
+}
+macro_rules! dispatch {
+    ($name:ident($($arg:ident: $t:ty),*) $(-> $ret:ty)?) => {
+        /// # Safety
+        /// A window create made, not yet freed; the main thread.
+        pub unsafe fn $name(w: *mut Window $(, $arg: $t)*) $(-> $ret)? {
+            match PROVIDER.get() {
+                // SAFETY: the caller's.
+                Some(p) => unsafe { (p.$name)(w.cast() $(, $arg)*) },
+                // SAFETY: the caller's.
+                None => unsafe { platform::$name(w $(, $arg)*) },
+            }
+        }
+    };
+}
+dispatch!(view() -> *mut c_void);
+dispatch!(title(title: *const c_char));
+dispatch!(size(width: u32, height: u32));
+dispatch!(resizable(resizable: bool));
+dispatch!(show(show: bool));
+dispatch!(free());
+/// For a process with no event loop of its own once a plugin window is open: the window events for up to `milliseconds`,
+/// ending early when `descriptor` can be read. False at once where no window was made.
+pub fn run_events(descriptor: c_int, milliseconds: c_int) -> bool {
+    match PROVIDER.get() {
+        // SAFETY: the provider's own, on the main thread as its caller is.
+        Some(p) => unsafe { (p.run_events)(descriptor, milliseconds) },
+        None => platform::run_events(descriptor, milliseconds),
+    }
+}

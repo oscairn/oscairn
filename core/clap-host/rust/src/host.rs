@@ -28,6 +28,7 @@ use clap_sys::ext::render::*;
 use clap_sys::ext::state::*;
 use clap_sys::ext::tail::*;
 use clap_sys::ext::thread_check::*;
+use clap_sys::ext::thread_pool::*;
 use clap_sys::ext::timer_support::*;
 use clap_sys::fixedpoint::{CLAP_BEATTIME_FACTOR, CLAP_SECTIME_FACTOR};
 use clap_sys::host::clap_host;
@@ -398,13 +399,14 @@ pub struct Host {
     dirty: AtomicBool,
     pub parameter_reports: AtomicU64,
     pub value_rescans: AtomicU64, // Host::valueRescans: values read again with no output events
+    pub text_rescans: AtomicU64,  // the plugin's CLAP_PARAM_RESCAN_TEXT requests (its values' text changed)
     restart: AtomicBool,
     callback: AtomicBool,
     pub wake: AtomicBool,
     pub flush: AtomicBool,
     pub panic: AtomicBool,
     rescan: AtomicU32,
-    latency_frames: AtomicU32,
+    pub(crate) latency_frames: AtomicU32,
     pub blocks: AtomicU64,
     pub dropped: AtomicU64,
     pub errors: AtomicU64,
@@ -415,10 +417,12 @@ pub struct Host {
     pub control_silences: AtomicU64,
     pub idle_blocks: AtomicU64,
     pub output_drops: AtomicU64,
-    gui_created: AtomicBool,
+    pub(crate) gui_created: AtomicBool,
+    pub(crate) gui_visible: AtomicBool, // the editor shown (not hidden, not closed by the person)
     gui_show: AtomicBool,
     gui_hide: AtomicBool,
     gui_gone: AtomicBool,
+    gui_closed_window: AtomicBool, // the person closed the host's window (hidden, kept), where gui_gone ends the editor
     gui_hints: AtomicBool,
     gui_size: AtomicU64,
     // oscairn.widget-data (RFC 0051): the feeds' ids as initialize kept them, and a bit for each the plugin says changed.
@@ -447,6 +451,7 @@ pub struct Host {
     items: Owned<Vec<oscairn_item_t>>, // oscairn.assets draft 5's snapshot, this instance's own (RFC 0052)
     window: Owned<*mut crate::window::Window>,
     plugin_latency: Ext<clap_plugin_latency>,
+    plugin_thread_pool: Ext<clap_plugin_thread_pool>,
     timer_support: Ext<clap_plugin_timer_support>,
     fd_support: Ext<clap_plugin_posix_fd_support>,
     memory: Ext<oscairn_plugin_memory_t>,
@@ -1438,9 +1443,54 @@ unsafe extern "C" fn extension(_: *const clap_host, id: *const c_char) -> *const
         p(&ACCELERATORS)
     } else if cfg!(unix) && id == CLAP_EXT_POSIX_FD_SUPPORT {
         p(&DESCRIPTORS)
+    } else if id == CLAP_EXT_THREAD_POOL && TASK_RUNNER.get().is_some() {
+        p(&THREAD_POOL)
     } else {
         null()
     }
+}
+
+/// What runs a plugin's tasks for CLAP's thread-pool extension (clap.thread-pool): `run` calls `task` once for each index
+/// below `tasks`, on any threads, and returns once every call has returned (true), or calls none (false: the plugin
+/// runs them itself). Called on the plugin's audio thread, inside process(): no allocation, no lock.
+pub trait TaskRunner: Send + Sync {
+    fn run(&self, tasks: u32, task: &(dyn Fn(u32) + Sync)) -> bool;
+}
+static TASK_RUNNER: std::sync::OnceLock<Box<dyn TaskRunner>> = std::sync::OnceLock::new();
+/// The process's task runner, before the first plugin loads (a plugin asks for host extensions in its init): with one,
+/// the host offers clap.thread-pool. Once; false when one was set already.
+pub fn set_task_runner(runner: Box<dyn TaskRunner>) -> bool {
+    TASK_RUNNER.set(runner).is_ok()
+}
+static THREAD_POOL: Table<clap_host_thread_pool> = Table(clap_host_thread_pool { request_exec: Some(request_exec) });
+/// The plugin's tasks to the task runner: only from its audio thread (CLAP: inside process()), never from a task.
+unsafe extern "C" fn request_exec(h: *const clap_host, num_tasks: u32) -> bool {
+    struct Plugin(*const clap_plugin);
+    // SAFETY: the plugin's exec is made to be called from several threads at once (CLAP's thread-pool contract).
+    unsafe impl Sync for Plugin {}
+    impl Plugin {
+        fn get(&self) -> *const clap_plugin {
+            self.0
+        }
+    }
+    // SAFETY: the plugin's own host.
+    let s = unsafe { me(h) };
+    let in_task = IN_TASK.with(Cell::get);
+    let (Some(runner), Some(exec)) = (TASK_RUNNER.get(), s.plugin_thread_pool.get().and_then(|t| t.exec)) else { return false };
+    if num_tasks == 0 || in_task || AUDIO_SCOPE.with(|a| a.get() != s.ptr().cast_const()) {
+        return false;
+    }
+    let plugin = Plugin(s.plugin.get());
+    runner.run(num_tasks, &|i| {
+        IN_TASK.with(|t| t.set(true));
+        // SAFETY: the live plugin's exec, inside its process() call, as CLAP's thread-pool has it.
+        unsafe { exec(plugin.get(), i) };
+        IN_TASK.with(|t| t.set(false));
+    })
+}
+thread_local! {
+    /// Inside one of a plugin's tasks (a task asking for more tasks is refused)
+    static IN_TASK: Cell<bool> = const { Cell::new(false) };
 }
 
 impl Host {
@@ -1511,6 +1561,7 @@ pub fn close(s: H) {
     s.feeds_changed.store(0, Relaxed);
     s.feeds.with(Vec::clear);
     s.plugin_latency.set(null());
+    s.plugin_thread_pool.set(null());
     s.timer_support.set(null());
     s.fd_support.set(null());
     s.memory.set(null());
@@ -1712,6 +1763,7 @@ pub fn initialize(s: H, rate: f64, frames: u32) -> R<()> {
         s.feeds.set(feeds);
     }
     s.plugin_latency.set(ext(&s, CLAP_EXT_LATENCY));
+    s.plugin_thread_pool.set(ext(&s, CLAP_EXT_THREAD_POOL));
     s.timer_support.set(ext(&s, CLAP_EXT_TIMER_SUPPORT));
     s.fd_support.set(ext(&s, CLAP_EXT_POSIX_FD_SUPPORT));
     s.memory.set(ext(&s, ids::OSCAIRN_EXT_MEMORY));
@@ -1806,7 +1858,7 @@ fn find_gui(s: H) {
 pub fn show_gui(s: H, title: &CStr) -> R<()> {
     unsafe extern "C" fn closing(c: *mut c_void) {
         // SAFETY: the window's host, alive while its window is.
-        unsafe { H::new(c.cast()) }.gui_gone.store(true, SeqCst)
+        unsafe { H::new(c.cast()) }.gui_closed_window.store(true, SeqCst)
     }
     unsafe extern "C" fn resized(c: *mut c_void, w: *mut u32, h: *mut u32) {
         // SAFETY: as closing, on the main thread.
@@ -1892,10 +1944,36 @@ pub fn show_gui(s: H, title: &CStr) -> R<()> {
         // SAFETY: as above.
         unsafe { window::show(window, true) };
     }
+    s.gui_visible.store(true, SeqCst);
     Ok(())
+}
+/// Which window APIs the plugin's editor supports, asked of the plugin (whatever this host can show here): embedded
+/// in X11, floating in X11, embedded in Wayland, floating in Wayland; None without an editor. The main thread's.
+pub fn gui_support(s: H) -> Option<[bool; 4]> {
+    let g = s.gui.get()?;
+    if s.plugin.get().is_null() {
+        return None;
+    }
+    let p = s.live();
+    let ask = |api: &CStr, floating: bool| p.call(g.is_api_supported, (api.as_ptr(), floating));
+    Some([ask(CLAP_WINDOW_API_X11, false), ask(CLAP_WINDOW_API_X11, true), ask(CLAP_WINDOW_API_WAYLAND, false), ask(CLAP_WINDOW_API_WAYLAND, true)])
+}
+/// The editor hidden with its window, kept for the next show (CLAP's hide). The main thread's.
+pub fn hide_gui(s: H) {
+    s.gui_visible.store(false, SeqCst);
+    if !s.gui_created.load(SeqCst) {
+        return;
+    }
+    s.live().call(s.gui.get().expect("the plugin's gui").hide, ());
+    let window = s.window.get();
+    if !window.is_null() {
+        // SAFETY: the host's own window.
+        unsafe { window::show(window, false) };
+    }
 }
 /// The main thread's.
 pub fn destroy_gui(s: H) {
+    s.gui_visible.store(false, SeqCst);
     if s.gui_created.swap(false, SeqCst) {
         s.live().call(s.gui.get().expect("the plugin's gui").destroy, ());
     }
@@ -1905,7 +1983,7 @@ pub fn destroy_gui(s: H) {
         unsafe { window::free(window) };
         s.window.set(null_mut());
     }
-    for f in [&s.gui_show, &s.gui_hide, &s.gui_gone, &s.gui_hints] {
+    for f in [&s.gui_show, &s.gui_hide, &s.gui_gone, &s.gui_closed_window, &s.gui_hints] {
         f.store(false, SeqCst);
     }
     s.gui_size.store(0, SeqCst);
@@ -1916,7 +1994,13 @@ fn service_gui(s: H) {
         return;
     }
     if s.gui_gone.load(SeqCst) {
-        destroy_gui(s);
+        destroy_gui(s); // the plugin's own (floating) window, destroyed
+        return;
+    }
+    if s.gui_closed_window.swap(false, SeqCst) {
+        // The person closed the host's window: hidden, the editor kept for the next show (as a hide; an editor
+        // destroyed here made late requests on windows gone), destroyed with the plugin
+        hide_gui(s);
         return;
     }
     let (p, g) = (s.live(), s.gui.get().expect("the plugin's gui"));
@@ -2693,6 +2777,9 @@ fn service_inner(s: H) -> R<()> {
     service_events(s);
     let flags = s.rescan.swap(0, SeqCst);
     let restart = s.restart.swap(false, SeqCst);
+    if flags & CLAP_PARAM_RESCAN_TEXT != 0 {
+        s.text_rescans.fetch_add(1, Release);
+    }
     if restart || flags & CLAP_PARAM_RESCAN_ALL != 0 || (flags & CLAP_PARAM_RESCAN_INFO != 0 && !read_parameter_info(s)) {
         let _gate = Gate::new(&s.gate);
         deactivate(s);
@@ -3314,8 +3401,10 @@ unsafe fn render(
             steady_time: s.steady_time.get(),
             frames_count: n,
             transport: null(),
-            audio_inputs: s.input_buffers.with(|b| b.as_ptr()),
-            audio_outputs: s.output_buffers.with(|b| b.as_mut_ptr()),
+            // Null for none, not an empty Vec's dangling pointer: a plugin may test the pointer, not the count (Firefly
+            // Synth read the buffer at 0x8)
+            audio_inputs: s.input_buffers.with(|b| if b.is_empty() { std::ptr::null() } else { b.as_ptr() }),
+            audio_outputs: s.output_buffers.with(|b| if b.is_empty() { std::ptr::null_mut() } else { b.as_mut_ptr() }),
             audio_inputs_count: s.input_buffers.with(|b| b.len()) as u32,
             audio_outputs_count: s.output_buffers.with(|b| b.len()) as u32,
             in_events: &in_events,

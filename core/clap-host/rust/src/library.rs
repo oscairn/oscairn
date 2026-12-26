@@ -85,8 +85,26 @@ unsafe impl Send for Library {}
 // SAFETY: as Send.
 unsafe impl Sync for Library {}
 
-/// A macOS bundle's binary: Contents/MacOS/<its stem>, else the first file there.
+/// A bundle's binary: on macOS Contents/MacOS/<its stem>; elsewhere Contents/<arch>-<os>/<its stem>.clap (VST3's
+/// layout, which Firefly Synth ships its CLAP in: Contents/x86_64-linux/), or <its stem> there; else the first file
+/// there. A file is its own binary.
 fn executable(path: &Path) -> PathBuf {
+    if !cfg!(target_os = "macos") && path.is_dir() {
+        let directory = path.join("Contents").join(format!("{}-{}", std::env::consts::ARCH, std::env::consts::OS));
+        let stem = path.file_stem().unwrap_or_default();
+        for name in [path.file_name().unwrap_or_default(), stem] {
+            if directory.join(name).is_file() {
+                return directory.join(name);
+            }
+        }
+        if let Ok(entries) = std::fs::read_dir(&directory) {
+            for entry in entries.flatten() {
+                if entry.path().is_file() {
+                    return entry.path();
+                }
+            }
+        }
+    }
     if cfg!(target_os = "macos") && path.is_dir() {
         let directory = path.join("Contents/MacOS");
         let conventional = directory.join(path.file_stem().unwrap_or_default());
@@ -107,6 +125,7 @@ fn executable(path: &Path) -> PathBuf {
 impl Library {
     fn open(source: &str) -> Result<Library, String> {
         let cpath = CString::new(source).map_err(|e| e.to_string())?;
+        crate::window::prepare(); // before the binary loads and its entry starts, where a toolkit may look at the display once
         let handle = load(&executable(Path::new(source)))?;
         // SAFETY: a handle load gave.
         let entry = if handle.is_null() { std::ptr::null() } else { unsafe { symbol(handle, c"clap_entry") }.cast::<clap_plugin_entry>() };

@@ -29,13 +29,14 @@ pub mod state;
 mod window;
 
 use bindings::*;
-pub use host::{resolve_store_asset, resolve_store_asset_hashed, Descriptor, Editor, Failure, Host, Parameter, Port, TransportWatch, MAX_AUDIO_CHANNELS};
+pub use host::{resolve_store_asset, resolve_store_asset_hashed, set_task_runner, Descriptor, Editor, Failure, TaskRunner, Host, Parameter, Port, TransportWatch, MAX_AUDIO_CHANNELS};
 pub use more::FeedValues;
 pub use instance::{general, note_plugin_load, plugin_instances_loaded, precise, preset_uri, Instance, StandInPlugin, Statistics};
 /// For Rust callers of Instance: the asset table a plugin resolves through, and the failure kind that is a bad argument.
 pub use bindings::{oscairn_clap_assets, oscairn_clap_statistics, OSCAIRN_CLAP_INVALID_ARGUMENT as INVALID_ARGUMENT};
 /// The window events of a process with no event loop of its own, on its main thread (kick::clap::runWindowEvents).
 pub use window::run_events as run_window_events;
+pub use window::{set_provider as set_window_provider, Provider as WindowProvider};
 use host::*;
 use std::cell::RefCell;
 use std::ffi::{c_char, c_int, c_void, CStr, CString};

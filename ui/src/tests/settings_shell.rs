@@ -1354,7 +1354,7 @@ fn a_factory_reset_by_the_dial_alone() {
     nav(&mut s, "move", 0); // the counts' start
     shell::goto(shell::Screen::Settings);
     s.serve();
-    ui.global::<crate::SettingsState>().invoke_show_page(14);
+    ui.global::<crate::SettingsState>().invoke_show_page(15); // About, after Update
     s.serve();
     assert_eq!(title(&ui), "Settings › About");
     let last = labels(&ui).len() - 1;

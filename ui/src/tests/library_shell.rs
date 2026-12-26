@@ -412,3 +412,74 @@ fn a_setlist_is_imported_through_the_librarys_flow() {
     assert!(ui.invoke_key(slint::SharedString::from(slint::platform::Key::Escape)));
     assert_eq!(ui.get_screen(), 0);
 }
+
+// New Performance (#921) is in "More" on Play and on the Library's list of Performances, not on its Sounds, and a Sound's menu
+// has its own; each asks about unsaved changes first, and Play itself says how it ended. With the FANTOM's panel alone.
+#[test]
+fn a_new_performance_is_made_by_the_panel_alone() {
+    let mut s = Shelf::new("library-new");
+    let ui = s.ui();
+    let calls = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+    let asked = calls.clone();
+    let mut keys = super::panel_keys::Keys::new(|totals| {
+        s.e.open = (String::new(), "Evening Strings".into(), true); // always unsaved, never saved
+        s.f.navigation(totals);
+        s.serve();
+        asked.borrow_mut().extend(s.e.calls.drain(..).filter(|c| matches!(c.0.as_str(), "library.save" | "performance.new")));
+    });
+    let notice = ui.global::<NoticeState>();
+    let choose = |keys: &mut super::panel_keys::Keys<_>, choice: i32| {
+        keys.dial(1, || notice.get_cursor() == choice);
+        keys.press("enter");
+    };
+    for (screen, shown) in [(shell::Screen::Play, false), (shell::Screen::Library, true)] {
+        shell::goto(screen);
+        keys.serve();
+        let number = ui.get_screen();
+        keys.action(&ui, "New Performance");
+        assert_eq!(notice.get_title().as_str(), "Save changes to Evening Strings before opening a new Performance?", "{screen:?}");
+        choose(&mut keys, 2);
+        assert!(!notice.get_open() && calls.borrow().is_empty(), "Cancel opens nothing");
+        // Save: one never saved has its name asked for, over the screen shown.
+        keys.action(&ui, "New Performance");
+        choose(&mut keys, 0);
+        assert!(ui.global::<KeyboardState>().get_open(), "{screen:?}: the name is asked for");
+        keys.dial(-1, || ui.global::<KeyboardState>().get_keys().iter().any(|k| k.cursor && k.done));
+        keys.press("enter");
+        assert_eq!(std::mem::take(&mut *calls.borrow_mut()), [("library.save".to_string(), json!({"name": "Evening Strings"})), ("performance.new".to_string(), json!({}))]);
+        assert_eq!(ui.get_screen(), number, "the screen stays");
+        let said = "New Performance opened. It is empty: add a part.";
+        assert_eq!(if shown { footer(&ui).0 } else { ui.global::<Bar>().get_notice().to_string() }, said);
+    }
+    ui.global::<crate::LibraryState>().invoke_show_page(1);
+    keys.serve();
+    assert!(!ui.global::<Bar>().get_extra(), "on Sounds only a Sound's menu has it");
+    keys.dial(1, || rows(&ui).iter().any(|r| r.cursor && r.label == "Soft Felt"));
+    keys.press("enter");
+    keys.dial(1, || ui.global::<crate::MenuState>().get_rows().iter().any(|r| r.cursor && r.label == "New Performance"));
+    keys.press("enter");
+    choose(&mut keys, 1);
+    assert_eq!(*calls.borrow(), [("performance.new".to_string(), json!({"sound": "s1"}))], "Don't Save");
+}
+
+// The question before a new Performance, left by going to another screen, is as canceled: the next one asks again.
+#[test]
+fn a_new_performance_left_unanswered_does_not_hold_the_next() {
+    let mut s = Shelf::new("library-new-left");
+    let ui = s.ui();
+    s.e.open = ("p1".into(), "Evening Strings".into(), true);
+    let notice = ui.global::<NoticeState>();
+    for _ in 0..2 {
+        shell::goto(shell::Screen::Play);
+        s.serve();
+        ui.global::<Bar>().invoke_more_tapped();
+        s.f.screen.frame(); // the menu knows how many rows fit once drawn
+        let row = ui.global::<crate::MenuState>().get_rows().iter().position(|r| r.label == "New Performance").unwrap();
+        ui.global::<crate::MenuState>().invoke_tapped(row as i32);
+        s.serve();
+        assert!(notice.get_open(), "asked");
+        ui.global::<Bar>().invoke_home();
+        assert!(!notice.get_open());
+    }
+    assert!(s.e.called("performance.new").is_empty());
+}

@@ -252,3 +252,57 @@ fn the_same_performance_pressed_twice_soon_opens_fresh() {
     r.press_row("Brass Corner");
     assert_eq!(r.e.called("library.load"), [json!({"id": "p1"}), json!({"id": "p4"})], "another between: as usual");
 }
+
+// New Performance from a Sound (#921): the engine is asked once unsaved changes are settled, and Cancel asks it nothing.
+#[test]
+fn a_sound_is_made_a_new_performance() {
+    let mut r = Rig::new(library());
+    r.c.show_page(1);
+    r.settle();
+    r.e.open = ("p1".into(), "Evening Strings".into(), true);
+    r.e.calls.clear();
+    let choose = |r: &mut Rig| {
+        r.press_row("Soft Felt");
+        let (_, items) = r.c.take_menu().expect("the Sound's menu");
+        assert_eq!(items[1].label, "New Performance", "beside New part");
+        r.c.chosen(11);
+        r.settle();
+        r.c.take_notice()
+    };
+    let (title, _, choices) = choose(&mut r).expect("the question");
+    assert_eq!(title, "Save changes to Evening Strings before opening a new Performance with Soft Felt?");
+    assert_eq!(choices, ["Save", "Don't Save", "Cancel"]);
+    r.c.noticed(None);
+    r.settle();
+    assert_eq!(open_steps(&r), ["performance.info"], "Cancel: nothing opens");
+    // Save: saved, then opened.
+    choose(&mut r).expect("asked again");
+    r.e.calls.clear();
+    r.c.noticed(Some(0));
+    r.settle();
+    assert_eq!(open_steps(&r), ["library.save", "performance.new"]);
+    assert_eq!(r.e.called("performance.new"), [json!({"sound": "s1"})]);
+    assert_eq!(footer(r.ui()).0, "New Performance opened. Press Play or play a note.");
+    assert!(r.again, "the shell reads the Performance again");
+    // Nothing unsaved: no question. A refusal is said.
+    r.e.fail.push(("performance.new".into(), "It does not fit".into()));
+    assert!(choose(&mut r).is_none());
+    assert_eq!(footer(r.ui()).0, "Not opened: It does not fit");
+}
+
+// One chosen while another opens waits its turn, and a busy engine is asked again.
+#[test]
+fn a_new_performance_waits_for_the_one_opening() {
+    let mut r = Rig::new(library());
+    r.e.calls.clear();
+    r.c.open_performance("p4");
+    r.c.new_performance(None);
+    assert!(!r.c.making(), "p4 is still the one opening");
+    r.e.busy = 2;
+    r.settle();
+    r.later_all();
+    assert_eq!(r.e.called("library.load"), [json!({"id": "p4"})]);
+    assert_eq!(r.e.called("performance.new").last(), Some(&json!({})));
+    assert_eq!(footer(r.ui()).0, "New Performance opened. It is empty: add a part.");
+    assert_eq!(r.e.open, (String::new(), String::new(), false));
+}

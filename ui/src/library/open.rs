@@ -8,6 +8,9 @@
 //! seconds, and the engine answers every other request as busy meanwhile (-32009: it did not run), so a step
 //! refused is asked again in a moment; the screen says what is opening, the UI is never blocked, and a second
 //! Performance chosen meanwhile waits and replaces any waiting (the last chosen is the one opened).
+//!
+//! A new Performance, empty or from a Sound (#921), is the same chain with one step to open it (`performance.new`): the
+//! question about unsaved changes first, then the engine, which looks itself at what fits.
 
 use super::*;
 use std::time::Instant;
@@ -38,7 +41,10 @@ pub enum Aud {
 /// A Performance being opened.
 #[derive(Clone, Debug)]
 pub struct Open {
+    /// The Performance; for a new one the Sound it plays, or none.
     pub id: String,
+    /// A new Performance, not one in the library.
+    new: bool,
     pub name: String,
     pub path: String,
     step: Step,
@@ -60,7 +66,7 @@ pub const FRESH_WITHIN: std::time::Duration = std::time::Duration::from_secs(2);
 
 impl Open {
     fn new(item: &Item) -> Open {
-        Open { id: item.id.clone(), name: item.title().to_string(), path: item.path.clone(), step: Step::Info, open_name: String::new(), open_saved: false, save_as: None, seamless: true, fresh: false, since: Instant::now() }
+        Open { id: item.id.clone(), new: false, name: item.title().to_string(), path: item.path.clone(), step: Step::Info, open_name: String::new(), open_saved: false, save_as: None, seamless: true, fresh: false, since: Instant::now() }
     }
 
     /// What the line under the list says while it opens: what, and how long it has been.
@@ -82,9 +88,30 @@ const CUT: &str = "Opened at once: it and the last Performance ringing out would
 
 impl Screen {
     /// A press on a Performance: it opens in place of the open one (after the question about unsaved changes).
-    pub(super) fn open_performance(&mut self, id: &str) {
+    pub(crate) fn open_performance(&mut self, id: &str) {
         let Some(item) = self.items.iter().find(|i| i.id == id).cloned() else { return };
-        let open = Open::new(&item);
+        self.open_or_wait(Open::new(&item));
+    }
+
+    /// A new Performance in place of the open one: empty, or with one part that plays `sound`.
+    pub fn new_performance(&mut self, sound: Option<&str>) {
+        let item = match sound {
+            Some(id) => match self.items.iter().find(|i| i.id == id) {
+                Some(i) => i.clone(),
+                None => return,
+            },
+            None => Item::default(),
+        };
+        let name = if sound.is_some() { format!("a new Performance with {}", item.title()) } else { "a new Performance".to_string() };
+        self.open_or_wait(Open { new: true, name, ..Open::new(&item) });
+    }
+
+    /// A new Performance is being opened: the shell says how it ended where the Library's own line is not shown.
+    pub fn making(&self) -> bool {
+        self.job.as_ref().is_some_and(|j| j.new)
+    }
+
+    fn open_or_wait(&mut self, open: Open) {
         if self.job.is_some() {
             // The last chosen is the one that opens next (Engine.cpp `soundAction`).
             self.say(format!("{} opens next", open.name));
@@ -102,16 +129,8 @@ impl Screen {
 
     /// The request for the step the opening is at.
     fn ask_step(&mut self) {
-        let Some(job) = &self.job else { return };
-        let (step, id, path) = (job.step, job.id.clone(), job.path.clone());
-        let name = job.save_as.clone();
-        let (method, params) = match step {
-            Step::Info => ("performance.info", json!({})),
-            Step::Save => ("library.save", name.map_or(json!({}), |n| json!({"name": n}))),
-            Step::Estimate => ("budget.estimate", json!({"directory": path})),
-            Step::Prepare => ("performance.prepare", json!({"directory": path})),
-            Step::Load => ("library.load", load_params(&id, job.fresh)),
-        };
+        let Some(step) = self.job.as_ref().map(|j| j.step) else { return };
+        let (method, params) = self.step_request();
         self.push(Request::Open(step), method, params);
     }
 
@@ -120,6 +139,11 @@ impl Screen {
             job.step = step;
         }
         self.ask_step();
+    }
+
+    /// What is unsaved is settled: on to opening.
+    fn settled(&mut self) {
+        self.go(if self.making() { Step::Load } else { Step::Estimate });
     }
 
     /// The opening ended, well or not: what was chosen meanwhile opens next.
@@ -159,12 +183,12 @@ impl Screen {
                 if unsaved {
                     self.ask_to_save(&name);
                 } else {
-                    self.go(Step::Estimate);
+                    self.settled();
                 }
             }
             // The engine did not answer: nothing is asked (LibraryPane.cpp `askToSave`).
-            (Step::Info, Err(_)) => self.go(Step::Estimate),
-            (Step::Save, Ok(_)) => self.go(Step::Estimate),
+            (Step::Info, Err(_)) => self.settled(),
+            (Step::Save, Ok(_)) => self.settled(),
             (Step::Save, Err(e)) => self.failed("Not saved", &e.message),
             (Step::Estimate, Ok(r)) => {
                 let seamless = r["seamless"] == true;
@@ -176,6 +200,14 @@ impl Screen {
                 self.go(if seamless && !fresh { Step::Prepare } else { Step::Load });
             }
             (Step::Prepare, Ok(_)) => self.go(Step::Load),
+            (Step::Load, Ok(_)) if self.making() => {
+                self.last_opened = None;
+                let how = if self.job.as_ref().is_some_and(|j| j.id.is_empty()) { "It is empty: add a part." } else { "Press Play or play a note." };
+                self.say(format!("New Performance opened. {how}"));
+                self.finished();
+                self.query(); // one saved first is listed, a Sound is now the most recent
+                return true;
+            }
             (Step::Load, Ok(_)) => {
                 let cut = self.job.as_ref().is_some_and(|j| !j.seamless);
                 let opened = if self.job.as_ref().is_some_and(|j| j.fresh) { FRESH } else { "Performance opened. Press Play or play a note." };
@@ -197,6 +229,7 @@ impl Screen {
             Step::Save => ("library.save", job.save_as.clone().map_or(json!({}), |n| json!({"name": n}))),
             Step::Estimate => ("budget.estimate", json!({"directory": job.path})),
             Step::Prepare => ("performance.prepare", json!({"directory": job.path})),
+            Step::Load if job.new => ("performance.new", if job.id.is_empty() { json!({}) } else { json!({"sound": job.id}) }),
             Step::Load => ("library.load", load_params(&job.id, job.fresh)),
         }
     }
@@ -222,7 +255,7 @@ impl Screen {
                     return Outcome::Prompt("Save: the Performance's name".into(), name);
                 }
             }
-            Some(1) => self.go(Step::Estimate),
+            Some(1) => self.settled(),
             _ => {
                 self.say("");
                 self.finished();
@@ -328,7 +361,7 @@ mod tests {
     use std::time::Duration;
 
     fn open_named(name: &str, since: Instant) -> Open {
-        Open { id: "id".into(), name: name.into(), path: "p".into(), step: Step::Info, open_name: String::new(), open_saved: false, save_as: None, seamless: true, fresh: false, since }
+        Open { id: "id".into(), new: false, name: name.into(), path: "p".into(), step: Step::Info, open_name: String::new(), open_saved: false, save_as: None, seamless: true, fresh: false, since }
     }
 
     // The line under the list while it opens: what, and the whole seconds once it has been a second (docs/rust-ui.md

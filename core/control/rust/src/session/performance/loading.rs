@@ -37,7 +37,7 @@ impl Session {
     /// is over, whatever came of it. Within another (a reopen prepares and then loads) it is the outer one's. A document
     /// that cannot be read is told of only by the refusal it gets.
     pub(super) fn while_loading<R>(&mut self, directory: &str, work: impl FnOnce(&mut Self) -> R) -> R {
-        let told = self.performance.loading.is_none().then(|| load::read_document(Path::new(directory)).ok()).flatten();
+        let told = self.performance.loading.is_none().then(|| self.document(Path::new(directory)).ok()).flatten();
         let Some((info, nodes)) = told.and_then(|d| Some((load::read_info(&d).ok()?, load::array(d.member("nodes")?, 256).ok()?.len()))) else {
             return work(self);
         };

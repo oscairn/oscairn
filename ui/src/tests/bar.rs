@@ -709,7 +709,7 @@ fn capture_says_why_it_is_off() {
 
 fn open_reload(ui: &crate::Shell) {
     ui.global::<Bar>().invoke_more_tapped();
-    ui.global::<crate::MenuState>().invoke_tapped(1); // under Play view, the menu's last row: Reload fresh
+    ui.global::<crate::MenuState>().invoke_tapped(2); // under Play view and New Performance, the menu's last row: Reload fresh
 }
 
 // Reload fresh (issue 333): with unsaved edits it asks first (Cancel sends nothing, Reload sends performance.reload) and

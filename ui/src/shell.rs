@@ -1665,8 +1665,13 @@ impl App {
                     let id = a["id"].as_str().unwrap_or_default().to_string();
                     self.on_sounds(|s| s.auditioned(id));
                 }
+                let making = self.library.making();
                 if self.on_library(|l| l.reply(r, result)) {
                     self.ask_performance();
+                }
+                if making && !self.library.making() && self.screen != Screen::Library {
+                    let said = self.library.said().to_owned();
+                    self.say(&said);
                 }
                 if plugins {
                     let n = self.library.plugins();
@@ -2493,9 +2498,12 @@ impl App {
         let recording = self.shown.recording.clone();
         list.push(topbar::Act { what: topbar::Do::Record, label: if recording.is_some() { "Stop recording" } else { "Record" }.into(), enabled: true, on: recording.is_some(), menu_only: false });
         list.push(topbar::Act { what: topbar::Do::Capture, label: "Capture".into(), enabled: self.retro > 0., on: false, menu_only: false });
-        // Play view and Reload fresh are only in "More", never buttons, whatever the width.
+        // Play view, New Performance and Reload fresh are only in "More", never buttons, whatever the width.
         if self.screen == Screen::Play {
             list.push(topbar::Act { what: topbar::Do::PlayView, label: "Play view".into(), enabled: true, on: false, menu_only: true });
+        }
+        if has_actions(self.screen) || (self.screen == Screen::Library && self.library.offers_new()) {
+            list.push(topbar::Act { what: topbar::Do::New, label: "New Performance".into(), enabled: true, on: false, menu_only: true });
         }
         if has_actions(self.screen) {
             list.push(topbar::Act { what: topbar::Do::Reload, label: "Reload fresh".into(), enabled: true, on: false, menu_only: true });
@@ -2625,6 +2633,8 @@ impl App {
             }
             topbar::Do::Save => self.save(false),
             topbar::Do::Reload => self.send(Request::ReloadCheck, "performance.info", json!({})),
+            // The Library's opening, whatever screen is shown: its question, its wait and its busy engine.
+            topbar::Do::New => self.on_library(|l| l.new_performance(None)),
             topbar::Do::Record => match self.shown.recording.as_ref().map(|r| r.take) {
                 Some(take) => self.send(Request::RecordDo("stop"), "record.stop", json!({"take": take})),
                 None => self.send(Request::RecordDo("start"), "record.start", json!({})),

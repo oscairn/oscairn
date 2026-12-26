@@ -53,7 +53,7 @@ pub const BUSY_RETRY: Duration = Duration::from_millis(100);
 
 /// The long requests that open a Performance: while one runs, the engine is busy with a load.
 pub fn is_load(method: &str) -> bool {
-    ["library.load", "performance.load", "performance.prepare", "performance.reopen"].contains(&method)
+    ["library.load", "performance.load", "performance.new", "performance.prepare", "performance.reopen"].contains(&method)
 }
 
 /// What a screen says when the engine refused its request as busy: in the words of the player's wait, not the engine's
@@ -438,7 +438,7 @@ pub mod tests {
     // or near-miss method.
     #[test]
     fn is_load_recognizes_each_load_and_no_other_name() {
-        for m in ["library.load", "performance.load", "performance.prepare", "performance.reopen"] {
+        for m in ["library.load", "performance.load", "performance.new", "performance.prepare", "performance.reopen"] {
             assert!(is_load(m), "{m} is a load");
         }
         for m in ["", "perf", "performance.", "performance.prepares", "library.Load", "library.load ", "audition", "scenes.select", "packages.install", "library.save"] {

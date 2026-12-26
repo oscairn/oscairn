@@ -1139,6 +1139,16 @@ impl Screen {
             .collect()
     }
 
+    /// The bar's "More" has New Performance: on the list of Performances, not while something is picked from it.
+    pub fn offers_new(&self) -> bool {
+        self.kind == Kind::Performance && !self.bar_tools().is_empty()
+    }
+
+    /// The line under the list.
+    pub fn said(&self) -> &str {
+        &self.message
+    }
+
     /// Does bar action `i`.
     pub fn tool(&mut self, i: usize) -> Outcome {
         let Some(act) = self.acts().get(i).copied().filter(|_| self.pick.is_none() && self.for_slot.is_none() && !self.sourcing) else { return Outcome::Stay };
@@ -1589,6 +1599,14 @@ impl Screen {
             self.save_canceled();
         }
         self.show();
+    }
+
+    /// The question about unsaved changes left by going to another screen: as canceled, so the next opening does not wait on it.
+    pub fn not_answered(&mut self) {
+        if self.notice_for == Some(NoticeFor::SaveFirst) {
+            self.notice_for = None;
+            self.save_canceled();
+        }
     }
 
     /// Whether `request` is a long one: the engine may take seconds, and the musician waits on it.

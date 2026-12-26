@@ -1218,6 +1218,12 @@ or `library.save`; a kept audition leaves it), and the saved files are read agai
 are gone. An open Performance with no saved files (Untitled) is refused (-32005); a folder gone or
 no longer readable fails as a load does, the playing graph left intact. It holds the control thread
 as a load does ([Long requests](#long-requests)).
+`performance.new` takes `{}` or `{"sound":id}` and returns `{"loaded":true}` (issue 921): an empty Performance, or one with
+one part that plays that Sound and is wired from the input to the outputs, replaces the open one as a load does (what sounds
+rings out; one that fails leaves the open one as it was). It has no ID and no folder: `performance.info` gives an empty `id`,
+the Sound's name (empty with none) and `unsaved` false until it is edited, `library.save` puts it in a new folder, and
+`performance.reload` refuses it. Unsaved edits of the open Performance are lost, so a client asks first. The Sound is marked
+recently used. The Rust engine alone has it, and `hello` does not list it.
 `performance.prepare` takes the same `{"directory":...}` and returns `{"prepared":true}`: the
 Performance is read and its plugins loaded with their state while the open one plays, so the
 next `performance.load` (or `library.load`) of that folder only publishes it. It returns

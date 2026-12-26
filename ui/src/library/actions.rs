@@ -55,6 +55,7 @@ mod entry {
     pub const EXPORT: usize = 8;
     pub const AUDITION: usize = 9;
     pub const IMPORT: usize = 10;
+    pub const NEW_PERFORMANCE: usize = 11;
     /// A submenu of colors: None, then the nine.
     pub const COLOR: usize = 100;
     /// A tag's menu.
@@ -90,7 +91,10 @@ impl Screen {
                 items.push(menu::Item::choice("Open", entry::OPEN));
                 items.push(menu::Item::choice("Add to setlist", entry::SETLIST));
             }
-            "sound" => items.push(menu::Item::choice("New part", entry::NEW_PART)),
+            "sound" => {
+                items.push(menu::Item::choice("New part", entry::NEW_PART));
+                items.push(menu::Item::choice("New Performance", entry::NEW_PERFORMANCE));
+            }
             _ => {}
         }
         if item.kind == "performance" || item.kind == "sound" {
@@ -158,6 +162,7 @@ impl Screen {
                         self.push(Request::Do(Do::NewPart(item.title().into())), "parts.fromSound", json!({"id": id}));
                         self.say(format!("Adding {} as a new part", item.title()));
                     }
+                    entry::NEW_PERFORMANCE => self.new_performance(Some(&id)),
                     entry::FAVORITE => self.push(Request::Do(Do::Favorite), "library.favorite", json!({"id": id, "favorite": !item.favorite})),
                     entry::EDIT => {
                         self.mode = Mode::Edit(Draft { id, name: item.name.clone(), description: item.description.clone(), tags: item.tags.join(", "), color: item.color.clone() });

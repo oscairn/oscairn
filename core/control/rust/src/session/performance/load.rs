@@ -1499,7 +1499,10 @@ impl Session {
             }
         }
         self.evict_opportunistic();
-        if !keep {
+        if self.performance.new.is_some() {
+            // Never saved: nothing to reload, and the next start opens the last one saved.
+            (self.performance.opened, self.performance.open_root) = (true, None);
+        } else if !keep {
             self.remember(&root);
             self.performance.open_root = Some(root.to_string_lossy().into_owned());
         }
@@ -1760,11 +1763,16 @@ impl Session {
         }
     }
 
+    /// The document an open reads: a new Performance's own, else the one in `root`.
+    pub(super) fn document(&self, root: &Path) -> Result<Value, String> {
+        self.performance.new.clone().map_or_else(|| read_document(root), Ok)
+    }
+
     /// Session::read: the document in `root` read into a replacement graph beside the playing one.
     fn read(&mut self, root: &Path, free: &mut [Free], take_playing: bool, sharing: &Sharing) -> Result<Prepared, String> {
         let began = Instant::now();
         validate_tree(root)?;
-        let doc = read_document(root)?;
+        let doc = self.document(root)?;
         let mut prepared = self.read_value(root, free, take_playing, sharing, false, doc)?;
         prepared.stats.read = began.elapsed().as_secs_f64() * 1000.0;
         Ok(prepared)
@@ -3875,8 +3883,11 @@ impl Session {
                     (w.faders, w.fixed, w.unsent, w.fixed_mute, w.live) = (b.faders.clone(), b.fixed, b.unsent, b.fixed_mute, b.live);
                 }
             }
-            self.wires = read;
-            self.next_wire = kept_next;
+            // A new one's part, a Sound's, has its wires to the input and the outputs only from build_parts.
+            if self.performance.new.is_none() {
+                self.wires = read;
+                self.next_wire = kept_next;
+            }
             self.sync_wires()?;
             self.graph.commit(false).map_err(|r| r.0.to_owned())?;
             self.staged = false;

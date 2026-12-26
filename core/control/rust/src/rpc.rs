@@ -613,9 +613,16 @@ fn invoke(session: &mut Session, client: &mut JsonRpc, relay: Option<&mut (dyn A
             let path = std::path::Path::new(&file);
             if p.member("set").is_some() {
                 if boolean(p.member("set"))? {
-                    std::fs::File::create(path).map_err(|_| Failure::new(-32005, format!("cannot write {}", path.display())))?;
+                    let f = std::fs::File::create(path).map_err(|_| Failure::new(-32005, format!("cannot write {}", path.display())))?;
+                    f.sync_all().map_err(|_| Failure::new(-32005, format!("cannot sync {}", path.display())))?;
                 } else {
                     remove(path).map_err(|words| Failure::new(-32005, format!("cannot remove {}: {words}", path.display())))?;
+                }
+                // Flush the parent directory entry too so an immediate hard power-off keeps the change (#931).
+                if let Some(dir) = path.parent().filter(|d| !d.as_os_str().is_empty()) {
+                    if let Ok(d) = std::fs::File::open(dir) {
+                        let _ = d.sync_all();
+                    }
                 }
             }
             Ok(format!(r#"{{"supported":true,"set":{}}}"#, path.try_exists().unwrap_or(false)))

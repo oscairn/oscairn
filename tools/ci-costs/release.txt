@@ -1,35 +1,36 @@
-# Seconds per test in the release builds (Linux, macOS), nothing left to compile: a whole macOS run on 2026-12-24; from CI's Linux run 51667540715 the
-# devices-fantom ones (Linux only) and engine-core-cargo and control-rust-cost-budget, which still compile in their shard. Only tests of 3 s or more.
+# Seconds per test in the release builds, nothing left to compile but for engine-core-cargo and control-rust-cost-budget, which still compile in
+# their shard: from CI's run 51892882037 (2026-12-26), the mean of Linux and macOS where both ran it. The devices-fantom ones and, in CI, the
+# placed, timed and cost-budget ones (control-rust-in-*, -timing, -cost-budget) are Linux's alone. Only tests of 3 s or more.
 # It decides only how tools/ci-ctest-shard.sh balances the shards, never which tests run: refresh it from a CI log when the balance drifts.
-clap-host-fixtures-rust 5
-control-app-install-rust 13
-control-package-parts-rust 14
-control-preinstall-rust 5
-control-repository-rust 11
-control-rust 441
-control-rust-cost-budget 109
-control-rust-in-chain 24
-control-rust-in-hosts 44
-control-rust-in-workers 144
-control-rust-long 401
+clap-host-fixtures-rust 7
+control-app-install-rust 5
+control-package-parts-rust 8
+control-preinstall-rust 4
+control-repository-rust 8
+control-rust 624
+control-rust-cost-budget 78
+control-rust-in-chain 23
+control-rust-in-hosts 39
+control-rust-in-workers 129
+control-rust-long 359
 control-rust-timing 202
-desktop-installers 3
-devices-bmc-link-rust 22
-devices-fantom-start 63
-devices-fantom-start-boot 77
-devices-fantom-start-start 72
-devices-fantom-start-supervisor 91
+devices-bmc-link-rust 30
+devices-fantom-start 40
+devices-fantom-start-boot 55
+devices-fantom-start-start 68
+devices-fantom-start-supervisor 68
 devices-fantom-update 10
-devices-fantom-usb-install 12
-engine-core-cargo 143
-handoff-bench 3
+devices-fantom-usb-install 6
+engine-core-bench 5
+engine-core-cargo 133
+engine-cost-budget-core 13
+hardware-plugin-rust 6
 log-rust 4
-lv2-host-urids-rust 3
-package-repository-index 4
-package-repository-revocations 7
-package-rust 30
-plugin-core-rust 3
-plugin-core-workers-rust 4
-plugin-host-discovery-rust 3
-rust-sdk-cargo 3
+package-repository-revocations 5
+package-rust 15
+plugin-clap-transport 4
+plugin-core-rust 12
+plugin-core-workers-rust 13
+plugin-host-discovery-rust 7
+rust-sdk-cargo 8
 session-bench 5

@@ -1,20 +1,14 @@
-# As release.txt, for the Windows job: from CI's run 51831356787 (2026-12-25), the crates cached; ui-rust, engine-core-cargo,
-# control-rust-cost-budget and common-rust-differential compile in their shard.
-clap-host-fixtures-rust 4
-common-rust-differential 81
-control-rust 276
-control-rust-cost-budget 171
-control-rust-in-chain 32
-control-rust-in-hosts 44
-control-rust-in-workers 149
-control-rust-long 601
-desktop-rust-ui 6
-engine-core-cargo 285
-hardware-plugin-rust 6
-log-rust 5
-package-repository-index 7
+# As release.txt, for the Windows job: from CI's run 51892882037 (2026-12-26), the crates cached; engine-core-cargo compiles in its shard.
+clap-host-fixtures-rust 19
+control-rust 255
+control-rust-long 421
+desktop-rust-ui 4
+engine-core-cargo 318
+engine-cost-budget-core 27
+hardware-plugin-rust 5
+log-rust 7
+package-repository-index 6
 package-repository-index-4 4
-package-repository-revocations 12
-package-rust 44
-plugin-host-discovery-rust 20
-ui-rust 699
+package-repository-revocations 9
+package-rust 63
+plugin-host-discovery-rust 21

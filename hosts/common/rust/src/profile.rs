@@ -574,8 +574,9 @@ fn channels(device: &Value, key: &str, end: i32) -> Result<Channels, String> {
 }
 
 fn screen(v: &Value) -> Result<Screen, String> {
-    // frameRate, topBar, rotation and subWindows are the Rust UI's and the start script's (docs/rust-ui.md).
-    fields(v, &["width", "height", "touch", "diagonal", "surface", "layout", "theme", "textEntry", "frameRate", "topBar", "rotation", "subWindows"], "a screen")?;
+    // frameRate, topBar, rotation, subWindows and gpu are the Rust UI's and the start script's (docs/rust-ui.md).
+    fields(v, &["width", "height", "touch", "diagonal", "surface", "layout", "theme", "textEntry", "frameRate", "topBar", "rotation", "subWindows", "gpu"], "a screen")?;
+    flag(v, "gpu")?;
     let s = Screen {
         width: count(v, "width", 16384)?,
         height: count(v, "height", 16384)?,

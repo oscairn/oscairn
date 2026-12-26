@@ -64,6 +64,23 @@ config BR2_PACKAGE_OSCAIRN_UI
 	  Their crates come from the oscairn-ui-crates package, so
 	  cargo runs offline. The default for a profile's screen.
 
+config BR2_PACKAGE_OSCAIRN_UI_GPU
+	bool "Rust UI on the GPU (OpenGL ES, DRM/KMS)"
+	depends on BR2_PACKAGE_OSCAIRN_UI
+	depends on !BR2_PACKAGE_OSCAIRN_ROLAND_FANTOM0
+	depends on BR2_PACKAGE_HAS_LIBGBM && BR2_PACKAGE_HAS_LIBEGL && BR2_PACKAGE_HAS_LIBGLES
+	help
+	  For a product whose profile has "gpu" on its screen: the UI
+	  draws straight on the display with the GPU, and as without
+	  this option where that fails. Needs Mesa (BR2_PACKAGE_MESA3D
+	  with GBM, EGL, OpenGL ES and the board's Gallium driver:
+	  panfrost for RK3588, v3d for a Raspberry Pi 5, etnaviv for
+	  i.MX 8M) and the driver in the kernel.
+
+comment "the Rust UI on the GPU needs Mesa's (or another) libgbm, EGL and OpenGL ES"
+	depends on BR2_PACKAGE_OSCAIRN_UI && !BR2_PACKAGE_OSCAIRN_ROLAND_FANTOM0
+	depends on !BR2_PACKAGE_HAS_LIBGBM || !BR2_PACKAGE_HAS_LIBEGL || !BR2_PACKAGE_HAS_LIBGLES
+
 comment "the Rust UI needs udev and a glibc toolchain"
 	depends on !BR2_PACKAGE_HAS_UDEV || !BR2_TOOLCHAIN_USES_GLIBC
 

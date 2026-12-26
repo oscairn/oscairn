@@ -32,6 +32,26 @@ struct GlContextWrapper {
     gbm_display: Rc<GbmDisplay>,
 }
 
+/// Oscairn: GL_RENDERER of the context, which is current.
+fn gl_renderer_name(
+    context: &glutin::context::PossiblyCurrentContext,
+) -> Result<String, PlatformError> {
+    const GL_RENDERER: u32 = 0x1F01;
+    type GetString = unsafe extern "system" fn(u32) -> *const std::ffi::c_char;
+    let function = context.display().get_proc_address(c"glGetString");
+    if function.is_null() {
+        return Err("OpenGL has no glGetString".to_string().into());
+    }
+    // SAFETY: glGetString, by OpenGL ES's own signature; its string is static and ends in a zero.
+    unsafe {
+        let name = std::mem::transmute::<*const std::ffi::c_void, GetString>(function)(GL_RENDERER);
+        if name.is_null() {
+            return Err("OpenGL does not name its renderer".to_string().into());
+        }
+        Ok(std::ffi::CStr::from_ptr(name).to_string_lossy().into_owned())
+    }
+}
+
 impl GlContextWrapper {
     fn new(gbm_display: &Rc<GbmDisplay>) -> Result<Self, PlatformError> {
         let (width, height) = gbm_display.drm_output.size();
@@ -109,6 +129,13 @@ impl GlContextWrapper {
             .into()
     })?;
 
+        // Oscairn: Mesa draws on the CPU where the display has no GPU driver; that is no GPU.
+        let name = gl_renderer_name(&context)?;
+        if super::software_gl::is_software(&name) {
+            return Err(format!("OpenGL has no GPU here, only {name}").into());
+        }
+        eprintln!("GPU: {name}");
+
         Ok(Self {
             glutin_context: context,
             glutin_surface: surface,
@@ -162,6 +189,17 @@ impl FemtoVGRendererAdapter {
         _requested_graphics_api: Option<&i_slint_core::graphics::RequestedGraphicsAPI>,
     ) -> Result<Box<dyn crate::fullscreenwindowadapter::FullscreenRenderer>, PlatformError> {
         let drm_output = DrmOutput::new(device_opener)?;
+        // Oscairn: EGL keeps the display's device open past a failure here, and with it the only right to
+        // set a mode: let go of that, for the software renderer after this one.
+        let device = drm_output.drm_device.clone();
+        Self::on(drm_output).inspect_err(|_| {
+            let _ = drm::Device::release_master_lock(&device);
+        })
+    }
+
+    fn on(
+        drm_output: DrmOutput,
+    ) -> Result<Box<dyn crate::fullscreenwindowadapter::FullscreenRenderer>, PlatformError> {
         let egl_display = Rc::new(crate::display::gbmdisplay::GbmDisplay::new(drm_output)?);
 
         let (width, height) = egl_display.drm_output.size();

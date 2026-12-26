@@ -57,7 +57,8 @@ How (a) works:
 - Backends: Slint's ordinary windowed backend (winit) on macOS and Linux desktops, so the same
   screens run on a computer; for a device, the cargo feature `kms`: winit on Wayland, as the client
   of [the device's compositor](#the-devices-compositor), and `linuxkms` (no seat daemon:
-  `backend-linuxkms-noseat`) straight on the display. `SLINT_BACKEND` picks. (The panel needs no code of the device's in the UI: the engine reads
+  `backend-linuxkms-noseat`) straight on the display. `SLINT_BACKEND` picks. The feature `gpu` adds
+  OpenGL ES to the latter ([On the GPU](#on-the-gpu)). (The panel needs no code of the device's in the UI: the engine reads
   it and counts what it does to lists, below.)
 - CMake: `-DOSCAIRN_UI=ON` builds it with cargo and installs `bin/oscairn-ui`; off by default,
   as the JUCE options are, because cargo downloads its crates on the first build. The device
@@ -70,7 +71,7 @@ How (a) works:
   fontconfig license), and nothing of a GPU or of X.org; the keymaps it reads are `xkeyboard-config`'s
   (MIT), which the option selects too.
   Its crates are the `oscairn-ui-crates` package: every crate `ui/Cargo.lock` and the other
-  locks the image builds from name (`ui/compositor`, `hosts/audio-device`, `core`, the MIDI monitor; 618), each a Buildroot extra download from crates.io checked
+  locks the image builds from name (`ui/compositor`, `hosts/audio-device`, `core`, the MIDI monitor; 634), each a Buildroot extra download from crates.io checked
   against the lock's own checksum in the package's `.hash`, unpacked as a cargo directory source;
   cargo then runs `--offline` (`OSCAIRN_UI_VENDOR`). Buildroot's own cargo vendoring needs a
   downloaded source archive, which `ui/` in this tree is not. The list and hashes come from
@@ -1240,6 +1241,27 @@ by the same option as the UI.
 `cargo test` in `ui/compositor` runs real Wayland clients against it with memory as the display (on Linux;
 elsewhere only the painting and the messages are tested). `os/build.sh test` starts a second program on a
 QEMU image and checks that it shows below the top bar and that the UI comes back.
+
+## On the GPU
+
+A board whose GPU has a driver in Mesa and the mainline kernel can draw the UI with it (#911): RK3588
+(Mali-G610, `panthor`), Raspberry Pi 5 (`v3d`), i.MX 8M (`etnaviv`), x86. No profile asks for it yet, and it
+has run on no such board: only in QEMU on 2026-12-25, whose virtual display has no GPU driver, so that OpenGL is refused and
+the session goes back to software (with the refusal taken out for the test, it drew Home through OpenGL).
+
+- **In the image only where the profile says so.** `"gpu": true` on the profile's first screen needs
+  `BR2_PACKAGE_OSCAIRN_UI_GPU` (CMake's `OSCAIRN_UI_GPU`, the cargo feature `gpu`) with Mesa's GBM, EGL and
+  OpenGL ES, and the GPU's drivers in Mesa and the kernel. Without it the program has no OpenGL and links no `libgbm`, and
+  `os/scripts/check-image-profile.py` fails an image where the two disagree. A FANTOM-0 build with it is refused.
+- **How it runs.** The session starts the UI straight on the display with `SLINT_BACKEND=linuxkms-femtovg`:
+  Slint's KMS backend, drawing with FemtoVG over OpenGL ES 2.
+- **The way back to software.** No GPU driver, an error or a crash in it, or no first frame within 8 seconds ends the
+  UI; after any end but a clean one the session starts it in the compositor, drawn in software, until the
+  session starts again. OpenGL drawn on the CPU (llvmpipe) counts as no GPU. By hand, `SLINT_BACKEND=linuxkms` goes on to the software
+  renderer in the same process when OpenGL does not start.
+- **The compositor** takes pictures in shared memory only, so under it the UI draws in software in a GPU build too. While the
+  UI is on the GPU there is no compositor, and an app that draws a window has nowhere to show it, as on
+  a FANTOM. An app is never given the shell's KMS backend (`ui/src/apps/host.rs`, `given`).
 
 ## On a device: the run recipe (not yet run on a unit)
 

@@ -10,6 +10,13 @@ set(ui_features --no-default-features --features $<IF:$<OR:$<BOOL:${OSCAIRN_ROLA
 if(OSCAIRN_UI_WIDGETS)
     list(APPEND ui_features --features widgets)
 endif()
+# Drawing on the GPU (#911, the cargo feature gpu), for an image whose profile says it has one; never the FANTOM-0.
+if(OSCAIRN_UI_GPU)
+    if(OSCAIRN_ROLAND_FANTOM0 OR NOT CMAKE_CROSSCOMPILING)
+        message(FATAL_ERROR "OSCAIRN_UI_GPU is for a device's image whose GPU has a Mesa driver, not the FANTOM-0 or a computer's build")
+    endif()
+    list(APPEND ui_features --features gpu)
+endif()
 # A measurement build (#734): the probe that opens screens for frame-time measurements on a device. Never a product's.
 if(OSCAIRN_UI_PROBE)
     list(APPEND ui_features --features widget-probe)

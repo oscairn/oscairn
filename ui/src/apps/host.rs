@@ -36,7 +36,7 @@
 //!   one in front (as the device's compositor says) after the others (OOM_SCORE_FRONT).
 //! - **Processes:** an app whose group has more than MOST_PROCESSES is killed and reported; its cgroup's `pids.max` holds
 //!   it to as many (threads too).
-//! - **What it is given:** of this process's environment only what ENVIRONMENT names, and no descriptor but its connection
+//! - **What it is given:** of this process's environment only what `given` says, and no descriptor but its connection
 //!   and its output. Its program is no link, nor in a linked folder of its package (`super::inside`).
 //! - **Output:** its stdout and stderr go to a pipe this host reads: into `Logs/apps/<id>.log`, moved to `<id>.log.1`
 //!   at 1 MB while it runs (2 MB at most on disk), the last 64 KiB kept for the report.
@@ -124,6 +124,11 @@ const ENVIRONMENT: [&str; 25] = [
     "XDG_CURRENT_DESKTOP", "XDG_DATA_DIRS", "XDG_DATA_HOME", "XDG_CONFIG_HOME", "XDG_CACHE_HOME", "DBUS_SESSION_BUS_ADDRESS", "XKB_CONFIG_ROOT", "FONTCONFIG_FILE",
     "FONTCONFIG_PATH", "SLINT_BACKEND", "SLINT_SCALE_FACTOR",
 ];
+/// Whether an app gets this variable of this process's: what ENVIRONMENT names, but never Slint's KMS backend, by which a
+/// Slint app would take the whole display from a shell that draws straight on it, on the GPU or not.
+pub(crate) fn given(name: &str, value: &std::ffi::OsStr) -> bool {
+    (ENVIRONMENT.contains(&name) || name.starts_with("LC_")) && !(name == "SLINT_BACKEND" && value.to_string_lossy().to_lowercase().starts_with("linuxkms"))
+}
 /// An app's oom_score_adj (RFC 0025): after workers of opportunistic plugins (1000), before a committed plugin's (300), the
 /// shell (0) and the engine (-999). The app in front has OOM_SCORE_FRONT, after the other apps.
 #[cfg(target_os = "linux")]
@@ -651,7 +656,7 @@ impl Worker {
         let data = self.data.as_ref().map(|d| d.join("AppData").join(&app.id));
         let log = self.data.as_ref().map(|d| d.join("Logs/apps").join(format!("{}.log", app.id)));
         let mut command = Command::new(&exe);
-        command.env_clear().envs(std::env::vars_os().filter(|(k, _)| k.to_str().is_some_and(|k| ENVIRONMENT.contains(&k) || k.starts_with("LC_"))));
+        command.env_clear().envs(std::env::vars_os().filter(|(k, v)| k.to_str().is_some_and(|k| given(k, v))));
         command.current_dir(&app.folder).stdin(Stdio::null()).env("OSCAIRN_CONTROL_FD", "3").process_group(0);
         if cfg!(target_os = "macos") {
             command.env("MallocLargeCache", "0"); // malloc gives freed blocks back, or a past peak counts as its use (#36)

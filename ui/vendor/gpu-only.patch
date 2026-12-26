@@ -1,0 +1,87 @@
+--- a/lib.rs
++++ b/lib.rs
+@@ -32,6 +32,8 @@ mod renderer {
+ 
+     #[cfg(feature = "renderer-femtovg")]
+     pub mod femtovg;
++    #[cfg(feature = "renderer-femtovg")]
++    mod software_gl;
+     #[cfg(feature = "renderer-femtovg-wgpu")]
+     pub mod femtovg_wgpu;
+ 
+--- a/renderer/femtovg.rs
++++ b/renderer/femtovg.rs
+@@ -32,6 +32,26 @@ struct GlContextWrapper {
+     gbm_display: Rc<GbmDisplay>,
+ }
+ 
++/// Oscairn: GL_RENDERER of the context, which is current.
++fn gl_renderer_name(
++    context: &glutin::context::PossiblyCurrentContext,
++) -> Result<String, PlatformError> {
++    const GL_RENDERER: u32 = 0x1F01;
++    type GetString = unsafe extern "system" fn(u32) -> *const std::ffi::c_char;
++    let function = context.display().get_proc_address(c"glGetString");
++    if function.is_null() {
++        return Err("OpenGL has no glGetString".to_string().into());
++    }
++    // SAFETY: glGetString, by OpenGL ES's own signature; its string is static and ends in a zero.
++    unsafe {
++        let name = std::mem::transmute::<*const std::ffi::c_void, GetString>(function)(GL_RENDERER);
++        if name.is_null() {
++            return Err("OpenGL does not name its renderer".to_string().into());
++        }
++        Ok(std::ffi::CStr::from_ptr(name).to_string_lossy().into_owned())
++    }
++}
++
+ impl GlContextWrapper {
+     fn new(gbm_display: &Rc<GbmDisplay>) -> Result<Self, PlatformError> {
+         let (width, height) = gbm_display.drm_output.size();
+@@ -109,6 +129,13 @@ impl GlContextWrapper {
+             .into()
+     })?;
+ 
++        // Oscairn: Mesa draws on the CPU where the display has no GPU driver; that is no GPU.
++        let name = gl_renderer_name(&context)?;
++        if super::software_gl::is_software(&name) {
++            return Err(format!("OpenGL has no GPU here, only {name}").into());
++        }
++        eprintln!("GPU: {name}");
++
+         Ok(Self {
+             glutin_context: context,
+             glutin_surface: surface,
+@@ -162,6 +189,17 @@ impl FemtoVGRendererAdapter {
+         _requested_graphics_api: Option<&i_slint_core::graphics::RequestedGraphicsAPI>,
+     ) -> Result<Box<dyn crate::fullscreenwindowadapter::FullscreenRenderer>, PlatformError> {
+         let drm_output = DrmOutput::new(device_opener)?;
++        // Oscairn: EGL keeps the display's device open past a failure here, and with it the only right to
++        // set a mode: let go of that, for the software renderer after this one.
++        let device = drm_output.drm_device.clone();
++        Self::on(drm_output).inspect_err(|_| {
++            let _ = drm::Device::release_master_lock(&device);
++        })
++    }
++
++    fn on(
++        drm_output: DrmOutput,
++    ) -> Result<Box<dyn crate::fullscreenwindowadapter::FullscreenRenderer>, PlatformError> {
+         let egl_display = Rc::new(crate::display::gbmdisplay::GbmDisplay::new(drm_output)?);
+ 
+         let (width, height) = egl_display.drm_output.size();
+--- /dev/null
++++ b/renderer/software_gl.rs
+@@ -0,0 +1,12 @@
++// SPDX-License-Identifier: GPL-3.0-only OR LicenseRef-Slint-Royalty-free-2.0 OR LicenseRef-Slint-Software-3.0
++
++//! Oscairn's: whether an OpenGL is a GPU's. No dependency, so the UI's tests (ui/src/tests.rs) take
++//! this file as it is on any computer.
++
++/// Whether GL_RENDERER names one of Mesa's drivers that draw on the CPU, which Mesa gives where a
++/// display has no GPU driver (also behind another: "zink Vulkan 1.4(llvmpipe ...)"). One is
++/// no GPU: Slint's software renderer, made for the CPU, draws there instead.
++pub fn is_software(gl_renderer: &str) -> bool {
++    let name = gl_renderer.to_ascii_lowercase();
++    ["llvmpipe", "softpipe", "swrast", "software rasterizer"].iter().any(|s| name.contains(s))
++}

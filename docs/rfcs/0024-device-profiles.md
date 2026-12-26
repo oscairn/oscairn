@@ -187,7 +187,8 @@ An illustrative profile (the values are an example, not a real product's):
   `profile.rs` takes `screens[].topBar` into `Profile.top_bar` (a test asserts it), and the JUCE
   app's `Profile.cpp` (deleted in RFC 0049 step 5) allowed the field; the Settings' Top bar page itself starts from `both` for
   each, the user's saved `top-bar.json` over it, so the profile's value is what the parsers keep,
-  not what that page opens with (since 2026-11-21).
+  not what that page opens with (since 2026-11-21). `gpu` (added 2026-12-25, #911): the board's GPU has a
+  Mesa driver and the Rust UI draws on it ([docs/rust-ui.md](../rust-ui.md#on-the-gpu)).
 - **`midi`, `cv`, `network`:** what it can connect to; CV outputs mean the CV service of RFC 0004.
 - **`hardware`** (optional, added 2026-11-09 with [RFC 0004](0004-hardware-services.md#step-1-status)):
   its accelerators (a DSP, an FPGA region, a dedicated sound chip, a real-time core) and the

@@ -124,3 +124,11 @@ fn the_fantoms_a_d_input_is_taken_from_its_audio_link() {
     assert_eq!((audio.input_device.as_str(), audio.inputs.as_slice()), ("hw:1,0", [0, 1].as_slice()));
     assert_eq!((audio.output_device.as_str(), audio.outputs.as_slice(), audio.device_channels), ("hw:1,0", [0, 1].as_slice(), 6));
 }
+
+/// A GPU to draw on (#911), which the C++ never knew: true, false, and nothing else.
+#[test]
+fn a_screens_gpu_is_true_or_false() {
+    let read = |value: &str| Profile::parse(&changed("\"frameRate\": 30", &format!("\"frameRate\": 30, \"gpu\": {value}")));
+    assert!(read("true").is_ok() && read("false").is_ok());
+    assert!(read("1").is_err() && read("\"yes\"").is_err());
+}

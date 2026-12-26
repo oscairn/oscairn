@@ -130,6 +130,15 @@ with tempfile.TemporaryDirectory(prefix="oscairn-image-") as temporary:
     fails("an X server in an image with a screen", profile=screen, br2=app, kernel_extra=drm, files=keymaps + [("usr/bin/Xorg", b"")], needle="/usr/bin/Xorg")
     fails("a touch screen without touch input", profile={**pedal, "screens": [{"width": 800, "height": 480, "touch": True, "surface": "panel", "layout": "x"}]},
           br2=app, kernel_extra=drm, files=keymaps, needle="lacks CONFIG_INPUT_TOUCHSCREEN")
+    # The UI on the GPU (#911).
+    fails("Mesa without a GPU in the profile", br2={"BR2_PACKAGE_MESA3D": "y"}, needle="BR2_PACKAGE_MESA3D")
+    fails("a GPU build of the UI without a GPU in the profile", br2={"BR2_PACKAGE_OSCAIRN_UI_GPU": "y"}, needle="BR2_PACKAGE_OSCAIRN_UI_GPU is set")
+    fails("a GPU driver without a GPU in the profile", kernel_extra={"CONFIG_DRM_PANTHOR": "m"}, needle="CONFIG_DRM_PANTHOR=m")
+    fails("a program linked to libgbm", files=[("usr/bin/tool", b"\x7fELF libgbm.so.1\0")], needle="names libgbm.so")
+    drawn = {**pedal, "screens": [{**screen["screens"][0], "gpu": True}]}
+    fails("a GPU in the profile, the UI built without it", profile=drawn, br2=app, kernel_extra=drm, files=keymaps, needle="BR2_PACKAGE_OSCAIRN_UI_GPU is not set")
+    expect(check.check("pedal", {**base, **app, "BR2_PACKAGE_OSCAIRN_UI_GPU": "y", "BR2_PACKAGE_MESA3D": "y"}, drawn, {**kernel, **drm, "CONFIG_DRM_PANTHOR": "m"}) == [],
+           "a GPU in the profile, with the UI, Mesa and the kernel's driver for it, passes")
     fails("Bluetooth declared, not built", profile={**pedal, "bluetooth": {"midi": True}}, kernel_extra={"CONFIG_BT": "y"},
           needle="BR2_PACKAGE_OSCAIRN_BLUETOOTH is not set")
     fails("Wi-Fi declared, not in the kernel", profile={**pedal, "network": {"wifi": True}}, needle="lacks CONFIG_CFG80211")

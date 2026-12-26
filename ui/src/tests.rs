@@ -2074,6 +2074,20 @@ fn a_meter_update_stays_in_the_meter_area_while_the_values_change() {
 #[path = "../vendor/i-slint-backend-linuxkms-1.18.1/display/swdisplay/age.rs"]
 mod age;
 
+// A GPU build takes only a GPU's OpenGL (#911): the vendored backend's own check of GL_RENDERER (renderer/femtovg.rs).
+#[path = "../vendor/i-slint-backend-linuxkms-1.18.1/renderer/software_gl.rs"]
+mod software_gl;
+
+#[test]
+fn an_opengl_that_draws_on_the_cpu_is_no_gpu() {
+    for cpu in ["llvmpipe (LLVM 20.1.2, 128 bits)", "softpipe", "Software Rasterizer", "zink Vulkan 1.4(llvmpipe (LLVM 20.1.2, 128 bits) (LLVMPIPE))", "virgl (LLVMPIPE (LLVM 20.1.2, 256 bits))"] {
+        assert!(software_gl::is_software(cpu), "{cpu}");
+    }
+    for gpu in ["Mali-G610 MC4 (Panfrost)", "V3D 7.1.7.0", "V3D 7.1.10.2", "Vivante GC7000 rev 6214", "Vivante GC600 rev 4653", "Mesa Intel(R) UHD Graphics 620 (KBL GT2)"] {
+        assert!(!software_gl::is_software(gpu), "{gpu}");
+    }
+}
+
 #[test]
 fn the_devices_buffers_repaint_only_the_meters_for_a_meter_change() {
     use slint::platform::software_renderer::RenderingRotation;

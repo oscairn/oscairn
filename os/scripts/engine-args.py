@@ -31,6 +31,7 @@
     OSCAIRN_WORKER_AUDIO_CORES  compute.workerAudioCores likewise for workers' audio threads; with
                          chain or pool, each worker process one of them, round-robin
     OSCAIRN_UI_ROTATION  the first screen's rotation in degrees (0 absent), for the Rust UI and its touch
+    OSCAIRN_UI_GPU       1 when the first screen's gpu is true: the Rust UI on the GPU; empty: in software
 
     engine-args.py PROFILE.json
 """
@@ -97,6 +98,7 @@ def settings(profile):
         "OSCAIRN_ENGINE_AUDIO_CORES": ",".join(str(c) for c in (profile.get("compute") or {}).get("engineAudioCores", [])),
         "OSCAIRN_WORKER_AUDIO_CORES": ",".join(str(c) for c in (profile.get("compute") or {}).get("workerAudioCores", [])),
         "OSCAIRN_UI_ROTATION": str(((profile.get("screens") or [{}])[0]).get("rotation", 0)),
+        "OSCAIRN_UI_GPU": "1" if ((profile.get("screens") or [{}])[0]).get("gpu") else "",
     }
 
 

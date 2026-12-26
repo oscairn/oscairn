@@ -83,7 +83,7 @@ Not built yet: Windows. The times above are from before the desktop jobs built t
 matrix, and its name in the workflow's description of `targets`; `tools/test_release_plan.py` (ctest
 `release-plan`) checks the row against the tree. A desktop system also needs `tools/release-<kind>.sh`, which
 leaves its files in `build-release/`, and its file type in the tag check and the sums step (Windows: a row of
-kind `windows`, `tools/release-windows.sh`, `.exe`, and the build tools' step). A device also needs its bundle
+kind `windows`, its release script, `.exe`, and the build tools' step). A device also needs its bundle
 steps, and `device`, its profile's ID, for the upgrade build.
 
 ## The build caches
@@ -113,7 +113,6 @@ these in the Actions cache between runs, the first two through one composite act
   had no entry. The sanitizer jobs' entries hold the std they build; cargo takes `rust-src` for changed when its files are
   newer than the entry, and rustup dates them at the install, so the job dates them back. Measured on macOS (Apple
   silicon, 2026-12-24): 256 MB compressed, and 1117 s of CPU time for a cold build against 886 s with them.
-  Not for the worker vectors jobs, to stay inside the 10 GB.
 
 Not cached, and why: the FetchContent downloads (samplepack, and what carries the DAW plugin's formats) are part of the configure step, not
 worth an entry, and the checkout is not patched. The preinstalled packages (`tools/preinstalled.txt`): the fetch
@@ -190,6 +189,12 @@ script's arguments together; refresh a costs file from a CI log when the balance
 show it). The limit on concurrent jobs: GitHub's documentation gives a Free organization 20 concurrent jobs, 5 of them
 macOS (not verified for this organization; the API reports the plan "free"), so several runs at once queue.
 
+The Rust sanitizer jobs (thread in 4 shards, address in 2) and the Windows job (2) are dealt out by the same script, each with a costs
+file of its own, but every shard builds for itself instead of taking a tree. A sanitizer shard builds only
+`oscairn_sanitizer_tests` (the replay driver, the worker and the test plugins); the test programs are compiled by the test that
+runs them, so a shard compiles its own. The shards of one sanitizer, and those of Windows, share one crates entry, which one
+shard saves. The control layer's Rust tests are five there: the longest programs also in `control-rust-slow` and `control-rust-switch`, and the socket tests alone. On Windows the script only plans (`PLAN_ONLY=1`), and ctest runs outside bash.
+
 `ci.yml` sets `CARGO_PROFILE_RELEASE_LTO=off` and `CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16` for all its jobs, so its
 cargo release builds skip the manifests' full LTO, all but samplepack's static library, which does not link beside the
 engine core's without it (`CMakeLists.txt`). The app and plugin bundles it keeps as artifacts, for trying by hand, are
@@ -241,7 +246,7 @@ tarball holds `install.sh`: [Desktop installers](desktop-installer.md).
 ## The FANTOM-0 bundle
 
 The `fantom-0` job runs `os/fantom-bundle.sh` ([the bundle](fantom-0.md#running-in-a-chroot-on-rolands-linux)):
-Buildroot 2026.08.1 in the builder container (`os/docker/Dockerfile`, built on the runner each time),
+Buildroot 2026.11 in the builder container (`os/docker/Dockerfile`, built on the runner each time),
 in a folder (`OSCAIRN_OS_VOLUME` as a path, in place of the Docker volume `os/build.sh` uses by default).
 The result is the root filesystem tarball, the one copied to the unit by USB memory and unpacked there.
 
@@ -589,13 +594,18 @@ AGPL-3.0, `CREDITS.md`, `SOURCE.txt` (where the source of this exact commit is),
 notices of what is built in: CLAP (MIT), Oscairn's CLAP extensions (MIT), Lucide (ISC), Inter (OFL 1.1, also in each theme's
 `fonts/`), and, for the DAW plugin, clap-wrapper (MIT), the VST 3 SDK (MIT) and, on
 macOS, AudioUnitSDK (Apache-2.0).
+`Rust-crates.txt` holds the license texts of every Rust crate linked into the app, its plugins and the DAW plugin, each text
+once under the crates it came with, and `Rust-standard-library.html` those of Rust's own library. The build makes both
+for its own target (`oscairn_crate_licenses`, [`os/scripts/crate-licenses.py`](../os/scripts/crate-licenses.py)) and
+stops at a crate without a text; what to do then is in [`tools/crate-licenses`](../tools/crate-licenses/README.md).
 The preinstalled packages' own licenses go in `Licenses/Packages/<package ID>/`: each package's
 license texts and notices as it carries them, and `PACKAGE.txt` with its license expression and
 its source's address and revision, which `SOURCE.txt` points to; under the GPL that is the
 directions to the source the license asks for, so a package's source repository must stay
 available as long as the release is offered. The LV2 host (jalv's ISC) is not in the macOS
 app or the Linux tarball. The tarball's `Licenses/` is made by the same
-[`tools/release-licenses.sh`](../tools/release-licenses.sh).
+[`tools/release-licenses.sh`](../tools/release-licenses.sh), and so is the `Licenses\` of the Windows app and
+installer CI builds ([desktop-installer.md](desktop-installer.md#windows)).
 
 `SOURCE.txt` points at the commit on GitHub, so a dmg is only complete once its commit is
 pushed: build releases from a pushed tag.

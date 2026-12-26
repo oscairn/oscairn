@@ -39,8 +39,6 @@ oscairn-log = { path = "../../log/rust" }
 oscairn-lv2-host = { path = "../../lv2-host/rust", optional = true }
 
 [features]
-# The Rust worker host's transcript recorder (worker_host/transcript.rs), only for CMake's OSCAIRN_WORKER_TRANSCRIPT build.
-transcript = []
 # The engine side's per-block cost counters (WorkerTiming's handed, copied, wakes, sleeps), for the cost-budget test alone: an engine without it counts nothing.
 cost-counters = []
 # The LV2 host, only for CMake's OSCAIRN_LV2=ON build.

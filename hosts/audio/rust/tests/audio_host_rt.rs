@@ -7,6 +7,7 @@ use oscairn_audio_host::audio_host::{AudioEngine, Backend};
 use oscairn_audio_host::channel_map::AudioConfiguration;
 use oscairn_audio_host::null_backend::{Device, MidiPortInfo, NullBackend};
 use oscairn_control::session::AudioSetting;
+use oscairn_control::json::{self, Value};
 use oscairn_control::{JsonRpc, Session};
 use oscairn_engine_core::graph::Port;
 use std::alloc::{GlobalAlloc, Layout, System};
@@ -77,6 +78,17 @@ fn the_callback_allocates_nothing() -> Result<(), String> {
     let play = br#"{"jsonrpc":"2.0","id":1,"method":"transport.set","params":{"playing":true,"clockOutputs":[{"kind":"all"}]}}"#;
     let reply = engine.with_session(|s| JsonRpc::new().dispatch(s, play)).unwrap_or_default();
     assert!(!reply.contains("\"error\""), "{reply}");
+    // An Ableton Link session is followed too, on this computer's own interface.
+    let ask = |engine: &mut AudioEngine, method: &str, params: &str| {
+        let asked = format!(r#"{{"jsonrpc":"2.0","id":1,"method":"{method}","params":{params}}}"#);
+        let reply = engine.with_session(|s| JsonRpc::new().dispatch(s, asked.as_bytes())).unwrap_or_default();
+        json::parse(reply.as_bytes()).and_then(|v| v.member("result").cloned()).ok_or(reply)
+    };
+    let there = ask(&mut engine, "link.get", "{}")?;
+    let Some(Value::Array(there)) = there.member("interfaces") else { return Err("no interfaces".into()) };
+    let own = there.iter().find(|i| matches!(i.member("thisComputer"), Some(Value::Bool(true)))).and_then(|i| i.member("name"));
+    let Some(Value::String(own)) = own else { return Err("no loopback".into()) };
+    ask(&mut engine, "link.set", &format!(r#"{{"interfaces":["{own}"]}}"#))?;
 
     for stream in 0..2 {
         for block in 0..200u32 {
@@ -98,6 +110,15 @@ fn the_callback_allocates_nothing() -> Result<(), String> {
     let until = std::time::Instant::now() + std::time::Duration::from_millis(300);
     engine.run(|| std::time::Instant::now() >= until, |_| {});
     assert!(!backend.sent().is_empty() && engine.with_session(|s| s.session_status()).midi_event_drops > 0, "the paths meant were taken");
+    // A ramp arrives at once in a Link session, so it was followed: the callback says when each block is heard.
+    ask(&mut engine, "transport.set", r#"{"tempo":61,"ramp":{"seconds":600}}"#)?;
+    for _ in 0..200 {
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        engine.service();
+        render(&backend, 1);
+    }
+    let now = ask(&mut engine, "transport.get", "{}")?;
+    assert!(matches!(now.member("tempo"), Some(Value::Number(n)) if n.parse() == Ok(61.0)), "{now:?}");
     assert_eq!(CALLS.load(Relaxed), 0, "allocations and frees in the callback");
     drop(engine);
     let _ = std::fs::remove_dir_all(&home);

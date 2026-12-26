@@ -4,18 +4,20 @@
 //! `libraryFavorite`, `libraryTag`, `libraryEdit`, `libraryCopy`, `deleteLibraryItem`), ported
 //! from `core/control/src/performance.cpp`, `budget.cpp` and `session.h`.
 
-use super::performance::{bad, check_info_fields, pick_item, saved_item_dependencies};
+use super::performance::{bad, check_info_fields, pick_listed, saved_item_dependencies};
 use super::budget::SavedItem;
 use super::compat::Played;
 use super::{PerformanceInfo, RemovalWarning, Session};
 use crate::files::{info, item_types, library};
 use crate::files::library::{Library, LibraryItem};
+use crate::files::versions::{rename_error, sync_path, sync_tree};
 use crate::json::{self, Value};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::path::Path;
 use std::sync::Arc;
 
-/// RFC 0052 slice 8's removal warnings, over the same saved documents and load rule as `pick_item`.
+/// RFC 0052 slice 8's removal warnings, over the same saved documents and load rule as `pick_item`. A saved document that
+/// is itself removed is not named.
 pub(crate) fn removal_warnings(lib: &Library, assets: &Path, removed: &[LibraryItem]) -> Vec<RemovalWarning> {
     let mut saved: Vec<LibraryItem> = lib.all_items().iter().filter(|item| matches!(item.kind.as_str(), "performance" | "sound")).cloned().collect();
     for (folder, _) in super::packages_read::asset_roots(assets) {
@@ -38,16 +40,20 @@ pub(crate) fn removal_warnings(lib: &Library, assets: &Path, removed: &[LibraryI
             saved.push(item);
         }
     }
+    let removed: HashSet<&Path> = removed.iter().map(|r| Path::new(&r.path)).collect();
+    saved.retain(|item| !removed.contains(Path::new(&item.path)));
     saved.sort_by(|a, b| (&a.kind, &a.id, &a.path, &a.name).cmp(&(&b.kind, &b.id, &b.path, &b.name)));
     let mut out = Vec::new();
     let mut seen = BTreeSet::new();
+    let mut listed: BTreeMap<String, Vec<LibraryItem>> = BTreeMap::new(); // each type's items, listed once
     let mut visit = |item: &LibraryItem| {
         let Ok(bytes) = info::read_bounded(&Path::new(&item.path).join(if item.kind == "performance" { "performance.json" } else { "sound.json" }), info::MAX_FILE) else { return };
         let Some(doc) = json::parse(&bytes) else { return };
         let Ok(dependencies) = saved_item_dependencies(&doc) else { return };
         for dependency in dependencies {
-            let Some((step, pick)) = pick_item(&dependency, &lib.types, lib.all_items()) else { continue };
-            if !matches!(step, 1 | 2) || !removed.iter().any(|r| Path::new(&r.path) == Path::new(&pick.path)) {
+            let items = listed.entry(dependency.kind.clone()).or_insert_with(|| asset_items_of(&lib.types, lib.all_items(), &dependency.kind, 0).map_or_else(|_| Vec::new(), |l| l.items));
+            let Some((step, pick)) = pick_listed(&dependency, items) else { continue };
+            if !matches!(step, 1 | 2) || !removed.contains(Path::new(&pick.path)) {
                 continue;
             }
             if seen.insert((item.kind.clone(), item.id.clone(), item.path.clone())) {
@@ -112,9 +118,17 @@ pub struct AssetItems {
     pub truncated: bool,
 }
 
+#[cfg(test)]
+thread_local! {
+    /// The item lists made on this thread, for the test that a removal makes one per type.
+    static LISTINGS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 /// `assets.items` and oscairn.assets draft 5's list over a library's types and items (RFC 0052): the items of `type_id` at
 /// most `max_version` (0: any) whose fields fit oscairn_item_t, in its order, at most OSCAIRN_ITEMS_MAX.
 pub(crate) fn asset_items_of(types: &[item_types::ItemType], all: &[library::LibraryItem], type_id: &str, max_version: u32) -> Result<AssetItems, String> {
+    #[cfg(test)]
+    LISTINGS.with(|n| n.set(n.get() + 1));
     let t = item_types::item_type(types, type_id).filter(|t| t.id == type_id).ok_or_else(|| "unknown item type".to_owned())?;
     if !t.indexed() {
         return Ok(AssetItems::default());
@@ -367,16 +381,13 @@ impl Session {
         let locked = !from.library.is_empty();
         let name = if locked { from.name.clone() } else { format!("{} copy", if from.name.is_empty() { "Untitled" } else { &from.name }) };
         let to = lib.new_folder(&name, &from.kind)?;
-        if let Some(parent) = to.parent() {
-            std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
-        }
-        if let Err(e) = copy_tree(Path::new(&from.path), &to) {
-            let _ = std::fs::remove_dir_all(&to);
-            return Err(e);
-        }
-        let rewrite = (|| -> Result<String, String> {
+        // Made under a name the library does not read, and on the drive before it takes its own.
+        let fresh = to.with_file_name(format!(".{}.new", to.file_name().unwrap_or_default().to_string_lossy()));
+        let _ = std::fs::remove_dir_all(&fresh); // one a crash left
+        let copied = (|| -> Result<String, String> {
+            copy_tree(Path::new(&from.path), &fresh)?;
             let t = type_of(&lib.types, &from.kind)?;
-            let doc = to.join(&t.document);
+            let doc = fresh.join(&t.document);
             let mut cur = info::read_info_file(&doc, &t.format, &lib.types)?;
             cur.id = library::random_id();
             cur.name = name;
@@ -387,13 +398,16 @@ impl Session {
                 cur.origin = info::Origin { library: from.library, item: from.id, hash: info::managed_content_hash_file(&doc)? };
             }
             info::write_info(&doc, &cur)?;
+            sync_tree(&fresh);
+            std::fs::rename(&fresh, &to).map_err(|e| rename_error(&fresh, &to, &e))?;
+            sync_path(to.parent().unwrap_or(Path::new("")));
             lib.rescan();
             Ok(cur.id)
         })();
-        if rewrite.is_err() {
-            let _ = std::fs::remove_dir_all(&to);
+        if copied.is_err() {
+            let _ = std::fs::remove_dir_all(&fresh);
         }
-        rewrite
+        copied
     }
 
     /// `Session::deleteLibraryItem`.
@@ -419,6 +433,7 @@ impl Session {
 #[cfg(test)]
 mod tests {
     use super::super::budget::Budget;
+    use crate::files::versions::flushed;
     use super::super::hosts::{BINARIES_LOADED, BUNDLED_READS};
     use super::*;
     use std::path::PathBuf;
@@ -515,5 +530,67 @@ mod tests {
             return copy_tree(from, to);
         }
         std::fs::create_dir_all(to.parent().unwrap_or(to)).and_then(|()| std::fs::copy(from, to)).map(|_| ()).map_err(|e| e.to_string())
+    }
+
+    /// Everything in a copy is flushed under a name the library does not read, before the copy takes its own (#888).
+    #[test]
+    #[allow(clippy::unwrap_used)]
+    fn a_library_copy_is_on_the_drive_before_it_takes_its_name() {
+        let folder = Folder::new("copy-flush", 0, "").unwrap();
+        std::fs::create_dir_all(&folder.0).unwrap();
+        let mut s = Session::new(48_000.0, 64).unwrap();
+        let id = s.save_performance_to_library("Song", true).unwrap();
+        let copy = s.library_copy(&id).unwrap();
+        let to = std::path::PathBuf::from(&s.library().unwrap().find(&copy).unwrap().path);
+        let (parent, name) = (to.parent().unwrap(), to.file_name().unwrap().to_string_lossy().into_owned());
+        let fresh = parent.join(format!(".{name}.new"));
+        let flushed = flushed(&folder.0);
+        assert!(flushed.contains(&fresh.join("performance.json")) && flushed.contains(&fresh), "{flushed:?}");
+        assert_eq!(flushed.last().map(std::path::PathBuf::as_path), Some(parent), "then its name");
+        assert!(!fresh.exists() && to.join("performance.json").is_file());
+    }
+
+    // #792: a type's items are listed once per removal, however many references the saved documents hold.
+    #[test]
+    #[allow(clippy::unwrap_used)]
+    fn a_removal_lists_each_type_once() {
+        let home = std::env::temp_dir().join(format!("oscairn-removal-cost-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&home);
+        let write = |path: &str, text: &str| {
+            let file = home.join(path);
+            std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+            std::fs::write(file, text).unwrap();
+        };
+        write(
+            "Types/org.example/org.example.model.json",
+            r#"{"format":"oscairn.type","version":1,"id":"org.example.model","name":"Model","plural":"Models","recognize":{"folder":".omodel","document":"model.json","format":"org.example.model"},"storage":"managed","folder":"Items/org.example.model","identity":"id"}"#,
+        );
+        write(
+            "Items/org.example.model/One.omodel/model.json",
+            r#"{"format":"org.example.model","version":1,"info":{"id":"model-one","name":"One","description":"","tags":[],"color":"","revision":"r","parent":"","hash":"","origin":null}}"#,
+        );
+        let hash = Library::new(&home, item_types::built_in(), "").unwrap().all_items().iter().find(|i| i.id == "model-one").unwrap().hash.clone();
+        // Two Performances, each naming 50 models that are not here and then the one that is.
+        let mut models: Vec<(String, String)> = (0..50).map(|i| (format!("gone-{i:02}"), format!("{i:064x}"))).collect();
+        models.push(("model-one".into(), hash));
+        let each = |f: fn(&(String, String)) -> String| models.iter().map(f).collect::<Vec<_>>().join(",");
+        let items = each(|(id, sha)| format!(r#"{{"type":"org.example.model","id":"{id}","sha256":"{sha}"}}"#));
+        let assets = each(|(id, sha)| format!(r#"{{"library":"","path":"org.example.model:{id}","sha256":"{sha}","optional":true}}"#));
+        for name in ["A", "B"] {
+            write(
+                &format!("Performances/{name}.oscairn/performance.json"),
+                &format!(
+                    r#"{{"format":"oscairn.performance","version":14,"info":{{"id":"id-{name}","name":"{name}","description":"","tags":[],"color":"","revision":"r","parent":"","hash":"","origin":null}},"dependencies":{{"items":[{items}]}},"nodes":[{{"assets":[{assets}]}}]}}"#
+                ),
+            );
+        }
+        let lib = Library::new(&home, item_types::built_in(), "").unwrap();
+        let removed = [lib.all_items().iter().find(|i| i.id == "model-one").unwrap().clone()];
+        LISTINGS.with(|n| n.set(0));
+        let warnings = removal_warnings(&lib, &home.join("assets"), &removed);
+        let listings = LISTINGS.with(|n| n.get());
+        let _ = std::fs::remove_dir_all(&home);
+        assert_eq!(warnings.iter().map(|w| w.name.as_str()).collect::<Vec<_>>(), ["A", "B"]);
+        assert_eq!(listings, 1);
     }
 }

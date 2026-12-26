@@ -2,7 +2,7 @@
 //! A plugin node in a worker (WorkerHost.cpp's WorkerHost): its shared block, its description, and its control requests;
 //! the recovery record a restart gives back. Its audio path is audio.rs's.
 use super::audio::Audio;
-use super::{expect, lock, os, pool, read_pod, record, Engine, Error, Held, Process, OFFLINE_NS, R};
+use super::{expect, lock, os, pool, read_pod, Engine, Error, Held, Process, OFFLINE_NS, R};
 use crate::bindings::oscairn_worker_shared as Shared;
 use crate::worker::sys;
 use crate::worker::wire::{self, Reader, Writer};
@@ -142,6 +142,7 @@ pub(crate) struct Node {
     pub(super) panic_later: AtomicBool,
     pub(super) replay_unconfirmed: AtomicBool,
     pub(super) replay_again: AtomicBool,
+    pub(super) controls_reset: AtomicBool, // the plugin was reset: its controllers, bend and pressure are no more to replay
     pub(super) selections: [AtomicU32; 17], // slot 0: all channels; the control thread's count
     pub(super) sysex_drops: AtomicU64,
     pub(super) id_table: [AtomicU64; MAX_IDS], // engine sound ID << 32 | the worker's, as ids last had them (publish_ids)
@@ -383,6 +384,7 @@ impl Node {
             panic_later: AtomicBool::new(false),
             replay_unconfirmed: AtomicBool::new(false),
             replay_again: AtomicBool::new(false),
+            controls_reset: AtomicBool::new(false),
             selections: Default::default(),
             sysex_drops: AtomicU64::new(0),
             id_table: [const { AtomicU64::new(0) }; MAX_IDS],
@@ -493,8 +495,8 @@ impl Node {
         self.ask(&w)
     }
 
-    /// A request that reads the state in `directory`, its last argument. A worker of another user than the engine's reads a
-    /// copy, its group's alone, in a folder it cannot change: what a Performance keeps is closed to it. Under control.
+    /// A request that reads the state in `directory`, its last argument. A sandboxed worker (Linux) reads a copy in a folder it
+    /// cannot change, under a root engine its group's alone: what a Performance keeps is closed to it. Under control.
     fn ask_loaded(&self, mut w: Writer, directory: &[u8]) -> R<Reader> {
         #[cfg(target_os = "linux")]
         if self.process().user != 0 {
@@ -505,21 +507,23 @@ impl Node {
                     let _ = std::fs::remove_dir_all(&self.0);
                 }
             }
-            let lent = Lent(state::temporary_folder(&std::env::temp_dir()).ok_or("Cannot create state working directory")?);
+            let p = self.process();
+            let lent = Lent(state::temporary_folder(super::outer(p.user, &p.records)).ok_or("Cannot create state working directory")?);
             // A recovery record is in the worker's own folder: only its own files, no link of root's that it put there.
-            let owner = path_of(directory).starts_with(&self.process().records).then_some(self.process().user);
+            let owner = path_of(directory).starts_with(&p.records).then_some(p.user);
             state::copy_bundle(path_of(directory), &lent.0, owner).map_err(state_error)?;
-            let shared =
-                chown(&lent.0, None, Some(self.process().user)).and_then(|()| std::fs::set_permissions(&lent.0, std::fs::Permissions::from_mode(0o750)));
-            shared.map_err(|e| format!("Cannot hand a plugin worker its state: {e}"))?;
+            if oscairn_clap_host::isolated::PLUGIN_USERS.contains(&p.user) {
+                let shared = chown(&lent.0, None, Some(p.user)).and_then(|()| std::fs::set_permissions(&lent.0, std::fs::Permissions::from_mode(0o750)));
+                shared.map_err(|e| format!("Cannot hand a plugin worker its state: {e}"))?;
+            }
             w.str(path_bytes(&lent.0));
             return self.ask(&w);
         }
         w.str(directory);
         self.ask(&w)
     }
-    /// A request that saves to `directory`, its last argument. A worker of another user than the engine's saves into its own
-    /// folder, and the engine publishes a copy of what it finds there. Under control.
+    /// A request that saves to `directory`, its last argument. A sandboxed worker (Linux) saves into its own folder,
+    /// and the engine publishes a copy of what it finds there. Under control.
     fn ask_saved(&self, mut w: Writer, directory: &[u8]) -> R<()> {
         #[cfg(target_os = "linux")]
         if self.process().user != 0 {
@@ -538,9 +542,7 @@ impl Node {
     /// Hands the worker this node's shared block, which it maps, then answers. Under control.
     fn connect(&self) -> R<()> {
         let (p, socket) = (self.process(), self.process().socket());
-        record!(message(socket, &[1u8], true));
         p.in_step(wire::send(socket, &[1]))?;
-        record!(shared(socket, self.shared(), self.bytes));
         os::send_mapping(socket, self.shm, self.done_event).map_err(|e| p.lost(&e))?; // the worker waits for it
         expect(p.in_step(p.receive(socket))?).map(|_| ())
     }
@@ -1223,7 +1225,9 @@ impl Node {
         Ok(())
     }
     pub fn reset(&self) -> R<bool> {
-        Ok(self.request(wire::RESET, &[])?.u8()? != 0)
+        let done = self.request(wire::RESET, &[])?.u8()? != 0;
+        self.controls_reset.fetch_or(done, Release);
+        Ok(done)
     }
     /// Every node of the worker is reconfigured by its own call, each setting the worker's rate.
     pub fn reconfigure(&self, rate: f64, frames: u32) -> R<()> {

@@ -8,8 +8,8 @@ consistent". Two levels, as a well-known performance keyboard's edit screens hav
 a second level of tabs.
 
 **A recorded difference from the reference (owner-approved, with the request above).** The JUCE parameter grid
-(hosts/standalone/ParameterGrid.cpp `refresh`) lists pages as buttons down the left, over a search field, and
-draws tabs as rows of the same plain buttons; here pages and tabs are one themed family (below), the search is
+(hosts/standalone/ParameterGrid.cpp `refresh`, deleted in #285) listed pages as buttons down the left, over a search field, and
+drew tabs as rows of the same plain buttons; here pages and tabs are one themed family (below), the search is
 a button on the top bar, and the cursor does not turn the page as it walks off the end of the tiles (a page
 or tab opens on a press). The rules that say which pages and tabs a plugin has (`tabsFor`: a page per
 top-level module, a tab per second-level module on a page of more than 24 parameters) are the reference's and
@@ -53,7 +53,8 @@ So the family has three users today: the parameter pages (two levels), and Play'
 - The arrangement (RFC 0051 step 2, #622): the person's Tab placement (Settings, Appearance: Automatic, Top, Side, Bottom;
   `Theme.tab-placement-setting`) when it is not Automatic, else the theme's `tabPlacement` (THEME.md) when it is not `auto`,
   else the screen's context (`TabPages.context`): **`bottom` in Part Edit's pane** (the shell's Grid is told so while the
-  chain column is beside it), `auto` elsewhere (a full page, a desktop window). `top` two strips, `side` two rails, `auto`
+  chain column is beside it) **and on a device with its knobs under the screen** (the profile's `screenKnobs` at the `bottom`
+  edge, as the FANTOM-07's, #907), `auto` elsewhere (a desktop window, a full page on another device). `top` two strips, `side` two rails, `auto`
   whichever of the two leaves the content the larger area at the size at hand (two strips where they are equal: a plugin of
   one page; `auto` never picks `bottom`). `bottom` docks two strips flush along the bottom of the area, each the full width
   and 0.77 of a touch target tall, the pages' lowest (nearest the screen knobs) and the tabs' over it, the joined docked
@@ -240,8 +241,7 @@ Icons: `grid::icon` takes the declared icon first and falls back to the name rul
 of a parameter has a declared icon the host guesses none for the others (`grid::icons_for`). Saw down and sample
 and hold are drawn too.
 
-Tested with a fake engine that gives the fields (tests/tabs_model.rs) and, from a plugin to `params.list`, in
-core/control/tests/transcripts/ui_tabs.txt. ui.h's "a view is drawn once, on the first of its parameters' tabs"
+Tested with a fake engine that gives the fields (tests/tabs_model.rs). ui.h's "a view is drawn once, on the first of its parameters' tabs"
 has nothing to act on: a generated page is the compact list and draws no views. The list is asked again when the
 plugin's `parameterRevision` moves (a loaded model's names, defaults and tabs).
 

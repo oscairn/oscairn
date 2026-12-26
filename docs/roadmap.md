@@ -36,8 +36,8 @@ covers the core, so Oscairn has its own:
   ([RFC 0001](rfcs/0001-license.md)).
 
 The control API uses JSON-RPC over a local socket ([RFC 0003](rfcs/0003-control-api.md)).
-The UI toolkit on devices is proposed in [RFC 0019](rfcs/0019-adaptive-ui.md#toolkit): JUCE for
-the desktop and touch panels, chosen later for small screens.
+The UI is the Rust one, drawn with Slint ([Rust UI](rust-ui.md)); [RFC 0019](rfcs/0019-adaptive-ui.md) has the
+design of one UI across desktop, touch panel and small screens.
 
 ## Phase 2: headless core on the desktop (milestone met)
 
@@ -56,7 +56,7 @@ in sync with MIDI clock, and renders an identical file in CI on every run.
   ([RFC 0021](rfcs/0021-sounds-performances-and-library.md)); packages and Projects remain
   (Phase 5);
 - [ ] the complete control API: transport, engine and UI separation done (Phase 3); the OS
-  services split and the OSC bridge remain ([RFC 0003](rfcs/0003-control-api.md#progress));
+  services split remains ([RFC 0003](rfcs/0003-control-api.md#progress));
 - [ ] CPU and deadline measurements.
 
 ## Phase 3: first sequencer and first workflow (milestone met; one check open)
@@ -167,7 +167,7 @@ The work still open moved to [Phase 3b](#phase-3b-performance-instrument-in-prog
 - [x] **CI failing since worker step 2 — fixed:** GitHub Actions failed on every push since "Run
   plugins in worker processes" (October 30, 2026); all three jobs pass again from run
   41152651659 (October 31). The causes:
-  - `worker-failures` on the hosted VMs, which cannot keep real time (as in Docker): it now
+  - `worker_failures.rs` (`control-rust`) on the hosted VMs, which cannot keep real time (as in Docker): it now
     runs with `--no-timing` when `CI` is set, as under sanitizers, and then compares the
     healthy instrument's sound only if it met every deadline. Timing stays for local and
     device runs.
@@ -228,7 +228,7 @@ Decided 2026-11-08, from what the milestone test found:
      for the desktop and the device panel (done), a desktop shell like Gig Performer's with a
      keyboard-and-mouse or touch input mode (started), described plugin editors covering
      step 5's knob pages (done for every plugin's parameters on Desktop, Panel and the
-     Compact test layout; modulation shown on knobs and the Modular grid remain), and the
+     Compact test layout, and what modulates each; the Modular grid remains), and the
      rich views plugins describe (`oscairn.ui` draft 4: envelopes, key and velocity maps, drawn
      and edited on Desktop and Panel; FM's operators are its own layout's; the engines' declarations remain),
      and Panel screens of any size and density: profiles give a screen's diagonal, the UI scales
@@ -255,14 +255,14 @@ Decided 2026-11-08, from what the milestone test found:
        windows beside it ([status](rust-ui.md#the-devices-compositor)); on the FANTOM behind a setting
        until it is measured on a unit (#390)
      - [ ] the desktop's window structure and the rest of [Desktop: still to do](rust-ui.md#desktop-still-to-do):
-       separate windows where the JUCE app opens them, resizable and responsive; plugin editor
+       separate windows where the JUCE app opened them, resizable and responsive; plugin editor
        windows; one app, not two processes; native scaling checked on Retina and non-Retina
        displays; menus; file dialogs; drag and drop; keyboard shortcuts; the audio and MIDI device
        choice; multiple monitors; Recordings; quitting
    - [x] the engine thread's core (note routing, the voice budget) and the graph's audio in Rust,
      each tested bit for bit against its C++ reference (`engine-core-diff`, `engine-audio-diff`,
-     `engine-run-diff`); the reference deleted once the Rust core had run on the keyboard, its outputs
-     kept as recorded vectors the same tests replay ([developer guide](developer-guide.md#the-engine-cores-vectors))
+     `engine-run-diff`); the reference deleted once the Rust core had run on the keyboard, and its
+     recorded outputs with the replaying tests after it (#913)
    - [x] the full scene model: blocks and wires enabled per scene, and what each scene saves
      (plugins and wires switched off and on, seamlessly, scenes recording all of it with a
      scope, and the desktop's controls for it, done
@@ -276,8 +276,9 @@ Decided 2026-11-08, from what the milestone test found:
    - [x] plugins as control sources: a plugin's param-target lane drives a control, its tree
      flattened into the graph at commit so the lane's events reach every target at their sample
      ([RFC 0002](rfcs/0002-param-target.md#lanes-driving-controls)); a first-party LFO
-     ([plugins](../plugins/README.md#lfo)) and motion sequencer
-     ([plugins](../plugins/README.md#motion-sequencer)); control lines in the Routing view, in a color of
+     ([plugins](../plugins/README.md#lfo)), motion sequencer
+     ([plugins](../plugins/README.md#motion-sequencer)) and envelope follower
+     ([plugins](../plugins/README.md#envelope-follower)); control lines in the Routing view, in a color of
      their own ([RFC 0011](rfcs/0011-performance-ui-and-editors.md#step-4-status)); the LFO
      reaches 1,357 Hz, its points closer at high rates; every relative target is CLAP
      modulation however its control is driven, the summed value only on a parameter that takes
@@ -325,7 +326,7 @@ Decided 2026-11-08, from what the milestone test found:
      workers, with sound assets across the boundary and a placement policy with per-plugin
      overrides ([status](rfcs/0010-plugin-worker-isolation.md#step-5-status))
    - [ ] step 6: memory and CPU limits, sandboxing (limits done, with CPU time and memory per
-     worker in `session.status`; sandboxing not started)
+     worker in `session.status`; sandboxed on Linux; macOS and Windows not)
      ([status](rfcs/0010-plugin-worker-isolation.md#step-6-status))
    - [ ] step 7: LV2 in workers
    - [ ] measurements on native Linux and the target; workers by default in the app (workers
@@ -436,14 +437,14 @@ Decided 2026-11-08, from what the milestone test found:
    - [x] engine support for seamless changes: draining note connections (no new notes, held
      ones still released) and retiring nodes (idle once silent or asleep), with plugins'
      CLAP sleep reported ([RFC 0021](rfcs/0021-sounds-performances-and-library.md#seamless-switching)).
-     Loading a Sound into a part cuts, by decision: it is editing
+     Loading a Sound into a part uses them too: the part's old chain rings out beside the new one
    - [x] **seamless Performance changes**, in setlists and wherever a Performance opens: the
      outgoing Performance's held notes and tails ring out while the next one plays
      ([status](rfcs/0021-sounds-performances-and-library.md#seamless-switching)). A change that
      would not fit beside the outgoing one opens as a cut, and the desktop says so
      ([RFC 0025](rfcs/0025-resource-budgets.md#status))
    - [x] the next setlist entry prepared while one plays (plugins created, state and sounds
-     loaded), so the cue only publishes it: 0.6 ms instead of 39 ms in `control-setlist-change`
+     loaded), so the cue only publishes it: 0.6 ms instead of 39 ms in `setlist_change.rs` (`control-rust`)
      ([status](rfcs/0021-sounds-performances-and-library.md#seamless-switching))
    - [x] audition: a Sound in a part's place, or a Performance in the open one's, put back as it
      was (the same plugins) or kept ([status](rfcs/0021-sounds-performances-and-library.md#audition))
@@ -472,8 +473,9 @@ Also open:
   as a Performance is read or a plugin added, spilling to another instance when it is full, and
   claimed across a change (the next Performance's sounds prepared beside in the playing shared
   instance and selected at the cue). The Legacy Sampler, with one output, keeps an instance per part
-- [ ] automatic Sound/effect-chain preparation and retirement, and asset-bearing native
-  patches (Setlist and library persistence are done: item 7)
+- [x] automatic Sound/effect-chain preparation and retirement
+  ([RFC 0007](rfcs/0007-effect-contexts.md#automatic-sound-to-chain-management))
+- [ ] asset-bearing native patches (Setlist and library persistence are done: item 7)
 - [ ] stable format/plugin identities and state provenance in persistent library data,
   following [RFC 0006](rfcs/0006-packages-and-portability.md). Installation paths locate
   binaries but must not become portable package identities. Custom plugin pages and
@@ -654,7 +656,7 @@ drum module, a DJ unit, a Eurorack module, a DAW plugin). These are required of 
   interface over a TDM link, a panel on I2C): an image for its board, audio through `hw:1,0`,
   its keys, and its panel mapped from captures. What exists: a profile (`--profile fantom-07`,
   estimates) and a panel reader built with `OSCAIRN_ROLAND_FANTOM0`, whose map has the layout and
-  control IDs read from Roland's own programs, to confirm on the unit with `oscairn-panel-dump`;
+  control IDs, to confirm on the unit with `oscairn-panel-dump`;
   a key reader that plays its keys, which arrive on `/dev/ttyGS0`, as a MIDI input; and a bundle to
   run Oscairn in a chroot on the unit's stock Linux (`os/fantom-bundle.sh`). On November 12 and 13,
   2026 the bundle ran on a FANTOM-07: the engine played through `hw:1,0`, the keys and panel were
@@ -784,7 +786,7 @@ Each starts as an RFC:
   - [ ] **Backing tracks:** an audio file player that follows the transport and setlist, as
     an app or plugin.
   - [ ] **Recorder:** an app on the engine's recording service ([RFC 0020](rfcs/0020-recording.md)).
-  - [ ] **OSC** control in and out, alongside MIDI and the control protocol.
+  - [ ] **OSC** control in and out, alongside MIDI and the control protocol. In: built ([OSC](osc.md)); out is not.
   - [x] **Smooth transitions:** parameter changes on a scene change glide over a set time
     instead of jumping ([status](rfcs/0011-performance-ui-and-editors.md#scenes-status)).
   - [ ] **Scripting:** user scripts that react to events and drive the graph and controls,

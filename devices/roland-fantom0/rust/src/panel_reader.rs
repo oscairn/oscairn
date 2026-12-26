@@ -17,7 +17,7 @@ use std::os::unix::fs::MetadataExt;
 use std::os::unix::io::RawFd;
 use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
-use std::thread::{self, JoinHandle};
+use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use crate::{PanelEvent, PanelMap, PanelStream, StreamStats};
@@ -552,6 +552,50 @@ fn unbind(listener: RawFd, socket: &str)
 
 /// The readers a holder keeps at once.
 const MOST_READERS: usize = 8;
+/// The bytes kept for a reader that is behind, minutes of playing. Past them it is detached: its end lets go of what is
+/// pressed and attaches again, where a message left out could hold a note for good.
+const MOST_BEHIND: usize = 1 << 18;
+
+/// A reader's connection, and what its socket had no room for yet.
+struct Reader
+{
+    fd: RawFd,
+    waiting: Vec<u8>,
+}
+
+impl Reader
+{
+    /// `bytes` after what already waits, as far as the socket takes it: false where the reader is gone or too far behind.
+    fn send(&mut self, bytes: &[u8]) -> bool
+    {
+        self.waiting.extend_from_slice(bytes);
+        while !self.waiting.is_empty() {
+            let n = unsafe { ffi::send(self.fd, self.waiting.as_ptr().cast(), self.waiting.len(), 0) };
+            if n <= 0 {
+                let error = if n < 0 { errno() } else { 0 };
+                return (error == sys::EAGAIN || error == sys::EWOULDBLOCK || error == sys::EINTR) && self.waiting.len() <= MOST_BEHIND;
+            }
+            self.waiting.drain(..n as usize);
+        }
+        true
+    }
+}
+
+/// `bytes` to each reader; one that cannot take them is detached.
+fn send_to_readers(readers: &mut Vec<Reader>, bytes: &[u8], say: &mut dyn FnMut(&str))
+{
+    let mut i = 0;
+    while i < readers.len() {
+        if readers[i].send(bytes) {
+            i += 1;
+            continue;
+        }
+        let gone = readers.remove(i);
+        close_fd(gone.fd);
+        let why = if gone.waiting.len() > MOST_BEHIND { ", too far behind" } else { "" };
+        say(&format!("a reader detached{why} ({} left)", readers.len()));
+    }
+}
 
 // The handover (docs/fantom-0.md, "The panel holder"), over a reader's connection: the new holder sends HANDOVER, the
 // running one answers OK with its descriptors, the new one says TAKEN once it has them, and the running one says DONE and
@@ -662,9 +706,10 @@ fn same_user(conn: RawFd) -> bool
 }
 
 /// The running holder's side of the handover: true once the new holder has everything, and this one is to end.
-fn hand_over(conn: RawFd, device: RawFd, listener: RawFd, readers: &[RawFd]) -> bool
+/// A reader still behind is not handed over: its connection ends with this holder, and it attaches to the new one.
+fn hand_over(conn: RawFd, device: RawFd, listener: RawFd, readers: &[Reader]) -> bool
 {
-    let fds: Vec<RawFd> = [device, listener].into_iter().chain(readers.iter().copied()).collect();
+    let fds: Vec<RawFd> = [device, listener].into_iter().chain(readers.iter().filter(|r| r.waiting.is_empty()).map(|r| r.fd)).collect();
     same_user(conn) && send_with_fds(conn, OK, &fds) && hears(conn, TAKEN) && send_all(conn, DONE)
 }
 
@@ -696,23 +741,23 @@ fn take_over(conn: RawFd) -> Option<Vec<RawFd>>
 
 /// Drop the readers that have gone: their end of the socket closed. Readers send nothing; anything they do send is read
 /// and dropped, but for a new holder's request, whose connection is left in `asked`.
-fn reap(readers: &mut Vec<RawFd>, asked: &mut Option<RawFd>, say: &mut dyn FnMut(&str))
+fn reap(readers: &mut Vec<Reader>, asked: &mut Option<RawFd>, say: &mut dyn FnMut(&str))
 {
     let mut i = 0;
     while i < readers.len() {
         let mut junk = [0u8; 64];
-        let n = if poll_fd(readers[i], 0) == 1 { unsafe { ffi::recv(readers[i], junk.as_mut_ptr().cast(), junk.len(), 0) } } else { 1 };
+        let n = if poll_fd(readers[i].fd, 0) == 1 { unsafe { ffi::recv(readers[i].fd, junk.as_mut_ptr().cast(), junk.len(), 0) } } else { 1 };
         let error = if n < 0 { errno() } else { 0 };
         if n == 0 || (n < 0 && error != sys::EAGAIN && error != sys::EWOULDBLOCK && error != sys::EINTR) {
-            if *asked == Some(readers[i]) {
+            if *asked == Some(readers[i].fd) {
                 *asked = None; // its number may be the next reader's
             }
-            close_fd(readers.remove(i));
+            close_fd(readers.remove(i).fd);
             say(&format!("a reader detached ({} left)", readers.len()));
             continue;
         }
         if junk.starts_with(HANDOVER) {
-            *asked = Some(readers[i]);
+            *asked = Some(readers[i].fd);
         }
         i += 1;
     }
@@ -747,7 +792,7 @@ pub fn hold_panel(path: &str, socket: &str, mut log: impl FnMut(&str), mut devic
         ffi::sigprocmask(sys::SIG_SETMASK, &none, std::ptr::null_mut());
     }
 
-    let mut readers: Vec<RawFd> = Vec::new();
+    let mut readers: Vec<Reader> = Vec::new();
     let running = if device.take_over { connect_panel_holder(socket).ok() } else { None };
     let (listener, fd) = if let Some(conn) = running {
         let taken = take_over(conn);
@@ -756,9 +801,9 @@ pub fn hold_panel(path: &str, socket: &str, mut log: impl FnMut(&str), mut devic
             say(&format!("the panel holder that runs did not hand the panel over (one from before the handover cannot); it keeps {path}"));
             return 1;
         };
-        readers.extend(&fds[2..]);
-        for &r in &readers {
-            set_owner(r);
+        for &fd in &fds[2..] {
+            set_owner(fd);
+            readers.push(Reader { fd, waiting: Vec::new() });
         }
         say(&format!("took the panel over from the holder that ran, never closed, with {} readers", readers.len()));
         (fds[1], fds[0])
@@ -772,10 +817,9 @@ pub fn hold_panel(path: &str, socket: &str, mut log: impl FnMut(&str), mut devic
     set_nonblock_async(listener);
     say(&format!("holding {path}; readers attach at {socket}"));
 
-    let mut dropped: u64 = 0;
     let mut turned_away = false; // said once, until a reader attaches
     let mut asked: Option<RawFd> = None;
-    let mut attach = |listeners: RawFd, readers: &mut Vec<RawFd>, asked: &mut Option<RawFd>, say: &mut dyn FnMut(&str)| {
+    let mut attach = |listeners: RawFd, readers: &mut Vec<Reader>, asked: &mut Option<RawFd>, say: &mut dyn FnMut(&str)| {
         loop {
             let c = unsafe { ffi::accept(listeners, std::ptr::null_mut(), std::ptr::null_mut()) };
             if c < 0 {
@@ -796,7 +840,7 @@ pub fn hold_panel(path: &str, socket: &str, mut log: impl FnMut(&str), mut devic
             set_cloexec(c);
             set_owner(c);
             set_nonblock_async(c); // its hang-up raises SIGIO, as an attach does
-            readers.push(c);
+            readers.push(Reader { fd: c, waiting: Vec::new() });
             say(&format!("a reader attached ({} now)", readers.len()));
         }
     };
@@ -806,7 +850,7 @@ pub fn hold_panel(path: &str, socket: &str, mut log: impl FnMut(&str), mut devic
         attach(listener, &mut readers, &mut asked, &mut say);
         reap(&mut readers, &mut asked, &mut say);
         if let Some(conn) = asked.take() {
-            if let Some(at) = readers.iter().position(|&r| r == conn) {
+            if let Some(at) = readers.iter().position(|r| r.fd == conn) {
                 readers.remove(at);
                 handed_over = hand_over(conn, fd, listener, &readers);
                 close_fd(conn);
@@ -817,7 +861,13 @@ pub fn hold_panel(path: &str, socket: &str, mut log: impl FnMut(&str), mut devic
             }
             continue;
         }
+        send_to_readers(&mut readers, &[], &mut say);
         let waited = match device.wait.as_mut() {
+            // The driver's wait is for the panel alone: a reader that is behind is looked at again soon.
+            _ if readers.iter().any(|r| !r.waiting.is_empty()) => {
+                unsafe { ffi::usleep(5000) };
+                Ok(0)
+            }
             Some(wait) => wait(fd),
             None => default_wait(fd),
         };
@@ -837,30 +887,11 @@ pub fn hold_panel(path: &str, socket: &str, mut log: impl FnMut(&str), mut devic
         // The driver copies 4 bytes whatever the count asks.
         while read_fd(fd, &mut message) == 4 {
             // One message a read; 0 once none is queued.
-            let mut i = 0;
-            while i < readers.len() {
-                let n = unsafe { ffi::send(readers[i], message.as_ptr().cast(), message.len(), 0) };
-                if n == message.len() as isize {
-                    i += 1;
-                    continue;
-                }
-                let error = if n < 0 { errno() } else { 0 };
-                if n < 0 && (error == sys::EAGAIN || error == sys::EWOULDBLOCK) {
-                    if dropped == 0 {
-                        dropped = 1;
-                        say("a reader is not keeping up; its messages are dropped");
-                    }
-                    i += 1;
-                    continue;
-                }
-                close_fd(readers[i]);
-                readers.remove(i);
-                say(&format!("a reader detached ({} left)", readers.len()));
-            }
+            send_to_readers(&mut readers, &message, &mut say);
         }
     }
     for r in readers {
-        close_fd(r);
+        close_fd(r.fd);
     }
     close_fd(fd);
     if handed_over {
@@ -1028,7 +1059,7 @@ impl PanelReader
             unknown: AtomicU64::new(0),
         });
         let run_shared = Arc::clone(&shared);
-        let thread = thread::spawn(move || run(path, true, run_shared, Box::new(sink), Box::new(log)));
+        let thread = crate::reader_thread(move || run(path, true, run_shared, Box::new(sink), Box::new(log)));
         PanelReader { shared, thread: Some(thread), owned: true }
     }
 
@@ -1051,7 +1082,7 @@ impl PanelReader
             unknown: AtomicU64::new(0),
         });
         let run_shared = Arc::clone(&shared);
-        let thread = thread::spawn(move || run(String::new(), false, run_shared, Box::new(sink), Box::new(log)));
+        let thread = crate::reader_thread(move || run(String::new(), false, run_shared, Box::new(sink), Box::new(log)));
         PanelReader { shared, thread: Some(thread), owned: false }
     }
 

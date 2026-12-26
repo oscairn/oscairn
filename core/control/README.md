@@ -50,20 +50,6 @@ CI's rust-sanitizer jobs run them under ThreadSanitizer and AddressSanitizer (`O
 explicit backpressure errors. Its [wire contract and schema](../../docs/control-protocol.md) describe the implemented
 subset. JSON is never parsed on the audio thread.
 
-Transcripts are what holds the protocol to its recorded behavior. With `OSCAIRN_TRANSCRIPT` set, `JsonRpc` writes what
-its clients send and get; `oscairn-replay-rust` drives the control layer from a transcript's requests and
-host lines (session, startup node, render, poll, environment, repeat), and `tests/replay.py` compares responses
-and notifications as parsed JSON, error codes but not messages, fixture paths and clock-taken values
-normalized. `control-replay` replays `tests/transcripts/` twice, the second run against the first
-with audio hashes; `control-replay-self-test` checks what the comparison catches. A change to what
-the protocol answers brings its transcript: write the requests, then `replay.py bless` fills in the
-answers, and the diff is what to review.
-
-`control-replay-rust` also holds the answers to `tests/vectors/answers.txt`, the error messages and hashes a transcript leaves
-out, recorded from the C++ library (`replay.py record`, then `record --merge` on each other system); `control-replay-socket`
-does the same with each client on a connection of its own to the server (`--socket`), and `control-envelope-fuzz` sends
-20,000 random messages, held to `envelope_fuzz.txt.xz`. A new transcript needs its answers recorded.
-
 `local_transport.rs` and `local_socket.rs` are the local transport: private endpoints, framing, client and per-tick limits,
 backpressure, the apps relay, `LocalServer` and `LocalClient`. Their tests cover framing, slow peers, notifications,
 reconnects and killing a controller process while audio continues. Pathname-listener tests require socket-binding

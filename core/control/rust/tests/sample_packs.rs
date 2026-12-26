@@ -168,6 +168,7 @@ fn samples_and_a_waveform_install_in_their_archives_order_and_play_on_another_de
     let (wave_file, wave) = waveform(&input, &[&s[2].id, &s[3].id]);
     let report = home.0.join("report.txt");
     fixture_env("OSCAIRN_SAMPLE_FIXTURE_REPORT", Some(report.to_str().unwrap()));
+    fixture_env("OSCAIRN_PLUGIN_WRITES", report.parent().and_then(Path::to_str));
 
     let types_archive = home.0.join("org.oscairn.sample-types.olib");
     archive(&types_archive, &types, &[], None, true);

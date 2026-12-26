@@ -55,7 +55,7 @@ fn entries(state: &Value, name: impl Fn(&str) -> Option<String>) -> Vec<Entry> {
     let running = list("running");
     let mut out: Vec<Entry> = vec![];
     for (item, recent) in list("recent").iter().map(|a| (a, true)).chain(running.iter().map(|a| (a, false))) {
-        let Some(app) = item["app"].as_str().filter(|a| !a.is_empty()) else { continue };
+        let Some(app) = item["app"].as_str().filter(|a| !a.is_empty() && *a != crate::apps::LAUNCHER) else { continue }; // Home is not on the list
         if out.iter().any(|e| e.app == app) {
             continue;
         }
@@ -191,7 +191,7 @@ impl Switcher {
         let at = self.cursor.at;
         let fitted = Cursor { at: at.filter(|_| self.follow), ..self.cursor }.fitted(self.count(), view / crate::nav::UNIT, view);
         self.cursor = Cursor { at: at.filter(|_| self.count() > 0).map(|a| a.min(self.count() - 1)), ..fitted };
-        crate::setlist::update(&self.rows, self.cursor.range().map(|i| self.row(i)).collect());
+        crate::setlist::update_held(&self.rows, self.cursor.range().map(|i| self.row(i)).collect(), state.get_held() && self.cursor.limit() > 0);
         state.set_empty(self.read && self.entries.is_empty());
         state.set_total(self.count() as i32);
         state.set_first(self.cursor.first as i32);

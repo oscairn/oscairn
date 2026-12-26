@@ -30,7 +30,8 @@
 //!   here. Its first growth past its reservation is counted there (`memory.high`), for the engine to make room. Without one, `RLIMIT_AS` at ADDRESS_SPACE is only a backstop against an
 //!   address space grown without end: address space is not memory used (Node 22 maps about 480 MB to use 40, a
 //!   WebAssembly runtime reserves gigabytes per memory, V8's sandbox a terabyte), so any limit near `memory.max` stops
-//!   apps that are well within it. macOS has no kernel limit to set. An app that names no maximum has DEFAULT_MAXIMUM.
+//!   apps that are well within it. macOS has no kernel limit to set; its malloc keeps freed blocks in
+//!   the footprint, so an app is started with that cache off (`MallocLargeCache=0`). An app that names no maximum has DEFAULT_MAXIMUM.
 //!   When the machine runs out of memory the kernel ends an app before a plugin's worker or this shell (OOM_SCORE), the
 //!   one in front (as the device's compositor says) after the others (OOM_SCORE_FRONT).
 //! - **Processes:** an app whose group has more than MOST_PROCESSES is killed and reported; its cgroup's `pids.max` holds
@@ -652,6 +653,9 @@ impl Worker {
         let mut command = Command::new(&exe);
         command.env_clear().envs(std::env::vars_os().filter(|(k, _)| k.to_str().is_some_and(|k| ENVIRONMENT.contains(&k) || k.starts_with("LC_"))));
         command.current_dir(&app.folder).stdin(Stdio::null()).env("OSCAIRN_CONTROL_FD", "3").process_group(0);
+        if cfg!(target_os = "macos") {
+            command.env("MallocLargeCache", "0"); // malloc gives freed blocks back, or a past peak counts as its use (#36)
+        }
         if let Some(data) = &data {
             std::fs::create_dir_all(data).map_err(|e| format!("its data folder: {e}"))?;
             command.env("OSCAIRN_APP_DATA", data);

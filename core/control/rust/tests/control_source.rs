@@ -305,6 +305,55 @@ fn an_lfo_modulates_at_every_point() -> Res {
     Ok(())
 }
 
+/// The envelope follower's lane (plugins/envelope-follower) through a control moves B's gain with the loudness of A's sound, in
+/// A's chain or at the end of a wire of its own, every sample checked against the sound played; and never A's own.
+#[test]
+fn a_follower_moves_one_sound_with_another() -> Res {
+    let Some([follower, fixture]) = fixtures(["OSCAIRN_TEST_ENVELOPE_FOLLOWER", "OSCAIRN_TEST_FIXTURE_V1"]) else { return Ok(()) };
+    let _home = begin("source-follower")?;
+    for (name, worker, hosts) in placements() {
+        place(&worker, hosts);
+        for (chain, block) in [(true, BLOCK), (true, 37), (false, BLOCK)] {
+            let what = format!("{name}, in the chain: {chain}, blocks of {block}");
+            let mut s = two_outputs(BLOCK)?;
+            let (a, b, f) = (s.add("a", &fixture, "")?, s.add("b", &fixture, "")?, s.add("follower", &follower, "")?);
+            for node in [a, b] {
+                s.connect_notes(GRAPH_INPUT, node)?;
+            }
+            for channel in [0, 1] {
+                let mut route = |from, to| s.connect_route(&Connection { from, to, channels: 1, gain: 1.0, live: [0; 4] });
+                route((a, 0, 0), (f, 0, channel))?;
+                route(if chain { (f, 0, channel) } else { (a, 0, 0) }, (GRAPH_OUTPUT, 0, channel))?;
+            }
+            wire(&mut s, b, 1, 0)?;
+            let control = s.add_macro("Loudness", 0)?;
+            s.set_macro_targets(control, &[gain_of(b, 0.2, 0.6, false)])?;
+            s.set_macro_source(control, f, 0)?;
+            assert!(s.set_macro_targets(control, &[gain_of(a, 0.2, 0.6, false)]).is_err(), "{what}: a follower moving the sound it follows");
+            s.commit()?;
+            let (mut at, mut level, mut value, mut least, mut most) = (0, 0.0f64, 0.0f64, 1.0f64, 0.0f64);
+            for gain in [0.5, 0.01, 0.9] {
+                s.set_parameter(a, GAIN, gain)?;
+                let first = at == 0;
+                let take = render(&mut s, block, &mut at, 0.3, first)?;
+                for sample in take.start..take.end() {
+                    if sample % 32 == 0 {
+                        value = ((20.0 * level.log10() + 76.0) / 96.0).clamp(0.0, 1.0);
+                    }
+                    assert!(near(take.at(1, sample), 0.2 + 0.4 * value), "{what}: sample {sample} is {}, not {}", take.at(1, sample), 0.2 + 0.4 * value);
+                    let now = take.at(0, sample).abs() + take.at(2, sample).abs();
+                    let time = if now > level { 0.026 } else { 0.075 }; // its default Attack and Release
+                    level = now + (level - now) * (-1.0 / (time * RATE)).exp();
+                    (least, most) = (least.min(level), most.max(level));
+                }
+            }
+            assert!(least < 0.1 && most > 0.5, "{what}: the sound moved, {least} to {most}");
+            assert_eq!(s.session_status().graph_event_drops, 0, "{what}: none dropped");
+        }
+    }
+    Ok(())
+}
+
 /// A square at 3 Hz has its two values only; at 1,000 Hz it is band-limited, with points between them at each step.
 #[test]
 fn a_fast_square_is_band_limited() -> Res {

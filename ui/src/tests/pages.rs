@@ -114,15 +114,15 @@ fn chain_actions_and_requests() {
     // Chorus: its actions; window.info asked; no view row until it says there is one.
     assert_eq!(press(&mut c, 1), crate::chain::Outcome::Stay);
     assert_eq!(sent(&mut c.out), [("window.info", json!({"node": 2}))]);
-    assert_eq!(labels(ui), ["Parameters", "Turn on", "Presets...", "Move later", "Remove", "Routing...", "Scene controls..."], "the first of the chain cannot move earlier");
+    assert_eq!(labels(ui), ["Parameters", "Turn on", "Presets...", "Move later", "Remove", "Routing...", "Scene controls...", "Replace with a block...", "Group...", "Footswitch...", "Move to a part...", "Copy to parts...", "Share on a bus..."], "the first of the chain cannot move earlier");
     c.reply(crate::chain::Request::Window(2), Ok(json!({"available": true})));
     let r = rows(ui);
-    assert_eq!((r[7].0.as_str(), r[7].1.as_str(), r[7].2), ("Open plugin window", "", 2), "offered on a computer");
-    c.act(Action::Move { pane: None, by: -10 });
-    c.act(Action::Move { pane: None, by: 7 });
+    assert_eq!((r[13].0.as_str(), r[13].1.as_str(), r[13].2), ("Open plugin window", "", 2), "offered on a computer");
+    c.act(Action::Move { pane: None, by: -20 });
+    c.act(Action::Move { pane: None, by: 13 });
     c.act(Action::Confirm(None));
     assert_eq!(sent(&mut c.out), [("window.show", json!({"node": 2, "show": true, "title": "Chorus"}))], "the window is asked for");
-    c.act(Action::Move { pane: None, by: -10 });
+    c.act(Action::Move { pane: None, by: -20 });
     // Turn on: off turns it on, as the JUCE button.
     c.act(Action::Move { pane: None, by: 1 });
     c.act(Action::Confirm(None));
@@ -134,7 +134,7 @@ fn chain_actions_and_requests() {
     let mut moved = graph();
     moved["parts"][0]["chain"] = json!([1, 2]);
     c.graph(&moved); // as the engine's graph.get then says
-    assert_eq!(labels(ui), ["Parameters", "Turn on", "Presets...", "Move earlier", "Remove", "Routing...", "Scene controls...", "Open plugin window"], "now the last: it can move earlier");
+    assert_eq!(labels(ui), ["Parameters", "Turn on", "Presets...", "Move earlier", "Remove", "Routing...", "Scene controls...", "Replace with a block...", "Group...", "Footswitch...", "Move to a part...", "Copy to parts...", "Share on a bus...", "Open plugin window"], "now the last: it can move earlier");
     // Routing... opens the plugin in Routing (D11); Scene controls... opens the Scene screen at the plugin's parameters
     // that scenes leave alone (D10, tests/scene_aside.rs).
     c.act(Action::Move { pane: None, by: -10 });
@@ -159,7 +159,7 @@ fn chain_actions_and_requests() {
     // By touch: a tap on an insert row is a press.
     let mut t = chain_screen(&s);
     t.tap(0);
-    assert_eq!(labels(ui)[4..], ["Finding plugins..."], "the scanner has not answered: the four kinds of split come before it");
+    assert_eq!(labels(ui)[4..], ["Import block...", "Finding plugins..."], "the scanner has not answered: the four kinds of split come before it");
 }
 
 // Inserting: the scanner's plugins listed (instruments and effects, by name); choosing one adds a node
@@ -172,11 +172,11 @@ fn chain_inserts_a_plugin() {
     let mut c = chain_screen(&s);
     c.plugins(vec![plugin("Reverb", "org.verb", &["audio-effect"]), plugin("Chorus", "org.chorus", &["audio-effect"]), plugin("Basic Synth", "org.synth", &["instrument"])]);
     assert_eq!(press(&mut c, 2), crate::chain::Outcome::Stay); // the insert row between the two
-    assert_eq!(labels(ui), ["Split here: layers", "Split here: left / right", "Split here: mid / side", "Split here: frequency bands", "Basic Synth", "Chorus", "Reverb"]);
-    assert_eq!(rows(ui)[4].1, "Instrument");
+    assert_eq!(labels(ui), ["Split here: layers", "Split here: left / right", "Split here: mid / side", "Split here: frequency bands", "Import block...", "Basic Synth", "Chorus", "Reverb"]);
+    assert_eq!(rows(ui)[5].1, "Instrument");
     // Chorus is taken: the new one is "Chorus 2".
     c.act(Action::Move { pane: None, by: 1 });
-    c.act(Action::Move { pane: None, by: 5 });
+    c.act(Action::Move { pane: None, by: 6 });
     c.act(Action::Confirm(None));
     let out = sent(&mut c.out);
     assert_eq!(out, [("graph.add", json!({"name": "Chorus 2", "path": "/p/Chorus.clap", "pluginId": "org.chorus"}))]);
@@ -195,7 +195,7 @@ fn chain_inserts_a_plugin() {
     let mut e = chain_screen(&s);
     e.plugins(vec![]);
     press(&mut e, 0);
-    assert_eq!(labels(ui)[4..], ["No plugins found"]);
+    assert_eq!(labels(ui)[4..], ["Import block...", "No plugins found"]);
     // Cancel goes back a layer: the list of plugins to the chain, the chain to the Part screen.
     assert_eq!(e.act(Action::Cancel(None)), crate::chain::Outcome::Stay);
     assert_eq!(labels(ui)[0], "+ Insert plugin here");

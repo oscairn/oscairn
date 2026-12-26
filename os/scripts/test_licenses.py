@@ -98,6 +98,32 @@ with tempfile.TemporaryDirectory() as vendor:
     assert text.count("Apache") == 1 and "Used by a-1, b-1:\n\nApache" in text, "a shared text once, with its crates"
     assert "Used by a-1:\n\nCopyright A" in text and "c-1: Zlib" in text and "not a license" not in text, text
 
+# A desktop release's linked crates (#885): each has a license text, its own or tools/crate-licenses', or there is no release.
+with tempfile.TemporaryDirectory() as folder:
+    def linked(name, files=None, license="MIT", source="registry", repository=None):
+        (Path(folder) / name).mkdir()
+        for file, text in (files or {}).items():
+            (Path(folder) / name / file).write_text(text)
+        return {"name": name, "version": "1.0.0", "license": license, "source": source, "repository": repository,
+                "manifest_path": str(Path(folder) / name / "Cargo.toml")}
+    mit = "Permission is hereby granted " * 20
+    own = linked("own", license="AGPL-3.0-or-later", source=None)
+    objc2 = linked("objc2", repository="https://github.com/madsmtm/objc2")
+    text = crates.linked_notices([linked("b", {"LICENSE": mit}), linked("a", {"LICENSE-MIT": mit}), own, objc2, objc2])
+    assert "Used by a 1.0.0, b 1.0.0:\n\nPermission" in text and "own" not in re.findall(r"Used by (\S+)", text), text
+    assert "Used by objc2 1.0.0:\n\nCopyright 2026 Mads Marquart" in text, "a text its archive leaves out"
+    vendored = linked("vendored", source=None)
+    named = linked("named", {"LICENSE": "MIT OR Apache-2.0", "README.md": mit})
+    for lacking in (linked("none"), named, vendored):
+        try:
+            crates.linked_notices([own, lacking])
+        except SystemExit as stop:
+            assert f"no license text for {lacking['name']} 1.0.0" in str(stop.code), stop.code
+        else:
+            raise AssertionError(f"{lacking['name']} passed without a license text")
+for file in crates.SUPPLIED.values():
+    assert (crates.ROOT / "tools/crate-licenses" / file).is_file(), file
+
 sbom = {"components": [{"bom-ref": "curl", "name": "curl", "version": "7.1"}, {"bom-ref": "host-m4", "name": "m4", "version": "1"}],
         "vulnerabilities": [
             {"id": "CVE-1", "analysis": {"state": "exploitable"}, "affects": [{"ref": "curl"}], "ratings": [{"severity": "low"}]},
@@ -107,4 +133,20 @@ text = cve.report(sbom, "image")
 assert "On the device: 2" in text and "build's tools: 1" in text and "CVE-3" not in text, text
 assert text.index("| critical | curl | 7.1 | [CVE-2]") < text.index("| low | curl | 7.1 | [CVE-1]"), "the worst first"
 assert "On the device: 0" in cve.report({}, "image")
+
+# A vulnerability ruled out says why (os/README.md "Known vulnerabilities"): a comment right above it, or above the
+# entries it follows; and none is named twice for a package.
+ruled_out, reasoned = set(), False
+for line in (here.parent / "buildroot/external.mk").read_text().splitlines():
+    entry = re.fullmatch(r"(\w+)_IGNORE_CVES \+= (.+)", line)
+    if entry:
+        assert reasoned, f"external.mk: no reason above {line}"
+        for name in entry[2].split():
+            assert re.fullmatch(r"CVE-\d{4}-\d{4,}", name), f"external.mk: {name} in {line}"
+            assert (entry[1], name) not in ruled_out, f"external.mk: {name} twice for {entry[1]}"
+            ruled_out.add((entry[1], name))
+    else:
+        assert "_IGNORE_CVES" not in line or line.startswith("#"), f"external.mk: {line} is not `<PKG>_IGNORE_CVES += CVE-...`"
+        reasoned = line.startswith("#")
+assert ruled_out, "external.mk: the entries were not read"
 print("ok")

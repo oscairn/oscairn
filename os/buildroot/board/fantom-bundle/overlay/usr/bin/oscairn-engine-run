@@ -19,4 +19,6 @@ case " $* " in
 esac
 [ -n "${OSCAIRN_RELIABILITY:-}" ] || OSCAIRN_RELIABILITY=instrument
 export OSCAIRN_RELIABILITY
+# Its and its workers' memory is locked (RFC 0025, "Locking"): the heap must not grow by huge pages, nor ended threads' stacks be kept.
+export GLIBC_TUNABLES=glibc.malloc.hugetlb=0:glibc.pthread.stack_cache_size=0
 exec /usr/bin/oscairn-engine --socket /run/oscairn/engine.sock --plugins /usr/lib/clap "$@"

@@ -491,6 +491,16 @@ impl Row {
         self.lists.get(&node).and_then(|l| l.1.iter().find(|p| p.id == param))
     }
 
+    /// A part's send to a bus as the graph has it; none: 0.
+    fn send(&self, part: u32, bus: u32) -> f64 {
+        let found = |list: &Value, key: &str, id: u32| list.as_array().and_then(|l| l.iter().find(|x| x[key].as_u64() == Some(u64::from(id))).cloned());
+        found(&self.graph["parts"], "id", part).and_then(|p| found(&p["sends"], "bus", bus)).and_then(|s| s["level"].as_f64()).unwrap_or(0.)
+    }
+
+    fn bypassed(&self, node: u64) -> bool {
+        self.graph["nodes"].as_array().is_some_and(|n| n.iter().any(|n| n["id"].as_u64() == Some(node) && n["enabled"] == false))
+    }
+
     /// Where a target stands, 0 to 1, and its text.
     pub fn standing(&self, t: Target, parts: &[Part], scene: u64) -> (f64, String) {
         if let Some((_, v)) = self.local.filter(|l| l.0 == t) {
@@ -501,8 +511,10 @@ impl Row {
             Target::Control(id) => self.controls.get(&id).copied().unwrap_or(0.),
             Target::PartLevel(id) => parts.iter().find(|p| p.id == id).map_or(0., |p| p.level),
             Target::PartMute(id) => parts.iter().find(|p| p.id == id).map_or(0., |p| if p.mute { 1. } else { 0. }),
+            Target::SendLevel { part, bus } => self.send(part, bus),
+            Target::Bypass(node) => f64::from(self.bypassed(node)),
             Target::Scene(id) => (u64::from(id) == scene) as u8 as f64,
-            Target::None | Target::Panic => 0.,
+            Target::None | Target::Transport | Target::Panic => 0.,
         };
         self.described(t, value, parts, scene)
     }
@@ -514,9 +526,11 @@ impl Row {
                 (self.param(node, param).map_or(v, |p| p.norm(v)), text)
             }
             Target::Control(_) => (v, percent(v)),
-            Target::PartLevel(_) => (v, db(v)),
+            Target::PartLevel(_) | Target::SendLevel { .. } => (v, db(v)),
             Target::PartMute(_) => (v, if v >= 0.5 { "Muted" } else { "On" }.into()),
             Target::Scene(id) => (v, if u64::from(id) == scene { "Playing" } else { "Scene" }.into()),
+            Target::Bypass(_) => (v, if v >= 0.5 { "Bypassed" } else { "On" }.into()),
+            Target::Transport => (0., "Transport".into()),
             Target::Panic => (0., "All notes off".into()),
             Target::None => (0., String::new()),
         }
@@ -525,9 +539,9 @@ impl Row {
     /// The control a knob's tile has: a knob, a switch for a mute, the value alone where nothing can be turned.
     fn control_of(t: Target) -> Control {
         match t {
-            Target::Parameter { .. } | Target::Control(_) | Target::PartLevel(_) => Control::Knob,
-            Target::PartMute(_) => Control::Switch,
-            Target::Scene(_) | Target::Panic | Target::None => Control::Value,
+            Target::Parameter { .. } | Target::Control(_) | Target::PartLevel(_) | Target::SendLevel { .. } => Control::Knob,
+            Target::PartMute(_) | Target::Bypass(_) => Control::Switch,
+            Target::Scene(_) | Target::Transport | Target::Panic | Target::None => Control::Value,
         }
     }
 
@@ -682,7 +696,15 @@ impl Row {
                 self.out.push((Request::Set, "parts.level", json!({"part": id, "level": level, "mute": v >= 0.5})));
                 self.out.push((Request::Set, "graph.commit", json!({})));
             }
-            Target::Scene(_) | Target::Panic | Target::None => {}
+            Target::SendLevel { part, bus } => {
+                self.out.push((Request::Set, "parts.send", json!({"part": part, "bus": bus, "level": v})));
+                self.out.push((Request::Set, "graph.commit", json!({})));
+            }
+            Target::Bypass(node) => {
+                self.out.push((Request::Set, "graph.enable", json!({"node": node, "enabled": v < 0.5})));
+                self.out.push((Request::Set, "graph.commit", json!({})));
+            }
+            Target::Scene(_) | Target::Transport | Target::Panic | Target::None => {}
         }
     }
 
@@ -695,7 +717,7 @@ impl Row {
                 let to = (now + step * by as f64).clamp(p.min.min(p.max), p.max.max(p.min));
                 if p.stepped { to.round() } else { to }
             }
-            Target::PartMute(_) => if now >= 0.5 { 0. } else { 1. },
+            Target::PartMute(_) | Target::Bypass(_) => if now >= 0.5 { 0. } else { 1. },
             _ => (now + 0.01 * by as f64).clamp(0., 1.),
         }
     }
@@ -706,6 +728,8 @@ impl Row {
             Target::Control(id) => self.controls.get(&id).copied().unwrap_or(0.),
             Target::PartLevel(id) => parts.iter().find(|p| p.id == id).map_or(0., |p| p.level),
             Target::PartMute(id) => parts.iter().find(|p| p.id == id).map_or(0., |p| if p.mute { 1. } else { 0. }),
+            Target::SendLevel { part, bus } => self.send(part, bus),
+            Target::Bypass(node) => f64::from(self.bypassed(node)),
             _ => 0.,
         }
     }
@@ -740,7 +764,7 @@ impl Row {
                 }
                 None => return,
             },
-            Target::Control(_) | Target::PartLevel(_) => (f64::from(norm) * 100.).round() / 100.,
+            Target::Control(_) | Target::PartLevel(_) | Target::SendLevel { .. } => (f64::from(norm) * 100.).round() / 100.,
             _ => return,
         };
         if self.local.map(|l| l.1) != Some(to) {
@@ -758,7 +782,7 @@ impl Row {
         if self.learn_target(t) {
             return;
         }
-        if matches!(t, Target::PartMute(_)) {
+        if matches!(t, Target::PartMute(_) | Target::Bypass(_)) {
             let to = self.stepped(t, self.raw(t, parts), 1);
             self.set(t, to, parts);
             self.local = None;
@@ -945,6 +969,9 @@ mod tests {
         assert_eq!(plain().described(Target::Scene(4), 0., &[], 5), (0., "Scene".to_string()));
         assert_eq!(plain().described(Target::Panic, 0., &[], 0), (0., "All notes off".to_string()));
         assert_eq!(plain().described(Target::None, 0., &[], 0), (0., String::new()));
+        assert_eq!(plain().described(Target::SendLevel { part: 1, bus: 2 }, 1., &[], 0), (1., "0.0 dB".to_string()));
+        assert_eq!(plain().described(Target::Bypass(1), 1., &[], 0), (1., "Bypassed".to_string()));
+        assert_eq!(plain().described(Target::Transport, 0., &[], 0), (0., "Transport".to_string()));
     }
 
     // A step moves beside a knob: a mute flips at the middle, and a level or a control goes in hundredths and
@@ -958,5 +985,26 @@ mod tests {
         assert_eq!(plain().stepped(Target::PartLevel(2), 0., 150), 1., "a level is held at one");
         let stepped = plain().stepped(Target::Control(1), 0.5, 10);
         assert!((stepped - 0.6).abs() < 1e-9, "a control goes up a hundredth {stepped}");
+    }
+
+    // A send turns as a level does and a bypass flips as a mute does, each asked for by its own method and committed.
+    #[test]
+    fn a_send_and_a_bypass_are_played_from_their_tiles() {
+        let mut r = plain();
+        r.graph(&json!({"nodes": [{"id": 5, "name": "Delay", "enabled": false}], "parts": [{"id": 1, "name": "Keys", "chain": [5], "sends": [{"bus": 2, "level": 0.5}]}, {"id": 2, "name": "Hall"}]}), false);
+        let send = Target::SendLevel { part: 1, bus: 2 };
+        r.slots = [send, Target::Bypass(5), Target::Transport].map(|target| Slot { target, ..Slot::default() }).to_vec();
+        assert_eq!(r.standing(send, &[], 0).0, 0.5);
+        assert_eq!(r.standing(Target::Bypass(5), &[], 0), (1., "Bypassed".to_string()));
+        assert_eq!(r.standing(Target::SendLevel { part: 9, bus: 2 }, &[], 0).0, 0., "a send that is gone");
+        r.out.clear();
+        r.cursor = Some(Stop::Tile(0));
+        r.press_stop(Stop::Tile(0), &[], 0);
+        r.move_by(1, &[]);
+        r.press_stop(Stop::Tile(0), &[], 0);
+        r.press_stop(Stop::Tile(1), &[], 0);
+        r.press_stop(Stop::Tile(2), &[], 0); // the transport's tile only says what the control plays
+        let sent: Vec<_> = r.out.iter().map(|(_, m, p)| (*m, p.clone())).collect();
+        assert_eq!(sent, vec![("parts.send", json!({"part": 1, "bus": 2, "level": 0.51})), ("graph.commit", json!({})), ("graph.enable", json!({"node": 5, "enabled": true})), ("graph.commit", json!({}))]);
     }
 }

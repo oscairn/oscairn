@@ -4,7 +4,7 @@
 //! the configuration folder; an installed app opened through the apps' host, one that cannot be opened marked with why.
 
 use super::*;
-use crate::apps::{publisher_mark, Manifest, Registry, OPEN};
+use crate::apps::{publisher_mark, Manifest, Registry, HOME, OPEN};
 use crate::home::Mode;
 use std::collections::{BTreeMap, HashMap};
 use std::path::PathBuf;
@@ -48,8 +48,8 @@ impl Folders {
 pub(super) struct Installed {
     on_device: bool,
     folders: Folders,
-    /// The package records as last read (their time and size): None before the first look.
-    read: Option<Option<(SystemTime, u64)>>,
+    /// The package records and the choices of the Apps page as last read (their time and size): None before the first look.
+    read: Option<[Option<(SystemTime, u64)>; 2]>,
     look: slint::Timer,
     apps: Vec<Manifest>,
     /// Why an app did not start or stopped, by ID, until it opens or the packages change.
@@ -57,6 +57,24 @@ pub(super) struct Installed {
     /// The apps asked to open, by the token of the answer.
     opening: HashMap<u64, String>,
     asked: u64,
+}
+
+impl Installed {
+    /// A new token for a request of Home's.
+    pub(super) fn token(&mut self) -> u64 {
+        self.asked += 1;
+        TOKENS + self.asked
+    }
+
+    /// The cards the apps describe in their manifests.
+    pub(super) fn cards(&self) -> impl Iterator<Item = &crate::cards::Card> {
+        self.apps.iter().flat_map(|m| &m.cards)
+    }
+
+    /// The app `id`, if its manifest offers `action`.
+    pub(super) fn offering(&self, id: &str, action: &str) -> Option<Manifest> {
+        self.apps.iter().find(|m| m.id == id && m.offers.iter().any(|o| o.0 == action)).cloned()
+    }
 }
 
 impl App {
@@ -83,24 +101,30 @@ impl App {
     /// they changed), and not at all behind another screen: Home shown again looks at once.
     pub(super) fn watch_apps(&mut self) {
         if self.id == 0 && self.screen == Screen::Home && self.installed.folders.data.is_some() {
-            self.installed.look.start(slint::TimerMode::Repeated, Duration::from_secs(1), later(App::look_at_apps));
+            self.installed.look.start(slint::TimerMode::Repeated, Duration::from_secs(1), later(|a| {
+                a.look_at_apps();
+                a.ask_launcher(); // one that failed, after its time
+            }));
         } else {
             self.installed.look.stop();
         }
     }
 
-    /// The installed apps read again if the engine's package records changed; not under a tile being moved.
+    /// The installed apps read again if the engine's package records or the choices among them changed; not under a tile being moved.
     pub(super) fn look_at_apps(&mut self) {
-        let records = self.installed.folders.data.as_ref().map(|d| d.join("packages.json"));
-        let now = records.and_then(|f| std::fs::metadata(f).ok()).map(|m| (m.modified().unwrap_or(SystemTime::UNIX_EPOCH), m.len()));
+        let Folders { data, config, .. } = &self.installed.folders;
+        let now = [data.as_ref().map(|d| d.join("packages.json")), config.as_ref().map(|c| c.join("apps.json"))]
+            .map(|f| f.and_then(|f| std::fs::metadata(f).ok()).map(|m| (m.modified().unwrap_or(SystemTime::UNIX_EPOCH), m.len())));
         if self.id != 0 || self.installed.read == Some(now) || self.home.held().is_some() {
             return;
         }
         self.installed.read = Some(now);
         self.installed.failed.clear();
         let f = &self.installed.folders;
-        let registry = Registry::load(f.apps.as_deref(), None).with_installed(f.data.as_deref());
-        let apps: Vec<Manifest> = registry.apps.into_iter().filter(|m| m.draws_on(self.surface())).collect();
+        let registry = Registry::load(f.apps.as_deref(), f.config.as_deref()).with_installed(f.data.as_deref());
+        let launcher = launcher_glue::launcher_of(&registry);
+        // A launcher has no tile: Home is it.
+        let apps: Vec<Manifest> = registry.apps.into_iter().filter(|m| !m.offers.iter().any(|o| o.0 == HOME)).filter(|m| m.draws_on(self.surface())).collect();
         let mut tiles: Vec<home::App> = apps
             .iter()
             .map(|m| {
@@ -119,6 +143,7 @@ impl App {
         if self.home.set_apps(tiles) {
             self.keep_home();
         }
+        self.set_launcher(launcher);
         self.show_home();
     }
 
@@ -162,7 +187,7 @@ impl App {
             Some((mode, ..)) => {
                 self.home.set_mode(*mode);
                 if let Some(ui) = self.ui() {
-                    ui.global::<HomeState>().set_mode(i as i32 - 1);
+                    ui.global::<HomeState>().set_mode(self.home.shown_mode() as i32);
                     self.home.columns = ui.get_home_columns().max(1) as usize;
                 }
                 self.show_home(); // the view's height in the new rows, which keeping the cursor in it needs
@@ -204,8 +229,7 @@ impl App {
             return; // being opened
         }
         let Some(manifest) = self.installed.apps.iter().find(|m| m.id == app.id).cloned() else { return };
-        self.installed.asked += 1;
-        let token = TOKENS + self.installed.asked;
+        let token = self.installed.token();
         self.installed.opening.insert(token, app.id);
         self.say(&format!("Opening {}", app.name));
         self.ask_app(manifest, OPEN, "", token);
@@ -213,6 +237,9 @@ impl App {
 
     /// The host's answer to one of Home's requests; false when the token is not Home's.
     pub(super) fn installed_opened(&mut self, token: u64, answer: &Result<String, String>) -> bool {
+        if self.launcher_answered(token, answer) {
+            return true;
+        }
         let Some(id) = self.installed.opening.remove(&token) else { return token >= TOKENS };
         match answer {
             Ok(a) if a == crate::apps::CANCELED => {}

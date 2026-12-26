@@ -248,6 +248,7 @@ fn a_refused_state_is_never_a_default_sound() -> Res {
     let Some([fixture]) = fixtures(["OSCAIRN_TEST_FIXTURE_V1"]) else { return Ok(()) };
     let home = Home::new("refused-state")?;
     fixture_env("KICK_FIXTURE_REFUSE_STATE", Some(&home.path("refuse")));
+    fixture_env("OSCAIRN_PLUGIN_WRITES", Some(&home.path(""))); // the fixture counts the file down
     fixture_env("KICK_FIXTURE_CRASH_STATE", Some(&home.path("crash"))); // set before any worker starts
     for (mode, worker, hosts) in placements().into_iter().filter(|p| p.2 == 0) {
         eprintln!("{mode}");
@@ -286,6 +287,7 @@ fn a_refused_state_is_noticed() -> Res {
     let Some([fixture]) = fixtures(["OSCAIRN_TEST_FIXTURE_V1"]) else { return Ok(()) };
     let home = Home::new("refused-notice")?;
     fixture_env("KICK_FIXTURE_REFUSE_STATE", Some(&home.path("refuse")));
+    fixture_env("OSCAIRN_PLUGIN_WRITES", Some(&home.path(""))); // the fixture counts the file down
     place("", 0);
     let saved = save(&home, &fixture)?;
     let mut s = session(FRAMES)?;
@@ -311,6 +313,7 @@ fn an_import_refused_its_state_adds_nothing() -> Res {
     let Some([fixture]) = fixtures(["OSCAIRN_TEST_FIXTURE_V1"]) else { return Ok(()) };
     let home = Home::new("refused-import")?;
     fixture_env("KICK_FIXTURE_REFUSE_STATE", Some(&home.path("refuse")));
+    fixture_env("OSCAIRN_PLUGIN_WRITES", Some(&home.path(""))); // the fixture counts the file down
     place("", 0);
     let saved = save(&home, &fixture)?;
     let mut s = session(FRAMES)?;

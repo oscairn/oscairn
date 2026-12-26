@@ -42,9 +42,9 @@ none of it settles is in
   the first byte**. Roland's test tool names four kinds: `PMDWEncoder`, `PMDWADChange`,
   `PMDWSwitchOn` and `PMDWSwitchOff` (encoders, analog controls, switches pressed and released),
   and analog sources `HOLD`, `WHEEL1`, `WHEEL2`, `BENDER` and `SLIDER1` to `SLIDER8`. Where the
-  kind, the ID, the value and the step sit in the bytes, and each control's ID, are now read
-  from Roland's test tool and app ([The map](#the-map)); every control the owner touched on the
-  unit decoded to the map's names. The panel reports only while a program holds the device
+  kind, the ID, the value and the step sit in the bytes, and each control's ID, are in
+  [the map](#the-map); every control the owner touched on the unit decoded to the map's
+  names. The panel reports only while a program holds the device
   ([With Roland's app stopped](#with-rolands-app-stopped)). Three buttons are not on the panel bus at all: WRITE, MENU and TEMPO are GPIO keys
   (below).
 - **Keys:** a separate keyboard CPU scans them. Seen on the unit with Roland's app stopped and
@@ -479,15 +479,18 @@ stay off the repository.
   E1 to E6 pushed are not yet seen. `inputKeys` names WRITE, MENU and TEMPO on `gpio-keys`
   ([WRITE, MENU and TEMPO](#write-menu-and-tempo)).
 - **The audio device** (the profile's `audio.device`, [RFC 0024](rfcs/0024-device-profiles.md#what-a-profile-holds)):
-  `{ "name": "hw:1,0", "channels": 6, "rate": 48000, "outputs": { "main": [0, 1] } }`, what
-  played on the unit: the engine opens `hw:1,0` with six channels, as Roland's app does, at
+  `{ "name": "hw:1,0", "channels": 6, "rate": 48000, "outputs": { "main": [0, 1] }, "inputs": { "main": [0, 1] } }`,
+  its outputs what played on the unit: the engine opens `hw:1,0` with six channels, as Roland's app does, at
   48 kHz (refusing to start at another rate), plays main left and right on channels 0 and 1 and
   keeps the other four silent. JUCE, which opens it, takes S32_LE when the device offers no
   float format. Heard on the unit: the device, the rate, the six channels and main on 0 and 1
   ([With Roland's app stopped](#with-rolands-app-stopped)), and 0 and 1 as left and right on
   PHONES, where all three pairs are mixed by default. No channel reaches SUB OUT by default, so
-  `sub` stays unmapped until routing on Roland's side is found; MAIN OUT is not yet measured, and
-  no inputs are mapped until capture is checked. To try another pair, copy the
+  `sub` stays unmapped until routing on Roland's side is found; MAIN OUT is not yet measured.
+  **The A/D input** (MIC/LINE) is main in, left and right on capture channels 0 and 1, the two Roland's
+  app samples from: the graph's input, so an effect's side input, the Vocoder or a part can take it (#883).
+  Not yet tried on a unit: that the jacks arrive there, on which side and at what level. When
+  capture does not open, the outputs play on and the input is silent, which `audio.devices` says. To try another pair, copy the
   profile, change `main` (for example to `[2, 3]`), start the app with `--profile` and the copy's
   path (the built-in one is compiled in), and listen at a low level; or run `oscairn-engine` with
   `--output-device hw:1,0 --device-channels 6 --sample-rate 48000 --audio-outputs 2,3`; the SUB
@@ -1125,7 +1128,7 @@ boot once lost the last lines of `boot.log` and every bundle log. `oscairn-fanto
 
 Roland's app does three things at its start without which a cold start's panel stays dead or
 its outputs silent; a cold start does them itself (found November 25, the owner at the
-instrument; notes/w27/unit-changes.md):
+instrument):
 
 1. **The panel's start word**, Roland's app's first write at its start: `0c 00 75 00 80 30 00
    00 01 00 00 04` (kind 6 to the panel, 0x75), one 12-byte write, sent by the engine first as
@@ -1148,11 +1151,9 @@ instrument; notes/w27/unit-changes.md):
    to the engine as `OSCAIRN_BMC_COLD`. Bytes past each frame's count (byte 11) are stale bytes of
    Roland's app's memory, kept as traced.
 
-Not known: which of the two does what for the audio (the BMC's selector-2 handler, read
-statically, sets the status gate and reads no payload; no handler for selector 3 was found),
-whether the value matters, whether selector 2 alone would do, and what resending them after
-Roland's app has run would do: a warm start (after Roland's app) sends none of the three
-frames.
+Not known: which of the two does what for the audio, whether the value matters, whether
+selector 2 alone would do, and what resending them after Roland's app has run would do:
+a warm start (after Roland's app) sends none of the three frames.
 
 The units' settings, read on November 23 and 24: `weston-term.service` has `User=root`,
 `Type=simple`, `KillMode=control-group`, `RemainAfterExit=no` and `Restart=no`: `go.sh` runs
@@ -1237,7 +1238,9 @@ left unheld ([With Roland's app stopped](#with-rolands-app-stopped)).
   nothing meanwhile. Eight are kept at once. Before a ninth is turned away, those that have gone
   are dropped, so an engine started again is never refused for the ones before it; a refusal is
   logged once, until a reader next attaches. After any wake the holder reads every message queued, so a wake for a
-  reader loses none of the device's. A reader that falls behind loses messages.
+  reader loses none of the device's. What a reader that falls
+  behind has no room for waits for it in order; past 256 KiB (65,536 messages) it is detached, which makes the engine's
+  reader let go of every switch and attach again. A handover ends the connection of one still behind the same way.
   `oscairn-panel-dump` is one reader: its first connection, which checks that a holder runs, is
   the one it reads from (on November 12 it showed as two, a check and then a reader).
 - **The handover.** A new build's holder takes the panel from the running one without the device
@@ -1332,7 +1335,7 @@ Linux from `argv[0]` against the working directory, so the app started by its ba
 machine's path compiled in as the last resort. It now reads Linux's own record of it
 (`/proc/self/exe`, [executable.rs](../hosts/common/rust/src/executable.rs)), which in the chroot is
 `/usr/bin/Oscairn`, so it finds `/usr/bin/oscairn-engine` and `/usr/lib/clap` however it is
-started (`common-executable-file` starts a program by its bare name from `/`). The start script
+started (`executable_file.rs` in `common-rust-differential` starts a program by its bare name from `/`). The start script
 still gives the full path and `--plugins /usr/lib/clap`.
 
 ### The map
@@ -1349,7 +1352,7 @@ an identity above, or a fixed control's function from the profile (`enter`, `pla
 value is divided by `max` (or the layout's `analogMax`) for 0 to 1; an encoder's delta is
 multiplied by `step` (or `encoderStep`). A control may also have a `navigate`: what it does in
 the app's lists, whatever the device ([The panel in lists](#the-panel-in-lists)): an `action`
-(`move`, `confirm`, `cancel`, `step`, or `apps`, which opens the app switcher), optionally a `pane` (the list pane from the left, 0 first) and,
+(`move`, `confirm`, `cancel`, `step`, `apps`, which opens the app switcher, or `library`, which goes to the Library and from it back to the Performance), optionally a `pane` (the list pane from the left, 0 first) and,
 on a switch that moves, `steps` a press moves by. An encoder's `navigate` is a move in its direction by
 1, or by 4 while its turns follow within 50 ms (`kTurnFastGap`, `TurnAcceleration` in the reader; the
 panel's own steps are not used) (a negative `step` turns it round); an analog control cannot navigate (an absolute
@@ -1431,6 +1434,7 @@ controls' names are as sure as the rest of the map; what each does on the unit i
 | CURSOR LEFT and RIGHT | `cursorLeft`, `cursorRight` | go to the top bar, LEFT at its last action and RIGHT at its first, and along it (`move`, pane 2), the list's cursor staying on its row for the bar's actions on it (Rename, Remove, Options); past the last, back to the list |
 | The numbered buttons 1 to 16 | `tone1` to `tone16` | on any screen, open that slot of the bank shown in the open setlist ([quick access](rust-ui.md#quick-access)) |
 | BANK | `bank` | the next numbered button is a bank's, and shows it |
+| SINGLE TONE | `singleTone` | on any screen, goes to the Library; in the Library, back to the Performance where it was left ([the Library and the Performance](rust-ui.md#between-the-library-and-the-performance)) |
 
 E2 to E5 have no `navigate`: on Play and the editors they play the page's parameters as before.
 With one list on screen both E1 and E6 move it. The VALUE dial has no push of its own on the
@@ -1488,10 +1492,11 @@ The app passes it to the engine it starts, and `engine-args.py` to the headless 
 (`--input-keys gpio-keys --input-key-map 139=menu,152=tempo,157=write`). What they do, in the
 Rust control layer: **TEMPO** opens the Rust UI's tempo popup and taps the tempo there
 ([control protocol](control-protocol.md), `controllers.get`'s `tempo`), and its lamp blinks on the beat while the
-transport plays; **SHIFT + WRITE** reloads the open Performance from its saved files, asking first when it has
-unsaved edits (Reload fresh, `performance.reload`). WRITE alone and MENU play nothing yet
+transport plays; **MENU** opens the [app switcher](rust-ui.md#the-app-switcher) and puts it away
+(`controllers.get`'s `apps`); **SHIFT + WRITE** reloads the open Performance from its saved files, asking first when it has
+unsaved edits (Reload fresh, `performance.reload`). WRITE alone plays nothing yet
 ([What it does not do yet](#what-it-does-not-do-yet)). Tested
-on `struct input_event` records through a pipe (`devices-input-keys`, Linux; the unit's kernel
+on `struct input_event` records through a pipe (`input_keys.rs` in `devices-bmc-link-rust`, Linux; the unit's kernel
 has no uinput); not yet run on the unit. MENU held at power-on is still read on its own, by
 `oscairn-key-held`, before the engine starts ([Starting at power-on](#starting-at-power-on)).
 
@@ -1894,7 +1899,7 @@ on the display; `--engine-only` the engine alone.
 4. **The panel and the slider without the app:** `./oscairn-fantom-start --engine-only`, hold a
    key and move slider 1 to the top, then down: the Synth part's level follows from the top on.
    The engine's log should say `control groups from the profile fantom-07`. Press WRITE, MENU
-   and TEMPO: nothing is played by them yet, and nothing about them should be logged. Run
+   and TEMPO: nothing about them should be logged. Run
    `oscairn-panel-dump` beside the engine and stop it: the holder's log
    (`var/oscairn/log/oscairn-panel-holder.log`) should show one reader attaching and, as it
    stops, `a reader detached` at once, not at the next message. Push E1 to E6 in the dump: each

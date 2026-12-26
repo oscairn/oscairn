@@ -65,6 +65,8 @@ pub struct Tile {
     pub look: Look,
     /// The lane of a split the tile is in, "" in the part's own chain.
     pub branch: String,
+    /// The group the tile is in, "" in none.
+    pub group: String,
     /// The chain the plugin is in: its split and lane (0, 0 in the part's own), its place there, and how many
     /// entries that chain has (a split is one entry), as `parts.move` counts them.
     pub split: u64,
@@ -121,7 +123,7 @@ fn taps(from: u64, count: u64, of: u64, to: u64) -> Vec<(u64, u64)> {
 impl Tile {
     /// A tile that is not a plugin: PART, a zone's header, a send or Add.
     fn plain(name: String, kind: Kind, row: usize) -> Tile {
-        Tile { node: 0, name, kind, look: Look::Plays, branch: String::new(), split: 0, lane: 0, index: 0, count: 0, audio: matches!(kind, Kind::Part | Kind::Send), row, x: 0., w: 1., sidechains: vec![] }
+        Tile { node: 0, name, kind, look: Look::Plays, branch: String::new(), group: String::new(), split: 0, lane: 0, index: 0, count: 0, audio: matches!(kind, Kind::Part | Kind::Send), row, x: 0., w: 1., sidechains: vec![] }
     }
 
     /// A plugin tile: a plugin moves, PART, a send and Add never do.
@@ -232,12 +234,17 @@ impl Walk<'_> {
                     _ => Kind::Other,
                 };
                 let name = node["name"].as_str().unwrap_or("a plugin").into();
-                self.out.push(Tile { node: n, name, kind, look: look(node), branch: at.branch.clone(), split: at.split, lane: at.lane, index, count: entries.len(), audio: audio(node), row: self.row, x: at.x, w: at.w, sidechains: sidechains(node) });
+                self.out.push(Tile { node: n, name, kind, look: look(node), branch: at.branch.clone(), group: self.group_of(e), split: at.split, lane: at.lane, index, count: entries.len(), audio: audio(node), row: self.row, x: at.x, w: at.w, sidechains: sidechains(node) });
                 self.row += 1;
             } else if let Some(s) = self.part["splits"].as_array().and_then(|s| s.iter().find(|s| s["id"] == e["split"])).filter(|_| at.depth < 8) {
                 self.split(s, &at);
             }
         }
+    }
+
+    fn group_of(&self, entry: &Value) -> String {
+        let groups = self.part["groups"].as_array().map(Vec::as_slice).unwrap_or_default();
+        groups.iter().find(|g| g["entries"].as_array().is_some_and(|l| l.contains(entry))).map(|g| g["name"].as_str().filter(|n| !n.is_empty()).unwrap_or("Group").to_string()).unwrap_or_default()
     }
 
     fn split(&mut self, s: &Value, at: &Lane) {
@@ -647,11 +654,16 @@ impl Column {
         state.set_offset(self.scroll.offset() as i32);
         let rows: Vec<EditTile> = self.tiles.iter().map(|t| EditTile {
             // Beside the other lane there is no room for the lane's name; under a header it is said already.
-            name: if t.w < 1. || t.branch.is_empty() || t.branch.starts_with("Zone ") && !t.branch.contains('.') { t.name.clone() } else { format!("⑂ {} · {}", t.branch, t.name) }.into(),
+            name: match (t.w < 1. || t.branch.is_empty() || t.branch.starts_with("Zone ") && !t.branch.contains('.'), t.group.is_empty() || t.w < 1.) {
+                (true, true) => t.name.clone(),
+                (true, false) => format!("{} · {}", t.group, t.name),
+                (false, _) => format!("⑂ {} · {}", t.branch, t.name),
+            }
+            .into(),
             kind: t.kind as i32,
             look: t.look as i32,
             failed: false,
-            indent: !t.branch.is_empty() && t.w == 1.,
+            indent: !(t.branch.is_empty() && t.group.is_empty()) && t.w == 1.,
             row: t.row as i32,
             x: t.x,
             w: t.w,

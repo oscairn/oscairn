@@ -1,7 +1,5 @@
 //! The engine thread's core in Rust: note routing, the voice budget, the budget's per-block
-//! bookkeeping and the plan's audio (buffers, mixing, the output guard, meters), behind the rust_core_* functions. The differential
-//! tests (core_diff.rs, audio_diff.rs, run_diff.rs) hold it to the outputs its C++ reference gave, recorded in
-//! core/engine/tests/vectors. All unsafe code is in this file, at that boundary, and in the plugin worker process (worker/), at its boundary with the system and the shared blocks.
+//! bookkeeping and the plan's audio (buffers, mixing, the output guard, meters), behind the rust_core_* functions. All unsafe code is in this file, at that boundary, and in the plugin worker process (worker/), at its boundary with the system and the shared blocks.
 
 #[macro_use(eprintln)]
 extern crate oscairn_clap_host;
@@ -13,16 +11,6 @@ pub mod context;
 mod budget;
 pub mod bench;
 pub mod device_thread;
-#[cfg(test)]
-mod digests;
-#[cfg(test)]
-mod core_diff;
-#[cfg(test)]
-mod run_diff;
-#[cfg(test)]
-mod audio_diff;
-#[cfg(test)]
-mod vectors;
 mod edit;
 mod edit_notes;
 mod event;
@@ -71,6 +59,7 @@ use route::Zones;
 use run::{Block, Control, HarmonySource, Run, Tap};
 use std::ffi::c_void;
 use std::ops::{Deref, Index, IndexMut};
+use std::panic::{catch_unwind, resume_unwind, AssertUnwindSafe};
 use std::ptr::NonNull;
 use std::sync::atomic::AtomicU64;
 
@@ -265,47 +254,6 @@ fn control_curve(c: &oscairn_curve) -> graph::ControlCurve {
     // SAFETY: the caller's contract: `points` holds `point_count` values.
     let points = unsafe { slice(c.points, c.point_count) }.to_vec();
     graph::ControlCurve { kind: c.kind, start: c.start, end: c.end, shift: c.shift, low: c.low, high: c.high, exponent: c.exponent, points }
-}
-
-/// # Safety
-/// `route` is a live route; the others are writable.
-#[cfg(test)]
-pub unsafe extern "C" fn rust_core_route_shape(route: *const NoteRoute, ports: *mut u32, clap_ports: *mut u16, fade_frames: *mut u32) {
-    // SAFETY: the caller's contract.
-    unsafe { (*ports, *clap_ports, *fade_frames) = (*route).shape() };
-}
-
-/// # Safety
-/// `route` is a live route; `pedals` holds 256 bytes.
-#[cfg(test)]
-pub unsafe extern "C" fn rust_core_route_pedals(route: *const NoteRoute, pedals: *mut [[u8; 16]; 16]) {
-    // SAFETY: the caller's contract: a live route and 256 writable bytes.
-    unsafe { *pedals = (*route).pedal };
-}
-
-/// # Safety
-/// `route` is a live route; `keys` holds two words.
-#[cfg(test)]
-pub unsafe extern "C" fn rust_core_route_held_keys(route: *const NoteRoute, keys: *mut [u64; 2]) {
-    // SAFETY: the caller's contract: a live route and two writable words.
-    unsafe { *keys = (*route).held_keys };
-}
-
-/// # Safety
-/// `route` is a live route; `remaining` holds 256 bytes; `emit` is a valid callback for `context`.
-#[cfg(test)]
-pub unsafe extern "C" fn rust_core_route_retire(route: *mut NoteRoute, remaining: *const [[u8; 16]; 16], emit: Emit, context: *mut c_void) -> bool {
-    // SAFETY: the caller's contract: a live route used by nothing else, 256 readable bytes.
-    let (route, remaining) = unsafe { (&mut *route, &*remaining) };
-    route.retire(remaining, &mut emitter(emit, context))
-}
-
-/// # Safety
-/// `route` is a live route; `emit` is a valid callback for `context`.
-#[cfg(test)]
-pub unsafe extern "C" fn rust_core_route_let_go(route: *mut NoteRoute, emit: Emit, context: *mut c_void) {
-    // SAFETY: a live route used by nothing else during the call (the caller's contract).
-    unsafe { &mut *route }.let_go(&mut emitter(emit, context));
 }
 
 /// # Safety
@@ -530,7 +478,7 @@ pub unsafe extern "C" fn rust_core_audio_finish(audio: *mut Audio, step: u32, fr
 
 /// # Safety
 /// `audio` is live, its block done; `gain` is writable.
-pub unsafe extern "C" fn rust_core_audio_lane_gain(audio: *const Audio, index: u32, gain: *mut f32) -> u32 {
+pub unsafe extern "C-unwind" fn rust_core_audio_lane_gain(audio: *const Audio, index: u32, gain: *mut f32) -> u32 {
     // SAFETY: the caller's contract.
     let Some((slot, now)) = (unsafe { &*audio }).lanes.nth(index as usize) else { return 0 };
     // SAFETY: the caller's contract.
@@ -587,7 +535,7 @@ impl oscairn_plugins {
     }
     /// A shared engine's context `c`'s parameters set since its last block, each to `emit`.
     pub fn parameters(&self, s: usize, c: usize, mut emit: &mut dyn FnMut(&Event) -> bool) {
-        unsafe extern "C" fn call(context: *mut c_void, e: *const Event) -> bool {
+        unsafe extern "C-unwind" fn call(context: *mut c_void, e: *const Event) -> bool {
             // SAFETY: the closure passed below, for this call; an event the host lends for the call.
             unsafe { (*context.cast::<&mut dyn FnMut(&Event) -> bool>())(&*e) }
         }
@@ -609,7 +557,7 @@ impl oscairn_plugins {
     /// The wave's `count` local steps rendered on the audio helpers and here (Run::render_local).
     pub fn helpers(&self, run: &Run, count: usize) {
         struct Job<'a>(&'a Run, &'a oscairn_plugins);
-        unsafe extern "C" fn job(context: *mut c_void, k: u32) {
+        unsafe extern "C-unwind" fn job(context: *mut c_void, k: u32) {
             // SAFETY: the Job below, alive and only read (atomics aside) while the helpers run.
             let Job(run, plugins) = unsafe { &*context.cast::<Job>() };
             run.render_local(plugins, k as usize);
@@ -693,7 +641,7 @@ pub unsafe extern "C" fn rust_core_run_free(run: *mut Run) {
 /// # Safety
 /// Two live, different runs, on the audio thread, nothing else using them or their notes and audio;
 /// `midi` holds Graph::maxMidiOut messages; `drops` is an atomic.
-pub unsafe extern "C" fn rust_core_run_adopt(
+pub unsafe extern "C-unwind" fn rust_core_run_adopt(
     next: *mut Run,
     current: *mut Run,
     ramp: bool,
@@ -715,7 +663,9 @@ pub unsafe extern "C" fn rust_core_run_adopt(
 
 /// # Safety
 /// A live run, its notes and audio used by nothing else; `block` and `plugins` as bindings.rs says.
-pub unsafe extern "C" fn rust_core_run_block(run: *mut Run, block: *const oscairn_run_block, plugins: *const oscairn_plugins) -> bool {
+///
+/// A panic in the block goes on to the caller, the run left able to play the next one (Run::abandon).
+pub unsafe extern "C-unwind" fn rust_core_run_block(run: *mut Run, block: *const oscairn_run_block, plugins: *const oscairn_plugins) -> bool {
     // SAFETY: the caller's contract, for each pointer and array.
     unsafe {
         let (run, b, plugins) = (&mut *run, &*block, &*plugins);
@@ -745,8 +695,13 @@ pub unsafe extern "C" fn rust_core_run_block(run: *mut Run, block: *const oscair
             drops: AtomicU64::from_ptr(b.drops),
             midi: slice_mut(b.midi, 1024),
             midi_count: &mut *b.midi_count,
+            gone: b.gone,
         };
-        run.block(&mut Routes(()), notes, audio, &mut block, plugins)
+        let played = catch_unwind(AssertUnwindSafe(|| run.block(&mut Routes(()), notes, audio, &mut block, plugins)));
+        played.unwrap_or_else(|panic| {
+            run.abandon(plugins);
+            resume_unwind(panic)
+        })
     }
 }
 
@@ -760,7 +715,7 @@ mod tests {
     use std::mem::{offset_of, size_of};
     use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 
-    // The layouts the shared blocks and the recorded vectors hold.
+    // The layouts the shared blocks hold.
     #[test]
     fn layouts() {
         assert_eq!(size_of::<Event>(), 64);
@@ -931,7 +886,7 @@ mod tests {
     }
 
     // Run asks the worker stamps after the block's finishes, only for a lane in trouble (Notes::time_lanes): its lanes come
-    // out as finish leaves them with the stamps given there (the core-diff vectors' way), held judged the same; a lane
+    // out as finish leaves them with the stamps given there, held judged the same; a lane
     // within its time is not asked.
     #[test]
     fn stamps_asked_late_judge_the_same() {

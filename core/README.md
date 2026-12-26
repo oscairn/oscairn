@@ -13,7 +13,7 @@ thread contract. The complete control API is not implemented (what remains is in
 
 `engine/` holds the graph and transport. The engine thread's core (note routing and the voice
 budget), the graph's audio (buffers, mixing, output guard, meters) and its run loop are in
-`engine/rust`, held to their deleted C++ reference's recorded outputs (`engine/tests/vectors`). All of `core/` is Rust
+`engine/rust`. All of `core/` is Rust
 but the test plugins and the C entry of the plugin worker (`plugin-host/src/rust_worker_main.c`).
 
 The CLAP host is `clap-host/`; the plugin workers and what the graph asks of any plugin are in `engine/rust`; optional

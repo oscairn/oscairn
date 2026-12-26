@@ -75,3 +75,12 @@ fn a_computers_usb_audio_is_the_engines_unless_an_option_names_another() {
         assert!(with(bad).is_err(), "{bad} is read");
     }
 }
+
+/// #883: the A/D input is main in, opened on the link its outputs play through and offered as the engine's two inputs.
+#[test]
+fn the_fantoms_a_d_input_is_taken_from_its_audio_link() {
+    let mut audio = AudioConfiguration::default();
+    Profile::parse(FANTOM).unwrap().configure_audio(&mut audio).unwrap();
+    assert_eq!((audio.input_device.as_str(), audio.inputs.as_slice()), ("hw:1,0", [0, 1].as_slice()));
+    assert_eq!((audio.output_device.as_str(), audio.outputs.as_slice(), audio.device_channels), ("hw:1,0", [0, 1].as_slice(), 6));
+}

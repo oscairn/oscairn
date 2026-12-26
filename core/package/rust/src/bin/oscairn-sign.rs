@@ -43,7 +43,7 @@ const USAGE: &str = "usage:
                        [--app <platform>=<folder>]...
                        <package.olib>
       pack a version 4 package (RFC 0050) and, with --key, sign it. Each --build is a part: a .clap
-      or .lv2 bundle for a platform, holding every --plugin (its version the release unless given),
+      bundle for a platform, holding every --plugin (its version the release unless given),
       each signed by the signatures in <bundle>.sig beside it; one loading libraries from outside
       the system and its bundle is refused unless --allow-outside-libraries. Each plugin needs the
       asset libraries packed with --assets and those named by --asset-dependency. --assets packs a
@@ -468,16 +468,9 @@ fn pack(out: &Path, spec: Spec) -> Result<()> {
         parts: Vec::new(),
     };
     let mut folders = Vec::new();
-    let format = match spec
-        .builds
-        .iter()
-        .map(|(_, b)| if b.to_string_lossy().ends_with(".lv2") { "lv2" } else { "clap" })
-        .collect::<std::collections::BTreeSet<_>>()
-        .len()
-    {
-        0 | 1 => spec.builds.first().map_or("clap", |(_, b)| if b.to_string_lossy().ends_with(".lv2") { "lv2" } else { "clap" }),
-        _ => return Err(fail("the builds are of two formats: one package holds .clap or .lv2 bundles")),
-    };
+    if let Some((_, b)) = spec.builds.iter().find(|(_, b)| b.extension().is_some_and(|e| e == "lv2")) {
+        return Err(fail(format!("a package carries no LV2 plugin, which is installed on each device by hand: {}", b.display())));
+    }
     if !spec.builds.is_empty() && spec.plugins.is_empty() {
         return Err(fail("each --build holds the plugins --plugin names: name at least one"));
     }
@@ -487,7 +480,7 @@ fn pack(out: &Path, spec: Spec) -> Result<()> {
         let (id, version) = each.rsplit_once('@').map_or((each.clone(), spec.release.clone()), |(i, v)| (i.to_owned(), v.to_owned()));
         let find = |list: &[(String, String)]| list.iter().find(|(p, _)| *p == id).map(|(_, v)| v.clone()).unwrap_or_default();
         m.plugins.push(Plugin {
-            format: format.into(),
+            format: "clap".into(),
             id: id.clone(),
             version,
             name: name.clone(),
@@ -860,9 +853,8 @@ fn run(args: &[String]) -> Result<Option<()>> {
             }
             for b in builds {
                 let Some((platform, bundle)) = b.split_once('=') else { return Ok(None) };
-                let suffix = if format == "lv2" { ".lv2" } else { ".clap" };
-                if !bundle.ends_with(suffix) || !matches!(format.as_str(), "clap" | "lv2") {
-                    return Err(fail(format!("a {format} build is a {suffix} bundle: {bundle}")));
+                if format != "clap" || !bundle.ends_with(".clap") {
+                    return Err(fail(format!("a plugin package holds CLAP plugins, each a .clap bundle, not {format}: {bundle}")));
                 }
                 spec.builds.push((platform.to_owned(), bundle.into()));
             }

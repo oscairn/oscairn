@@ -13,7 +13,8 @@ use super::{InputKind, Macro, Part, PartInput, Session, SPLIT_MARK};
 use clap_sys::ext::params::CLAP_PARAM_IS_STEPPED;
 use std::collections::{BTreeMap, BTreeSet};
 
-/// Assignment::Kind. Panic: all notes off, on every press of a button or footswitch.
+/// Assignment::Kind. Panic: all notes off, on every press of a button or footswitch. Bypass: a plugin switched off, on at
+/// half or more as a mute is. Transport: playing, a button's or footswitch's only.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum AssignmentKind {
     #[default]
@@ -24,10 +25,13 @@ pub enum AssignmentKind {
     PartMute,
     Scene,
     Panic,
+    SendLevel,
+    Bypass,
+    Transport,
 }
 /// assignmentKinds, in AssignmentKind's order.
-pub const ASSIGNMENT_KINDS: [&str; 7] = ["none", "parameter", "control", "partLevel", "partMute", "scene", "panic"];
-const KINDS: [AssignmentKind; 7] = [
+pub const ASSIGNMENT_KINDS: [&str; 10] = ["none", "parameter", "control", "partLevel", "partMute", "scene", "panic", "sendLevel", "bypass", "transport"];
+const KINDS: [AssignmentKind; 10] = [
     AssignmentKind::None,
     AssignmentKind::Parameter,
     AssignmentKind::Control,
@@ -35,6 +39,9 @@ const KINDS: [AssignmentKind; 7] = [
     AssignmentKind::PartMute,
     AssignmentKind::Scene,
     AssignmentKind::Panic,
+    AssignmentKind::SendLevel,
+    AssignmentKind::Bypass,
+    AssignmentKind::Transport,
 ];
 impl AssignmentKind {
     pub fn named(name: &str) -> Option<AssignmentKind> {
@@ -45,7 +52,8 @@ impl AssignmentKind {
     }
 }
 
-/// What a control plays (parts.h's Assignment): a parameter, or a control, part or scene by `id`.
+/// What a control plays (parts.h's Assignment): a parameter, a plugin's bypass by `node`, or a control, part or scene by
+/// `id`. A send is its part by `id` and its bus by `param`.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Assignment {
     pub kind: AssignmentKind,
@@ -64,7 +72,7 @@ pub struct AssignmentOverride {
     pub passes: bool,
 }
 
-/// pressControl: what Panic may be assigned to, and what latches or not.
+/// pressControl: what Panic and the transport may be assigned to, and what latches or not.
 pub fn press_control(control: &str) -> bool {
     control.starts_with("button:") || control.starts_with("footswitch:")
 }
@@ -288,9 +296,38 @@ pub fn role_name(role: u32) -> &'static str {
     NAMES.get(role as usize).copied().unwrap_or("")
 }
 
+/// A parameter's name in the words the names of roles are written in: spellings such as `Filt Freq` and `VCF Env Attack`
+/// read as `filter frequency` and `filter attack`.
+fn plain_name(name: &str) -> String {
+    let name = name.to_ascii_lowercase();
+    let mut words: Vec<&str> = name
+        .split_whitespace()
+        .map(|w| match w {
+            "freq" => "frequency",
+            "vol" => "volume",
+            "filt" | "vcf" => "filter",
+            "vca" => "amp",
+            w => w,
+        })
+        .collect();
+    if matches!(words.last(), Some(&("attack" | "decay" | "sustain" | "release" | "hold"))) {
+        words.retain(|w| !matches!(*w, "env" | "envelope" | "eg"));
+    }
+    words.join(" ")
+}
+
+/// The role of one sound source's own level: `osc 2 level`, `op3 volume`.
+fn source_level(key: &str) -> Option<&'static str> {
+    const LEVELS: [&str; 8] = ["level1", "level2", "level3", "level4", "level5", "level6", "level7", "level8"];
+    let source = key.strip_suffix(" level").or_else(|| key.strip_suffix(" volume"))?;
+    let (kind, number) = source.split_at_checked(source.find(|c: char| c.is_ascii_digit())?)?;
+    matches!(kind.trim_end(), "osc" | "oscillator" | "op" | "operator" | "partial" | "element" | "layer" | "voice").then_some(())?;
+    LEVELS.get(number.parse::<usize>().ok()?.checked_sub(1)?).copied()
+}
+
 /// roleFromName: the role a parameter's name suggests, for plugins that declare none.
-// shortcut: exact names only, and a filter's envelope only by its module; per-oscillator levels and other spellings fall
-// to priority until plugins declare roles.
+// shortcut: the names and spellings known here, and a filter's envelope only by its module; the rest fall to priority until
+// plugins declare roles.
 fn role_from_name(name: &str, module: &str) -> String {
     const NAMES: [(&str, &str); 42] = [
         ("cutoff", "cutoff"),
@@ -336,8 +373,10 @@ fn role_from_name(name: &str, module: &str) -> String {
         ("wet", "mix"),
         ("pan", "pan"),
     ];
-    // std::tolower in the C locale: ASCII only.
-    let mut key = name.to_ascii_lowercase();
+    let mut key = plain_name(name);
+    if let Some(level) = source_level(&key) {
+        return level.to_owned();
+    }
     let last = module.rsplit_once('/').map_or(module, |(_, m)| m);
     if last.to_ascii_lowercase().contains("filter") && ["attack", "decay", "sustain", "release"].contains(&key.as_str()) {
         key = format!("filter {key}");
@@ -510,6 +549,12 @@ fn assignment_name(s: &AssignmentSource, a: &Assignment) -> String {
         AssignmentKind::Scene if a.id == 0 => "Scene by value".to_owned(),
         AssignmentKind::Scene => s.scenes.iter().find(|(id, _)| *id == a.id).map_or(String::new(), |(_, n)| n.clone()),
         AssignmentKind::Panic => "Panic".to_owned(),
+        AssignmentKind::SendLevel => match (part_of(s, a.id), part_of(s, a.param)) {
+            (Some(p), Some(bus)) if p.sends.iter().any(|x| x.bus == a.param) => format!("{} to {}", p.name, bus.name),
+            _ => String::new(),
+        },
+        AssignmentKind::Bypass => s.nodes.get(&a.node).map_or(String::new(), |n| format!("{} bypass", n.name)),
+        AssignmentKind::Transport => "Play / Stop".to_owned(),
     }
 }
 
@@ -870,7 +915,8 @@ impl Session {
     /// Session::inputFor: a part's input with the controllers a Sound's own assignment replaces turned off.
     pub(super) fn input_for(&self, part: &Part, assignments: &[AssignmentOverride]) -> PartInput {
         let mut input = part.input.clone();
-        if !assignments.iter().any(|o| o.part == part.id && !o.passes) {
+        // Notes from another part's plugins bring that plugin's controllers, not the panel's.
+        if input.part != 0 || !assignments.iter().any(|o| o.part == part.id && !o.passes) {
             return input;
         }
         let functions = self.functions();
@@ -936,6 +982,21 @@ impl Session {
             AssignmentKind::Panic => {
                 if !press_control(control) {
                     return Err("panic is a button's or footswitch's".to_owned());
+                }
+            }
+            AssignmentKind::SendLevel => {
+                if !self.find_part(target.id)?.sends.iter().any(|x| x.bus == target.param) {
+                    return Err("no such send".to_owned());
+                }
+            }
+            AssignmentKind::Bypass => {
+                if !self.nodes.contains_key(&target.node) {
+                    return Err("unknown node".to_owned());
+                }
+            }
+            AssignmentKind::Transport => {
+                if !press_control(control) {
+                    return Err("the transport is a button's or footswitch's".to_owned());
                 }
             }
         }
@@ -1115,6 +1176,7 @@ mod tests {
             from: Default::default(),
             midi_out: Default::default(),
             key: None,
+            groups: Vec::new(),
         };
         let source = |roles: bool| AssignmentSource {
             parts: vec![part(1, "Keys", InputKind::Notes, vec![1, 2]), part(2, "Mic", InputKind::Audio, Vec::new())],
@@ -1189,6 +1251,7 @@ mod tests {
             from: Default::default(),
             midi_out: Default::default(),
             key: None,
+            groups: Vec::new(),
         };
         AssignmentSource {
             parts: vec![part(1, "Keys", vec![1, 2]), part(2, "Lead", Vec::new())],
@@ -1325,6 +1388,30 @@ mod tests {
         assert_eq!(role_from_name("Attack", "Amp"), "attack");
         assert_eq!(role_from_name("CUTOFF", ""), "cutoff");
         assert_eq!(role_from_name("", ""), "");
+        // Other spellings, and each source's own level; the UI (ui/src/knobs.rs) and the engine (session/assignments.rs) agree.
+        for (name, module, role) in [
+            ("Filt Freq", "", "cutoff"),
+            ("VCF  Cutoff", "", "cutoff"),
+            ("Filter Env Attack", "", "filterAttack"),
+            ("Env Decay", "Filter", "filterDecay"),
+            ("Amp Envelope Release", "", "release"),
+            ("VCA Sustain", "", "sustain"),
+            ("Filter Env", "", "filterEnvelope"),
+            ("Pitch Env Attack", "", ""),
+            ("Master Vol", "", ""),
+            ("Vol", "", "level"),
+            ("Osc 1 Level", "", "level1"),
+            ("OP8 Volume", "", "level8"),
+            ("Oscillator 2 Vol", "", "level2"),
+            ("Osc 9 Level", "", ""),
+            ("Osc 0 Level", "", ""),
+            ("Osc 1é Level", "", ""),
+            ("Osc 99999999999999999999999 Level", "", ""),
+            ("Send 1 Level", "", ""),
+            ("1 Level", "", ""),
+        ] {
+            assert_eq!(role_from_name(name, module), role, "{name}");
+        }
         assert_eq!(role_from_name("Attack", "Filter envelope"), "filterAttack");
         assert_eq!(role_from_name("RESONANCE", ""), "resonance");
         assert_eq!(role_from_name("Wet", ""), "mix");

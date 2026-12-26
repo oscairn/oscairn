@@ -25,6 +25,8 @@ pub const HEADING: f32 = 30.;
 /// The touch target's least height (`Theme.touch`, RFC 0019).
 pub const TOUCH: f32 = 44.;
 pub const LINE: f32 = TOUCH;
+/// A patch-jack (#906): its name over what it is connected to.
+pub const JACK: f32 = 56.;
 /// The views' heights in touch mode (ParameterGrid.cpp build): envelope, LFO, filter, key map.
 const ENVELOPE: f32 = 180.;
 const LFO: f32 = 140.;
@@ -60,7 +62,7 @@ pub struct Param {
     pub declared_tab: Option<u32>,
     /// `params.list` `valueIcons` (draft 6's `value_icon`): the `enum oscairn_icon` of each value from the minimum, 0 none.
     pub icons: Vec<u32>,
-    /// PROVISIONAL (draft 7, notes/ui-fm-fields-proposal.md): a mute that is not the player's edit, not saved with the
+    /// PROVISIONAL (draft 7): a mute that is not the player's edit, not saved with the
     /// sound and not an undo step (`transient` in `params.list`); the host may then derive a solo from it.
     pub transient: bool,
 }
@@ -75,6 +77,10 @@ impl Param {
     }
     pub fn readonly(&self) -> bool {
         self.flags & FLAG_READONLY != 0
+    }
+    /// Not shown now (`CLAP_PARAM_IS_HIDDEN`), though a layout file may name it.
+    pub fn hidden(&self) -> bool {
+        self.flags & FLAG_HIDDEN != 0
     }
     pub fn norm(&self, v: f64) -> f64 {
         if self.max > self.min {
@@ -169,6 +175,8 @@ pub enum Control {
     Keys = 13,
     /// The learn button at an end of a key range (its `learn`, #531), drawn as a `Button`.
     Learn = 14,
+    /// A patch jack (a layout file's `patch-jack`, #906): a ring, its name and what is plugged in; a press opens its list.
+    Jack = 15,
 }
 
 /// Off and On (or 0 and 1, a plugin without names for them): a switch, not two buttons.
@@ -193,6 +201,8 @@ pub fn control(p: &Param, labels: &[String], params: &[Param]) -> Control {
         "buttons" if count <= 8 => Control::Buttons,
         "buttons" | "list" if count <= MAX_LISTED => Control::List,
         "buttons" | "list" => Control::Slider,
+        "patch-jack" if p.stepped && count <= MAX_LISTED => Control::Jack,
+        "patch-jack" => Control::Slider,
         "switch" => Control::Switch,
         "range" => Control::Range,
         "picker" => Control::Picker,
@@ -202,7 +212,7 @@ pub fn control(p: &Param, labels: &[String], params: &[Param]) -> Control {
         _ if count > 2 && count <= MAX_LISTED => Control::List,
         _ => Control::Slider,
     };
-    if c == Control::Range && !p.range_high.is_some_and(|h| h != p.id && params.iter().any(|q| q.id == h)) {
+    if c == Control::Range && !p.range_high.is_some_and(|h| h != p.id && params.iter().any(|q| q.id == h && !q.hidden())) {
         return Control::Slider;
     }
     c
@@ -262,6 +272,8 @@ pub struct Laid {
     pub height: f32,
     /// Each widget of the page's rectangle (`LayoutPage::widgets` order), where it or its fallback is drawn.
     pub widgets: Vec<Rect>,
+    /// The page's LEDs where they are drawn (#906): each one's rectangle, label and feed.
+    pub leds: Vec<(Rect, String, String)>,
 }
 
 /// How many columns a width holds: two to six, a tile about 210 across.
@@ -271,7 +283,7 @@ pub fn columns(width: f32) -> usize {
 
 /// A parameter whose tile draws another's too: a range's high end has none of its own.
 fn drawn_by_another(params: &[Param], i: usize) -> bool {
-    params.iter().any(|q| q.widget == "range" && q.range_high == Some(params[i].id) && q.id != params[i].id)
+    params.iter().any(|q| !q.hidden() && q.widget == "range" && q.range_high == Some(params[i].id) && q.id != params[i].id)
 }
 
 /// The plugin's priority order: numbered first, then the rest in its order.
@@ -526,6 +538,7 @@ pub fn row_tile(rect: Rect, face: &Face) -> crate::GridTile {
         accessible: "".into(),
         default: false,
         ghost: -1.,
+        modulated: "".into(),
     }
 }
 

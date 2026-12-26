@@ -66,7 +66,7 @@ done
 licenses=$root/Licenses
 mkdir -p "$licenses"
 . "$here/release-licenses.sh"
-copy_licenses "$licenses" "$build/_deps"
+copy_licenses "$licenses" "$build"
 cp LICENSE "$root/LICENSE"
 cat > "$licenses/SOURCE.txt" << EOF
 Oscairn $version is free software: you can redistribute it and/or modify it under the terms of

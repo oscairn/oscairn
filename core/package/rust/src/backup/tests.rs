@@ -118,16 +118,22 @@ impl World {
         self.0.join(name)
     }
     fn backup(&self, from: &str, folder: &Path, passphrase: Option<&str>) -> Result<Value> {
+        self.written(from, folder, passphrase, false)
+    }
+    fn written(&self, from: &str, folder: &Path, passphrase: Option<&str>, encrypt: bool) -> Result<Value> {
         write(
-            &Request { home: &self.at(from), config: Some(&self.at(&format!("{from}-config"))), folder, profile: "desktop", passphrase },
+            &Request { home: &self.at(from), config: Some(&self.at(&format!("{from}-config"))), folder, profile: "desktop", passphrase, encrypt },
             &Progress::default(),
         )
+    }
+    fn encrypted(&self) -> PathBuf {
+        self.written("a", &self.at("drive"), Some(PASS), true).unwrap()["folder"].as_str().unwrap().into()
     }
     fn made(&self, passphrase: Option<&str>) -> PathBuf {
         self.backup("a", &self.at("drive"), passphrase).unwrap()["folder"].as_str().unwrap().into()
     }
     fn stage(&self, folder: &Path, profile: &str, settings: bool, passphrase: Option<&str>) -> Result<Value> {
-        stage(&Restore { home: &self.at("b"), folder, profile, settings, passphrase }, &Progress::default())
+        stage(&Restore { home: &self.at("b"), folder, profile, settings, passphrase, keys: true }, &Progress::default())
     }
     /// A restore onto `b` and its next start; what the start said.
     fn restore(&self, folder: &Path, settings: bool, passphrase: Option<&str>) -> apply::Applied {
@@ -186,7 +192,11 @@ fn a_fresh_device_gets_the_library_settings_and_app_data_byte_for_byte() {
         ]
     );
     let others: Vec<&str> = b.keys().map(String::as_str).filter(|p| !same.contains(p)).collect();
-    assert_eq!(others, ["assets/libraries.tsv", "library/user.json", "repositories.json", "trust.json"], "no plugin code, caches or unfinished saves");
+    assert_eq!(
+        others,
+        ["assets/libraries.tsv", "library/user.json", "repositories.json", "restored-packages.json", "trust.json"],
+        "no plugin code, caches or unfinished saves"
+    );
     assert_eq!(b["assets/libraries.tsv"], format!("user\t\t{}\tUser library\n", w.at("b").join("assets/user").display()).into_bytes());
     let user: Value = serde_json::from_slice(&b["library/user.json"]).unwrap();
     assert_eq!(user, json!({"favorites": ["lead"], "recent": ["lead"], "hiddenTags": [], "folders": [], "tagColors": {"Live": "#ff0000"}}));
@@ -208,7 +218,7 @@ fn a_fresh_device_gets_the_library_settings_and_app_data_byte_for_byte() {
 fn the_review_says_what_is_in_it() {
     let w = World::new();
     let folder = w.made(None);
-    let d = describe(&w.at("b"), &folder, "fantom-07").unwrap();
+    let d = describe(&w.at("b"), &folder, "fantom-07", None).unwrap();
     let counts = ["performances", "sounds", "setlists", "items", "takes", "samples", "apps"].map(|k| d[k].as_u64().unwrap());
     assert_eq!(counts, [1, 1, 1, 1, 1, 3, 1]);
     assert_eq!(d["packages"], json!([{"id": "org.example.piano", "name": "Piano", "version": "1.2", "repository": "https://example.org/r", "here": false}]));
@@ -216,7 +226,7 @@ fn the_review_says_what_is_in_it() {
         (&d["secrets"], &d["trusted"], &d["repositories"], &d["otherModel"]),
         (&json!(false), &json!(["Friend"]), &json!(["https://example.org/r"]), &json!(["audio.json"]))
     );
-    assert_eq!(describe(&w.at("a"), &folder, "desktop").unwrap()["packages"][0]["here"], true);
+    assert_eq!(describe(&w.at("a"), &folder, "desktop", None).unwrap()["packages"][0]["here"], true);
 }
 
 #[test]
@@ -341,6 +351,14 @@ fn a_blob_damaged_on_the_drive_is_written_again() {
     fs::write(&take, vec![2u8; 5000]).unwrap();
     assert_eq!(w.backup("a", &folder, None).unwrap()["written"], 5000);
     assert_eq!(fs::read(&take).unwrap(), vec![1u8; 5000]);
+    // An encrypted one's too, by what its name opens to.
+    let folder = w.encrypted();
+    let (path, whole) = tree(&folder).into_iter().find(|(_, b)| b.len() as u64 == sealed::sealed_size(5000)).unwrap();
+    let mut damaged = whole.clone();
+    damaged[2500] ^= 1;
+    fs::write(folder.join(&path), damaged).unwrap();
+    assert_eq!(w.written("a", &folder, Some(PASS), true).unwrap()["written"], 5000);
+    assert_eq!(fs::read(folder.join(&path)).unwrap(), whole);
 }
 
 /// About as many entries as a settings file has room for, twice: added to the device's own in linear time.
@@ -370,11 +388,11 @@ fn a_second_backup_writes_only_what_changed_and_forgets_what_is_gone() {
     fs::remove_dir_all(w.at("a/recordings")).unwrap();
     assert_eq!(w.backup("a", &folder, None).unwrap()["written"], 10);
     assert!(!blob_path(&folder, &sha256(&[1u8; 5000])).exists(), "the deleted take's bytes are gone");
-    assert_eq!(describe(&w.at("b"), &folder, "desktop").unwrap()["takes"], 0);
+    assert_eq!(describe(&w.at("b"), &folder, "desktop", None).unwrap()["takes"], 0);
     // What a restore would refuse is not taken, and is said.
     put(&w.at("a"), "audio.json", vec![b' '; MAX_SETTING as usize + 1]);
     assert!(w.backup("a", &folder, None).unwrap()["leftOut"].to_string().contains("audio.json"));
-    describe(&w.at("b"), &folder, "desktop").unwrap();
+    describe(&w.at("b"), &folder, "desktop", None).unwrap();
     // Choosing the folder above makes another, beside it.
     assert!(w.made(None).ends_with("Oscairn Backup 2"));
     assert!(failed(w.backup("a", &w.at("a/Performances"), None)).contains("outside"));
@@ -384,7 +402,7 @@ fn a_second_backup_writes_only_what_changed_and_forgets_what_is_gone() {
 fn relist(folder: &Path, change: impl Fn(&str) -> String) {
     let mut manifest: Value = serde_json::from_slice(&fs::read(folder.join("library.json")).unwrap()).unwrap();
     let old = fs::read_to_string(blob_path(folder, manifest["files"]["sha256"].as_str().unwrap())).unwrap();
-    manifest["files"] = put_bytes(folder, change(&old).as_bytes()).unwrap();
+    manifest["files"] = put_bytes(folder, None, change(&old).as_bytes()).unwrap();
     fs::write(folder.join("library.json"), manifest.to_string()).unwrap();
 }
 
@@ -425,10 +443,10 @@ fn hostile_paths_are_refused_and_nothing_is_written() {
     for path in paths {
         let w = World::new();
         let folder = w.made(None);
-        put_bytes(&folder, b"").unwrap();
+        put_bytes(&folder, None, b"").unwrap();
         relist(&folder, |old| format!("{old}{zero} 0 {path}\n"));
         assert!(failed(w.stage(&folder, "desktop", true, None)).contains("a file no backup holds"), "{path}");
-        assert!(describe(&w.at("b"), &folder, "desktop").is_err(), "{path}");
+        assert!(describe(&w.at("b"), &folder, "desktop", None).is_err(), "{path}");
         assert_eq!(tree(&w.at("b")).len(), 0, "{path}");
         assert!(!w.0.join("escaped").exists());
     }
@@ -446,7 +464,7 @@ fn hostile_paths_are_refused_and_nothing_is_written() {
     ] {
         let w = World::new();
         let folder = w.made(None);
-        put_bytes(&folder, b"").unwrap();
+        put_bytes(&folder, None, b"").unwrap();
         relist(&folder, |_| format!("{line}\n"));
         let said = failed(w.stage(&folder, "desktop", true, None));
         assert!(said.contains(why), "{line}: {said}");
@@ -498,7 +516,7 @@ fn a_damaged_backup_is_refused_whole_and_never_panics() {
     let mut huge: Value = serde_json::from_slice(&whole["library.json"]).unwrap();
     huge["files"]["size"] = (MAX_LISTING + 1).into();
     fs::write(folder.join("library.json"), huge.to_string()).unwrap();
-    assert!(failed(describe(&w.at("b"), &folder, "desktop")).contains("too large"), "a listing over its limit is not read");
+    assert!(failed(describe(&w.at("b"), &folder, "desktop", None)).contains("too large"), "a listing over its limit is not read");
     assert!(refused("library.json", Some("[".repeat(100_000).as_bytes())), "deep nesting");
     assert!(refused("library.json", Some(&vec![b' '; MAX_MANIFEST + 1])), "a manifest over its limit");
     // Any byte of the manifest and the listing changed: refused or read, never a panic.
@@ -508,7 +526,7 @@ fn a_damaged_backup_is_refused_whole_and_never_panics() {
             let mut changed = manifest.clone();
             changed[at] = byte;
             fs::write(folder.join("library.json"), changed).unwrap();
-            let _ = describe(&w.at("b"), &folder, "desktop");
+            let _ = describe(&w.at("b"), &folder, "desktop", None);
         }
     }
 }
@@ -563,14 +581,14 @@ fn a_restore_cut_short_leaves_nothing_or_is_finished() {
     let _ = fs::remove_dir_all(w.at("b"));
     fs::create_dir_all(w.at("b")).unwrap();
     assert!(matches!(
-        stage(&Restore { home: &w.at("b"), folder: &folder, profile: "desktop", settings: true, passphrase: None }, &progress),
+        stage(&Restore { home: &w.at("b"), folder: &folder, profile: "desktop", settings: true, passphrase: None, keys: true }, &progress),
         Err(Error::Canceled)
     ));
     assert_eq!(tree(&w.at("b")).len(), 0);
-    let request = Request { home: &w.at("a"), config: None, folder: &w.at("drive"), profile: "desktop", passphrase: None };
+    let request = Request { home: &w.at("a"), config: None, folder: &w.at("drive"), profile: "desktop", passphrase: None, encrypt: false };
     assert!(matches!(write(&request, &progress), Err(Error::Canceled)));
     assert!(matches!(write(&Request { folder: &folder, ..request }, &progress), Err(Error::Canceled)), "with nothing new to copy too");
-    describe(&w.at("b"), &folder, "desktop").unwrap();
+    describe(&w.at("b"), &folder, "desktop", None).unwrap();
     assert_eq!(fs::read_dir(w.at("drive")).unwrap().count(), 1);
 }
 
@@ -615,10 +633,26 @@ fn jobs_run_one_at_a_time_and_say_how_they_ended() {
         ("restore", named(json!({})), -32602),
         ("backupJob", json!({"job": 999}), -32602),
         ("backupJob", json!({}), -32602),
+        ("backup", named(json!({"encrypt": true})), -32602),
+        ("backup", named(json!({"encrypt": 1, "passphrase": PASS})), -32602),
+        ("restore", named(json!({"settings": true, "keys": "no"})), -32602),
+        ("restorePackages", json!({"forget": 1}), -32602),
         ("other", named(json!({})), -32601),
     ] {
         assert_eq!(jobs::call(&w.at("b"), method, &p).unwrap_err()["code"], code, "{method} {p}");
     }
+}
+
+#[test]
+fn an_encrypted_backup_says_it_needs_its_passphrase() {
+    let w = World::new();
+    let folder = w.encrypted();
+    // (Not through `call`, which runs one job at a time for all the tests.)
+    let said = |passphrase| match describe(&w.at("b"), &folder, "desktop", passphrase) {
+        Err(e) => jobs::reason(&e),
+        Ok(_) => "",
+    };
+    assert_eq!([said(None), said(Some("not the passphrase")), said(Some(PASS))], ["encrypted", "passphrase", ""]);
 }
 
 /// A drive from someone else: links where a backup writes must not lead it out of the backup.
@@ -640,15 +674,15 @@ fn a_backup_never_writes_through_a_link() {
     let small = blob_path(&linked, &sha256(b"small"));
     fs::create_dir_all(small.parent().unwrap()).unwrap();
     std::os::unix::fs::symlink(&victim, small.with_file_name(format!(".{}.tmp", sha256(b"small")))).unwrap();
-    put_file(&linked, &from, &Progress::default(), &mut 0).unwrap();
-    put_bytes(&linked, b"small").unwrap();
+    put_file(&linked, None, &from, &Progress::default(), &mut 0).unwrap();
+    put_bytes(&linked, None, b"small").unwrap();
     assert_eq!(fs::read(&victim).unwrap(), b"mine");
     assert_eq!((fs::read(&blob).unwrap().len(), fs::read(&small).unwrap()), (5000, b"small".to_vec()));
 
     let folder = w.at("folder");
     fs::create_dir_all(&folder).unwrap();
     std::os::unix::fs::symlink(&outside, folder.join("blobs")).unwrap();
-    assert!(put_file(&folder, &from, &Progress::default(), &mut 0).is_err() && put_bytes(&folder, b"small").is_err());
+    assert!(put_file(&folder, None, &from, &Progress::default(), &mut 0).is_err() && put_bytes(&folder, None, b"small").is_err());
     assert_eq!(fs::read_dir(&outside).unwrap().count(), 1, "nothing written past the link");
 }
 
@@ -666,4 +700,229 @@ fn a_manifest_nested_past_the_stack_is_refused_not_a_crash() {
     fs::write(folder.join("library.json"), deep).unwrap();
     assert!(w.stage(&folder, "desktop", true, None).is_err());
     assert!(tree(&w.at("b")).is_empty());
+}
+
+/// Whether any file of `folder`, or its name, has these bytes.
+fn shows(folder: &Path, bytes: &[u8]) -> bool {
+    tree(folder).iter().any(|(path, held)| [path.as_bytes(), held].iter().any(|h| h.windows(bytes.len()).any(|x| x == bytes)))
+}
+
+#[test]
+fn an_encrypted_backup_shows_nothing_and_comes_back_whole() {
+    let w = World::new();
+    let folder = w.encrypted();
+    let lead = performance("lead", "Lead", 120);
+    for secret in [SEED, "Lead", "Piano", "mine.key", "desktop", "RIFF a sample", "song", "Friend", PASS, &sha256(SAMPLE), &sha256(lead.as_bytes())] {
+        assert!(!shows(&folder, secret.as_bytes()), "{secret}");
+    }
+    assert!(shows(&w.made(None), sha256(SAMPLE).as_bytes()), "one that is not encrypted does");
+    // Without its passphrase it says only that it has one, and nothing is written.
+    assert!(matches!(describe(&w.at("b"), &folder, "desktop", None), Err(Error::Encrypted)));
+    assert!(matches!(describe(&w.at("b"), &folder, "desktop", Some("not the passphrase")), Err(Error::Passphrase)));
+    assert!(matches!(w.stage(&folder, "desktop", true, None), Err(Error::Encrypted)));
+    assert!(matches!(w.stage(&folder, "desktop", true, Some("not the passphrase")), Err(Error::Passphrase)));
+    assert_eq!(tree(&w.at("b")).len(), 0);
+    let d = describe(&w.at("b"), &folder, "desktop", Some(PASS)).unwrap();
+    assert_eq!((&d["performances"], &d["secrets"], &d["packages"][0]["name"]), (&json!(1), &json!(true), &json!("Piano")));
+    // The same as one that is not encrypted brings, the signing key with it.
+    w.restore(&folder, true, Some(PASS));
+    let plain = World::new();
+    plain.restore(&plain.made(Some(PASS)), true, Some(PASS));
+    let restored = |w: &World| {
+        let mut t = tree(&w.at("b"));
+        t.remove("assets/libraries.tsv"); // names its own folder
+        t
+    };
+    assert!(restored(&w).contains_key("Keys/mine.key"));
+    assert_eq!(restored(&w), restored(&plain));
+    // The keys can stay out of it.
+    let w = World::new();
+    let request = Restore { home: &w.at("b"), folder: &w.encrypted(), profile: "desktop", settings: true, passphrase: Some(PASS), keys: false };
+    assert_eq!(stage(&request, &Progress::default()).unwrap()["keys"], 0);
+    w.start();
+    assert!(w.at("b/keep-tempo").exists() && !w.at("b/Keys").exists());
+}
+
+#[test]
+fn an_encrypted_backup_is_brought_up_to_date_only_encrypted_and_by_its_passphrase() {
+    let w = World::new();
+    let folder = w.encrypted();
+    assert_eq!(w.written("a", &folder, Some(PASS), true).unwrap()["written"], 0, "what it holds is known without a plain hash");
+    put(&w.at("a"), "Performances/New.oscairn/performance.json", "0123456789");
+    let before = tree(&folder);
+    assert!(failed(w.backup("a", &folder, None)).contains("is encrypted"));
+    assert!(failed(w.backup("a", &folder, Some(PASS))).contains("is encrypted"), "the keys' passphrase alone encrypts only them");
+    assert!(matches!(w.written("a", &folder, Some("another passphrase"), true), Err(Error::Passphrase)));
+    assert_eq!(tree(&folder), before, "nothing of it changed");
+    assert_eq!(w.written("a", &folder, Some(PASS), true).unwrap()["written"], 10);
+    assert_eq!(describe(&w.at("b"), &folder, "desktop", Some(PASS)).unwrap()["performances"], 2);
+    let blobs = tree(&folder).len();
+    fs::remove_dir_all(w.at("a/recordings")).unwrap();
+    w.written("a", &folder, Some(PASS), true).unwrap();
+    assert_eq!(tree(&folder).len(), blobs - 1, "the deleted take's blob is gone, and no earlier manifest stays");
+    // One in the open becomes an encrypted one, with nothing in the open left in it.
+    let plain = w.made(None);
+    assert!(shows(&plain, b"RIFF a sample"));
+    w.written("a", &plain, Some(PASS), true).unwrap();
+    assert!(!shows(&plain, b"RIFF a sample") && !shows(&plain, sha256(SAMPLE).as_bytes()));
+    w.stage(&plain, "desktop", true, Some(PASS)).unwrap();
+    assert_eq!(fs::read_dir(w.at("drive")).unwrap().count(), 2);
+}
+
+#[test]
+fn sealed_blobs_open_only_whole_in_order_and_as_the_file_they_are() {
+    const CHUNK: usize = 1 << 16;
+    let w = World::new();
+    let key = Key::random().unwrap();
+    let file = w.at("blob");
+    let seal = |bytes: &[u8]| {
+        let (mut sealer, mut out) = (key.sealer(&sha256(bytes)), Vec::new());
+        for part in bytes.chunks(1000) {
+            sealer.write(part, &mut out).unwrap(); // pieces that do not end where chunks do
+        }
+        sealer.finish(&mut out).unwrap();
+        out
+    };
+    let open = |sealed: &[u8], sha: &str, size: usize| {
+        fs::write(&file, sealed).unwrap();
+        let mut out = Vec::new();
+        key.open(&file, sha, size as u64, |d| {
+            out.extend_from_slice(d);
+            Ok(())
+        })
+        .ok()
+        .map(|()| out)
+    };
+    for size in [0, 1, CHUNK - 1, CHUNK, CHUNK + 1, 2 * CHUNK, 2 * CHUNK + 5] {
+        let bytes: Vec<u8> = (0..size).map(|i| (i / 7) as u8).collect();
+        let (sealed, sha) = (seal(&bytes), sha256(&bytes));
+        assert_eq!(sealed.len() as u64, sealed::sealed_size(size as u64), "{size}");
+        assert_eq!(open(&sealed, &sha, size), Some(bytes.clone()), "{size}");
+        for at in [0, sealed.len() / 2, sealed.len() - 1] {
+            let mut changed = sealed.clone();
+            changed[at] ^= 1;
+            assert_eq!(open(&changed, &sha, size), None, "{size}: byte {at}");
+        }
+        assert_eq!(open(&sealed[..sealed.len() - 1], &sha, size), None, "{size}: cut");
+        assert_eq!(open(&[&sealed[..], &[0]].concat(), &sha, size), None, "{size}: longer");
+        assert_eq!(open(&sealed, &sha256(b"other"), size), None, "{size}: another file's");
+        assert_eq!(open(&sealed, &sha, size + 1), None, "{size}: another size");
+    }
+    let bytes: Vec<u8> = (0..3 * CHUNK).map(|i| (i / CHUNK) as u8).collect();
+    let (sealed, sha) = (seal(&bytes), sha256(&bytes));
+    let chunks: Vec<&[u8]> = sealed.chunks(CHUNK + 16).collect();
+    assert_eq!(open(&[chunks[1], chunks[0], chunks[2]].concat(), &sha, 3 * CHUNK), None, "out of order");
+    assert_eq!(open(&[chunks[0], chunks[1]].concat(), &sha, 2 * CHUNK), None, "without its last");
+    assert_eq!(open(&[], &sha256(b""), usize::MAX), None);
+}
+
+// The bytes docs/library-archive.md, "Encrypted", gives, made here from its words.
+#[test]
+fn a_sealed_blob_is_as_the_format_says() {
+    use chacha20poly1305::aead::{Aead, KeyInit};
+    let bytes = vec![7u8; (1 << 16) + 3];
+    let sha = sha256(&bytes);
+    let of = |label: &str| Sha256::digest([&crate::signing::unhex::<32>(SEED).unwrap()[..], label.as_bytes(), sha.as_bytes()].concat());
+    let cipher = chacha20poly1305::XChaCha20Poly1305::new(&of("blob"));
+    let (mut first, mut last) = ([0u8; 24], [0u8; 24]);
+    (first[0], last[0], last[8]) = (0, 1, 1);
+    let expected = [cipher.encrypt(&first.into(), &bytes[..1 << 16]).unwrap(), cipher.encrypt(&last.into(), &bytes[1 << 16..]).unwrap()].concat();
+    let key = Key::from_hex(SEED).unwrap();
+    let (mut sealer, mut out) = (key.sealer(&sha), Vec::new());
+    sealer.write(&bytes, &mut out).unwrap();
+    sealer.finish(&mut out).unwrap();
+    assert!(out == expected);
+    assert_eq!(key.name(&sha), crate::hex(&of("name")));
+}
+
+#[test]
+fn a_damaged_or_hostile_encrypted_backup_is_refused_and_never_panics() {
+    let w = World::new();
+    let folder = w.encrypted();
+    let whole = tree(&folder);
+    let refused = |path: &str, bytes: &[u8]| {
+        fs::write(folder.join(path), bytes).unwrap();
+        let ok = w.stage(&folder, "desktop", true, Some(PASS)).is_ok();
+        fs::write(folder.join(path), &whole[path]).unwrap();
+        assert!(ok || tree(&w.at("b")).is_empty(), "{path}");
+        !ok
+    };
+    // (One damage each: every try derives the passphrase's key. `sealed_blobs_open_only_whole...` has all of them.)
+    for (n, (path, bytes)) in whole.iter().filter(|(p, _)| *p != "library.json").enumerate() {
+        let mut damaged = bytes.clone();
+        match n % 3 {
+            0 => damaged[bytes.len() / 2] ^= 1,
+            1 => damaged.truncate(bytes.len() - 1),
+            _ => damaged.clear(),
+        }
+        assert!(refused(path, &damaged), "{path}");
+    }
+    for sealed in ["null", "3", "{}", r#"{"sha256":"../../x","size":3}"#, r#"{"sha256":"x","size":99999999999}"#] {
+        assert!(refused("library.json", format!(r#"{{"format":"oscairn.backup","version":1,"sealed":{sealed}}}"#).as_bytes()), "{sealed}");
+    }
+    // Made by someone who gives its passphrase away: what is inside is trusted no more than a plain one's.
+    let (key, listing) = (Key::random().unwrap(), format!("{} 0 ../escaped\n", sha256(b"")));
+    let files = put_bytes(&folder, Some(&key), listing.as_bytes()).unwrap();
+    for (contents, why) in [
+        (json!({"key": key.hex(), "manifest": {"files": files}}), "a file no backup holds"),
+        (json!({"key": key.hex(), "manifest": {"files": {"sha256": files["sha256"], "size": MAX_LISTING + 1}}}), "too large"),
+        (json!({"key": key.hex(), "manifest": 3}), "missing or too large"),
+        (json!({"key": key.hex()}), "manifest is damaged"),
+        (json!({"key": "short", "manifest": {"files": files}}), "manifest is damaged"),
+        (json!([]), "manifest is damaged"),
+    ] {
+        let sealed = put_bytes(&folder, None, &secrets::seal(PASS, contents.to_string().into_bytes()).unwrap()).unwrap();
+        fs::write(folder.join("library.json"), json!({"format": FORMAT, "version": 1, "sealed": sealed}).to_string()).unwrap();
+        let said = failed(w.stage(&folder, "desktop", true, Some(PASS)));
+        assert!(said.contains(why), "{contents}: {said}");
+        assert_eq!(tree(&w.at("b")).len(), 0);
+    }
+}
+
+#[test]
+fn the_packages_a_backup_names_are_wanted_until_they_are_here_or_forgotten() {
+    let w = World::new();
+    let b = w.at("b");
+    let recorded = |ids: &[&str]| {
+        let packages: Vec<Value> = ids.iter().map(|id| json!({"id": id, "name": id, "version": "1.2", "repository": "https://example.org/r"})).collect();
+        json!({"format": "oscairn.packages", "version": 2, "packages": packages}).to_string()
+    };
+    let ids = |v: Value| list(&v, "packages").map(|p| text(p, "id")).collect::<Vec<_>>();
+    assert_eq!(wanted(&b, false).unwrap(), json!({"packages": []}), "nothing restored");
+    put(&w.at("a"), "packages.json", recorded(&["here", "one", "two"]));
+    put(&b, "packages.json", recorded(&["here"]));
+    let folder = w.made(None);
+    w.stage(&folder, "desktop", false, None).unwrap();
+    assert!(ids(wanted(&b, false).unwrap()).is_empty(), "not before the restore is in place");
+    w.start();
+    let first = wanted(&b, false).unwrap();
+    assert_eq!(first["packages"][0], json!({"id": "one", "name": "one", "version": "1.2", "repository": "https://example.org/r"}));
+    assert_eq!(ids(first), ["one", "two"]);
+    put(&b, "packages.json", recorded(&["here", "one"]));
+    assert_eq!(ids(wanted(&b, false).unwrap()), ["two"]);
+    put(&b, "packages.json", recorded(&["here"]));
+    assert_eq!(ids(wanted(&b, false).unwrap()), ["two"], "one installed and removed again is not asked for again");
+    assert!(ids(wanted(&b, true).unwrap()).is_empty() && !b.join(WANTED).exists());
+    // Nor is the list one of the things a backup has to say it left out.
+    w.restore(&folder, false, None);
+    assert!(b.join(WANTED).exists());
+    assert!(!w.backup("b", &w.at("drive"), None).unwrap()["leftOut"].to_string().contains(WANTED));
+
+    // What is in it is a stranger's.
+    let long = "x".repeat(5000);
+    let many: Vec<Value> = (0..400).map(|i| json!({"id": format!("p{i}")})).collect();
+    for (named, expected) in [
+        (json!([{"id": "../up"}, {"id": 3}, 4, null, {"id": "good", "name": "a\nb", "version": 1, "repository": long}, {"id": "good"}]), 1),
+        (json!(many), 300),
+        (json!({"id": "x"}), 0),
+    ] {
+        put(&b, WANTED, json!({"packages": named}).to_string());
+        let got = wanted(&b, false).unwrap();
+        assert_eq!(list(&got, "packages").count(), expected, "{named}");
+        if expected == 1 {
+            assert_eq!(got["packages"][0], json!({"id": "good", "name": "ab", "version": "", "repository": ""}));
+        }
+    }
+    put(&b, WANTED, "not json");
+    assert!(ids(wanted(&b, false).unwrap()).is_empty());
 }

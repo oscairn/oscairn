@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! `performance.prepare`, `performance.warmth`, `performance.contents`, `performance.import`,
-//! and `performance.reopen`, matching `core/control/src/json_rpc.cpp:863-885, 1641-1657, 1669`.
+//! `performance.importBlock` (#17) and `performance.reopen`, matching `core/control/src/json_rpc.cpp:863-885, 1641-1657, 1669`.
 
-use super::{array, fields, integer, join, string, Failure, Result};
+use super::{array, boolean, fields, integer, invalid, join, string, Failure, Result};
 use crate::json::{quote, Value};
-use crate::session::Session;
+use crate::session::{BlockPlace, ChainPlace, Session};
 
 pub(super) fn prepare(session: &mut Session, p: &Value) -> Result<String> {
     fields(p, &["directory", "directories"])?;
@@ -35,16 +35,44 @@ pub(super) fn warmth(session: &Session, p: &Value) -> Result<String> {
 }
 
 pub(super) fn contents(session: &Session, p: &Value) -> Result<String> {
-    fields(p, &["directory"])?;
+    fields(p, &["directory", "blocks"])?;
     let dir = string(p.member("directory"))?;
-    let held = session.performance_contents(dir).map_err(|e| Failure::new(-32005, e))?;
+    let with_blocks = p.member("blocks").map_or(Ok(false), |v| boolean(Some(v)))?;
+    let held = session.performance_contents(dir, with_blocks).map_err(|e| Failure::new(-32005, e))?;
     let parts: Vec<String> = held
         .parts
         .iter()
-        .map(|x| format!(r#"{{"id":{},"name":{},"bus":{}}}"#, x.id, quote(&x.name), if x.bus { "true" } else { "false" }))
+        .map(|x| {
+            let blocks: Vec<String> = x
+                .blocks
+                .iter()
+                .map(|b| format!(r#"{{"id":{},"name":{},"plugin":{},"version":{}}}"#, quote(&b.id), quote(&b.name), quote(&b.plugin), quote(&b.version)))
+                .collect();
+            let blocks = if with_blocks { format!(r#","blocks":{}"#, join(&blocks)) } else { String::new() };
+            format!(r#"{{"id":{},"name":{},"bus":{}{blocks}}}"#, x.id, quote(&x.name), x.bus)
+        })
         .collect();
     let scenes: Vec<String> = held.scenes.iter().map(|x| format!(r#"{{"id":{},"name":{}}}"#, x.id, quote(&x.name))).collect();
-    Ok(format!(r#"{{"parts":{},"scenes":{}}}"#, join(&parts), join(&scenes)))
+    let scene = if with_blocks { format!(r#","scene":{}"#, held.scene) } else { String::new() };
+    Ok(format!(r#"{{"parts":{},"scenes":{}{scene}}}"#, join(&parts), join(&scenes)))
+}
+
+/// One engine block of a Performance or Sound into a part (#17): where `parts.insert` would put it, or in a node's place.
+pub(super) fn import_block(session: &mut Session, p: &Value) -> Result<String> {
+    fields(p, &["directory", "block", "scene", "part", "index", "split", "lane", "replace"])?;
+    let number = |name: &str| p.member(name).map(|v| integer(Some(v), u32::MAX)).transpose();
+    let scene = number("scene")?;
+    let part = integer(p.member("part"), u32::MAX)?;
+    let to = match (number("replace")?, number("index")?, number("split")?, number("lane")?) {
+        (Some(node), None, None, None) => BlockPlace::Replacing(node),
+        (None, Some(index), split, lane) if split.is_some() == lane.is_some() => {
+            BlockPlace::At(index, ChainPlace { split: split.unwrap_or(0), lane: lane.unwrap_or(0) })
+        }
+        _ => return Err(invalid("A block goes at an index, in a split's lane or not, or replaces a node")),
+    };
+    let r = session.import_block(string(p.member("directory"))?, string(p.member("block"))?, scene, part, to).map_err(|e| Failure::new(-32005, e))?;
+    let notes: Vec<String> = r.notes.iter().map(|n| quote(n)).collect();
+    Ok(format!(r#"{{"node":{},"notes":{},"missingItems":{}}}"#, r.node, join(&notes), super::packages_install::item_refs_json(&r.missing_items)))
 }
 
 pub(super) fn import(session: &mut Session, p: &Value) -> Result<String> {

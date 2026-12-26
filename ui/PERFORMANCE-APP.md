@@ -1,5 +1,8 @@
 # The Performance app: inventory and checklist
 
+(The JUCE shell and the C++ control layer were deleted in RFC 0049 step 5. The C++ names below are the record of
+what was ported; the live request handlers are the Rust ones under `core/control/rust/src/rpc/`.)
+
 Owner's decision (2026-11-15): the whole Performance app of the JUCE program is rebuilt in the Rust
 shell, so nothing in it hands the display to JUCE. This file is the checklist; an item is ticked
 `[x]` in the commit that builds it (with its test). Sources: `hosts/standalone/PlayView.cpp`,
@@ -125,7 +128,7 @@ Items needing a new request: **0** (so no change in core/control or docs/control
 | B8 | Page switches: Parts, Controls, Mixer, Routing; Done | - | - | list of pages; Cancel | [x] src/parts.rs: the buttons Mixer, Controls and Routing open their pages (the shell's `Outcome::Page`); Done is Back, Cancel, and the top bar's Play (the bar's Play and Cancel on each page go back as well) |
 | B9 | Failed plugins marked (plugin that failed and is silent) | `session.status` (`failures`) | - | - | [x] src/parts.rs: the chain box of a plugin named in `failures` is outlined in the danger color and the line under the list says "X is silent: reason" (unless an edit was refused), as PartsView::refresh |
 | B10 | Notes given up by the shared budget shown on the row | `graph.get` (`givenUp`) / `parts.meters` | - | - | [x] src/parts.rs: `parts.meters` every 200 ms while the list shows (the JUCE timer): the second line gets "· N stolen, M cut" from `stolen` and `hardChokes` |
-| B11 | Panel controls: every control with what it plays, default, custom or replaced; reset to the default; take a part's panel mapping up (#287, #15) | `assignments.controls`, `assignments.reset`, `assignments.takeUp` | - | list; first row steps the part followed | [x] src/panel.rs: the Parts list's Panel button; a row per control (its name, what it plays, `Default` / `Custom` / `Replaced: was ...` with stacked targets, a Sound's own mapping, unlinked and momentary noted; custom and replaced values in the accent); a press on a control resets it; the bar's Take up copies the followed part's default mapping to the Performance (stacked with other parts'). After the controls, a row per part steps how it takes a control assigned to it (`parts.input`: Replace, Both, Off), and the last row, Scene select, chooses the control that selects scenes in every Performance (`controllers.sceneSelect`). The Performance's receive switch (`input.controls`) is on the Controls page |
+| B11 | Panel controls: every control with what it plays, default, custom or replaced; choose what it plays, by a press or Learn; reset to the default; the controls this device lacks; take a part's panel mapping up (#287, #15) | `assignments.controls`, `assignments.get`, `assignments.set`, `assignments.reset`, `assignments.takeUp`, `controllers.get`, `params.list` | - | list; a control's menu; first row steps the part followed | [x] src/panel.rs: the Parts list's Panel button; a row per control (its name, what it plays, `Default` / `Custom` / `Replaced: was ...` with stacked targets, a Sound's own mapping, unlinked and momentary noted; custom and replaced values in the accent); a press on a control opens a menu of what it may play (a plugin's parameter or bypass, a control, a part's level, mute or send, a scene, and for a button or footswitch Play / Stop and Panic), Default first when it was changed; the bar's Learn opens that menu for the next control moved; a control the Performance assigns that this device lacks has a row, `Not on this device`, whose menu resets it; the bar's Take up copies the followed part's default mapping to the Performance (stacked with other parts'). After the controls, a row per part steps how it takes a control assigned to it (`parts.input`: Replace, Both, Off), and the last row, Scene select, chooses the control that selects scenes in every Performance (`controllers.sceneSelect`). The Performance's receive switch (`input.controls`) is on the Controls page |
 
 ## C. Part page (PartsView page = part id)
 
@@ -196,6 +199,7 @@ Items needing a new request: **0** (so no change in core/control or docs/control
 | F8 | Values follow the engine as they change (`params.changed`/`controls.changed`) | notifications | - | - | [x] |
 | F9 | The plugin's own view | `window.info`, `window.show` | window | "Open plugin window" in the chain actions and Routing panel on a computer; nothing on a device | [x] |
 | F10 | Take the plugin's panel mapping up to the Performance (#287) | `assignments.takeUp` with `node` | - | the bar's cursor, press | [x] src/params.rs: the bar's Take up on a plugin's page, this plugin only (B11's takes the whole part's); the page says how many controls it took |
+| F11 | Give the value under the cursor to a control of the device (#64) | `assignments.controls`, `assignments.set` | - | the bar's Assign, a menu of the controls with what each plays | [x] src/params.rs: a plugin's page only; a read-only value, or none under the cursor, says so |
 
 ## G. Controls (macros) and scene mapping (PartsView controlsPage)
 
@@ -276,8 +280,8 @@ the mixer strips' faders as the grid's upright slider (H), the other views.
 - The grid of tiles with real controls (knobs, sliders, drawbars, dropdowns, split buttons, graphs)
   is the design; the plugin controls its layout through data (`params.list`'s hints).
 - One universal UI: the keyboard's shell, a desktop app with resizable, responsive windows (OS
-  scaling 1x, 2x, fractional; separate windows where the JUCE app opens them; plan in
-  agent-notes/desktop-ui.md, `surface.rs` not built), later a DAW plugin's window: screens assume
+  scaling 1x, 2x, fractional; separate windows where the JUCE app opens them; `surface.rs` not
+  built), later a DAW plugin's window: screens assume
   no window size, scale factor or process-wide globals (the debts are listed in ui/GRID.md).
 - Smaller and larger device screens (800x480 at 1, 1920x1080 at 2): screens reflow, touch sizes kept.
 - The text keyboard on a hardware device overlays about the lower half of the screen as

@@ -1032,7 +1032,7 @@ impl Session {
         self.set_assets(Some(crate::asset_store::TABLE.0));
     }
     /// assets_.resolve: where a sound asset of a document is, or why it is not there; through the store the host lent
-    /// (set_assets), or with none (a Rust-only process, as the replay) or its own the data folder's store read here.
+    /// (set_assets), or with none (a Rust-only process) or its own the data folder's store read here.
     pub(super) fn resolve_asset(&self, library: &str, path: &str, sha256: &str) -> Result<String, String> {
         if self.graph.assets().is_some_and(|a| a.context == crate::asset_store::TABLE.0.context) {
             return resolve_here(library, path, sha256);

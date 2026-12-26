@@ -511,9 +511,10 @@ fn shared_reader(answer: &str) -> bool {
 
 #[test]
 fn built_in_profiles_match_cpp() {
-    // The C++ was asked while the FANTOM-07's floor was 200 MiB (#901 made it 100).
-    let floor = |json: &str| json.replace("\"availableMemory\": 100", "\"availableMemory\": 200");
-    let (all, refused) = compare(&BUILT_INS.iter().map(|(_, json)| floor(json)).chain([FULL.to_string()]).collect::<Vec<_>>());
+    // The C++ was asked while the FANTOM-07's floor was 200 MiB (#901 made it 100), and before its A/D input (#883), which
+    // profile_cases.rs has a test of.
+    let recorded = |json: &str| json.replace("\"availableMemory\": 100", "\"availableMemory\": 200").replace(r#", "inputs": { "main": [0, 1] }"#, "");
+    let (all, refused) = compare(&BUILT_INS.iter().map(|(_, json)| recorded(json)).chain([FULL.to_string()]).collect::<Vec<_>>());
     assert_eq!((all, refused), (9, 0));
 }
 

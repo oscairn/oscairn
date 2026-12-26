@@ -345,6 +345,61 @@ fn part_edit_takes_a_plugins_mapping_up_by_the_dial() {
     assert_eq!(ui.global::<crate::GridState>().get_message(), "Nothing new to take up", "the answer is said on the page");
 }
 
+// The bar's Assign (#64) by the dial alone: a value under the cursor in the pane, the bar, a control in the menu.
+#[test]
+fn part_edit_assigns_a_value_to_a_control_by_the_dial() {
+    let graph = super::part::part_graph();
+    let mut f = super::bar::play_on_the_shell("part-edit-assign", json!({"id": "p1", "name": "Grand", "unsaved": false}), graph.clone());
+    let mut saw = Vec::new();
+    let mut serve = |f: &mut Fixture| {
+        while let Some(r) = f.engine.try_request(std::time::Duration::from_millis(30)) {
+            saw.push((r["method"].as_str().unwrap_or_default().to_string(), r["params"].clone()));
+            let result = if r["method"] == "assignments.controls" { json!({"controls": [{"control": "knob:1", "status": "default", "label": "Swell"}, {"control": "knob:2", "status": "default"}]}) } else { quiet_result(&r, &graph) };
+            f.reply(&r, json!({"result": result}));
+        }
+        std::mem::take(&mut saw)
+    };
+    serve(&mut f);
+    let ui = f.screen.ui.clone_strong();
+    ui.global::<crate::PlayState>().invoke_part_tapped(0);
+    serve(&mut f);
+    shell::act(Action::Cancel(None));
+    shell::act(Action::Move { pane: None, by: 2 }); // Rhodes
+    serve(&mut f);
+    shell::act(Action::Confirm(None)); // into its pane, which reads the plugin again
+    serve(&mut f);
+    let on_tile = |ui: &Shell| ui.global::<crate::GridState>().get_tiles().iter().any(|t| t.cursor);
+    for _ in 0..10 {
+        if on_tile(&ui) {
+            break;
+        }
+        shell::act(Action::Move { pane: None, by: 1 });
+    }
+    assert!(on_tile(&ui));
+    serve(&mut f);
+    shell::act(Action::Move { pane: Some(2), by: 1 });
+    for _ in 0..20 {
+        if ui.global::<Bar>().get_actions().iter().any(|a| a.label == "Assign" && a.cursor) {
+            break;
+        }
+        shell::act(Action::Move { pane: None, by: 1 });
+    }
+    shell::act(Action::Confirm(None));
+    serve(&mut f);
+    f.screen.frame(); // the menu's height, so all its rows
+    f.screen.frame();
+    assert_eq!(menu_rows(&ui).into_iter().map(|r| r.0).collect::<Vec<_>>(), ["Knob 1: Swell", "Knob 2: Nothing"]);
+    shell::act(Action::Move { pane: None, by: 1 });
+    shell::act(Action::Confirm(None));
+    let mut sent = serve(&mut f);
+    assert!(sent.iter().any(|(m, _)| m == "graph.get"), "the engine announces no assignment, so Play is read again");
+    sent.retain(|(m, _)| m == "assignments.set");
+    let sent: Vec<_> = sent.into_iter().map(|(_, p)| p).collect();
+    assert_eq!(sent.len(), 1);
+    assert_eq!((&sent[0]["control"], &sent[0]["kind"], &sent[0]["node"]), (&json!("knob:2"), &json!("parameter"), &json!(1)));
+    assert_eq!(ui.global::<crate::GridState>().get_message(), "Assigned");
+}
+
 // The keyboard's bar (1280x720 at 1.55, 826 across) has no room for the part switcher, Routing, Undo, Redo, Save,
 // Record and Capture even as icons, so by the bar's rule they fold into "More": there the switcher says what it does,
 // and the dial and a touch reach the next part and Routing through it.
@@ -422,11 +477,11 @@ fn part_edit_moves_a_plugin_by_the_dial_and_touch() {
     shell::act(Action::Confirm(None));
     f.screen.frame();
     let rows = menu_rows(&ui);
-    assert_eq!(rows[..4].iter().map(|r| (r.0.as_str(), r.1)).collect::<Vec<_>>(), [("Take up", true), ("Routing", true), ("Move up", false), ("Move down", true)]);
+    assert_eq!(rows[..5].iter().map(|r| (r.0.as_str(), r.1)).collect::<Vec<_>>(), [("Take up", true), ("Assign", true), ("Routing", true), ("Move up", false), ("Move down", true)]);
     f.screen.frame();
     png(&f.screen, "part-edit-move-fantom-more");
     saw.clear();
-    shell::act(Action::Move { pane: None, by: 2 }); // past Routing; Move up is grayed
+    shell::act(Action::Move { pane: None, by: 3 }); // past Assign and Routing; Move up is grayed
     shell::act(Action::Confirm(None));
     serve(&mut f, &graph, &mut saw);
     assert_eq!(sent(&saw), [("parts.move".to_string(), json!({"part": 10, "from": 0, "to": 1})), ("graph.commit".into(), json!({}))]);

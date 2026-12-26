@@ -191,7 +191,7 @@ pub fn read_some(socket: Socket, data: &mut [u8]) -> Result<usize, String> {
         return Ok(n as usize);
     }
 }
-/// A descriptor passed over the socket (SCM_RIGHTS), with one byte (the replay's, as the engine passes one).
+/// A descriptor passed over the socket (SCM_RIGHTS), with one byte.
 pub fn send_descriptor(socket: Socket, fd: c_int) -> Result<(), String> {
     let mut byte = 0u8;
     let mut io = Iovec { base: (&mut byte as *mut u8).cast(), len: 1 };
@@ -259,7 +259,7 @@ pub fn poll_in(socket: Socket, milliseconds: c_int) -> Result<c_int, bool> {
     }
     Ok(n)
 }
-/// A connected pair of stream sockets, both close-on-exec (the engine's side of a worker; the replay's).
+/// A connected pair of stream sockets, both close-on-exec (the engine's side of a worker).
 #[cfg(test)]
 pub fn socket_pair() -> Result<(Socket, Socket), String> {
     extern "C" {
@@ -305,49 +305,6 @@ pub fn close_socket(socket: Socket) {
     // SAFETY: ours to close.
     unsafe { close(socket) };
 }
-/// A worker program started on a socket pair, as WorkerHost starts one (the replay's): it, and the engine's end.
-#[cfg(test)]
-pub fn start_worker(program: &str) -> std::io::Result<(std::process::Child, Socket)> {
-    let (mine, theirs) = socket_pair().map_err(std::io::Error::other)?;
-    let child = spawn_with_socket(program, theirs);
-    close_socket(theirs);
-    Ok((child?, mine))
-}
-/// A mapping of a file of ours, shared with a worker (the replay's).
-#[cfg(test)]
-pub struct Mapping {
-    pub memory: *mut u8,
-    pub bytes: usize,
-    pub event: Event,
-    file: std::fs::File,
-}
-#[cfg(test)]
-impl Mapping {
-    pub fn new(bytes: usize) -> Mapping {
-        use std::os::fd::AsRawFd;
-        static MADE: AtomicU32 = AtomicU32::new(0);
-        let path = std::env::temp_dir().join(format!("oscairn-replay-{}-{}", std::process::id(), MADE.fetch_add(1, Relaxed)));
-        let file = std::fs::OpenOptions::new().read(true).write(true).create_new(true).open(&path).expect("a shared file");
-        let _ = std::fs::remove_file(&path);
-        file.set_len(bytes as u64).expect("its size");
-        let dup = file.try_clone().expect("a descriptor to map");
-        let (memory, bytes) = map_shared(dup.as_raw_fd(), bytes, "too small").expect("mapped");
-        std::mem::forget(dup); // map_shared closed it
-        Mapping { memory, bytes, event: 0, file }
-    }
-    /// The mapping passed to the worker, as the engine passes it.
-    pub fn send(&self, socket: Socket) -> Result<(), String> {
-        use std::os::fd::AsRawFd;
-        send_descriptor(socket, self.file.as_raw_fd())
-    }
-}
-#[cfg(test)]
-impl Drop for Mapping {
-    fn drop(&mut self) {
-        unmap(self.memory, self.bytes);
-    }
-}
-
 /// A shared mapping of a descriptor received, the whole of it, and its size; the descriptor closed. `least` the size it
 /// must have, else `small` is the failure.
 pub fn map_shared(fd: Fd, least: usize, small: &str) -> Result<(*mut u8, usize), String> {
@@ -551,9 +508,63 @@ pub fn keep_to_cores(mask: u64) -> c_int {
                                                                    // SAFETY: this thread, our set.
     unsafe { pthread_setaffinity_np(pthread_self(), 128, set.as_ptr()) }
 }
-/// This thread at SCHED_FIFO's `priority`; the error's number, 0 if none.
+/// This process's memory is locked (apply_memory_policy), so an audio thread's stack must be too.
+#[cfg(target_os = "linux")]
+static LOCKED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// An audio thread's stack locked and faulted in below this frame: glibc may have given it the stack of an ended thread that
+/// unlocked its own. 256 KiB: the deepest stack measured is 96 (RFC 0025), and every audio thread's is 512 or more.
+#[cfg(target_os = "linux")]
+fn lock_stack() {
+    extern "C" {
+        fn mlock(address: *const c_void, length: usize) -> c_int;
+    }
+    const BELOW: usize = 256 << 10;
+    const ABOVE: usize = 16 << 10; // the thread's first frames; apart, as the stack may end sooner, which fails the whole call
+    let mark = 0u8;
+    let here = std::ptr::from_ref(std::hint::black_box(&mark)) as usize;
+    // SAFETY: mlock only pins pages, and refuses those that are not there.
+    unsafe {
+        mlock((here - BELOW) as *const c_void, BELOW);
+        mlock(here as *const c_void, ABOVE);
+    }
+}
+/// A thread off the audio path, as it starts: its stack unlocked, and what lies below this frame given back, so it costs the
+/// pages it touches and not its whole size (RFC 0025, "Locking"). Never on a thread that renders or carries notes.
+pub fn unlock_stack() {
+    #[cfg(target_os = "linux")]
+    {
+        extern "C" {
+            fn munlock(address: *const c_void, length: usize) -> c_int;
+            fn madvise(address: *mut c_void, length: usize, advice: c_int) -> c_int;
+            fn pthread_getattr_np(thread: usize, attributes: *mut [u64; 16]) -> c_int;
+            fn pthread_attr_getstack(attributes: *const [u64; 16], lowest: *mut *mut c_void, size: *mut usize) -> c_int;
+            fn pthread_attr_destroy(attributes: *mut [u64; 16]) -> c_int;
+        }
+        let (mut attributes, mut lowest, mut size) = ([0u64; 16], std::ptr::null_mut(), 0usize); // a pthread_attr_t's room, and more
+        // SAFETY: this thread's own attributes and stack; only pages 32 KiB and more below this frame, which hold nothing, are
+        // given back (MADV_DONTNEED, 4), and the kernel refuses that for pages still locked.
+        unsafe {
+            if pthread_getattr_np(pthread_self(), &mut attributes) != 0 {
+                return;
+            }
+            let known = pthread_attr_getstack(&attributes, &mut lowest, &mut size) == 0;
+            pthread_attr_destroy(&mut attributes);
+            let page = getpagesize() as usize;
+            let unused = (std::ptr::from_ref(&attributes) as usize).saturating_sub(32 << 10) & !(page - 1);
+            // AddressSanitizer keeps a frame's locals apart from the stack: with one of those as the end, all between would be wiped.
+            if known && (lowest as usize + 1..lowest as usize + size).contains(&unused) {
+                munlock(lowest, size);
+                madvise(lowest, unused - lowest as usize, 4);
+            }
+        }
+    }
+}
+/// This thread at SCHED_FIFO's `priority`, its stack locked where the process's memory is; the error's number, 0 if none.
 #[cfg(target_os = "linux")]
 pub fn set_fifo(priority: c_int) -> c_int {
+    if LOCKED.load(Relaxed) {
+        lock_stack();
+    }
     // SAFETY: SCHED_FIFO (1) for this thread, a sched_param of one int.
     unsafe { pthread_setschedparam(pthread_self(), 1, &priority) }
 }
@@ -649,7 +660,7 @@ pub fn end_group() {
     // SAFETY: plain calls; a signal to the group this process leads.
     unsafe {
         if getpgrp() == getpid() {
-            kill(0, 9);
+            kill(-getpid(), 9); // by number, which the sandbox lets through (clap-host's sandbox.rs), as it does not 0
         }
     }
 }
@@ -729,7 +740,8 @@ pub fn disable_transparent_huge_pages(who: &str) {
     let _ = who;
 }
 /// plugin_host.cpp's applyMemoryPolicy: at reliability instrument and above, the memory locked (Linux), thread stacks of
-/// 512 KiB, two malloc arenas, the libraries no audio thread calls unlocked, and oom_score_adj set. What could not be done.
+/// 512 KiB, two malloc arenas, large blocks mapped apart, the libraries no audio thread calls unlocked, and oom_score_adj set.
+/// What could not be done.
 pub fn apply_memory_policy(oom_score_adj: i32) -> String {
     let _ = steady_ns(); // the vDSO's clock page mapped now, not at the audio thread's first read
     let level = std::env::var("OSCAIRN_RELIABILITY").unwrap_or_default();
@@ -753,21 +765,25 @@ pub fn apply_memory_policy(oom_score_adj: i32) -> String {
         // SAFETY: RLIMIT_MEMLOCK (8), our limits.
         let unlimited = unsafe { getrlimit(8, &mut memlock) } == 0 && memlock[0] == u64::MAX;
         let mut stack = [0u64; 16]; // a pthread_attr_t's room, and more
-                                    // SAFETY: our attributes, set as the process's default; M_ARENA_MAX (-8).
+                                    // SAFETY: our attributes, set as the process's default; M_ARENA_MAX (-8); M_MMAP_THRESHOLD (-3).
         let sized = unsafe {
             let sized = pthread_attr_init(&mut stack) == 0 && pthread_attr_setstacksize(&mut stack, 512 << 10) == 0 && pthread_setattr_default_np(&stack) == 0;
             pthread_attr_destroy(&mut stack);
             mallopt(-8, 2);
+            // glibc's own first value, set so that it stays: it grows with each block freed, and the large blocks then in the
+            // heap leave holes that a locked process cannot give back.
+            mallopt(-3, 128 << 10);
             sized
         };
         // SAFETY: MCL_CURRENT (1), and MCL_FUTURE (2) where the limit cannot be reached.
         if unsafe { mlockall(1 | if unlimited { 2 } else { 0 }) } != 0 {
             missed += &format!("memory not locked ({}; RLIMIT_MEMLOCK too low?)", error_text(errno()));
         } else {
+            LOCKED.store(true, Relaxed);
             if !unlimited {
                 missed += &format!("future memory not locked: RLIMIT_MEMLOCK is {}", memlock[0]);
             }
-            const OFF_PATH: [&str; 25] = [
+            const OFF_PATH: [&str; 30] = [
                 "libcurl",
                 "libssl",
                 "libcrypto",
@@ -793,6 +809,11 @@ pub fn apply_memory_policy(oom_score_adj: i32) -> String {
                 "libssh",
                 "libnghttp2",
                 "libbrotli",
+                "libmbedtls",
+                "libmbedx509",
+                "libmbedcrypto",
+                "libeverest",
+                "libp256m",
             ];
             for line in std::fs::read_to_string("/proc/self/maps").unwrap_or_default().lines() {
                 let Some(slash) = line.rfind('/') else { continue };

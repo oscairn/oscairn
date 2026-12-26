@@ -1255,8 +1255,8 @@ fn a_failed_install_puts_the_asset_library_back() -> Result<(), String> {
     Ok(())
 }
 
-/// A web host over the repository folder, as the transport the host gives: every blob asked for is logged, and while
-/// `held` its answer stops halfway until released or canceled.
+/// A web host over the repository folder, as the transport the host gives: every blob asked for is logged, and the
+/// answers to those past `held_after` stop halfway until released or canceled.
 #[derive(Default)]
 struct Host {
     state: Mutex<HostState>,
@@ -1266,7 +1266,7 @@ struct Host {
 #[derive(Default)]
 struct HostState {
     blobs: Vec<String>,
-    held: bool,
+    held_after: Option<usize>,
     waiting: usize,
     most_at_once: usize,
 }
@@ -1290,10 +1290,11 @@ impl Host {
             if let Some(sha256) = blob {
                 let mut state = served.state.lock().map_err(|e| e.to_string())?;
                 state.blobs.push(sha256.to_owned());
+                let nth = state.blobs.len();
                 state.waiting += 1;
                 state.most_at_once = state.most_at_once.max(state.waiting);
                 served.changed.notify_all();
-                let (mut state, _) = served.changed.wait_timeout_while(state, WAIT, |s| s.held).map_err(|e| e.to_string())?;
+                let (mut state, _) = served.changed.wait_timeout_while(state, WAIT, |s| s.held_after.is_some_and(|n| nth > n)).map_err(|e| e.to_string())?;
                 state.waiting -= 1;
             }
             let _ = sink(status, second);
@@ -1301,17 +1302,17 @@ impl Host {
         })));
         host
     }
-    fn hold(&self, held: bool) {
+    fn release(&self) {
         if let Ok(mut state) = self.state.lock() {
-            state.held = held;
+            state.held_after = None;
         }
         self.changed.notify_all();
     }
-    /// Holds every blob asked for after the first `n`.
+    /// Holds every blob asked for after the next `n`: said before the install starts, so that none slips by a test that
+    /// wakes late (#887).
     fn hold_after(&self, n: usize) -> Result<(), String> {
-        let state = self.state.lock().map_err(|e| e.to_string())?;
-        let (mut state, _) = self.changed.wait_timeout_while(state, WAIT, |s| s.blobs.len() < n).map_err(|e| e.to_string())?;
-        state.held = true;
+        let mut state = self.state.lock().map_err(|e| e.to_string())?;
+        state.held_after = Some(state.blobs.len() + n);
         Ok(())
     }
     /// Once `n` blobs are halfway here at once.
@@ -1423,8 +1424,8 @@ fn downloads_run_at_once_are_counted_reused_canceled_and_resumed() -> Result<(),
     call(&mut rpc, &mut session, "trust.set", &format!(r#"{{"key":"{}","name":"Repo","scope":["repositories"],"revoked":false}}"#, root_key.public_key()))?;
 
     // Held halfway, 4 of the 5 blobs are here at once; the job counts half of each.
-    let job = start_install(&mut rpc, &mut session, "org.example.piano")?;
     host.hold_after(3)?; // the manifest, its signature and the listing
+    let job = start_install(&mut rpc, &mut session, "org.example.piano")?;
     host.until_waiting(4)?;
     let running = call(&mut rpc, &mut session, "packages.job", &format!(r#"{{"job":{job}}}"#))?;
     let progress = running.member("result").and_then(|r| r.member("progress")).ok_or("no progress")?.clone();
@@ -1435,7 +1436,7 @@ fn downloads_run_at_once_are_counted_reused_canceled_and_resumed() -> Result<(),
 
     // Canceled: nothing installed, nothing kept.
     call(&mut rpc, &mut session, "packages.cancel", &format!(r#"{{"job":{job}}}"#))?;
-    host.hold(false);
+    host.release();
     let ended = finish(&mut rpc, &mut session, job)?;
     assert_eq!((as_str(ended.member("state"))?, as_str(ended.member("reason"))?), ("failed", "canceled"), "{ended:?}");
     assert!(ended.member("progress").is_none(), "only a running install has progress");
@@ -1445,13 +1446,13 @@ fn downloads_run_at_once_are_counted_reused_canceled_and_resumed() -> Result<(),
 
     // The session going keeps what is here: the next attempt asks only for the rest of each.
     host.asked();
-    let _ = start_install(&mut rpc, &mut session, "org.example.piano")?;
     host.hold_after(3)?; // the manifest, its signature and the listing
+    let _ = start_install(&mut rpc, &mut session, "org.example.piano")?;
     host.until_waiting(4)?;
     let unheld = Arc::clone(&host);
     let release = std::thread::spawn(move || {
         std::thread::sleep(Duration::from_millis(300)); // the session has begun to go, and so has canceled the download
-        unheld.hold(false);
+        unheld.release();
     });
     drop(session);
     release.join().map_err(|_| "the release failed")?;
@@ -1493,10 +1494,11 @@ fn downloads_run_at_once_are_counted_reused_canceled_and_resumed() -> Result<(),
     write_file(&downloads.join("manifest-other/library.json"), b"{}")?;
     write_file(&downloads.join("f".repeat(64)), b"another's")?;
     host.asked();
-    let job = start_install(&mut rpc, &mut session, "org.example.piano")?;
     host.hold_after(3)?;
+    let job = start_install(&mut rpc, &mut session, "org.example.piano")?;
+    host.until_waiting(1)?;
     assert!(!downloads.join("f".repeat(64)).exists(), "the cache holds one package's downloads");
-    host.hold(false);
+    host.release();
     let ended = finish(&mut rpc, &mut session, job)?;
     assert_eq!(as_str(ended.member("state"))?, "done", "{ended:?}");
     let asked = host.asked();

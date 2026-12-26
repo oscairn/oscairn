@@ -49,7 +49,7 @@ fn says(r: &Rig, text: &str) -> bool {
 #[test]
 fn a_backup_is_a_folder_chosen_and_a_wait() {
     let (mut r, drive) = backup("backup-plain");
-    assert_eq!(labels(r.ui()), ["Back up", "Include signing keys", "Restore"]);
+    assert_eq!(labels(r.ui()), ["Back up", "Include signing keys", "Encrypt everything", "Restore"]);
     assert!(says(&r, "The rest is not encrypted"), "{:?}", info(r.ui()));
     r.press_row("Back up");
     assert_eq!(r.c.path(), ["Settings", "Backup", "Back up to"]);
@@ -61,7 +61,7 @@ fn a_backup_is_a_folder_chosen_and_a_wait() {
     assert_eq!(value_of(r.ui(), "Backing up"), "50%");
     assert_eq!(r.delayed.iter().map(|d| d.0.as_str()).collect::<Vec<_>>(), ["system.backupJob"], "asked again later, not at once");
     r.later_all();
-    assert_eq!(labels(r.ui()), ["Back up", "Include signing keys", "Restore"]);
+    assert_eq!(labels(r.ui()), ["Back up", "Include signing keys", "Encrypt everything", "Restore"]);
     assert!(says(&r, "Backed up") && says(&r, "Without signing keys") && says(&r, "new-file.json"), "{:?}", info(r.ui()));
 }
 
@@ -107,8 +107,9 @@ fn a_restore_is_reviewed_then_confirmed() {
     r.type_text(PASS);
     assert_eq!(r.e.called("system.restore"), [json!({"folder": drive.to_string_lossy(), "profile": "desktop", "settings": true, "passphrase": PASS})]);
     r.later_all();
-    assert_eq!(labels(r.ui()), ["Back up", "Include signing keys", "Restore"]);
+    assert_eq!(labels(r.ui()), ["Back up", "Include signing keys", "Encrypt everything", "Restore"]);
     assert!(says(&r, "Restart Oscairn to finish"), "{:?}", info(r.ui()));
+    assert!(says(&r, "1 package it names is not here") && says(&r, "Restore packages on the Available page"), "{:?}", info(r.ui()));
 }
 
 // A wrong passphrase is said, and can be typed again or left: the keys are then not asked for.
@@ -132,6 +133,96 @@ fn a_wrong_passphrase_can_be_typed_again_or_left() {
     assert!(says(&r, "Restart Oscairn to finish"));
 }
 
+// All of it encrypted: the passphrase is asked for whatever the keys' switch says, and `encrypt` goes with the request.
+// A folder whose backup has another passphrase is said, typed again or left.
+#[test]
+fn everything_is_encrypted_with_a_passphrase() {
+    let (mut r, drive) = backup("backup-encrypt");
+    r.press_row("Encrypt everything");
+    assert_eq!(value_of(r.ui(), "Signing keys"), "Included");
+    r.press_row("Signing keys");
+    assert_eq!(value_of(r.ui(), "Signing keys"), "Included", "no switch while all of it is");
+    r.press_row("Back up");
+    assert!(!says(&r, "The rest is not encrypted"));
+    assert_eq!(choose_drive(&mut r), Outcome::Prompt("Passphrase for the backup".into(), String::new()));
+    r.type_text(PASS);
+    assert_eq!(r.e.called("system.backup"), [json!({"folder": drive.to_string_lossy(), "profile": "desktop", "passphrase": PASS, "encrypt": true})]);
+    r.later_all();
+    assert!(says(&r, "All of it is encrypted, with 2 signing keys"), "{:?}", info(r.ui()));
+    r.e.backup_encrypted = true;
+    r.press_row("Back up");
+    choose_drive(&mut r);
+    r.type_text("another passphrase");
+    r.later_all();
+    let (title, why, choices) = r.notice.clone().unwrap();
+    assert!(title == "Wrong passphrase" && why.contains("Nothing was changed"), "{why}");
+    assert_eq!(choices, ["Try again", "Cancel"]);
+    r.prompt = None;
+    r.answer_notice("Try again");
+    assert_eq!(r.prompt.take().unwrap().0, "The backup's passphrase");
+    r.type_text(PASS);
+    assert_eq!(r.e.called("system.backup").last().unwrap()["passphrase"], PASS);
+    r.later_all();
+    r.press_row("Encrypt everything");
+    assert_eq!(value_of(r.ui(), "Include signing keys"), "Off", "as it was");
+}
+
+// An encrypted backup asks for its passphrase to be read, a wrong one again, and its restore does not ask a second time.
+#[test]
+fn an_encrypted_backup_is_opened_once() {
+    for keys in [true, false] {
+        let (mut r, drive) = backup("backup-encrypted");
+        r.e.backup_encrypted = true;
+        r.press_row("Restore");
+        choose_drive(&mut r);
+        r.later_all();
+        assert_eq!(r.prompt.take().unwrap().0, "The backup's passphrase");
+        r.type_text("not the passphrase");
+        r.later_all();
+        assert_eq!(r.notice.as_ref().unwrap().2, ["Try again", "Cancel"]);
+        r.answer_notice("Try again");
+        r.prompt = None;
+        r.type_text(PASS);
+        r.later_all();
+        assert_eq!(value_of(r.ui(), "Performances"), "3", "read, and reviewed");
+        if !keys {
+            r.press_row("Restore signing keys");
+        }
+        r.press_row("Restore");
+        r.answer_notice("Restore");
+        assert!(r.prompt.is_none(), "the passphrase is known");
+        assert_eq!(r.e.called("system.restore"), [json!({"folder": drive.to_string_lossy(), "profile": "desktop", "settings": false, "passphrase": PASS, "keys": keys})]);
+        r.later_all();
+        assert!(says(&r, "Restart Oscairn to finish"), "{:?}", info(r.ui()));
+        // The next backup read starts without it.
+        r.press_row("Restore");
+        choose_drive(&mut r);
+        assert_eq!(r.e.called("system.restoreRead").last().unwrap().get("passphrase"), None);
+    }
+}
+
+// The passphrase that opened nothing is not kept for another backup, whose keys ask for their own.
+#[test]
+fn a_wrong_passphrase_is_forgotten_with_its_backup() {
+    let (mut r, _) = backup("backup-forgets");
+    r.e.backup_encrypted = true;
+    r.press_row("Restore");
+    choose_drive(&mut r);
+    r.later_all();
+    r.prompt = None;
+    r.type_text("not the passphrase");
+    r.later_all();
+    r.answer_notice("Cancel");
+    r.e.backup_encrypted = false;
+    r.press_row("Restore");
+    choose_drive(&mut r);
+    r.later_all();
+    r.press_row("Restore");
+    r.answer_notice("Restore");
+    assert_eq!(r.prompt.take().unwrap().0, "The backup's passphrase");
+    assert!(r.e.called("system.restore").is_empty());
+}
+
 // A job can be canceled by its row, a failure is said, a refusal too, and Back closes a level at a time.
 #[test]
 fn jobs_are_canceled_and_failures_said() {
@@ -152,7 +243,7 @@ fn jobs_are_canceled_and_failures_said() {
     r.press_row("Back up");
     choose_drive(&mut r);
     assert_eq!(r.danger_lines(), wrapped("Stop the transport first"));
-    assert_eq!(labels(r.ui()).len(), 3, "the page is usable again");
+    assert_eq!(labels(r.ui()).len(), 4, "the page is usable again");
     r.press_row("Restore");
     assert_eq!(r.c.back(), Outcome::Stay, "Back closes the chooser");
     assert_eq!(r.c.path(), ["Settings", "Backup"]);

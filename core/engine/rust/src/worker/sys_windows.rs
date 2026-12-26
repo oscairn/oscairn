@@ -409,8 +409,6 @@ pub fn die_of(number: c_int) {
 // ---- The process's setup (worker_main.cpp) ----
 
 pub fn ignore_tick_signal() {}
-#[cfg(test)]
-pub fn ignore_broken_pipes() {}
 /// No error dialog for a crash or a missing file (the engine sees the exit and restarts the worker).
 pub fn prepare() {
     // SAFETY: a plain call. SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX | SEM_NOOPENFILEERRORBOX.
@@ -547,6 +545,8 @@ fn own_memory() -> Vec<(usize, usize)> {
     }
     found
 }
+/// Linux's: nothing is locked here once the process has started.
+pub fn unlock_stack() {}
 /// plugin_host.cpp's applyMemoryPolicy: at reliability instrument and above, the memory there is now locked. What could not
 /// be done: Windows has no MCL_FUTURE and no out-of-memory order. The engine and each worker call this once at their start,
 /// so `fine_timer` is here, whatever the level.
@@ -562,16 +562,8 @@ pub fn apply_memory_policy(_: i32) -> String {
     format!("{now}future memory not locked and no out-of-memory order: Windows has neither")
 }
 
-// ---- The engine's side, for the replay (WorkerHost.cpp's on Windows) ----
+// ---- The engine's side ----
 
-#[cfg(test)]
-extern "system" {
-    fn bind(s: usize, address: *const SockaddrUn, length: c_int) -> c_int;
-    fn listen(s: usize, backlog: c_int) -> c_int;
-    fn accept(s: usize, address: *mut c_void, length: *mut c_int) -> usize;
-    fn CreateFileMappingW(file: Handle, security: *mut c_void, protection: u32, high: u32, low: u32, name: *const u16) -> Handle;
-    fn CreateEventW(security: *mut c_void, manual: i32, initial: i32, name: *const u16) -> Handle;
-}
 pub fn close_socket(socket: Socket) {
     // SAFETY: ours to close.
     unsafe { closesocket(socket) };
@@ -580,70 +572,6 @@ pub fn close_socket(socket: Socket) {
 pub fn send_descriptor(socket: Socket, handle: Fd) -> Result<(), String> {
     write_all(socket, &(handle as i64).to_ne_bytes())
 }
-/// A worker program started with the path this process listens at for it, and its connection (WorkerHost's spawn).
-#[cfg(test)]
-pub fn start_worker(program: &str) -> std::io::Result<(std::process::Child, Socket)> {
-    use std::sync::atomic::AtomicU32;
-    static MADE: AtomicU32 = AtomicU32::new(0);
-    let other = |e: String| std::io::Error::other(e);
-    let path = std::env::temp_dir().join(format!("oscairn-replay-{}-{}.sock", std::process::id(), MADE.fetch_add(1, Relaxed)));
-    let path = path.to_string_lossy().into_owned();
-    let a = address(&path).map_err(other)?;
-    let listener = new_socket().map_err(other)?;
-    // SAFETY: our socket and address.
-    if unsafe { bind(listener, &a, size_of::<SockaddrUn>() as c_int) } != 0 || unsafe { listen(listener, 4) } != 0 {
-        close_socket(listener);
-        return Err(other("cannot listen".into()));
-    }
-    let child = std::process::Command::new(program).arg(&path).spawn();
-    // SAFETY: our listener; the one connection is the child's.
-    let s = if child.is_ok() { unsafe { accept(listener, std::ptr::null_mut(), std::ptr::null_mut()) } } else { INVALID_SOCKET };
-    close_socket(listener);
-    let _ = std::fs::remove_file(&path);
-    let child = child?;
-    if s == INVALID_SOCKET {
-        return Err(other("the worker did not connect".into()));
-    }
-    Ok((child, s))
-}
-/// A page-file mapping shared with a worker, and the event of its word (the doorbell's ring, the block's done).
-#[cfg(test)]
-pub struct Mapping {
-    pub memory: *mut u8,
-    pub bytes: usize,
-    pub event: Event,
-    handle: Handle,
-}
-#[cfg(test)]
-impl Mapping {
-    pub fn new(bytes: usize) -> Mapping {
-        // SAFETY: a committed mapping of our size (PAGE_READWRITE | SEC_COMMIT), its view, an auto-reset event.
-        unsafe {
-            let handle =
-                CreateFileMappingW(-1isize as Handle, std::ptr::null_mut(), 0x04 | 0x0800_0000, (bytes as u64 >> 32) as u32, bytes as u32, std::ptr::null());
-            assert!(!handle.is_null(), "a mapping");
-            let memory = MapViewOfFile(handle, FILE_MAP_ALL_ACCESS, 0, 0, bytes);
-            assert!(!memory.is_null(), "its view");
-            let event = CreateEventW(std::ptr::null_mut(), 0, 0, std::ptr::null()) as Event;
-            Mapping { memory: memory.cast(), bytes, event, handle }
-        }
-    }
-    /// The mapping and its event passed to the worker, as the engine passes them.
-    pub fn send(&self, socket: Socket) -> Result<(), String> {
-        send_descriptor(socket, self.handle as Fd)?;
-        send_descriptor(socket, self.event as Fd)
-    }
-}
-#[cfg(test)]
-impl Drop for Mapping {
-    fn drop(&mut self) {
-        unmap(self.memory, self.bytes);
-        close_event(self.event);
-        // SAFETY: ours.
-        unsafe { CloseHandle(self.handle) };
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -26,6 +26,11 @@ authoritative.
 - **AudioUnitSDK:** Apple ([apple/AudioUnitSDK](https://github.com/apple/AudioUnitSDK), Apache-2.0). The AU base
   classes in Oscairn.component (macOS); fetched at a pinned commit with `OSCAIRN_DAW_FORMATS`, not vendored.
 
+- **Ableton Link:** Ableton AG ([Ableton/link](https://github.com/Ableton/link), GPL-2.0-or-later). The peer in
+  [core/control/rust/src/link](core/control/rust/src/link/peer.rs) is written in Rust after its source, which
+  documents the protocol: the messages, the measurement of a session's clock and the rules by which sessions
+  join. No Link source is included. Link is a trademark of Ableton AG.
+
 ## Signal processing
 
 - **Split's crossovers** ([plugins/splitters](plugins/splitters/splitters.cpp)): second-order

@@ -74,15 +74,17 @@ struct Digest {
     checked: Option<Instant>,
 }
 
+mod blocks;
 mod import;
-mod load;
+pub(crate) mod load;
 mod loading;
 mod missing;
 mod pool;
 mod prepare;
-mod sounds;
+pub(crate) mod sounds;
 pub(super) use load::in_room;
 
+pub use blocks::{BlockEntry, BlockPlace, ImportedBlock, NewBlock};
 pub use import::{Imported, PartEntry, PerformanceContents, SceneEntry};
 pub use loading::Loading;
 pub use missing::Missing;
@@ -413,7 +415,10 @@ pub(crate) fn saved_item_dependencies(document: &json::Value) -> Result<Vec<Item
 /// The load rule's pick (RFC 0052, "Which item a state gets") among the installed items of its type in assets.items'
 /// order: the step that found it, 1 to 3, with the item (its path its folder); None when none does (step 4).
 pub(crate) fn pick_item(d: &ItemDependency, types: &[crate::files::item_types::ItemType], all: &[crate::files::library::LibraryItem]) -> Option<(u8, crate::files::library::LibraryItem)> {
-    let listed = super::library::asset_items_of(types, all, &d.kind, 0).ok()?.items; // a type not known here: none
+    pick_listed(d, &super::library::asset_items_of(types, all, &d.kind, 0).ok()?.items) // a type not known here: none
+}
+/// pick_item from its type's items already listed, for a caller with many dependencies.
+pub(crate) fn pick_listed(d: &ItemDependency, listed: &[crate::files::library::LibraryItem]) -> Option<(u8, crate::files::library::LibraryItem)> {
     for step in 1..=3u8 {
         if let Some(i) = listed.iter().find(|i| match step {
             1 => i.id == d.id && i.hash == d.sha256,
@@ -1198,14 +1203,22 @@ impl Session {
                 }
                 continue;
             }
+            if t.kind == AssignmentKind::Bypass {
+                if let Some(k) = keys.get(&t.node) {
+                    assigned.push(format!(r#"{{"control":{},"kind":"bypass","node":{},"part":{}{passes}}}"#, quote(&o.control)?, quote(k)?, o.part));
+                }
+                continue;
+            }
             let here = match t.kind {
                 AssignmentKind::Control => self.macros().iter().any(|m| m.id == t.id),
                 AssignmentKind::Scene => t.id == 0 || self.scenes().iter().any(|x| x.id == t.id),
-                AssignmentKind::Panic => true,
+                AssignmentKind::Panic | AssignmentKind::Transport => true,
+                AssignmentKind::SendLevel => self.parts.iter().any(|p| p.id == t.id && p.sends.iter().any(|x| x.bus == t.param)),
                 _ => self.parts.iter().any(|p| p.id == t.id),
             };
             if here {
-                assigned.push(format!(r#"{{"control":{},"kind":{},"id":{},"part":{}{passes}}}"#, quote(&o.control)?, quote(t.kind.name())?, t.id, o.part));
+                let bus = if t.kind == AssignmentKind::SendLevel { format!(r#","bus":{}"#, t.param) } else { String::new() };
+                assigned.push(format!(r#"{{"control":{},"kind":{},"id":{}{bus},"part":{}{passes}}}"#, quote(&o.control)?, quote(t.kind.name())?, t.id, o.part));
             }
         }
         let mut unlinked = Vec::new();
@@ -1241,10 +1254,10 @@ impl Session {
         let (master_level, master_pan) = self.master();
         let dependencies = item_dependencies_json(item_dependencies)?;
         let (head, tail) = if let Some(sound) = sound {
-            let (chain, splits) = chain_splits_text(sound, &keys)?;
+            let (chain, splits, groups) = chain_splits_text(sound, &keys)?;
             let head = r#"{"format":"oscairn.sound","version":9,"info":"#;
             let tail = format!(
-                r#","libraries":{},"dependencies":{},"nodes":{},"wires":{},"part":{{"chain":{},"splits":{}}},"mappings":{},"controls":{},"assignments":{},"lock":{{"plugins":{}}}}}"#,
+                r#","libraries":{},"dependencies":{},"nodes":{},"wires":{},"part":{{"chain":{},"splits":{}{groups}}},"mappings":{},"controls":{},"assignments":{},"lock":{{"plugins":{}}}}}"#,
                 join(&named),
                 dependencies,
                 join(&nodes),
@@ -1335,7 +1348,7 @@ fn zones_text(zones: &[super::NoteZone]) -> Result<String, String> {
     let mut out = Vec::new();
     for z in zones {
         out.push(format!(
-            r#"{{"keys":[{},{}],"velocities":[{},{}],"channels":{},"transpose":{},"curve":{},"fixedVelocity":{}}}"#,
+            r#"{{"keys":[{},{}],"velocities":[{},{}],"channels":{},"transpose":{},"curve":{},"fixedVelocity":{}{}}}"#,
             z.low_key,
             z.high_key,
             numeric(z.low_velocity)?,
@@ -1343,7 +1356,8 @@ fn zones_text(zones: &[super::NoteZone]) -> Result<String, String> {
             z.channels,
             z.transpose,
             numeric(z.curve)?,
-            numeric(z.fixed_velocity)?
+            numeric(z.fixed_velocity)?,
+            super::nonzero("ports", z.ports.into())
         ));
     }
     Ok(join(&out))
@@ -1534,7 +1548,8 @@ fn asset_libraries() -> Result<BTreeMap<String, (String, String)>, String> {
     Ok(out)
 }
 
-fn chain_splits_text(p: &Part, keys: &BTreeMap<u32, String>) -> Result<(String, String), String> {
+/// A part's chain, its splits, and its groups as a member of their own, only when it has any.
+fn chain_splits_text(p: &Part, keys: &BTreeMap<u32, String>) -> Result<(String, String, String), String> {
     let chain_text = |entries: &[u32]| -> Result<String, String> {
         let mut chain = Vec::new();
         for &n in entries {
@@ -1577,12 +1592,18 @@ fn chain_splits_text(p: &Part, keys: &BTreeMap<u32, String>) -> Result<(String, 
             join(&lanes)
         ));
     }
-    Ok((chain_text(&p.chain)?, join(&splits)))
+    let mut groups = Vec::new();
+    for g in &p.groups {
+        let knobs: Vec<String> = g.knobs.iter().map(u32::to_string).collect();
+        groups.push(format!(r#"{{"id":{},"name":{},"entries":{},"knobs":{}}}"#, g.id, quote(&g.name)?, chain_text(&g.entries)?, join(&knobs)));
+    }
+    let groups = if groups.is_empty() { String::new() } else { format!(r#","groups":{}"#, join(&groups)) };
+    Ok((chain_text(&p.chain)?, join(&splits), groups))
 }
 
 /// A part's entry (writeDocument's), its chain by node key.
 fn part_text(p: &Part, keys: &BTreeMap<u32, String>) -> Result<String, String> {
-    let (chain_text, splits_text) = chain_splits_text(p, keys)?;
+    let (chain_text, splits_text, groups_text) = chain_splits_text(p, keys)?;
     let mut sends = Vec::new();
     for s in &p.sends {
         sends.push(format!(r#"{{"bus":{},"level":{}}}"#, s.bus, numeric(s.level)?));
@@ -1628,7 +1649,7 @@ fn part_text(p: &Part, keys: &BTreeMap<u32, String>) -> Result<String, String> {
         )
     };
     Ok(format!(
-        r#"{{"id":{},"name":{},"input":{{"kind":"{kind}","port":{},"zones":{},"devices":{},"maxNotes":{},"reserve":{},"priority":{},"receive":{}}},"chain":{},"splits":{},"output":{},"level":{},"pan":{},"mute":{},"solo":{},"bus":{},"sends":{},"midiOut":{{"devices":{},"channel":{}}},"key":{},"from":{}}}"#,
+        r#"{{"id":{},"name":{},"input":{{"kind":"{kind}","port":{},"zones":{},"devices":{},"maxNotes":{},"reserve":{},"priority":{},"receive":{}{}}},"chain":{},"splits":{}{},"output":{},"level":{},"pan":{},"mute":{},"solo":{},"bus":{},"sends":{},"midiOut":{{"devices":{},"channel":{}}},"key":{},"from":{}}}"#,
         p.id,
         quote(&p.name)?,
         i.port,
@@ -1638,8 +1659,10 @@ fn part_text(p: &Part, keys: &BTreeMap<u32, String>) -> Result<String, String> {
         i.reserve,
         i.priority,
         super::pedals_json(i.pedals, i.functions),
+        super::nonzero("part", i.part),
         chain_text,
         splits_text,
+        groups_text,
         p.output,
         numeric(p.level)?,
         numeric(p.pan)?,
@@ -1734,7 +1757,7 @@ mod tests {
 
     #[test]
     fn digests_are_the_ones_the_cpp_writes() {
-        // Pinned: the replays mask a files answer's hashes, so these values are what holds a lock's digests and a saved
+        // Pinned: these values are what holds a lock's digests and a saved
         // Performance's hash to package.cpp's bundleDigest and library.cpp's contentHash.
         let root = std::env::temp_dir().join(format!("oscairn-hashes-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);

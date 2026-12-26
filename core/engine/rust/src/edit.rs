@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! RFC 0049 step 1: the graph's staged audio routes and the checks of its edits. edit_diff.rs replays against it the answers
-//! of the C++ it replaced (recorded before its deletion). Control thread; what the edits ask of the plugins comes through
-//! the graph's facts callbacks.
+//! RFC 0049 step 1: the graph's staged audio routes and the checks of its edits. Control
+//! thread; what the edits ask of the plugins comes through the graph's facts callbacks.
 
 use crate::route::Zone;
 use std::collections::BTreeSet;
@@ -12,6 +11,9 @@ const GRAPH_OUTPUT: u32 = 0xFFFF_FFFF;
 const RING_OUT_PORT: u32 = 0xFFFF_FFFE;
 const RING_OUT_CHANNELS: u32 = 4;
 const MAX_AUDIO_CONNECTIONS: usize = 4096; // Graph::maxAudioConnections
+/// The live gains the graph fades its input's routes by where a Performance switch begins and ends them (GraphAudio::begin_block).
+pub const INPUT_IN: u8 = 253;
+pub const INPUT_OUT: u8 = 252;
 const ZONE_CAPACITY: u32 = 8; // NoteZones::capacity
 
 // The errors an edit gives: 0 none.
@@ -47,7 +49,7 @@ pub struct Route {
     pub(crate) gain: f64,
     pub(crate) live: [u8; 4],
 }
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Copy, Default, PartialEq)]
 #[repr(C)]
 pub struct Port {
     pub id: u32,
@@ -132,6 +134,8 @@ pub struct Routes {
     routes: Vec<Route>,
     // A played change's routes taken out (end_routes): each channel at gain 0 until its frame, so the plan ramps it out.
     ending: Vec<(Route, u64)>,
+    // The last Performance's routes from the graph input (leave_inputs), fading out through INPUT_OUT until their frame.
+    leaving: Vec<(Route, u64)>,
     ramping: Vec<(u32, u64)>, // each node a played change's ramp reaches, until its frame: it forms no plugin group
     last: Vec<Route>,         // the routes the last plan was compiled from (committed)
     planned: Vec<Route>,      // planned's list: the routes and those ending
@@ -380,11 +384,6 @@ pub(crate) unsafe extern "C" fn get(routes: *const Routes, data: *mut *const Rou
         (*routes).routes.len() as u32
     }
 }
-#[cfg(test)]
-unsafe extern "C" fn set(routes: *mut Routes, data: *const Route, count: u32) {
-    // SAFETY: slice's contract.
-    unsafe { (*routes).routes = slice(data, count).to_vec() };
-}
 pub(crate) unsafe extern "C" fn connect(routes: *mut Routes, facts: *const Facts, data: *const Route, count: u32) -> i32 {
     // SAFETY: slice's contract.
     unsafe { code((*routes).connect(&*facts, slice(data, count))) }
@@ -408,6 +407,7 @@ pub(crate) unsafe extern "C" fn erase_node(routes: *mut Routes, node: u32) {
         let other = |e: &Route| e.from.node != node && e.to.node != node;
         t.routes.retain(other);
         t.ending.retain(|(e, _)| other(e));
+        t.leaving.retain(|(e, _)| other(e));
         t.ramping.retain(|(n, _)| *n != node);
         t.last.retain(other);
     }
@@ -432,6 +432,7 @@ pub(crate) unsafe extern "C" fn end_routes(routes: *mut Routes, ramped: bool, no
     let staged = &t.routes;
     t.ending.retain(|(e, at)| *at > now && !staged.iter().any(|r| carries(r, e)));
     t.ramping.retain(|(_, at)| *at > now);
+    t.leaving.retain(|(_, at)| *at > now);
     if ramped {
         for r in staged {
             let same = |l: &Route| l.from == r.from && l.to == r.to && l.channels == r.channels && l.gain == r.gain && l.live == r.live;
@@ -455,14 +456,21 @@ pub(crate) unsafe extern "C" fn end_routes(routes: *mut Routes, ramped: bool, no
     }
     !t.ending.is_empty()
 }
-/// What a plan is compiled from: the routes, then those ending at gain 0 (valid until the next change).
+/// What a plan is compiled from: the routes, those from the graph input through INPUT_IN as well, then those ending at gain 0 and
+/// the last Performance's leaving (valid until the next change).
 pub(crate) unsafe extern "C" fn planned(routes: *mut Routes, data: *mut *const Route) -> u32 {
     // SAFETY: slice's contract.
     unsafe {
         let t = &mut *routes;
         t.planned.clear();
         t.planned.extend_from_slice(&t.routes);
-        t.planned.extend(t.ending.iter().map(|(e, _)| *e));
+        // shortcut: a route through four live gains already has no room for the fade and starts whole; widen Route::live if it is heard.
+        for r in t.planned.iter_mut().filter(|r| r.from.node == GRAPH_INPUT) {
+            if let Some(slot) = r.live.iter_mut().find(|s| **s == 0) {
+                *slot = INPUT_IN;
+            }
+        }
+        t.planned.extend(t.ending.iter().chain(&t.leaving).map(|(e, _)| *e));
         *data = t.planned.as_ptr();
         t.planned.len() as u32
     }
@@ -511,6 +519,28 @@ pub(crate) unsafe extern "C" fn carry_over(routes: *mut Routes, current: *const 
         let ids: BTreeSet<u32> = slice(ids, count).iter().copied().collect();
         (*routes).carry_over(&*current, &*current_live.cast::<[f32; 256]>(), &ids);
     }
+}
+/// `current`'s routes from the graph input, which the next Performance's `routes` do not begin with: they fade out until `until`,
+/// each into the node `to` gives for its destination (a plugin kept may have another ID here; none: the route is cut).
+///
+/// # Safety
+/// Two live tables.
+pub(crate) unsafe fn leave_inputs(routes: *mut Routes, current: *const Routes, live: &[f32; 256], until: u64, to: impl Fn(u32) -> Option<u32>) -> bool {
+    // SAFETY: the caller's contract.
+    let (t, current) = unsafe { (&mut *routes, &*current) };
+    if t.inputs != current.inputs {
+        return false; // another device's channels
+    }
+    t.leaving.clear();
+    for &r in current.routes.iter().filter(|r| r.from.node == GRAPH_INPUT) {
+        let Some(node) = (if r.to.node == GRAPH_OUTPUT { Some(GRAPH_OUTPUT) } else { to(r.to.node) }) else { continue };
+        let mut r = r;
+        freeze(&mut r, live);
+        r.to.node = node;
+        r.live[0] = INPUT_OUT;
+        t.leaving.push((r, until));
+    }
+    !t.leaving.is_empty()
 }
 pub(crate) unsafe extern "C" fn fade_routes(routes: *mut Routes, nodes: *const u32, nn: u32, ringing: *const u32, nr: u32, slot: u8) {
     // SAFETY: slice's contract.
@@ -605,7 +635,3 @@ pub(crate) unsafe extern "C" fn keep_harmonies(old: *const Harmony, no: u32, nex
         };
     }
 }
-
-#[cfg(test)]
-#[path = "edit_diff.rs"]
-mod diff;

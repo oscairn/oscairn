@@ -282,31 +282,32 @@ fn a_midi_clock_and_a_refusal_are_said() {
     assert!(note.contains("between 1 and 1000"), "{note}");
 }
 
-// The bar's tempo opens it, by a tap on the figure and as the last stop of the bar's cursor.
+// The bar's tempo opens it, by a tap on the figure and as the bar cursor's stop before quick settings.
 #[test]
 fn the_bars_tempo_opens_it_by_touch_and_by_the_cursor() {
     let (mut f, _held) = play("tempo-bar");
     let ui = f.screen.ui.clone_strong();
     f.screen.resize(1280, 720);
     let bar = ui.global::<Bar>();
-    // The last stop, `back` stops before it: on the tempo, or on which action (More: none of them).
+    // The stop before quick settings, the last, or `back` stops before that: on the tempo, or on which action (More: none of them).
     let stop = |ui: &Shell, back: i32| {
         shell::act(Action::Move { pane: Some(2), by: 1 });
         shell::act(Action::End(1));
-        shell::act(Action::Move { pane: None, by: -back });
+        shell::act(Action::Move { pane: None, by: -back - 1 });
         let bar = ui.global::<Bar>();
         let on = (bar.get_tempo_cursor(), bar.get_more_cursor(), bar.get_actions().iter().position(|a| a.cursor));
-        shell::act(Action::Move { pane: None, by: back + 1 }); // past the last leaves the bar
+        shell::act(Action::Move { pane: None, by: back + 2 }); // past the last leaves the bar
         on
     };
     let last = stop(&ui, 0);
-    assert!(!last.0 && (last.1 || last.2.is_some()), "no tempo is known: the last stop is an action's");
+    assert!(!last.0 && (last.1 || last.2.is_some()), "no tempo is known: that stop is an action's");
     transport(&mut f, 120.0, "internal");
-    assert_eq!(stop(&ui, 0), (true, false, None), "the last stop");
+    assert_eq!(stop(&ui, 0), (true, false, None), "the tempo's");
     assert_eq!(stop(&ui, 1), last, "the actions keep theirs");
     assert!(!bar.get_tempo_cursor());
     shell::act(Action::Move { pane: Some(2), by: 1 });
     shell::act(Action::End(1));
+    shell::act(Action::Move { pane: None, by: -1 });
     shell::act(Action::Confirm(None));
     assert!(state(&f).get_open() && !bar.get_tempo_cursor());
     shell::act(Action::Cancel(None));

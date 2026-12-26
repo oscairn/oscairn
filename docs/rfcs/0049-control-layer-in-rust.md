@@ -44,10 +44,14 @@ Checked when built and tested; the sections below say how.
   What the C++-only tests alone checked is a Rust test in the crate it is about, run by CTest (`control-rust`, `control-rust-timing`,
   `control-rust-in-workers`, `-hosts` and `-chain`, `engine-core-cargo`, `audio-rust`, `engine-shell-rust`, `clap-host-*-rust`). The Rust has
   sanitizer builds of its own (`OSCAIRN_RUST_SANITIZER`, CI's `rust sanitizer` jobs). The C++'s outputs are kept as records
-  (`core/test-support/recorded.rs`, `core/control/tests/vectors`, `core/engine/tests`), which every system replays. The C++ that
+  (`core/test-support/recorded.rs`), which every system replays; the recorded vectors, digests and transcripts
+  of the engine core, plugin worker, CLAP host and control layer, with their replays, went after it (#913). The C++ that
   stays is plugins, the tests' fixture plugins and the C entry of the plugin worker.
 
 ## Problem
+
+This section and the ones down to "Decided" are the plan as written before the work. The C++ they name (`core/control`,
+its tests and build options) was deleted in step 5 and is kept here as the record of what was ported.
 
 `core/control` is the last large C++ layer between the Rust engine core and CLAP host below it and
 the Rust UI above it: 26,186 lines of C++ (`src`, `include`) and 22,374 lines of tests
@@ -315,7 +319,7 @@ checks is gone (`RemoteControl`); each drop is named in its PR.
 ## Replacements for the third-party C
 
 - **JSON (sheredom):** the JSON-RPC envelope reads requests with its own small parser
-  (`core/control/rust/src/json.rs`), not `serde_json` (decided in step 4's first PR, #566). It
+  (`core/layout/rust/src/json.rs`, shared with the layout reader), not `serde_json` (decided in step 4's first PR, #566). It
   accepts exactly what `jsonPreflight` and sheredom's strict parser accept, keeps every member of
   an object in order so a key given twice is seen and refused, and keeps a number's text, so an ID
   is echoed as written. `serde_json`'s `Value` keeps only the last of two keys and rewrites numbers.
@@ -353,9 +357,11 @@ These are the C++ rules (README "Threads and failures"), written down for the Ru
   denies `unwrap`, `expect`, indexing and `panic!` in audio-thread modules. Telemetry stays
   per-field atomics, as now.
 - **Control thread**: one owner. `Session` is `Send`, not `Sync`. It is the CLAP main thread for
-  in-process plugins, which bind to the first thread that controls them. The release profile is
-  `panic = "abort"`, so a panic on the control thread ends the engine and its audio: the control
-  crate gets the same lints, and every failure is a `Result` that becomes the same JSON-RPC error
+  in-process plugins, which bind to the first thread that controls them. A panic on the control
+  thread ends the engine and its audio (the engine is built to unwind only for its audio callback,
+  where a panic costs one block, silent, and lets go of every note; its panic hook aborts for any
+  other thread, and the plugin workers are built with `panic = "abort"`): the control crate gets
+  the same lints, and every failure is a `Result` that becomes the same JSON-RPC error
   as today. Nothing a tick asks a worker may escape `service()` (learning "switch stress: hosts
   connection lost").
 - **Job threads** (installs, repository lists, version moves): own their data, report through

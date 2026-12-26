@@ -385,7 +385,6 @@ fn rescan(tabs: bool) -> Res {
 fn a_rescan_in_the_worker_reaches_the_engine() -> Res {
     rescan(false)
 }
-/// Apart from the recorded transcripts (tools/worker-host-vectors.sh), which the C++ made before a plugin could declare tabs.
 #[test]
 #[ignore = "CTest's control-rust-timing runs it"]
 fn declared_tabs_and_icons_cross_the_worker_and_outlive_it() -> Res {
@@ -500,6 +499,7 @@ fn the_render_mode_reaches_the_plugin() -> Res {
     place("", 0);
     let log = home.0.join("render-mode");
     fixture_env("KICK_FIXTURE_RENDER_LOG", log.to_str());
+    fixture_env("OSCAIRN_PLUGIN_WRITES", home.0.to_str());
     let told = |in_worker: bool, offline: bool| -> Res<String> {
         let _ = std::fs::remove_file(&log);
         let _plugin = if in_worker { remote(&worker, &fixture, "org.kick.test.effect", 48000.0, 64, offline)? } else { local(&fixture, "org.kick.test.effect", 48000.0, 64, offline)? };
@@ -524,7 +524,7 @@ fn the_render_mode_reaches_the_plugin() -> Res {
 fn library_root_answers_a_plugin_in_a_worker_as_in_the_engine() -> Res {
     let Some([worker, fixture]) = fixtures(["OSCAIRN_VERSIONS_WORKER", "OSCAIRN_TEST_FIXTURE_V1"]) else { return Ok(()) };
     let home = Home::new("library-root")?;
-    std::env::set_var("OSCAIRN_DATA_HOME", home.0.join("data")); // the folder the recorded transcripts name
+    std::env::set_var("OSCAIRN_DATA_HOME", home.0.join("data"));
     place("", 0);
     oscairn_engine_core::set_answer(oscairn_control::asset_store::answer);
     // An installed library: its folder under AssetLibraries, one folder a version (the data folder's layout).

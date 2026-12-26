@@ -61,14 +61,14 @@ pub fn from_key(text: &str) -> Option<Action> {
 }
 
 /// The panel's navigation as the engine counts it (`controllers.get`'s `navigation`): totals since
-/// the engine started, by key (`move`, `move:N`, `step`, `confirm[:N]`, `cancel[:N]`, `apps`, `bank`, `number:N`,
+/// the engine started, by key (`move`, `move:N`, `step`, `confirm[:N]`, `cancel[:N]`, `apps`, `library`, `bank`, `number:N`,
 /// `release`).
 /// The first read sets the baseline; each later one gives the actions since the last, and apart the steps (DEC and INC),
-/// for `take_steps`, the presses of a button that opens the app switcher, for `take_apps`, the numbered buttons, for
+/// for `take_steps`, the presses of a button that opens the app switcher, for `take_apps`, those of one that goes to the Library and back, for `take_library`, the numbered buttons, for
 /// `take_recalls`, TEMPO's (`tempo`, and `tempoAt`, when the last was), for `take_tempo`, and SHIFT with WRITE (`reload`),
 /// for `take_reload`; and whether a control that confirmed was let go, for `take_release`.
 #[derive(Default)]
-pub struct Totals(Option<HashMap<String, i64>>, i32, bool, Vec<Recall>, Option<(i64, f64)>, bool, bool);
+pub struct Totals(Option<HashMap<String, i64>>, i32, bool, Vec<Recall>, Option<(i64, f64)>, bool, bool, bool);
 
 /// The device's buttons that call up a Performance (#21): BANK, and a numbered button from 1.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -94,6 +94,7 @@ impl Totals {
                 "step" => self.1 = (i64::from(self.1) + delta).clamp(-1000, 1000) as i32,
                 "release" => self.6 = true,
                 "apps" if delta > 0 => self.2 ^= delta % 2 == 1, // each press opens it or puts it away
+                "library" if delta > 0 => self.7 ^= delta % 2 == 1, // each press goes there or back
                 "tempo" if delta > 0 => self.4 = Some((delta, navigation["tempoAt"].as_f64().unwrap_or(0.))),
                 "reload" if delta > 0 => self.5 = true,
                 // A count gone back (an engine started again) is nothing to press.
@@ -123,6 +124,11 @@ impl Totals {
     /// The app switcher is to be opened, or put away, by the presses read since the last time, taken.
     pub fn take_apps(&mut self) -> bool {
         std::mem::take(&mut self.2)
+    }
+
+    /// The Library is to be gone to, or left for the Performance, by the presses read since the last time, taken.
+    pub fn take_library(&mut self) -> bool {
+        std::mem::take(&mut self.7)
     }
 
     /// Whether a control that confirmed was let go since the last time, taken.
@@ -290,6 +296,12 @@ mod tests {
         assert!(t.read(&json!({"apps": 6})).is_empty() && t.take_apps() && !t.take_apps(), "taken once");
         assert!(t.read(&json!({"apps": 8})).is_empty() && !t.take_apps(), "opened and put away between two reads");
         assert!(t.read(&json!({"apps": 1})).is_empty() && !t.take_apps());
+        // The Library's button the same way.
+        t.forget();
+        assert!(t.read(&json!({"library": 5})).is_empty() && !t.take_library(), "a baseline");
+        assert!(t.read(&json!({"library": 6})).is_empty() && t.take_library() && !t.take_library(), "taken once");
+        assert!(t.read(&json!({"library": 8})).is_empty() && !t.take_library(), "there and back between two reads");
+        assert!(t.read(&json!({"library": 1})).is_empty() && !t.take_library());
         // DEC and INC: their own total, apart from the moves.
         t.forget();
         assert!(t.read(&json!({"move": 99, "step": 5})).is_empty() && t.take_steps() == 0, "a baseline");

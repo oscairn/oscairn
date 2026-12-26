@@ -51,6 +51,9 @@ pub fn apply(home: &Path, config: Option<&Path>) -> Option<Applied> {
     for key in a.units("Keys") {
         a.beside(&key, &home.join("Keys"), &mut out.notes);
     }
+    if fs::symlink_metadata(stage.join(WANTED)).is_ok() {
+        note(rename(&stage.join(WANTED), &home.join(WANTED)), &mut out.notes);
+    }
     out.packs = a.units("assets/samples");
     out.waveforms = a.units("assets/waveforms");
     sync_all();

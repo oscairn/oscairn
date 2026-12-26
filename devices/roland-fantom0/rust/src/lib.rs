@@ -11,6 +11,11 @@ pub const MAX_LONG: u32 = 1 << 20;
 /// The longest frame the search can place itself on (BmcLink.h's `BmcLinkParser::lookahead`).
 pub const LOOKAHEAD: usize = 4096;
 
+/// A reader's thread. 512 KiB of stack in place of Rust's 2 MiB: the engine's memory is locked, each stack whole (RFC 0025).
+fn reader_thread(run: impl FnOnce() + Send + 'static) -> std::thread::JoinHandle<()> {
+    std::thread::Builder::new().stack_size(512 << 10).spawn(run).expect("a reader's thread starts") // as thread::spawn
+}
+
 /// One frame's header, as it came (BmcLink.h's `BmcFrame`): a short frame is all of it, a long frame's
 /// payload follows and is not kept.
 #[derive(Clone, Copy, Default)]
@@ -483,6 +488,8 @@ pub enum Action {
     Apps,
     Number,
     Bank,
+    /// Goes to the Library, or from it back to the Performance.
+    Library,
 }
 
 /// A navigation (physical_controls.h's `Navigation`).
@@ -1160,8 +1167,8 @@ impl PanelMap {
                 let mut nav = Navigation { action: Action::Move, pane: -1, steps: 1 };
                 let action = text(n.member("action"), "a navigate's action")?;
                 require(
-                    action == "move" || action == "confirm" || action == "cancel" || action == "step" || action == "apps" || action == "number" || action == "bank",
-                    "a navigate's action is move, confirm, cancel, step, apps, number or bank".into(),
+                    action == "move" || action == "confirm" || action == "cancel" || action == "step" || action == "apps" || action == "number" || action == "bank" || action == "library",
+                    "a navigate's action is move, confirm, cancel, step, apps, number, bank or library".into(),
                 )?;
                 nav.action = if action == "move" {
                     Action::Move
@@ -1175,6 +1182,8 @@ impl PanelMap {
                     Action::Number
                 } else if action == "bank" {
                     Action::Bank
+                } else if action == "library" {
+                    Action::Library
                 } else {
                     Action::Cancel
                 };

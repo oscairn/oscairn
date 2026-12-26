@@ -66,7 +66,6 @@ extern "C" {
 }
 #[cfg(target_os = "linux")]
 extern "C" {
-    static environ: *const *const c_char;
     fn strerror(n: c_int) -> *const c_char;
     fn posix_fallocate(fd: c_int, offset: i64, length: i64) -> c_int;
     fn dlsym(handle: *mut c_void, name: *const c_char) -> *mut c_void;
@@ -102,6 +101,7 @@ fn children() -> super::Held<'static, BTreeSet<Pid>> {
 /// of the process left inheritable (a popen's pipe) kept open in a worker
 /// for its life would hold that pipe or socket open after its owner closed it. Its arguments: "3", the policy's memory
 /// limit (an address-space backstop on Linux) and its slot; then, unless `user` is 0, the user it becomes and its folder.
+/// On Linux its environment is only what a plugin's process needs (isolated::environment).
 /// `capture`: its output is a pipe, whose read end is given back; else it is the engine's.
 pub fn spawn(program: &str, limit: &str, slot: &str, user: u32, folder: &std::path::Path, capture: bool) -> Result<(Socket, Pid, Option<std::io::PipeReader>), String> {
     let fail = || format!("Cannot start plugin worker {program}");
@@ -112,6 +112,12 @@ pub fn spawn(program: &str, limit: &str, slot: &str, user: u32, folder: &std::pa
     if user != 0 {
         (argv[4], argv[5]) = (own[0].as_ptr(), own[1].as_ptr());
     }
+    #[cfg(target_os = "linux")]
+    let kept: Vec<CString> = oscairn_clap_host::isolated::environment()
+        .filter_map(|(name, value)| CString::new([name.as_encoded_bytes(), b"=", value.as_encoded_bytes()].concat()).ok())
+        .collect();
+    #[cfg(target_os = "linux")]
+    let environment: Vec<*const c_char> = kept.iter().map(|v| v.as_ptr()).chain([std::ptr::null()]).collect();
     let _held = descriptors();
     let mut pair = [-1; 2];
     // SAFETY: AF_UNIX, SOCK_STREAM, our pair; then F_SETFD FD_CLOEXEC on each, and on macOS SO_NOSIGPIPE.
@@ -161,6 +167,8 @@ pub fn spawn(program: &str, limit: &str, slot: &str, user: u32, folder: &std::pa
                 closefrom(a, 4);
             }
         }
+        #[cfg(target_os = "linux")]
+        let environ = environment.as_ptr();
         let n = posix_spawn(&mut pid, path.as_ptr(), a, t, argv.as_ptr(), environ);
         posix_spawnattr_destroy(t);
         posix_spawn_file_actions_destroy(a);
@@ -174,9 +182,10 @@ pub fn spawn(program: &str, limit: &str, slot: &str, user: u32, folder: &std::pa
     children().insert(pid);
     Ok((pair[0], pid, from))
 }
-/// The user the next worker runs as and the folder that is its own: a root engine's (Linux) a user apart from the engine's
-/// and from the other workers', its folder made here, no one else's to open, and in one of root's, so that the worker cannot
-/// put a link to another folder in its place; else 0, the engine's own, and `folder` as named, which the first record makes.
+/// The user the next worker runs as and the folder that is its own. On Linux the folder is made here, no one else's to open,
+/// in one of the engine's that the worker cannot write to, so that it cannot put a link to another folder in its place; the
+/// user is, of a root engine, one apart from the engine's and from the other workers', else the engine's own. Elsewhere 0, for
+/// the engine's, and `folder` as named, which the first record makes.
 /// shortcut: a user is given again after 378 workers, so two alive that far apart share one; count those in use if a device
 /// ever runs that many.
 pub fn worker_user(folder: std::path::PathBuf) -> Result<(u32, std::path::PathBuf), String> {
@@ -188,18 +197,18 @@ pub fn worker_user(folder: std::path::PathBuf) -> Result<(u32, std::path::PathBu
         }
         static WORKERS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
         // SAFETY: no arguments.
-        if unsafe { geteuid() } == 0 {
-            let users = oscairn_clap_host::isolated::PLUGIN_USERS;
-            let user = users.start + WORKERS.fetch_add(1, std::sync::atomic::Ordering::Relaxed) % users.len() as u32;
-            let own = folder.join("own");
-            let make = |f: &std::path::Path| std::fs::DirBuilder::new().mode(0o700).create(f); // one taken is refused, never used
-            let made = make(&folder)
-                .and_then(|()| std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(0o711))) // the worker passes through
-                .and_then(|()| make(&own))
-                .and_then(|()| chown(&own, Some(user), Some(user)));
-            return made.map(|()| (user, own)).map_err(|e| format!("Cannot make a plugin worker's folder: {e}"));
-        }
+        let engine = unsafe { geteuid() };
+        let users = oscairn_clap_host::isolated::PLUGIN_USERS;
+        let user = if engine == 0 { users.start + WORKERS.fetch_add(1, std::sync::atomic::Ordering::Relaxed) % users.len() as u32 } else { engine };
+        let own = folder.join("own");
+        let make = |f: &std::path::Path| std::fs::DirBuilder::new().mode(0o700).create(f); // one taken is refused, never used
+        let made = make(&folder)
+            .and_then(|()| std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(0o711))) // the worker passes through
+            .and_then(|()| make(&own))
+            .and_then(|()| if engine == 0 { chown(&own, Some(user), Some(user)) } else { Ok(()) });
+        made.map(|()| (user, own)).map_err(|e| format!("Cannot make a plugin worker's folder: {e}"))
     }
+    #[cfg(not(target_os = "linux"))]
     Ok((0, folder))
 }
 /// SO_RCVTIMEO and SO_SNDTIMEO in seconds.

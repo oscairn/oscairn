@@ -19,8 +19,20 @@ use std::time::Duration;
 /// `note_zone.h`'s `maxSources`: ports are numbered from 1 to one below it.
 const MAX_SOURCES: u8 = 64;
 
-type Outputs = Arc<Mutex<Vec<(u8, MidiOutput)>>>;
-fn lock(outputs: &Outputs) -> MutexGuard<'_, Vec<(u8, MidiOutput)>> {
+/// A port open.
+struct Open<T> {
+    info: MidiPortInfo,
+    source: u8, // its number
+    port: T,
+}
+/// The ports open, put in the order of `ports`.
+fn listed<T>(open: &mut [Open<T>], ports: &[MidiPortInfo]) -> Vec<MidiEndpoint> {
+    open.sort_by_key(|port| ports.iter().position(|info| *info == port.info));
+    open.iter().map(|port| endpoint(port.source, port.info.name.clone())).collect()
+}
+
+type Outputs = Arc<Mutex<Vec<Open<MidiOutput>>>>;
+fn lock(outputs: &Outputs) -> MutexGuard<'_, Vec<Open<MidiOutput>>> {
     outputs.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
@@ -45,7 +57,7 @@ pub(super) struct Midi {
     pub output_names: Vec<String>,
     #[cfg(target_os = "linux")]
     raw: Option<Raw>,
-    inputs: Vec<MidiInput>,
+    inputs: Vec<Open<MidiInput>>,
     input_numbers: BTreeMap<String, u8>, // by identifier: a device keeps its number while the engine runs
     output_numbers: BTreeMap<String, u8>,
     outputs: Outputs,
@@ -57,8 +69,8 @@ pub(super) struct Midi {
 #[cfg(target_os = "linux")]
 #[derive(Default)]
 struct Raw {
-    reader: Option<RawMidiReader>,
-    changed: Arc<AtomicBool>, // devices came or went: all are to be opened again
+    watcher: Option<RawMidiReader>, // of no device: which there are
+    changed: Arc<AtomicBool>,       // devices came or went
 }
 
 /// The number of the port `identifier`: the one it has, else the lowest free. With every one given, that of a port not
@@ -88,7 +100,7 @@ impl Midi {
         let (outputs, stopping) = (Outputs::default(), Arc::<AtomicBool>::default());
         let sender = {
             let (shared, outputs, stopping) = (shared.clone(), outputs.clone(), stopping.clone());
-            std::thread::Builder::new().name("oscairn-midi-out".into()).spawn(move || send(&shared, &outputs, &stopping))
+            std::thread::Builder::new().name("oscairn-midi-out".into()).stack_size(512 << 10).spawn(move || send(&shared, &outputs, &stopping))
         }
         .map_err(|e| format!("the MIDI output thread did not start: {e}"))?;
         let (mut input_numbers, output_numbers) = Default::default();
@@ -131,12 +143,88 @@ impl Midi {
         false
     }
 
-    /// Every input of `backend` (none: no port) opened again: those that did, then the keyboard's.
-    pub fn open_inputs(&mut self, backend: Option<&Backend>) -> Vec<MidiEndpoint> {
-        let mut endpoints = self.open_ports(backend);
+    /// The inputs brought to those of `backend` now (none: no port), then the keyboard's. A port that is there and still connected is
+    /// not touched, so no message from it is lost. With them, the numbers of the ports that were opened again: a device pulled out
+    /// and put back since the last look, which let go of nothing.
+    pub fn open_inputs(&mut self, backend: Option<&Backend>) -> (Vec<MidiEndpoint>, Vec<u8>) {
+        let mut inputs = std::mem::take(&mut self.inputs);
+        #[cfg(target_os = "linux")]
+        let raw = self.raw.is_some();
+        #[cfg(not(target_os = "linux"))]
+        let raw = false;
+        let ports = if raw { self.raw_ports() } else { backend.map(|backend| backend.midi_ports(true)).unwrap_or_default() };
+        let connected = |input: &Open<MidiInput>| match &input.port {
+            #[cfg(target_os = "linux")]
+            MidiInput::Raw(_, ended) => !ended.load(Relaxed),
+            _ => backend.is_some_and(|backend| backend.midi_connected(&input.info.identifier, true)),
+        };
+        let gone: Vec<_> = inputs.extract_if(.., |input| !ports.contains(&input.info) || !connected(input)).collect();
+        let again = gone.iter().filter(|input| ports.iter().any(|port| port.identifier == input.info.identifier)).map(|input| input.source).collect();
+        drop(gone); // each waits for its message in progress
+        for port in &ports {
+            if inputs.iter().any(|input| input.info == *port) {
+                continue;
+            }
+            let Some(source) = self.input_number(&port.identifier, &ports) else { continue };
+            match self.open_input(backend, port, source) {
+                Ok(input) => inputs.push(Open { info: port.clone(), source, port: input }),
+                Err(e) => eprintln!("oscairn: the MIDI input {} did not open: {e}", port.name),
+            }
+        }
+        let mut endpoints = listed(&mut inputs, &ports);
+        eprintln!("oscairn: {} MIDI inputs open{}", endpoints.len(), if raw { " (ALSA raw MIDI)" } else { "" });
+        self.inputs = inputs;
         endpoints.extend(self.keyboard.iter().map(|(port, source)| endpoint(*source, port.name.clone())));
         self.sources = endpoints.iter().map(|e| e.source).collect();
-        endpoints
+        (endpoints, again)
+    }
+
+    fn open_input(&self, backend: Option<&Backend>, port: &MidiPortInfo, source: u8) -> Result<MidiInput, String> {
+        let incoming = self.incoming.clone();
+        #[cfg(target_os = "linux")]
+        if let Some(raw) = &self.raw {
+            let device = open_raw_midi(&port.identifier).ok_or("another program may have it")?;
+            let (ended, changed) = (Arc::<AtomicBool>::default(), raw.changed.clone());
+            let end = ended.clone();
+            // A thread for each device, which one coming or going leaves alone; which there are is the watcher's.
+            let reader = RawMidiReader::new(
+                vec![device],
+                move |_, bytes| incoming.take(source, bytes),
+                Vec::new(),
+                Vec::new,
+                move || {
+                    end.store(true, Relaxed);
+                    changed.store(true, Relaxed);
+                },
+                Duration::from_secs(1),
+            );
+            return reader.map(|reader| MidiInput::Raw(reader, ended)).map_err(|e| e.to_string());
+        }
+        backend.ok_or("no MIDI")?.open_midi_input(&port.identifier, Arc::new(move |bytes| incoming.take(source, bytes)))
+    }
+
+    /// The raw MIDI inputs there now, and a thread that tells once these are no longer all of them.
+    #[cfg(target_os = "linux")]
+    fn raw_ports(&mut self) -> Vec<MidiPortInfo> {
+        let ports: Vec<_> = raw_midi_ports().into_iter().map(|p| MidiPortInfo { identifier: p.identifier, name: p.name }).collect();
+        if let Some(raw) = &mut self.raw {
+            let changed = raw.changed.clone();
+            raw.watcher = RawMidiReader::new(
+                Vec::new(),
+                |_, _| {},
+                ports.iter().map(|port| port.identifier.clone()).collect(),
+                || raw_midi_ports().into_iter().map(|port| port.identifier).collect(),
+                move || changed.store(true, Relaxed),
+                Duration::from_secs(1),
+            )
+            .map_err(|e| eprintln!("oscairn: new raw MIDI inputs will not be noticed: {e}"))
+            .ok();
+        }
+        ports
+    }
+    #[cfg(not(target_os = "linux"))]
+    fn raw_ports(&mut self) -> Vec<MidiPortInfo> {
+        Vec::new()
     }
 
     /// The number of an input, `present` those there now; the keyboard's are always there.
@@ -145,91 +233,34 @@ impl Midi {
         number(&mut self.input_numbers, identifier, Some(&present))
     }
 
-    #[cfg(target_os = "linux")]
-    fn open_raw_ports(&mut self) -> Vec<MidiEndpoint> {
-        if let Some(raw) = &mut self.raw {
-            raw.reader = None; // its thread stopped and the devices closed, before they are opened again
-        }
-        let ports: Vec<_> = raw_midi_ports().into_iter().map(|p| MidiPortInfo { identifier: p.identifier, name: p.name }).collect();
-        let (mut endpoints, mut opened) = (Vec::new(), Vec::new());
-        for port in &ports {
-            let Some(source) = self.input_number(&port.identifier, &ports) else { continue };
-            let Some(input) = open_raw_midi(&port.identifier) else { continue }; // not while another program has it
-            opened.push(input);
-            endpoints.push(endpoint(source, port.name.clone()));
-        }
-        let (incoming, sources) = (self.incoming.clone(), endpoints.iter().map(|e| e.source).collect::<Vec<_>>());
-        let Some(raw) = &mut self.raw else { return endpoints };
-        let changed = raw.changed.clone();
-        let reader = RawMidiReader::new(
-            opened,
-            move |input, bytes| {
-                if let Some(&source) = sources.get(input) {
-                    incoming.take(source, bytes);
-                }
-            },
-            ports.into_iter().map(|port| port.identifier).collect(),
-            || raw_midi_ports().into_iter().map(|port| port.identifier).collect(),
-            move || changed.store(true, Relaxed),
-            Duration::from_secs(1),
-        );
-        match reader {
-            Ok(reader) => raw.reader = Some(reader),
-            Err(e) => {
-                eprintln!("oscairn: the raw MIDI reader did not start: {e}");
-                endpoints.clear();
-            }
-        }
-        eprintln!("oscairn: {} MIDI inputs open (ALSA raw MIDI)", endpoints.len());
-        endpoints
-    }
-
-    fn open_ports(&mut self, backend: Option<&Backend>) -> Vec<MidiEndpoint> {
-        #[cfg(target_os = "linux")]
-        if self.raw.is_some() {
-            return self.open_raw_ports();
-        }
-        self.inputs.clear(); // each waits for its message in progress
-        let mut endpoints = Vec::new();
-        let ports = backend.map(|backend| backend.midi_ports(true)).unwrap_or_default();
-        for (backend, port) in backend.into_iter().flat_map(|backend| ports.iter().map(move |port| (backend, port))) {
-            let Some(source) = self.input_number(&port.identifier, &ports) else { continue };
-            let incoming = self.incoming.clone();
-            match backend.open_midi_input(&port.identifier, Arc::new(move |bytes| incoming.take(source, bytes))) {
-                Ok(input) => {
-                    self.inputs.push(input);
-                    endpoints.push(endpoint(source, port.name.clone()));
-                }
-                Err(e) => eprintln!("oscairn: the MIDI input {} did not open: {e}", port.name),
-            }
-        }
-        eprintln!("oscairn: {} MIDI inputs open", endpoints.len());
-        endpoints
-    }
-
-    /// Every output of `backend` (none: no port) opened again: those that did.
+    /// The outputs brought to those of `backend` now (none: no port), as the inputs: one still connected plays on meanwhile.
     // shortcut: past 63 outputs ever seen, new ones are not opened until the engine restarts (as the C++).
     pub fn open_outputs(&mut self, backend: Option<&Backend>) -> Vec<MidiEndpoint> {
-        let (mut endpoints, mut opened) = (Vec::new(), Vec::new());
-        for (backend, port) in backend.into_iter().flat_map(|backend| backend.midi_ports(false).into_iter().map(move |port| (backend, port))) {
+        let ports = backend.map(|backend| backend.midi_ports(false)).unwrap_or_default();
+        // The system is asked, and ports closed and opened, while the sender goes on: it is held up only to change the list.
+        let mut kept: Vec<_> = lock(&self.outputs).iter().map(|output| output.info.clone()).collect();
+        kept.retain(|info| ports.contains(info) && backend.is_some_and(|backend| backend.midi_connected(&info.identifier, false)));
+        let gone: Vec<_> = lock(&self.outputs).extract_if(.., |output| !kept.contains(&output.info)).collect();
+        drop(gone);
+        let mut opened = Vec::new();
+        for (backend, port) in backend.into_iter().flat_map(|backend| ports.iter().filter(|port| !kept.contains(port)).map(move |port| (backend, port))) {
             let Some(source) = number(&mut self.output_numbers, &port.identifier, None) else { continue };
             match backend.open_midi_output(&port.identifier) {
-                Ok(output) => {
-                    opened.push((source, output));
-                    endpoints.push(endpoint(source, port.name));
-                }
+                Ok(output) => opened.push(Open { info: port.clone(), source, port: output }),
                 Err(e) => eprintln!("oscairn: the MIDI output {} did not open: {e}", port.name),
             }
         }
-        *lock(&self.outputs) = opened;
+        let mut outputs = lock(&self.outputs);
+        outputs.append(&mut opened);
+        let endpoints = listed(&mut outputs, &ports);
         self.output_names = endpoints.iter().map(|e| e.name.clone()).collect();
         endpoints
     }
 
     /// A message now, to the output at `index` of those open: a Mackie surface's feedback.
     pub fn send_to(&self, index: usize, bytes: &[u8]) {
-        if let Some((_, output)) = lock(&self.outputs).get_mut(index) {
-            output.send(bytes);
+        if let Some(output) = lock(&self.outputs).get_mut(index) {
+            output.port.send(bytes);
         }
     }
 }
@@ -257,7 +288,7 @@ fn send(shared: &Shared, outputs: &Outputs, stopping: &AtomicBool) {
             let due = waiting.partition_point(|&[due, ..]| due <= now);
             for [_, ports, message] in waiting.drain(..due) {
                 let (bytes, size, _) = unpack(message);
-                outputs.iter_mut().filter(|(number, _)| ports >> number & 1 == 1).for_each(|(_, output)| output.send(&bytes[..size]));
+                outputs.iter_mut().filter(|output| ports >> output.source & 1 == 1).for_each(|output| output.port.send(&bytes[..size]));
             }
             if outputs.is_empty() {
                 waiting.clear();

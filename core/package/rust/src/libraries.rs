@@ -92,7 +92,7 @@ fn system_darwin(p: &str) -> bool {
 }
 
 /// A glibc or libstdc++ symbol version newer than every Oscairn image has, or a private one: what
-/// is wrong with it. The images are Buildroot 2026.08.1's glibc 2.44 and GCC 15.3's libstdc++
+/// is wrong with it. The images are Buildroot 2026.11's glibc 2.44 and GCC 15.3's libstdc++
 /// (docs/plugin-porting.md, "The Linux allowlist"); raise these with the image, and the C++'s.
 fn too_new(version: &str) -> Option<String> {
     for (prefix, newest, image) in [("GLIBC_", &[2u64, 44][..], "glibc 2.44"), ("GLIBCXX_", &[3, 4, 34][..], "GCC 15's libstdc++, GLIBCXX_3.4.34")] {

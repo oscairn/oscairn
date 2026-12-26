@@ -458,7 +458,7 @@ fn the_bar_takes_the_plugins_panel_mapping_up() {
     let mut p = open(&mut s, vec![detailed()]);
     let message = || ui.global::<crate::GridState>().get_message().to_string();
     p.set_part(10);
-    assert_eq!(p.bar_tools().iter().map(|t| t.label.as_str()).collect::<Vec<_>>(), ["Generated editor", "Take up"]);
+    assert_eq!(p.bar_tools().iter().map(|t| t.label.as_str()).collect::<Vec<_>>(), ["Generated editor", "Take up", "Assign"]);
     p.out.clear();
     p.tool(1);
     assert_eq!(std::mem::take(&mut p.out), vec![(Request::TakeUp(2), "assignments.takeUp", json!({"part": 10, "node": 2}))]);
@@ -475,7 +475,40 @@ fn the_bar_takes_the_plugins_panel_mapping_up() {
     assert!(p.bar_tools()[0].on);
     p.open_local("PART", &detailed());
     p.set_part(10);
-    assert!(p.bar_tools().iter().all(|t| t.label != "Take up"));
+    assert!(p.bar_tools().iter().all(|t| t.label != "Take up" && t.label != "Assign"));
+}
+
+// The bar's Assign (#64): the cursor's parameter given to a control chosen in a menu of the device's.
+#[test]
+fn the_bar_assigns_the_cursors_parameter_to_a_control() {
+    let mut s = Screen::new();
+    let ui = &s.ui.clone_strong();
+    let mut p = open(&mut s, vec![detailed()]);
+    let message = || ui.global::<crate::GridState>().get_message().to_string();
+    p.set_part(10);
+    p.out.clear();
+    p.tool(2);
+    assert_eq!((p.out.len(), message().as_str()), (0, "Move the cursor to the value to assign"));
+    for _ in 0..4 {
+        p.act(crate::nav::Action::Move { pane: None, by: 1 }); // past the tabs, onto a tile
+    }
+    p.out.clear();
+    p.tool(2);
+    let (request, method, params) = std::mem::take(&mut p.out).pop().expect("the controls are asked for");
+    let Request::Assignable(2, param) = request else { panic!("{request:?}") };
+    assert_eq!((method, params), ("assignments.controls", json!({"part": 10})));
+    p.reply(Request::Assignable(7, param), Ok(json!({"controls": [{"control": "knob:9"}]})));
+    assert!(p.take_menu().is_none(), "another plugin's answer, come late");
+    p.reply(Request::Assignable(2, param), Ok(json!({"controls": [{"control": "screen:1", "label": "x"}, {"control": "knob:1", "status": "default", "label": "Swell"}, {"control": "fader:2"}]})));
+    let (_, items) = p.take_menu().expect("the menu");
+    assert_eq!(items.iter().map(|i| i.label.as_str()).collect::<Vec<_>>(), ["Knob 1: Swell", "Fader 2: Nothing"], "never a screen knob");
+    p.assign(1);
+    p.assign(7); // no such choice
+    assert_eq!(std::mem::take(&mut p.out), vec![(Request::Assign, "assignments.set", json!({"control": "fader:2", "kind": "parameter", "node": 2, "param": param}))]);
+    p.reply(Request::Assign, Ok(json!({"accepted": true})));
+    assert_eq!(message(), "Assigned");
+    p.reply(Request::Assignable(2, param), Ok(json!({"controls": []})));
+    assert_eq!((message().as_str(), p.take_menu().is_none()), ("This device has no controls to assign", true));
 }
 
 fn envelope_list() -> serde_json::Value {
@@ -620,5 +653,217 @@ fn a_message_line_does_not_refuse_a_layout_that_fits_part_edit() {
             settle(&mut s, &mut p);
             assert_eq!(pages(&ui), ["One", "Two", "Three"], "the layout again");
         }
+    }
+}
+
+/// `list` with the parameters of these ids hidden (`CLAP_PARAM_IS_HIDDEN`).
+fn hiding(mut list: serde_json::Value, ids: &[u64]) -> serde_json::Value {
+    for p in list["parameters"].as_array_mut().unwrap() {
+        if ids.contains(&p["id"].as_u64().unwrap()) {
+            p["flags"] = json!(crate::grid::FLAG_HIDDEN);
+        }
+    }
+    list
+}
+
+// #909: a layout may name a parameter that is hidden now. Its control is not drawn, reached or put on a screen knob; the plugin
+// listing its parameters again (another model) brings it back.
+#[test]
+fn a_hidden_parameters_control_is_left_out_and_comes_back() {
+    fit_to_window();
+    let mut s = Screen::new();
+    let ui = &s.ui.clone_strong();
+    let mut p = open_list(&mut s, vec![full()], hiding(list(), &[1, 12]));
+    assert_eq!(pages(ui), ["Patch", "Operators"], "the layout is drawn, not the generated editor");
+    assert_eq!(names(ui), ["Output", "Cutoff", "Mode"]);
+    assert!(!p.knob_labels(8).iter().any(|l| l.contains("Volume")), "{:?}", p.knob_labels(8));
+    p.act(Action::Move { pane: None, by: 1 });
+    assert_eq!(cursor(ui).as_deref(), Some("Output"), "the dial goes to the first shown");
+    p.act(Action::Page(1));
+    assert_eq!(names(ui), ["Level 1", "Level 2", "Ratio 2"]);
+    p.reply(Request::List, Ok(list()));
+    p.shown();
+    assert_eq!(names(ui), ["Level 1", "Ratio 1", "Level 2", "Ratio 2"]);
+    // The generated editor and the search never show one.
+    let mut p = open_list(&mut s, vec![], hiding(list(), &[1, 3]));
+    assert_eq!(pages(ui), ["Out", "Filter", "OP1", "OP2"]);
+    p.entered("Cutoff");
+    assert!(!names(ui).contains(&"Cutoff".to_string()), "{:?}", names(ui));
+}
+
+// A visibility rule may follow a hidden parameter: its value is asked for, as no tile asks it.
+#[test]
+fn a_rule_follows_a_hidden_parameter() {
+    fit_to_window();
+    let mut s = Screen::new();
+    let ui = &s.ui.clone_strong();
+    let mut p = open_list(&mut s, vec![full()], hiding(list(), &[2]));
+    assert_eq!(names(ui), ["Volume", "Cutoff", "Mode"], "Output is 1");
+    p.changed(&json!({"changes": [{"node": 2, "param": 2, "kind": "value", "value": 0.0}]}));
+    p.settle();
+    assert_eq!(names(ui), ["Volume", "Mode"]);
+    p.reply(Request::List, Ok(hiding(list(), &[2])));
+    let out = sent(&mut p.out);
+    let asked = out.iter().filter(|o| o.0 == "params.get").flat_map(|o| o.1["values"].as_array().unwrap()).any(|v| v["param"] == 2);
+    assert!(asked, "{out:?}");
+}
+
+// #909: a page or tab whose controls are all hidden is not among the tabs, by touch or by the page keys and the dial; the page
+// shown stays the one shown while others go and come, and so does a table's selected row.
+#[test]
+fn a_tab_of_hidden_controls_alone_goes_and_the_page_shown_stays() {
+    fit_to_window();
+    let knob = |id: u64| json!({"element": "knob", "parameter": {"id": id}});
+    let page = |title: &str, ids: &[u64]| json!({"id": title, "title": title, "elements": ids.iter().map(|&i| knob(i)).collect::<Vec<_>>()});
+    let layout = json!({"format": "oscairn.layout", "version": 2, "screen": {"mode": "full", "min": {"width": 600, "height": 300}}, "pages": [
+        page("Pedal", &[1, 3]),
+        {"id": "g", "title": "Great", "pages": [page("Flues", &[11]), page("Reeds", &[12, 13]), page("Mixtures", &[21])]},
+        {"id": "ops", "title": "Table", "elements": [
+            {"element": "table", "id": "t", "rows": 2, "columns": [{"label": "Level", "parameter": reference("OP{i}", "operatorLevel", json!("{i}"))}]},
+            {"element": "detail", "from": "t", "elements": [{"element": "knob", "parameter": reference("OP{i}", "attack", json!("{i}"))}]}]}]})
+    .to_string();
+    let tabs = |ui: &Shell| ui.global::<crate::GridState>().get_tabs().iter().map(|t| t.to_string()).collect::<Vec<_>>();
+    let mut s = Screen::new();
+    let ui = &s.ui.clone_strong();
+    let mut p = open_list(&mut s, vec![layout.clone()], hiding(list(), &[12, 13]));
+    assert_eq!(pages(ui), ["Pedal", "Great", "Table"]);
+    p.act(Action::Page(1));
+    assert_eq!((tabs(ui), names(ui)), (vec!["Flues".into(), "Mixtures".into()], vec!["Level 1".to_string()]));
+    p.act(Action::Page(1));
+    assert_eq!(names(ui), ["Level 2"], "the page key passes the tab that is gone");
+    // The tab comes back before the one shown, then the page before it goes.
+    let relist = |p: &mut crate::params::Screen, hidden: &[u64]| {
+        p.reply(Request::List, Ok(hiding(list(), hidden)));
+        p.shown();
+    };
+    relist(&mut p, &[]);
+    assert_eq!((tabs(ui).len(), names(ui)), (3, vec!["Level 2".to_string()]), "still Mixtures");
+    relist(&mut p, &[1, 3]);
+    assert_eq!((pages(ui), names(ui)), (vec!["Great".into(), "Table".into()], vec!["Level 2".to_string()]));
+    // The table's second row, chosen by the cursor, stays chosen as the pages before it come back.
+    p.act(Action::Page(1));
+    p.act(Action::Move { pane: None, by: 1 });
+    p.act(Action::Move { pane: None, by: 1 });
+    assert_eq!(names(ui), ["Level 1", "Level 2", "Attack 2"]);
+    relist(&mut p, &[]);
+    assert_eq!((pages(ui).len(), names(ui)), (3, vec!["Level 1".into(), "Level 2".into(), "Attack 2".to_string()]));
+    // The cursor on the last page's tab, which goes with its page: on the tab of the page shown.
+    p.act(Action::Cancel(None));
+    p.show_page(0);
+    p.act(Action::Move { pane: None, by: 1 });
+    p.act(Action::Move { pane: None, by: -1 });
+    p.act(Action::Move { pane: None, by: 2 });
+    let g = ui.global::<crate::GridState>();
+    assert_eq!(g.get_page_cursor(), 2);
+    relist(&mut p, &[11, 12, 13, 21, 23]);
+    assert_eq!((pages(ui), names(ui)), (vec!["Pedal".to_string()], vec!["Volume".into(), "Cutoff".to_string()]));
+    assert_eq!(g.get_page_cursor(), -1, "one page has no row of tabs");
+    // Nothing of the layout is left: the generated editor, with no line that says the display is too small.
+    relist(&mut p, &[1, 3, 11, 12, 13, 21, 23]);
+    assert_eq!((pages(ui), g.get_message().to_string()), (vec!["Out".into(), "Filter".into(), "OP2".to_string()], String::new()));
+}
+
+// #909: tabs named by their parameters' modules follow the model's: the plugin lists its parameters again and the tabs are
+// renamed; the tab shown stays by its title, or by its place where that title is gone.
+#[test]
+fn tabs_titled_from_the_module_follow_it() {
+    fit_to_window();
+    let page = |id: u64| json!({"id": format!("div-{id}"), "title": format!("Division {id}"), "titleFromModule": true, "elements": [{"element": "switch", "parameter": {"id": id}}]});
+    let layout = json!({"format": "oscairn.layout", "version": 2, "screen": {"mode": "full", "min": {"width": 600, "height": 300}},
+        "pages": [{"id": "stops", "title": "Stops", "pages": [page(1), page(2), page(3)]}]})
+    .to_string();
+    let stops = |modules: [&str; 3]| {
+        let ps: Vec<_> = modules.iter().zip(1..).map(|(m, id)| param(id, &format!("Stop {id}"), m, "", 0, 1., true)).collect();
+        json!({"parameters": ps})
+    };
+    let tabs = |ui: &Shell| ui.global::<crate::GridState>().get_tabs().iter().map(|t| t.to_string()).collect::<Vec<_>>();
+    let mut s = Screen::new();
+    let ui = &s.ui.clone_strong();
+    let mut p = open_list(&mut s, vec![layout.clone()], stops(["Stops/Great", "Stops/Swell", ""]));
+    assert_eq!(tabs(ui), ["Great", "Swell", "Division 3"]);
+    p.act(Action::Page(1));
+    assert_eq!(names(ui), ["Stop 2"]);
+    let relist = |p: &mut crate::params::Screen, list: serde_json::Value| {
+        p.reply(Request::List, Ok(list));
+        p.shown();
+    };
+    relist(&mut p, stops(["Stops/Grand-Orgue", "Stops/Récit", "Stops/Pédale"]));
+    assert_eq!((tabs(ui), names(ui)), (vec!["Grand-Orgue".into(), "Récit".into(), "Pédale".to_string()], vec!["Stop 2".to_string()]));
+    relist(&mut p, stops(["Stops/Récit", "Stops/Positif", "Stops/Pédale"]));
+    assert_eq!(names(ui), ["Stop 1"], "Récit is the first now");
+    // A plugin of many parameters that gives no modules: those the generated editor makes from the names are not the plugin's.
+    let many: Vec<_> = (1..=30).map(|id| param(id, &format!("Osc {id}"), "", "", u64::from(id), 1., true)).collect();
+    let _p = open_list(&mut s, vec![layout], json!({"parameters": many}));
+    assert_eq!(tabs(ui), ["Division 1", "Division 2", "Division 3"]);
+}
+
+// A row of cells whose controls are all hidden takes no room, as one hidden by its rules.
+#[test]
+fn a_placed_row_of_hidden_controls_takes_no_room() {
+    fit_to_window();
+    let at = |id: u64, y: u64| json!({"element": "knob", "parameter": {"id": id}, "place": {"x": 0, "y": y, "w": 3, "h": 1}});
+    let layout = json!({"format": "oscairn.layout", "version": 1, "screen": {"mode": "full", "min": {"width": 600, "height": 300}}, "pages": [
+        {"id": "p", "title": "P", "elements": [at(1, 0), at(3, 1), at(11, 2)]}]})
+    .to_string();
+    let mut s = Screen::new();
+    let ui = &s.ui.clone_strong();
+    let gap = |ui: &Shell| {
+        let tiles: Vec<_> = ui.global::<crate::GridState>().get_tiles().iter().collect();
+        let (first, last) = (&tiles[0], &tiles[tiles.len() - 1]);
+        last.y - first.y - first.h
+    };
+    let p = open(&mut s, vec![layout.clone()]);
+    let whole = gap(ui);
+    drop(p);
+    let _p = open_list(&mut s, vec![layout], hiding(list(), &[3]));
+    assert_eq!(names(ui), ["Volume", "Level 1"]);
+    assert!(gap(ui) < 20. && whole > 80., "{} apart, {whole} with the row between", gap(ui));
+}
+
+// #908: On/Off buttons on one-line rows are one size and in one place in their tiles, whatever the names' lengths.
+#[test]
+fn switch_buttons_are_one_size_whatever_the_names() {
+    fit_to_window();
+    let stops = ["Oboe", "Contra Violone Celeste 16'", "Principal 8'"];
+    let mut ps: Vec<_> = (0..36u64).map(|k| param(k as u32 + 1, stops[((k + k / 3) % 3) as usize], &format!("S{k}"), "", 0, 1., true)).collect();
+    ps.iter_mut().for_each(|p| p["defaultValue"] = json!(1.0)); // no edited mark, which has the accent too
+    let tiles: Vec<_> = (0..36u64).map(|k| json!({"element": "switch", "parameter": {"id": k + 1}, "place": {"x": k % 3 * 4, "y": k / 3, "w": 4, "h": 1}})).collect();
+    let layout = json!({"format": "oscairn.layout", "version": 1, "screen": {"mode": "full", "min": {"width": 600, "height": 300}, "grid": {"columns": 12, "rows": 12}}, "pages": [{"id": "s", "title": "Stops", "elements": tiles}]}).to_string();
+    let mut s = Screen::new();
+    let mut p = open_list(&mut s, vec![layout], json!({"parameters": ps}));
+    let on: Vec<_> = (1..=36).map(|id| json!({"node": 2, "param": id, "value": 1.0})).collect();
+    p.reply(Request::Values, Ok(json!({"values": on})));
+    p.shown();
+    s.frame();
+    png(&s, "switch-tiles");
+    let ui = &s.ui;
+    let g = ui.global::<crate::GridState>();
+    assert!(g.get_tiles().iter().all(|t| t.line && t.kind == 3 && t.on), "rows of lit switches, on a line each");
+    // Where a picture row has the accent, from its first to its last pixel within each of the three columns.
+    let accent = ui.global::<crate::Theme>().get_accent();
+    let lit = |x: usize, y: usize| {
+        let c = s.pixels[y * s.w + x];
+        (c.r, c.g, c.b) == (accent.red(), accent.green(), accent.blue())
+    };
+    let tiles: Vec<_> = g.get_tiles().iter().collect();
+    let left = (s.w as f32 - g.get_view_width()) / 2.;
+    let mut spans = std::collections::BTreeMap::new();
+    for y in 100..s.h {
+        let row: Vec<Option<(usize, usize)>> = tiles[..3]
+            .iter()
+            .map(|t| {
+                let from = (left + t.x).round() as usize;
+                let on: Vec<usize> = (0..t.w as usize).filter(|dx| lit(from + dx, y)).collect();
+                Some((*on.first()?, *on.last()?))
+            })
+            .collect();
+        if row.iter().any(Option::is_some) {
+            *spans.entry(row).or_insert(0) += 1;
+        }
+    }
+    assert!(!spans.is_empty(), "no lit button found");
+    for row in spans.keys() {
+        let ends: Vec<(i32, i32)> = row.iter().map(|r| r.map_or((-99, -99), |(a, b)| (a as i32, b as i32))).collect();
+        assert!(ends.iter().all(|e| (e.0 - ends[0].0).abs() <= 1 && (e.1 - ends[0].1).abs() <= 1), "the three columns differ: {row:?}");
     }
 }

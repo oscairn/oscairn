@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Where a plugin's tabs go (RFC 0051 step 2, #622): the host places them by context, along the bottom in Part Edit's pane
-//! (the pages' strip lowest, the tabs' over it) and `auto` elsewhere (a desktop window, a full device page), with the
+//! (the pages' strip lowest, the tabs' over it) and on a device with its knobs under the screen, `auto` elsewhere, with the
 //! theme's placement and then the person's Tab placement setting over the context. Each placement by the dial, the arrows
 //! and the page keys, and by touch; FM's view and a generic page in Part Edit; pictures of FM, the organ and a generic
 //! page in Part Edit at the FANTOM's 1280x720 at 1.55 and in a desktop window, in target/screens as tab-placement-*.png.
@@ -159,6 +159,34 @@ fn the_tabs_go_where_the_context_says_and_the_setting_overrides() {
         t.set_tab_placement_setting(TabPlacement::Bottom);
         assert_eq!(layout(&mut s, &mut p), 2, "{size:?}: the person's bottom over the theme's side");
     }
+}
+
+// A plugin's full page on a device with its knobs under the screen (the FANTOM-07's own profile, #907): along the bottom by
+// default, as in Part Edit's pane; knobs beside the screen or none (the Kick, a computer) leave it automatic, and the person's
+// setting still wins.
+#[test]
+fn a_full_pages_tabs_go_by_the_knobs_under_the_screen() {
+    use crate::{KnobEdge, ScreenKnobs};
+    let list = super::tabs::five_pages();
+    let device = Fixture::on("tabs-fantom-07", Some("fantom-07"));
+    let knobs = device.screen.ui.global::<ScreenKnobs>();
+    let fantom = (knobs.get_count(), knobs.get_edge());
+    let (mut s, mut p) = open(&list, vec![], FANTOM, false);
+    let ui = s.ui.clone_strong();
+    let mut layout = |(count, edge): (i32, KnobEdge), setting| {
+        ui.global::<ScreenKnobs>().set_count(count);
+        ui.global::<ScreenKnobs>().set_edge(edge);
+        ui.global::<Theme>().set_tab_placement_setting(setting);
+        s.frame();
+        p.shown();
+        s.frame();
+        ui.global::<GridState>().get_layout()
+    };
+    assert_eq!(layout(fantom, TabPlacement::Auto), 2, "the FANTOM-07: along the bottom");
+    assert_eq!(layout(fantom, TabPlacement::Side), 1, "the person's rails");
+    assert_eq!(layout(fantom, TabPlacement::Top), 0, "the person's strips on top");
+    assert!(layout((4, KnobEdge::Right), TabPlacement::Auto) < 2, "knobs at the right: automatic");
+    assert!(layout((0, KnobEdge::Bottom), TabPlacement::Auto) < 2, "no knobs: automatic");
 }
 
 // Without touch, tabs along the bottom: the first tile is the top (Up leaves for the top bar), the dial goes from the last

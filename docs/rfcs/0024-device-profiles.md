@@ -185,7 +185,7 @@ An illustrative profile (the values are an example, not a real product's):
   resource section shows: `cpu` and `ram`, each `both` (absent), `bar`, `percent` or `none`, under
   the user's choice in Settings' Top bar page. Read by the parsers and kept: the Rust UI's
   `profile.rs` takes `screens[].topBar` into `Profile.top_bar` (a test asserts it), and the JUCE
-  app's `Profile.cpp` allows the field; the Settings' Top bar page itself starts from `both` for
+  app's `Profile.cpp` (deleted in RFC 0049 step 5) allowed the field; the Settings' Top bar page itself starts from `both` for
   each, the user's saved `top-bar.json` over it, so the profile's value is what the parsers keep,
   not what that page opens with (since 2026-11-21).
 - **`midi`, `cv`, `network`:** what it can connect to; CV outputs mean the CV service of RFC 0004.
@@ -453,7 +453,7 @@ the app, [below](#mackie-control)) and the outputs that take values back.
 
 #### Choices status
 
-Built 2026-11-11 (`hosts/audio/ControllerPorts.h`; `controllers.inputs`, `controllers.choose`
+Built 2026-11-11 (`hosts/audio/rust/src/controller_ports.rs`; `controllers.inputs`, `controllers.choose`
 and `controllers.ignore` in the [control protocol](../control-protocol.md#requests-and-responses),
 each `system`'s alone). The choices and the ports the musician ignores are kept in the engine's
 data folder (`controllers.json`); an engine with none kept takes over the app's
@@ -499,7 +499,7 @@ the profile's port name, so a renamed port still plays as the profile chosen for
 
 #### Identical controllers status
 
-Built 2026-11-02 (`hosts/standalone/Profile.h`: `matchPorts`, `profilesOf`; `Settings`). Every
+Built 2026-11-02 (`hosts/audio/rust/src/profile.rs`: `match_ports`, `profiles_of`; `Settings`). Every
 input whose name carries a port's name is that port, the inputs of one name taking a profile's
 ports of that name in turn; `ignoredInputs` and the Mackie ports follow the same rule, and the
 app sends values back to every output of a port's name. The choices file
@@ -518,7 +518,7 @@ assignment while channel 1 still plays the first's. No two identical devices wer
 
 ### Mackie Control
 
-Built 2026-11-01 (`oscairn/control_surface.h`, used by the app's `Controllers`). A `mackie`
+Built 2026-11-01 (`hosts/audio/rust/src/control_surface.rs`). A `mackie`
 port is read by a parser of its own, with no `midi` per group, since Mackie Control fixes the
 messages: transport buttons, the cursors, each strip's select, mute, solo and record arm (notes),
 fader touch (notes 104 to 112), the faders (14-bit pitch bend, a channel per strip, the ninth the
@@ -554,7 +554,7 @@ display.
 
 ## Step 1 status
 
-Built 2026-11-01 (`hosts/standalone/Profile.h`, [schema](../profile.schema.json)). Profiles are
+Built 2026-11-01 (`hosts/audio/rust/src/profile.rs`, [schema](../profile.schema.json)). Profiles are
 strict JSON, as themes are: unknown fields, wrong types and impossible values (more realtime
 cores than cores, a block under 16 frames, an unknown surface or reliability) refuse them. Built
 in: `qemu-aarch64` (its values are the QEMU test machine's), `kick` and `ignite` (best guesses,
@@ -580,8 +580,8 @@ test (`os/build.sh test`: Oscairn running, the screen drawn and changing).
 
 ## Step 6 status
 
-Built 2026-11-01 (`hosts/standalone/Profile.h`, `Controllers.h`; RFC 0011's
-`ControllerMapping` in `physical_controls.h`). Profiles take the fields above additively, still
+Built 2026-11-01 (`hosts/audio/rust/src/profile.rs`; RFC 0011's
+`ControllerMapping` in `core/control/rust/src/session/controller_input.rs`). Profiles take the fields above additively, still
 version 2: `target` and `functions` on assign groups, each controller group's `midi`, and
 `midi.ports`; the MODX M's wheels are now two assign groups, pitch bend and modulation. A
 controller's profile is refused as `--profile`; the app opens every MIDI input matching a
@@ -616,8 +616,8 @@ Mackie Control's rings and banks beyond eight parts ([its status](#mackie-contro
 
 ## Audio device status
 
-Built 2026-11-09 (`audio.device`, [above](#what-a-profile-holds); `Profile::configureAudio`,
-`hosts/audio/AudioConfiguration.h`, `AudioEngine.cpp`). The app turns the field into the engine's
+Built 2026-11-09 (`audio.device`, [above](#what-a-profile-holds); `hosts/audio/rust/src/channel_map.rs`,
+which builds the engine's audio options). The app turns the field into the engine's
 audio options (`--output-device`, `--input-device`, `--audio-outputs`, `--audio-inputs`, and two
 new ones, `--device-channels` and `--sample-rate`) unless its command line gives a device or
 channels. The engine opens that many channels, asks for the rate and refuses to start at another,

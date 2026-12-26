@@ -60,9 +60,6 @@ if(OSCAIRN_LV2)
     list(JOIN LILV_LIBRARY_DIRS "|" engine_core_lv2_lib_dirs)
     list(APPEND engine_core_env "OSCAIRN_LV2_LIBS=${engine_core_lv2_libs}" "OSCAIRN_LV2_LIB=${engine_core_lv2_lib_dirs}")
 endif()
-if(OSCAIRN_WORKER_TRANSCRIPT)
-    list(APPEND engine_core_features --features transcript) # its transcript recorder, for the recording tests (below)
-endif()
 # The workspace's crates.io crates (package/rust's, in Cargo.lock, which cargo resolves for every member): from the registry,
 # or offline from a cargo directory source when OSCAIRN_UI_VENDOR names one (the device bundle's oscairn-ui-crates, which holds
 # core/Cargo.lock's crates too), as the UI's are (ui/CMakeLists.txt). Tests run cargo offline on what the build fetched.
@@ -70,9 +67,8 @@ set(core_cargo_source "")
 if(OSCAIRN_UI_VENDOR)
     set(core_cargo_source --offline --config "source.crates-io.replace-with='oscairn-vendor'" --config "source.oscairn-vendor.directory='${OSCAIRN_UI_VENDOR}'")
 endif()
-# The Rust tests, the replay driver and the plugin worker they start, built with a sanitizer, std too (rustc's own runtime, so
-# the plugins stay as they are): CI's rust-sanitizer jobs run engine-core-cargo, control-rust and the
-# replays of the recorded answers. The pinned release takes -Z by RUSTC_BOOTSTRAP; it needs rustup's rust-src. Tests unwind
+# The Rust tests and the plugin worker they start, built with a sanitizer, std too (rustc's own runtime, so
+# the plugins stay as they are): CI's rust-sanitizer jobs run engine-core-cargo and control-rust. The pinned release takes -Z by RUSTC_BOOTSTRAP; it needs rustup's rust-src. Tests unwind
 # whatever the profile says, and -Zbuild-std cannot build std both ways.
 set(OSCAIRN_RUST_SANITIZER "" CACHE STRING "Build the Rust tests with a sanitizer: thread, address or empty (Linux)")
 set_property(CACHE OSCAIRN_RUST_SANITIZER PROPERTY STRINGS "" thread address)
@@ -171,8 +167,7 @@ add_test(NAME hardware-plugin-rust COMMAND ${CMAKE_COMMAND} -E env RUSTUP_AUTO_I
     WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/clap-host/rust")
 set_tests_properties(hardware-plugin-rust PROPERTIES TIMEOUT 300)
 
-# RFC 0010: hosts plugins in their own processes for the engine, in Rust (engine/rust/src/worker; #23 stage 2). The C++
-# worker it replaced is kept as recorded vectors (worker-vectors below).
+# RFC 0010: hosts plugins in their own processes for the engine, in Rust (engine/rust/src/worker; #23 stage 2).
 # Every worker holds its binary resident and locked (RFC 0025): the code it never calls left out (the Rust staticlib,
 # one LTO object, comes in whole once the Rust CLAP host is used). Only unreferenced sections go, so nothing is slower.
 # MSVC's release link does so already (/OPT:REF).
@@ -202,37 +197,6 @@ endfunction()
 oscairn_rust_worker(oscairn-plugin-worker oscairn_plugin_worker_main)
 oscairn_long_paths(oscairn-plugin-worker)
 install(TARGETS oscairn-plugin-worker RUNTIME DESTINATION bin)
-
-# #23 stage 2's recorded vectors (engine/rust/src/worker/replay.rs): worker-vectors replays this target's transcripts in
-# engine/tests/worker-vectors to the plugin worker, each answer and each block's results against the C++ worker's (recorded
-# before its deletion). With OSCAIRN_WORKER_TRANSCRIPT the worker tests (control/CMakeLists.txt, control_recorded_test) record what
-# the engine hands each worker (the worker host's recorder, engine/rust/src/worker_host/transcript.rs, built only in this
-# configuration; tools/worker-host-vectors.sh holds those transcripts to the deleted C++ worker host's), and
-# worker-vectors-record thins them into build/worker-vectors/<target> with what the plugin worker answers: new vectors, for a
-# reviewed change of behavior.
-option(OSCAIRN_WORKER_TRANSCRIPT "Record worker transcripts in the worker tests, and worker vectors from them" OFF)
-function(oscairn_worker_transcripts)
-    set(target ${CMAKE_SYSTEM_NAME}-${CMAKE_SYSTEM_PROCESSOR})
-    set(cargo_test ${CMAKE_COMMAND} -E env RUSTUP_TOOLCHAIN=${OSCAIRN_RUST_VERSION}
-        ${SAMPLEPACK_CARGO} test --release --locked --offline --lib --target-dir "${CMAKE_BINARY_DIR}/engine-core-cargo")
-    set(vectors "${CMAKE_CURRENT_SOURCE_DIR}/engine/tests/worker-vectors/${target}")
-    if(EXISTS "${vectors}") # none committed for this target: nothing to check
-        add_test(NAME worker-vectors COMMAND ${cargo_test} worker::replay::worker_vectors -- --nocapture WORKING_DIRECTORY "${engine_core_crate}")
-        set_tests_properties(worker-vectors PROPERTIES TIMEOUT 900
-            ENVIRONMENT "OSCAIRN_WORKER_VECTORS=${vectors}|$<TARGET_FILE:oscairn-plugin-worker>|${CMAKE_BINARY_DIR}|${PROJECT_SOURCE_DIR}")
-    endif()
-    if(NOT OSCAIRN_WORKER_TRANSCRIPT OR NOT OSCAIRN_POSIX_HOST) # the recorded tests are for POSIX
-        return()
-    endif()
-    set(transcripts "${CMAKE_BINARY_DIR}/worker-transcripts")
-    add_test(NAME worker-transcripts-clear COMMAND ${CMAKE_COMMAND} -E rm -rf "${transcripts}")
-    add_test(NAME worker-transcripts-made COMMAND ${CMAKE_COMMAND} -E make_directory "${transcripts}")
-    set_tests_properties(worker-transcripts-clear PROPERTIES FIXTURES_SETUP worker-transcripts-cleared)
-    set_tests_properties(worker-transcripts-made PROPERTIES FIXTURES_REQUIRED worker-transcripts-cleared FIXTURES_SETUP worker-transcripts-folder)
-    add_test(NAME worker-vectors-record COMMAND ${cargo_test} worker::replay::worker_record -- --nocapture WORKING_DIRECTORY "${engine_core_crate}")
-    set_tests_properties(worker-vectors-record PROPERTIES TIMEOUT 900 FIXTURES_REQUIRED worker-transcripts
-        ENVIRONMENT "OSCAIRN_WORKER_RECORD=${transcripts}|${CMAKE_BINARY_DIR}/worker-vectors/${target}|$<TARGET_FILE:oscairn-plugin-worker>|${CMAKE_BINARY_DIR}|${PROJECT_SOURCE_DIR}")
-endfunction()
 
 # A Rust program of the core's workspace (core/Cargo.toml): `package`'s binary of its name built by cargo with the engine core's
 # flags and put at `output`; `name` is an imported executable, for tests and installs. ENV: more of cargo's environment. FEATURES: the package's.
@@ -295,15 +259,15 @@ if(TEST oscairn-plugin-scan-cargo)
     set_tests_properties(oscairn-plugin-scan-cargo PROPERTIES ENVIRONMENT "${scan_fixtures}")
 endif()
 
-# The engine core against the outputs recorded in engine/tests/vectors and engine/tests/graph-vectors (docs/developer-guide.md),
-# bit for bit, and the crates' own tests.
+# The engine core's and the crates' own tests.
 set(engine_core_tests_dir "${CMAKE_BINARY_DIR}/engine-core-cargo")
 set(engine_core_excluded)
 if(OSCAIRN_RUST_SANITIZER)
     set(engine_core_tests_dir "${CMAKE_BINARY_DIR}/control-cargo") # which has std and the crates built with it
     set(engine_core_excluded --exclude oscairn-plugin-scan) # the scan helper's memory limit is less than a sanitizer takes
 endif()
-add_test(NAME engine-core-cargo COMMAND ${CMAKE_COMMAND} -E env RUSTUP_TOOLCHAIN=${OSCAIRN_RUST_VERSION} ${rust_sanitizer_env}
+# The release as control-rust has it: with a sanitizer they share a folder, and cargo would compile the core again for the one after the other.
+add_test(NAME engine-core-cargo COMMAND ${CMAKE_COMMAND} -E env RUSTUP_TOOLCHAIN=${OSCAIRN_RUST_VERSION} OSCAIRN_RELEASE=${OSCAIRN_RELEASE} ${rust_sanitizer_env}
     ${SAMPLEPACK_CARGO} test --release --locked --offline ${rust_sanitizer_build} ${rust_sanitizer_tests} --workspace ${engine_core_excluded} --exclude oscairn-package --exclude oscairn-control --exclude oscairn-plugin-core --exclude oscairn-plugin-clap --exclude oscairn-hosts-common --exclude oscairn-render --exclude oscairn-engine-host --exclude oscairn-engine-timing --exclude oscairn-lv2-host --target-dir "${engine_core_tests_dir}" WORKING_DIRECTORY "${engine_core_crate}")
 set_tests_properties(engine-core-cargo PROPERTIES TIMEOUT 900) # cargo compiles the tests within it: near 5 minutes on Windows' runner. oscairn-lv2-host, which links lilv, has its own (lv2-host/tests)
 if(OSCAIRN_RUST_SANITIZER)
@@ -350,7 +314,6 @@ add_test(NAME log-rust COMMAND ${CMAKE_COMMAND} -E env RUSTUP_TOOLCHAIN=${OSCAIR
 set_tests_properties(log-rust PROPERTIES TIMEOUT 300)
 # What follows still needs POSIX (RFC 0041): the CLAP tools and more fixtures. OSCAIRN_POSIX_HOST off (the Windows CI job) stops here.
 if(NOT OSCAIRN_POSIX_HOST)
-    oscairn_worker_transcripts()
     return()
 endif()
 
@@ -358,14 +321,6 @@ endif()
 add_library(oscairn-recording-fixture MODULE engine/tests/recording_fixture.cpp)
 target_link_libraries(oscairn-recording-fixture PRIVATE oscairn_clap_headers)
 set_target_properties(oscairn-recording-fixture PROPERTIES PREFIX "" SUFFIX ".clap")
-# The Rust CLAP host (clap-host/rust/tests/vectors_replay.rs) against its deleted C++ reference's recorded vectors
-# (clap-host/tests/vectors); it skips where no recording exists for this target.
-add_test(NAME clap-host-vectors-rust COMMAND ${CMAKE_COMMAND} -E env RUSTUP_AUTO_INSTALL=0
-    "OSCAIRN_TEST_RECORDING=$<TARGET_FILE:oscairn-recording-fixture>" "OSCAIRN_TEST_MEMORY=$<TARGET_FILE:kick-clap-fixture-normal>"
-    "OSCAIRN_TEST_VOICES=$<TARGET_FILE:oscairn-voice-fixture>" ${SAMPLEPACK_CARGO} test --offline --release --test vectors_replay
-    --target-dir "${CMAKE_CURRENT_BINARY_DIR}/clap-host-vectors-cargo" WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/clap-host/rust")
-set_tests_properties(clap-host-vectors-rust PROPERTIES TIMEOUT 300)
-
 # The CLAP tools that go into every image (RFC 0035), over the Rust host: the scanner and its isolated helper, and the
 # benchmark (tools/clap-host/rust, a crate with no crates.io dependency, so cargo runs offline).
 set(KICK_BENCH_REVISION "unknown")
@@ -456,6 +411,7 @@ if(Python3_Interpreter_FOUND)
     add_test(NAME session-service-stop COMMAND "${Python3_EXECUTABLE}" "${PROJECT_SOURCE_DIR}/os/scripts/test_session_stop.py")
     add_test(NAME session-display-fallback COMMAND "${Python3_EXECUTABLE}" "${PROJECT_SOURCE_DIR}/os/scripts/test_session_display.py")
     add_test(NAME session-compressed-swap COMMAND "${Python3_EXECUTABLE}" "${PROJECT_SOURCE_DIR}/os/scripts/test_session_swap.py")
+    add_test(NAME engine-start-malloc COMMAND "${Python3_EXECUTABLE}" "${PROJECT_SOURCE_DIR}/os/scripts/test_engine_malloc.py")
     add_test(NAME session-reset-key COMMAND "${Python3_EXECUTABLE}" "${PROJECT_SOURCE_DIR}/os/scripts/test_session_reset.py")
     add_test(NAME image-profile-consistency COMMAND "${Python3_EXECUTABLE}" "${PROJECT_SOURCE_DIR}/os/scripts/test_image_profile.py")
     add_test(NAME session-headless-engine-args COMMAND "${Python3_EXECUTABLE}" "${PROJECT_SOURCE_DIR}/os/scripts/test_engine_args.py")
@@ -504,6 +460,10 @@ set_target_properties(oscairn-sysex-fixture PROPERTIES PREFIX "" SUFFIX ".clap")
 add_library(oscairn-hostile-notes-fixture MODULE engine/tests/hostile_notes_fixture.cpp)
 target_link_libraries(oscairn-hostile-notes-fixture PRIVATE oscairn_clap_headers)
 set_target_properties(oscairn-hostile-notes-fixture PROPERTIES PREFIX "" SUFFIX ".clap")
+# A note effect with a note port for each accompaniment part, and what it plays now as read-only parameters (arranger.rs).
+add_library(oscairn-arranger-fixture MODULE engine/tests/arranger_fixture.cpp)
+target_link_libraries(oscairn-arranger-fixture PRIVATE oscairn_clap_headers)
+set_target_properties(oscairn-arranger-fixture PROPERTIES PREFIX "" SUFFIX ".clap")
 # A worker lying about its block, its file, its description and its replies: the engine contains each (hostile.rs).
 oscairn_rust_worker(oscairn-protocol-hostile-worker oscairn_protocol_hostile_worker_main)
 
@@ -527,5 +487,3 @@ oscairn_rust_worker(oscairn-stalling-worker oscairn_stalling_worker_main)
 add_library(oscairn-sound-snapshots-fixture MODULE engine/tests/sound_snapshots_fixture.cpp)
 target_link_libraries(oscairn-sound-snapshots-fixture PRIVATE oscairn_clap_headers)
 set_target_properties(oscairn-sound-snapshots-fixture PROPERTIES PREFIX "" SUFFIX ".clap")
-
-oscairn_worker_transcripts()

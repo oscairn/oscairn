@@ -1,0 +1,16 @@
+{
+  "format": "oscairn.app",
+  "version": 1,
+  "id": "oscairn.launcher",
+  "name": "Launcher",
+  "appVersion": "0.1.0",
+  "builds": {
+    "linux-arm64": "oscairn-launcher",
+    "linux-x86_64": "oscairn-launcher",
+    "macos-arm64": "oscairn-launcher",
+    "macos-x86_64": "oscairn-launcher"
+  },
+  "offers": [{ "action": "oscairn.home", "name": "Home" }],
+  "permissions": ["library", "play"],
+  "memory": { "reserve": 8, "max": 64 }
+}

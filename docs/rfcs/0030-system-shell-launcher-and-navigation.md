@@ -14,7 +14,7 @@ and the web UI ([RFC 0026](0026-network-control-and-web-ui.md)).
 Checked when built and tested; the sections below say how.
 
 - [ ] 1. The shell: the top bar, Home, Back and the running apps, on the Panel surface in the desktop app
-      (built 2026-11-01: Home first in every window. The top bar (`TopBar` in `Launcher.cpp`) on
+      (built 2026-11-01: Home first in every window. The top bar (`TopBar` in `Launcher.cpp`, the JUCE shell deleted in RFC 0049 step 5; now `ui/src/topbar.rs`) on
       Home and every app on a panel: Home, Back and the running apps unless the layout binds a
       button to `home` or `back`, where the musician is, the open Performance and its scene (a
       tap: Save, Save As New), Record and Capture beside the tempo ([RFC 0020](0020-recording.md#step-4-status)),
@@ -28,11 +28,16 @@ Checked when built and tested; the sections below say how.
       with their state; the switcher brings one forward or closes it. Back goes Home for now.
       In the Rust shell the switcher is a list over the screen, with what the engine let go of for memory,
       Lock and Clear all (2026-12-22, #274, [the app switcher](../rust-ui.md#the-app-switcher)).
-      Not yet: apps putting their own actions in the bar, the clock, MIDI activity, quick
-      settings, banners) (#68)
-- [ ] 2. The launcher as an app answering `oscairn.home`, with home cards, and a fallback the shell draws itself
-      (built: a launcher inside the app, `Launcher.cpp`, with the profile's apps as tiles and a
-      line of state each; not yet an app of its own, no cards) (#68)
+      The clock, the MIDI mark, quick settings with the touch lock, and the banner for a plugin that failed
+      (2026-12-24, #68, [the top bar](../rust-ui.md#the-top-bar)). Not yet: an app that runs as a program of its own
+      putting its actions in the bar, which waits for such an app on the shell's screen (#158); a banner for an engine near its
+      budget or a device unplugged; Stop and All notes off on the bar itself (they lead quick settings); brightness, which no
+      device's code sets; the clock in a built-in profile, as what each device's hardware keeps is not known) (#68)
+- [x] 2. The launcher as an app answering `oscairn.home`, with home cards, and a fallback the shell draws itself
+      (built 2026-12-24: [the launcher](../rust-ui.md#the-launcher), a program of its own whose card is the open
+      Performance's, with the cards other apps' manifests describe; killed, the shell's list shows, the engine plays on and it
+      comes back. Not built: meters on a card, the profile's `focus`, cards an app changes as it runs, recent items, and moving
+      or hiding cards) (#68)
 - [ ] 3. The flow language's parts: sheets, dialogs, menus, toasts and banners, shared by every app (#70)
 - [ ] 4. Physical buttons: each profile's buttons opening actions, and the top bar showing only what they lack (#70)
 - [ ] 5. A second launcher installed and chosen; a profile that fixes its launcher (#72)

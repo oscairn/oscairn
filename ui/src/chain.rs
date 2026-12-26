@@ -6,7 +6,9 @@
 //! has a window of its own, on a computer, "Open plugin window", which sends `window.show`); a press on an
 //! insert row lists what can go there: the four kinds of split (on the part's own chain only, as `insertMenu`)
 //! and the plugins the isolated scanner found (scan.rs, without Split and Join, which belong to splits), and
-//! choosing one adds it there.
+//! choosing one adds it there. "Import block..." there, and "Replace with a block..." among a plugin's actions, open the
+//! Library to choose a Performance or a Sound; its blocks are then listed (`performance.contents` with `blocks`), with the
+//! scene whose settings they come with, and choosing one copies it (`performance.importBlock`, one undo step; #17).
 //!
 //! A split is a row of the chain; a press on it lists its lanes (a lane is named Left and Right, Mid and Side,
 //! Band n, or Lane n for the layers of a copy, with its keys, level and mute or solo as the reference writes
@@ -31,8 +33,13 @@
 //! shown. Without touch: the left knob or the dial moves the cursor, a press chooses (on a value it lets the dial
 //! change it, a second press or Cancel lets go), Cancel goes back one layer (actions or plugins, a lane, a split,
 //! then the chain, then the Part screen); the right knob scrolls the read-only panel.
+//!
+//! Groups, the pedal view, and a box moved, copied or shared are in chain/boxes.rs.
 
 use slint::ComponentHandle;
+mod boxes;
+
+use boxes::{Boxes, How, Listed, Switch, Transfer};
 use crate::browser::{Browser, Nav};
 use crate::nav::Action;
 use crate::parts::{role_color, role_of};
@@ -74,6 +81,21 @@ pub enum Request {
     Presets(u64),
     /// graph.replace of a node with one of its presets.
     Replace,
+    /// performance.contents of the Performance or Sound in this folder.
+    Held(String),
+    /// performance.importBlock of the block with this name.
+    Import(String),
+    /// params.list of a node, for a group's knob.
+    Params(u64),
+    /// assignments.controls: the switches that can stomp a plugin.
+    Switches,
+}
+
+impl Request {
+    /// It loads a plugin with its sound: a wait the shell names.
+    pub fn waited(&self) -> bool {
+        matches!(self, Request::Add(_) | Request::Zone | Request::Import(_))
+    }
 }
 
 pub type Out = (Request, &'static str, Value);
@@ -89,6 +111,10 @@ pub enum Outcome {
     Routing(u64),
     /// The parameters of a plugin that scenes leave alone.
     SceneControls(u64),
+    /// The Library, to choose what a block is imported from: `source` takes it.
+    Source,
+    /// The keyboard for a name: its title and the text there now.
+    Prompt(String, String),
 }
 
 /// Where a chain is: the part's own, or a lane of a split.
@@ -96,6 +122,25 @@ pub enum Outcome {
 enum Place {
     Part,
     Lane(u64, usize),
+}
+
+impl Place {
+    /// The page that lists this chain.
+    fn page(self) -> Mode {
+        match self {
+            Place::Part => Mode::List,
+            Place::Lane(s, k) => Mode::Lane(s, k),
+        }
+    }
+
+    /// A chain edit's parameters with the split and lane it is in.
+    fn of(self, mut params: Value) -> Value {
+        if let Place::Lane(split, lane) = self {
+            params["split"] = json!(split);
+            params["lane"] = json!(lane);
+        }
+        params
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -112,6 +157,20 @@ enum Mode {
     Plugins(Place, usize),
     /// The presets of the plugin at this place in a chain.
     Presets(Place, usize),
+    /// The blocks of the Performance or Sound chosen (`importing`), for this chain.
+    Blocks(Place),
+    /// A group's boxes, knobs and actions.
+    Group(u64),
+    /// Where a group that begins with this plugin ends.
+    Grouping(u64),
+    /// A knob for a group: which plugin, then which of its parameters.
+    Knobs(u64, Option<u64>),
+    /// The chain as pedals.
+    Pedals,
+    /// The footswitch or button that stomps a plugin or a group.
+    Switches(Boxes),
+    /// Where a plugin or a group goes.
+    Transfer(Boxes, How),
 }
 
 impl Mode {
@@ -119,7 +178,7 @@ impl Mode {
     fn place(self) -> Place {
         match self {
             Mode::Lane(s, l) => Place::Lane(s, l),
-            Mode::Actions(p, _) | Mode::Plugins(p, _) | Mode::Presets(p, _) => p,
+            Mode::Actions(p, _) | Mode::Plugins(p, _) | Mode::Presets(p, _) | Mode::Blocks(p) => p,
             _ => Place::Part,
         }
     }
@@ -156,6 +215,29 @@ enum Row {
     View,
     NewSplit(&'static str),
     Choose(usize),
+    ImportBlock,
+    ReplaceBlock,
+    SourceScene,
+    /// Block `1` of part `0` of the source.
+    Block(usize, usize),
+    Group(u64),
+    Knob(u64),
+    AddKnob,
+    KnobOf(u64),
+    KnobParam(u64),
+    Grouping,
+    GroupTo(usize),
+    Rename,
+    Ungroup,
+    Pedal(Boxes),
+    Footswitch,
+    NoSwitch,
+    Stomper(usize),
+    Send(How),
+    To(u64),
+    Bus,
+    Feeds(u64),
+    Apply,
     Nothing,
 }
 
@@ -172,6 +254,21 @@ struct Pending {
     kind: &'static str,
     splitter: u64,
     joiner: u64,
+}
+
+/// A block being imported: where it goes, and what it comes from once the Library said.
+#[derive(Clone, Debug, PartialEq)]
+struct Importing {
+    place: Place,
+    index: usize,
+    /// The plugin it takes the place of.
+    old: Option<u64>,
+    name: String,
+    path: String,
+    /// `performance.contents`' answer, or its refusal; null until it comes.
+    held: Result<Value, String>,
+    /// 0: as it was saved, else the place (from 1) of the scene whose settings it comes with.
+    scene: usize,
 }
 
 /// A zone being added (`add_zone`): its instrument's node, the key it starts at (None: a layer), and once its lane is made,
@@ -197,6 +294,11 @@ pub(crate) fn lane_params(part: u64, split: u64, lane: usize, l: &Value) -> Valu
         "level": l["level"].as_f64().unwrap_or(1.), "pan": l["pan"].as_f64().unwrap_or(0.),
         "mute": l["mute"].as_bool().unwrap_or(false), "solo": l["solo"].as_bool().unwrap_or(false),
     })
+}
+
+/// A block's name, or its plugin's ID where it has none.
+fn block_name(block: &Value) -> &str {
+    block["name"].as_str().filter(|n| !n.is_empty()).or_else(|| block["plugin"].as_str()).unwrap_or_default()
 }
 
 /// What a split of that kind is called.
@@ -262,11 +364,19 @@ pub struct Screen {
     /// The presets of the plugin whose presets show (uri and name), or why they could not be listed.
     presets: Vec<(String, String)>,
     presets_error: String,
+    importing: Option<Importing>,
     /// A finger on the lane's key strip, and the window's state it draws on.
     drag: Option<crate::keystrip::Drag>,
     ui: slint::Weak<Shell>,
     /// The preset a plugin is being reloaded with.
     reloading: String,
+    /// The footswitches and assignable buttons, as `assignments.controls` said them.
+    switches: Vec<Switch>,
+    /// The parameters of the plugin a group's knob is chosen from, or why they could not be listed.
+    params: Option<(u64, Listed)>,
+    transfer: Transfer,
+    /// The group being renamed.
+    naming: Option<u64>,
     pub out: Vec<Out>,
 }
 
@@ -294,10 +404,15 @@ impl Screen {
             crossovers: HashMap::new(),
             presets: vec![],
             presets_error: String::new(),
+            importing: None,
             drag: None,
             new_zone: None,
             ui: ui.as_weak(),
             reloading: String::new(),
+            switches: vec![],
+            params: None,
+            transfer: Transfer::default(),
+            naming: None,
             out: vec![],
         }
     }
@@ -383,6 +498,7 @@ impl Screen {
         self.id = id as u64;
         self.mode = Mode::List;
         self.pending = None;
+        self.naming = None;
         self.b.reset();
         self.say("");
         self.show();
@@ -391,7 +507,75 @@ impl Screen {
     pub fn graph(&mut self, graph: &Value) {
         self.graph = graph.clone();
         self.ask_crossovers();
+        if matches!(self.mode, Mode::Pedals | Mode::Switches(_)) {
+            self.ask_switches(); // another Performance, or an undo
+        }
         self.show();
+    }
+
+    /// The Library's answer to `Outcome::Source`: what a block is imported from. Its blocks are asked for and listed.
+    pub fn source(&mut self, name: &str, path: &str) {
+        let Some(i) = self.importing.as_mut() else { return };
+        (i.name, i.path, i.held, i.scene) = (name.into(), path.into(), Ok(Value::Null), 0);
+        self.mode = Mode::Blocks(i.place);
+        self.b.reset_cursor();
+        self.out.push((Request::Held(path.into()), "performance.contents", json!({"directory": path, "blocks": true})));
+        self.show();
+    }
+
+    /// The rows of the source's blocks, each with its part's name, after the scene they come with.
+    fn block_rows(&self) -> Vec<(Row, SettingData)> {
+        let row = |label: &str, value: &str, kind: i32| SettingData { label: label.into(), value: value.into(), kind, ..Default::default() };
+        let Some(i) = &self.importing else { return vec![] };
+        let held = match &i.held {
+            Err(why) => return vec![(Row::Nothing, row(why, "", 4))],
+            Ok(Value::Null) => return vec![(Row::Nothing, SettingData { busy: true, ..row("Reading its blocks...", "", 4) })],
+            Ok(held) => held,
+        };
+        let mut rows = vec![];
+        if held["scenes"].as_array().is_some_and(|s| !s.is_empty()) {
+            let scene = i.scene.checked_sub(1).map_or("As saved", |n| held["scenes"][n]["name"].as_str().unwrap_or_default());
+            rows.push((Row::SourceScene, row("Settings from scene", scene, 0)));
+        }
+        for (p, part) in held["parts"].as_array().into_iter().flatten().enumerate() {
+            for (b, block) in part["blocks"].as_array().into_iter().flatten().enumerate() {
+                rows.push((Row::Block(p, b), row(block_name(block), part["name"].as_str().unwrap_or_default(), 2)));
+            }
+        }
+        if !rows.iter().any(|r| matches!(r.0, Row::Block(..))) {
+            rows.push((Row::Nothing, row("No blocks in it", "", 4)));
+        }
+        rows
+    }
+
+    /// The page an import was asked from: its chain, or the group it is in.
+    fn import_page(&self, i: &Importing) -> Mode {
+        if i.old.is_some() { self.page_of(i.place, i.index) } else { self.insert_page(i.place, i.index) }
+    }
+
+    /// `performance.importBlock` for the block chosen, into the place kept for it.
+    fn import_block(&mut self, part: usize, block: usize) {
+        let Some(i) = self.importing.take() else { return };
+        let Ok(held) = &i.held else { return };
+        let block = &held["parts"][part]["blocks"][block];
+        let mut params = json!({"directory": i.path, "block": block["id"], "part": self.id});
+        if let Some(n) = i.scene.checked_sub(1) {
+            params["scene"] = held["scenes"][n]["id"].clone();
+        }
+        match (i.old, i.place) {
+            (Some(old), _) => params["replace"] = json!(old),
+            (None, Place::Part) => params["index"] = json!(i.index),
+            (None, Place::Lane(split, lane)) => {
+                params["index"] = json!(i.index);
+                params["split"] = json!(split);
+                params["lane"] = json!(lane);
+            }
+        }
+        let name = block_name(block).to_string();
+        self.say(&format!("Importing “{name}”..."));
+        self.out.push((Request::Import(name), "performance.importBlock", params));
+        self.mode = self.import_page(&i);
+        self.b.reset_cursor();
     }
 
     /// The scanner's answer: the plugins there are to insert.
@@ -668,30 +852,38 @@ impl Screen {
         SettingData { label: label.into(), value: format!("{role}{} ›", if off { " (off)" } else { "" }).into(), kind: 2, role: role_color(role), off, failed: self.failed(node), ..Default::default() }
     }
 
-    /// The rows of a chain: "+ Insert plugin here" before each entry and after the last.
-    fn chain_rows(&self, entries: &[Entry], nested_ok: bool) -> Vec<(Row, SettingData)> {
-        let row = |label: String, value: String, kind: i32| SettingData { label: label.into(), value: value.into(), kind, ..Default::default() };
+    /// The rows of a chain: "+ Insert plugin here" before each entry and after the last; a group is one entry.
+    fn chain_rows(&self, place: Place) -> Vec<(Row, SettingData)> {
+        let entries = self.entries_at(place);
         let mut rows = Vec::new();
-        for i in 0..=entries.len() {
-            rows.push((Row::Insert(i), row("+ Insert plugin here".into(), String::new(), 2)));
-            match entries.get(i) {
-                Some(Entry::Node(n)) => rows.push((Row::Node(i), self.boxed(format!("{}. {}", i + 1, self.name_of(*n)), *n))),
-                Some(Entry::Split(s)) if nested_ok => {
-                    let value = format!("{} · {} lanes ›", split_kind(self.kind_of(*s)), self.lane_count(*s));
-                    rows.push((Row::Split(i), row(format!("{}. Split", i + 1), value, 2)));
-                }
-                Some(Entry::Split(_)) => rows.push((Row::Nested, row(format!("{}. Split", i + 1), "inside a lane: not editable here".into(), 4))),
-                None => {}
+        let mut i = 0;
+        loop {
+            rows.push((Row::Insert(i), SettingData { label: "+ Insert plugin here".into(), kind: 2, ..Default::default() }));
+            let Some(e) = entries.get(i) else { return rows };
+            if let Some((group, first, last)) = self.group_at(place, i) {
+                rows.push((Row::Group(group), self.group_row(group, first, last)));
+                i = last + 1;
+            } else {
+                rows.push(self.entry_row(place, i, *e));
+                i += 1;
             }
         }
-        rows
+    }
+
+    /// The row of the entry at `i` of a chain.
+    fn entry_row(&self, place: Place, i: usize, e: Entry) -> (Row, SettingData) {
+        let row = |label: String, value: String, kind: i32| SettingData { label: label.into(), value: value.into(), kind, ..Default::default() };
+        match e {
+            Entry::Node(n) => (Row::Node(i), self.boxed(format!("{}. {}", i + 1, self.name_of(n)), n)),
+            Entry::Split(s) if place == Place::Part => (Row::Split(i), row(format!("{}. Split", i + 1), format!("{} · {} lanes ›", split_kind(self.kind_of(s)), self.lane_count(s)), 2)),
+            Entry::Split(_) => (Row::Nested, row(format!("{}. Split", i + 1), "inside a lane: not editable here".into(), 4)),
+        }
     }
 
     fn rows(&self) -> Vec<(Row, SettingData)> {
         let row = |label: String, value: String, kind: i32| SettingData { label: label.into(), value: value.into(), kind, ..Default::default() };
-        let part_entries = self.entries();
         match self.mode {
-            Mode::List => self.chain_rows(&part_entries, true),
+            Mode::List => self.chain_rows(Place::Part),
             Mode::Split(s) => {
                 let mut rows = Vec::new();
                 let lanes = self.lane_count(s);
@@ -714,7 +906,7 @@ impl Screen {
                 rows
             }
             Mode::Lane(s, k) => {
-                let mut rows = self.chain_rows(&self.lane_entries(s, k), false);
+                let mut rows = self.chain_rows(Place::Lane(s, k));
                 let (low, high) = self.lane_keys(s, k);
                 rows.push((Row::LowKey, row("Lowest key".into(), note_name(low), 0)));
                 rows.push((Row::HighKey, row("Highest key".into(), note_name(high), 0)));
@@ -736,15 +928,15 @@ impl Screen {
                 let Some(Entry::Node(n)) = entries.get(i).copied() else { return vec![] };
                 let off = self.node(n).is_some_and(|n| n["enabled"] == false);
                 let mut rows = vec![(Row::Parameters, row("Parameters".into(), "›".into(), 2)), (Row::Power, row(if off { "Turn on" } else { "Turn off" }.into(), String::new(), 2)), (Row::Presets, row("Presets...".into(), "›".into(), 2))];
-                if i > 0 {
-                    rows.push((Row::Earlier, row("Move earlier".into(), String::new(), 2)));
-                }
-                if i + 1 < entries.len() {
-                    rows.push((Row::Later, row("Move later".into(), String::new(), 2)));
-                }
+                rows.extend(self.move_rows(place, i, i));
                 rows.push((Row::Remove, row("Remove".into(), String::new(), 2)));
                 rows.push((Row::Routing, row("Routing...".into(), "›".into(), 2)));
                 rows.push((Row::SceneControls, row("Scene controls...".into(), "›".into(), 2)));
+                rows.push((Row::ReplaceBlock, row("Replace with a block...".into(), "›".into(), 2)));
+                if self.group_at(place, i).is_none() {
+                    rows.push((Row::Grouping, row("Group...".into(), "›".into(), 2)));
+                }
+                rows.extend(self.boxes_rows(Boxes::Node(n)));
                 if self.windows_offered && self.windows.get(&n).copied().unwrap_or(false) {
                     rows.push((Row::View, row("Open plugin window".into(), String::new(), 2)));
                 }
@@ -759,6 +951,13 @@ impl Screen {
                 }
                 self.presets.iter().enumerate().map(|(i, (_, name))| (Row::Preset(i), row(name.clone(), String::new(), 2))).collect()
             }
+            Mode::Blocks(_) => self.block_rows(),
+            Mode::Group(g) => self.group_rows(g),
+            Mode::Grouping(n) => self.grouping_rows(n),
+            Mode::Knobs(g, n) => self.knob_rows(g, n),
+            Mode::Pedals => self.pedal_rows(),
+            Mode::Switches(b) => self.switch_rows(b),
+            Mode::Transfer(_, how) => self.transfer_rows(how),
             Mode::Plugins(place, _) => {
                 let mut rows = Vec::new();
                 if place == Place::Part {
@@ -772,6 +971,7 @@ impl Screen {
                         }
                     }
                 }
+                rows.push((Row::ImportBlock, row("Import block...".into(), "›".into(), 2)));
                 if self.plugins.is_empty() {
                     rows.push((Row::Nothing, row(if self.scanning { "Finding plugins..." } else { "No plugins found" }.into(), String::new(), 4)));
                 }
@@ -866,7 +1066,12 @@ impl Screen {
             let n = self.node(node);
             InfoLine { text: text.into(), role: role_color(n.map_or("Notes", role_of)), off: n.is_some_and(|n| n["enabled"] == false), failed: self.failed(node), ..Default::default() }
         };
-        let mut lines = vec![head("Chain")];
+        let mut lines = Vec::new();
+        if let Mode::Transfer(boxes, how) = self.mode {
+            lines.push(head("What will change"));
+            lines.extend(self.changes(boxes, how).into_iter().map(plain));
+        }
+        lines.push(head("Chain"));
         let (input, output) = self.ends();
         lines.extend(Self::end("IN", input));
         let entries = self.entries();
@@ -874,6 +1079,9 @@ impl Screen {
             lines.push(plain("Empty: the sound goes straight through".into()));
         }
         for (i, e) in entries.iter().enumerate() {
+            if let Some((g, _, _)) = self.group_at(Place::Part, i).filter(|g| g.1 == i) {
+                lines.push(plain(format!("Group: {}", self.group_name(g))));
+            }
             match e {
                 Entry::Node(n) => lines.push(boxed(format!("{}. {}", i + 1, self.name_of(*n)), *n)),
                 Entry::Split(s) => {
@@ -901,6 +1109,10 @@ impl Screen {
                 lines.extend([head("Plugin"), plain(self.node(*n).and_then(|x| x["plugin"]["name"].as_str()).unwrap_or_default().to_string())]);
             }
         }
+        if let (Mode::Blocks(_), Some(i)) = (self.mode, &self.importing) {
+            lines.push(head(&format!("Import from {}", i.name)));
+            lines.extend(["The plugin comes as a copy with its", "settings and sounds; its controls,", "sends and scenes stay there."].map(|t| plain(t.into())));
+        }
         if matches!(self.mode, Mode::Presets(..)) {
             // The reference's hint over its preset button.
             lines.push(head("Reload with a preset"));
@@ -919,7 +1131,11 @@ impl Screen {
             Mode::Split(s) if self.split(s).is_none() => Mode::List,
             Mode::Lane(s, _) if self.split(s).is_none() => Mode::List,
             Mode::Lane(s, k) if self.lane(s, k).is_none() => Mode::Split(s),
-            Mode::Actions(p, _) | Mode::Plugins(p, _) | Mode::Presets(p, _) if gone(self, p) => Mode::List,
+            Mode::Actions(p, _) | Mode::Plugins(p, _) | Mode::Presets(p, _) | Mode::Blocks(p) if gone(self, p) => Mode::List,
+            Mode::Group(g) | Mode::Knobs(g, _) if self.group_run(g).is_none() => Mode::List,
+            Mode::Knobs(g, Some(n)) if self.place_of(n).is_none() => Mode::Group(g),
+            Mode::Grouping(n) if self.place_of(n).is_none() => Mode::List,
+            Mode::Switches(b) | Mode::Transfer(b, _) if self.boxes_gone(b) => Mode::List,
             m => m,
         };
         if let (Mode::Actions(p, i) | Mode::Presets(p, i), Some(n)) = (self.mode, self.acting) {
@@ -950,6 +1166,16 @@ impl Screen {
                 _ => String::new(),
             },
             Mode::Plugins(..) => "Insert: choose a plugin".to_string(),
+            Mode::Blocks(_) => "Import: choose a block".to_string(),
+            Mode::Group(g) => self.group_name(g),
+            Mode::Grouping(n) => format!("Group: {} to...", self.name_of(n)),
+            Mode::Knobs(g, None) => format!("{}: add knob", self.group_name(g)),
+            Mode::Knobs(_, Some(n)) => format!("Knob: {}", self.name_of(n)),
+            Mode::Pedals => "Pedals".to_string(),
+            Mode::Switches(b) => format!("{}: footswitch", self.boxes_name(b)),
+            Mode::Transfer(b, How::Move) => format!("Move {} to a part", self.boxes_name(b)),
+            Mode::Transfer(b, How::Copy) => format!("Copy {} to parts", self.boxes_name(b)),
+            Mode::Transfer(b, How::Share) => format!("Share {} on a bus", self.boxes_name(b)),
             Mode::Presets(place, i) => match self.entries_at(place).get(i) {
                 Some(Entry::Node(n)) => format!("{}: presets", self.name_of(*n)),
                 _ => String::new(),
@@ -965,6 +1191,14 @@ impl Screen {
             Mode::Actions(..) => "Actions",
             Mode::Plugins(..) => "Plugins",
             Mode::Presets(..) => "Presets",
+            Mode::Blocks(_) => "Blocks",
+            Mode::Group(_) => "Group",
+            Mode::Grouping(_) => "Boxes",
+            Mode::Knobs(_, None) => "Plugins",
+            Mode::Knobs(..) => "Parameters",
+            Mode::Pedals => "Pedals",
+            Mode::Switches(_) => "Switches",
+            Mode::Transfer(..) => "Parts",
         };
         self.b.show(&name, &title, noun, rows, info);
         self.show_strip();
@@ -1072,6 +1306,25 @@ impl Screen {
                 self.say(&crate::client::refusal(&e));
                 return true;
             }
+            (Request::Held(path), held) => {
+                if let Some(i) = self.importing.as_mut().filter(|i| i.path == path) {
+                    i.held = held.map_err(|e| crate::client::refusal(&e));
+                    self.show();
+                }
+            }
+            (Request::Import(name), Ok(r)) => {
+                let mut said = vec![format!("Imported “{name}”")];
+                said.extend(r["notes"].as_array().into_iter().flatten().filter_map(Value::as_str).map(String::from));
+                said.extend(r["missingItems"].as_array().filter(|m| !m.is_empty()).map(|m| format!("{} of the library items it uses not installed", m.len())));
+                self.say(&said.join("; "));
+                return true;
+            }
+            (Request::Import(_), Err(e)) => {
+                self.say(&crate::client::refusal(&e));
+                return true;
+            }
+            (Request::Params(node), result) => self.listed(node, result),
+            (Request::Switches, Ok(r)) => self.switches(&r),
             (Request::Crossovers, Ok(r)) => {
                 for v in r["values"].as_array().into_iter().flatten() {
                     if let (Some(node), Some(param), Some(value)) = (v["node"].as_u64(), v["param"].as_u64(), v["value"].as_f64()) {
@@ -1165,6 +1418,14 @@ impl Screen {
                     self.send_lane(s, k);
                 }
             }
+            (Row::SourceScene, _) => {
+                if let Some(i) = self.importing.as_mut() {
+                    let scenes = i.held.as_ref().ok().and_then(|h| h["scenes"].as_array()).map_or(0, Vec::len);
+                    i.scene = (i.scene as i64).saturating_add(by).clamp(0, scenes as i64) as usize;
+                }
+            }
+            (Row::Knob(id), _) => self.turn_knob(id, by),
+            (Row::Bus | Row::Feeds(_), Mode::Transfer(..)) => self.dial_transfer(row, by),
             (Row::Crossover(k), Mode::Split(s)) => {
                 let Some(at) = self.crossover_of(s, k) else { return };
                 let was = self.crossovers.get(&at).copied().unwrap_or(CROSSOVER.2);
@@ -1181,7 +1442,10 @@ impl Screen {
 
     fn press(&mut self, at: usize) -> Outcome {
         let Some((row, _)) = self.rows().into_iter().nth(at) else { return Outcome::Stay };
-        let place = self.mode.place();
+        let place = match self.mode {
+            Mode::Group(g) => self.group_run(g).map_or(Place::Part, |r| r.0),
+            m => m.place(),
+        };
         let entries = self.entries_at(place);
         match (row, self.mode) {
             (Row::Insert(i), _) => {
@@ -1206,7 +1470,7 @@ impl Screen {
                 self.mode = Mode::Lane(s, k);
                 self.b.reset_cursor();
             }
-            (Row::LowKey | Row::HighKey | Row::Level | Row::Pan | Row::Crossover(_), _) => self.b.editing = !self.b.editing,
+            (Row::LowKey | Row::HighKey | Row::Level | Row::Pan | Row::Crossover(_) | Row::SourceScene, _) => self.b.editing = !self.b.editing,
             (Row::Mute | Row::Solo, Mode::Lane(s, k)) => {
                 let key = if row == Row::Mute { "mute" } else { "solo" };
                 let on = !self.lane_flag(s, k, key);
@@ -1246,6 +1510,7 @@ impl Screen {
                     return Outcome::Params(*n, self.name_of(*n));
                 }
             }
+            (Row::Power, Mode::Group(g)) => self.stomp(Boxes::Group(g)),
             (Row::Power, Mode::Actions(p, i)) => {
                 if let Some(Entry::Node(n)) = self.entries_at(p).get(i) {
                     let on = self.node(*n).is_some_and(|n| n["enabled"] == false); // the JUCE button: off turns it on
@@ -1274,15 +1539,15 @@ impl Screen {
                 }
             }
             (Row::Earlier | Row::Later, Mode::Actions(p, i)) => {
-                let to = if row == Row::Earlier { i - 1 } else { i + 1 };
-                let mut params = json!({"part": self.id, "from": i, "to": to});
-                if let Place::Lane(split, lane) = p {
-                    params["split"] = json!(split);
-                    params["lane"] = json!(lane);
-                }
-                self.edit("parts.move", params);
+                let to = self.shift(p, i, i, row == Row::Later);
                 self.mode = Mode::Actions(p, to);
                 self.b.reset_cursor();
+            }
+            (Row::Earlier | Row::Later, Mode::Group(g)) => {
+                if let Some((p, first, last)) = self.group_run(g) {
+                    self.shift(p, first, last, row == Row::Later);
+                    self.b.reset_cursor();
+                }
             }
             (Row::Routing, Mode::Actions(p, i)) => {
                 if let Some(Entry::Node(n)) = self.entries_at(p).get(i) {
@@ -1306,10 +1571,7 @@ impl Screen {
                     self.say("");
                     self.out.push((Request::Edit, "parts.removeNode", json!({"part": self.id, "node": n})));
                     self.out_removed(&[n]);
-                    self.mode = match p {
-                        Place::Part => Mode::List,
-                        Place::Lane(s, k) => Mode::Lane(s, k),
-                    };
+                    self.mode = self.page_of(p, i);
                     self.b.reset_cursor();
                 }
             }
@@ -1325,20 +1587,27 @@ impl Screen {
                 self.mode = Mode::List;
                 self.b.reset_cursor();
             }
+            (Row::ImportBlock, Mode::Plugins(place, index)) | (Row::ReplaceBlock, Mode::Actions(place, index)) => {
+                let old = match entries.get(index) {
+                    Some(Entry::Node(n)) if row == Row::ReplaceBlock => Some(*n),
+                    _ => None,
+                };
+                self.importing = Some(Importing { place, index, old, name: String::new(), path: String::new(), held: Ok(Value::Null), scene: 0 });
+                self.say("");
+                return Outcome::Source;
+            }
+            (Row::Block(p, b), Mode::Blocks(_)) => self.import_block(p, b),
             (Row::Choose(p), Mode::Plugins(place, index)) => {
                 if let Some(plugin) = self.plugins.get(p).cloned() {
                     let name = self.unique_name(&plugin.name);
                     self.say("");
                     self.placing = place;
                     self.out.push((Request::Add(index), "graph.add", json!({"name": name, "path": plugin.path, "pluginId": plugin.id})));
-                    self.mode = match place {
-                        Place::Part => Mode::List,
-                        Place::Lane(s, k) => Mode::Lane(s, k),
-                    };
+                    self.mode = self.insert_page(place, index);
                     self.b.reset_cursor();
                 }
             }
-            _ => return Outcome::Stay,
+            _ => return self.press_boxes(row),
         }
         Outcome::Stay
     }
@@ -1371,7 +1640,14 @@ impl Screen {
                     self.mode = match self.mode {
                         Mode::Lane(s, _) => Mode::Split(s),
                         Mode::Presets(p, i) => Mode::Actions(p, i),
-                        Mode::Actions(Place::Lane(s, k), _) | Mode::Plugins(Place::Lane(s, k), _) => Mode::Lane(s, k),
+                        Mode::Actions(p, i) => self.page_of(p, i),
+                        Mode::Plugins(p, i) => self.insert_page(p, i),
+                        Mode::Blocks(p) => self.importing.as_ref().map_or(p.page(), |i| self.import_page(i)),
+                        Mode::Group(g) => self.group_run(g).map_or(Mode::List, |r| r.0.page()),
+                        Mode::Knobs(g, Some(_)) => Mode::Knobs(g, None),
+                        Mode::Knobs(g, None) => Mode::Group(g),
+                        Mode::Grouping(n) => self.acts_on(Boxes::Node(n)),
+                        Mode::Switches(b) | Mode::Transfer(b, _) => self.acts_on(b),
                         _ => Mode::List,
                     };
                     self.b.reset_cursor();

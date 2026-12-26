@@ -5,10 +5,9 @@
 
 use crate::json::{self, Value};
 use crate::session::{
-    functions_from, pedals_from, pedals_json, role_name, valid_scene_select, Change, ChangeKind, DeviceRule, HostError, InputKind, Lamp, MusicalKey, NoteZone, OffMode, PadMap, Part,
+    functions_from, nonzero, pedals_from, pedals_json, role_name, valid_scene_select, Boxes, Change, ChangeKind, DeviceRule, HostError, InputKind, Lamp, MusicalKey, NoteZone, OffMode, PadMap, Part,
     PartInput, PartMidiOut, ReplaceError, Session, SplitKind, DEVICE_MATCHES, DEVICE_RULE_KINDS, PADS, PAD_BANKS, PAD_SCALES, SPLIT_MARK,
 };
-use crate::transcript;
 use crate::transport::{ClockSource, TempoCurve};
 use oscairn_engine_core::graph::Connection;
 use std::collections::BTreeMap;
@@ -96,7 +95,7 @@ fn join(values: &[String]) -> String {
 
 // App permissions (RFC 0022, RFC 0026's by namespace): bit i is PERMISSION_NAMES[i].
 const PERMISSION_NAMES: [&str; 10] = ["play", "edit", "library", "system", "controls", "midi", "audio", "background", "network", "files"];
-const PLAY: u32 = 1;
+pub(crate) const PLAY: u32 = 1;
 const EDIT: u32 = 2;
 const LIBRARY: u32 = 4;
 const SYSTEM: u32 = 8;
@@ -191,6 +190,13 @@ const GRANTS: &[(&str, u32)] = &[
     ("parts.insert", EDIT),
     ("parts.removeNode", EDIT),
     ("parts.move", EDIT),
+    ("parts.group", EDIT),
+    ("parts.ungroup", EDIT),
+    ("parts.groupName", EDIT),
+    ("parts.groupKnob", EDIT),
+    ("parts.moveTo", EDIT),
+    ("parts.copyTo", EDIT),
+    ("parts.share", EDIT),
     ("parts.addSplit", EDIT),
     ("parts.removeSplit", EDIT),
     ("parts.addLane", EDIT),
@@ -263,6 +269,7 @@ const GRANTS: &[(&str, u32)] = &[
     ("performance.setInfo", LIBRARY),
     ("performance.contents", LIBRARY),
     ("performance.import", LIBRARY),
+    ("performance.importBlock", LIBRARY),
     ("budget.estimate", LIBRARY),
     ("audition.start", LIBRARY),
     ("audition.stop", LIBRARY),
@@ -352,7 +359,7 @@ const GRANTS: &[(&str, u32)] = &[
     ("settings.keepTempo", EDIT),
 ];
 
-fn grant(name: &str) -> Option<u32> {
+pub(crate) fn grant(name: &str) -> Option<u32> {
     GRANTS.iter().find(|(n, _)| *n == name).map(|&(_, bits)| bits)
 }
 
@@ -371,6 +378,7 @@ const PATHS: &[(&str, &str)] = &[
     ("budget.estimate", "directory"),
     ("performance.contents", "directory"),
     ("performance.import", "directory"),
+    ("performance.importBlock", "directory"),
     ("performance.export", "file"),
     ("library.export", "file"),
     ("library.exportLibrary", "file"),
@@ -432,7 +440,7 @@ fn permitted(session: &Session, granted: u32, method: &str, p: &Value) -> Result
         }
     }
     let reads =
-        matches!(method, "performance.load" | "performance.prepare" | "performance.warmth" | "budget.estimate" | "performance.contents" | "performance.import");
+        matches!(method, "performance.load" | "performance.prepare" | "performance.warmth" | "budget.estimate" | "performance.contents" | "performance.import" | "performance.importBlock");
     let web = method.starts_with("packages.") && (text.starts_with("https://") || text.starts_with("http://"));
     let preset = method == "sounds.prepare" && p.member("preset").is_some(); // a preset's URI may name a file
     let path_type = method == "properties.set" && matches!(p.member("value").and_then(|v| v.member("type")), Some(Value::String(t)) if t == "path");
@@ -491,6 +499,21 @@ fn invoke(session: &mut Session, client: &mut JsonRpc, relay: Option<&mut (dyn A
             Ok(transport(session))
         }
         "transport.set" => transport_set(session, p),
+        // Ableton Link (RFC 0012 step 3). No app's: it opens a port on the network.
+        "link.get" => {
+            fields(p, &[])?;
+            Ok(session.link_json())
+        }
+        "link.set" => {
+            fields(p, &["interfaces", "startStopSync"])?;
+            let (interfaces, sync) = (p.member("interfaces"), p.member("startStopSync"));
+            if interfaces.is_none() && sync.is_none() {
+                return Err(invalid("No Link fields supplied"));
+            }
+            let sync = if sync.is_some() { Some(boolean(sync)?) } else { None };
+            session.set_link(interfaces, sync).map_err(|e| Failure::new(-32005, e))?;
+            Ok(session.link_json())
+        }
         "notes.send" => notes_send(session, client, p),
         "notes.panic" => {
             fields(p, &[])?;
@@ -618,18 +641,28 @@ fn invoke(session: &mut Session, client: &mut JsonRpc, relay: Option<&mut (dyn A
             fields(p, &["job"])?;
             backup(method, format!(r#""job":{}"#, integer(p.member("job"), u32::MAX)?))
         }
+        // The packages a restored backup names that are not here, for Settings to install (RFC 0038, "Restoring").
+        "system.restorePackages" => {
+            fields(p, &["forget"])?;
+            backup(method, if p.member("forget").is_some() { format!(r#""forget":{}"#, boolean(p.member("forget"))?) } else { String::new() })
+        }
         "system.backup" | "system.restoreRead" | "system.restore" => {
             fields(
                 p,
                 match method {
-                    "system.backup" => &["folder", "profile", "passphrase"],
-                    "system.restore" => &["folder", "profile", "settings", "passphrase"],
-                    _ => &["folder", "profile"],
+                    "system.backup" => &["folder", "profile", "passphrase", "encrypt"],
+                    "system.restore" => &["folder", "profile", "settings", "passphrase", "keys"],
+                    _ => &["folder", "profile", "passphrase"],
                 },
             )?;
             let mut params = format!(r#""folder":{},"profile":{}"#, json::quote(string(p.member("folder"))?), json::quote(string(p.member("profile"))?));
             if method == "system.restore" {
                 params += &format!(r#","settings":{}"#, boolean(p.member("settings"))?);
+            }
+            for flag in ["encrypt", "keys"] {
+                if p.member(flag).is_some() {
+                    params += &format!(r#","{flag}":{}"#, boolean(p.member(flag))?);
+                }
             }
             if p.member("passphrase").is_some() {
                 params += &format!(r#","passphrase":{}"#, json::quote(string(p.member("passphrase"))?));
@@ -676,8 +709,14 @@ fn invoke(session: &mut Session, client: &mut JsonRpc, relay: Option<&mut (dyn A
             if !name.is_empty() && session.node_id(name).is_some() {
                 return Err(invalid(&format!("duplicate node name: {name}")));
             }
-            let id = session.add(name, path, plugin).map_err(|e| Failure::new(-32004, &e))?;
-            Ok(format!(r#"{{"node":{id}}}"#))
+            let new = session.add_block(name, path, plugin).map_err(|e| Failure::new(-32004, &e))?;
+            let mut out = format!(r#"{{"node":{}"#, new.node);
+            for (field, said) in [("init", &new.init), ("notice", &new.notice)] {
+                if !said.is_empty() {
+                    out += &format!(r#","{field}":{}"#, json::quote(said));
+                }
+            }
+            Ok(out + "}")
         }
         "instruments.share" => {
             fields(p, &["name", "source"])?;
@@ -742,7 +781,8 @@ fn invoke(session: &mut Session, client: &mut JsonRpc, relay: Option<&mut (dyn A
         "parts.meters" | "wires.meters" => Ok(meters(session, method)),
 
         "parts.add" | "parts.remove" | "parts.insert" | "parts.removeNode" | "parts.move" | "parts.addSplit" | "parts.removeSplit" | "parts.output" | "parts.send"
-        | "parts.level" | "parts.pan" | "parts.solo" | "parts.name" | "parts.input" | "parts.midiOut" | "parts.addLane" | "parts.removeLane" | "parts.lane" => {
+        | "parts.level" | "parts.pan" | "parts.solo" | "parts.name" | "parts.input" | "parts.midiOut" | "parts.addLane" | "parts.removeLane" | "parts.lane" | "parts.group" | "parts.ungroup"
+        | "parts.groupName" | "parts.groupKnob" | "parts.moveTo" | "parts.copyTo" | "parts.share" => {
             parts_edit(session, method, p)
         }
         "scenes.add" | "scenes.store" | "scenes.select" | "scenes.remove" | "scenes.name" | "scenes.scope" | "scenes.transition" | "scenes.tempo"
@@ -996,7 +1036,7 @@ fn invoke(session: &mut Session, client: &mut JsonRpc, relay: Option<&mut (dyn A
         "performance.save" => {
             fields(p, &["directory"])?;
             let directory = string(p.member("directory"))?;
-            session.save_performance(directory).map_err(|e| Failure::new(-32005, e))?;
+            session.no_set_aside_playing().and_then(|()| session.save_performance(directory)).map_err(|e| Failure::new(-32005, e))?;
             Ok(r#"{"saved":true}"#.to_owned())
         }
         "performance.load" => {
@@ -1020,10 +1060,18 @@ fn invoke(session: &mut Session, client: &mut JsonRpc, relay: Option<&mut (dyn A
             ))
         }
         "parts.loadSound" => {
-            fields(p, &["part", "id"])?;
-            let part = integer(p.member("part"), u32::MAX)?;
-            let id = string(p.member("id"))?;
-            let flagged = session.load_sound(part, id).map_err(|e| Failure::new(-32005, e))?;
+            let one = |v: &Value| -> Result<(u32, String)> {
+                fields(v, &["part", "id"])?;
+                Ok((integer(v.member("part"), u32::MAX)?, string(v.member("id"))?.to_owned()))
+            };
+            let sounds = if p.member("sounds").is_some() {
+                fields(p, &["sounds"])?;
+                array(p.member("sounds"), MAX_SOUNDS, 1)?.iter().map(one).collect::<Result<Vec<_>>>()?
+            } else {
+                vec![one(p)?]
+            };
+            let sounds: Vec<(u32, &str)> = sounds.iter().map(|(part, id)| (*part, id.as_str())).collect();
+            let flagged = session.load_sounds(&sounds).map_err(|e| Failure::new(-32005, e))?;
             let flagged = flagged.iter().map(|f| json::quote(f)).collect::<Vec<_>>().join(",");
             Ok(format!(r#"{{"accepted":true,"flagged":[{flagged}]}}"#))
         }
@@ -1042,6 +1090,7 @@ fn invoke(session: &mut Session, client: &mut JsonRpc, relay: Option<&mut (dyn A
         "performance.warmth" => performance::warmth(session, p),
         "performance.contents" => performance::contents(session, p),
         "performance.import" => performance::import(session, p),
+        "performance.importBlock" => performance::import_block(session, p),
         "performance.reopen" => performance::reopen(session, p),
         "performance.export" => export::performance_export(session, p),
         "audition.start" => audition::start(session, p),
@@ -1294,6 +1343,8 @@ fn invoke(session: &mut Session, client: &mut JsonRpc, relay: Option<&mut (dyn A
     }
 }
 
+/// parts.loadSound's `sounds`: the parts one request changes at most.
+const MAX_SOUNDS: usize = 32;
 /// The topics a client may subscribe to (some answered by sections still to come).
 const TOPICS: [&str; 7] = ["params.changed", "transport", "graph.changed", "status", "record", "controllers", "controls.changed"];
 
@@ -1635,7 +1686,7 @@ fn zones_json(zones: &[NoteZone]) -> String {
         .iter()
         .map(|z| {
             format!(
-                r#"{{"keys":[{},{}],"velocities":[{},{}],"channels":{},"transpose":{},"curve":{},"fixedVelocity":{}}}"#,
+                r#"{{"keys":[{},{}],"velocities":[{},{}],"channels":{},"transpose":{},"curve":{},"fixedVelocity":{}{}}}"#,
                 z.low_key,
                 z.high_key,
                 encode(z.low_velocity),
@@ -1643,7 +1694,8 @@ fn zones_json(zones: &[NoteZone]) -> String {
                 z.channels,
                 z.transpose,
                 encode(z.curve),
-                encode(z.fixed_velocity)
+                encode(z.fixed_velocity),
+                nonzero("ports", z.ports.into())
             )
         })
         .collect();
@@ -1664,7 +1716,7 @@ pub(crate) fn zones_from(v: Option<&Value>) -> Result<Vec<NoteZone>> {
         if zones.len() == 8 {
             return Err(invalid("At most eight zones"));
         }
-        fields(e, &["keys", "velocities", "channels", "transpose", "curve", "fixedVelocity"])?;
+        fields(e, &["keys", "velocities", "channels", "transpose", "curve", "fixedVelocity", "ports"])?;
         let mut z = NoteZone::default();
         if let Some(k) = e.member("keys") {
             let (low, high) = range(k)?;
@@ -1689,6 +1741,9 @@ pub(crate) fn zones_from(v: Option<&Value>) -> Result<Vec<NoteZone>> {
         }
         if e.member("fixedVelocity").is_some() {
             z.fixed_velocity = number(e.member("fixedVelocity"))?;
+        }
+        if e.member("ports").is_some() {
+            z.ports = integer(e.member("ports"), 0xFFFF)? as u16;
         }
         if !z.valid() {
             return Err(invalid("Invalid zone"));
@@ -1747,7 +1802,7 @@ fn devices_from(v: Option<&Value>) -> Result<Vec<DeviceRule>> {
 }
 /// inputFrom: a part's input, checked in the C++ order; a `receive` class the Session refuses answers -32003.
 pub(crate) fn input_from(v: &Value) -> Result<PartInput> {
-    fields(v, &["kind", "port", "zones", "devices", "maxNotes", "reserve", "priority", "receive"])?;
+    fields(v, &["kind", "port", "zones", "devices", "maxNotes", "reserve", "priority", "receive", "part"])?;
     let kind = match string(v.member("kind"))? {
         "notes" => InputKind::Notes,
         "audio" => InputKind::Audio,
@@ -1773,6 +1828,9 @@ pub(crate) fn input_from(v: &Value) -> Result<PartInput> {
     }
     if v.member("priority").is_some() {
         input.priority = integer(v.member("priority"), 10)? as u8;
+    }
+    if v.member("part").is_some() {
+        input.part = integer(v.member("part"), u32::MAX)?;
     }
     if let Some(receive) = v.member("receive") {
         let Value::Object(members) = receive else { return Err(invalid("a part's receive is an object")) };
@@ -1825,6 +1883,18 @@ fn splits_json(splits: &[crate::session::Split]) -> String {
             .collect::<Vec<_>>(),
     )
 }
+/// A part's groups as a member of their own, only when it has any.
+fn groups_json(groups: &[crate::session::Group]) -> String {
+    if groups.is_empty() {
+        return String::new();
+    }
+    let ids = |list: &[u32]| join(&list.iter().map(u32::to_string).collect::<Vec<_>>());
+    let list: Vec<String> = groups
+        .iter()
+        .map(|g| format!(r#"{{"id":{},"name":{},"entries":{},"knobs":{}}}"#, g.id, json::quote(&g.name), chain_json(&g.entries), ids(&g.knobs)))
+        .collect();
+    format!(r#","groups":{}"#, join(&list))
+}
 /// partJson: a part as graph.get writes it.
 fn part_json(p: &Part) -> String {
     let kind = match p.input.kind {
@@ -1848,7 +1918,7 @@ fn part_json(p: &Part) -> String {
         )
     };
     format!(
-        r#"{{"id":{},"name":{},"input":{{"kind":"{kind}","port":{},"zones":{},"devices":{},"maxNotes":{},"reserve":{},"priority":{},"receive":{}}},"chain":{},"splits":{},"output":{},"level":{},"pan":{},"mute":{},"solo":{},"bus":{},"sends":{},"midiOut":{{"devices":{},"channel":{}}},"key":{},"from":{}}}"#,
+        r#"{{"id":{},"name":{},"input":{{"kind":"{kind}","port":{},"zones":{},"devices":{},"maxNotes":{},"reserve":{},"priority":{},"receive":{}{}}},"chain":{},"splits":{}{},"output":{},"level":{},"pan":{},"mute":{},"solo":{},"bus":{},"sends":{},"midiOut":{{"devices":{},"channel":{}}},"key":{},"from":{}}}"#,
         p.id,
         json::quote(&p.name),
         i.port,
@@ -1858,8 +1928,10 @@ fn part_json(p: &Part) -> String {
         i.reserve,
         i.priority,
         pedals_json(i.pedals, i.functions),
+        nonzero("part", i.part),
         chain_json(&p.chain),
         splits_json(&p.splits),
+        groups_json(&p.groups),
         p.output,
         encode(p.level),
         encode(p.pan),
@@ -1883,6 +1955,21 @@ fn place(p: &Value) -> Result<crate::session::ChainPlace> {
         place.lane = integer(p.member("lane"), u32::MAX)?;
     }
     Ok(place)
+}
+/// What parts.moveTo, parts.copyTo and parts.share act on: one of the part's plugins, or one of its groups.
+fn boxes(session: &Session, p: &Value) -> Result<Boxes> {
+    match (p.member("node"), p.member("group")) {
+        (Some(_), None) => Ok(Boxes::Node(node(session, p.member("node"))?)),
+        (None, Some(_)) => Ok(Boxes::Group(integer(p.member("group"), u32::MAX)?)),
+        _ => Err(invalid("Name a node or a group, not both")),
+    }
+}
+/// A list of parts, at most as many as a Performance holds.
+fn some<'a>(v: Option<&'a Value>, error: &str) -> Result<&'a [Value]> {
+    match v {
+        Some(Value::Array(items)) if items.len() <= 256 => Ok(items),
+        _ => Err(invalid(error)),
+    }
 }
 fn meters(session: &Session, method: &str) -> String {
     let mut out = Vec::new();
@@ -1997,10 +2084,11 @@ fn parts_edit(session: &mut Session, method: &str, p: &Value) -> Result<String> 
             session.remove_from_part(part, n).map_err(refused)?;
         }
         "parts.move" => {
-            fields(p, &["part", "from", "to", "split", "lane"])?;
+            fields(p, &["part", "from", "to", "count", "split", "lane"])?;
             let (part, from, to) = (integer(p.member("part"), u32::MAX)?, integer(p.member("from"), u32::MAX)?, integer(p.member("to"), u32::MAX)?);
             let split = place(p)?;
-            session.move_part_node(part, from, to, split).map_err(refused)?;
+            let count = if p.member("count").is_some() { integer(p.member("count"), u32::MAX)? } else { 1 };
+            session.move_part_node(part, from, to, count, split).map_err(refused)?;
         }
         "parts.output" => {
             fields(p, &["part", "bus", "port"])?;
@@ -2069,6 +2157,56 @@ fn parts_edit(session: &mut Session, method: &str, p: &Value) -> Result<String> 
                 .add_split(integer(p.member("part"), u32::MAX)?, integer(p.member("index"), u32::MAX)?, place(p)?, kind, splitter, joiner)
                 .map_err(refused)?;
             return Ok(format!(r#"{{"split":{split}}}"#));
+        }
+        "parts.group" => {
+            fields(p, &["part", "split", "lane", "from", "to", "name"])?;
+            let (part, from, to) = (integer(p.member("part"), u32::MAX)?, integer(p.member("from"), u32::MAX)?, integer(p.member("to"), u32::MAX)?);
+            let name = if p.member("name").is_some() { string(p.member("name"))? } else { "" };
+            let id = session.add_group(part, place(p)?, from, to, name).map_err(refused)?;
+            return Ok(format!(r#"{{"group":{id}}}"#));
+        }
+        "parts.ungroup" => {
+            fields(p, &["part", "group"])?;
+            session.remove_group(integer(p.member("part"), u32::MAX)?, integer(p.member("group"), u32::MAX)?).map_err(refused)?;
+        }
+        "parts.groupName" => {
+            fields(p, &["part", "group", "name"])?;
+            session
+                .set_group_name(integer(p.member("part"), u32::MAX)?, integer(p.member("group"), u32::MAX)?, string(p.member("name"))?)
+                .map_err(refused)?;
+        }
+        "parts.groupKnob" => {
+            fields(p, &["part", "group", "node", "param", "name"])?;
+            let (part, group) = (integer(p.member("part"), u32::MAX)?, integer(p.member("group"), u32::MAX)?);
+            let (n, param) = (node(session, p.member("node"))?, integer(p.member("param"), u32::MAX)?);
+            let name = if p.member("name").is_some() { string(p.member("name"))? } else { "" };
+            let id = session.add_group_knob(part, group, n, param, name).map_err(refused)?;
+            return Ok(format!(r#"{{"control":{id}}}"#));
+        }
+        "parts.moveTo" => {
+            fields(p, &["part", "node", "group", "to"])?;
+            let (part, what) = (integer(p.member("part"), u32::MAX)?, boxes(session, p)?);
+            session.move_boxes(part, what, integer(p.member("to"), u32::MAX)?).map_err(refused)?;
+        }
+        "parts.copyTo" => {
+            fields(p, &["part", "node", "group", "to"])?;
+            let (part, what) = (integer(p.member("part"), u32::MAX)?, boxes(session, p)?);
+            let to = some(p.member("to"), "to is an array of at most 256 parts")?.iter().map(|v| integer(Some(v), u32::MAX)).collect::<Result<Vec<_>>>()?;
+            let made = session.copy_boxes(part, what, &to).map_err(refused)?;
+            return Ok(format!(r#"{{"nodes":{}}}"#, join(&made.iter().flatten().map(u32::to_string).collect::<Vec<_>>())));
+        }
+        "parts.share" => {
+            fields(p, &["part", "node", "group", "bus", "name", "from"])?;
+            let (part, what) = (integer(p.member("part"), u32::MAX)?, boxes(session, p)?);
+            let bus = if p.member("bus").is_some() { Some(integer(p.member("bus"), u32::MAX)?) } else { None };
+            let name = if p.member("name").is_some() { string(p.member("name"))? } else { "" };
+            let mut from = Vec::new();
+            for f in some(p.member("from"), "from is an array of at most 256 parts, each with an optional send level")? {
+                fields(f, &["part", "level"])?;
+                from.push((integer(f.member("part"), u32::MAX)?, if f.member("level").is_some() { Some(number(f.member("level"))?) } else { None }));
+            }
+            let id = session.share_boxes(part, what, bus, name, &from).map_err(refused)?;
+            return Ok(format!(r#"{{"bus":{id}}}"#));
         }
         "parts.removeSplit" => {
             fields(p, &["part", "split"])?;
@@ -2485,10 +2623,9 @@ fn request_control_free(relay: Option<&mut dyn AppRelay>, v: &Value) -> Option<S
     })
 }
 
-/// One client's connection: an app's grants when it is one, and its number in the transcript.
+/// One client's connection: an app's grants when it is one.
 #[derive(Debug, Default)]
 pub struct JsonRpc {
-    client: u32,
     permissions: Option<u32>,
     app: String,
     attached: bool,
@@ -2546,13 +2683,7 @@ impl JsonRpc {
 
     /// As `dispatch`, with an optional `AppRelay` for `apps.{front,connect,request,answer,pong}`.
     pub fn dispatch_with_relay(&mut self, session: &mut Session, message: &[u8], relay: Option<&mut dyn AppRelay>) -> Option<String> {
-        if !transcript::recording() {
-            return self.respond(session, relay, message);
-        }
-        self.record(b'>', message);
-        let response = self.respond(session, relay, message);
-        self.record(b'<', response.as_deref().unwrap_or("").as_bytes());
-        response
+        self.respond(session, relay, message)
     }
 
     /// Dispatches a message without touching `Session`: malformed JSON/envelope errors, `session.hello`,
@@ -2638,9 +2769,6 @@ impl JsonRpc {
     /// An app's connection (RFC 0022): only the methods and topics its permissions give.
     pub fn restrict(&mut self, permissions: u32) {
         self.permissions = Some(permissions);
-        if transcript::recording() {
-            self.record(b'!', format!("restrict {permissions}").as_bytes());
-        }
     }
 
     /// Whether the client follows the `status` topic.
@@ -2841,18 +2969,7 @@ impl JsonRpc {
             }
             self.graph_cursor = changes.latest;
         }
-        if transcript::recording() {
-            self.record(b'!', format!("poll {now}").as_bytes());
-            self.record(b'<', join(&result).as_bytes());
-        }
         result
-    }
-
-    fn record(&mut self, tag: u8, text: &[u8]) {
-        transcript::record(&mut self.client, tag, text);
-    }
-    pub fn record_transport(&mut self, tag: u8, text: &[u8]) {
-        self.record(tag, text);
     }
 }
 
@@ -3098,6 +3215,20 @@ mod tests {
         assert!(call(&mut rpc, r#"{"jsonrpc":"2.0","id":1,"method":"presets.list"}"#).unwrap().contains("-32602"));
         rpc.restrict(1023);
         assert!(call(&mut rpc, r#"{"jsonrpc":"2.0","id":1,"method":"graph.add","params":{"path":"/x"}}"#).unwrap().contains("takes no file path"));
+        // A block comes only out of the library's own folders (#17).
+        let block = |rpc: &mut JsonRpc, at: &str| {
+            let params = format!(r#"{{"directory":{},"block":"node-1","part":1,"index":0}}"#, json::quote(at));
+            call(rpc, &format!(r#"{{"jsonrpc":"2.0","id":1,"method":"performance.importBlock","params":{params}}}"#)).unwrap()
+        };
+        assert!(block(&mut rpc, "/etc").contains("takes no file path"));
+        let home = crate::files::data_home().unwrap();
+        for folder in ["Performances", "Sounds"] {
+            let answer = block(&mut rpc, &home.join(folder).join("none").to_string_lossy());
+            assert!(answer.contains("-32005"), "{folder}: {answer}");
+        }
+        rpc.restrict(EDIT);
+        assert!(block(&mut rpc, "/etc").contains("performance.importBlock needs the library permission"));
+        rpc.restrict(1023);
         for method in ["library.install", "packages.install", "packages.addPart"] {
             let asked = format!(r#"{{"jsonrpc":"2.0","id":1,"method":"{method}","params":{{"file":"x.olib","source":"https://x","grant":{{"a":["system"]}}}}}}"#);
             assert!(call(&mut rpc, &asked).unwrap().contains("takes no grant from an app"), "{method}");

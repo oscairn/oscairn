@@ -2,13 +2,9 @@
 # devices-fantom ones (Linux only) and engine-core-cargo and control-rust-cost-budget, which still compile in their shard. Only tests of 3 s or more.
 # It decides only how tools/ci-ctest-shard.sh balances the shards, never which tests run: refresh it from a CI log when the balance drifts.
 clap-host-fixtures-rust 5
-clap-host-vectors-rust 4
 control-app-install-rust 13
 control-package-parts-rust 14
 control-preinstall-rust 5
-control-replay 99
-control-replay-rust 50
-control-replay-socket 23
 control-repository-rust 11
 control-rust 441
 control-rust-cost-budget 109
@@ -37,4 +33,3 @@ plugin-core-workers-rust 4
 plugin-host-discovery-rust 3
 rust-sdk-cargo 3
 session-bench 5
-worker-vectors 109

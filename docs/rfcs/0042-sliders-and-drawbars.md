@@ -39,14 +39,16 @@ Checked when built and tested; the sections below say how.
 ## Problem
 
 Keyboards such as the Roland FANTOM-07 and the Yamaha MODX M have eight sliders
-([fantom-0.md](../fantom-0.md) counts Roland's own spec's eight; `hosts/standalone/profiles/
+([fantom-0.md](../fantom-0.md) counts Roland's own spec's eight; `hosts/common/profiles/
 fantom-07.json` and `modx-m.json` both declare a group of eight faders). A tonewheel organ needs
 nine drawbars. The two products solve the ninth two different ways, and the owner has felt both
 on stage: the MODX splits an organ across two parts, and reaching the ninth drawbar mid-performance
 is a pain; the FANTOM puts the ninth on its screen. The same sliders should also play a sampled
 Sound's element levels, up to eight per part, as the MODX's do (the owner, 2026-11-11).
 
-What exists today, checked in the code:
+What exists today, checked in the code on 2026-11-11. The pointers in this list are to the C++ then (deleted in
+RFC 0049 step 5); the same logic is in Rust in `core/control/rust/src/session/assignments.rs`, `controller_input.rs`
+and `parts.rs` and in `hosts/audio/rust/src/profile.rs`:
 
 - Play's knob row already follows either the Performance's controls or the selected part's own
   controls, through a two-button switch that appears when a part is selected (the tooltips in
@@ -108,7 +110,7 @@ What exists today, checked in the code:
     among them as `OSCAIRN_ROLE_LEVEL_1 + n − 1`, are a proposal in its `doc/oscairn-plan.md`
     ("The element parameters the views need", not built), as are the AWM2-class elements
     themselves in [RFC 0013](0013-awm2-class-sample-engine.md).
-- A control's target can already run backwards: `end` below `start` reverses it
+- A control's target can already run backward: `end` below `start` reverses it
   ([control protocol](../control-protocol.md#requests-and-responses), `MacroTarget::start`/`end`
   in `core/control/include/oscairn/parts.h:225-227`). That range belongs to the control tree's
   targets only: a physical control resolves to an `Assignment` with no range
@@ -337,16 +339,16 @@ it cannot read from the source:
 ### Who the sliders follow: the `element` mode
 
 The sliders default to the mixer — part levels, then buses — as they do today
-(`physical_controls.cpp:239-252`; decided 2026-11-11). Handing them to a part is the **`element`
+(`resolve_controls` in `core/control/rust/src/session/assignments.rs`; decided 2026-11-11). Handing them to a part is the **`element`
 fader mode** that exists, playing the part's slider set. The first draft proposed a new
 `controls` mode; `element` is the smaller route (decided in this revision): it already follows a
-part, already plays the Levels bank, is already validated (`Profile.cpp:198`) and already listed
+part, already plays the Levels bank, is already validated (`hosts/audio/rust/src/profile.rs`) and already listed
 by `modx-m.json`, so the mode machinery, the profiles and their validation stay as they are. A
 `controls` mode would have played the same parameters through a second name. The mode keeps its
 name; what it plays is now the slider set as defined above.
 
-- `modes` lists what a group can do, `groupPositions` counts it, and `GroupPositions` (the
-  per-group page/row/mode, `core/control/include/oscairn/control_groups.h:56-58`) already holds
+- `modes` lists what a group can do, `resolve_controls` counts it, and the group positions (the
+  per-group page/row/mode, `core/control/rust/src/session/controller_input.rs`) already holds
   which mode is active. Profiles that want the mode list it: `modx-m.json` already does;
   `fantom-07.json`, whose sliders say `modes: ["part"]`, becomes `["part", "element"]`, its
   mode being the on-screen button.
@@ -412,7 +414,7 @@ Sound: sliders 3 to 8), and the screen shows only its entries.
 ### Direction, and multiple organ parts
 
 Reversal is new on a physical control: the reversed range exists only on a control's targets
-(`MacroTarget`, `core/control/include/oscairn/parts.h:225-227`), and a slider playing a level
+(`MacroTarget`, `core/control/rust/src/session/controls.rs`), and a slider playing a level
 resolves to a plain `Assignment`. Step 4 gives `ResolvedControl` a direction, taken from the
 followed part's set, and `ControllerMapping::play` turns an absolute position `x` into `1 − x`
 before pickup compares it: architecture.md's pickup works "in the mapping's control-position
@@ -433,7 +435,8 @@ a scene that pins the sliders (below) hands them to its part, its direction with
 
 With no lights and no motors, a silent slider's screen value tells the player nothing about
 where their hand must go. Pickup is already right — the control plays nothing until it reaches
-the target's value within 1/127 or crosses it (`controller_mapping.cpp:137-147`) — but the
+the target's value within 1/127 or crosses it (`pickup_key` and `play` in
+`core/control/rust/src/session/controller_input.rs`) — but the
 screen cannot *show* the waiting, because the engine keeps the hardware position private.
 
 The report follows architecture.md's three values, and names which one it carries:
@@ -475,7 +478,7 @@ A Performance, or one of its scenes, can pin the sliders to one part: an always-
 that opens in `element` mode on the organ part, a scene whose chorus hands them to the organ. The
 pin is saved data, so it lives with the Performance's other mapping data — the assignments
 already save per control identity and per part (`AssignmentOverride`,
-`core/control/include/oscairn/parts.h:277`, Performance format version 13's `assignments`,
+`core/control/rust/src/session/assignments.rs`, Performance format version 13's `assignments`,
 [performance-format.md](../performance-format.md)); a pin is the same shape naming a group's
 mode and part instead of one control's target, and the format version current when step 5
 builds carries it, one forward (initial-development policy). The pin outranks the session's

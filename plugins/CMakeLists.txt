@@ -62,6 +62,8 @@ oscairn_add_plugin(oscairn_lfo oscairn-lfo lfo/lfo.cpp)
 target_compile_options(oscairn_lfo PRIVATE $<$<NOT:$<CXX_COMPILER_ID:MSVC>>:-ffp-contract=off>)
 # One lane of a motion sequence (#564), in Rust alone.
 add_subdirectory(motion-sequencer)
+# How loud the sound through it is, as a control source (#16), in Rust alone.
+add_subdirectory(envelope-follower)
 # Split and Join, the nodes at either end of a part's left/right, mid/side and band lanes.
 oscairn_add_plugin(oscairn_splitters oscairn-splitters splitters/splitters.cpp)
 # GCC 13.3 miscompiles lround inside a conditional array's subscript at -O2.
@@ -139,7 +141,7 @@ target_link_libraries(oscairn-test-sampler PRIVATE oscairn_clap_headers)
 set_target_properties(oscairn-test-sampler PROPERTIES PREFIX "" SUFFIX ".clap" CXX_VISIBILITY_PRESET hidden VISIBILITY_INLINES_HIDDEN ON)
 
 # The effect the host's tests use, with native effect contexts, a tail and a state: a stand-in for org.oscairn.delay, which
-# ships from oscairn/effects. It keeps the 0.1.0 ID and state the recorded transcripts hold; not installed.
+# ships from oscairn/effects. It keeps the 0.1.0 ID and state; not installed.
 add_library(oscairn-test-delay MODULE ../core/engine/tests/test_delay.cpp)
 target_link_libraries(oscairn-test-delay PRIVATE oscairn_clap_headers)
 set_target_properties(oscairn-test-delay PROPERTIES PREFIX "" SUFFIX ".clap" CXX_VISIBILITY_PRESET hidden VISIBILITY_INLINES_HIDDEN ON)

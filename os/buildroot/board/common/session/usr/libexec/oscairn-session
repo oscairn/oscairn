@@ -155,7 +155,8 @@ keep_engine() {
 	while true; do
 		rm -f /run/oscairn/engine.sock
 		sink oscairn-engine engine
-		OSCAIRN_CGROUP=$engine_cgroup OSCAIRN_APPS_CGROUP=$ui_cgroup /usr/bin/oscairn-engine --socket /run/oscairn/engine.sock --plugins /usr/lib/clap "$@" >> "$sink" 2>&1 &
+		# Its and its workers' memory is locked (RFC 0025, "Locking"): the heap must not grow by huge pages, nor ended threads' stacks be kept.
+		GLIBC_TUNABLES=glibc.malloc.hugetlb=0:glibc.pthread.stack_cache_size=0 OSCAIRN_CGROUP=$engine_cgroup OSCAIRN_APPS_CGROUP=$ui_cgroup /usr/bin/oscairn-engine --socket /run/oscairn/engine.sock --plugins /usr/lib/clap "$@" >> "$sink" 2>&1 &
 		pid=$!
 		read_log oscairn-engine engine $pid
 		sleep 5

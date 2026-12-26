@@ -1,7 +1,7 @@
 # RFC 0012: Sync, external MIDI devices and multi-device setlists
 
-Status: in progress. Input device selectors implemented (below); steps 1 (MIDI out) and 2
-(clock out) built, the rest not started (see [Progress](#progress)). Covers two related needs:
+Status: in progress. Input device selectors implemented (below); steps 1 (MIDI out), 2
+(clock out) and 3 (Ableton Link) built, the rest not started (see [Progress](#progress)). Covers two related needs:
 - the Ignite's role as a sequencer for external MIDI and CV instruments;
 - several Oscairn devices (and other gear) following one performance.
 
@@ -17,7 +17,7 @@ Checked when built and tested; the sections below say how.
 - [x] Input device selectors on parts ([selectors](#choosing-devices-selectors))
 - [x] 1. MIDI out ([status](#step-1-status); the Part page's control built; output nodes, latency offsets and the loopback gate not yet)
 - [x] 2. Clock out ([status](#step-2-status); clock, Start, Stop, Continue and Song Position out, chosen beside the transport on the desktop; the gate's drum machine not yet)
-- [ ] 3. Link (#66)
+- [ ] 3. Link ([status](#step-3-status); built, its gate measured between programs on one machine, not yet between devices on a network) (#66)
 - [ ] 4. External instruments (#67)
 - [ ] 5. Setlist cues (#69)
 - [ ] 6. Network ensemble (#71)
@@ -27,7 +27,7 @@ Checked when built and tested; the sections below say how.
 
 Oscairn only receives today: physical MIDI input reaches the graph, and the transport can
 follow an external MIDI clock (`transport.set clockSource "midi"`). It cannot send notes,
-controllers or clock to other devices. It has no Ableton Link and no scenes. Its control API
+controllers or clock to other devices. It has no scenes. Its control API
 is served only over a local Unix-domain socket.
 
 Two setups need more:
@@ -197,8 +197,54 @@ No device was driven. On the desktop, **Clock out** sits beside Follow MIDI cloc
 Groovebox's transport: the same menu of outputs as MIDI out, kept by the engine, not the
 Performance (`desktop-gaps` checks it shows the output chosen).
 
-Not yet: clock while stopped (some gear wants it to follow tempo before Start); the gate's drum
+Clock in and out were made to keep step on 2026-12-24 (#67), in the Rust Session. **In:** Start and
+Continue play from the next clock, as MIDI says; the time spent stopped no longer counts as a
+clock's length, which made the tempo fall after a Continue; a clock's Stop ends latched arpeggios
+as the panel's does; the clock of an ignored input is left out; a Song Position cut short or with a
+status byte in it is dropped, and no clock gives a tempo outside 1 to 1000 BPM. **Out:** Song
+Position counts sixteenths, and a device's next clock lands on it. It named the sixteenth before,
+with up to five clocks of it already past, so a device continued between two stayed behind. Now it
+names the next, and Continue goes with that sixteenth's clock. A followed Start is passed on as
+Start, with its first clock. Tested offline in `core/control/rust/tests/session.rs` with a device
+that counts as MIDI says (stopped at eight places and continued; a followed clock with Start, Stop,
+Continue at bar 9 and a move while playing passed on), and through the audio host's fake inputs.
+
+Not yet: choosing which input's clock is followed (every input not ignored is, so two clocks at
+once are too fast); following a tempo while stopped; clock while stopped (some gear wants it to follow tempo before Start); the gate's drum
 machine over ten minutes; per-output choice of what to send (clock only, transport only).
+
+### Step 3 status
+
+Built 2026-12-24 in Rust (`core/control/rust/src/link`), after Link's own source, with no C++ and no new
+dependency: tempo, beat and bar, and start and stop where that is turned on, with every Link app and
+device on the chosen networks. `peer.rs` is the protocol, a state machine without sockets or a clock;
+`link.rs` runs it on a thread of its own and passes what the session is to the audio thread through
+atomics, so nothing on the network can hold up a block.
+
+- **A device's setting, not a Performance's.** Off by default, chosen per network interface
+  ([RFC 0039](0039-network-security.md#ableton-link)) on the Settings app's Ableton Link page or with
+  [`link.set`](../control-protocol.md), kept in `link.json`. A factory reset turns it off, and a backup
+  leaves it out, so restoring never opens a port. No app may call it.
+- **Over the internal clock.** An external MIDI clock wins; the session's tempo then goes on without it.
+- **The tempo** goes both ways, from 20 to 999 BPM as Link allows. A ramp arrives at once. A Performance
+  opened while others are there plays at their tempo; alone, the session takes the Performance's.
+- **The bar.** With others there, Play waits until the transport's place in the bar comes round, a bar at
+  most; Stop ends the wait. What plays then drifts to the session by at most 0.2 ms a second, and jumps
+  only when it is more than 0.5 ms off. Alone, Play starts at once and the session's bars follow it.
+- **Start and stop** are shared only where turned on, and not taken from a session as it is joined, as
+  Link does it.
+- **Each block's time** is when it is heard: the callback's start and the device's output latency, smoothed.
+  A host that has none, such as the DAW plugin or the renderer, has no Link.
+
+Measured 2026-12-25, not yet as the gate asks: two Oscairn Sessions and a program on Ableton's own Link
+library (5.0b4, commit fd3cc12), three processes on one Linux machine over its loopback, once with Oscairn
+and once with Ableton's founding the session, with late joins and four tempo changes. Tempo, start and stop
+went every way, and of 2895 points compared with Ableton's (all but the moments a new tempo was on its way)
+none was 1 ms off: 0.59 ms at worst, and 0.21 ms between the two Oscairns. That includes how late the test's timer, standing for a sound card, woke: 0.3 to
+0.5 ms on average.
+
+Not yet: the gate between separate machines on a real network, measured at their outputs; networks with
+IPv6 only; the firewall rule and the top bar's network indicator (RFC 0039 steps 2 and 5).
 
 ## Multi-device setlists
 
@@ -245,7 +291,7 @@ Standards carry everything they can. Our own protocol adds the rest and is optio
 | Shared tempo and bar position | Ableton Link over the network; MIDI clock and Song Position Pointer over cables |
 | Song and scene changes for ordinary gear | Program Change with Bank Select, or Song Select, sent when a Performance or scene loads. The same messages, when received, select songs and scenes, with a mapping per setlist |
 | Prepare, then switch together | MIDI Show Control: LOAD prepares a cue, GO fires it, TIMED_GO fires it at a time. These are universal SysEx messages, so they travel over DIN, USB and network MIDI |
-| Readiness, error reports, setlist and song names, device discovery and pairing | The existing control API, carried over the network with mDNS discovery and paired keys. MIDI has no reliable two-way acknowledgement or naming |
+| Readiness, error reports, setlist and song names, device discovery and pairing | The existing control API, carried over the network with mDNS discovery and paired keys. MIDI has no reliable two-way acknowledgment or naming |
 
 ### Device profiles
 

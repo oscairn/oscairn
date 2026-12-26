@@ -1,7 +1,8 @@
 # The Rust UI and the theme system
 
 The theme format is the JUCE app's (docs/theme.schema.json, hosts/standalone/Theme.cpp
-`ThemeData::parse`, `Theme::load`): one format, the same folders, the same files. This file is the
+`ThemeData::parse`, `Theme::load`): one format, the same folders, the same files. The JUCE app and its files
+named here were deleted in #285; the Rust UI's reader is `ui/src/theme.rs`. This file is the
 audit made at 3a97dd63 (before the work) and, further down, what the work did.
 
 ## 1. Audit at 3a97dd63

@@ -224,7 +224,7 @@ can go in the chain (`path.clap#plugin-id` picks one plugin from a module).
 
 What is in place:
 
-- **CLAP hosting** (`core/clap-host`): a Rust host, held by recorded vectors to the behavior of the C++
+- **CLAP hosting** (`core/clap-host`): a Rust host with the behavior of the C++
   host it replaced, which began as Randy Chabot's host core from
   [KICK PR #13](https://github.com/MusicTribeOpenSource/0700-AAM/pull/13). Parameters, state, latency,
   tail, note and audio ports, timers, thread checks, sample-accurate events, and out-of-process plugin
@@ -305,7 +305,7 @@ formats have no compatibility guarantee yet ([policy](docs/developer-guide.md#in
 
 ## Design in brief
 
-The design the code is built towards; parts of it are not built yet. In full:
+The design the code is built toward; parts of it are not built yet. In full:
 [architecture](docs/architecture.md), and what exists and what comes next:
 [roadmap](docs/roadmap.md).
 
@@ -337,7 +337,7 @@ The design the code is built towards; parts of it are not built yet. In full:
 | `os/` | The Linux images and the FANTOM bundle, built with Buildroot ([OS images](os/README.md)). |
 | `devices/` | Code for one device family's own hardware, outside the core: `roland-fantom0/` reads the Roland FANTOM-06, -07 and -08's panel and keys, built in only with `OSCAIRN_ROLAND_FANTOM0` ([running on a FANTOM-0](docs/fantom-0.md)). |
 | `plugins/` | First-party plugins: step sequencer, basic synth, split and join, MIDI effects; Oscairn's arpeggiator is a package built in its own repository (see [where plugins and packages live](#where-plugins-and-packages-live)). |
-| `tools/` | Developer tools: `oscairn-sign` (signing keys and plugin builds), the MIDI monitor and the worker hand-off bench ([developer guide](docs/developer-guide.md#tools)). |
+| `tools/` | Developer tools: the MIDI monitor, the engine timing tool and the CLAP host's scanner and benchmark (`oscairn-sign` and the worker benches are built from `core/`; [developer guide](docs/developer-guide.md#tools)). |
 | `docs/` | [Architecture](docs/architecture.md), [roadmap](docs/roadmap.md), and design decisions in [`rfcs/`](docs/rfcs/README.md). |
 
 ## License

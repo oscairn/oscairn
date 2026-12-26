@@ -52,7 +52,7 @@ pub fn request(f: &mut Fixture, want: &str, history: &serde_json::Value) -> serd
 /// The cursor is on one of the top bar's stops.
 pub fn on_the_bar(ui: &crate::Shell) -> bool {
     let bar = ui.global::<Bar>();
-    bar.get_back_cursor() || bar.get_apps_cursor() || bar.get_pill_cursor() || bar.get_more_cursor() || bar.get_actions().iter().any(|a| a.cursor)
+    bar.get_back_cursor() || bar.get_apps_cursor() || bar.get_pill_cursor() || bar.get_more_cursor() || bar.get_tempo_cursor() || bar.get_quick_cursor() || bar.get_actions().iter().any(|a| a.cursor)
 }
 
 // A Performance with no controls: the dial moving up still reaches the top bar from their screen.
@@ -121,12 +121,14 @@ fn undo_redo_and_save_on_the_top_bar() {
     shell::act(Action::Move { pane: None, by: 1 }); // Capture
     shell::act(Action::Move { pane: None, by: 1 }); // More
     assert!(ui.global::<Bar>().get_more_cursor());
+    shell::act(Action::Move { pane: None, by: 1 }); // the status marks: quick settings (#68)
+    assert!(ui.global::<Bar>().get_quick_cursor() && !ui.global::<Bar>().get_more_cursor());
     shell::act(Action::Move { pane: None, by: 1 });
-    assert!(labels(&f).iter().all(|l| !l.2) && !ui.global::<Bar>().get_more_cursor());
-    // The dial moving up out of the first scene reaches the last stop; Tab reaches the first and gives it back.
+    assert!(labels(&f).iter().all(|l| !l.2) && !ui.global::<Bar>().get_quick_cursor());
+    // The dial moving up out of the first scene reaches the last action; Tab reaches the first and gives it back.
     shell::act(Action::Move { pane: Some(0), by: 1 });
     shell::act(Action::Move { pane: None, by: -1 });
-    assert!(ui.global::<Bar>().get_more_cursor(), "the last stop is More, which holds Reload fresh");
+    assert!(ui.global::<Bar>().get_more_cursor(), "the last action is More, which holds Reload fresh");
     shell::act(Action::Move { pane: None, by: -1 });
     assert_eq!(labels(&f).iter().map(|l| l.2).collect::<Vec<_>>(), [false, false, false, false, false, false, false, true]);
     assert!(shell::key("\t") && labels(&f).iter().all(|l| !l.2));
@@ -789,9 +791,9 @@ fn play_title_shows_the_edited_mark_only_while_unsaved() {
 }
 
 // While a notice is in the name's place (shell.rs `say`: a failed save with unsaved edits, a capture, a failed record),
-// the edited mark follows the notice, not the name that is not drawn, and its box covers none of the notice's ink. The
-// notice is the accent and the mark's box is the accent too, so the mark is made the background color and the accent
-// pixels of the title's field are counted with the mark shown and hidden: the box may cover no ink.
+// the edited mark follows the notice, not the name that is not drawn, and its glyph covers none of the notice's ink. The
+// notice is the accent and the mark's glyph is the accent too, so the mark is made the background color and the accent
+// pixels of the title's field are counted with the mark shown and hidden: the glyph may cover no ink.
 #[test]
 fn the_edited_mark_follows_a_notice_and_covers_none_of_it() {
     let mut f = play_on_the_shell("bar-notice-edited", json!({"id": "p1", "name": "Grand", "unsaved": true}), play_graph());
@@ -815,12 +817,12 @@ fn the_edited_mark_follows_a_notice_and_covers_none_of_it() {
     assert!(was.iter().zip(f.screen.pixels.iter()).any(|(a, b)| a != b), "the mark draws while the notice is shown");
     ui.global::<Bar>().set_edited(false);
     f.screen.frame();
-    assert_eq!(ink(&f), plain, "the mark's box covers none of the notice's ink");
+    assert_eq!(ink(&f), plain, "the mark's glyph covers none of the notice's ink");
 }
 
 // A name too long for the field is cut (PathTitle): the mark is drawn after what the title shows, and clear of the
 // loading chip at the field's right edge. The mark is made the background color, so what changes between the two frames
-// is the box alone; no pixel of the title's ink (the theme's text) and no pixel of the chip (the warning color) changes.
+// is the glyph alone; no pixel of the title's ink (the theme's text) and no pixel of the chip (the warning color) changes.
 #[test]
 fn the_edited_mark_clears_a_cut_title_and_the_loading_chip() {
     use crate::BarAction;
@@ -852,8 +854,8 @@ fn the_edited_mark_clears_a_cut_title_and_the_loading_chip() {
         let (cut, chip) = (count(&s, text), count(&s, warning));
         s.ui.global::<crate::Theme>().set_edited_mark(s.ui.global::<crate::Theme>().get_accent());
         s.frame();
-        assert_eq!(count(&s, text), cut, "{w}: the mark's box covers none of the cut title's ink");
-        assert_eq!(count(&s, warning), chip, "{w}: the mark's box covers none of the loading chip");
+        assert_eq!(count(&s, text), cut, "{w}: the mark's glyph covers none of the cut title's ink");
+        assert_eq!(count(&s, warning), chip, "{w}: the mark's glyph covers none of the loading chip");
         s.ui.global::<Bar>().set_loading("".into());
         s.frame();
         assert_eq!(count(&s, text), plain, "{w}: without the chip the title is as it was");

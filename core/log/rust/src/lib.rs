@@ -485,11 +485,14 @@ impl Capture {
     }
 }
 
-/// A worker's output: its pipe's read end taken by a thread of its own, until the worker ends.
-pub fn capture_worker(folder: &Path, name: Name, pid: u32, from: impl Read + Send + 'static) {
+/// A worker's output: its pipe's read end taken by a thread of its own, until the worker ends. That thread calls `started` first.
+pub fn capture_worker(folder: &Path, name: Name, pid: u32, from: impl Read + Send + 'static, started: fn()) {
     let capture = Capture::new(folder, name, pid);
     // A small stack: the engine locks its memory (RFC 0025), stacks too.
-    let _ = std::thread::Builder::new().name("oscairn-log".into()).stack_size(256 << 10).spawn(move || capture.run(from, false));
+    let _ = std::thread::Builder::new().name("oscairn-log".into()).stack_size(256 << 10).spawn(move || {
+        started();
+        capture.run(from, false)
+    });
 }
 
 // ---- what is kept on the disk ----

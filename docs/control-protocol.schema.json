@@ -236,7 +236,9 @@
                   "parameter",
                   "control",
                   "partLevel",
-                  "partMute"
+                  "partMute",
+                  "sendLevel",
+                  "bypass"
                 ]
               },
               "node": {
@@ -250,6 +252,11 @@
               "id": {
                 "type": "integer",
                 "minimum": 0
+              },
+              "bus": {
+                "type": "integer",
+                "minimum": 0,
+                "description": "sendLevel: the bus the part sends to"
               },
               "position": {
                 "type": "number",
@@ -568,6 +575,59 @@
         "beat",
         "clockSource",
         "clockOutputs"
+      ],
+      "additionalProperties": false
+    },
+    "LinkState": {
+      "type": "object",
+      "properties": {
+        "available": {
+          "type": "boolean",
+          "description": "Whether this host can follow a Link session"
+        },
+        "interfaces": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "name": {
+                "type": "string"
+              },
+              "address": {
+                "type": "string",
+                "description": "IPv4; empty for one chosen that is not there now"
+              },
+              "thisComputer": {
+                "type": "boolean",
+                "description": "The loopback, for other apps on the same computer"
+              },
+              "chosen": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "name",
+              "address",
+              "thisComputer",
+              "chosen"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "startStopSync": {
+          "type": "boolean"
+        },
+        "peers": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "The others in the session"
+        }
+      },
+      "required": [
+        "available",
+        "interfaces",
+        "startStopSync",
+        "peers"
       ],
       "additionalProperties": false
     },
@@ -1059,6 +1119,74 @@
               },
               "required": [],
               "additionalProperties": false
+            }
+          },
+          "required": [
+            "jsonrpc",
+            "method",
+            "params"
+          ],
+          "additionalProperties": true
+        },
+        {
+          "type": "object",
+          "properties": {
+            "jsonrpc": {
+              "const": "2.0"
+            },
+            "id": {
+              "$ref": "#/$defs/Id"
+            },
+            "method": {
+              "const": "link.get"
+            },
+            "params": {
+              "type": "object",
+              "properties": {},
+              "required": [],
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "jsonrpc",
+            "method"
+          ],
+          "additionalProperties": true
+        },
+        {
+          "type": "object",
+          "properties": {
+            "jsonrpc": {
+              "const": "2.0"
+            },
+            "id": {
+              "$ref": "#/$defs/Id"
+            },
+            "method": {
+              "const": "link.set"
+            },
+            "params": {
+              "type": "object",
+              "properties": {
+                "interfaces": {
+                  "type": "array",
+                  "maxItems": 16,
+                  "uniqueItems": true,
+                  "items": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 256
+                  },
+                  "description": "The network interfaces Ableton Link is on, by the names link.get gives, replacing the last (RFC 0012 step 3); empty: off"
+                },
+                "startStopSync": {
+                  "type": "boolean",
+                  "description": "Whether Play and Stop are shared with the Link session"
+                }
+              },
+              "required": [],
+              "additionalProperties": false,
+              "minProperties": 1
             }
           },
           "required": [
@@ -5586,22 +5714,59 @@
               "const": "parts.loadSound"
             },
             "params": {
-              "type": "object",
-              "properties": {
-                "part": {
-                  "type": "integer",
-                  "minimum": 1
+              "oneOf": [
+                {
+                  "type": "object",
+                  "properties": {
+                    "part": {
+                      "type": "integer",
+                      "minimum": 1
+                    },
+                    "id": {
+                      "type": "string",
+                      "minLength": 1
+                    }
+                  },
+                  "required": [
+                    "part",
+                    "id"
+                  ],
+                  "additionalProperties": false
                 },
-                "id": {
-                  "type": "string",
-                  "minLength": 1
+                {
+                  "type": "object",
+                  "properties": {
+                    "sounds": {
+                      "type": "array",
+                      "minItems": 1,
+                      "maxItems": 32,
+                      "description": "Sounds into several parts at once, all or none, each part once",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "part": {
+                            "type": "integer",
+                            "minimum": 1
+                          },
+                          "id": {
+                            "type": "string",
+                            "minLength": 1
+                          }
+                        },
+                        "required": [
+                          "part",
+                          "id"
+                        ],
+                        "additionalProperties": false
+                      }
+                    }
+                  },
+                  "required": [
+                    "sounds"
+                  ],
+                  "additionalProperties": false
                 }
-              },
-              "required": [
-                "part",
-                "id"
-              ],
-              "additionalProperties": false
+              ]
             }
           },
           "required": [
@@ -5662,11 +5827,99 @@
                 "directory": {
                   "type": "string",
                   "minLength": 1
+                },
+                "blocks": {
+                  "type": "boolean"
                 }
               },
               "required": [
                 "directory"
               ],
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "jsonrpc",
+            "method",
+            "params"
+          ],
+          "additionalProperties": true
+        },
+        {
+          "type": "object",
+          "properties": {
+            "jsonrpc": {
+              "const": "2.0"
+            },
+            "id": {
+              "$ref": "#/$defs/Id"
+            },
+            "method": {
+              "const": "performance.importBlock"
+            },
+            "params": {
+              "type": "object",
+              "properties": {
+                "directory": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "block": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "scene": {
+                  "type": "integer",
+                  "minimum": 1
+                },
+                "part": {
+                  "type": "integer",
+                  "minimum": 1
+                },
+                "index": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "split": {
+                  "type": "integer",
+                  "minimum": 1
+                },
+                "lane": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "replace": {
+                  "type": "integer",
+                  "minimum": 1
+                }
+              },
+              "required": [
+                "directory",
+                "block",
+                "part"
+              ],
+              "oneOf": [
+                {
+                  "required": [
+                    "index"
+                  ]
+                },
+                {
+                  "required": [
+                    "replace"
+                  ]
+                }
+              ],
+              "dependentRequired": {
+                "split": [
+                  "index",
+                  "lane"
+                ],
+                "lane": [
+                  "index",
+                  "split"
+                ]
+              },
               "additionalProperties": false
             }
           },
@@ -6104,7 +6357,8 @@
                       },
                       "additionalProperties": false,
                       "description": "Whose pedals the part takes, per class (sustain CC 64, sostenuto CC 66, soft CC 67; pitchBend, modulation CC 1, breath CC 2, foot CC 4, expression CC 11, portamento CC 65, aftertouch: channel pressure): all, every connected device's whichever device its notes come from (the default, and a class left out); none; or own, only those of the devices it takes notes from"
-                    }
+                    },
+                    "part": { "type": "integer", "minimum": 0, "maximum": 4294967295, "description": "Kind notes only: the part whose plugins send the notes (an arranger's, a sequencer's), instead of the graph's note input; 0 or left out: that input" }
                   },
                   "required": [
                     "kind"
@@ -6285,6 +6539,12 @@
                   "minimum": 0,
                   "maximum": 4294967295
                 },
+                "count": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 4294967295,
+                  "description": "How many entries from there on move together, a whole group. Default 1"
+                },
                 "split": {
                   "type": "integer",
                   "minimum": 0,
@@ -6303,6 +6563,422 @@
                 "to"
               ],
               "additionalProperties": false
+            }
+          },
+          "required": [
+            "jsonrpc",
+            "method",
+            "params"
+          ],
+          "additionalProperties": true
+        },
+        {
+          "type": "object",
+          "properties": {
+            "jsonrpc": {
+              "const": "2.0"
+            },
+            "id": {
+              "$ref": "#/$defs/Id"
+            },
+            "method": {
+              "const": "parts.group"
+            },
+            "params": {
+              "type": "object",
+              "properties": {
+                "part": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 4294967295
+                },
+                "split": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 4294967295,
+                  "description": "With lane: a lane's chain instead of the part's own"
+                },
+                "lane": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 4294967295
+                },
+                "from": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 4294967295
+                },
+                "to": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 4294967295,
+                  "description": "The last chain position in the group"
+                },
+                "name": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "part",
+                "from",
+                "to"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "jsonrpc",
+            "method",
+            "params"
+          ],
+          "additionalProperties": true
+        },
+        {
+          "type": "object",
+          "properties": {
+            "jsonrpc": {
+              "const": "2.0"
+            },
+            "id": {
+              "$ref": "#/$defs/Id"
+            },
+            "method": {
+              "const": "parts.ungroup"
+            },
+            "params": {
+              "type": "object",
+              "properties": {
+                "part": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 4294967295
+                },
+                "group": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 4294967295
+                }
+              },
+              "required": [
+                "part",
+                "group"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "jsonrpc",
+            "method",
+            "params"
+          ],
+          "additionalProperties": true
+        },
+        {
+          "type": "object",
+          "properties": {
+            "jsonrpc": {
+              "const": "2.0"
+            },
+            "id": {
+              "$ref": "#/$defs/Id"
+            },
+            "method": {
+              "const": "parts.groupName"
+            },
+            "params": {
+              "type": "object",
+              "properties": {
+                "part": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 4294967295
+                },
+                "group": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 4294967295
+                },
+                "name": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "part",
+                "group",
+                "name"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "jsonrpc",
+            "method",
+            "params"
+          ],
+          "additionalProperties": true
+        },
+        {
+          "type": "object",
+          "properties": {
+            "jsonrpc": {
+              "const": "2.0"
+            },
+            "id": {
+              "$ref": "#/$defs/Id"
+            },
+            "method": {
+              "const": "parts.groupKnob"
+            },
+            "params": {
+              "type": "object",
+              "properties": {
+                "part": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 4294967295
+                },
+                "group": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 4294967295
+                },
+                "node": {
+                  "$ref": "#/$defs/Node"
+                },
+                "param": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 4294967295
+                },
+                "name": {
+                  "type": "string",
+                  "description": "Default: the parameter's name"
+                }
+              },
+              "required": [
+                "part",
+                "group",
+                "node",
+                "param"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "jsonrpc",
+            "method",
+            "params"
+          ],
+          "additionalProperties": true
+        },
+        {
+          "type": "object",
+          "properties": {
+            "jsonrpc": {
+              "const": "2.0"
+            },
+            "id": {
+              "$ref": "#/$defs/Id"
+            },
+            "method": {
+              "const": "parts.moveTo"
+            },
+            "params": {
+              "type": "object",
+              "properties": {
+                "part": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 4294967295
+                },
+                "node": {
+                  "$ref": "#/$defs/Node"
+                },
+                "group": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 4294967295,
+                  "description": "One of the part's groups, in place of node"
+                },
+                "to": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 4294967295
+                }
+              },
+              "required": [
+                "part",
+                "to"
+              ],
+              "additionalProperties": false,
+              "oneOf": [
+                {
+                  "required": [
+                    "node"
+                  ]
+                },
+                {
+                  "required": [
+                    "group"
+                  ]
+                }
+              ]
+            }
+          },
+          "required": [
+            "jsonrpc",
+            "method",
+            "params"
+          ],
+          "additionalProperties": true
+        },
+        {
+          "type": "object",
+          "properties": {
+            "jsonrpc": {
+              "const": "2.0"
+            },
+            "id": {
+              "$ref": "#/$defs/Id"
+            },
+            "method": {
+              "const": "parts.copyTo"
+            },
+            "params": {
+              "type": "object",
+              "properties": {
+                "part": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 4294967295
+                },
+                "node": {
+                  "$ref": "#/$defs/Node"
+                },
+                "group": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 4294967295,
+                  "description": "One of the part's groups, in place of node"
+                },
+                "to": {
+                  "type": "array",
+                  "minItems": 1,
+                  "maxItems": 256,
+                  "items": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 4294967295
+                  }
+                }
+              },
+              "required": [
+                "part",
+                "to"
+              ],
+              "additionalProperties": false,
+              "oneOf": [
+                {
+                  "required": [
+                    "node"
+                  ]
+                },
+                {
+                  "required": [
+                    "group"
+                  ]
+                }
+              ]
+            }
+          },
+          "required": [
+            "jsonrpc",
+            "method",
+            "params"
+          ],
+          "additionalProperties": true
+        },
+        {
+          "type": "object",
+          "properties": {
+            "jsonrpc": {
+              "const": "2.0"
+            },
+            "id": {
+              "$ref": "#/$defs/Id"
+            },
+            "method": {
+              "const": "parts.share"
+            },
+            "params": {
+              "type": "object",
+              "properties": {
+                "part": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 4294967295
+                },
+                "node": {
+                  "$ref": "#/$defs/Node"
+                },
+                "group": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 4294967295,
+                  "description": "One of the part's groups, in place of node"
+                },
+                "bus": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 4294967295,
+                  "description": "Absent: a new bus"
+                },
+                "name": {
+                  "type": "string",
+                  "description": "A new bus's; default: what is shared"
+                },
+                "from": {
+                  "type": "array",
+                  "minItems": 1,
+                  "maxItems": 256,
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "part": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 4294967295
+                      },
+                      "level": {
+                        "type": "number",
+                        "minimum": 0,
+                        "description": "A send at this level; absent: the part plays through the bus"
+                      }
+                    },
+                    "required": [
+                      "part"
+                    ],
+                    "additionalProperties": false
+                  }
+                }
+              },
+              "required": [
+                "part",
+                "from"
+              ],
+              "additionalProperties": false,
+              "oneOf": [
+                {
+                  "required": [
+                    "node"
+                  ]
+                },
+                {
+                  "required": [
+                    "group"
+                  ]
+                }
+              ]
             }
           },
           "required": [
@@ -6954,7 +7630,8 @@
                       },
                       "additionalProperties": false,
                       "description": "Whose pedals the part takes, per class (sustain CC 64, sostenuto CC 66, soft CC 67; pitchBend, modulation CC 1, breath CC 2, foot CC 4, expression CC 11, portamento CC 65, aftertouch: channel pressure): all, every connected device's whichever device its notes come from (the default, and a class left out); none; or own, only those of the devices it takes notes from"
-                    }
+                    },
+                    "part": { "type": "integer", "minimum": 0, "maximum": 4294967295, "description": "Kind notes only: the part whose plugins send the notes (an arranger's, a sequencer's), instead of the graph's note input; 0 or left out: that input" }
                   },
                   "required": [
                     "kind"
@@ -7423,7 +8100,10 @@
                     "control",
                     "partLevel",
                     "partMute",
+                    "sendLevel",
+                    "bypass",
                     "scene",
+                    "transport",
                     "panic"
                   ]
                 },
@@ -7440,6 +8120,11 @@
                 "id": {
                   "type": "integer",
                   "minimum": 0
+                },
+                "bus": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "description": "sendLevel: the bus the part `id` sends to"
                 },
                 "part": {
                   "type": "integer",
@@ -8922,6 +9607,9 @@
                 },
                 {
                   "$ref": "#/$defs/MidiPorts"
+                },
+                {
+                  "$ref": "#/$defs/LinkState"
                 }
               ]
             }
@@ -10751,7 +11439,8 @@
               },
               "additionalProperties": false,
               "description": "Whose pedals the part takes, per class (sustain CC 64, sostenuto CC 66, soft CC 67; pitchBend, modulation CC 1, breath CC 2, foot CC 4, expression CC 11, portamento CC 65, aftertouch: channel pressure): all, every connected device's whichever device its notes come from (the default, and a class left out); none; or own, only those of the devices it takes notes from"
-            }
+            },
+            "part": { "type": "integer", "minimum": 0, "maximum": 4294967295, "description": "Kind notes only: the part whose plugins send the notes (an arranger's, a sequencer's), instead of the graph's note input; 0 or left out: that input" }
           },
           "required": [
             "kind",
@@ -10775,6 +11464,47 @@
           "items": {
             "$ref": "#/$defs/Split"
           }
+        },
+        "groups": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "description": "Neighboring entries of one of the part's chains shown as one box, with knobs of its own: each one of the part's controls, by ID",
+            "properties": {
+              "id": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 4294967295
+              },
+              "name": {
+                "type": "string"
+              },
+              "entries": {
+                "type": "array",
+                "minItems": 1,
+                "uniqueItems": true,
+                "items": {
+                  "$ref": "#/$defs/ChainEntry"
+                }
+              },
+              "knobs": {
+                "type": "array",
+                "items": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 4294967295
+                }
+              }
+            },
+            "required": [
+              "id",
+              "name",
+              "entries",
+              "knobs"
+            ],
+            "additionalProperties": false
+          },
+          "description": "Absent: none"
         },
         "output": {
           "type": "integer",
@@ -11002,6 +11732,12 @@
           "type": "number",
           "minimum": 0,
           "maximum": 1
+        },
+        "ports": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 65535,
+          "description": "The note ports of the plugin the notes come from that the zone hears, a bit each, played on the first note port of the plugin they go to; 0 or left out: every port"
         }
       },
       "additionalProperties": false

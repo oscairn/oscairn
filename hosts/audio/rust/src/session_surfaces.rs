@@ -17,6 +17,9 @@ fn assignment(a: control::Assignment) -> Assignment {
         control::AssignmentKind::PartMute => AssignmentKind::PartMute,
         control::AssignmentKind::Scene => AssignmentKind::Scene,
         control::AssignmentKind::Panic => AssignmentKind::Panic,
+        control::AssignmentKind::SendLevel => AssignmentKind::SendLevel,
+        control::AssignmentKind::Bypass => AssignmentKind::Bypass,
+        control::AssignmentKind::Transport => AssignmentKind::Transport,
     };
     Assignment { kind, node: a.node, param: a.param, id: a.id }
 }
@@ -98,6 +101,12 @@ impl host::Session for OnSession<'_> {
     }
     fn select_scene(&mut self, scene: u32) -> Result<(), SessionError> {
         done(self.0.select_scene(scene))
+    }
+    fn send_level(&self, part: u32, bus: u32) -> f64 {
+        self.0.parts().iter().find(|p| p.id == part).and_then(|p| p.sends.iter().find(|s| s.bus == bus)).map_or(0.0, |s| s.level)
+    }
+    fn bypassed(&self, node: u32) -> bool {
+        !self.0.enabled(node)
     }
     fn all_notes_off(&mut self) {
         self.0.all_notes_off();

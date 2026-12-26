@@ -18,8 +18,6 @@ pub(crate) mod os;
 #[cfg(windows)]
 #[path = "os_windows.rs"]
 mod os;
-#[cfg(feature = "transcript")]
-mod transcript;
 
 use crate::bindings::oscairn_worker_doorbell as Doorbell;
 use crate::worker::sys::{self, Socket};
@@ -38,18 +36,6 @@ use crate::worker::tsan;
 use std::ops::{Deref, DerefMut};
 use std::sync::{Arc, Condvar, LazyLock, Mutex, MutexGuard, Weak};
 use std::time::Duration;
-
-// The transcript recorder's calls, nothing without the feature (the engine records nothing; a block's record, a lock and a
-// file write on the audio thread, exists only in the build of the recording tests).
-macro_rules! record {
-    ($($call:tt)*) => {
-        #[cfg(feature = "transcript")]
-        {
-            crate::worker_host::transcript::$($call)*;
-        }
-    };
-}
-pub(crate) use record;
 
 /// Where a CLAP plugin runs (`plugin_host.h`'s `Placement`).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -408,8 +394,8 @@ pub(crate) struct Process {
     pub restarted: AtomicU64,
     pub gave_up: AtomicBool,
     log_name: Arc<LogName>,        // its ring's: its first plugin's, once it loads one
-    records: PathBuf,              // recovery records of this worker's nodes; an unprivileged worker's home
-    pub user: u32,                 // the user the worker runs as; 0: the engine's (os::worker_user)
+    records: PathBuf,              // recovery records of this worker's nodes; on Linux its home
+    pub user: u32,                 // the user the worker runs as (os::worker_user); 0: the engine's, with no sandbox
     supervision: Mutex<Supervision>,
     wake_supervisor: Condvar,
     supervisor: Mutex<Option<std::thread::JoinHandle<()>>>, // off the audio path: a ServiceThread's 512 KiB stack
@@ -451,11 +437,12 @@ fn say(line: &str) {
         let _ = std::io::Write::write_all(&mut std::io::stderr(), format!("{line}\n").as_bytes());
     }
 }
-/// What goes with a worker's folder: root's around it, where it has one (os::worker_user).
+/// What goes with a worker's folder: the engine's around it, where it has one (os::worker_user), which the worker reads and never
+/// writes.
 fn outer(user: u32, records: &std::path::Path) -> &std::path::Path {
     if user != 0 { records.parent().unwrap_or(records) } else { records }
 }
-/// A worker's folder goes with a start that fails after it was made (Linux as root makes one): only a Process, which
+/// A worker's folder goes with a start that fails after it was made (Linux makes one): only a Process, which
 /// there is none of yet, removes it (issue 876).
 fn home_or_none<T, E>(folder: &std::path::Path, made: Result<T, E>) -> Result<T, E> {
     if made.is_err() {
@@ -623,7 +610,7 @@ impl Process {
         let (socket, pid, output) = os::spawn(&self.program, &self.policy_limit.to_string(), &self.slot.load(Relaxed).to_string(), self.user, &self.records, LOG.is_some())?;
         if let (Some(folder), Some(output)) = (&*LOG, output) {
             let name = self.log_name.clone();
-            oscairn_log::capture_worker(folder, Box::new(move || lock(&name.0).clone()), pid as u32, output);
+            oscairn_log::capture_worker(folder, Box::new(move || lock(&name.0).clone()), pid as u32, output, sys::unlock_stack);
         }
         self.ctl().socket = socket;
         self.ctl().owed = 0; // the worker before's
@@ -637,7 +624,6 @@ impl Process {
         bell.rendering.store(u32::MAX, SeqCst);
         bell.serving.store(u32::MAX, SeqCst);
         bell.faulted.store(u32::MAX, SeqCst);
-        record!(begin(socket, self.rate(), self.frames, u8::from(self.offline)));
         wire::send(socket, &Writer(Vec::new()).u8(wire::INIT).f64(self.rate()).u32(self.frames).u8(u8::from(self.offline)).0)?;
         os::send_mapping(socket, self.bell_fd, self.bell_event)?;
         Ok(())
@@ -692,7 +678,6 @@ impl Process {
     /// Under control.
     fn without_block(&self) -> R<()> {
         let socket = self.socket();
-        record!(message(socket, &[0u8], true));
         self.in_step(wire::send(socket, &[0]))?;
         expect(self.in_step(self.receive(socket))?).map(|_| ())
     }
@@ -838,7 +823,6 @@ impl Process {
         REQUESTS.fetch_add(1, Relaxed);
         let socket = self.socket();
         let deadline = sys::steady_ns() + self.timeout_seconds.load(SeqCst) * 1_000_000_000;
-        record!(message(socket, message, false));
         match wire::send_by(socket, message, deadline) {
             Err(e) if e == TIMEOUT => Err(self.lost(&e)),
             r => r.map(|()| deadline).map_err(|e| self.broke(e)),
@@ -881,7 +865,6 @@ impl Process {
                 if let Err(e) = self.reserve(&mut r) {
                     answer = [&[wire::FAILED][..], e.text().as_bytes()].concat();
                 }
-                record!(message(socket, &answer, true));
                 send(&answer)?;
                 continue;
             }
@@ -908,7 +891,6 @@ impl Process {
             let spent = (sys::steady_ns() - began).min(credit);
             credit -= spent;
             deadline.set(deadline.get() + spent);
-            record!(message(socket, &answer, true));
             send(&answer)?;
         }
     }
@@ -1483,6 +1465,7 @@ impl Process {
         let p = Ptr(Arc::as_ptr(self));
         let thread = std::thread::Builder::new().name("oscairn-supervisor".into()).stack_size(crate::worker::THREAD_STACK).spawn(move || {
             let p = p;
+            sys::unlock_stack();
             // SAFETY: as Ptr.
             unsafe { &*p.0 }.supervise();
         });
@@ -1898,7 +1881,10 @@ pub(crate) fn load_plugin(
             if pooled && (broken || process.failed.load(SeqCst)) {
                 pool::crashed_in(id);
             }
-            if !pooled || !broken {
+            // A worker already running sees only what was there when it started (its sandbox, #648), so not a plugin in a folder
+            // made since; a new one does. A file that is no plugin is tried once more too, to the same answer.
+            let unseen = cfg!(target_os = "linux") && (pooled || ahead) && e.text().starts_with(oscairn_clap_host::NOT_LOADED);
+            if !unseen && (!pooled || !broken) {
                 return Err(e);
             }
             // A host that died under the load: whether the plugin took it down cannot be told from here, so it loads once

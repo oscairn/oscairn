@@ -207,6 +207,7 @@ fn raced(way: &str) -> Res {
     let secret = std::env::current_dir().map_err(|e| e.to_string())?.join(format!("oscairn-hostile-secret-{stamp}")); // outside the temporary folder
     let _gone = Gone(temp.clone(), secret.clone());
     std::fs::create_dir_all(&temp).map_err(|e| e.to_string())?;
+    fixture_env("OSCAIRN_PLUGIN_WRITES", temp.to_str()); // the worker swaps and grows them
     let (name, plain, fifo) = (temp.join("made.wav"), temp.join("plain.wav"), temp.join("fifo.wav"));
     let files = if way == "assetgrow" {
         std::fs::File::create(&name).and_then(|f| f.set_len(128 << 20)).map_err(|e| e.to_string())?;

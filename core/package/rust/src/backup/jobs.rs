@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! `system.backup`, `system.restoreRead`, `system.restore`, `system.backupJob` and `system.backupCancel`
-//! (docs/control-protocol.md) for both control layers: each backup, read and restore runs on a thread of its own, one at a
-//! time, and is asked about by its number.
+//! `system.backup`, `system.restoreRead`, `system.restore`, `system.backupJob`, `system.backupCancel` and
+//! `system.restorePackages` (docs/control-protocol.md) for the control layer: each backup, read and restore runs on a thread
+//! of its own, one at a time, and is asked about by its number.
 use super::{config_home, describe, stage, write, Error, Progress, Request};
 use crate::backup::restore::Restore;
 use serde_json::{json, Value};
@@ -54,6 +54,15 @@ fn start(work: impl FnOnce(&Progress) -> Result<Value, Error> + Send + 'static) 
     Ok(json!({"job": id}))
 }
 
+/// The word a client acts on, beside the error's text.
+pub(super) fn reason(e: &Error) -> &'static str {
+    match e {
+        Error::Passphrase => "passphrase",
+        Error::Encrypted => "encrypted",
+        _ => "",
+    }
+}
+
 /// `call` for the Rust control layer, which has no serde_json, in JSON text: `params` is the object it checked the fields of.
 pub fn answer(home: &Path, method: &str, params: &str) -> Result<String, (i32, String, String)> {
     let params = serde_json::from_str(params).map_err(|e| (-32602, e.to_string(), String::new()))?;
@@ -77,13 +86,16 @@ pub fn call(home: &Path, method: &str, p: &Value) -> Result<Value, Value> {
             None => ("running", String::new(), "", Value::Null),
             Some(Ok(v)) => ("done", String::new(), "", v.clone()),
             Some(Err(Error::Canceled)) => ("canceled", String::new(), "", Value::Null),
-            Some(Err(e @ Error::Passphrase)) => ("failed", e.to_string(), "passphrase", Value::Null),
-            Some(Err(e)) => ("failed", e.to_string(), "", Value::Null),
+            Some(Err(e)) => ("failed", e.to_string(), reason(e), Value::Null),
         };
         let total = job.progress.total.load(Ordering::Relaxed);
         return Ok(
             json!({"job": id, "state": state, "error": error, "reason": reason, "done": job.progress.done.load(Ordering::Relaxed).min(total), "total": total, "result": result}),
         );
+    }
+    let flag = |key: &str, absent: bool| p.get(key).map_or(Some(absent), Value::as_bool).ok_or_else(|| wrong(&format!("{key} is true or false")));
+    if method == "restorePackages" {
+        return super::wanted(home, flag("forget", false)?).map_err(|e| failure(-32005, &e.to_string(), ""));
     }
     let string = |key: &str| p[key].as_str().map(str::to_owned).ok_or_else(|| wrong(&format!("{key} is text")));
     let folder = PathBuf::from(string("folder")?);
@@ -101,17 +113,24 @@ pub fn call(home: &Path, method: &str, p: &Value) -> Result<Value, Value> {
             if passphrase.as_ref().is_some_and(|w| w.chars().count() < super::secrets::SHORTEST) {
                 return Err(wrong(&format!("a passphrase has at least {} characters", super::secrets::SHORTEST)));
             }
+            let encrypt = flag("encrypt", false)?;
+            if encrypt && passphrase.is_none() {
+                return Err(wrong("an encrypted backup needs a passphrase"));
+            }
             start(move |progress| {
                 write(
-                    &Request { home: &home, config: config_home().as_deref(), folder: &folder, profile: &profile, passphrase: passphrase.as_deref() },
+                    &Request { home: &home, config: config_home().as_deref(), folder: &folder, profile: &profile, passphrase: passphrase.as_deref(), encrypt },
                     progress,
                 )
             })
         }
-        "restoreRead" => start(move |_| describe(&home, &folder, &profile)),
+        "restoreRead" => start(move |_| describe(&home, &folder, &profile, passphrase.as_deref())),
         "restore" => {
             let settings = p["settings"].as_bool().ok_or_else(|| wrong("settings is true or false"))?;
-            start(move |progress| stage(&Restore { home: &home, folder: &folder, profile: &profile, settings, passphrase: passphrase.as_deref() }, progress))
+            let keys = flag("keys", true)?;
+            start(move |progress| {
+                stage(&Restore { home: &home, folder: &folder, profile: &profile, settings, passphrase: passphrase.as_deref(), keys }, progress)
+            })
         }
         _ => Err(failure(-32601, "Method not found", "")),
     }

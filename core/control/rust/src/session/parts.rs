@@ -4,7 +4,7 @@
 //! note connections, each part's fader and pan as live gains.
 
 use super::{channels_of, main_port, pairs, sends_audio, sends_notes, takes_audio, takes_notes, OffMode, RouteKey, Session, Wire, WireKind, WireOwner, WireVia};
-use super::{GRAPH_INPUT, GRAPH_OUTPUT, MASTER_SLOTS};
+use super::{Macro, GRAPH_INPUT, GRAPH_OUTPUT, MASTER_SLOTS};
 use oscairn_engine_core::graph::{self, Connection, Zone};
 use std::collections::{BTreeMap, BTreeSet};
 use std::hash::{DefaultHasher, Hash, Hasher};
@@ -73,6 +73,7 @@ pub struct NoteZone {
     pub priority: u8,
     pub pedals: u8,
     pub functions: u16,
+    pub ports: u16, // the source's note ports heard, a bit each; 0 for every port
 }
 
 impl Default for NoteZone {
@@ -93,6 +94,7 @@ impl Default for NoteZone {
             priority: 0,
             pedals: 0,
             functions: 0,
+            ports: 0,
         }
     }
 }
@@ -117,7 +119,8 @@ impl NoteZone {
     fn engine(&self) -> Zone {
         let mut z =
             Zone::new([self.low_key, self.high_key], [self.low_velocity, self.high_velocity], self.channels, self.transpose, self.curve, self.fixed_velocity)
-                .hearing(self.sources, self.pedals, self.functions);
+                .hearing(self.sources, self.pedals, self.functions)
+                .from_ports(self.ports);
         (z.max_notes, z.part, z.reserve, z.priority) = (self.max_notes, self.part, self.reserve, self.priority);
         z
     }
@@ -286,11 +289,13 @@ pub struct PartInput {
     pub priority: u8,
     pub functions: u16,
     pub pedals: u8,
+    /// The part whose plugins send it its notes (an arranger's, a sequencer's), 0 for the graph's note input.
+    pub part: u32,
 }
 
 impl Default for PartInput {
     fn default() -> Self {
-        PartInput { kind: InputKind::Notes, port: 0, zones: Vec::new(), devices: Vec::new(), max_notes: 0, reserve: 0, priority: 0, functions: 0, pedals: 0 }
+        PartInput { kind: InputKind::Notes, port: 0, zones: Vec::new(), devices: Vec::new(), max_notes: 0, reserve: 0, priority: 0, functions: 0, pedals: 0, part: 0 }
     }
 }
 
@@ -324,6 +329,10 @@ pub fn functions_from(classes: &[(String, String)]) -> Result<u16, String> {
         functions = (functions & !(3 << (2 * f))) | (r as u16) << (2 * f);
     }
     Ok(functions)
+}
+/// A last member of an object that is left out at 0, its default: `ports` of a zone, `part` of an input.
+pub fn nonzero(name: &str, value: u32) -> String {
+    if value == 0 { String::new() } else { format!(r#","{name}":{value}"#) }
 }
 /// pedalsJson: the classes not at "all", pedals then controllers.
 pub fn pedals_json(pedals: u8, functions: u16) -> String {
@@ -460,6 +469,16 @@ pub struct PartSource {
     pub name: String,
     pub modified: bool,
 }
+/// A group (RFC 0011): neighboring entries of one of the part's chains, shown as one box that opens into its contents,
+/// with knobs of its own, each one of the part's controls. Layout only: every plugin in it plays, is saved and is
+/// addressed as it is without the group.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Group {
+    pub id: u32,
+    pub name: String,
+    pub entries: Vec<u32>,
+    pub knobs: Vec<u32>,
+}
 /// parts.h's ChainPlace: where a chain edit applies, the part's own chain (split 0) or one lane.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct ChainPlace {
@@ -501,6 +520,7 @@ pub struct Part {
     pub from: PartSource,
     pub midi_out: PartMidiOut,
     pub key: Option<MusicalKey>, // its own key (RFC 0033); none: the Performance's
+    pub groups: Vec<Group>,
 }
 
 /// checkInput.
@@ -519,6 +539,9 @@ fn check_input(input: &PartInput) -> Result<(), String> {
     }
     if input.priority > 10 {
         return Err("a part's priority is 0 to 10".into());
+    }
+    if input.part != 0 && input.kind != InputKind::Notes {
+        return Err("only a part that plays notes takes them from another part".into());
     }
     Ok(())
 }
@@ -553,14 +576,14 @@ impl Default for End {
 }
 
 /// parts.cpp's splitOf.
-fn split_of(p: &Part, id: u32) -> Result<&Split, String> {
+pub(super) fn split_of(p: &Part, id: u32) -> Result<&Split, String> {
     p.splits.iter().find(|s| s.id == id).ok_or_else(|| "unknown split".to_owned())
 }
 fn split_of_mut(p: &mut Part, id: u32) -> Result<&mut Split, String> {
     p.splits.iter_mut().find(|s| s.id == id).ok_or_else(|| "unknown split".to_owned())
 }
 /// parts.cpp's chainAt.
-fn chain_at(p: &mut Part, place: ChainPlace) -> Result<&mut Vec<u32>, String> {
+pub(super) fn chain_at(p: &mut Part, place: ChainPlace) -> Result<&mut Vec<u32>, String> {
     if place.split == 0 {
         return Ok(&mut p.chain);
     }
@@ -568,7 +591,7 @@ fn chain_at(p: &mut Part, place: ChainPlace) -> Result<&mut Vec<u32>, String> {
     split.lanes.get_mut(place.lane as usize).map(|l| &mut l.chain).ok_or_else(|| "unknown lane".to_owned())
 }
 /// parts.cpp's eachChain: the part's own chain and each lane's.
-fn each_chain_mut(p: &mut Part, mut f: impl FnMut(&mut Vec<u32>)) {
+pub(super) fn each_chain_mut(p: &mut Part, mut f: impl FnMut(&mut Vec<u32>)) {
     f(&mut p.chain);
     for s in &mut p.splits {
         for l in &mut s.lanes {
@@ -577,8 +600,32 @@ fn each_chain_mut(p: &mut Part, mut f: impl FnMut(&mut Vec<u32>)) {
     }
 }
 /// parts.cpp's holds: whether any chain of the part holds the entry.
-fn holds(p: &Part, entry: u32) -> bool {
+pub(super) fn holds(p: &Part, entry: u32) -> bool {
     p.chain.contains(&entry) || p.splits.iter().any(|s| s.lanes.iter().any(|l| l.chain.contains(&entry)))
+}
+/// Where a group's entries lie in a chain, first and last; none when it holds none of them.
+pub(super) fn span(chain: &[u32], entries: &[u32]) -> Option<(usize, usize)> {
+    Some((chain.iter().position(|e| entries.contains(e))?, chain.iter().rposition(|e| entries.contains(e))?))
+}
+/// Groups after an edit of the chains: each is again a run of one chain (a box put inside it joins it), one left with
+/// nothing goes, one that would share a box with another before it goes, and a knob whose control is gone goes.
+pub(super) fn fit_groups(parts: &mut [Part], controls: &[Macro]) {
+    for p in parts.iter_mut().filter(|p| !p.groups.is_empty()) {
+        let mut groups = std::mem::take(&mut p.groups);
+        let mut taken = BTreeSet::new();
+        groups.retain_mut(|g| {
+            let chains = std::iter::once(&p.chain).chain(p.splits.iter().flat_map(|s| &s.lanes).map(|l| &l.chain));
+            let Some(run) = chains.into_iter().find_map(|c| span(c, &g.entries).and_then(|(low, high)| c.get(low..=high))) else { return false };
+            g.entries = run.to_vec();
+            g.knobs.retain(|k| controls.iter().any(|m| m.id == *k && m.part == p.id));
+            let free = !run.iter().any(|e| taken.contains(e));
+            if free {
+                taken.extend(run.iter().copied());
+            }
+            free
+        });
+        p.groups = groups;
+    }
 }
 /// parts.cpp's forgetSplits: the splits in a chain that is leaving the part, and those inside them.
 fn forget_splits(p: &mut Part, chain: &[u32]) -> Vec<Split> {
@@ -626,6 +673,11 @@ fn intersect_zones(first: &[NoteZone], then: &[NoteZone]) -> Vec<NoteZone> {
             }
             z.channels = a.channels & b.channels;
             z.sources = a.sources & b.sources;
+            // Both name the source's ports.
+            z.ports = if a.ports == 0 || b.ports == 0 { a.ports | b.ports } else { a.ports & b.ports };
+            if z.ports == 0 && a.ports != 0 {
+                continue;
+            }
             let transpose = i32::from(a.transpose) + i32::from(b.transpose);
             if !(-127..=127).contains(&transpose) {
                 continue;
@@ -858,6 +910,12 @@ impl Session {
         if input.kind == InputKind::Audio && channels_of(&self.graph, GRAPH_INPUT, input.port, false).is_none() {
             return Err("no such graph input port".into());
         }
+        if input.part != 0 {
+            self.find_part(input.part)?;
+            if self.drives(id, input.part) {
+                return Err("that would loop the part's notes into itself".into());
+            }
+        }
         self.edit_wires(|s| {
             if let Some(p) = s.parts.iter_mut().find(|p| p.id == id) {
                 p.input = input.clone();
@@ -939,6 +997,9 @@ impl Session {
             let sends = |n: u32| n & SPLIT_MARK == 0 && n != GRAPH_INPUT && sends_notes(&self.graph, n);
             if let Some(last) = part.chain.iter().rev().copied().find(|&n| sends(n)) {
                 taps.push(tap(last, &[]));
+            } else if part.input.part != 0 {
+                let zones = input_zones(&part.input, &self.midi_inputs, 0);
+                taps.extend(self.note_senders(part.input.part).into_iter().map(|n| tap(n, &zones)));
             } else if part.input.kind == InputKind::Notes {
                 taps.push(tap(GRAPH_INPUT, &input_zones(&self.input_for(part, &self.physical.assignments), &self.midi_inputs, 0)));
             }
@@ -954,7 +1015,7 @@ impl Session {
             .iter()
             .map(|part| {
                 let k = part.key.unwrap_or(key);
-                let input = part.input.kind == InputKind::Notes;
+                let input = part.input.kind == InputKind::Notes && part.input.part == 0;
                 let zones = if input {
                     input_zones(&self.input_for(part, &self.physical.assignments), &self.midi_inputs, 0).iter().map(NoteZone::engine).collect()
                 } else {
@@ -993,6 +1054,9 @@ impl Session {
         check_input(&input)?;
         check_name("a part", name)?;
         check_room(self.parts.len() + 1, 0)?;
+        if input.part != 0 {
+            self.find_part(input.part)?;
+        }
         let part = Part {
             id: self.next_part,
             name: name.to_owned(),
@@ -1009,6 +1073,7 @@ impl Session {
             from: PartSource::default(),
             midi_out: PartMidiOut::default(),
             key: None,
+            groups: Vec::new(),
         };
         if channels_of(&self.graph, GRAPH_OUTPUT, part.output, true).is_none() {
             return Err("no such graph output port".into());
@@ -1025,7 +1090,7 @@ impl Session {
     }
 
     /// Session::findBus: a part that is a bus.
-    fn find_bus(&self, id: u32) -> Result<&Part, String> {
+    pub(super) fn find_bus(&self, id: u32) -> Result<&Part, String> {
         let bus = self.find_part(id)?;
         if bus.input.kind != InputKind::Bus {
             return Err("not a bus".into());
@@ -1038,7 +1103,7 @@ impl Session {
         self.find_part(id)?;
         if bus != 0 {
             self.find_bus(bus)?;
-            if self.feeds(bus, id) {
+            if self.drives(bus, id) {
                 return Err("that would loop the bus into itself".into());
             }
             let mut next = self.parts.clone();
@@ -1074,7 +1139,7 @@ impl Session {
             if !level.is_finite() || level < 0.0 {
                 return Err("invalid send level".into());
             }
-            if self.feeds(bus, id) {
+            if self.drives(bus, id) {
                 return Err("that would loop the bus into itself".into());
             }
             let mut next = self.parts.clone();
@@ -1140,6 +1205,10 @@ impl Session {
                     p.output = main;
                 }
                 p.sends.retain(|send| send.bus != id);
+                // One it sent its notes to plays none: the keyboard must not start to play an accompaniment's part.
+                if p.input.part == id {
+                    (p.input.kind, p.input.part) = (InputKind::None, 0);
+                }
             }
             s.drop_send_targets(); // its own sends' and those into it
             s.build_parts()
@@ -1188,19 +1257,36 @@ impl Session {
         })
     }
 
-    /// Session::movePartNode: the chain's entry at `from` moved to `to`.
-    pub fn move_part_node(&mut self, id: u32, from: u32, to: u32, place: ChainPlace) -> Result<(), String> {
+    /// Session::movePartNode: the chain's `count` entries at `from` moved to begin at `to`. One leaving its group's
+    /// place in the chain leaves the group; a group moves whole.
+    pub fn move_part_node(&mut self, id: u32, from: u32, to: u32, count: u32, place: ChainPlace) -> Result<(), String> {
         let part = self.find_part(id)?;
         let size = if place.split == 0 { part.chain.len() } else { split_of(part, place.split)?.lanes.get(place.lane as usize).map(|l| l.chain.len()).ok_or("unknown lane")? };
-        let (from, to) = (from as usize, to as usize);
-        if from >= size || to >= size {
+        let (from, to, count) = (from as usize, to as usize, count as usize);
+        if count == 0 || count > size || from > size - count || to > size - count {
             return Err("chain position out of range".into());
         }
         self.edit_wires(|s| {
             if let Some(p) = s.parts.iter_mut().find(|p| p.id == id) {
                 let c = chain_at(p, place)?;
-                let entry = c.remove(from);
-                c.insert(to, entry);
+                let was = c.clone();
+                let moved: Vec<u32> = c.drain(from..from + count).collect();
+                c.splice(to..to, moved.iter().copied());
+                for g in &mut p.groups {
+                    let Some((low, high)) = span(&was, &g.entries) else { continue };
+                    if from <= low && high < from + count {
+                        continue; // moved whole
+                    }
+                    if to < low || to + count - 1 > high {
+                        g.entries.retain(|e| !moved.contains(e));
+                    }
+                }
+                let now = chain_at(p, place)?.clone();
+                let mut runs: Vec<(usize, usize)> = p.groups.iter().filter_map(|g| span(&now, &g.entries)).collect();
+                runs.sort_unstable();
+                if runs.iter().zip(runs.iter().skip(1)).any(|(a, b)| b.0 <= a.1) {
+                    return Err("a group does not go inside another".into());
+                }
             }
             s.build_parts()
         })
@@ -1437,6 +1523,63 @@ impl Session {
     /// parts.lane's read of a lane, for the fields the request leaves out; none when it does not exist.
     pub fn lane_settings(&self, id: u32, split: u32, lane: u32) -> Option<Lane> {
         self.find_part(id).ok().and_then(|p| split_of(p, split).ok()).and_then(|s| s.lanes.get(lane as usize)).cloned()
+    }
+
+    /// Whether part `from`'s sound or notes can reach part `to`.
+    fn drives(&self, from: u32, to: u32) -> bool {
+        let mut pending = vec![from];
+        let mut seen = BTreeSet::new();
+        while let Some(at) = pending.pop() {
+            if at == to {
+                return true;
+            }
+            if !seen.insert(at) {
+                continue;
+            }
+            if let Some(p) = self.parts.iter().find(|p| p.id == at) {
+                pending.extend(p.sends.iter().map(|s| s.bus));
+                pending.extend((p.bus != 0).then_some(p.bus));
+            }
+            pending.extend(self.parts.iter().filter(|p| p.input.part == at).map(|p| p.id));
+        }
+        false
+    }
+
+    /// The plugins that send a part's notes on to the parts that play from it: the last in its chain that sends any, in each
+    /// lane of a split; past one switched off that lets things by, what comes before it too.
+    fn note_senders(&self, id: u32) -> Vec<u32> {
+        fn gather(s: &Session, part: &Part, chain: &[u32], out: &mut Vec<u32>) -> bool {
+            for &entry in chain.iter().rev() {
+                let found = if entry & SPLIT_MARK == 0 {
+                    s.sends_on(entry, out)
+                } else if let Ok(split) = split_of(part, entry & !SPLIT_MARK) {
+                    let mut found = false;
+                    for lane in &split.lanes {
+                        found |= gather(s, part, &lane.chain, out);
+                    }
+                    found || (split.kind == SplitKind::Ports && s.sends_on(split.splitter, out))
+                } else {
+                    false
+                };
+                if found {
+                    return true;
+                }
+            }
+            false
+        }
+        let mut out = Vec::new();
+        if let Ok(part) = self.find_part(id) {
+            gather(self, part, &part.chain, &mut out);
+        }
+        out
+    }
+    /// note_senders' step: `node` added when it sends notes; whether nothing before it is heard.
+    fn sends_on(&self, node: u32, out: &mut Vec<u32>) -> bool {
+        if !sends_notes(&self.graph, node) {
+            return false;
+        }
+        out.push(node);
+        !self.disabled.contains(&node) || self.off_mode(node) == OffMode::Silent
     }
 
     /// Session::feeds: whether sound from part `from` can reach part `to` through outputs and sends.
@@ -1869,8 +2012,12 @@ impl Session {
             zoned: true,
             ..End::default()
         };
+        let input = match part.input.part {
+            0 => vec![input],
+            from => self.note_senders(from).into_iter().map(|node| End { node, ..input.clone() }).collect(),
+        };
         let mut visits = 0;
-        let ends = self.walk_part(part, &part.chain, vec![input], &previous, &mut visits)?;
+        let ends = self.walk_part(part, &part.chain, input, &previous, &mut visits)?;
         let destinations = if part.bus != 0 {
             self.bus_entries(part.bus)?
         } else {
@@ -1983,7 +2130,7 @@ impl Session {
         self.send_slots.retain(|(part, bus), _| {
             parts.iter().any(|p| p.id == *part && p.sends.iter().any(|s| s.bus == *bus))
         });
-        let mut used: BTreeSet<u8> = [RETIRING_SLOT, RELEASE_SLOT].into();
+        let mut used: BTreeSet<u8> = [RETIRING_SLOT, RELEASE_SLOT, graph::INPUT_IN, graph::INPUT_OUT].into();
         used.extend(self.fader_slots.values());
         used.extend(self.pan_slots.values().flatten());
         used.extend(self.send_slots.values());
@@ -2274,6 +2421,15 @@ impl Session {
 #[allow(clippy::unwrap_used)]
 mod tests {
     use super::*;
+
+    // Zones in turn, a part's then a split lane's, name the source's ports both: a list that names none hears every port.
+    #[test]
+    fn zones_in_turn_hear_the_ports_both_name() {
+        let zone = |ports| [NoteZone { ports, ..NoteZone::default() }];
+        let ports = |a, b| intersect_zones(&zone(a), &zone(b)).iter().map(|z| z.ports).collect::<Vec<_>>();
+        assert_eq!([ports(0, 0), ports(0b10, 0), ports(0, 0b10), ports(0b110, 0b011)], [[0], [0b10], [0b10], [0b10]].map(Vec::from));
+        assert!(ports(0b10, 0b01).is_empty(), "no port in common: nothing passes, not every port");
+    }
 
     fn rule(kind: usize, matching: usize, pattern: &str) -> DeviceRule {
         DeviceRule { kind, matching, port: 0, pattern: pattern.into(), compiled: std::sync::OnceLock::new() }

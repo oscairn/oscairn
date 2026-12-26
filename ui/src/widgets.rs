@@ -1482,13 +1482,7 @@ pub fn retheme(ui: &Shell) {
     }
 }
 
-/// A feed's numbers (`data`), shared: a page's widgets, their shadows and the page hold the same ones.
-pub type Numbers = Rc<[f64]>;
-
-/// The most feeds a widget is given, a plugin's own most (widget-data.h's OSCAIRN_WIDGET_DATA_MAX_FEEDS), and the most
-/// numbers in one (its OSCAIRN_WIDGET_DATA_MAX_LENGTH).
-pub const MOST_FEEDS: usize = 16;
-pub const MOST_NUMBERS: usize = 4096;
+pub use crate::plugin_layout::{Numbers, MOST_FEEDS, MOST_NUMBERS};
 
 /// A widget's inputs: values, texts, step counts, waiting controls, feeds, the stop the cursor is on and the selection's entry.
 type Inputs = (Vec<f64>, Vec<String>, Vec<i32>, Vec<f64>, Vec<Numbers>, i32, i32);

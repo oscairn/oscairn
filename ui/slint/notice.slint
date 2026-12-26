@@ -5,7 +5,7 @@
 // choices (its rows lead them), so a long one never pushes the choices out of reach.
 
 import { Theme, Section, Button, Cursor } from "theme.slint";
-import { ScrollBar } from "part.slint";
+import { DragGap, ScrollBar } from "part.slint";
 import { SubWindow } from "subwindow.slint";
 
 export global NoticeState {
@@ -109,6 +109,11 @@ export component Notice inherits SubWindow {
         scroller := Rectangle {
             height: root.view-h;
             clip: true;
+            // The message and the space between the choices.
+            DragGap {
+                drag-move(dy) => { root.dz-move(dy); }
+                drag-end() => { root.dz-end(); }
+            }
             if NoticeState.message != "": Text {
                 x: 0;
                 y: -root.off;
@@ -119,18 +124,6 @@ export component Notice inherits SubWindow {
                 color: Theme.muted;
                 font-size: Theme.small;
                 wrap: word-wrap;
-                // A finger drag on the message scrolls the notice too.
-                TouchArea {
-                    property <length> press-y: 0px;
-                    pointer-event(e) => {
-                        if (e.kind == PointerEventKind.down) {
-                            self.press-y = self.absolute-position.y + self.mouse-y;
-                        } else if (e.kind == PointerEventKind.up || e.kind == PointerEventKind.cancel) {
-                            root.dz-end();
-                        }
-                    }
-                    moved => { root.dz-move(self.absolute-position.y + self.mouse-y - self.press-y); }
-                }
             }
             for choice[i] in NoticeState.choices: Rectangle {
                 // Placed by the pixel offset under the message's rows, cut at the view's edges.

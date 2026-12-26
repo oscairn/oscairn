@@ -9,7 +9,7 @@
 //! open, an optional one is a notice), and a part keeps the Sound it came from.
 
 use super::super::assignments::{press_control, valid_physical_control};
-use super::super::{functions_from, pedals_from, DeviceRule, InputKind, Lane, NoteZone, PartInput, Send, Split, SplitKind, DEVICE_MATCHES, DEVICE_RULE_KINDS};
+use super::super::{functions_from, pedals_from, DeviceRule, InputKind, Lane, NoteZone, PartInput, Send, Group, Split, SplitKind, DEVICE_MATCHES, DEVICE_RULE_KINDS};
 use super::super::{
     Assignment, AssignmentKind, AssignmentOverride, ChangeKind, LaneState, Launch, Macro, MacroTarget, MusicalKey, OffMode, Part, PartSource, PartState, Scene,
     SceneCurve, Session, TargetKind, Wire, WireKind, WireMix, WireOwner, WireRef, GRAPH_INPUT, GRAPH_OUTPUT, SCENE_CURVES, SCENE_KINDS, SCENE_LAUNCHES,
@@ -204,11 +204,11 @@ pub(super) struct Sections {
 }
 
 /// state_files::TemporaryDirectory: a folder of its own, removed with everything in it when dropped.
-struct TemporaryDirectory {
-    path: PathBuf,
+pub(crate) struct TemporaryDirectory {
+    pub(crate) path: PathBuf,
 }
 impl TemporaryDirectory {
-    fn new() -> Result<Self, String> {
+    pub(crate) fn new() -> Result<Self, String> {
         let path = std::env::temp_dir().join(format!("oscairn-{}", super::fresh()));
         std::fs::create_dir(&path).map_err(|e| fs_error("create_directory", &e, &[&path]).message)?;
         Ok(TemporaryDirectory { path })
@@ -272,7 +272,7 @@ pub(super) fn zones_from(v: &Value) -> Result<Vec<NoteZone>, String> {
     let mut zones = Vec::new();
     for z in array(v, 8)? {
         // NoteZones::capacity
-        fields(z, &["keys", "velocities", "channels", "transpose", "curve", "fixedVelocity"])?;
+        fields(z, &["keys", "velocities", "channels", "transpose", "curve", "fixedVelocity", "ports"])?;
         let (keys, velocities) = (array(field(z, "keys")?, 2)?, array(field(z, "velocities")?, 2)?);
         let ([low_key, high_key], [low_velocity, high_velocity]) = (keys, velocities) else { return Err(bad("invalid zone range")) };
         let mut zone = NoteZone::default();
@@ -285,6 +285,9 @@ pub(super) fn zones_from(v: &Value) -> Result<Vec<NoteZone>, String> {
         }
         zone.transpose = t as i8;
         (zone.curve, zone.fixed_velocity) = (number(field(z, "curve")?)?, number(field(z, "fixedVelocity")?)?);
+        if let Some(ports) = z.member("ports") {
+            zone.ports = integer(ports, 0xFFFF)? as u16;
+        }
         if !zone.valid() {
             return Err(bad("invalid zone"));
         }
@@ -332,7 +335,7 @@ pub(super) fn part_source_from(v: &Value) -> Result<super::super::PartSource, St
 }
 /// A part's input as read reads it: every field there but `receive` (pedalsIn, functionsIn: absent, every device's).
 pub(super) fn input_from(v: &Value) -> Result<PartInput, String> {
-    fields(v, &["kind", "port", "zones", "devices", "maxNotes", "reserve", "priority", "receive"])?;
+    fields(v, &["kind", "port", "zones", "devices", "maxNotes", "reserve", "priority", "receive", "part"])?;
     let kind = match text(Some(field(v, "kind")?))? {
         "notes" => InputKind::Notes,
         "audio" => InputKind::Audio,
@@ -347,6 +350,12 @@ pub(super) fn input_from(v: &Value) -> Result<PartInput, String> {
     input.max_notes = integer(field(v, "maxNotes")?, 128)? as u16;
     input.reserve = integer(field(v, "reserve")?, 128)? as u16;
     input.priority = integer(field(v, "priority")?, 10)? as u8;
+    if let Some(part) = v.member("part") {
+        input.part = integer(part, u32::MAX)?;
+        if input.part != 0 && input.kind != InputKind::Notes {
+            return Err(bad("only a part that plays notes takes them from another part"));
+        }
+    }
     if let Some(receive) = v.member("receive") {
         let Value::Object(members) = receive else { return Err(bad("a part's receive is an object")) };
         let mut classes = Vec::with_capacity(members.len());
@@ -390,6 +399,33 @@ fn read_chain(
             return Err(bad("a node or split appears twice in a part"));
         }
         out.push(id);
+    }
+    Ok(out)
+}
+/// A part's groups (none when the member is not there): each a run of one of its chains, no box in two, its knobs' controls
+/// still to be checked.
+pub(super) fn read_groups(
+    list: Option<&Value>,
+    chain: &[u32],
+    splits: &[Split],
+    node_of: &impl Fn(&Value) -> Result<u32, String>,
+) -> Result<Vec<Group>, String> {
+    let mut out: Vec<Group> = Vec::new();
+    let Some(list) = list else { return Ok(out) };
+    let mut taken = BTreeSet::new();
+    for g in array(list, 256)? {
+        fields(g, &["id", "name", "entries", "knobs"])?;
+        let id = integer(field(g, "id")?, u32::MAX)?;
+        let entries = read_chain(field(g, "entries")?, node_of, &mut BTreeSet::new(), &mut taken)?;
+        let mut knobs = Vec::new();
+        for k in array(field(g, "knobs")?, 256)? {
+            knobs.push(integer(k, u32::MAX)?);
+        }
+        let mut chains = std::iter::once(chain).chain(splits.iter().flat_map(|s| &s.lanes).map(|l| l.chain.as_slice()));
+        if id == 0 || entries.is_empty() || out.iter().any(|o| o.id == id) || !chains.any(|c| c.windows(entries.len()).any(|w| w == entries)) {
+            return Err(bad("invalid group"));
+        }
+        out.push(Group { id, name: text(g.member("name"))?.to_owned(), entries, knobs });
     }
     Ok(out)
 }
@@ -649,6 +685,46 @@ pub(super) fn parameter_refs(d: &Value) -> Result<BTreeMap<String, BTreeSet<u32>
     each(d.member("assignments"), "node", "param")?;
     Ok(refs)
 }
+/// A saved assignment, its plugin found by `node`; that what it names by ID is there is the caller's to check.
+pub(super) fn assignment_from(a: &Value, node: &dyn Fn(&Value) -> Result<u32, String>) -> Result<AssignmentOverride, String> {
+    let control = text(Some(field(a, "control")?))?.to_owned();
+    let kind = text(Some(field(a, "kind")?))?;
+    let mut o = AssignmentOverride { control, target: Assignment::default(), part: integer(field(a, "part")?, u32::MAX)?, passes: false };
+    if let Some(f) = a.member("passes") {
+        o.passes = boolean(f)?;
+    }
+    if !valid_physical_control(&o.control) {
+        return Err(bad("invalid physical control"));
+    }
+    if o.part != 0 && kind != "parameter" && kind != "control" {
+        return Err(bad("a part's assignment plays its own plugins and controls"));
+    }
+    let named = match kind {
+        "parameter" => &["node", "param"][..],
+        "bypass" => &["node"],
+        "sendLevel" => &["id", "bus"],
+        _ => &["id"],
+    };
+    fields(a, &[&["control", "kind", "part", "passes"], named].concat())?;
+    o.target.kind = AssignmentKind::named(kind).filter(|k| *k != AssignmentKind::None).ok_or_else(|| bad("invalid assignment kind"))?;
+    if named.contains(&"node") {
+        o.target.node = node(field(a, "node")?)?;
+        if o.target.node == GRAPH_INPUT || o.target.node == GRAPH_OUTPUT {
+            return Err(bad("invalid assignment"));
+        }
+    } else {
+        o.target.id = integer(field(a, "id")?, u32::MAX)?;
+    }
+    match o.target.kind {
+        AssignmentKind::Parameter => o.target.param = integer(field(a, "param")?, u32::MAX)?,
+        AssignmentKind::SendLevel => o.target.param = integer(field(a, "bus")?, u32::MAX)?,
+        AssignmentKind::Panic | AssignmentKind::Transport if o.target.id != 0 || !press_control(&o.control) => {
+            return Err(bad(format!("{kind} is a button's or footswitch's, with id 0")));
+        }
+        _ => {}
+    }
+    Ok(o)
+}
 /// Whether the node in `graph` has parameter `param`.
 pub(super) fn has_param(graph: &Graph, node: u32, param: u32) -> bool {
     graph.node(node).is_some_and(|n| n.host.parameters(|ps| ps.iter().any(|p| p.id == param)))
@@ -742,7 +818,7 @@ pub(in crate::session) fn in_room<T, E>(host: &Host, room: u64, prepare: impl Fn
 
 /// `joinEngine`: prepare one node's snapshot beside an engine, discard sounds it cannot use, and
 /// reserve its first free channel and bus. A snapshot selecting more than one sound is refused.
-fn join_engine(
+pub(super) fn join_engine(
     engine: &Arc<Engine>,
     folder: &Path,
     later: bool,
@@ -970,10 +1046,12 @@ fn same_tree(a: &Path, b: &Path) -> bool {
 /// stateRefusal and stateFileMissing: what a stand-in would take the place of (#331).
 /// Reads and parses `root/performance.json` with the same bounds and preflight depth as `performance.cpp`'s `document`.
 pub(super) fn read_document(root: &Path) -> Result<Value, String> {
-    let file = root.join("performance.json");
+    read_document_file(&root.join("performance.json"))
+}
+pub(super) fn read_document_file(file: &Path) -> Result<Value, String> {
     // A missing document in the C++'s own words (its file_size, MSVC's on Windows); state::read says the rest.
-    std::fs::metadata(&file).map_err(|e| state::std_fs_error("file_size", &e, &[&file]).message)?;
-    let bytes = state::read(&file, MAX_DOCUMENT).map_err(|f| f.message)?;
+    std::fs::metadata(file).map_err(|e| state::std_fs_error("file_size", &e, &[file]).message)?;
+    let bytes = state::read(file, MAX_DOCUMENT).map_err(|f| f.message)?;
     if let Some(error) = json::preflight(&bytes, 32) {
         return Err(bad(error));
     }
@@ -2635,7 +2713,7 @@ impl Session {
         let mut part_ids = BTreeSet::new();
         let mut part_nodes = BTreeSet::new();
         for p in array(field(d, "parts")?, 256)? {
-            fields(p, &["id", "name", "input", "chain", "splits", "output", "bus", "sends", "level", "pan", "mute", "solo", "midiOut", "key", "from"])?;
+            fields(p, &["id", "name", "input", "chain", "splits", "groups", "output", "bus", "sends", "level", "pan", "mute", "solo", "midiOut", "key", "from"])?;
             let id = integer(field(p, "id")?, u32::MAX)?;
             if id == u32::MAX {
                 return Err(bad("an ID with no ID after it"));
@@ -2726,6 +2804,7 @@ impl Session {
             if reached.len() != splits.len() {
                 return Err(bad("a split is not in the part's chain"));
             }
+            let groups = read_groups(p.member("groups"), &chain, &splits, &node_of)?;
             let bus = integer(field(p, "bus")?, u32::MAX)?;
             let level = number(field(p, "level")?)?;
             let mute = boolean(field(p, "mute")?)?;
@@ -2764,6 +2843,7 @@ impl Session {
                 from,
                 midi_out,
                 key,
+                groups,
             });
             next_part = next_part.max(id + 1);
         }
@@ -2773,6 +2853,9 @@ impl Session {
             }
             for s in &p.sends {
                 bus_of(&parts, s.bus)?;
+            }
+            if p.input.part != 0 && !part_ids.contains(&p.input.part) {
+                return Err(bad("a part's notes from an unknown part"));
             }
         }
         {
@@ -2784,6 +2867,9 @@ impl Session {
                 }
                 for s in &p.sends {
                     below.push(s.bus);
+                }
+                if p.input.part != 0 {
+                    into.entry(p.input.part).or_default().push(p.id);
                 }
             }
             let mut state: BTreeMap<u32, u8> = BTreeMap::new();
@@ -2799,7 +2885,9 @@ impl Session {
                     if let Some(&j) = below.get(*k) {
                         *k += 1;
                         if state.get(&j).copied().unwrap_or(0) == 1 {
-                            return Err(bad("a bus loops into itself"));
+                            // The words of the recorded transcripts where no part plays from another.
+                            let notes = parts.iter().any(|p| p.input.part != 0);
+                            return Err(bad(if notes { "a bus or a part's notes loop into themselves" } else { "a bus loops into itself" }));
                         }
                         if state.get(&j).copied().unwrap_or(0) == 0 {
                             state.insert(j, 1);
@@ -3253,64 +3341,28 @@ impl Session {
         if let Some(refused) = control_graph(&out.macros) {
             return Err(bad(refused));
         }
+        if parts.iter().any(|p| p.groups.iter().flat_map(|g| &g.knobs).any(|k| !out.macros.iter().any(|m| m.id == *k && m.part == p.id))) {
+            return Err(bad("a group's knob is one of its part's controls"));
+        }
         if out.scenes.iter().flat_map(|s| &s.macros).any(|(m, _)| !macro_ids.contains(m)) {
             return Err(bad("a scene value for an unknown control"));
         }
         // Physical controls' overrides (RFC 0011), by the control's logical identity.
         for a in array(field(d, "assignments")?, 4096)? {
-            let control = text(Some(field(a, "control")?))?.to_owned();
-            let kind = text(Some(field(a, "kind")?))?;
-            let mut o = AssignmentOverride { control, target: Assignment::default(), part: integer(field(a, "part")?, u32::MAX)?, passes: false };
-            if let Some(f) = a.member("passes") {
-                o.passes = boolean(f)?;
-            }
-            if !valid_physical_control(&o.control) {
-                return Err(bad("invalid physical control"));
-            }
-            if o.part != 0 && (!part_is(o.part) || (kind != "parameter" && kind != "control")) {
+            let o = assignment_from(a, node)?;
+            if o.part != 0 && !part_is(o.part) {
                 return Err(bad("a part's assignment plays its own plugins and controls"));
             }
-            if kind == "parameter" {
-                fields(a, &["control", "kind", "node", "param", "part", "passes"])?;
-                o.target.kind = AssignmentKind::Parameter;
-                (o.target.node, o.target.param) = (node(field(a, "node")?)?, integer(field(a, "param")?, u32::MAX)?);
-                if o.target.node == GRAPH_INPUT || o.target.node == GRAPH_OUTPUT {
-                    return Err(bad("invalid assignment"));
+            let id = o.target.id;
+            match o.target.kind {
+                AssignmentKind::Parameter if !has_param(next, o.target.node, o.target.param) => return Err(bad("unknown assigned parameter")),
+                AssignmentKind::Control if !out.macros.iter().any(|m| m.id == id) => return Err(bad("an assignment to an unknown control")),
+                AssignmentKind::PartLevel | AssignmentKind::PartMute if !part_is(id) => return Err(bad("an assignment to an unknown part")),
+                AssignmentKind::Scene if id != 0 && !scene_ids.contains(&id) => return Err(bad("an assignment to an unknown scene")),
+                AssignmentKind::SendLevel if !parts.iter().any(|p| p.id == id && p.sends.iter().any(|x| x.bus == o.target.param)) => {
+                    return Err(bad("an assignment to an unknown send"));
                 }
-                if !has_param(next, o.target.node, o.target.param) {
-                    return Err(bad("unknown assigned parameter"));
-                }
-            } else {
-                fields(a, &["control", "kind", "id", "part", "passes"])?;
-                o.target.id = integer(field(a, "id")?, u32::MAX)?;
-                let id = o.target.id;
-                match kind {
-                    "control" => {
-                        o.target.kind = AssignmentKind::Control;
-                        if !out.macros.iter().any(|m| m.id == id) {
-                            return Err(bad("an assignment to an unknown control"));
-                        }
-                    }
-                    "partLevel" | "partMute" => {
-                        o.target.kind = if kind == "partLevel" { AssignmentKind::PartLevel } else { AssignmentKind::PartMute };
-                        if !part_is(id) {
-                            return Err(bad("an assignment to an unknown part"));
-                        }
-                    }
-                    "scene" => {
-                        o.target.kind = AssignmentKind::Scene;
-                        if id != 0 && !scene_ids.contains(&id) {
-                            return Err(bad("an assignment to an unknown scene"));
-                        }
-                    }
-                    "panic" => {
-                        o.target.kind = AssignmentKind::Panic;
-                        if id != 0 || !press_control(&o.control) {
-                            return Err(bad("panic is a button's or footswitch's, with id 0"));
-                        }
-                    }
-                    _ => return Err(bad("invalid assignment kind")),
-                }
+                _ => {}
             }
             // One assignment per control for a part's Sound; the Performance's may stack, each target once.
             if out.assignments.iter().any(|x| x.control == o.control && x.part == o.part && (o.part != 0 || x.target == o.target)) {
@@ -3581,10 +3633,14 @@ impl Session {
     fn open(&mut self, p: &mut Prepared, seamless: bool, fades: bool, released: &BTreeSet<u32>) -> Result<(), String> {
         // A part's input wires hear the devices its selector chooses here (RFC 0012); files keep selectors, not sources.
         for w in &mut p.wires {
-            if w.owner != WireOwner::Part || w.kind != WireKind::Notes || w.from != GRAPH_INPUT {
+            if w.owner != WireOwner::Part || w.kind != WireKind::Notes {
                 continue;
             }
             let Some(part) = p.parts.iter().find(|q| q.id == w.part) else { continue };
+            // From the graph's note input, or from the plugins of the part it takes its notes from.
+            if w.from != GRAPH_INPUT && super::super::controls::part_nodes(part).contains(&w.from) {
+                continue;
+            }
             let i = &self.input_for(part, &p.sections.assignments);
             if i.devices.is_empty() && i.max_notes == 0 && i.reserve == 0 && i.priority == 0 && i.pedals == 0 && i.functions == 0 {
                 continue;
@@ -3762,7 +3818,7 @@ impl Session {
         self.staged = false;
         // The Performance's tempo is the default; with keep-tempo (issue #471) a switch keeps the tempo now.
         if !self.performance.keep_tempo {
-            self.shared.tempo.store(p.tempo, SeqCst);
+            self.open_tempo(p.tempo);
         }
         self.set_clock_source(p.clock);
         self.shared.playing.store(false, SeqCst);
@@ -4135,6 +4191,36 @@ impl Session {
         self.performance.end_now = std::mem::take(&mut self.performance.fading_nodes);
     }
 
+    /// A Sound's change (RFC 0007): a part's old chain rings out beside the new one, as the last Performance's plugins do, and
+    /// ring_out ends it. Staged; the caller forgets the nodes once nothing can fail.
+    pub(in crate::session) fn retire_chain(&mut self, nodes: &BTreeSet<u32>) -> Result<(), String> {
+        self.graph.retire(nodes).map_err(|r| r.0.to_owned())?;
+        self.performance.leaving.extend(nodes);
+        Ok(())
+    }
+
+    /// After a Sound's change: what rings out and does not fit the budget beside what plays fades out now, the `earlier` tails
+    /// first, then the chain just replaced; said when it ended a sound.
+    pub(super) fn fit_ringing(&mut self, earlier: &BTreeSet<u32>) -> Result<(), String> {
+        for all in [false, true] {
+            let going: BTreeSet<u32> = self.performance.leaving.iter().copied().filter(|n| all || earlier.contains(n)).collect();
+            if going.is_empty() {
+                continue;
+            }
+            if self.budget().cpu <= 0.0 || self.estimate("")?.seamless {
+                break;
+            }
+            if going.iter().any(|&n| !self.graph.silent(n, (self.rate / 10.0) as u64)) {
+                self.fade_out(&going);
+                let ms = (FADE_SECONDS * 1000.0).round() as u32;
+                self.tail_notice(format!("a part's last Sound could not ring out: with it beside what plays this device's budget would not hold, so it faded out in {ms} ms"));
+            }
+            self.performance.end_now.extend(&going);
+            self.ring_out();
+        }
+        Ok(())
+    }
+
     /// parts.cpp's Session::ringOut: an off plugin stops sounding once it has rung out (no note sounding through it, and
     /// asleep or silent three seconds; 30 s after it was switched off with no note held; or two minutes after); the
     /// last Performance's nodes go the same way, kept warm when silent, and all at once on a panic (all_notes_off). One
@@ -4171,19 +4257,25 @@ impl Session {
                     limited = true;
                 }
             }
-            // A node of a shared engine: its sound goes, the instance plays on for the others (RFC 0021).
-            if let Some(context) = self.graph.node(n).and_then(|x| x.host.context()) {
-                self.retire_shared(&context);
-            }
-            if self.graph.silent(n, quiet) {
-                self.keep_warm(n);
+            let host = self.graph.node(n).map(|x| x.host.clone());
+            if host.as_ref().is_some_and(|h| self.remembered(h)) {
+                self.graph.remove(n); // undo puts it back as it is: its sound stays, and no Performance takes it over
             } else {
-                self.graph.remove(n);
+                // A node of a shared engine: its sound goes, the instance plays on for the others (RFC 0021).
+                if let Some(context) = host.and_then(|h| h.context()) {
+                    self.retire_shared(&context);
+                }
+                if self.graph.silent(n, quiet) {
+                    self.keep_warm(n);
+                } else {
+                    self.graph.remove(n);
+                }
             }
+            self.budget.loaded_bytes.remove(&n);
             self.performance.leaving.remove(&n);
         }
         if limited {
-            self.tail_notice("the last Performance's sound still going at ring-out's limit was let go: 30 seconds after the change with no note held, or 2 minutes with one".into());
+            self.tail_notice("a sound from before the last change still going at ring-out's limit was let go: 30 seconds after the change with no note held, or 2 minutes with one".into());
         }
         self.evict_opportunistic();
         if self.compile_wires().is_ok() {
@@ -4449,7 +4541,7 @@ mod tests {
     }
 
     // unfed (performance.cpp): a node kept as it is loses its place when a node that is not kept, and sounds, plays into
-    // it (its tail would go on without what feeds it); a silent feeder takes nothing. No transcript reaches it: a node
+    // it (its tail would go on without what feeds it); a silent feeder takes nothing. A node
     // sounds and is not kept only when its plugin's own editor changed it.
     #[test]
     fn unfed_drops_kept_nodes_a_sounding_one_feeds() -> Result<(), String> {
@@ -4486,7 +4578,7 @@ mod tests {
     }
 
     // open's inputFor: a part's input wire hears what its input chooses with the controllers a Sound's own assignment
-    // replaces turned off. No transcript reaches it: the replay's controllers have no functions, and graph.get does not
+    // replaces turned off. graph.get does not
     // show a zone's classes.
     #[test]
     fn a_sound_s_assignment_turns_its_controller_off_at_open() -> Result<(), String> {
@@ -4747,7 +4839,7 @@ mod tests {
         );
         std::fs::write(&file, cap).unwrap();
         let session = Session::new(48000.0, 256).unwrap();
-        let error = session.performance_contents(&folder.path.to_string_lossy()).err().unwrap();
+        let error = session.performance_contents(&folder.path.to_string_lossy(), false).err().unwrap();
         assert!(error.contains("too many entries"), "{error}");
         let mut loader = Session::new(48000.0, 256).unwrap();
         let error = loader.load_performance(&folder.path.to_string_lossy(), false).unwrap_err();

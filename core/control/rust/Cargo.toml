@@ -40,7 +40,6 @@ samplepack = { path = "vendor/samplepack" }
 [features]
 sanitized = ["oscairn-package/sanitized"]
 lv2 = ["oscairn-engine-core/lv2"]
-transcript = ["oscairn-engine-core/transcript"]
 cost-counters = ["oscairn-engine-core/cost-counters"]
 
 # The transport's system calls std does not make (poll, the user's ID, Windows' DACLs): src/sys.rs, the one module allowed unsafe code.
@@ -51,7 +50,7 @@ libc = "0.2"
 [target.'cfg(windows)'.dependencies]
 oscairn-private-file = { path = "../../private-file/rust" }
 uds_windows = "1"
-windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Networking_WinSock", "Win32_Security", "Win32_Security_Authorization", "Win32_Security_Cryptography", "Win32_Storage_FileSystem", "Win32_System_Memory", "Win32_System_ProcessStatus", "Win32_System_SystemServices", "Win32_System_Threading"] }
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_NetworkManagement_IpHelper", "Win32_NetworkManagement_Ndis", "Win32_Networking_WinSock", "Win32_Security", "Win32_Security_Authorization", "Win32_Security_Cryptography", "Win32_Storage_FileSystem", "Win32_System_Memory", "Win32_System_ProcessStatus", "Win32_System_SystemServices", "Win32_System_Threading"] }
 
 [lints.rust]
 unsafe_code = "deny"

@@ -12,6 +12,8 @@ const WORDS: usize = SLOTS / 64;
 pub const FADE_STEPS: u8 = 8;
 pub const UNTAGGED: u8 = 0xff;
 const MAX_SOURCES: u8 = 64;
+const UNTAGGED_PEDAL: usize = MAX_SOURCES as usize;
+const PEDAL_SLOTS: usize = UNTAGGED_PEDAL + 1 + 16; // each source, untagged, and an untagged source's 16 note ports where zones pick ports
 
 /// A set of slots, one bit each, iterated in ascending order.
 #[derive(Clone, Copy, Default)]
@@ -72,7 +74,8 @@ pub struct Slot {
     pub key: i16,
     pub(crate) address_key: i16,
     pub(crate) channel: i16,
-    pub(crate) port: u8,
+    pub(crate) port: u8, // the note port its source sent it on
+    out: u8,             // the destination's port it plays on: `port`, or the first where zones pick ports
     zone: i8,
     source: u8,
     pub faded: u8,
@@ -108,6 +111,7 @@ pub struct Zone {
     pub priority: u8,
     pub(crate) pedals: u8, // whose pedals the part takes: two bits per class, PedalReceive (All 0, None 1, Own 2)
     pub(crate) functions: u16, // the same for pitch bend, CC 1, 2, 4, 11, 65 and channel pressure (note_zone.h Function)
+    pub(crate) ports: u16,     // the source's note ports it hears, a bit each; 0 for every port
 }
 
 impl Zone {
@@ -120,6 +124,11 @@ impl Zone {
     /// The sources it hears (a bit each) and whose pedals and controllers it takes (two bits a class, as NoteZone's).
     pub fn hearing(self, sources: u64, pedals: u8, functions: u16) -> Zone {
         Zone { sources, pedals, functions, ..self }
+    }
+    /// The source's note ports it hears, a bit each (0: every port). Once any zone of a connection names ports, all that
+    /// passes the connection plays on the destination's first note port.
+    pub fn from_ports(self, ports: u16) -> Zone {
+        Zone { ports, ..self }
     }
     /// NoteZone::valid.
     pub(crate) fn valid(&self) -> bool {
@@ -139,13 +148,17 @@ impl Zone {
     fn hears(&self, source: u8) -> bool {
         source >= MAX_SOURCES || self.sources >> source & 1 != 0
     }
-    fn accepts(&self, key: i16, velocity: f64, channel: i16, source: u8) -> bool {
+    fn hears_port(&self, port: i16) -> bool {
+        self.ports == 0 || ((0..16).contains(&port) && self.ports >> port & 1 != 0)
+    }
+    fn accepts(&self, key: i16, velocity: f64, port: i16, channel: i16, source: u8) -> bool {
         key >= i16::from(self.low_key)
             && key <= i16::from(self.high_key)
             && velocity >= self.low_velocity
             && velocity <= self.high_velocity
             && (!(0..=15).contains(&channel) || u32::from(self.channels) & (1 << channel) != 0)
             && self.hears(source)
+            && self.hears_port(port)
     }
     fn shape(&self, velocity: f64) -> f64 {
         if self.fixed_velocity > 0.0 {
@@ -209,34 +222,134 @@ impl Zones {
             _ => true,
         }
     }
+    /// Whether a zone picks the source's note ports: the connection then plays on the destination's first.
+    fn pick_ports(&self) -> bool {
+        self.all().iter().any(|z| z.ports != 0)
+    }
     /// How many notes `e` starts through them, as `route` plays it: a note-on in either dialect, once for each zone taking it.
     pub(crate) fn starts(&self, e: &Event, source: u8) -> u32 {
-        let (channel, key, velocity) = if !e.valid() || e.space() != CORE_SPACE {
+        let (port, channel, key, velocity) = if !e.valid() || e.space() != CORE_SPACE {
             return 0;
         } else if e.kind() == NOTE_ON && e.size() == NOTE_SIZE {
-            let (_, _, channel, key) = e.address(NOTE_ID);
-            (channel, key, e.f64_at(NOTE_VELOCITY))
+            let (_, port, channel, key) = e.address(NOTE_ID);
+            (port, channel, key, e.f64_at(NOTE_VELOCITY))
         } else if e.kind() == MIDI && e.size() == MIDI_SIZE {
-            let (_, d) = e.midi_bytes();
+            let (port, d) = e.midi_bytes();
             if d[0] & 0xf0 != 0x90 || d[2] == 0 {
                 return 0;
             }
-            (i16::from(d[0] & 15), i16::from(d[1]), f64::from(d[2]) / 127.0)
+            (port as i16, i16::from(d[0] & 15), i16::from(d[1]), f64::from(d[2]) / 127.0)
         } else {
             return 0;
         };
         if self.count == 0 {
             return 1;
         }
-        self.all().iter().filter(|z| z.accepts(key, velocity, channel, source)).count() as u32
+        self.all().iter().filter(|z| z.accepts(key, velocity, port, channel, source)).count() as u32
     }
-    fn takes_channel(&self, channel: u8) -> bool {
-        self.all().iter().any(|z| u32::from(z.channels) & (1 << channel) != 0)
+    /// Whether the same devices, note ports, channels and controllers reach a part through `other`.
+    pub(crate) fn receives_as(&self, other: &Zones) -> bool {
+        self.all().iter().map(|z| (z.channels, z.sources, z.ports, z.functions)).eq(other.all().iter().map(|z| (z.channels, z.sources, z.ports, z.functions)))
     }
-    fn passes(&self, channel: u8, source: u8) -> bool {
-        self.all().iter().any(|z| u32::from(z.channels) & (1 << channel) != 0 && z.hears(source))
+    fn takes_channel(&self, port: i16, channel: u8) -> bool {
+        self.all().iter().any(|z| u32::from(z.channels) & (1 << channel) != 0 && z.hears_port(port))
+    }
+    fn passes(&self, port: i16, channel: u8, source: u8) -> bool {
+        self.all().iter().any(|z| u32::from(z.channels) & (1 << channel) != 0 && z.hears(source) && z.hears_port(port))
     }
 }
+
+/// The controls that stay where they are left, by note_zone.h's Function (pitch bend, CC 1, 2, 4, 11, 65), at rest: the values a
+/// plugin starts with. Pressure is not one: it goes to the notes sounding.
+pub(crate) const AT_REST: [u16; 6] = [8192, 0, 0, 0, 127, 0];
+const CONTROLLERS: [u8; 6] = [0, 1, 2, 4, 11, 65]; // the first is no controller but the bend
+pub(crate) const RESET: [bool; 6] = [true, true, false, false, true, true]; // what CC 121 puts at rest (RP-015)
+
+/// The control a channel message moves (note_zone.h Function; 6 pressure), or -1.
+fn function(kind: u8, controller: u8) -> i32 {
+    match (kind, controller) {
+        (0xe0, _) => 0,
+        (0xd0 | 0xa0, _) => 6,
+        (0xb0, 1) => 1,
+        (0xb0, 2) => 2,
+        (0xb0, 4) => 3,
+        (0xb0, 11) => 4,
+        (0xb0, 65) => 5,
+        _ => -1,
+    }
+}
+/// A message that moves a control: its port and channel, the control and where to; `None` for CC 121, which moves those of `RESET`.
+type Moved = (usize, usize, Option<(usize, u16)>);
+/// Where `e` leaves a control, if it moves one that stays there.
+pub(crate) fn control(e: &Event) -> Option<Moved> {
+    if e.space() != CORE_SPACE || e.kind() != MIDI || e.size() != MIDI_SIZE {
+        return None;
+    }
+    let (port, d) = e.midi_bytes();
+    let (kind, at) = (d[0] & 0xf0, (usize::from(port), usize::from(d[0] & 15)));
+    if at.0 >= 16 {
+        return None;
+    }
+    match function(kind, d[1]) {
+        0 => Some((at.0, at.1, Some((0, u16::from(d[2] & 127) << 7 | u16::from(d[1] & 127))))),
+        f @ 1..=5 => Some((at.0, at.1, Some((f as usize, u16::from(d[2] & 127))))),
+        _ => (kind == 0xb0 && d[1] == 121).then_some((at.0, at.1, None)),
+    }
+}
+/// The message that leaves the control `function` at `value`.
+pub(crate) fn control_event(port: usize, channel: usize, function: usize, value: u16) -> Event {
+    let c = channel as u8 & 15;
+    match function {
+        0 => Event::midi(0xe0 | c, (value & 127) as u8, (value >> 7) as u8, port as u16),
+        f => Event::midi(0xb0 | c, CONTROLLERS[f % 6], value as u8, port as u16),
+    }
+}
+/// The controls as a connection's messages left them.
+#[derive(Clone, Copy)]
+struct Controls {
+    moved: [u16; 16], // by port, the channels with any message yet
+    at: [[[u16; 6]; 16]; 16],
+}
+impl Controls {
+    const REST: Controls = Controls { moved: [0; 16], at: [[AT_REST; 16]; 16] };
+    fn take(&mut self, e: &Event) {
+        let Some((port, channel, moved)) = control(e) else { return };
+        let at = &mut self.at[port][channel];
+        match moved {
+            Some((f, value)) => at[f] = value,
+            None => (0..6).filter(|&f| RESET[f]).for_each(|f| at[f] = AT_REST[f]),
+        }
+        self.moved[port] |= 1 << channel;
+    }
+    /// Each control away from its rest: its port, channel, function and value.
+    fn away(&self) -> impl Iterator<Item = (usize, usize, usize, u16)> + '_ {
+        let moved = (0..16).filter(|&p| self.moved[p] != 0).flat_map(move |p| (0..16).filter(move |&c| self.moved[p] >> c & 1 != 0).map(move |c| (p, c)));
+        moved.flat_map(move |(p, c)| (0..6).filter(move |&f| self.at[p][c][f] != AT_REST[f]).map(move |f| (p, c, f, self.at[p][c][f])))
+    }
+}
+
+/// The controls `route` left away from their rest: a bit for each channel, as its destination knows them (`channel`, or its own),
+/// and from bit 16 one for each control.
+pub(crate) fn bent(rs: &Routes, route: Route, channel: i16) -> u32 {
+    rs[route].controls.away().fold(0, |m, (_, c, f, _)| m | 1 << if channel < 0 { c } else { channel as usize & 15 } | 1 << (16 + f))
+}
+/// What `route` left its destination's controls at, taken back: each goes to where a connection of `staying` (a route and its
+/// channel) holds it, else to its rest.
+pub(crate) fn settle(rs: &mut Routes, route: Route, channel: i16, staying: impl Iterator<Item = (Route, i16)> + Clone, emit: &mut impl FnMut(&Event) -> bool) -> bool {
+    let on = |own: usize, channel: i16| if channel < 0 { own } else { channel as usize & 15 };
+    let was = std::mem::replace(&mut rs[route].controls, Controls::REST);
+    let mut ok = true;
+    for (port, c, f, _) in was.away() {
+        let mut held = staying.clone().filter(|&(r, _)| r != route).flat_map(|(r, to)| rs[r].controls.away().filter(move |a| (a.0, on(a.1, to), a.2) == (port, on(c, channel), f)));
+        let value = held.next().map_or(AT_REST[f], |a| a.3);
+        ok = emit(&control_event(port, c, f, value)) && ok;
+    }
+    ok
+}
+
+/// The sustain, sostenuto and soft pedals' values, by port and channel, and the controller each is.
+pub type Pedals = [[[u8; 16]; 16]; 3];
+const PEDALS: [u8; 3] = [64, 66, 67];
 
 pub struct NoteRoute {
     slots: [Slot; SLOTS],
@@ -246,15 +359,17 @@ pub struct NoteRoute {
     pub stolen: Bits,
     pub fading: Bits, // used, with a fade step or choke due (fade_at >= 0)
     ended: Bits,      // used, held keys whose voices the plugin ended (they keep their slots for their releases)
-    pub pedal: [[u8; 16]; 16],
+    pub pedals: Pedals,
     clap: [bool; 16],
     ports: u32,
     fade_frames: u32,
     pub held_keys: [u64; 2],
     held_count: [u16; 128],
-    pedals_by: [[[u8; MAX_SOURCES as usize + 1]; 16]; 3], // each pedal's last value from each source by channel (untagged last)
+    pedals_by: [[[u8; PEDAL_SLOTS]; 16]; 3], // each pedal's last value from each source by channel (UNTAGGED_PEDAL, then a source's note ports)
     pedals_sent: [[u8; 16]; 3], // each pedal's value last sent on by channel
     frames: u64,                // the frames it has passed, for its notes' ages
+    controls: Controls,         // as it last sent them on; a release of its notes leaves them
+    pub opened: bool,           // its destination has been told where the graph input's controls are
 }
 
 /// What a routed event may touch besides its route: its zones, where it entered the graph, whether
@@ -278,15 +393,17 @@ impl NoteRoute {
             stolen: Bits::default(),
             fading: Bits::default(),
             ended: Bits::default(),
-            pedal: [[0; 16]; 16],
+            pedals: [[[0; 16]; 16]; 3],
             clap: std::array::from_fn(|p| clap_ports >> p & 1 != 0),
             ports,
             fade_frames,
             held_keys: [0; 2],
             held_count: [0; 128],
-            pedals_by: [[[0; MAX_SOURCES as usize + 1]; 16]; 3],
+            pedals_by: [[[0; PEDAL_SLOTS]; 16]; 3],
             pedals_sent: [[0; 16]; 3],
             frames: 0,
+            controls: Controls::REST,
+            opened: false,
         }
     }
     pub fn slot(&self, i: usize) -> &Slot {
@@ -294,10 +411,10 @@ impl NoteRoute {
         &self.slots[i % SLOTS]
     }
     fn pedal_of(&self, s: &Slot) -> u8 {
-        self.pedal[usize::from(s.port & 15)][(s.channel & 15) as usize]
+        self.pedals[0][usize::from(s.out & 15)][(s.channel & 15) as usize]
     }
     pub fn takes_clap(&self, s: &Slot) -> bool {
-        self.clap[usize::from(s.port & 15)]
+        self.clap[usize::from(s.out & 15)]
     }
 
     pub fn clear(&mut self) {
@@ -306,10 +423,10 @@ impl NoteRoute {
         self.stolen = Bits::default();
         self.fading = Bits::default();
         self.ended = Bits::default();
-        self.pedal = [[0; 16]; 16];
+        self.pedals = [[[0; 16]; 16]; 3];
         self.held_keys = [0; 2];
         self.held_count = [0; 128];
-        self.pedals_by = [[[0; MAX_SOURCES as usize + 1]; 16]; 3];
+        self.pedals_by = [[[0; PEDAL_SLOTS]; 16]; 3];
         self.pedals_sent = [[0; 16]; 3];
     }
     fn hold(&mut self, i: usize) {
@@ -351,6 +468,23 @@ impl NoteRoute {
             self.fading.unset(i)
         }
     }
+    /// Keeps pedal `p`'s value from its source. Where zones pick ports, each of an untagged source's ports has its own pedal, so
+    /// one's release leaves another's down; what the other way of keeping it held goes with this change.
+    fn keep_pedal(&mut self, p: usize, channel: u8, source: u8, port: u16, first: bool, value: u8) -> &[u8; PEDAL_SLOTS] {
+        let by = &mut self.pedals_by[p][usize::from(channel & 15)];
+        let own = UNTAGGED_PEDAL + 1 + usize::from(port & 15);
+        if source < MAX_SOURCES {
+            by[usize::from(source)] = value;
+        } else {
+            by[own] = if first { value } else { 0 };
+            by[UNTAGGED_PEDAL] = if first { 0 } else { value };
+        }
+        by
+    }
+    /// Whether it holds a note or pedal that zones let in from the source's `port` onto the destination's first.
+    fn let_in(&self, port: u8, channel: u8) -> bool {
+        self.used.iter().any(|i| self.slots[i % SLOTS].port == port) || self.pedals_by.iter().any(|by| by[usize::from(channel & 15)][UNTAGGED_PEDAL + 1 + usize::from(port & 15)] != 0)
+    }
     fn from(s: &Slot, source: u8) -> bool {
         source == UNTAGGED || s.source == source
     }
@@ -365,7 +499,7 @@ impl NoteRoute {
     fn release(&self, i: usize, time: u32, choke: bool) -> Event {
         let s = self.slot(i);
         let mut e = Event::header(NOTE_SIZE, time, CORE_SPACE, if choke { NOTE_CHOKE } else { NOTE_OFF }, s.flags);
-        e.set_address(NOTE_ID, if self.takes_clap(s) { s.id } else { -1 }, i16::from(s.port), s.channel, s.key);
+        e.set_address(NOTE_ID, if self.takes_clap(s) { s.id } else { -1 }, i16::from(s.out), s.channel, s.key);
         e
     }
     /// Notes still sounding by the player's hand: keys down, or released under the sustain pedal.
@@ -379,11 +513,6 @@ impl NoteRoute {
     /// Note `i`'s age in frames.
     pub fn age(&self, i: usize) -> u64 {
         self.frames.saturating_sub(self.slot(i).born)
-    }
-    /// What it was made with (new's arguments).
-    #[cfg(test)]
-    pub fn shape(&self) -> (u32, u16, u32) {
-        (self.ports, self.clap.iter().enumerate().fold(0, |bits, (p, &c)| bits | u16::from(c) << p), self.fade_frames)
     }
     /// The notes it holds until their plugin ends them, released and fading ones included.
     pub fn live(&self) -> u32 {
@@ -403,7 +532,7 @@ impl NoteRoute {
         let (id, port, channel, key) = e.address(NOTE_ID);
         for i in self.used.iter() {
             let s = self.slot(i);
-            if (id < 0 || s.id == id) && (port < 0 || i16::from(s.port) == port) && (channel < 0 || s.channel == channel) && (key < 0 || s.key == key) {
+            if (id < 0 || s.id == id) && (port < 0 || i16::from(s.out) == port) && (channel < 0 || s.channel == channel) && (key < 0 || s.key == key) {
                 if self.held.has(i) {
                     self.ended.set(i)
                 } else {
@@ -434,7 +563,7 @@ impl NoteRoute {
             }
             let mut v = Event::header(NOTE_SIZE, at, CORE_SPACE, NOTE_EXPRESSION, 0);
             v.set_i32(EXPR_ID, VOLUME);
-            v.set_address(EXPR_NOTE, s.id, i16::from(s.port), s.channel, s.key);
+            v.set_address(EXPR_NOTE, s.id, i16::from(s.out), s.channel, s.key);
             v.set_f64(EXPR_VALUE, self.volume[i % SLOTS] * f64::from(FADE_STEPS - 1 - s.faded) / f64::from(FADE_STEPS));
             let slot = &mut self.slots[i % SLOTS];
             slot.faded += 1;
@@ -498,7 +627,7 @@ impl NoteRoute {
     }
     /// The connection leaves the plan: CLAP notes choked; MIDI cannot choke one pedal-held voice, so
     /// its channel is silenced rather than strand it; each pedal set to `remaining`'s; then empty.
-    pub fn retire(&mut self, remaining: &[[u8; 16]; 16], emit: &mut impl FnMut(&Event) -> bool) -> bool {
+    pub fn retire(&mut self, remaining: &Pedals, emit: &mut impl FnMut(&Event) -> bool) -> bool {
         let mut ok = true;
         let mut panic = [[false; 16]; 16];
         for i in self.used.iter() {
@@ -506,16 +635,18 @@ impl NoteRoute {
             if self.takes_clap(&s) {
                 ok = emit(&self.release(i, 0, true)) && ok;
             } else {
-                panic[usize::from(s.port & 15)][(s.channel & 15) as usize] = true;
+                panic[usize::from(s.out & 15)][(s.channel & 15) as usize] = true;
             }
         }
-        for (p, (panic, pedal)) in panic.iter().zip(&self.pedal).enumerate() {
-            for (c, (&panic, &pedal)) in panic.iter().zip(pedal).enumerate() {
+        for (p, panic) in panic.iter().enumerate() {
+            for (c, &panic) in panic.iter().enumerate() {
                 if panic {
                     ok = emit(&Event::midi(0xb0 | c as u8, 120, 0, p as u16)) && ok;
                 }
-                if pedal != 0 {
-                    ok = emit(&Event::midi(0xb0 | c as u8, 64, remaining[p][c], p as u16)) && ok;
+                for (k, &controller) in PEDALS.iter().enumerate() {
+                    if self.pedals[k][p][c] != 0 {
+                        ok = emit(&Event::midi(0xb0 | c as u8, controller, remaining[k][p][c], p as u16)) && ok;
+                    }
                 }
             }
         }
@@ -527,10 +658,12 @@ impl NoteRoute {
         for i in self.used.iter() {
             emit(&self.release(i, 0, false));
         }
-        for p in self.pedal {
-            for (c, &value) in p.iter().enumerate() {
-                if value >= 64 {
-                    emit(&Event::midi(0xb0 | c as u8, 64, 0, 0));
+        for (ports, controller) in self.pedals.iter().zip(PEDALS) {
+            for p in ports {
+                for (c, &value) in p.iter().enumerate() {
+                    if value >= 64 {
+                        emit(&Event::midi(0xb0 | c as u8, controller, 0, 0));
+                    }
                 }
             }
         }
@@ -558,13 +691,13 @@ impl NoteRoute {
             } {
                 self.pedals_by[p][usize::from(channel)][usize::from(MAX_SOURCES)] = d[2];
                 self.pedals_sent[p][usize::from(channel)] = d[2];
+                self.pedals[p][usize::from(port)][usize::from(channel)] = d[2];
             }
             let (port16, channel16) = (port as i16, i16::from(channel));
             if kind == 0x90 || kind == 0x80 {
                 e = Event::note(kind == 0x90 && d[2] != 0, i16::from(d[1]), f64::from(d[2]) / 127.0, time, channel16, port16);
                 midi = true;
             } else if kind == 0xb0 && d[1] == 64 {
-                self.pedal[usize::from(port)][usize::from(channel)] = d[2];
                 if !self.clap[usize::from(port)] && d[2] < 64 {
                     for i in self.used.and_not(self.held).iter() {
                         let s = *self.slot(i);
@@ -627,6 +760,7 @@ impl NoteRoute {
                     address_key: key,
                     channel,
                     port: port as u8,
+                    out: port as u8,
                     zone: -1,
                     source: UNTAGGED,
                     faded: 0,
@@ -710,26 +844,26 @@ pub fn route(rs: &mut Routes, me: Route, e: &Event, next_id: &mut u32, emit: &mu
     if e.kind() == MIDI && e.size() == MIDI_SIZE {
         let (port, d) = e.midi_bytes();
         let r = &mut rs[me];
-        if u32::from(port) >= r.ports || port >= 16 {
+        if port >= 16 {
             return emit(&e);
         }
         let (kind, channel, time) = (d[0] & 0xf0, d[0] & 15, e.time());
+        // Releases, chokes and a pedal-up pass any zone: they end only notes this route played.
+        let release = kind == 0x80 || (kind == 0x90 && d[2] == 0) || (kind == 0xb0 && (d[1] == 120 || d[1] == 123 || (d[1] == 64 && d[2] < 64)));
+        // The destination's port it plays on: the first where zones pick ports, and for the release of what an earlier
+        // such zone let in (a note or pedal down when the zones changed) from a port the destination lacks.
+        let lacks = u32::from(port) >= r.ports;
+        let lifts = release || (kind == 0xb0 && matches!(d[1], 66 | 67) && d[2] < 64);
+        let first = cx.zones.is_some_and(Zones::pick_ports) || (lacks && lifts && r.let_in(port as u8, channel));
+        if lacks && !first {
+            return emit(&e);
+        }
+        let out = if first { 0 } else { port };
         // A controller this part's receive setting does not take (note_zone.h Function).
-        let function = match (kind, d[1]) {
-            (0xe0, _) => 0,
-            (0xd0 | 0xa0, _) => 6,
-            (0xb0, 1) => 1,
-            (0xb0, 2) => 2,
-            (0xb0, 4) => 3,
-            (0xb0, 11) => 4,
-            (0xb0, 65) => 5,
-            _ => -1,
-        };
+        let function = function(kind, d[1]);
         if function >= 0 && cx.zones.filter(|z| z.count != 0).is_some_and(|z| !z.takes_function(function, cx.source)) {
             return true; // not taken by this part's receive setting
         }
-        // Releases, chokes and a pedal-up pass any zone: they end only notes this route played.
-        let release = kind == 0x80 || (kind == 0x90 && d[2] == 0) || (kind == 0xb0 && (d[1] == 120 || d[1] == 123 || (d[1] == 64 && d[2] < 64)));
         let pedal = match (kind, d[1]) {
             (0xb0, 64) => Some(0),
             (0xb0, 66) => Some(1),
@@ -743,11 +877,10 @@ pub fn route(rs: &mut Routes, me: Route, e: &Event, next_id: &mut u32, emit: &mu
             // what went on last. A pedal-up from any source counts: a receive edited while a pedal is down lets go of
             // it with that pedal's release.
             (Some(z), Some(p)) => {
-                if d[2] >= 64 && (!z.takes_pedal(p, cx.source) || !z.takes_channel(channel)) {
+                if d[2] >= 64 && (!z.takes_pedal(p, cx.source) || !z.takes_channel(port as i16, channel)) {
                     return true;
                 }
-                let by = &mut r.pedals_by[p][usize::from(channel)];
-                by[usize::from(cx.source.min(MAX_SOURCES))] = d[2];
+                let by = r.keep_pedal(p, channel, cx.source, port, first, d[2]);
                 value = by.iter().enumerate().filter(|&(s, _)| z.pedal_from(p, s)).map(|(_, &v)| v).max().unwrap_or(0);
                 let sent = &mut r.pedals_sent[p][usize::from(channel)];
                 if value == *sent {
@@ -756,24 +889,27 @@ pub fn route(rs: &mut Routes, me: Route, e: &Event, next_id: &mut u32, emit: &mu
                 *sent = value;
                 e.0[20] = value;
             }
-            (Some(z), None) if (0x80..0xf0).contains(&kind) && !release && !z.passes(channel, cx.source) => return true, // another zone's channel or device
+            (Some(z), None) if (0x80..0xf0).contains(&kind) && !release && !z.passes(port as i16, channel, cx.source) => return true, // another zone's channel or device
             // No zones: it goes on as it came, kept for zones set later.
             (None, Some(p)) => {
-                r.pedals_by[p][usize::from(channel)][usize::from(cx.source.min(MAX_SOURCES))] = d[2];
+                r.keep_pedal(p, channel, cx.source, port, first, d[2]);
                 r.pedals_sent[p][usize::from(channel)] = d[2];
             }
             _ => {}
         }
+        if let Some(p) = pedal {
+            r.pedals[p][usize::from(out)][usize::from(channel)] = value;
+        }
         let (port16, channel16) = (port as i16, i16::from(channel));
+        e.set_u16(MIDI_PORT, out);
         if kind == 0x90 || kind == 0x80 {
             e = Event::note(kind == 0x90 && d[2] != 0, i16::from(d[1]), f64::from(d[2]) / 127.0, time, channel16, port16);
             midi = true;
         } else if kind == 0xb0 && d[1] == 64 {
-            r.pedal[usize::from(port)][usize::from(channel)] = value;
-            if !r.clap[usize::from(port)] && value < 64 {
+            if !r.clap[usize::from(out)] && value < 64 {
                 for i in r.used.and_not(r.held).iter() {
                     let s = r.slot(i);
-                    if u16::from(s.port) == port && s.channel == channel16 {
+                    if u16::from(s.out) == out && s.channel == channel16 {
                         r.drop_slot(i);
                     }
                 }
@@ -789,6 +925,7 @@ pub fn route(rs: &mut Routes, me: Route, e: &Event, next_id: &mut u32, emit: &mu
             let (key, value) = if kind == 0xd0 { (-1, d[1]) } else { (i16::from(d[1]), d[2]) };
             return route(rs, me, &Event::pressure(time, port16, channel16, key, value), next_id, emit, cx);
         } else {
+            r.controls.take(&e);
             return emit(&e);
         }
     }
@@ -838,7 +975,7 @@ pub fn route(rs: &mut Routes, me: Route, e: &Event, next_id: &mut u32, emit: &mu
 fn renote(r: &NoteRoute, i: usize, e: &Event, at: usize) -> Event {
     let s = r.slot(i);
     let mut copy = *e;
-    copy.set_address(at, if r.takes_clap(s) { s.id } else { -1 }, i16::from(s.port), s.channel, s.key);
+    copy.set_address(at, if r.takes_clap(s) { s.id } else { -1 }, i16::from(s.out), s.channel, s.key);
     copy
 }
 
@@ -847,23 +984,28 @@ fn note_on(rs: &mut Routes, me: Route, e: &Event, midi: bool, next_id: &mut u32,
         return true;
     }
     let (_, port, channel, key) = e.address(NOTE_ID);
-    if port >= 16 || port as u32 >= rs[me].ports {
+    let first = cx.zones.is_some_and(Zones::pick_ports);
+    if first && !(0..16).contains(&port) {
+        return true;
+    }
+    if port >= 16 || (!first && port as u32 >= rs[me].ports) {
         return emit(e);
     }
+    let out = if first { 0 } else { port };
     let zones = cx.zones.filter(|z| z.count != 0);
     let limit = match zones.and_then(Zones::first) {
-        Some(z) if rs[me].clap[port as usize % 16] => z.max_notes,
+        Some(z) if rs[me].clap[out as usize % 16] => z.max_notes,
         _ => 0,
     };
     let velocity = e.f64_at(NOTE_VELOCITY);
     let Some(zones) = zones else {
-        return play(rs, me, e, midi, -1, key, velocity, limit, next_id, emit, cx);
+        return play(rs, me, e, midi, -1, out, key, velocity, limit, next_id, emit, cx);
     };
     let mut ok = true;
     for (z, zone) in zones.all().iter().enumerate() {
         let k = key + i16::from(zone.transpose);
-        if zone.accepts(key, velocity, channel, cx.source) && (0..=127).contains(&k) {
-            ok = play(rs, me, e, midi, z as i8, k, zone.shape(velocity), limit, next_id, emit, cx) && ok;
+        if zone.accepts(key, velocity, port, channel, cx.source) && (0..=127).contains(&k) {
+            ok = play(rs, me, e, midi, z as i8, out, k, zone.shape(velocity), limit, next_id, emit, cx) && ok;
         }
     }
     ok // no zone took it: dropped, and so is its release
@@ -931,6 +1073,7 @@ fn play(
     e: &Event,
     midi: bool,
     zone: i8,
+    out: i16,
     key: i16,
     velocity: f64,
     limit: u16,
@@ -977,6 +1120,7 @@ fn play(
         address_key,
         channel,
         port: port as u8,
+        out: out as u8,
         zone,
         source: cx.source,
         faded: 0,
@@ -987,9 +1131,8 @@ fn play(
     r.used.set(i);
     r.hold(i);
     let mut copy = *e;
-    copy.set_i16(NOTE_KEY, key);
     copy.set_f64(NOTE_VELOCITY, velocity);
-    copy.set_i32(NOTE_ID, if r.clap[port as usize % 16] { id } else { -1 });
+    copy.set_address(NOTE_ID, if r.clap[out as usize % 16] { id } else { -1 }, out, channel, key);
     emit(&copy)
 }
 
@@ -1197,7 +1340,7 @@ mod tests {
         assert!(r.go(&Event::midi(0xb0, 64, 37, 0), None));
         assert!(r.out[5].kind() == MIDI && r.out[5].midi_bytes().1[2] == 37, "half-pedal value reaches plugin unchanged");
         let mut out = std::mem::take(&mut r.out);
-        assert!(r.route.retire(&[[91; 16]; 16], &mut |e| {
+        assert!(r.route.retire(&[[[91; 16]; 16]; 3], &mut |e| {
             out.push(*e);
             true
         }));
@@ -1386,7 +1529,7 @@ mod tests {
                     if next(500) == 0 {
                         r.route.clear();
                     } else if next(500) == 0 {
-                        r.route.retire(&[[0; 16]; 16], &mut emit);
+                        r.route.retire(&[[[0; 16]; 16]; 3], &mut emit);
                     } else {
                         r.route.fade(128, &mut emit);
                         r.route.advance(128);
@@ -1408,5 +1551,115 @@ mod tests {
         let functions = super::Zones::of(&[zone(0, 1 | 2 << 2)]); // pitch bend none, modulation own
         assert!(!functions.takes_function(0, 3) && functions.takes_function(1, 3) && !functions.takes_function(1, 7), "pitch bend, CC 1");
         assert!(functions.takes_function(6, 7) && functions.takes_function(-1, 7), "channel pressure and other controllers: every device");
+    }
+
+    fn picks(ports: u16) -> Zone {
+        Zone::new([0, 127], [0.0, 1.0], 0xffff, 0, 1.0, 0.0).from_ports(ports)
+    }
+    fn addressed(on: bool, port: i16, key: i16) -> Event {
+        Event::note(on, key, 0.5, 0, 0, port)
+    }
+
+    // One arranger with a note port for each accompaniment part: a connection takes its own port, and plays it on the only
+    // port its instrument has, in both dialects.
+    #[test]
+    fn a_zone_takes_its_ports_notes_onto_the_first_port() {
+        for clap in [1, 0] {
+            let mut r = Rig::new(1, clap, 0);
+            let zones = Zones::of(&[picks(1 << 5)]);
+            for port in 0..16 {
+                r.go(&addressed(true, port, 40 + port), Some(&zones));
+                r.go(&Event::midi(0x91, 60 + port as u8, 100, port as u16), Some(&zones));
+                r.go(&Event::midi(0xe1, 0, 70, port as u16), Some(&zones));
+                r.go(&Event::midi(0xb1, 7, 90, port as u16), Some(&zones));
+            }
+            assert_eq!(r.kinds_from(0, NOTE_ON), [45, 65], "port 5's notes alone");
+            assert!(r.out.iter().filter(|e| e.kind() == NOTE_ON).all(|e| e.address(NOTE_ID).1 == 0), "on the first port");
+            let midi: Vec<_> = r.out.iter().filter(|e| e.kind() == MIDI).map(Event::midi_bytes).collect();
+            assert_eq!(midi, [(0, [0xe1, 0, 70]), (0, [0xb1, 7, 90])], "its bend and controller");
+            let from = r.out.len();
+            for port in (0..16).filter(|&p| p != 5) {
+                r.go(&addressed(false, port, 45), Some(&zones));
+                r.go(&Event::midi(0x81, 65, 0, port as u16), Some(&zones));
+            }
+            assert_eq!(r.kinds_from(from, NOTE_OFF), [0i16; 0], "another port's release ends nothing");
+            r.go(&addressed(false, 5, 45), Some(&zones));
+            r.go(&Event::midi(0x81, 65, 0, 5), Some(&zones));
+            assert_eq!(r.kinds_from(from, NOTE_OFF), [45, 65]);
+            assert!(r.out[from..].iter().all(|e| e.address(NOTE_ID).1 == 0));
+            assert!(!r.route.held.any());
+        }
+    }
+
+    // Two ports into one part with the same key: each release ends its own port's note, and one port's pedal-up leaves the
+    // other's pedal down.
+    #[test]
+    fn ports_sharing_a_part_keep_their_own_notes_and_pedals() {
+        let mut r = Rig::new(1, 1, 0);
+        let zones = Zones::of(&[picks(0b110)]);
+        for port in [1, 2] {
+            r.go(&addressed(true, port, 60), Some(&zones));
+            r.go(&Event::midi(0xb0, 64, 127, port as u16), Some(&zones));
+        }
+        let on: Vec<i32> = r.out.iter().filter(|e| e.kind() == NOTE_ON).map(|e| e.address(NOTE_ID).0).collect();
+        r.go(&addressed(false, 2, 60), Some(&zones));
+        let off = r.out.last().map(|e| (e.kind(), e.address(NOTE_ID).0));
+        assert_eq!(off, Some((NOTE_OFF, on[1])), "port 2's note");
+        let from = r.out.len();
+        r.go(&Event::midi(0xb0, 64, 0, 2), Some(&zones));
+        assert_eq!(r.out.len(), from, "port 1's pedal is still down");
+        r.go(&Event::midi(0xb0, 64, 0, 1), Some(&zones));
+        assert_eq!(r.out[from..].iter().map(Event::midi_bytes).collect::<Vec<_>>(), [(0, [0xb0, 64, 0])]);
+    }
+
+    // The zones change while a note and a pedal from a port the instrument lacks are down: both are still let go.
+    #[test]
+    fn what_a_picked_port_holds_is_let_go_after_its_zone_changed() {
+        let every = Zones::of(&[picks(0)]);
+        for (after, note, pedal) in [(None, true, true), (Some(&every), true, true), (None, true, false), (None, false, true)] {
+            let mut r = Rig::new(1, 1, 0);
+            let zones = Zones::of(&[picks(1 << 9)]);
+            if note {
+                r.go(&Event::midi(0x90, 60, 100, 9), Some(&zones));
+            }
+            if pedal {
+                r.go(&Event::midi(0xb0, 64, 127, 9), Some(&zones));
+            }
+            let from = r.out.len();
+            r.go(&Event::midi(0xb0, 1, 50, 9), after);
+            assert_eq!(r.out[from].midi_bytes().0, 9, "a controller goes where it did: a port the instrument lacks");
+            if note {
+                r.go(&Event::midi(0x80, 60, 0, 9), after);
+                assert_eq!(r.kinds_from(from, NOTE_OFF), [60]);
+            }
+            if pedal {
+                r.go(&Event::midi(0xb0, 64, 0, 9), after);
+                assert_eq!(r.out.last().map(Event::midi_bytes), Some((0, [0xb0, 64, 0])));
+            }
+            assert!(!r.route.held.any() && r.route.sounding() == 0);
+        }
+    }
+
+    // Without port zones an event keeps its port, and a port the destination lacks passes untouched, as before.
+    #[test]
+    fn ports_pass_through_zones_that_name_none() {
+        let mut r = Rig::new(2, 3, 0);
+        let zones = Zones::of(&[picks(0)]);
+        r.go(&addressed(true, 1, 60), Some(&zones));
+        r.go(&addressed(true, 7, 61), Some(&zones));
+        r.go(&addressed(false, 1, 60), Some(&zones));
+        let seen: Vec<_> = r.out.iter().map(|e| (e.kind(), e.address(NOTE_ID).1)).collect();
+        assert_eq!(seen, [(NOTE_ON, 1), (NOTE_ON, 7), (NOTE_OFF, 1)]);
+        let low = Zones::of(&[Zone::new([0, 127], [0.0, 1.0], 1, 0, 1.0, 0.0)]); // the first channel
+        r.go(&Event::midi(0xe3, 0, 70, 1), Some(&low));
+        r.go(&Event::midi(0xe3, 0, 70, 7), Some(&low));
+        assert_eq!(r.out[3..].iter().map(Event::midi_bytes).collect::<Vec<_>>(), [(7, [0xe3, 0, 70])], "a zone holds back the ports there are");
+    }
+
+    #[test]
+    fn starts_count_the_ports_a_zone_hears() {
+        let zones = Zones::of(&[picks(1 << 3), picks(1 << 3 | 1 << 4)]);
+        assert_eq!([2, 3, 4].map(|p| zones.starts(&addressed(true, p, 60), UNTAGGED)), [0, 2, 1]);
+        assert_eq!([2, 3, 4].map(|p| zones.starts(&Event::midi(0x90, 60, 100, p), UNTAGGED)), [0, 2, 1]);
     }
 }

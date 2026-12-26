@@ -117,7 +117,8 @@ drives: the sequencer's locks use it.
 - `plugins/step-sequencer`: one lane per track, a lock value per step, sent at the step's sample before
   its note. `plugins/lfo`: one MODULATE (or SET) lane, a point every 32 samples, closer at high rates
   (at least 16 a cycle, to 1,357 Hz). `plugins/motion-sequencer`: one SET lane, a point at each step and every 32
-  samples while it moves.
+  samples while it moves. `plugins/envelope-follower`: one SET lane, a point every 32 samples while the loudness of
+  the sound through it moves.
 - The host loads a plugin whose only outputs are its lanes (`oscairn.param-target-lanes` with a
   lane): a modulator needs no audio or note output. `plugins/basic-synth` has parameters to lock (Brightness, Level).
 - `oscairn-render --map SRC.LANE=DST.PARAM`.
@@ -155,8 +156,15 @@ value there, with 256- and 37-sample blocks and with every plugin in a worker; t
 relative target changes its sound while Brightness keeps its value. At 1,000 Hz (a point every
 3 samples) four relative targets get every point, every sample checked, with nothing dropped.
 
+The envelope follower (`plugins/envelope-follower`) in `control_source.rs`: its lane through a control moves one test
+instrument's gain with another's sound, in that sound's chain and at the end of a wire of its own, with 256- and
+37-sample blocks, in the engine, in workers and in plugin hosts; every sample is what the follower's rule gives for the
+sound played. A target on the instrument it follows is refused.
+
 ## Open questions
 
+- A lane that moves the plugin whose sound it follows (an envelope follower on its own part's synth, which the MODX has).
+  Within a block that is a loop, so it is refused; it would need the lane's events a fixed time late, whatever the block size.
 - Should the header be licensed permissively (MIT) so other hosts and plugins can adopt it?
   It is AGPL-3.0-or-later like the rest of the repo for now.
 - Whether to propose it to the CLAP project as a draft extension, and how it should relate to

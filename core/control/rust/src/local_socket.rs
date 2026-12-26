@@ -9,6 +9,7 @@ use crate::json::{self, Value};
 use crate::local_transport::{self as local, ListenError, PollFd, Stream, UnixListener, UnixStream, POLLIN, POLLOUT};
 use crate::rpc::{AppRelay, MAX_DEPTH, MAX_MESSAGE_BYTES};
 use crate::{sys, JsonRpc, Session};
+use oscairn_engine_core::process::unlock_stack;
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::io::{self, ErrorKind, Read};
@@ -385,12 +386,6 @@ impl ServerState {
                 }
             }
             return Err("An app sending too much".to_owned());
-        }
-        if let BudgetDecision::Refuse { reply } = &decision {
-            if let Some(rpc) = self.peer_by_id_mut(peer_id).and_then(|p| p.rpc.as_mut()) {
-                rpc.record_transport(b'>', line);
-                rpc.record_transport(b'<', reply.as_deref().unwrap_or("").as_bytes());
-            }
         }
         Ok(decision)
     }
@@ -1245,7 +1240,11 @@ impl LocalServer {
             run: (Mutex::new(RunSignal { started: 0, running: false, stopping: false }), Condvar::new()),
         });
         let helper_shared = shared.clone();
-        let helper = std::thread::Builder::new().name("oscairn-helper".into()).spawn(move || help(&helper_shared)).ok();
+        let helper = std::thread::Builder::new().name("oscairn-helper".into()).spawn(move || {
+            unlock_stack();
+            help(&helper_shared)
+        });
+        let helper = helper.ok();
         LocalServer { shared, helper, watch: None }
     }
 
@@ -1314,7 +1313,10 @@ impl LocalServer {
         let shared = Arc::new((Mutex::new(Watched { fds, armed, stopping: false }), Condvar::new()));
         let wake: Wake = Arc::new(wake);
         let (s, w) = (shared.clone(), wake.clone());
-        let thread = std::thread::Builder::new().name("oscairn-watch".into()).spawn(move || Watch::run(&s, &signaled, &w))?;
+        let thread = std::thread::Builder::new().name("oscairn-watch".into()).spawn(move || {
+            unlock_stack();
+            Watch::run(&s, &signaled, &w)
+        })?;
         self.watch = Some(Watch { shared, signal, wake, thread: Some(thread) });
         Ok(())
     }

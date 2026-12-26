@@ -2,7 +2,7 @@
 //! RFC 0023's item types in a Session, ported from core/control/tests/item_types.cpp (step 2) and installed_types.cpp
 //! (step 3): a type a package declares is indexed, queried, copied, exported and installed by type, read-only once its
 //! package goes; a package may declare only types under its own ID and never takes another's folder; a type stored in
-//! place indexes the folders the user chose, where they are. Manifest rules are in files/item_types.rs and the vectors.
+//! place indexes the folders the user chose, where they are. Manifest rules are in files/item_types.rs.
 #![cfg(unix)]
 #![allow(clippy::unwrap_used, clippy::indexing_slicing)]
 

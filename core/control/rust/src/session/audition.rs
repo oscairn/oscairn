@@ -49,6 +49,8 @@ pub(super) struct Auditioning {
     floor: u64,
     saved: u64,
     info: PerformanceInfo,
+    root: Option<String>,
+    opened: bool,
     tempo: f64,
     clock: ClockSource,
     scene: u32,
@@ -71,12 +73,32 @@ impl Auditioning {
 }
 
 impl Auditioning {
+    /// What it set aside, and the other side of a comparison.
+    pub(super) fn models(&self) -> impl Iterator<Item = &Arc<undo::Model>> {
+        std::iter::once(&self.before).chain(&self.other)
+    }
     pub(super) fn unsaved(&self) -> bool {
         self.undo.last().map_or(self.floor, |s| s.serial) != self.saved
     }
 }
 
 impl Session {
+    /// A save while something is tried. Where it wrote the files of what is set aside, those hold what is tried, so what
+    /// `audition.stop` puts back is not what was saved.
+    pub(super) fn saved_in_audition(&mut self) {
+        if let Some(a) = self.audition.as_mut().filter(|a| a.what.kind == "sound" || a.info.id == self.performance.info.id) {
+            a.saved = u64::MAX;
+        }
+    }
+
+    /// Refuses a save while side `a` of a comparison plays: it would write what was set aside as the item compared.
+    pub(crate) fn no_set_aside_playing(&self) -> Result<(), String> {
+        if self.audition.as_ref().is_some_and(|a| a.side == Some('a')) {
+            return Err("side a of a comparison is playing: switch to side b, or stop the comparison, then save".into());
+        }
+        Ok(())
+    }
+
     /// `Session::audition`: the item currently being auditioned, or an empty `Audition` if none.
     pub fn audition(&self) -> Audition {
         self.audition.as_ref().map_or_else(Audition::default, |a| a.what.clone())
@@ -129,6 +151,8 @@ impl Session {
             floor: self.floor,
             saved: self.saved,
             info: self.performance.info.clone(),
+            root: self.performance.open_root.clone(),
+            opened: self.performance.opened,
             tempo: self.shared.tempo.load(SeqCst),
             clock: self.clock_source(),
             scene: self.scenes.selected,
@@ -270,7 +294,13 @@ impl Session {
         if a.what.kind == "performance" {
             self.performance.info = a.info;
             self.performance.opens += 1;
-            self.shared.tempo.store(a.tempo, SeqCst);
+            // A save of what was tried made its folder the open one: performance.reload and the next start read this again.
+            self.performance.open_root = a.root;
+            if let Some(root) = self.performance.open_root.clone() {
+                self.remember(Path::new(&root));
+            }
+            self.performance.opened = a.opened;
+            self.open_tempo(a.tempo);
             self.set_clock_source(a.clock);
             self.scenes.selected = a.scene;
             self.scenes.mapping = a.mapping_scene;
@@ -289,22 +319,9 @@ impl Session {
     /// restores `to` so set-aside instances sound again.
     fn sound_instead(&mut self, to: &undo::Model) -> Result<(), String> {
         let going: BTreeSet<u32> = self.nodes.keys().copied().filter(|n| !to.nodes.contains_key(n)).collect();
+        self.retire_chain(&going)?;
         for &n in &going {
-            self.nodes.remove(&n);
-            self.performance.leaving.insert(n);
-            self.graph.set_retiring(n, true);
-            self.observed.retain(|(node, _), _| *node != n);
-            self.value_revisions.remove(&n);
-        }
-        for (from, target) in self.graph.note_connections() {
-            if going.contains(&target) {
-                self.graph.set_draining(from, target, true);
-            }
-        }
-        for &n in to.nodes.keys() {
-            if self.performance.leaving.remove(&n) {
-                self.graph.set_retiring(n, to.disabled.contains(&n));
-            }
+            self.forget_node(n);
         }
         let from = self.model();
         self.apply(&from, to)?;

@@ -1,6 +1,7 @@
 # The grid framework: design notes and checklist
 
-Notes from the sources, read once (2026-11-15), so nothing has to be read twice. The shell's grid
+Notes from the sources, read once (2026-11-15), so nothing has to be read twice. The JUCE and C++ files named
+below were those sources; they are deleted since (the JUCE app in #285, the C++ control layer in RFC 0049 step 5). The shell's grid
 is `ui/src/grid.rs` (layout, navigation, the envelope) and `ui/slint/grid.slint` (the widgets);
 the parameter pages on it are `ui/src/params.rs`.
 
@@ -127,6 +128,7 @@ Control kinds:
 - [x] drawbar (vertical, fills from the top; widget only: no data selects it, nor does the reference's)
 - [x] switch (tap; press)
 - [x] list / dropdown (opens a list; dial moves, press chooses, cancel closes)
+- [x] patch jack (a list with its groups' names, which the dial steps over; the ring in its cable's color) and LEDs (lit by a feed)
 - [x] buttons / split button (one stop per value; dial steps the stops)
 - [x] range (two-sided; dial moves the low end, a second press the high end)
 - [x] value display: read-only and every tile's plugin text
@@ -224,4 +226,5 @@ yet meet the rule; not refactored now, to be scheduled:
   and falls back to the name rule for a parameter that declares none.
 - The switch tile: the JUCE grid draws a toggle `TextButton` at most 110 wide, left in the control row
   (ParameterGrid.cpp:1544). The Rust grid fills the control row's width instead, on the owner's remark that a pill
-  floating in the tile looked wrong; a divergence from the reference to settle in both UIs.
+  floating in the tile looked wrong; a divergence from the reference to settle in both UIs. On a one-line row (`Tile.line`)
+  the button is one size at the right edge (`switch-w`), whatever the name's length (#908).

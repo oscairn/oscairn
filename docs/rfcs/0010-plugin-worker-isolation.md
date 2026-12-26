@@ -1,7 +1,7 @@
 # RFC 0010: Plugin worker isolation
 
 Status: in progress, 2026-11-01. Steps 1–5 implemented, measured and tested on macOS; step 6's
-limits built, its sandbox and step 7 not started (see [Progress](#progress)). Moved ahead of Phase 4 hardware work and further
+limits built and its sandbox on Linux, step 7 not started (see [Progress](#progress)). Moved ahead of Phase 4 hardware work and further
 third-party plugin features ([roadmap](../roadmap.md#next-build-and-test-order)); it makes
 concrete the [engine recovery](../architecture.md#engine-recovery) and sandboxed-worker
 isolation the architecture already describes.
@@ -15,7 +15,7 @@ Checked when built and tested; the sections below say how.
 - [x] 3. Contain failure, on macOS ([status](#step-3-status))
 - [x] 4. Recover ([status](#step-4-status))
 - [x] 5. Policies: native engines in workers, placement and overrides ([status](#step-5-status))
-- [ ] 6. Memory and CPU limits, then sandboxing (limits built; on Linux a root engine's workers run as users of their own; no sandbox yet) ([status](#step-6-status)) (#60, #648)
+- [ ] 6. Memory and CPU limits, then sandboxing (limits built; sandboxed on Linux, under a root engine as users of their own; the engine itself still root on devices; no sandbox on macOS and Windows) ([status](#step-6-status)) (#60, #648)
 - [ ] 7. LV2 in workers (#61)
 - [ ] Measurements on native Linux and the target; workers by default in the app (workers by
       default done, [status](#workers-in-the-desktop-app); Linux measured only in a VM, [results](#step-1-measurements); target not measured) (#62)
@@ -224,7 +224,8 @@ parallel: with 8 workers it cuts the p99.9 block time from 766 µs to 253 µs he
 ## Step 2 status
 
 Implemented 2026-10-30 in `core/plugin-host` (`Worker.*`, `WorkerHost.cpp`) and the
-`oscairn-plugin-worker` executable:
+`oscairn-plugin-worker` executable. The C++ files named in the status sections below were deleted in RFC 0049
+step 5; the Rust worker host is `core/engine/rust/src/worker_host` and the worker `core/engine/rust/src/worker`:
 
 - `loadPluginInWorker` starts the worker with `posix_spawn`, loads the plugin there through
   the ordinary `loadPlugin`, and returns a `PluginHost` the graph uses like any other.
@@ -264,8 +265,8 @@ Implemented 2026-10-30 in `WorkerHost.cpp`:
   without waiting. `OSCAIRN_WORKER_BUDGET_US` overrides the budget (the identical-render
   tests use 50 ms because they render faster than real time on ordinary threads); since
   2026-11-13 it is a supported setting, the profile's `compute.workerAllowance`, and the
-  derivation lives in `workerAllowance` (`realtime.h`), which
-  [RFC 0045](0045-audio-scheduling-on-small-devices.md) reconsiders. Offline
+  derivation lives in `worker_allowance` (`core/engine/rust/src/worker_host/mod.rs`; `realtime.h` before
+  RFC 0049), which [RFC 0045](0045-audio-scheduling-on-small-devices.md) reconsiders. Offline
   rendering waits up to 10 s instead. Shares smaller than half a block for long chains are
   part of step 5's policies.
 - **Supervisor:** a thread per worker checks every 10 ms and marks the plugin failed, kills
@@ -411,7 +412,7 @@ yet run on Linux or the device.
 ## Step 6 status
 
 Limits implemented 2026-11-01 in `WorkerHost.cpp` and `worker_main.cpp`; users of their own for a
-root engine's workers added 2026-12-22 (#648); the sandbox itself not started:
+root engine's workers added 2026-12-22 and the Linux sandbox 2026-12-24 (#648):
 
 - **Memory limit:** `PlacementPolicy::memoryLimit`, 4 GiB per worker by default,
   `OSCAIRN_WORKER_MEMORY_MB` to change it (0: none). When every plugin in the worker declares its
@@ -454,11 +455,32 @@ root engine's workers added 2026-12-22 (#648); the sandbox itself not started:
   save's known files are copied out as plain files of bounded size, no link followed. The data
   folder's Performances, settings and keys are closed to every user but root, and an asset is
   made only of a file the worker's own user owns. The scan helper does the same, as one of 100
-  users kept for helpers. When the engine is not root, nothing changes.
+  users kept for helpers. An engine that is not root (desktops) keeps its user for its workers,
+  with the same folder and the same copying of state.
+- **Sandbox (Linux, #648):** a worker and the scan helper put it on themselves before any plugin
+  code runs, whoever's the engine is (`core/clap-host/rust/src/sandbox.rs`):
+  - *Files* (Landlock, Linux 5.13 or later). A plugin writes only in its worker's temporary folder
+    (the scan helper nowhere). It reads what its user may, except hidden entries of the home
+    folder (keys, browsers, other programs' settings), Oscairn's data folder but for plugins, asset
+    libraries and items, other workers' folders, and devices other than the null, random and
+    graphics ones. The standard plugin folders and `CLAP_PATH` stay readable, hidden or not. So a
+    plugin does see the rest of the home folder: sample folders can be anywhere in it, and which
+    ones a plugin will need is not known when its worker starts.
+  - *System calls* (seccomp). Refused: sockets, but for the local kind when there is a display
+    (X11 windows); signals, limits and tracing aimed at another process; namespaces, mounts,
+    kernel modules, keys, the clock, reboot, `io_uring`, `bpf`. The rest is allowed, as what a
+    third-party plugin needs is not known.
+  - *Environment:* only names Oscairn or a plugin needs, from the engine's own.
 
-  Not used: a mount namespace, since in the FANTOM-0's chroot the root is no mount point; and
-  Landlock, which its 4.19 kernel does not have. Left: an unprivileged engine, a system-call filter,
-  no network, a private view of the file system, desktops, and LV2 (step 7).
+  Landlock's view is made once: a folder made later at the top of the home, temporary or root
+  folder, or a library installed later, is closed to a plugin already running until it is loaded
+  again. So a plugin that a running worker cannot open (a shared one, or one started ahead) is
+  tried once more in a worker of its own. What a kernel lacks is left out and said on stderr; the FANTOM-0's 4.19 has no
+  Landlock, so there files rest on the worker's user alone. A sanitizer's worker has no sandbox.
+  Not used: a mount namespace, since in the FANTOM-0's chroot the root is no mount point.
+
+  Left: an unprivileged engine on devices, macOS and Windows, a folder a plugin keeps between
+  runs, and LV2 (step 7), which packages may not carry until then.
 
 Verification: `worker-failures` now also plays a plugin that leaks 1 MiB per block (the
 `leak` fixture) next to the normal instrument, with a 128 MB limit, and checks that the healthy

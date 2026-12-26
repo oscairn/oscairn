@@ -69,7 +69,15 @@ pub fn write_private_file(file: &std::path::Path, bytes: &[u8]) -> Option<bool> 
     use std::io::Write;
     use std::os::unix::fs::OpenOptionsExt;
     let mut f = std::fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(file).ok()?;
-    Some(f.write_all(bytes).is_ok())
+    // On the drive, its name in the folder too: what a new key signs is worth nothing without it.
+    let folder = file.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(std::path::Path::new("."));
+    Some(f.write_all(bytes).and_then(|()| flush(&f, file)).and_then(|()| flush(&std::fs::File::open(folder)?, folder)).is_ok())
+}
+#[cfg(unix)]
+fn flush(f: &std::fs::File, _path: &std::path::Path) -> std::io::Result<()> {
+    #[cfg(test)]
+    tests::FLUSHED.with(|s| s.borrow_mut().push(_path.to_path_buf()));
+    f.sync_all()
 }
 #[cfg(windows)]
 pub use oscairn_private_file::write_private_file;
@@ -155,6 +163,21 @@ pub fn signatures(list: Option<&Value>) -> Result<Vec<Signature>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    thread_local!(pub(super) static FLUSHED: std::cell::RefCell<Vec<std::path::PathBuf>> = const { std::cell::RefCell::new(Vec::new()) });
+
+    #[cfg(unix)]
+    #[test]
+    fn a_new_key_file_is_on_the_drive_and_its_name_too() {
+        let folder = std::env::temp_dir().join(format!("oscairn-key-flush-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap_or_default();
+        let file = folder.join("mine.key");
+        assert_eq!(write_private_file(&file, b"seed"), Some(true));
+        assert_eq!(FLUSHED.take(), [file.clone(), folder.clone()]);
+        assert_eq!(std::fs::read(&file).unwrap_or_default(), b"seed");
+        assert_eq!(write_private_file(&file, b"other"), None, "never over one that is there");
+        let _ = std::fs::remove_dir_all(&folder);
+    }
 
     #[test]
     fn rfc8032_test_1() {

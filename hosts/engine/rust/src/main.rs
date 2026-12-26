@@ -12,7 +12,7 @@ mod options;
 #[cfg(unix)]
 use lease::EngineLease;
 use options::{Options, HELP};
-use oscairn_audio_host::audio_host::AudioEngine;
+use oscairn_audio_host::audio_host::{contain_callback_panics, AudioEngine};
 use oscairn_audio_host::channel_map::{AudioLayout, AudioPort};
 use oscairn_audio_host::{preinstalled_folder::preinstalled_folder, web_transport};
 use oscairn_control::local_transport::{socket_pair, UnixStream};
@@ -32,7 +32,13 @@ use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
 
 static STOPPING: AtomicBool = AtomicBool::new(false);
 
+// The core's profiles abort (core/Cargo.toml), which would make one panic in a block the end of the sound: CMake builds this
+// program with CARGO_PROFILE_RELEASE_PANIC=unwind (../CMakeLists.txt).
+#[cfg(all(panic = "abort", not(debug_assertions)))]
+compile_error!("the engine contains a panic in its audio callback only if it unwinds: build it with CARGO_PROFILE_RELEASE_PANIC=unwind");
+
 fn main() -> ExitCode {
+    contain_callback_panics();
     process::ignore_tick_signal();
     let mut options = match Options::parse(std::env::args_os().skip(1)) {
         Ok(Some(options)) => options,

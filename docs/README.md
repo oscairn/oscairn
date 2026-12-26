@@ -11,12 +11,14 @@ an implemented capability.
 | See which devices Oscairn runs on, or add one | [Supported devices](supported-devices.md) |
 | Write an instrument, effect or sequencer | [Developer guide](developer-guide.md), [reference plugins](../plugins/README.md) |
 | See the decisions every plugin follows: ABI, package, item types, models, saved states, layouts | [Plugin architecture](plugin-porting.md#plugin-architecture) |
+| Write an arranger, or another plugin that plays many parts, and its app | [Arrangers](developing/arrangers.md) |
 | Bring an existing CLAP plugin to Oscairn | [Writing and porting plugins](plugin-porting.md) |
 | Test a plugin as built, through the library, an archive and the plugin store | [Test before publishing a plugin](developer-guide.md#test-before-publishing-a-plugin) |
 | Sign plugin builds and archives | [Signing keys and plugin builds](developer-guide.md#signing-keys-and-plugin-builds), [signatures in archives](library-archive.md#signatures) |
 | Run plugins in worker processes, or set their memory limits | [In a worker process](plugin-porting.md#in-a-worker-process), [environment variables](developer-guide.md#environment-variables), [RFC 0010](rfcs/0010-plugin-worker-isolation.md) |
-| Use the C++ graph or embed the engine | [Core](../core/README.md), [Session and Control](../core/control/README.md) |
+| Use the graph or embed the engine | [Core](../core/README.md), [Session and Control](../core/control/README.md) |
 | Write a UI, editor, script or controller | [Control protocol](control-protocol.md), [JSON Schema](control-protocol.schema.json) |
+| Play the engine from OSC controllers and programs | [OSC](osc.md) |
 | Load CLAP plugins and measure them | [CLAP host](../core/clap-host/README.md) |
 | Port or load an LV2 plugin | [LV2 support and limits](../core/lv2-host/README.md) |
 | Preserve held notes across sound changes | [Native context contract](rfcs/0005-sound-contexts.md), [prepared-sound control API](control-protocol.md#prepared-sounds) |

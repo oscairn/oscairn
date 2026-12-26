@@ -31,9 +31,9 @@ and `offline`. A clock record has its nominal `rate` in ticks per second, `drift
 `leadMicros` (how far ahead an event must reach it), `queue` and `cancel`. Each record says
 whether its values are `documented` or `measured` (`evidence`); a capacity left out is unknown,
 and a reservation asking for any of an unknown capacity is refused rather than promised. The core
-parser (`oscairn::hardware::fromProfile`) is the only one: the app's profile reader calls it.
+parser (`from_profile` in `core/hardware/rust/src/capabilities.rs`) is the only one: the app's profile reader calls it.
 
-**The clock and event contract** (`oscairn/timeline.h`). The timeline is the audio sample counter
+**The clock and event contract** (`core/hardware/rust/src/lib.rs`). The timeline is the audio sample counter
 in an epoch. A device clock is mapped onto it by a least-squares line through its last 32 paired
 readings (both clocks read together, at block boundaries), reporting its drift from nominal and its
 uncertainty (the largest residual, in samples); a reading off the line by more than 64 samples is a
@@ -65,7 +65,7 @@ time of the plugin's CPU path as its prepared fallback, from a fixed allowance u
 budget provides it (step 4). Reservations happen on the main thread; submit and collect neither
 allocate nor block, using transfer buffers allocated at reservation. Each accelerator's board
 adapter is a `Driver` for its service ABI. The CPU-only service, with none, is the process's until
-another is set. The simulated accelerator (`core/hardware/tests/simulated.cpp`, service ABI
+another is set. The simulated accelerator (`core/clap-host/rust/tests/hardware_plugin.rs`, service ABI
 `oscairn.sim/1`, one operation rendering a sine) is a `Driver` built only for the tests.
 
 **Plugins reach it** through the draft CLAP extension `oscairn.hardware/draft`
@@ -346,7 +346,7 @@ cancellation generation. The device reports the boundary after which cancellatio
 take effect; already transmitted events cannot be recalled. Keep note ownership so
 canceled future note-offs are replaced where needed, without cutting unrelated live notes.
 Reschedule from a known boundary, applying clock/transport changes consistently to audio
-and external outputs. This protocol must not wait for an acknowledgement on the audio
+and external outputs. This protocol must not wait for an acknowledgment on the audio
 thread.
 
 Define queue overflow, stale-epoch, disconnect and watchdog behavior. Reserve a path for

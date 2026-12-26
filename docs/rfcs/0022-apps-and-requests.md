@@ -1,6 +1,8 @@
 # RFC 0022: Apps that open each other
 
 Note (2026-11-27): the JUCE Groovebox mentioned below was removed (#358); the text keeps its history.
+The C++ shell files named below (`hosts/standalone/Apps.h`, its `apps/` folders) were deleted in RFC 0049 step 5; the
+Rust UI's apps are in `ui/src/apps`.
 
 Status: in progress, 2026-10-31. Step 1 is built in the desktop app: the registry
 (`hosts/standalone/Apps.h`), the Library answering `oscairn.pick.performance` and
@@ -189,7 +191,8 @@ host knows an app without starting it:
   "offers": [{ "action": "oscairn.open.pattern", "name": "Open pattern", "icon": "pattern.svg" }],
   "asks": ["oscairn.pick.sound"],
   "home": false,
-  "cards": [{ "id": "pattern", "title": "Pattern", "values": ["bpm", "step"], "actions": ["play", "stop"] }],
+  "cards": [{ "title": "Pattern", "lines": ["Four on the floor"], "values": [{ "label": "Steps", "value": "16" }],
+              "actions": [{ "label": "Play", "action": "oscairn.play.pattern", "argument": "" }] }],
   "memory": { "reserve": 80, "max": 200 },
   "cpu": { "audio": 0 },
   "permissions": ["play", "edit", "library", "controls", "midi"]
@@ -272,6 +275,10 @@ path:
   seconds (a shorter spike, such as a window's graphics drawn afresh, is not counted) it is
   stopped and reported like a crash, and its measured peak raises its reservation at the next
   start, as RFC 0025 says. An app that names no maximum has 512 MiB, or its reservation where that is more.
+  On macOS an app is started with `MallocLargeCache=0`: malloc otherwise keeps large freed blocks, and the footprint counts
+  them, so one passing peak would stop the app (#36). Measured on macOS 27.2 with a peak of 600 MB freed: 128 to 693 MB still
+  counted by default, 1 to 19 MB with the cache off (79 for 64-byte blocks, and 232 with one in 1000 of those kept). A runtime
+  with a heap of its own, not malloc's, gives memory back by its own rules.
 - **Processes:** at most 256 at once. The supervisor counts them every 100 ms and stops an app past it like one past
   its memory; on Linux its cgroup's `pids.max` is 256 too, which counts threads as well.
 - **What it is given:** of the shell's environment only the variables programs need to find their files, the person's
@@ -451,7 +458,7 @@ has to say *which*.
   desktop, in the answering app's own view at the asking app's size class (RFC 0019). The asker
   waits for an answer or a cancel, and is never blocked: a pick has no time limit, and the
   asker may be closed meanwhile, in which case the answer is dropped.
-- **A send** is fire and forget with an acknowledgement, so "Add to setlist" can say "Added to
+- **A send** is fire and forget with an acknowledgment, so "Add to setlist" can say "Added to
   Friday".
 - **Transport:** requests go through the engine's control API as messages addressed to an app
   (`apps.request`, `apps.answer` and an `apps` notification topic), because every app already

@@ -2,7 +2,7 @@
 //! The Settings app (RFC 0022; hosts/standalone/apps/settings/ (deleted in #285) was the reference, ui/SETTINGS-APP.md the checklist):
 //! the pages a player sets the instrument with, each of a kind (universal, per desktop OS, per hardware target) and
 //! shown only where the device profile says it applies: Appearance (the theme), Top bar, MIDI controllers, Audio,
-//! Package repositories, Signing keys, Apps, Diagnostics and About.
+//! Ableton Link, Package repositories, Signing keys, Apps, Diagnostics and About.
 //!
 //! On the shared list screen (`browser.rs`, the Part screen's component) with the pages as the shared tab family
 //! (`slint/settings.slint`, the theme's `tabPlacement` putting them in a strip or a rail), as the Library app is. A
@@ -44,6 +44,7 @@ pub enum Id {
     TopBar,
     Controllers,
     Audio,
+    Link,
     Repositories,
     Installed,
     Available,
@@ -58,7 +59,7 @@ pub enum Id {
 
 impl Id {
     /// In the order the tabs show them: what a player changes most first.
-    pub const ALL: [Id; 14] = [Id::Appearance, Id::TopBar, Id::Controllers, Id::Audio, Id::Repositories, Id::Installed, Id::Available, Id::Plugins, Id::Keys, Id::Backup, Id::Apps, Id::Start, Id::Diagnostics, Id::About];
+    pub const ALL: [Id; 15] = [Id::Appearance, Id::TopBar, Id::Controllers, Id::Audio, Id::Link, Id::Repositories, Id::Installed, Id::Available, Id::Plugins, Id::Keys, Id::Backup, Id::Apps, Id::Start, Id::Diagnostics, Id::About];
 
     pub fn title(self) -> &'static str {
         match self {
@@ -66,6 +67,7 @@ impl Id {
             Id::TopBar => "Top bar",
             Id::Controllers => "MIDI controllers",
             Id::Audio => "Audio",
+            Id::Link => "Ableton Link",
             Id::Repositories => "Package repositories",
             Id::Installed => "Installed",
             Id::Available => "Available",
@@ -90,6 +92,7 @@ impl Id {
 #[derive(Clone, Debug, PartialEq)]
 pub enum Step {
     Audio(crate::settings_audio::Step),
+    Link(crate::settings_link::Step),
     Controllers(crate::settings_controllers::Step),
     Repos(crate::settings_repos::Step),
     Installed(crate::settings_installed::Step),
@@ -271,6 +274,7 @@ pub struct Screen {
     top_bar: TopBarPage,
     controllers: Controllers,
     audio: Audio,
+    link: crate::settings_link::Link,
     start: Start,
     repos: Repositories,
     installed: Installed,
@@ -302,6 +306,7 @@ impl Screen {
             top_bar: TopBarPage::new(config.clone()),
             controllers: Controllers::default(),
             audio: Audio::default(),
+            link: Default::default(),
             start: Start::new(config),
             repos: Repositories::default(),
             installed: Installed::default(),
@@ -374,6 +379,7 @@ impl Screen {
             Id::TopBar => &self.top_bar,
             Id::Controllers => &self.controllers,
             Id::Audio => &self.audio,
+            Id::Link => &self.link,
             Id::Repositories => &self.repos,
             Id::Installed => &self.installed,
             Id::Available => &self.available,
@@ -394,6 +400,7 @@ impl Screen {
             Id::TopBar => f(&mut self.top_bar, &mut self.ctx),
             Id::Controllers => f(&mut self.controllers, &mut self.ctx),
             Id::Audio => f(&mut self.audio, &mut self.ctx),
+            Id::Link => f(&mut self.link, &mut self.ctx),
             Id::Repositories => f(&mut self.repos, &mut self.ctx),
             Id::Installed => f(&mut self.installed, &mut self.ctx),
             Id::Available => f(&mut self.available, &mut self.ctx),
@@ -494,6 +501,17 @@ impl Screen {
             self.with_page(|p, c| p.open(c));
         }
         self.show();
+    }
+
+    /// Whether the profile has page `id`.
+    pub fn has(&self, id: Id) -> bool {
+        self.pages.contains(&id)
+    }
+
+    pub fn open_page(&mut self, id: Id) {
+        if let Some(page) = self.pages.iter().position(|p| *p == id) {
+            self.show_page(page);
+        }
     }
 
     pub fn tap_page(&mut self, page: usize) {
@@ -764,6 +782,7 @@ impl Screen {
         }
         match call.step {
             Step::Audio(s) => self.audio.reply(s, result, &mut self.ctx),
+            Step::Link(s) => self.link.reply(s, result, &mut self.ctx),
             Step::Controllers(s) => self.controllers.reply(s, result, &mut self.ctx),
             Step::Repos(s) => self.repos.reply(s, result, &mut self.ctx),
             Step::Installed(s) => self.installed.reply(s, result, &mut self.ctx),
@@ -786,7 +805,7 @@ mod tests {
     #[test]
     fn the_pages_are_the_tabs_each_its_own_title() {
         let titles: Vec<&'static str> = Id::ALL.iter().map(|&id| id.title()).collect();
-        assert_eq!(titles, ["Appearance", "Top bar", "MIDI controllers", "Audio", "Package repositories", "Installed", "Available", "Plugins", "Signing keys", "Backup", "Apps", "Start", "Diagnostics", "About"]);
+        assert_eq!(titles, ["Appearance", "Top bar", "MIDI controllers", "Audio", "Ableton Link", "Package repositories", "Installed", "Available", "Plugins", "Signing keys", "Backup", "Apps", "Start", "Diagnostics", "About"]);
         let mut sorted = titles.clone();
         sorted.sort_unstable();
         sorted.dedup();

@@ -189,7 +189,7 @@ Branch `rust-grid` (from rust-performance-2 56231a34): the grid framework, the o
   `cargo clippy --all-targets` clean. ui/target/test.sh (ignored, rewrite it on another machine) runs
   cargo with OSCAIRN_DATA_HOME and OSCAIRN_CONFIG_HOME in ui/target/home, wiped each run; the test
   harness now keeps those when given. Test windows can be any size (`Screen::sized`).
-- Pictures (looked at): ui/target/screens/grid-*.png, copied to agent-notes/screens/: every kind at 1
+- Pictures (looked at): ui/target/screens/grid-*.png: every kind at 1
   and 1.55, the dropdown, the Basic Synth's Main and Envelope pages at 1 and 1.55, desktop 700x700,
   1100x700 at 1 and 2, 1600x900, devices 800x480 and 1920x1080 at 2. The upright slider and drawbar
   are added to the picture by hand (no data selects them yet).
@@ -336,7 +336,7 @@ redesigned on the owner's request (2026-11-15; a recorded difference from the re
 - src/fm.rs: the algorithm as a horizontal flow (carriers at the right meeting an output line, layers by distance from the output,
   rows by sweeps that minimize crossings, wires orthogonal through gutters and reserved points so none crosses a box, feedback as a
   loop), one graph of every operator's envelope scaled by its level on one time scale, a strip of operator cells, the operator chosen by
-  tap or by the cursor's tile (the knobs play it first), dots from `Screen::set_positions` (no source yet: notes/ui-live-positions-proposal.md).
+  tap or by the cursor's tile (the knobs play it first), dots from `Screen::set_positions` (no source yet).
   src/palette.rs: eight operator colors per theme (ui/THEME.md section 3). `grid::envelope_layout_in` is the envelope's layout in any area,
   with a gain and a shared longest stage. The FM panel is 350 high (was 300).
 - Tests (155 passed: the old FM tests are replaced by tests/fm.rs, fm_view.rs, fm_touch.rs, fm_dots.rs, fm_lines.rs, palette.rs): flows on
@@ -408,7 +408,7 @@ operators view's operator table and its dense detail (owner, 2026-11-16; ui/GRID
   ENTER edits or switches, EXIT ends; touch taps, drags, level bar); the knobs play the selected row. M and S are audition switches (the
   owner's decision): a transient mute field drives M, S is derived in the host (the others muted, restored on release), neither field: both
   disabled with the reason in the table's heading line. Provisional field names `operatorMute`, `operatorSolo` and `transient`: the
-  extension has none yet (notes/ui-fm-fields-proposal.md, outside the repository).
+  extension has none yet.
 - The detail: heading with an operator selector, the envelope as named stages (Hold, Attack, Decay 1, Decay 2, Release by the fields'
   place or names) in a Time row over a Level row under a graph that gives each stage a slot, times only where `seconds` is given (a rate's
   marked "/range", else "rate"), then compact controls (`Theme.compact-height` = `grid::compact_height`, the touch target at least, up to

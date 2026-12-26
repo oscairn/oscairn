@@ -6,14 +6,19 @@
 # the file every test counts 1 s). The costs decide only the balance, never which tests run. A shard runs its
 # tests by exact name (ctest -R), which also adds the fixture setup/cleanup tests they need, so a few cheap ones
 # run in several shards: they are not counted as a shard's own. The check lists every shard's tests with
-# ctest -N and fails if a test of the full list is in no shard or in two.
+# ctest -N and fails if a test of the full list is in no shard or in two. With PLAN_ONLY=1 it stops there, for a
+# caller that runs ctest itself with the shard's regex, BUILD_DIR/shards-SHARD.re (Windows, outside bash).
 set -eu
 dir=$1 shards=$2 shard=$3 exclude=$4 costs=${5:-/dev/null} include=${6:-}
 
+# the names in ctest -N's output, which on Windows ends its lines in CR; a disabled test is marked after its name
+names() {
+  tr -d '\r' | sed -n 's/ (Disabled)$//; s/^ *Test *#[0-9]*: \(.*\)$/\1/p'
+}
 # Prints the names the exclude and include filters select, one per line.
 list() {
   ctest --test-dir "$dir" -N ${exclude:+-E "$exclude"} ${include:+-R "$include"} |
-    sed -n 's/^ *Test *#[0-9]*: \(.*\)$/\1/p'
+    names
 }
 # the shard's own regex: its names, exactly
 names_regex() { # $1: shard
@@ -37,7 +42,7 @@ while [ "$k" -lt "$shards" ]; do
   re=$(names_regex "$k")
   [ -n "$re" ] && [ "$re" != "^()\$" ] || { echo "shard $k has no tests" >&2; exit 1; }
   printf '%s\n' "$re" > "$dir/shards-$k.re"
-  ctest --test-dir "$dir" -N -R "$re" | sed -n 's/^ *Test *#[0-9]*: \(.*\)$/\1/p' > "$dir/shards-sel.txt"
+  ctest --test-dir "$dir" -N -R "$re" | names > "$dir/shards-sel.txt"
   awk -v k="$k" 'NR == FNR { if ($1 == k) own[$2] = 1; next } ($1 in own) { print $1 }' "$dir/shards-plan.txt" "$dir/shards-sel.txt" >> "$dir/shards-own.txt"
   # what ctest selected beyond the shard's own tests are fixture setup/cleanup tests, a few (15 in all, 2026-12)
   extra=$(( $(wc -l < "$dir/shards-sel.txt") - $(awk -v k="$k" '$1 == k' "$dir/shards-plan.txt" | wc -l) ))
@@ -51,5 +56,6 @@ if ! diff "$dir/shards-all.txt" "$dir/shards-own.txt"; then
 fi
 echo "shard check: $(wc -l < "$dir/shards-all.txt" | tr -d ' ') tests, each in exactly one of $shards shards"
 echo "shard $shard: $(awk -v k="$shard" '$1 == k' "$dir/shards-plan.txt" | wc -l | tr -d ' ') of its own tests"
+[ -z "${PLAN_ONLY:-}" ] || exit 0
 
 exec ctest --test-dir "$dir" --output-on-failure -R "$(cat "$dir/shards-$shard.re")"

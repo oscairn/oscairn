@@ -34,7 +34,7 @@ Programs built on the core: a file renderer, a live audio/MIDI engine and a desk
 - `plugin-clap/rust/`: its CLAP shell, which makes `Oscairn.clap` and the VST3 and AU around it (`plugin-core-rust`,
   `plugin-core-workers-rust`, `plugin-clap-shell-rust`, and with `OSCAIRN_DAW_FORMATS` `plugin-vst3-host` and
   `plugin-auv2-host`). It follows the DAW's tempo and transport, plays every event of a dense block and resets
-  (`plugin-clap-transport`).
+  (`plugin-clap-transport`; through the other formats `plugin-vst3-transport` and `plugin-auv2-transport`).
 - The Rust UI, `oscairn-ui`, is in [`ui/`](../ui) and is not built by default ([Rust UI](../docs/rust-ui.md)).
 - `common/`: what the engine and the apps share, apart from any UI, in `common/rust`: device profiles (`profile.rs`, `profiles/`),
   session setup (`session_setup.rs`), app manifests (`app_manifest.rs`), `executable.rs`, the built-in themes (`themes/`,
@@ -46,7 +46,7 @@ Programs built on the core: a file renderer, a live audio/MIDI engine and a desk
 
 ## Sequencer tracks and patterns
 
-The display has two tracks and two patterns, A and B. Choose a track, its MIDI channel,
+This describes the deleted JUCE display; the Rust UI has none of these controls. The display had two tracks and two patterns, A and B. Choose a track, its MIDI channel,
 length (1–16 steps), and mute state. Track 2 starts muted. Length, notes, on/off and locks
 belong to the edited pattern; channel and mute belong to the track across both patterns.
 Steps past the length are dimmed but remain editable and saved. Both tracks share tempo.
@@ -75,7 +75,7 @@ this milestone yet.
 
 ## Desktop sound picker
 
-Every panel display now has a picker for the loaded `synth` instrument. **Prepare...**
+This describes the deleted JUCE display; the Rust UI has none of these controls. Every panel display had a picker for the loaded `synth` instrument. **Prepare...**
 adds a ready sound without changing playback. Every prepared instrument offers its default and
 the presets it publishes (CLAP preset discovery, or LV2 presets): the Basic Synth's are Warm,
 Bright, Pressure swell, Detuned saws and Square vibrato, prepared as native sound contexts
@@ -94,17 +94,6 @@ the Basic Synth's brightness; the orange step bars and picker notice show the ov
 Locks write into the selected sound, so disabling them stops further changes but does not
 restore its previous brightness. Adjust Brightness or prepare a fresh variation to restore it.
 
-Managed mode and `--connect` perform picker requests through a separate worker-owned control
-connection. The UI remains responsive while the engine prepares a preset; existing UI
-commands wait in order until the request finishes. Physical MIDI and audio continue on their
-existing paths. Failed connections do not replay uncertain mutations. A pending preparation has the control API's 30-second timeout; closing
-the UI waits for its outstanding request before destroying the adapter.
-
-`desktop-sound-picker` checks real remote preparation/selection/retirement, held-note
-ownership, failure/capacity preservation and reconnect readback. It also renders Warm/Bright
-through the sequencer and subsequent pad notes, checking that they stay distinct with locks
-off and are overridden with locks on. `desktop-sound-picker-lv2`
-checks preset enumeration/restoration, failed preparation and explicit tail retirement.
 The KICK controls were exercised in the app; live reconnect and scripted Warm/Bright note
 overlap ran at 48 kHz/128 frames with zero reported deadline misses or event drops. Jacob
 confirmed that the switching/overlap playback sounded normal on October 29, 2026. Physical
@@ -125,10 +114,8 @@ device/driver latency.
 
 A device profile ([RFC 0024](../docs/rfcs/0024-device-profiles.md)) names the block its
 device asks for (`audio.block`), and `--buffer-frames N` (16 to 8192) overrides it for a run;
-both reach the managed helper as its `--buffer-frames`. Without either, the build's request
-applies: configure another with `-DOSCAIRN_AUDIO_BUFFER_FRAMES=256`, or use `0`
-for the backend/device default. The setting applies to both the managed audio helper
-and in-process mode. It takes effect when a newly built engine starts; reconnecting a
+both reach the managed helper as its `--buffer-frames`. Without either, the engine
+asks for 128. It takes effect when an engine starts; reconnecting a
 UI to an already-running engine preserves that engine's existing settings. The actual
 values are exposed by `session.status` as `bufferSize` (frames) and `sampleRate` (Hz).
 
@@ -139,16 +126,15 @@ At 48 kHz, 512 frames span about 10.7 ms, excluding other device/driver latency.
 
 The control API's `audio.devices` and `audio.set` ([control protocol](../docs/control-protocol.md#requests-and-responses))
 list the devices and choose the device, sample rate and buffer size while the engine runs; the
-choice is saved in the data folder (`audio.json`) and wins over the profile, `--buffer-frames`
-and the CMake setting at the next start (a profile's device with its channel map stays fixed).
+choice is saved in the data folder (`audio.json`) and wins over the profile and `--buffer-frames`
+at the next start (a profile's device with its channel map stays fixed).
 The Rust Settings app's **Audio** page uses them ([Rust UI](../docs/rust-ui.md)). When the device restarts at another sample
 rate (its rate changed from outside, for example in macOS's Audio MIDI Setup), playback is
 silent while the engine activates every plugin again at the new rate on its control thread,
-keeping their state, and then goes on (`Session::setSampleRate`); the log says
+keeping their state, and then goes on (`Session::set_sample_rate`); the log says
 "audio now at N Hz". This path is tested offline, not yet with a device changing rate.
 
-Buildroot Linux on hardware uses this same engine through ALSA. Its package explicitly
-sets `OSCAIRN_AUDIO_BUFFER_FRAMES=128`, matching the desktop's request, and the image's
+Buildroot Linux on hardware uses this same engine through ALSA. The image's
 device profile asks for its own block (128 in the built-in profiles); it should be chosen
 using measurements on the actual codec/driver under load.
 The QEMU dummy sound card cannot establish real-hardware latency or reliable settings.
@@ -253,7 +239,7 @@ cmake -S . -B build-app -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo -DOSCAIRN_STA
 cmake --build build-app
 mkdir -p "$HOME/.oscairn"
 chmod 700 "$HOME/.oscairn"
-build-app/hosts/engine/oscairn_engine_host_artefacts/RelWithDebInfo/oscairn-engine --socket "$HOME/.oscairn/control.sock"
+build-app/hosts/engine/oscairn-engine --socket "$HOME/.oscairn/control.sock"
 ```
 
 Keep that process running. In another terminal, start the UI against it:
@@ -379,9 +365,9 @@ a managed helper as its own `--audio null`, and the helper is identified by it, 
 attaches to an engine playing a real device. The `desktop-rust-ui` test and scripted release
 checks use it.
 
-The headless `audio-routing`/`audio-routing-lv2` tests check independent master/cue/record
+The `graph_audio_routing` test (in `control-rust`) checks independent master/cue/record
 buses, sidechains, explicit averaging, range/cycle rejection, live edits and mixed CLAP/LV2
-ports under the allocation guard. `audio-device-channel-map` tests reordered/sparse
+ports under the allocation guard. The audio host's `channel_map` test (`audio-rust`) covers reordered/sparse
 physical maps, callback splitting, aliased buffers and missing outputs. JSON and actual
 socket tests verify route and device-status round trips. A muted macOS desktop test with
 `--audio-outputs 1,0` passed on the Multi-Output Device at 48 kHz/128 frames, including
@@ -399,14 +385,10 @@ not a different RPC protocol or weaker endpoint permissions.
 Run the automated checks in a runtime that permits local socket listeners:
 
 ```sh
-OSCAIRN_REQUIRE_SOCKET_BIND=1 ctest --test-dir build -R '^control-local' --output-on-failure
+ctest --test-dir build -R '^control-rust$' --output-on-failure
 ```
 
-This mode fails if binding is denied; it cannot report a skipped listener test as a pass.
-Without that variable, only a permission denial from the bind syscall can skip the
-named-socket test. Path validation and file preservation run in a separate test even
-when listener creation is unavailable. The named-socket test includes a controller
-process crash and reconnect, without using an audio device; the live GUI/listening test
+The socket tests fail when binding is denied; none is skipped. The live GUI/listening test
 is still separate.
 
 
@@ -417,45 +399,25 @@ or test physical MIDI inputs.
 
 ## Managed desktop lifecycle
 
-Managed sessions use `engine-<hash>.sock` in a private per-user runtime directory:
-`$XDG_RUNTIME_DIR/oscairn` on Linux when available, otherwise `/tmp/oscairn-<uid>`.
-`OSCAIRN_RUNTIME_DIR` overrides the directory for isolated sessions/tests. Existing
-runtime directories must already be private and user-owned; symlinks are refused.
-The hash identifies the canonical plugin directory, not an audio engine backend.
+The desktop app's engine uses `engine.sock` in a private per-user runtime directory:
+`$XDG_RUNTIME_DIR/oscairn` on Linux when available, otherwise `/tmp/oscairn-<uid>` (on Windows
+`%LOCALAPPDATA%\Oscairn\run`). `OSCAIRN_RUNTIME_DIR` overrides the directory for isolated sessions/tests. An
+existing runtime directory must already be private and user-owned (on Linux and macOS).
 
-The `.launch` file serializes launchers; the `.lock` file is held by the helper for its
-whole lifetime. Under that lock, `--managed` removes an abandoned socket only after
-connection refusal and an inode recheck. Regular files, symlinks and reachable servers
-are preserved. Lock/log files must be private regular files and are not unlinked while
-in use. The PID written to `.lock` is diagnostic; locking, not a stored PID, establishes
-liveness. Output goes to `.sock.log`. The helper has its own process group and redirected
-standard streams, so the UI's exit does not own its lifetime.
+The `engine.sock.lock` file is held by the `oscairn-ui` instance that owns the engine, for as long as it runs. Another
+launch that finds the lock held, or an engine already answering on the socket, connects to that engine without
+starting or stopping one. The engine has its own process group and redirected standard streams, so the UI's exit
+does not own its lifetime.
 
-Startup waits up to five seconds for a listener. If a helper launched by this UI never
-becomes ready, the launcher terminates and reaps that specific child (force-stopping it
-if it does not respond). It never stops an existing helper it merely tried to attach to.
-A macOS permission prompt may delay first startup; accept the system prompt and use
-Retry if startup timed out. There is no background crash/relaunch loop. Disconnected
-controls are disabled. A managed helper's death enables Restart engine; it loads the
-fresh demo with transport stopped. Unsaved engine state is not restored. External
-`--connect` sessions reconnect but leave lifecycle management to their owner.
+An engine that ends unexpectedly is started again; one that ends a fourth time within a minute is given up, with a
+notice in the shell. Quitting stops the engine the instance started, after the quit question.
 
 The engine is still its own process, so a UI crash leaves the sound playing and a plugin or
-engine crash leaves the UI up, but the app is self-contained: quitting it stops its engine
-once no other Oscairn window uses it. Each window sends `engine.attach` when it connects and
-`engine.release` when it quits normally ([protocol](../docs/control-protocol.md)). A window
-that crashes never releases, so its engine keeps playing, with its transport and state, until
-a window opens and attaches again, or until the last window still open quits normally (the user
-has quit the app). A window whose connection dropped (a timeout) reconnects once to release it. Session save/restore across engine restarts remains
-separate work. Checked by `control-local-stream` (two windows and a background job; a crash;
-a reopened window quitting) and by hand with the app on macOS (quit, `kill -9`, reopen).
-
-`engine-process-policy` checks ownership locks, refusal to replace unrelated files and
-bounded cleanup of an unresponsive child. `engine-process-lifecycle` checks concurrent
-launch, UI detachment, reuse, stale-socket recovery and fresh state after an engine crash
-using a device-free helper. CI requires socket permission for this test. `desktop-rust-ui` runs
-the bundled desktop without `--connect`: its managed helper starts, and stops once the app quits.
-Automatic startup, reattachment and the actual recovery button were verified on macOS with the
+engine crash leaves the UI up. A second window's quit does not stop an engine it did not start, and the owner's
+quit ends it under any other window. Session save/restore across engine restarts remains
+separate work. `desktop-rust-ui` runs the bundled desktop with the real engine and no device: its engine starts, is
+restarted when it ends, is given up after repeated ends, and stops once the app quits. `engine-shell-managed` checks
+the engine's own `--managed` lease. Automatic startup, reattachment and the actual recovery button were verified on macOS with the
 Multi-Output Device at 48 kHz/512 samples.
 Separately, Jacob verified SMK37 notes, pressure response and sequencer PLAY/STOP in the
 default managed desktop's KICK layout on October 28, 2026.

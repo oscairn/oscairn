@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Hostile layouts the C++ check cannot be recorded on (it would hang, or its answer is undefined behavior), and
-//! byte noise over a valid layout: the reader answers each at once and never panics. Its answers on everything the C++
-//! can read are core/control/tests/vectors/files.txt's (core/control/rust/tests/files_vectors.rs).
+//! byte noise over a valid layout: the reader answers each at once and never panics.
 #![allow(clippy::unwrap_used, clippy::indexing_slicing)]
 
 use oscairn_layout::{check, read, Param, MAX_ITEMS};

@@ -698,13 +698,13 @@ impl ControllerMapping {
         self.play(r, false, input, s, value, jump)
     }
 
-    /// ControllerMapping::latest: each continuous target (a parameter, control or part level) once, at its last value
+    /// ControllerMapping::latest: each continuous target (a parameter, control, part level or send) once, at its last value
     /// where that came; mutes and scenes keep every action, in order.
     fn latest(actions: Vec<Action>) -> Vec<Action> {
         let mut kept = Vec::new();
         let mut seen: Vec<Assignment> = Vec::new();
         for a in actions.into_iter().rev() {
-            if matches!(a.target.kind, AssignmentKind::Parameter | AssignmentKind::Control | AssignmentKind::PartLevel) {
+            if matches!(a.target.kind, AssignmentKind::Parameter | AssignmentKind::Control | AssignmentKind::PartLevel | AssignmentKind::SendLevel) {
                 if seen.contains(&a.target) {
                     continue;
                 }
@@ -764,7 +764,7 @@ impl ControllerMapping {
                 }
                 continue;
             }
-            if t.kind == AssignmentKind::Panic {
+            if matches!(t.kind, AssignmentKind::Panic | AssignmentKind::Transport) {
                 continue; // a button's only
             }
             if input.kind == InputKind::Relative {
@@ -810,7 +810,7 @@ impl ControllerMapping {
                 continue;
             }
             for t in targets_of(&r) {
-                if matches!(t.kind, AssignmentKind::None | AssignmentKind::Scene | AssignmentKind::Panic) {
+                if matches!(t.kind, AssignmentKind::None | AssignmentKind::Scene | AssignmentKind::Panic | AssignmentKind::Transport) {
                     continue;
                 }
                 let now = value(&t).clamp(0.0, 1.0);
@@ -840,8 +840,8 @@ impl ControllerMapping {
 /// An assignment's kind, node, param and id: a value's place in the snapshot.
 type Key = (i32, u32, u32, u32);
 
-/// A send's level among the values, beside the assignments' kinds: {SEND_KEY, 0, bus, part}.
-const SEND_KEY: i32 = 100;
+/// A send's level among the values, as its assignment's key: {SEND_KEY, 0, bus, part}.
+const SEND_KEY: i32 = AssignmentKind::SendLevel as i32;
 
 fn key(a: &Assignment) -> Key {
     (a.kind as i32, a.node, a.param, a.id)
@@ -963,7 +963,7 @@ impl Default for ControllerInput {
 }
 
 /// ControllerInput::value: a target's value as the snapshot has it.
-fn value_of(values: &BTreeMap<Key, f64>, macros: &[Macro], scene: u32, a: &Assignment) -> f64 {
+fn value_of(values: &BTreeMap<Key, f64>, macros: &[Macro], scene: u32, playing: bool, a: &Assignment) -> f64 {
     match a.kind {
         AssignmentKind::Control => macros.iter().find(|m| m.id == a.id).map_or(0.0, |m| m.value),
         AssignmentKind::Scene => {
@@ -973,14 +973,16 @@ fn value_of(values: &BTreeMap<Key, f64>, macros: &[Macro], scene: u32, a: &Assig
                 0.0
             }
         }
+        AssignmentKind::Transport => f64::from(u8::from(playing)),
         AssignmentKind::None | AssignmentKind::Panic => 0.0,
         _ => values.get(&key(a)).copied().unwrap_or(0.0),
     }
 }
 
-/// What playing reaches besides the snapshot: the graph's live gains and modulation, and the transport's state.
+/// What playing reaches besides the snapshot: the graph's live gains and modulation, and the transport and its state.
 struct Reach<'a> {
     graph: &'a Graph,
+    shared: &'a super::Shared,
     playing: bool,
 }
 
@@ -1084,6 +1086,16 @@ impl ControllerInput {
             let muted = *self.values.entry(m).or_insert(0.0) >= 0.5;
             let level = *self.values.entry(l).or_insert(0.0);
             self.write(graph, slot, if muted { -level } else { level }); // as write_live_gains
+        }
+    }
+    /// A send's level: a live one is heard at the next block; any other waits for service().
+    fn set_send(&mut self, graph: &Graph, part: u32, bus: u32, level: f64) {
+        let k = (SEND_KEY, 0, bus, part);
+        let Some(value) = self.values.get_mut(&k) else { return };
+        *value = level;
+        self.unapplied.insert(k);
+        if let Some(&slot) = self.sends.get(&(part, bus)) {
+            self.write(graph, slot, level);
         }
     }
     fn write(&mut self, graph: &Graph, slot: u8, gain: f64) {
@@ -1277,6 +1289,13 @@ impl ControllerInput {
                 self.unapplied.insert(key(&target));
             }
             AssignmentKind::Panic => panic(),
+            AssignmentKind::SendLevel => self.set_send(reach.graph, target.id, target.param, v),
+            AssignmentKind::Bypass => {
+                // Switched by service(): it compiles a plan.
+                self.values.insert(key(&target), f64::from(u8::from(v >= 0.5)));
+                self.unapplied.insert(key(&target));
+            }
+            AssignmentKind::Transport => super::set_playing(reach.shared, v >= 0.5),
             AssignmentKind::Scene => {
                 // Selected at once (no beat to wait for) with nothing to switch or glide.
                 if let Some(scene) = self.scenes.iter().find(|s| s.id == target.id).cloned() {
@@ -1331,16 +1350,7 @@ impl Drive for SnapshotDrive<'_, '_> {
             }
             TargetKind::PartLevel => c.set_fader(self.reach.graph, m.part, Some(x), None),
             TargetKind::PartMute => c.set_fader(self.reach.graph, m.part, None, Some(x >= 0.5)),
-            TargetKind::SendLevel => {
-                let k = (SEND_KEY, 0, m.bus, m.part);
-                if let Some(value) = c.values.get_mut(&k) {
-                    *value = x;
-                    c.unapplied.insert(k);
-                    if let Some(&slot) = c.sends.get(&(m.part, m.bus)) {
-                        c.write(self.reach.graph, slot, x); // a live send is heard at the next block
-                    }
-                }
-            }
+            TargetKind::SendLevel => c.set_send(self.reach.graph, m.part, m.bus, x),
             TargetKind::Morph => c.morph(self.reach, m.scene_from, m.scene_to, x)?,
             TargetKind::Tempo => {} // the Session's own drive sets it, at the next service()
             TargetKind::Macro => {}
@@ -1392,6 +1402,7 @@ impl Session {
             return;
         }
         let gone: Vec<u8> = self.midi_inputs.iter().map(|e| e.source).filter(|s| !inputs.iter().any(|e| e.source == *s)).collect();
+        self.shared.gone_sources.fetch_or(gone.iter().filter(|s| **s < 64).fold(0, |mask, s| mask | 1 << s), Release);
         self.midi_inputs = inputs;
         self.release_sources(&gone);
         self.apply_ignored();
@@ -1422,7 +1433,7 @@ impl Session {
     pub fn controller_state(&self) -> ControllerState {
         let c = &self.controller;
         let waiting = if self.input_controls() {
-            c.mapping.waiting(&c.source, &c.groups, c.part, &c.positions, &|a| value_of(&c.values, &c.macros, c.scene, a))
+            c.mapping.waiting(&c.source, &c.groups, c.part, &c.positions, &|a| value_of(&c.values, &c.macros, c.scene, false, a))
         } else {
             Vec::new()
         };
@@ -1463,14 +1474,14 @@ impl Session {
             return;
         }
         let Some(bound) = self.controller.bindings.get(&source).cloned() else { return };
-        let reach = Reach { graph: &self.graph, playing: self.shared.status_playing.load(SeqCst) };
+        let reach = Reach { graph: &self.graph, shared: &self.shared, playing: self.shared.status_playing.load(SeqCst) };
         let shared = &self.shared;
         let panic = || super::all_notes_off(shared);
         let c = &mut self.controller;
         for (device, port) in &bound {
             let actions = {
                 let ControllerInput { mapping, source, groups, part, positions, values, macros, scene, .. } = &mut *c;
-                let value = |a: &Assignment| value_of(values, macros, *scene, a);
+                let value = |a: &Assignment| value_of(values, macros, *scene, reach.playing, a);
                 mapping.handle(source, groups, *part, positions, device, *port, bytes, &value)
             };
             if let Some(control) = c.mapping.held_back.take().filter(|_| actions.is_empty()) {
@@ -1554,6 +1565,9 @@ impl Session {
                 c.navigation.insert("tempoAt".to_owned(), at);
             }
             "tempo" => {}
+            // The app switcher (#274): not on the panel's bus, so no panel map gives it a `navigate`.
+            "menu" if press => *c.navigation.entry("apps".to_owned()).or_insert(0) += 1,
+            "menu" => {}
             // Back to what was written: the UI reloads the Performance, asking first when there are unsaved edits (#333).
             "write" if c.shift && press => *c.navigation.entry("reload".to_owned()).or_insert(0) += 1,
             "shift" => {
@@ -1577,7 +1591,7 @@ impl Session {
         if !played || lists {
             let delta = match navigation.action {
                 NavigationAction::Move | NavigationAction::Step => i64::from(navigation.steps),
-                NavigationAction::Confirm | NavigationAction::Cancel | NavigationAction::Apps | NavigationAction::Number | NavigationAction::Bank => 1,
+                NavigationAction::Confirm | NavigationAction::Cancel | NavigationAction::Apps | NavigationAction::Number | NavigationAction::Bank | NavigationAction::Library => 1,
             };
             if navigation.action == NavigationAction::Confirm {
                 self.controller.confirming.insert(control.to_owned());
@@ -1596,13 +1610,13 @@ impl Session {
         let (mut controller, mut function) = (-1, String::new());
         // input.controls off: the assignable control plays nothing; the standard function below still reaches the parts.
         if self.input_controls() {
-            let reach = Reach { graph: &self.graph, playing: self.shared.status_playing.load(SeqCst) };
+            let reach = Reach { graph: &self.graph, shared: &self.shared, playing: self.shared.status_playing.load(SeqCst) };
             let shared = &self.shared;
             let panic = || super::all_notes_off(shared);
             let c = &mut self.controller;
             let actions = {
                 let ControllerInput { mapping, source, groups, part, positions, values, macros, scene, .. } = &mut *c;
-                let value = |a: &Assignment| value_of(values, macros, *scene, a);
+                let value = |a: &Assignment| value_of(values, macros, *scene, reach.playing, a);
                 mapping.handle_control(source, groups, *part, positions, control, input, &value)
             };
             held_back = c.mapping.held_back.take().is_some();
@@ -1733,6 +1747,9 @@ impl Session {
                 }
             }
             AssignmentKind::Scene => self.select_scene(t.id)?,
+            AssignmentKind::SendLevel => self.play_send(t.id, t.param, value)?,
+            AssignmentKind::Bypass => self.play_bypass(t.node, value >= 0.5)?,
+            AssignmentKind::Transport => self.tell_link(value >= 0.5), // played at once, told here
             AssignmentKind::None | AssignmentKind::Panic => {} // a panic was played at once
         }
         Ok(())
@@ -1759,6 +1776,43 @@ impl Session {
             })?;
         }
         self.commit()
+    }
+
+    /// A part's send played, not edited, as a control's target on it is; its live gain is left to the caller. A send or bus
+    /// gone since is nothing.
+    fn play_send(&mut self, part: u32, bus: u32, level: f64) -> Result<(), String> {
+        let sent = |p: &super::Part| p.id == part && p.sends.iter().any(|x| x.bus == bus);
+        if !self.parts.iter().any(sent) {
+            return Ok(());
+        }
+        self.quietly(|s| {
+            let change = |s: &mut Session| {
+                for x in s.parts.iter_mut().filter(|p| p.id == part).flat_map(|p| &mut p.sends).filter(|x| x.bus == bus) {
+                    x.level = level;
+                }
+            };
+            if s.live_send(part, bus) {
+                s.edit_faders(|s| { change(s); Ok(()) }, false)?;
+            } else {
+                s.edit_wires(|s| {
+                    change(s);
+                    s.build_parts()
+                })?;
+                s.ramp_gains = true;
+            }
+            s.commit()
+        })
+    }
+
+    /// A plugin's bypass played, not edited, as a scene switches it.
+    fn play_bypass(&mut self, node: u32, bypassed: bool) -> Result<(), String> {
+        if !self.nodes.contains_key(&node) || self.enabled(node) != bypassed {
+            return Ok(()); // gone since, or so already
+        }
+        self.quietly(|s| {
+            s.set_node_enabled(node, !bypassed)?;
+            s.commit()
+        })
     }
 
     /// ControllerInput::liveScene: whether selecting the scene now changes only what blend() plays, and at once.
@@ -1875,6 +1929,7 @@ impl Session {
         }
         let mut ranges = BTreeMap::new();
         for (&id, node) in &source.nodes {
+            values.insert(kind_key(AssignmentKind::Bypass, id, 0, 0), f64::from(u8::from(!self.enabled(id))));
             for param in &node.params {
                 let k = kind_key(AssignmentKind::Parameter, id, param.id, 0);
                 let (Ok(info), Ok(now)) = (self.find_parameter(id, param.id), self.parameter(id, param.id)) else { continue };
@@ -1964,6 +2019,8 @@ pub enum NavigationAction {
     Number,
     /// The button that makes the next number a bank's (#21).
     Bank,
+    /// Goes to the Library, or from it back to the Performance (#275).
+    Library,
 }
 
 /// Physical panel navigation in list views (physical_controls.h's Navigation).
@@ -1990,6 +2047,7 @@ pub fn navigation_key(action: NavigationAction, pane: i32) -> String {
         NavigationAction::Apps => "apps",
         NavigationAction::Number => "number",
         NavigationAction::Bank => "bank",
+        NavigationAction::Library => "library",
     };
     if pane < 0 {
         name.to_owned()
@@ -2242,8 +2300,11 @@ mod tests {
         assert_eq!(nav.get("cancel:1"), Some(&1));
         assert_eq!(nav.get("step:0"), Some(&-2));
         // The app switcher's button counts its presses.
-        assert!(!session.controller_control_with_navigation("menu", turn, Navigation { action: NavigationAction::Apps, pane: -1, steps: 5 }));
+        assert!(!session.controller_control_with_navigation("switch", turn, Navigation { action: NavigationAction::Apps, pane: -1, steps: 5 }));
         assert_eq!(session.controller_state().navigation.get("apps"), Some(&1));
+        // And so does the one between the Library and the Performance (#275).
+        assert!(!session.controller_control_with_navigation("sounds", turn, Navigation { action: NavigationAction::Library, pane: -1, steps: 5 }));
+        assert_eq!(session.controller_state().navigation.get("library"), Some(&1));
         // A numbered button and BANK count presses, each number its own total (#21).
         let press = ControlInput { kind: InputKind::Switch, value: 1.0 };
         for (control, action, pane) in [("bank", NavigationAction::Bank, -1), ("tone2", NavigationAction::Number, 2), ("tone2", NavigationAction::Number, 2)] {
@@ -2291,6 +2352,20 @@ mod tests {
         session.controller_control("shift", switch(0.0));
         assert!(!session.controller_control("write", switch(1.0)), "SHIFT let go");
         assert_eq!(get(&session, "reload"), Some(1));
+        Ok(())
+    }
+
+    /// MENU opens the app switcher (#274): each press is counted, in list mode too, and a release is not.
+    #[test]
+    fn menu_is_counted_as_the_app_switchers_button() -> Result<(), String> {
+        let mut session = Session::new(48_000.0, 128)?;
+        let switch = |value| ControlInput { kind: InputKind::Switch, value };
+        for (lists, presses) in [(false, 1), (true, 2)] {
+            session.set_control_view(ControlView { lists: Some(lists), ..ControlView::default() })?;
+            assert!(session.controller_control("menu", switch(1.0)));
+            assert!(!session.controller_control("menu", switch(0.0)), "a release does nothing");
+            assert_eq!(session.controller_state().navigation.get("apps"), Some(&presses));
+        }
         Ok(())
     }
 

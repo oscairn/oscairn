@@ -117,6 +117,23 @@ fn the_switchers_button_brings_the_ui_back() {
     assert!(open());
 }
 
+// The button between the Library and the Performance, with an app in front (#275): the UI comes back on the Library, also when that
+// is the screen the app covered.
+#[test]
+fn the_librarys_button_brings_the_ui_back() {
+    let s = Shown::new();
+    let (_, _) = (s.heard(), s.heard());
+    s.panel(json!({"library": 0}));
+    for (n, from) in [(1, shell::Screen::Home), (2, shell::Screen::Library)] {
+        shell::goto(from);
+        s.say(3, &[(3, "Stepper")]);
+        s.panel(json!({"library": n}));
+        assert_eq!(s.heard(), json!({"front": 0}), "{from:?}");
+        assert_eq!(s.screen.ui.get_screen(), shell::Screen::Library as i32, "{from:?}");
+        s.say(0, &[(3, "Stepper")]);
+    }
+}
+
 #[test]
 fn a_tap_on_its_tile_brings_an_app_back() {
     let s = Shown::new();

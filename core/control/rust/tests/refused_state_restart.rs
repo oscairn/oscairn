@@ -17,6 +17,7 @@ fn a_restart_whose_state_is_refused_stays_failed() -> Res {
     let home = Home::new("refused-restart")?;
     let (refuse, saved) = (home.path("refuse"), home.path("pair"));
     std::env::set_var("KICK_FIXTURE_REFUSE_STATE", &refuse);
+    std::env::set_var("OSCAIRN_PLUGIN_WRITES", home.path("")); // the fixture counts the file down
     place(&worker, 0);
     {
         let mut s = session(FRAMES)?;

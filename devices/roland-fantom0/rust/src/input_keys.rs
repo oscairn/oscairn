@@ -181,7 +181,7 @@ impl InputKeys {
 
     fn start(run: impl FnOnce(&Receiver<()>) + Send + 'static) -> InputKeys {
         let (stop, stopping) = channel();
-        InputKeys { stop: Some(stop), thread: Some(std::thread::spawn(move || run(&stopping))) }
+        InputKeys { stop: Some(stop), thread: Some(crate::reader_thread(move || run(&stopping))) }
     }
 }
 

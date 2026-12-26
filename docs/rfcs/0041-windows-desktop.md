@@ -25,12 +25,13 @@ Checked when built and tested; the sections below say how.
 
 ## Problem
 
-Oscairn's desktop app runs on macOS and Linux. Its UI and audio already use JUCE, which supports
+Oscairn's desktop app runs on macOS and Linux. When this was written its UI and audio used JUCE, which supports
 Windows (WASAPI, ASIO), and some Windows paths exist: plugin loading uses `LoadLibraryW`
 (`core/clap-host/src/Internal.h:48`), the CLAP gui code selects `CLAP_WINDOW_API_WIN32`
 (`core/clap-host/src/Host.cpp:418`), and discovery knows `%COMMONPROGRAMFILES%\CLAP` and `;`
 path lists (`core/clap-host/src/Discovery.cpp:51,69`). But the app does not run there, because
-everything around the plugins is POSIX:
+everything around the plugins is POSIX. The file and line citations here are the audit of the C++ code on
+2026-11-11 (the C++ control layer, engine, plugin hosts and shell, deleted in RFC 0049 step 5):
 
 - The desktop app runs the engine as a separate managed process with `posix_spawn`, a file lock
   and a Unix socket (`hosts/process/EngineProcess.cpp:88-122`), and each plugin in a worker
@@ -91,9 +92,11 @@ makes that a list instead of a guess.
 
 ### One small cross-platform layer
 
-Four primitives, one interface, no `#ifdef`s outside it. Today they live inside
-`EngineProcess.cpp`, `WorkerHost.cpp`, `Worker.cpp` and `local_socket.cpp`; the plan is one
-small internal library (`core/os/`, an `oscairn_os` target) that all four call:
+Four primitives, one interface, no `#ifdef`s outside it. They lived inside
+`EngineProcess.cpp`, `WorkerHost.cpp`, `Worker.cpp` and `local_socket.cpp`; the plan was one
+small internal library (`core/os/`, an `oscairn_os` target) that all four call. The Rust engine has them in
+`core/engine/rust/src/worker_host/os.rs` and `os_windows.rs` and `core/engine/rust/src/worker/sys.rs` and
+`sys_windows.rs`:
 
 | Primitive | POSIX today | Windows |
 | --- | --- | --- |
@@ -116,7 +119,7 @@ settled.
 
 Decided (#257, #167): `AF_UNIX`. The server is one nonblocking poll loop over sockets, and
 Winsock's `AF_UNIX` keeps it whole: `WSAPoll`, `send`/`recv`, the same path-based endpoint and
-the same framing, with one platform file under `local_socket.cpp` instead of a second, overlapped
+the same framing, with one platform file under `local_socket.rs` instead of a second, overlapped
 server. The Rust UI's client keeps a socket too (`uds_windows`, already in its lock file), on
 which its reader and writer threads work at once, as they cannot on one synchronous pipe handle.
 What Windows lacks is the descriptor passing and `socketpair()`: the server's wake pair goes
@@ -126,7 +129,7 @@ is refused on Windows until its connection is handed over beside the socket.
 ### The control endpoint's security
 
 The Unix endpoint is 0600 in a directory only the user can enter, and the server refuses an
-existing path (`core/control/src/local_transport.cpp`, `listen`). On Windows the parent
+existing path (`core/control/rust/src/local_transport.rs`, `listen`). On Windows the parent
 directory must be owned by the current user with a DACL that allows only that user and `SYSTEM`,
 the endpoint gets the same DACL, protected from inheritance, and the same
 refuse-an-existing-endpoint rule holds. The same-user trust boundary of the Unix socket
@@ -135,7 +138,7 @@ documentation, which gains a Windows paragraph.
 
 ### Real-time audio and timers
 
-`makeRealtime` (`core/plugin-host/src/Worker.cpp:60-71`) gains its third branch:
+`make_realtime` (`core/engine/rust/src/worker/sys.rs`) gains its third branch, in `sys_windows.rs`:
 `AvSetMmThreadCharacteristics` with the `Pro Audio` task, and `AvSetMmThreadPriority` above the
 pool threads.
 
@@ -152,7 +155,7 @@ level and best effort, as with `mlock`. All of it is in `core/engine/rust/src/wo
 ### Plugin loading, scanning and windows
 
 - Loading: `LoadLibraryW` + `clap_entry` from `GetProcAddress` is already built
-  (`core/clap-host/src/Internal.h:48-50`); step 1 runs it for real.
+  (the C++ host's `Internal.h:48-50`); step 1 runs it for real.
 - Scanning: the helper (`oscairn-plugin-scan`) puts itself in a Job Object of its own before it
   loads anything (`confine`, `core/clap-host/rust/src/isolated.rs`): 1 GiB committed per process in
   place of `RLIMIT_AS`, and `KILL_ON_JOB_CLOSE` with the helper holding the only handle, so what a
@@ -173,16 +176,15 @@ level and best effort, as with `mlock`. All of it is in `core/engine/rust/src/wo
 
 - Data folder: `%APPDATA%\Oscairn` through the Known Folder API
   (`SHGetKnownFolderPath(FOLDERID_RoamingAppData)`), with `OSCAIRN_DATA_HOME` still winning
-  (`core/control/src/library.cpp:95`). `%LOCALAPPDATA%` for the plugin store would split one
+  (`data_home` in `core/control/rust/src/files.rs`). `%LOCALAPPDATA%` for the plugin store would split one
   library across two roots; it stays one folder.
-- Names (the Rust Library does all of this; the C++ one, which the shipped engine still uses, only
-  the mapping): `Library::newFolder` already maps everything outside letters, digits, space, `-` and
-  `_` to `_` (`core/control/src/library.cpp:371-372`), so no Sound or Performance folder made by
+- Names (the Rust Library does all of this): `Library::new_folder` already maps everything outside letters, digits, space, `-` and
+  `_` to `_` (`core/control/rust/src/files/library.rs`), so no Sound or Performance folder made by
   Oscairn holds a Windows-forbidden character. Three gaps remain and are fixed at the same place:
   Windows reserved device names (`CON`, `PRN`, `NUL`, `COM1`… case-insensitive) collide with the
   sanitizer's output; Windows strips trailing dots and spaces from a name the sanitizer lets
   through; and a name that differs from another item's only in case is one folder there and two
-  here, so the taken-name check (`:380`) compares case-insensitively always, not only on Windows.
+  here, so the taken-name check compares case-insensitively always, not only on Windows.
   Installed libraries and archives can carry names from a case-sensitive machine: installation
   refuses two items whose folders differ only in case.
 - Line endings: the protocol already accepts CR before LF as whitespace
@@ -190,8 +192,7 @@ level and best effort, as with `mlock`. All of it is in `core/engine/rust/src/wo
   opened in text mode on Windows, which would turn LF into CRLF; whether every writer opens its
   files binary today is to check at step 1, and any that does not is fixed then.
 - Platforms: `windows-x86_64` is already in the platform list the store and the signing tool
-  accept (`../plugin-porting.md`, "Packages and signing"; `core/control/src/package.cpp:87` reports
-  `windows`). Nothing in the format changes; step 6 builds and signs such builds
+  accept (`../plugin-porting.md`, "Packages and signing"; `PLATFORMS` in `core/package/rust/src/rules.rs`). Nothing in the format changes; step 6 builds and signs such builds
   (`oscairn-sign … windows-x86_64=…`, [RFC 0031](0031-package-repository-and-distribution.md))
   and exports carry them as any other platform's build.
 

@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "oscairn:layout-file:1",
   "title": "An Oscairn plugin layout file",
-  "description": "A plugin's screen as data (RFC 0048, docs/layout-file.md): one versioned file per screen mode, declaring pages of elements that bind the plugin's parameters by module, oscairn.ui field and index. The schema is strict: a field it does not define is refused. It covers the file's shape; resolving a parameter reference (and the {i} row templating), a table or row a visibility rule names, and a place fitting the grid need the plugin's real parameters or cross-checks, so the reference implementation core/layout/rust/src/lib.rs enforces all of it at install.",
+  "description": "A plugin's screen as data (RFC 0048, docs/layout-file.md): one versioned file per screen mode, declaring pages of elements that bind the plugin's parameters by module, oscairn.ui field and index. The schema is strict: a field it does not define is refused. It covers the file's shape; resolving a parameter reference (and the {i} row templating), a table or row a visibility rule names, and a place fitting the grid need the plugin's real parameters or cross-checks, so the reference implementation core/layout/rust/src/lib.rs enforces all of it at install. A reference may name a parameter that is hidden now (CLAP_PARAM_IS_HIDDEN): its control, and a page of such controls alone, is not drawn while it is.",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -243,10 +243,12 @@
             "drawbar",
             "switch",
             "list",
+            "patch-jack",
             "stepper",
             "button",
             "range",
             "keyboard",
+            "led",
             "label",
             "image",
             "view",
@@ -326,7 +328,10 @@
             "properties": {
               "element": {
                 "not": {
-                  "const": "selection"
+                  "enum": [
+                    "selection",
+                    "led"
+                  ]
                 }
               }
             }
@@ -431,6 +436,39 @@
             }
           },
           "description": "Show items whose fits.<field> contains the current plain value of this stepped parameter."
+        },
+        "groups": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 64,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "label",
+              "first"
+            ],
+            "properties": {
+              "label": {
+                "type": "string",
+                "minLength": 1
+              },
+              "first": {
+                "type": "integer",
+                "description": "The parameter's value the group begins at."
+              }
+            }
+          },
+          "description": "A patch-jack's groups of what can be plugged in, in ascending order of first (#906)."
+        },
+        "dead": {
+          "type": "integer",
+          "description": "A patch-jack's dead-patch value: plugged in with no signal, drawn as a muted filled dot (#906)."
+        },
+        "feed": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The plugin-computed feed whose first number lights an led, from 0 to 1 (#906)."
         }
       },
       "allOf": [
@@ -713,6 +751,79 @@
               "filter": false
             }
           }
+        },
+        {
+          "if": {
+            "properties": {
+              "element": {
+                "const": "patch-jack"
+              }
+            },
+            "required": [
+              "element"
+            ]
+          },
+          "then": {
+            "required": [
+              "parameter"
+            ],
+            "properties": {
+              "id": false,
+              "text": false,
+              "source": false,
+              "name": false,
+              "rows": false,
+              "from": false,
+              "high": false,
+              "learn": false,
+              "icon": false,
+              "columns": false,
+              "elements": false
+            }
+          },
+          "else": {
+            "properties": {
+              "groups": false,
+              "dead": false
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "element": {
+                "const": "led"
+              }
+            },
+            "required": [
+              "element"
+            ]
+          },
+          "then": {
+            "required": [
+              "feed",
+              "place"
+            ],
+            "properties": {
+              "id": false,
+              "text": false,
+              "source": false,
+              "name": false,
+              "rows": false,
+              "from": false,
+              "parameter": false,
+              "high": false,
+              "learn": false,
+              "icon": false,
+              "columns": false,
+              "elements": false
+            }
+          },
+          "else": {
+            "properties": {
+              "feed": false
+            }
+          }
         }
       ]
     },
@@ -754,6 +865,11 @@
         },
         "title": {
           "type": "string"
+        },
+        "titleFromModule": {
+          "description": "Title the page by the last part of the module path of its first parameter that is not hidden, falling back to title (docs/layout-file.md \"Pages\").",
+          "type": "boolean",
+          "default": false
         },
         "elements": {
           "type": "array",
@@ -801,6 +917,11 @@
         "title": {
           "type": "string"
         },
+        "titleFromModule": {
+          "description": "Title the page by the last part of the module path of its first parameter that is not hidden, falling back to title (docs/layout-file.md \"Pages\").",
+          "type": "boolean",
+          "default": false
+        },
         "elements": {
           "type": "array",
           "minItems": 1,
@@ -846,6 +967,11 @@
         },
         "title": {
           "type": "string"
+        },
+        "titleFromModule": {
+          "description": "Title the page by the last part of the module path of its first parameter that is not hidden, falling back to title (docs/layout-file.md \"Pages\").",
+          "type": "boolean",
+          "default": false
         },
         "elements": {
           "type": "array",
@@ -897,6 +1023,7 @@
             "drawbar",
             "switch",
             "list",
+            "patch-jack",
             "stepper",
             "button",
             "range",

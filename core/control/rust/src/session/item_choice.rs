@@ -373,6 +373,17 @@ impl Session {
         true
     }
 
+    /// The filter values `node` opened with, recorded at its first control tick before anything of that tick changes them, so
+    /// a value set since it opened is a mode change to `watch_modes`.
+    pub(super) fn open_modes(&mut self, node: u32) {
+        let frames = self.shared.frames_processed.load(Acquire);
+        for p in self.pickers_of(node) {
+            if let Some(&value) = self.observed.get(&(node, p.param)) {
+                self.modes.entry((node, p.id)).or_insert(ModeSeen { value, frames, pending: false });
+            }
+        }
+    }
+
     /// Session::watchModes, at each control tick: a filter value sent at an earlier tick, once a block has played it.
     pub(super) fn watch_modes(&mut self) {
         let frames = self.shared.frames_processed.load(Acquire);
@@ -385,7 +396,7 @@ impl Session {
                 let Some(value) = self.graph.node(node).map(|n| n.host.parameter_value(p.param)) else { continue };
                 let key = (node, p.id.clone());
                 let Some(m) = self.modes.get_mut(&key) else {
-                    self.modes.insert(key, ModeSeen { value, frames, pending: false }); // as it opened: its plugin's state already agrees
+                    self.modes.insert(key, ModeSeen { value, frames, pending: false }); // not seen as it opened (open_modes): taken to agree
                     continue;
                 };
                 if m.value != value {

@@ -1,8 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! An item document's info block (RFC 0021): read, written in place, and the content hash over
 //! the rest of the document and its nodes folder. Ported from core/control/src/library.cpp's
-//! readInfo, infoJson, infoSpan, writeInfo, contentHash and validColor, function by function, and
-//! checked against them by the recorded vectors (core/control/tests/vectors/files.txt).
+//! readInfo, infoJson, infoSpan, writeInfo, contentHash and validColor, function by function.
 
 use super::item_types::ItemType;
 use crate::json::{self, quote, Value};

@@ -208,7 +208,7 @@ Added 2026-11-27 for #217 and #220. What exists or is decided is stated; the res
 ### What a profile says
 
 A device profile (RFC 0024) has an `install` block with four fields, all required when the block
-is there; a profile without it states nothing (`hosts/standalone/Profile.h`, `Profile::Install`):
+is there; a profile without it states nothing (`hosts/audio/rust/src/profile.rs`):
 
 | Field | Values | Meaning |
 | --- | --- | --- |

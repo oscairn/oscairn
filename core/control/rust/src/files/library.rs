@@ -3,8 +3,7 @@
 //! the installed libraries, their index (library/index.sqlite, a cache of what was read), the
 //! user's favorites, recents and tags (library/user.json), the folders indexed in place and their
 //! extractors' runs. Ported from core/control/src/library.cpp's Library, Library::Index and
-//! Library::Extraction, removeStaleStaging, stagingFolder and timeKnown, function by function, and
-//! checked against them by the recorded vectors (core/control/tests/vectors/files.txt). The C++
+//! Library::Extraction, removeStaleStaging, stagingFolder and timeKnown, function by function. The C++
 //! keeps the known item types in one global list; here the library owns them (`types`).
 
 use super::info::{dormant_document, managed_content_hash_file, read_bounded, read_dormant_info_file, read_info_file, sha256_file, valid_color, Origin, MAX_FILE};
@@ -418,7 +417,11 @@ impl Extraction {
     fn new(helper: String) -> Self {
         let shared = Arc::new(Shared::default());
         let s = shared.clone();
-        let worker = std::thread::Builder::new().name("oscairn-extract".into()).spawn(move || extract(&helper, &s)).ok();
+        let worker = std::thread::Builder::new().name("oscairn-extract".into()).spawn(move || {
+            oscairn_engine_core::process::unlock_stack();
+            extract(&helper, &s)
+        });
+        let worker = worker.ok();
         Extraction { shared, worker }
     }
 

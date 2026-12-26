@@ -2,8 +2,7 @@
 //! Item types (RFC 0023), ported from core/control/src/item_types.cpp function by function: a
 //! type's manifest read and checked, Oscairn's own built in. The C++ keeps the known types in one
 //! global list behind a lock; here the caller owns the list (`built_in` to start it), and the
-//! functions that consulted the global take it. Checked against the C++ by the recorded vectors
-//! (core/control/tests/vectors/files.txt, tests/files_vectors.rs).
+//! functions that consulted the global take it.
 
 use crate::json::{self, Value};
 

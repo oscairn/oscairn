@@ -60,20 +60,19 @@ sit beside the layouts that use them, in `Layouts/widgets/` for the plain layout
 `Layouts/<plugin id>/widgets/` for a plugin's own. A widget element's `source` is a path under its own
 layout folder's `widgets/` (`widgets/vowel.slint`), of plain names only (no `..`, `.`, empty part,
 `\`, `:`, a name ending in a dot or a space, or a Windows device name), so one plugin's layout cannot
-reach another plugin's widgets or anything outside its folder (`oscairn_layout::widget_file`,
-`oscairn::layoutWidgetFile`).
+reach another plugin's widgets or anything outside its folder (`oscairn_layout::widget_file`).
 
 `oscairn-plugin-check` checks the plugin's own folder (or the plain files). It refuses a link
 anywhere in `Layouts/`, a folder other than `widgets/` whose name cannot be a plugin id, a folder
 that is the plugin's id but for case, and a `widgets/` folder in any other case. It warns about a
 folder named for an id the bundle does not have, since its files are never read. The lookup is
-`oscairn_layout::folder` and `oscairn_layout::files` in Rust and `oscairn::layoutFolder` in C++.
+`oscairn_layout::folder` and `oscairn_layout::files`.
 
 The host uses the same format for a page of its own: the PART page of Part Edit (#531) is
 `ui/layouts/part.json`, read against the part's settings as parameters (module `Part`, referred to
 by id, the key and velocity ranges by their fields: zone 1's are the part's own, the next eight its lanes';
 `ui/src/part/page.rs`) and checked
-by the same validation (`control-layout-check`). Its pages are tabs along the bottom of the pane, a bar docked
+by the same validation (`layout_check.rs`, in `control-rust`). Its pages are tabs along the bottom of the pane, a bar docked
 flush to the pane's edges: joined cells sharing its width, the selected one filled.
 
 ## The format
@@ -112,7 +111,21 @@ element's `source` are paths within the plugin's package.
 ```
 
 `id` and `title` name the page for the host (a page is a tab: one page shows at a time); `elements`
-is the page's contents. A page has one other field, `knobs`: a visibility rule belongs on an element.
+is the page's contents. A page has two other fields, `titleFromModule` and `knobs`: a visibility rule belongs on an element.
+
+`titleFromModule` (optional, true or false, false by default; on a page at any level) takes the page's title from the plugin
+in place of `title`: the last part of the CLAP module path of the page's first parameter that is not
+[hidden](#hidden-parameters), so `Great` for `Stops/Great`. A plugin whose models name their parts differently (an organ's
+divisions) lays the pages out once, and each model's names show.
+
+```json
+{ "id": "div-0", "title": "Division 1", "titleFromModule": true, "elements": [ /* the division's stops, by id */ ] }
+```
+
+The first is in the order of the file, a widget's `parameters` among them; for a page of `pages` it is the first of all under it.
+A `visible` rule does not count: a title does not change with a value. The `title` shows where that parameter has no module path or
+the page has no such parameter, so give one still. Name the parameters by `id`: a reference by `module` resolves to nothing
+once the module has another name. When the modules change, the plugin rescans as for hidden parameters.
 
 `knobs` (optional, version 2, on a page of `elements`) says what the device's screen knobs play while the page shows,
 first to last: one to 64 entries, each a `parameter` and an optional `label` that names it on the bar of what the knobs do
@@ -151,7 +164,7 @@ details and their visibility rules are a page of elements' own, at whatever leve
 
 The `tabs` block is version 2's. Nothing in it is required: a file without it, or a level without a `placement`, gets the host's
 placement, which follows the person's Tab placement setting (Settings, Appearance) and otherwise the
-screen (along the bottom in Part Edit's pane; strips on top or rails at the left, whichever leaves the
+screen (along the bottom in Part Edit's pane and on a device with its knobs under the screen; strips on top or rails at the left, whichever leaves the
 controls more room, elsewhere). `levels` names the levels in order, the first the pages: at most
 three, and no more than the file's pages have. A level's `placement` is `top`, `bottom`, `left`,
 `right` or `host`, and a layout that places a level itself takes it over the person's setting
@@ -174,8 +187,9 @@ as the controls on it need, and share the height left: a row of drawbars or upri
 share, any other at most a fifth of a tile, so a tall window does not stretch them. A row of buttons and read-only values is one line high. When a
 page's rows do not fit the screen, every row of one-row controls (no knob, drawbar or upright slider)
 is drawn as a line: each control's name at its left and the control beside it, a slider's or range's
-value at the right. A page that still does not fit scrolls. A row whose controls are all hidden by their
-`visible` rules takes no room; a row the page puts nothing in is a gap one control high. A `label` with a `place` is a heading at
+value at the right; a switch's button is one size at the right edge, whatever the length of its name. A page that still
+does not fit scrolls. A row whose controls are all hidden, by their `visible` rules or as
+[hidden parameters](#hidden-parameters), takes no room; a row the page puts nothing in is a gap one control high. A `label` with a `place` is a heading at
 its cells; without one it heads the flowed controls after it.
 
 ### Elements
@@ -213,6 +227,8 @@ plugin declares.
 | `button` | `parameter` (+ optional `label`, `icon`) | a two-valued whole-number parameter as one button, lit while on; a press (a tap, or the dial's press) switches it, so a plugin's toggle or an action it takes when the value is set. Its text is `label`, or the parameter's value text when there is none; `icon` (`power` or `edit`) is drawn before the text, alone when `label` is `""`, and a lit `power` button takes the theme's positive color. No screen knob plays a button |
 | `range` | `parameter` (the low end), `high` (the high end) (+ optional `label`, `learn`) | one thin lane with two draggable ends for a parameter pair (a key range, a velocity range); the dial moves the end a press chose, and neither a drag nor the dial takes one end past the other (a screen knob turns the low end alone, stopped at the high end); its text at the right reads the pair, keys as notes (`C-1–G9`) and other pairs as plain numbers. `learn` (`true` or `false`; a range of keys with a `place` only) puts a learn button at each end: a press lights it, and the next key played sets that end alone, as does a key tapped on the page's `keyboard`, or the key the dial moves to and a press sets; Cancel leaves the end as it was |
 | `keyboard` | `place` (+ optional `label`) | the 128 keys, those in the page's key ranges tinted: the range on the cursor's row (else the first) in the accent, the others fainter. While a range's end is learned the key that would be set is lit, and a tap on a key sets it. It sets nothing otherwise, and no screen knob plays it |
+| `patch-jack` | `parameter` (+ optional `label`, `groups`, `dead`) | a jack of a semi-modular synth, compact enough for four across: what is plugged into it is a whole-number parameter's value ([Patch jacks and LEDs](#patch-jacks-and-leds)) |
+| `led` | `feed`, `place` (+ optional `label`) | a light a plugin-computed feed drives, an LFO's rate or a gate ([Patch jacks and LEDs](#patch-jacks-and-leds)) |
 | `label` | (optional `text`) | static text |
 | `image` | `source` | an image from the package |
 | `view` | `name` — `fm`, `envelope`, `keymap` or `waveform` | the parameters of a rich view of `oscairn.ui`, drawn as [below](#the-rich-views) |
@@ -247,7 +263,7 @@ A version 2 file may draw a widget the plugin ships: a `.slint` file the host co
 ```
 
 `parameters` are references as anywhere else (`{i}` inside a `detail`). `fallback` is one control (`knob`, `slider`,
-`drawbar`, `switch`, `list`, `stepper`, `button`, `range`), a `label` or a `view`, checked as that element is (its
+`drawbar`, `switch`, `list`, `patch-jack`, `stepper`, `button`, `range`), a `label` or a `view`, checked as that element is (its
 JSON path is `.../fallback/0`); a widget never leaves a hole. A host built without widgets, a host that does not
 support `api`, and a widget that fails the check or a limit while drawn all draw the fallback. `selection` names a
 `selection` (or a `table`) on the same page whose choice the widget shares ([A shared selection](#a-shared-selection)).
@@ -256,6 +272,36 @@ of the `selection` (or `table`) named by `selection`, each a list of at most 128
 order the knobs play them. It needs a `selection`, has exactly as many entries as that selection has, and every index
 names one of the widget's bound parameters. Changing the selection changes the knobs at once. A `detail` from the same
 selection still plays its controls first, then the widget's mapping, then the rest of the page's knobs.
+
+### Patch jacks and LEDs
+
+A `patch-jack` draws one jack: a ring, the jack's name, and under it the value's text from the plugin, which is what the
+jack is connected to. The parameter is a whole-number one with a value for each thing that can be plugged in; its
+**minimum is nothing plugged in** (`Normalled`), drawn as a hollow gray ring, and any other value fills the ring in a
+cable's color. Give it a `place` 4 cells wide and 1 high on a grid of 16 columns for four across.
+
+```json
+{ "element": "patch-jack", "label": "Cutoff 1 In", "parameter": { "module": "Patch/Cutoff 1", "field": "", "index": 0 },
+  "groups": [ { "label": "LFO", "first": 1 }, { "label": "Envelopes", "first": 3 } ],
+  "place": { "x": 0, "y": 5, "w": 4, "h": 1 } },
+{ "element": "led", "label": "LFO", "feed": "lfo", "place": { "x": 6, "y": 0, "w": 2, "h": 1 } }
+```
+
+- A tap, or the dial's press, opens the list of the parameter's values. The dial moves in it, a press plugs in, Cancel
+  leaves the jack as it was. No screen knob plays a jack.
+- `groups` is optional: 1 to 64 entries, each a `label` and the value it begins at (`first`), in ascending order. The list
+  shows each label over its values, and the dial steps over it. The cable's color is its group's: four of the theme's colors,
+  in turn. Values before the first group have no heading. A group that begins past the parameter's last value is not shown.
+- `dead` is optional: a whole-number value that represents a dead patch (a cable plugged in carrying no signal), drawn with a
+  muted gray ring, filled dot and text instead of a live cable color.
+- The list holds up to 64 values; a parameter with more is drawn as a slider.
+- In a `detail`, a jack is bound to the selected row with `{i}`, as any control.
+
+An `led` is as bright as the first number of its `feed`: 0 is dark, 1 is lit, and between them it is dimmed. `feed` names one of
+the plugin's [data feeds](plugin-porting.md#data-feeds-for-widgets) (`oscairn.widget-data`); no widget is needed, and a
+version 1 file may have one. While its page is shown the host asks for the feed up to 30 times a second, so a light should
+stay on for at least 50 ms to be seen. It is dark until the feed answers. An `led` takes `visible`, sets nothing, is no
+stop of the cursor, and may not be in a `detail`.
 
 ### Item pickers
 
@@ -328,6 +374,25 @@ element is hidden. Or by the selected row of a table on the same page:
 shown only while the selected row of table `ops` is one of `rows` (each from 1 to the table's
 `rows`). An element shown for no row at all is a mistake the check refuses (`rows` is not empty).
 
+### Hidden parameters
+
+A file may refer to any parameter the plugin declares, one that is hidden now (`CLAP_PARAM_IS_HIDDEN`) too: a plugin whose
+models have different controls (an organ's stops) lays all of them out in one file and hides those the loaded model does
+not have. Neither the check nor the host refuses the file for it, and nothing in the file says it. While a parameter is hidden:
+
+- its control is not drawn, and no cursor, search or screen knob (a page's `knobs` too) reaches it. Flowed controls close up; a placed
+  one leaves its cells empty, and a row of cells with nothing else takes no room. A placed `label` stays while its page does;
+- a `range` whose `high` is hidden is a slider of its low end; one whose low end is hidden is not drawn;
+- a widget keeps its place in `parameters` and its value, but no focus stop is on it; a widget whose bound parameters are all
+  hidden is not drawn, nor is its fallback's heading;
+- a `visible` rule by its value still holds;
+- a page whose controls are all hidden this way, at any level, is not among the tabs, and a page left with no pages goes too. A
+  `selection`, a `keyboard` or an `led` alone does not keep a page; an `item-picker`, a widget that binds no parameters, and a control hidden only by its
+  `visible` rule do. A page the file itself gives no controls stays. With no page left the host draws the generated editor.
+
+When the plugin hides or shows parameters it calls `clap_host_params.rescan(CLAP_PARAM_RESCAN_INFO)`; the pages are laid out
+again, and the page shown, by its title, stays the one shown; where no page has that title now, the one in its place is.
+
 ## The rich views
 
 `oscairn.ui` describes the rich views, and a layout's `view` names one of exactly those the plugin uses:
@@ -342,7 +407,7 @@ shown only while the selected row of table `ops` is one of `rows` (each from 1 t
 - `waveform` — a waveform (`OSCAIRN_ICON_*`).
 
 A host draws a view where the parameter's tile is, beside the tiles; the elements (`knob`, `slider`,
-`drawbar`, `switch`, `list`, `stepper`, `button`, `range`) are how the host shows a parameter, the rich
+`drawbar`, `switch`, `list`, `patch-jack`, `stepper`, `button`, `range`) are how the host shows a parameter, the rich
 views how it shows a whole family of them.
 
 ## A physical control waiting to take over
@@ -414,8 +479,8 @@ the JSON path and the problem, when:
 - `tabs` has a field other than `levels`, a level has a field other than `placement`, a `placement` is
   not `top`, `bottom`, `left`, `right` or `host`, or `levels` has more than three entries or more than
   the file's pages have levels;
-- an element's `element` is not one of `knob`, `slider`, `drawbar`, `switch`, `list`, `stepper`, `button`, `range`,
-  `keyboard`, `label`, `image`, `table`, `detail`, `view`, `item-picker`, or `widget` or `selection` in a version 2 file;
+- an element's `element` is not one of `knob`, `slider`, `drawbar`, `switch`, `list`, `patch-jack`, `stepper`, `button`,
+  `range`, `keyboard`, `led`, `label`, `image`, `table`, `detail`, `view`, `item-picker`, or `widget` or `selection` in a version 2 file;
 - a `widget`'s `source` is not a `.slint` file under its layout folder's `widgets/` of plain names, its `component`
   is not a name, its `api` is not a whole number from 1, it lacks a `place` or a `fallback`, it binds more than 128
   `parameters`, `data` is not a list of names, its `selection` is no selection or table on the page, its `knobs` lacks a
@@ -429,11 +494,14 @@ the JSON path and the problem, when:
   `oscairn.ui` field, or does not resolve — no parameter of the plugin has that module, field and
   index, or (with `{i}`) one of the table's rows misses it; more than one parameter has that
   module, field and index; or an `{ "id" }` reference has other members or an id the plugin lacks;
-- a `stepper` or a `button` names a parameter that is not a whole-number one, a `button`'s `icon` is not one the
+- a `stepper`, a `button` or a `patch-jack` names a parameter that is not a whole-number one, a `button`'s `icon` is not one the
   host draws, or a `range` misses its `high` end, has the same parameter at both ends, or pairs ends of different
   kinds (a key field with a velocity field);
 - a `range`'s `learn` is not `true` or `false`, or is `true` on a range that is not of keys or has no `place`,
   or a `keyboard` has no `place`;
+- a `patch-jack`'s `groups` is not 1 to 64 entries of a `label` that is not empty and a whole `first`, each `first` after the
+  one before it, or its `dead` is not a whole number;
+- an `led` lacks a `feed` or a `place`, or is inside a `detail`;
 - a `view` names a rich view other than `fm`, `envelope`, `keymap` or `waveform`;
 - a `table` lacks `id`, `rows` (a whole number of one or more) or `columns`, two tables or selections of a page share
   an `id`, or a `detail` points to a `from` that is no table or selection on the page;

@@ -1,0 +1,15 @@
+The wrapper never says that a CLAP needs the transport, so a VST3 host may give it none (#305): the SDK's own answer is
+that it needs nothing. Not in clap-wrapper as of 0.18.0; drop this once a release has it.
+
+--- a/src/wrapasvst3.cpp
++++ b/src/wrapasvst3.cpp
+@@ -149,6 +149,9 @@
+ tresult PLUGIN_API ClapAsVst3::initialize(FUnknown *context)
+ {
+   auto result = super::initialize(context);
++  // what ProcessAdapter::process hands on as the CLAP transport
++  processContextRequirements.needTransportState().needTempo().needTimeSignature();
++  processContextRequirements.needProjectTimeMusic().needBarPositionMusic().needCycleMusic();
+   // IPluginBase::initialize documents the context as mandatory, but a host that passes
+   // null should not take the plugin down with it
+   if (context) context->queryInterface(Vst::IHostApplication::iid, (void **)&vst3HostApplication);

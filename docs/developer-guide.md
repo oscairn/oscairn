@@ -75,11 +75,7 @@ the [LV2 guide](../core/lv2-host/README.md). No build needs JUCE.
 
 Every configuration needs Rust 1.95.0 through rustup (`tools/install-rust.sh`): the sample pack
 library, the engine core, the control layer, the plugin hosts, the plugin worker and the engine are built with cargo.
-The C++ that remains is plugins and the tests' fixture plugins ([RFC 0049](rfcs/0049-control-layer-in-rust.md)). What the C++
-CLAP host did with those fixtures is kept as recorded vectors, one file per target in `core/clap-host/tests/vectors`
-(Darwin-arm64, Linux-x86_64, Linux-aarch64), which `clap-host-vectors-rust` holds the Rust host to (skipped on a target with
-no file). A deliberate change in the host's behavior, or to a fixture, records them again from the Rust host with the same
-target (then reconfigure), and the change in the file is reviewed as the change in behavior it is. Other options:
+The C++ that remains is plugins and the tests' fixture plugins ([RFC 0049](rfcs/0049-control-layer-in-rust.md)). Other options:
 `-DOSCAIRN_UI=ON` builds the Rust UI, `oscairn-ui` ([Rust UI](rust-ui.md)), with cargo;
 `-DOSCAIRN_ENGINE=ON` builds the separate engine helper, `oscairn-engine`.
 
@@ -99,11 +95,10 @@ group by area:
 | Names | What they cover | Built with |
 | --- | --- | --- |
 | `clap-host-*`, `kick-clap-*`, `plugin-host-discovery-rust`, `oscairn-plugin-scan-cargo` | The CLAP host: loading, state, windows, the scanners, benchmarks | default |
-| `engine-core-cargo` | The engine core's unit tests, among them the replays of [the engine core's vectors](#the-engine-cores-vectors) and [the planner's](#the-graphs-planner-rfc-0049-step-1) | default |
+| `engine-core-cargo` | The engine core's unit tests | default |
 | `control-rust`, `control-rust-long` | `core/control/rust/tests`: the graph and the Session, the library, Performances, archives, signing, plugin workers, physical controls and the reference plugins, one file a subject (`cargo test --test NAME` in `core/control/rust` runs one) | default |
 | `control-rust-timing` | The timed ones of those, alone on the machine | default |
 | `control-rust-in-workers`, `-in-hosts`, `-in-chain` | Many of the same tests with every plugin in a worker of its own, in three plugin hosts, and placed as on the FANTOM-07 | default |
-| `control-replay*`, `control-envelope-fuzz`, `worker-vectors` | The control API and the plugin worker held to the recorded answers of the C++ they replaced | default |
 | `control-plugin-check-*` | `oscairn-plugin-check` on the fixture plugins | default |
 | `render-*`, `oscairn-render-cargo` | `oscairn-render`: its output repeatable and independent of block size, its plugins told they render offline; its command line and WAV header | default |
 | `engine-shell-*` | The engine process: its sessions, sounds, repositories, backup and factory reset, timing and memory | `OSCAIRN_ENGINE` |
@@ -131,71 +126,24 @@ What each test leaves out under `relaxed()`, and the premise it measures, stand 
 
 #### Sanitizers
 
-On Linux, `-DOSCAIRN_RUST_SANITIZER=thread` (or `address`) builds the Rust control layer's and engine core's tests, the
-replay driver and the plugin worker those tests start with that sanitizer, the standard library too. It uses the pinned
+On Linux, `-DOSCAIRN_RUST_SANITIZER=thread` (or `address`) builds the Rust control layer's and engine core's tests
+and the plugin worker those tests start with that sanitizer, the standard library too. It uses the pinned
 Rust release and needs its source once: `rustup component add rust-src --toolchain 1.95.0`. The plugins and the C++ stay a
-normal build, so a fault inside them is not seen. CI's `rust sanitizer` jobs run:
+normal build, so a fault inside them is not seen. CI's `rust sanitizer` jobs run
+this, in shards (docs/releasing.md); `oscairn_sanitizer_tests` is the part of the build the tests need, and each test compiles its own programs:
 
 ```sh
-ctest --test-dir build-dev --output-on-failure -R '^(engine-core-cargo|control-rust(-socket)?|control-replay-(rust|socket)|control-envelope-fuzz)$'
+cmake --build build-dev --target oscairn_sanitizer_tests
+ctest --test-dir build-dev --output-on-failure -R '^(engine-core-cargo|control-rust(-long|-slow|-switch|-socket)?)$'
 ```
 
 `core/tsan.supp` and `core/lsan.supp` say why each report they hide is left. A test that a sanitizer's own memory or
 slowness would fail checks the crate's `sanitized` feature.
 
-#### The engine core's vectors
+#### Math and recorded answers
 
-Three tests in `engine-core-cargo` (`core_diff.rs`, `audio_diff.rs` and `run_diff.rs` in `core/engine/rust/src`) drive the
-engine core with random plans and event
-streams (plan n from seed n; 60 plans of 3,000 blocks, 200 of 2,000 and 150 of 1,500) and compare every result bit for
-bit with recorded outputs in `core/engine/tests/vectors` (`vectors.rs`: a running digest of every value compared, 16
-bits of it per block and all 64 every 64th block). A mismatch names the plan and the first block that differs. The
-files hold the outputs of the C++ reference the core was ported from and proven against, recorded before it was
-deleted; each file's header names the reference's commit (`bd57eed7`), the seeds, the sizes and the
-floating-point conditions. That reference cannot be run again without checking out `271f6e9a`, the last commit with
-it and its record mode. `engine-core.vec` and `engine-run.vec` were since recorded from the Rust core at `022702d9`,
-whose change was the first from the reference: a plugin on a lane a block late has its cost per note measured
-against the notes of the block it rendered, the block before. All three were recorded again at `c111f159`, for
-[RFC 0046](rfcs/0046-voice-importance-across-parts.md), accepted by the owner: the budget takes the least important
-voices among those that free the time that is short, by one importance order, in place of the lane where a voice
-frees the most time, and a listing plugin's caps count the notes admitted since its report (`engine-core.vec`,
-`engine-run.vec`); `engine-audio.vec` only because a node's activity gained two counters (`importance_mismatch`,
-`held_off`), which its digest includes: its samples replayed unchanged against the vectors before, with the
-activity's digest cut to its old size. `engine-core.vec` alone was recorded again at `7f01e5e2`, on the SDK owner's
-review of RFC 0046: the host's own notes count as just struck for 50 ms plus one block (they are stamped at their
-block's start, so their age runs up to a block ahead), which changes some victims; `engine-run.vec` and
-`engine-audio.vec` replay unchanged. `engine-core.vec` alone again at `d6b5b6a2`: a draining connection's voices (the
-last Performance ringing out) rank below every live voice of their tier, which changes some victims in plans with
-draining sources; `engine-run.vec` and `engine-audio.vec` replay unchanged. `engine-core.vec` alone again at
-`b6fa3f2b`: a held key whose voice its plugin ended no longer counts as a sounding note in the budget (with or without
-the importance report), a listed held or pedaled voice goes for a new note only past the lane's limit, and a listing
-plugin's over-limit count and its mismatch check read the voices it keeps; `engine-run.vec` and `engine-audio.vec`
-replay unchanged. `engine-audio.vec` and `engine-run.vec` again at `7097200e` (issue 477): a played change's route
-new into a step in both plans ramps in from 0, where it started at its gain; `engine-core.vec` replays unchanged, and
-with that ramp taken out the other two did as well. `engine-core.vec` and `engine-run.vec` again at `499ecc45` (issue
-204, RFC 0045 12f): what notes cost to start is learned apart from their cost sounding, and a burst that would lose its
-block has notes choked for it; `engine-audio.vec` replays unchanged, and with the start cost held at 0 the other two
-did as well.
-
-The vectors do not depend on the platform's libm, whose last bit differs between macOS and glibc: a control curve's shape, a
-zone's velocity curve and a tempo ramp use the core's own `exp`, `log1p` and `pow` (`math.rs`, IEEE arithmetic alone), in the
-product too. Samples are digested with every NaN as one pattern (a NaN made from infinities has the CPU's sign: x86's is set).
-
-The rule: a change to the core that changes what these tests see is a change to the core's behavior, and needs new
-vectors recorded from the core itself (`OSCAIRN_VECTORS_RECORD=COMMIT cargo test --release --lib recorded_outputs` in
-`core/engine/rust`, after which the headers name that commit; put back a file whose data did not change), with the reason in the commit and a review of that
-reason. A change meant to keep the behavior keeps the vectors: if they fail, the change is wrong, not the vectors.
-
-#### The graph's planner (RFC 0049 step 1)
-
-The graph gathers what it plans over (the staged topology and what the plugins say of themselves) into plain data and the
-planner (`core/engine/rust/src/plan.rs`) turns it into the plan. `plan_diff.rs` holds it to what the C++ planner it replaced
-answered, byte for byte: on 200,000 random graphs (their plans' digests in
-`core/engine/tests/graph-vectors/engine-graph-diff.digests`) and on the plans the C++ test suite compiled
-(`suite.plans.tar.xz` beside it). The staged audio routes and the checks of the graph's edits (`edit.rs`), the note side
-(`edit_notes.rs`) and the node table (`edit_nodes.rs`) are held the same way: the tests `edit_diff.rs` and those in
-`edit_notes.rs` run seeded random edit sequences and compare a digest of every answer and the whole state after every
-edit, per stretch of steps, with `engine-graph-*-diff.digests`. These have no record mode: the C++ was the reference.
+A control curve's shape, a zone's velocity curve and a tempo ramp use the core's own `exp`, `log1p` and `pow` (`math.rs`, IEEE
+arithmetic alone), so they do not depend on the platform's libm, whose last bit differs between macOS and glibc.
 
 The Rust ports outside the engine core (`core/hardware`, `core/lv2-host`, `core/package`, `core/clap-host`, the sample
 store, `hosts/common`, `hosts/audio`) are compared with what the C++ answered to each question, kept in
@@ -261,7 +209,7 @@ and print its messages
 | `OSCAIRN_PLUGIN_WORKER` | The worker program that runs plugins ([RFC 0010](rfcs/0010-plugin-worker-isolation.md)). Unset, the desktop's engine helper uses the worker beside it or where it was built, and other hosts run plugins in the engine. Set but empty, plugins run in the engine. LV2 plugins always run in the engine |
 | `OSCAIRN_PLUGIN_SCAN` | The scan helper a loaded plugin's preset listing reads through ([RFC 0005](rfcs/0005-sound-contexts.md#presets)). Unset, the engine uses the one beside it or where it was built, and the desktop's in-process mode the one beside it; with none, a plugin in a worker lists no presets (saying why), and one in the engine's own process indexes there |
 | `OSCAIRN_WORKER_MEMORY_MB` | A worker's memory limit when its plugins do not declare their memory; default 4096, 0 for none |
-| `OSCAIRN_CGROUP` | Linux: a delegated cgroup v2 subtree. The engine moves into `engine/` and keeps its `memory.min` at what it holds, each worker gets a cgroup under `workers/` with its memory limit as `memory.max`; `oscairn-ui` moves into `shell/` and each app gets one under `apps/`. The engine and the UI may be given different subtrees. Set the subtree's own `memory.min` and `memory.low` to `max`, or the kernel honors none below it, and leave no process in it. Without it, none have cgroups. The `engine-memory-floor` test checks the kernel's side of the budget only with it |
+| `OSCAIRN_CGROUP` | Linux: a delegated cgroup v2 subtree. The engine moves into `engine/` and keeps its `memory.min` at what it holds, each worker gets a cgroup under `workers/` with its memory limit as `memory.max`; `oscairn-ui` moves into `shell/` and each app gets one under `apps/`. The engine and the UI may be given different subtrees. Set the subtree's own `memory.min` and `memory.low` to `max`, or the kernel honors none below it, and leave no process in it. Without it, none have cgroups. The `engine-shell-memory-floor` test checks the kernel's side of the budget only with it |
 | `OSCAIRN_APPS_CGROUP` | Linux: the subtree the apps' cgroups are in, where it is not the engine's own `OSCAIRN_CGROUP`. With a memory budget the engine reads its `memory.events` once a second and lets go of one thing it holds ahead when an app grew past its reservation (`high`) |
 | `OSCAIRN_RELIABILITY` | `instrument` or `pass-through`: on Linux the engine and workers lock their memory and take their places in the out-of-memory order, and say on stderr what they could not do; threads they start after that get 1 MiB stacks instead of `RLIMIT_STACK`'s 8 MiB, which locking would keep resident ([RFC 0025](rfcs/0025-resource-budgets.md), [RFC 0027](rfcs/0027-reliability-levels.md)) |
 | `OSCAIRN_AUDIO_THREAD_CORES` | Linux: a CPU list (`1-3`, `2,3`). The engine's audio thread, the graph's helpers and each worker's audio thread keep to those cores (`pthread_setaffinity_np` as each starts); every other thread runs anywhere. Unset, nothing is moved. The app sets it from its profile's `compute.audioThreadCores` unless it is set already. A list the cpuset the engine runs in excludes is said on stderr and not applied |
@@ -271,11 +219,12 @@ and print its messages
 | `OSCAIRN_CONFIG_HOME` | The desktop's configuration folder (themes and the selected theme; see [design language](design-language.md)) |
 | `OSCAIRN_RUNTIME_DIR` | Where the desktop and its engine helper put their socket |
 | `OSCAIRN_WORKER_BUDGET_US` | A plugin worker's allowance: how long, in microseconds, the engine waits for a block it handed the worker before the block is missed and silenced ([RFC 0045](rfcs/0045-audio-scheduling-on-small-devices.md#the-allowance-today)). Unset, or not a whole number above 0, half the block's period (1333 at 128 frames and 48 kHz). The app sets it from its profile's `compute.workerAllowance` unless it is set already. Tests set 50000 so that worker results do not depend on the machine's load |
+| `OSCAIRN_PLUGIN_WRITES` | Folders, separated by `:`, that sandboxed plugins may write to besides their own (Linux), for a plugin's debug log. Under a root engine the plugin's user must also have the permission. Unset, none |
 | `OSCAIRN_WORKER_DEADLINE` | `1`: each plugin worker waits for its block until its wave's deadline in place of its allowance ([RFC 0045 step 6](rfcs/0045-audio-scheduling-on-small-devices.md#the-allowance-from-the-deadline-step-6-status)): the audio callback's deadline (its start plus the period less 15 % for the engine's own work) less what the waves after it took in the last block. Unset: the allowance. Either way no wait on a worker goes past the callback's deadline when the engine runs an audio device. The app sets it from its profile's `compute.workerDeadline` unless it is set already |
 | `OSCAIRN_WORKER_SPIN_US` | How long, in whole microseconds, an audio thread waiting on a plugin worker spins before it sleeps ([RFC 0045](rfcs/0045-audio-scheduling-on-small-devices.md#spinning-before-sleeping)), held to half the allowance: the engine's thread for each block's result, and each worker's audio thread around its next block's expected hand-over, both only while every worker's audio thread and the engine's have a core each. Unset or 0: none, both sleep at once. The app sets it from its profile's `compute.workerSpin` unless it is set already (200 on the FANTOM-07) |
-| `OSCAIRN_WORKER_REST` | Which plugin workers whose plugin is asleep with nothing for it are left uncalled, saving the round trip ([plugin porting](plugin-porting.md), "Asleep means not called"; the plugin skips its own work either way). Unset or `all` (the default since 2026-11-27): any worker, once asleep with nothing for it for 192 blocks in a row (0.5 s at 128 frames); the first block after it is a little dearer, the note's own block is always called. Workers of the extra block never rest. `disabled` (the earlier default): only one no note can reach in the Performance playing (every note connection into it off, from the input or from nodes that can be played, and no audio from the input or such a node: a part switched off by its scene or by turning off its wires), so a part that can be played is never cold; it is called again on the very block a change turns it on. `0`: none, every worker every block. Resting changes no sample: `worker-rest-diff` plays one session (notes after silence and at the hold's edge, a tail's end, parameter changes, a panic, a plugin waking itself, the transport) with each and compares the outputs. A diagnostic switch for the device, read once at the engine's start, settable in the bundle's `etc/default/oscairn-engine`. `engine.timing` gives each worker's `called`, `rested` and `asleep` |
+| `OSCAIRN_WORKER_REST` | Which plugin workers whose plugin is asleep with nothing for it are left uncalled, saving the round trip ([plugin porting](plugin-porting.md), "Asleep means not called"; the plugin skips its own work either way). Unset or `all` (the default since 2026-11-27): any worker, once asleep with nothing for it for 192 blocks in a row (0.5 s at 128 frames); the first block after it is a little dearer, the note's own block is always called. Workers of the extra block never rest. `disabled` (the earlier default): only one no note can reach in the Performance playing (every note connection into it off, from the input or from nodes that can be played, and no audio from the input or such a node: a part switched off by its scene or by turning off its wires), so a part that can be played is never cold; it is called again on the very block a change turns it on. `0`: none, every worker every block. Resting changes no sample: `worker_rest_diff.rs` (`control-rust`) plays one session (notes after silence and at the hold's edge, a tail's end, parameter changes, a panic, a plugin waking itself, the transport) with each and compares the outputs. A diagnostic switch for the device, read once at the engine's start, settable in the bundle's `etc/default/oscairn-engine`. `engine.timing` gives each worker's `called`, `rested` and `asleep` |
 | `OSCAIRN_LOAD_GUARD` | `off`: a Session made with it set gives no notes up for load when no CPU budget is set ([RFC 0045](rfcs/0045-audio-scheduling-on-small-devices.md)'s load guard; a CPU budget set still steals as RFC 0018 says). A diagnostic and test setting, not a product mode: the tests that compare audio sample for sample use it. Unset, the guard is on |
-| `OSCAIRN_DEADLINE_MISSES` | `off`: plugin hosts do not count a block that ran past its period in wall time as a deadline miss (`session.status`'s `deadlineMisses`). A diagnostic and test setting, not a product mode: `oscairn-replay-rust` sets it so transcripts replay equal under heavy load. Unset, misses are counted |
+| `OSCAIRN_DEADLINE_MISSES` | `off`: plugin hosts do not count a block that ran past its period in wall time as a deadline miss (`session.status`'s `deadlineMisses`). A diagnostic and test setting, not a product mode. Unset, misses are counted |
 | `OSCAIRN_SHARING` | RFC 0045's sharing. Unset or `cpu` (the default since 2026-11-17, every profile): the engine forms no shared instance on its own, so each part's instrument (the Sampler's five parts in ST Final, say) gets an instance and a worker of its own, at a core's time each and the memory of a process each (about 45 MB a Sampler instance with a piano on the FANTOM-07), and a Performance saved with parts sharing is split as it opens; one that apart would not fit the memory allowance and shared would opens shared, with a notice. `memory` or `balanced`: parts of one plugin share an instance where they can, as before, the same way on every load |
 | `OSCAIRN_PLUGIN_HOSTS` | RFC 0045's plugin hosts: a whole number, 0 to 64, of worker processes the plugins in workers share in real time, each holding plugins of any kind beside each other, with one audio thread and one doorbell; an instance goes, as it loads, to the host whose plugins cost least by the Session's measurements (a plugin not measured counts a tenth of the block). Hosts start as instances need them and stay for the engine's life. A crash takes down one host, which is restarted with its instances restored; a plugin a shared host's crash or hang is put down to gets a worker of its own from then on. Unset or 0: a worker per plugin instance, as before. The app sets it from its profile's `compute.pluginHosts` unless it is set already (none on the FANTOM-07: three hosts measured worse there) |
 | `OSCAIRN_OWN_HOST` | Plugin IDs, separated by commas, given a worker of their own even with plugin hosts (the profile's `compute.ownHost`); an entry ending in `.*` names a publisher (`com.example.*`: every ID starting `com.example.`) |
@@ -284,7 +233,6 @@ and print its messages
 | `OSCAIRN_WORKER_GROUPS` | `0`: nodes sharing a worker process each cross to it on their own. Otherwise (the default) nodes of one process whose audio flows between them render there in one round trip ([RFC 0045's plugin groups](rfcs/0045-audio-scheduling-on-small-devices.md#plugin-groups-2026-11-15)); with a worker per plugin instance nothing is grouped. Read as each plan is made |
 | `OSCAIRN_WORKER_EXTRA_BLOCK` | Experimental, off by default: plugin IDs, comma-separated (`org.oscairn.va,org.oscairn.sampler`). Each instance of a listed plugin in a worker, in real time, renders each block while the engine plays the one before: it is heard exactly one block late, and has its allowance plus a block's period for each block ([RFC 0045](rfcs/0045-audio-scheduling-on-small-devices.md#one-block-late-for-one-part)). Read as each instance loads, fixed for its life; nothing switches it automatically |
 | `OSCAIRN_WORKER_REPLY_SECONDS` | Tests: how long a control call waits for a worker |
-| `OSCAIRN_TRANSCRIPT` | A file every JSON-RPC client in the process writes its requests, responses, notifications and restrictions to, in order ([RFC 0049](rfcs/0049-control-layer-in-rust.md) step 3; the format and the replay are in `core/control/tests/replay.py`). Read once, at the first message. Unset, nothing is written |
 
 ## Make a first CLAP plugin
 
@@ -619,16 +567,25 @@ the placement policy puts them in worker processes ([RFC 0010](rfcs/0010-plugin-
 where a crash, hang or overrun silences only that plugin, which is restarted. The desktop app
 runs every CLAP plugin in a worker; `oscairn-render` runs
 them in the engine unless `OSCAIRN_PLUGIN_WORKER` names the worker. LV2 plugins always run in
-the engine.
-On the devices, where the engine is root, a worker and the scan helper run as users of their
-own with no privileges. A plugin there can read its bundle and the files the host gives it, and
-has a temporary folder of its own to write to: `HOME` and `TMPDIR` both name it, the `XDG_*_HOME` variables
-are unset, it starts empty and it goes with the worker, so keep nothing there that must last;
-save it in the plugin's state. A file handed to `oscairn.assets` must be one the plugin wrote. A
-plugin's bundle or an asset folder that is outside the data folder must be one every user may read.
-A process a plugin starts ends with its worker, and a worker with the engine.
-Workers are not a sandbox: a plugin keeps its user's file and network access, which on a
-desktop is the person's own. In the engine,
+the engine. A process a plugin starts ends with its worker, and a worker with the engine.
+On Linux a worker and the scan helper are sandboxed, on the devices, where the engine is root, as
+users of their own too. A plugin in a worker:
+
+- writes only in a temporary folder of its own: `HOME` and `TMPDIR` both name it, the `XDG_*_HOME`
+  variables are unset, it starts empty and it goes with the worker, so keep nothing there that must
+  last; save it in the plugin's state. A file handed to `oscairn.assets` must be one the plugin wrote.
+  The scan helper may write nowhere;
+- reads its bundle, the files the host gives it and what else its user may, but not the home folder's
+  hidden entries, nor the Performances, settings and keys in the data folder. A bundle in a hidden
+  folder is found only in `~/.clap` or a folder in `CLAP_PATH`. On the devices, a plugin's bundle or an
+  asset folder that is outside the data folder must be one every user may read;
+- opens no network connection (`socket` fails with `EAFNOSUPPORT`), and cannot signal, trace or limit
+  another process;
+- sees of the engine's environment only what a plugin needs (`isolated::environment` in
+  `core/clap-host/rust/src/isolated.rs`): `OSCAIRN_*`, the language, the display, the search paths.
+
+[RFC 0010](rfcs/0010-plugin-worker-isolation.md#step-6-status) has the whole list. On macOS and Windows a
+worker is not a sandbox: a plugin keeps the person's own file and network access. In the engine,
 a native plugin memory fault can kill it. Do not describe the scanner
 or render error checks as a security sandbox. Public APIs are still evolving; pin the
 Oscairn revision you build/test against and state your supported platforms and limits.

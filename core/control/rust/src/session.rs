@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! The Session (RFC 0049 step 4), grown section by section and proven on the transcripts against the C++ `Session`
+//! The Session (RFC 0049 step 4), grown section by section from the C++ `Session`
 //! it replaced. This file holds the graph (oscairn_engine_core::graph), its nodes, the user
 //! wires an engine starts with, the musical transport, the note queue and `process()`.
 //!
@@ -32,6 +32,7 @@ mod export;
 mod hosts;
 mod install_undo;
 mod item_choice;
+mod link;
 mod meters;
 pub use meters::{PartMeter, WireMeter};
 pub mod timing;
@@ -46,6 +47,7 @@ pub use hosts::{
 };
 mod packages_read;
 mod packages_uninstall;
+mod part_boxes;
 mod parts;
 pub(crate) mod performance;
 mod plugins;
@@ -105,12 +107,14 @@ pub use packages_install::{
 pub use packages_lookup::{Candidate, Found, LookedIn, Lookup, WantedPlugin, MAX_WANTED};
 pub use packages_read::{InstalledPackage, PackageDependent, PackagePart, PackagePartInfo, PackageRemoval, Preinstall, PreinstalledPackage};
 pub use packages_uninstall::{Archive, ArchiveItem, Signer};
+pub use part_boxes::Boxes;
 pub use parts::{
-    functions_from, pedals_from, pedals_json, resolve_devices, ChainPlace, DeviceRule, EndpointKind, InputKind, Lane, MidiEndpoint, MusicalKey, NoteZone, Part, PartInput, PartMidiOut, PartSource, Send,
-    Split, SplitKind, DEVICE_MATCHES, DEVICE_RULE_KINDS, PAD_SCALES, SPLIT_MARK,
+    functions_from, nonzero, pedals_from, pedals_json, resolve_devices, ChainPlace, DeviceRule, EndpointKind, InputKind, Lane, MidiEndpoint, MusicalKey, NoteZone, Part, PartInput, PartMidiOut, PartSource, Send,
+    Group, Split, SplitKind, DEVICE_MATCHES, DEVICE_RULE_KINDS, PAD_SCALES, SPLIT_MARK,
 };
 pub(crate) use library::asset_items_of;
 pub use library::{AssetItems, LibraryError, LibraryQueryItem, LibraryQueryResult, LibraryType};
+pub use performance::{BlockEntry, BlockPlace, ImportedBlock, NewBlock};
 pub use performance::{info_span, numeric, sha256_file, Imported, ItemDependency, Loading, LockEntry, Missing, Origin, PartEntry, PerformanceContents, PerformanceInfo, SceneEntry, SoundSaved};
 pub use plugins::{InstalledPlugin, KeptBy, UnusedPlugin};
 pub use recording::{Overrun, RecordError, RecordFrom, RecordTap, RecordUntil, RecordWhen, Take, TapKind};
@@ -366,6 +370,7 @@ struct Shared {
     ramp_length: AtomicF64,
     ramp_curve: AtomicU8,
     clock_source: AtomicU8,
+    link: Arc<crate::link::Clock>,
     status_playing: AtomicBool,
     status_tempo: AtomicF64,
     status_beat: AtomicF64,
@@ -389,6 +394,7 @@ struct Shared {
     input_controls: AtomicBool,
     clock_ports: AtomicU64,
     ignored_sources: AtomicU64,
+    gone_sources: AtomicU64, // inputs that went away, which the next block takes: their wheels go back to rest
     // The keys held on each source (Session::heldKeys_), two words a source: the audio thread's holdKeys writes them.
     held_keys: [AtomicU64; MAX_SOURCES * 2],
     /// Each source's pedals down (CC 64, 66, 67), a bit a channel: what a source that goes away is made to let go.
@@ -447,6 +453,14 @@ fn all_notes_off(s: &Shared) {
     s.all_off.store(true, Relaxed);
     s.panic.store(true, Release);
     s.end_ringing.store(true, Release);
+}
+
+/// Atomic flags only: a controller's button plays it at once.
+fn set_playing(s: &Shared, playing: bool) {
+    s.playing.store(playing, SeqCst);
+    if !playing {
+        s.stopped.store(true, Release);
+    }
 }
 
 fn curve_number(c: TempoCurve) -> u8 {
@@ -699,6 +713,7 @@ pub struct Session {
     clock_outputs: Vec<DeviceRule>,
     /// Whether the panel's TEMPO lamp was last set lit; none before the first service.
     tempo_lamp: Option<bool>,
+    link: link::State,
     // Each node's stored mode when off (graph.offMode, issue 477); absent: the default where it is placed (off_mode).
     off_modes: BTreeMap<u32, OffMode>,
     // Plugins switched off (graph.enable, scenes), and those of them that have rung out since (Session::disabled_,
@@ -804,6 +819,8 @@ pub struct SessionAudio {
     max_frames: u32,
     following: ClockSource,
     following_tempo: f64,
+    link: crate::link::Follower,
+    heard_at: i64,
     ramp_taken: u32,
     merged: Box<[Event]>,
     merged_sources: Box<[u8]>,
@@ -818,6 +835,7 @@ pub struct SessionAudio {
     clock_playing: bool,
     clock_end: f64,
     next_pulse: i64,
+    clock_waiting: u64, // the outputs to start at the next sixteenth
 }
 
 /// Session::MidiClockEvent: a MIDI clock message from the preceding interval, at its absolute sample.
@@ -940,6 +958,7 @@ impl Session {
             ramp_length: AtomicF64::new(0.0),
             ramp_curve: AtomicU8::new(0),
             clock_source: AtomicU8::new(0),
+            link: Arc::default(),
             status_playing: AtomicBool::new(false),
             status_tempo: AtomicF64::new(120.0),
             status_beat: AtomicF64::new(0.0),
@@ -960,6 +979,7 @@ impl Session {
             input_controls: AtomicBool::new(true),
             clock_ports: AtomicU64::new(0),
             ignored_sources: AtomicU64::new(0),
+            gone_sources: AtomicU64::new(0),
             held_keys: std::array::from_fn(|_| AtomicU64::new(0)),
             held_pedals: std::array::from_fn(|_| AtomicU64::new(0)),
             timing: Arc::new(workers::CallbackTiming::default()),
@@ -977,6 +997,8 @@ impl Session {
             max_frames: frames,
             following: ClockSource::Internal,
             following_tempo: 120.0,
+            link: crate::link::Follower::new(shared.link.clone()),
+            heard_at: 0,
             ramp_taken: 0,
             merged: vec![Event::default(); capacity].into_boxed_slice(),
             merged_sources: vec![0; capacity].into_boxed_slice(),
@@ -988,6 +1010,7 @@ impl Session {
             clock_playing: false,
             clock_end: 0.0,
             next_pulse: 0,
+            clock_waiting: 0,
         };
         let mut session = Session {
             rate,
@@ -1033,6 +1056,7 @@ impl Session {
             host_ignored: Vec::new(),
             clock_outputs: Vec::new(),
             tempo_lamp: None,
+            link: link::State::default(),
             off_modes: BTreeMap::new(),
             disabled: BTreeSet::new(),
             rung_out: BTreeSet::new(),
@@ -1131,7 +1155,7 @@ impl Session {
         }
         let Some(at) = performance::weakly_canonical(std::path::Path::new(path)) else { return false; };
         let Some(home) = self.library.as_ref().map(|l| l.home().to_path_buf()).or_else(|| crate::files::data_home().ok()) else { return false; };
-        for root in [home.join("Performances"), home.join("Libraries")] {
+        for root in [home.join("Performances"), home.join("Sounds"), home.join("Libraries")] {
             let Some(root) = performance::weakly_canonical(&root) else { continue; };
             if at != root && at.strip_prefix(&root).is_ok() {
                 return true;
@@ -1227,8 +1251,13 @@ impl Session {
             return Err(oscairn_clap_host::Failure::runtime("Parameter edits are still pending; retry state export after processing"));
         }
         let host = self.graph.node(node).ok_or_else(|| oscairn_clap_host::Failure::invalid(format!("no node {node}")))?.host.clone();
-        host.save_state(directory)?;
-        crate::files::versions::sync_tree(std::path::Path::new(directory)); // before the client hears it is saved
+        // Saved in a folder beside it, on the drive before it takes its name.
+        let bundle = oscairn_clap_host::state::Bundle::new(directory)?;
+        let whole = bundle.temporary.join("whole");
+        host.save_state(&whole.to_string_lossy())?;
+        crate::files::versions::sync_tree(&whole);
+        bundle.publish_folder(&whole)?;
+        crate::files::versions::sync_path(std::path::Path::new(directory).parent().unwrap_or(std::path::Path::new("")));
         Ok(())
     }
 
@@ -1265,6 +1294,11 @@ impl Session {
     /// Session::dropNode: the node out of the graph and everything kept of it.
     fn drop_node(&mut self, node: u32) {
         self.graph.remove(node);
+        self.budget.loaded_bytes.remove(&node);
+        self.forget_node(node);
+    }
+    /// Everything kept of a node but its place in the graph and its memory, which one ringing out still has.
+    fn forget_node(&mut self, node: u32) {
         self.nodes.remove(&node);
         self.roles.remove(&node);
         self.off_modes.remove(&node);
@@ -1274,7 +1308,6 @@ impl Session {
         self.modes.retain(|(n, _), _| *n != node);
         self.disabled.remove(&node);
         self.rung_out.remove(&node);
-        self.budget.loaded_bytes.remove(&node);
         self.output_drops.remove(&node);
         self.parameter_revisions.remove(&node);
         self.value_revisions.remove(&node);
@@ -1288,7 +1321,11 @@ impl Session {
     /// Session::editWires: an edit of the parts and wires compiled into the graph; one that fails leaves them as they were.
     fn edit_wires<T>(&mut self, edit: impl FnOnce(&mut Session) -> Result<T, String>) -> Result<T, String> {
         let (parts, wires) = (self.parts.clone(), self.wires.clone());
-        match edit(self).and_then(|t| self.sync_wires().map(|()| t)) {
+        let edited = edit(self).and_then(|t| {
+            parts::fit_groups(&mut self.parts, &self.controls.list);
+            self.sync_wires().map(|()| t)
+        });
+        match edited {
             Ok(t) => Ok(t),
             Err(e) => {
                 (self.parts, self.wires) = (parts, wires);
@@ -1747,6 +1784,7 @@ impl Session {
         self.graph.service();
         self.service_recording();
         self.service_tempo_lamp();
+        self.tend_link();
         self.tend_performance(); // instances kept warm, the last Performance ringing out, its sounds beside
         self.tend_residents();
         self.guard_load();
@@ -1757,6 +1795,7 @@ impl Session {
         let nodes: Vec<u32> = self.nodes.keys().copied().collect();
         for node in nodes {
             let Some(host) = self.graph.node(node).map(|n| n.host.clone()) else { continue };
+            self.open_modes(node);
             // A plugin whose worker restarted and refused the state it was given back is left a silent failed part (it gives up
             // after a few restarts): said once, as the engine says it at an open (oscairn#331).
             let fail = host.failure();
@@ -2125,10 +2164,8 @@ impl Session {
     }
     /// A stop also ends what note effects hold (stop_note_effects), whether or not the transport was playing.
     pub fn set_playing(&mut self, playing: bool) {
-        self.shared.playing.store(playing, SeqCst);
-        if !playing {
-            self.shared.stopped.store(true, Release);
-        }
+        set_playing(&self.shared, playing);
+        self.tell_link(playing);
     }
     pub fn set_clock_source(&mut self, source: ClockSource) {
         self.shared.clock_source.store(u8::from(source == ClockSource::MidiClock), SeqCst);
@@ -2653,6 +2690,11 @@ impl SessionAudio {
         }
     }
 
+    /// Whether the MIDI input numbered `source` is ignored: its clock is the host's to leave out, as clocks name no source.
+    pub fn ignores(&self, source: u8) -> bool {
+        source < 64 && self.shared.ignored_sources.load(Acquire) >> source & 1 != 0
+    }
+
     /// Session::process for the graph's outputs alone, with no audio inputs, events from outside or MIDI clock.
     pub fn process(&mut self, outputs: &[*mut f32], frames: u32) -> bool {
         let start = timing::now();
@@ -2715,6 +2757,9 @@ impl SessionAudio {
         if source == ClockSource::MidiClock {
             for e in clocks {
                 self.transport.midi_clock(e.status, e.sample_time, e.song_position);
+                if matches!(e.status, 0xFA..=0xFC) {
+                    s.stopped.store(e.status == 0xFC, Release); // as a followed host's (follow_host)
+                }
             }
             // The ramp is off under MIDI clock: its tempo applies at once on the way back.
             let seq = s.ramp_seq.load(Acquire);
@@ -2744,6 +2789,8 @@ impl SessionAudio {
             }
             self.transport.set_playing(s.playing.load(Relaxed));
         }
+        // A Link session's tempo and bars, over the internal tempo (a ramp's target applies at once).
+        self.link.block(&mut self.transport, source == ClockSource::Internal, std::mem::take(&mut self.heard_at), frames);
         // The queued notes. The overflow flag is taken before the queue's head, so the burst dropped holds every note
         // published before it. After a lost one, or a panic: the burst is dropped and the graph input's destinations
         // released (Graph::panicInput); a panic resets every plugin that takes notes too (Graph::panicNotes).
@@ -2776,6 +2823,7 @@ impl SessionAudio {
             }
         }
         s.note_tail.store(tail, Release);
+        self.graph.sources_gone(s.gone_sources.swap(0, AcqRel));
         let ignored = s.ignored_sources.load(Acquire);
         for (i, event) in events.iter().enumerate() {
             let source = sources.get(i).copied().unwrap_or(UNTAGGED_SOURCE);
@@ -2842,6 +2890,11 @@ impl SessionAudio {
         ok
     }
 
+    /// When the next block is heard, in `steady_ns`'s time, for an Ableton Link session to be followed to it (audio thread).
+    pub fn set_heard_at(&mut self, ns: i64) {
+        self.heard_at = ns;
+    }
+
     /// A DAW's reset (audio thread): as `Session::all_notes_off`, and the effects' tails cut too. The next block does it,
     /// and the notes that come in that block are dropped with the rest.
     pub fn reset(&mut self) {
@@ -2857,8 +2910,10 @@ impl SessionAudio {
     /// Session::midiOutput (audio thread, after process): the block's MIDI for hardware outputs in time order; each
     /// message's ports are the output numbers in the session status's midiOutputs, a bit each.
     /// A block that ended part-way (a panic caught at the seam): silence in `outputs` for `frames` and no MIDI out, never
-    /// what the last block left there, as a block refused for its arguments.
+    /// what the last block left there, as a block refused for its arguments. The notes it was given may have reached some
+    /// plugins and not others, a note off among them: the next block lets go of everything, as `all_notes_off`.
     pub fn fail_block(&mut self, outputs: &[*mut f32], frames: u32) {
+        all_notes_off(&self.shared);
         self.graph.silence(outputs, frames);
         self.midi_out_count = 0;
     }
@@ -2875,7 +2930,8 @@ impl SessionAudio {
     /// Session::clock (RFC 0012 step 2): clock out from this block's transport. While it plays, a clock at each 24th of
     /// a beat, at its sample; Start when it starts from the top, else Song Position and Continue; Stop when it stops; a
     /// jump while playing is Stop, Song Position and Continue. Nothing while stopped. An output chosen while playing
-    /// gets Song Position and Continue, one dropped gets Stop; the outputs already running get only clock.
+    /// gets Song Position and Continue, one dropped gets Stop; the outputs already running get only clock. Song Position
+    /// counts sixteenths and a device's next clock lands on it, so Continue waits for the sixteenth it names.
     fn clock(&mut self, t: &clap_sys::events::clap_event_transport, frames: u32) {
         let ports = self.shared.clock_ports.load(Acquire);
         let (out, count) = (&mut self.midi_out, &mut self.midi_out_count);
@@ -2893,6 +2949,7 @@ impl SessionAudio {
         let samples_per_beat = 60.0 * self.transport.sample_rate() / t.tempo;
         let running = if self.clock_playing { self.last_clock_ports } else { 0 };
         self.last_clock_ports = ports;
+        self.clock_waiting &= ports;
         if !playing {
             send(running, 0, 0xFC, 0, 0, 1);
             self.clock_playing = false;
@@ -2902,21 +2959,27 @@ impl SessionAudio {
         let kept = if jumped { ports & running } else { 0 };
         let (stop, start) = ((running & !ports) | kept, (ports & !running) | kept);
         send(stop, 0, 0xFC, 0, 0, 1);
-        if !jumped && beats < 1e-9 {
-            send(start, 0, 0xFA, 0, 0, 1);
-        } else if start != 0 {
-            let sixteenths = ((beats * 4.0 + 1e-9).floor() as i64).clamp(0, 16383) as u16;
-            send(start, 0, 0xF2, (sixteenths & 0x7F) as u8, (sixteenths >> 7) as u8, 3);
-            send(start, 0, 0xFB, 0, 0, 1);
-        }
         if !self.clock_playing || jumped {
-            self.next_pulse = (beats * 24.0 - 1e-6).ceil() as i64;
+            // A sixteenth's pulse just past is sent late, for a device to start on: a followed clock's first always is.
+            let pulse = (beats * 24.0 + 1e-6).floor() as i64;
+            self.next_pulse = if pulse.rem_euclid(6) == 0 { pulse } else { (beats * 24.0 - 1e-6).ceil() as i64 };
         }
+        let sixteenth = (self.next_pulse.max(0) + 5) / 6; // the first with its pulse still to come
+        if sixteenth > 0 || jumped {
+            let position = sixteenth.min(16383) as u16; // as far as Song Position goes
+            send(start, 0, 0xF2, (position & 0x7F) as u8, (position >> 7) as u8, 3);
+        }
+        self.clock_waiting |= start;
         self.clock_playing = true;
         self.clock_end = beats + f64::from(frames) / samples_per_beat;
         while (self.next_pulse as f64) / 24.0 < self.clock_end - 1e-9 {
             let at = ((self.next_pulse as f64 / 24.0 - beats).max(0.0) * samples_per_beat).round() as i64;
-            send(ports, at.min(i64::from(frames) - 1) as u32, 0xF8, 0, 0, 1);
+            let at = at.min(i64::from(frames) - 1) as u32;
+            if self.next_pulse >= 0 && self.next_pulse % 6 == 0 {
+                send(self.clock_waiting, at, if self.next_pulse == 0 && !jumped { 0xFA } else { 0xFB }, 0, 0, 1);
+                self.clock_waiting = 0;
+            }
+            send(ports, at, 0xF8, 0, 0, 1);
             self.next_pulse += 1;
         }
     }
@@ -2932,8 +2995,34 @@ mod tests {
         assert!(audio.process(&[left.as_mut_ptr(), right.as_mut_ptr()], 64));
     }
 
+    // #888: state.save's files are flushed in a folder beside the one asked for, which appears whole.
+    #[test]
+    fn a_saved_state_is_on_the_drive_before_it_takes_its_name() -> Result<(), String> {
+        let Some(synth) = std::env::var("OSCAIRN_TEST_PLUGIN").ok().filter(|p| !p.is_empty()) else {
+            eprintln!("OSCAIRN_TEST_PLUGIN not set: skipped");
+            return Ok(());
+        };
+        let temporary = std::env::temp_dir().canonicalize().map_err(|e| e.to_string())?; // as the save names it (macOS: /private/var)
+        let folder = temporary.join(format!("oscairn-state-flush-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&folder);
+        let mut session = Session::new(48000.0, 256)?;
+        let node = session.add("synth", &synth, "")?;
+        session.commit()?;
+        let to = folder.join("saved");
+        session.save_state(node, &to.to_string_lossy()).map_err(|f| f.message)?;
+        let flushed = crate::files::versions::flushed(&folder);
+        let state = flushed.iter().find(|p| p.ends_with("state.clap")).ok_or("the state is not flushed")?;
+        assert!(!state.starts_with(&to), "flushed before it has its name: {flushed:?}");
+        assert_eq!(flushed.last(), Some(&folder), "then its name");
+        assert!(to.join("state.clap").is_file());
+        assert_eq!(std::fs::read_dir(&folder).map_err(|e| e.to_string())?.count(), 1, "nothing else is left there");
+        assert!(session.save_state(node, &to.to_string_lossy()).is_err(), "never over a folder that is there");
+        let _ = std::fs::remove_dir_all(&folder);
+        Ok(())
+    }
+
     // A note lost to the full queue drops the burst and releases what the graph input holds (Graph::panicInput), as the
-    // C++ does: no transcript can fill the queue, which a client's notes reach one request at a time.
+    // C++ did.
     #[test]
     fn a_lost_note_releases_the_held_ones() -> Result<(), String> {
         let Some(synth) = std::env::var("OSCAIRN_TEST_PLUGIN").ok().filter(|p| !p.is_empty()) else {
@@ -3076,8 +3165,33 @@ mod tests {
         assert!(!stopped(&session), "it plays again before the tick");
     }
 
+    // A followed MIDI clock's Stop is the same stop, and its Start or Continue before the tick takes it back.
+    #[test]
+    fn a_midi_clocks_stop_ends_note_effects() {
+        let mut session = Session::new(48000.0, 64).unwrap();
+        let mut audio = session.take_audio().unwrap();
+        let clocks = |audio: &mut SessionAudio, statuses: &[u8]| {
+            let clocks: Vec<_> = statuses.iter().map(|&status| MidiClockEvent { status, sample_time: 0, song_position: 0 }).collect();
+            let (mut left, mut right) = ([0.0f32; 64], [0.0f32; 64]);
+            assert!(audio.process_with(&[], &[left.as_mut_ptr(), right.as_mut_ptr()], 64, &[], &clocks, &[]));
+        };
+        let stopped = |s: &Session| s.shared.stopped.load(SeqCst);
+        clocks(&mut audio, &[0xFC]);
+        assert!(!stopped(&session), "its own clock: another's Stop is nothing to it");
+        session.set_clock_source(ClockSource::MidiClock);
+        clocks(&mut audio, &[0xFA, 0xF8]);
+        assert!(!stopped(&session));
+        clocks(&mut audio, &[0xFC]);
+        assert!(stopped(&session));
+        session.service().unwrap();
+        clocks(&mut audio, &[0xF8]);
+        assert!(!stopped(&session), "taken once");
+        clocks(&mut audio, &[0xFC, 0xFB]);
+        assert!(!stopped(&session), "it plays on before the tick");
+    }
+
     // input.aftertouch channel: key pressure folds into its channel's, the highest key's, sent only on change
-    // (foldPressure). No transcript can send key pressure to the Rust Session yet, so this holds it to the C++'s rule.
+    // (foldPressure).
     #[test]
     fn key_pressure_folds_into_channel_pressure() {
         let (mut keys, mut sent) = ([[0u8; 128]; 16], [0u8; 16]);
@@ -3253,5 +3367,8 @@ mod tests {
         audio.fail_block(&outs, 256);
         assert!(left.iter().chain(&right).all(|&x| x == 0.0), "its outputs are silent");
         assert!(audio.midi_output().is_empty(), "with no MIDI out");
+        assert!(session.shared.panic.load(Relaxed) && session.shared.all_off.load(Relaxed), "the next block releases every note");
+        assert!(audio.process(&outs, 256), "and plays on");
+        assert!(!session.shared.panic.load(Relaxed), "once");
     }
 }

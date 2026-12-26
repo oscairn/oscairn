@@ -18,6 +18,7 @@ mod usb;
 #[path = "audio_host/usb/none.rs"]
 mod usb;
 
+pub use callback::contain_callback_panics;
 pub use devices::Backend;
 
 use crate::channel_map::{AudioConfiguration, AudioLayout, ChannelMap, ChannelMapError};
@@ -100,6 +101,7 @@ impl AudioEngine {
         let midi = Midi::new(player.shared.clone(), session.controller_midi_input(), surfaces.input(), readers::keyboard_inputs(&config), raw)?;
         devices.start().map_err(|e| format!("the audio device did not start: {e}"))?;
         devices.settle(&mut session);
+        session.open_link();
         let midi_generation = if midi_ports { devices.backend.midi_generation() } else { 0 };
         let devices = Arc::new(Mutex::new(devices));
 
@@ -176,6 +178,10 @@ impl AudioEngine {
             devices.service();
             devices.settle(&mut self.session);
         }
+        if let Some(at) = callback::callback_panic() {
+            let level = if std::env::var_os("OSCAIRN_LOG_DIR").is_some() { "<3>" } else { "" }; // an error to the log reader (RFC 0038)
+            eprintln!("{level}oscairn: an internal error in the audio callback at {at}: its block is silent and every note was let go; it plays on");
+        }
         self.moves.play(&mut self.session);
         let worked = self.session.service();
         self.contained(worked);
@@ -233,12 +239,16 @@ impl AudioEngine {
     }
 
     fn open_midi(&mut self) {
-        let (inputs, outputs) = {
+        let ((inputs, again), outputs) = {
             let devices = lock(&self.devices);
             let backend = self.midi_ports.then_some(&devices.backend);
             (self.midi.open_inputs(backend), self.midi.open_outputs(backend))
         };
         self.controllers.set_inputs(inputs.iter().map(|input| input.name.clone()).collect());
+        if !again.is_empty() {
+            // Gone and back: what the device held when it was pulled out is let go, as for one that stays away.
+            self.session.set_midi_inputs(inputs.iter().filter(|input| !again.contains(&input.source)).cloned().collect());
+        }
         self.session.set_midi_inputs(inputs);
         self.session.set_midi_outputs(outputs);
     }

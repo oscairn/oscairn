@@ -24,7 +24,7 @@ fn limit_memory() -> bool {
 }
 
 fn helper(binary: &Path, presets: bool) -> Result<ExitCode, String> {
-    if let Err(e) = isolated::drop_root_as_helper() {
+    if let Err(e) = isolated::sandbox_helper(&[binary]) {
         let _ = writeln!(std::io::stderr(), "{e}");
         return Ok(ExitCode::from(3));
     }

@@ -378,14 +378,85 @@
           },
           {
             "type": "object",
-            "description": "Panic: all notes off on every press, a button's or footswitch's, the Performance's own",
+            "description": "A part's send to a bus, the Performance's own",
+            "properties": {
+              "control": {
+                "$ref": "#/$defs/PhysicalControl"
+              },
+              "kind": {
+                "const": "sendLevel"
+              },
+              "id": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 4294967295,
+                "description": "The part"
+              },
+              "bus": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 4294967295,
+                "description": "The bus it sends to"
+              },
+              "part": {
+                "const": 0
+              },
+              "passes": {
+                "type": "boolean",
+                "description": "The control's own function (pitch bend, CC 1...) also reaches every part. Absent or false: this assignment replaces it"
+              }
+            },
+            "required": [
+              "control",
+              "kind",
+              "id",
+              "bus",
+              "part"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "description": "A plugin's bypass, the Performance's own: off at half the control's travel or more",
+            "properties": {
+              "control": {
+                "$ref": "#/$defs/PhysicalControl"
+              },
+              "kind": {
+                "const": "bypass"
+              },
+              "node": {
+                "$ref": "#/$defs/NodeKey"
+              },
+              "part": {
+                "const": 0
+              },
+              "passes": {
+                "type": "boolean",
+                "description": "The control's own function (pitch bend, CC 1...) also reaches every part. Absent or false: this assignment replaces it"
+              }
+            },
+            "required": [
+              "control",
+              "kind",
+              "node",
+              "part"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "description": "Panic (all notes off) or the transport (play or stop) on every press, a button's or footswitch's, the Performance's own",
             "properties": {
               "control": {
                 "type": "string",
                 "pattern": "^(button|footswitch):([1-9]|[1-9][0-9]|[1-9][0-9][0-9])$"
               },
               "kind": {
-                "const": "panic"
+                "enum": [
+                  "panic",
+                  "transport"
+                ]
               },
               "id": {
                 "const": 0
@@ -1025,7 +1096,8 @@
               },
               "additionalProperties": false,
               "description": "Whose pedals the part takes, per class (sustain CC 64, sostenuto CC 66, soft CC 67; pitchBend, modulation CC 1, breath CC 2, foot CC 4, expression CC 11, portamento CC 65, aftertouch: channel pressure): all, every connected device's whichever device its notes come from (the default, and a class left out); none; or own, only those of the devices it takes notes from"
-            }
+            },
+            "part": { "type": "integer", "minimum": 0, "maximum": 4294967295, "description": "Kind notes only: the part whose plugins send the notes (an arranger's, a sequencer's), instead of the graph's note input; 0 or left out: that input" }
           },
           "required": [
             "kind",
@@ -1052,6 +1124,50 @@
           "items": {
             "$ref": "#/$defs/Split"
           }
+        },
+        "groups": {
+          "type": "array",
+          "maxItems": 256,
+          "items": {
+            "type": "object",
+            "description": "Neighboring entries of one of the part's chains shown as one box, with knobs of its own: each one of the part's controls, by ID",
+            "properties": {
+              "id": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 4294967295
+              },
+              "name": {
+                "type": "string"
+              },
+              "entries": {
+                "type": "array",
+                "maxItems": 256,
+                "minItems": 1,
+                "uniqueItems": true,
+                "items": {
+                  "$ref": "#/$defs/ChainEntry"
+                }
+              },
+              "knobs": {
+                "type": "array",
+                "maxItems": 256,
+                "items": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 4294967295
+                }
+              }
+            },
+            "required": [
+              "id",
+              "name",
+              "entries",
+              "knobs"
+            ],
+            "additionalProperties": false
+          },
+          "description": "Absent: none"
         },
         "output": {
           "type": "integer",
@@ -1282,6 +1398,12 @@
           "type": "number",
           "minimum": 0,
           "maximum": 1
+        },
+        "ports": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 65535,
+          "description": "The note ports of the plugin the notes come from that the zone hears, a bit each, played on the first note port of the plugin they go to; 0 or left out: every port"
         }
       },
       "additionalProperties": false,

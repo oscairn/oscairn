@@ -5,6 +5,8 @@ version = "0.1.0"
 edition = "2021"
 license = "AGPL-3.0-or-later"
 publish = false
+# The launcher (src/bin/oscairn-launcher.rs) is a program of its own: `cargo run` is the shell.
+default-run = "oscairn-ui"
 
 [lib]
 doctest = false

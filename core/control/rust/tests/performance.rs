@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! performance.cpp's checks the transcripts and the other tests do not make: what a save leaves out (held notes, a failed
+//! performance.cpp's checks the other tests do not make: what a save leaves out (held notes, a failed
 //! save), what a load refuses (an engine key naming no node, a symlink, an ID with none after it), what a prepared Performance
 //! keeps and re-reads, and the state a save takes (input.controls, a selection and an edit not yet rendered).
 //! Its own test binary: the environment and the placement policy are the process's.

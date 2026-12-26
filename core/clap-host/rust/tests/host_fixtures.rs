@@ -164,6 +164,7 @@ fn helper_ends_with_its_launcher(normal: &Path, helper: &Path, scratch: &Path) {
         .env("OSCAIRN_LAUNCHER_HELPER", helper)
         .env("KICK_FIXTURE_PRESETS_HANG", "1")
         .env("KICK_FIXTURE_PRESETS_LOG", &log)
+        .env("OSCAIRN_PLUGIN_WRITES", scratch)
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .spawn()

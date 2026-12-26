@@ -614,6 +614,7 @@ fn layout_params(parameters: &[oscairn_clap_host::Parameter]) -> Vec<oscairn_lay
             index: u64::from(p.index),
             stepped: p.flags & clap_sys::ext::params::CLAP_PARAM_IS_STEPPED != 0,
             view: u64::from(p.view),
+            hidden: p.flags & clap_sys::ext::params::CLAP_PARAM_IS_HIDDEN != 0,
         })
         .collect()
 }

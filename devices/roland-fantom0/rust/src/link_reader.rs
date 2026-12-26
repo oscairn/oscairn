@@ -13,7 +13,7 @@
 use std::ffi::{CStr, CString};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
-use std::thread::{self, JoinHandle};
+use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use crate::{Frame, LinkRouter, Parser, LOCAL_OFF, PANEL_START, PANEL_START_WAITS, SELECTOR3};
@@ -138,7 +138,7 @@ struct Shared {
     stop: AtomicBool,
     pause_lock: Mutex<()>,
     stopped: Condvar,
-    write: Mutex<i32>,
+    write: Mutex<Writer>,
     opened: AtomicU64,
     frames: AtomicU64,
     messages: AtomicU64,
@@ -154,7 +154,7 @@ impl Shared {
             stop: AtomicBool::new(false),
             pause_lock: Mutex::new(()),
             stopped: Condvar::new(),
-            write: Mutex::new(-1),
+            write: Mutex::new(Writer::new(-1)),
             opened: AtomicU64::new(0),
             frames: AtomicU64::new(0),
             messages: AtomicU64::new(0),
@@ -193,7 +193,7 @@ impl LinkReader {
         let shared = Arc::new(Shared::new());
         let thread_shared = Arc::clone(&shared);
         let path = path.into();
-        let thread = thread::spawn(move || run(path, message, log, settle, local_off, cold, thread_shared));
+        let thread = crate::reader_thread(move || run(path, message, log, settle, local_off, cold, thread_shared));
         LinkReader { shared, thread: Some(thread) }
     }
 
@@ -210,11 +210,11 @@ impl LinkReader {
         }
     }
 
-    /// One whole frame written to the device (BmcLink.cpp's `BmcLinkReader::send`): false when the
-    /// device is not open or not all of it was written. Takes the write lock, as the C++ does.
+    /// One whole frame to the device (BmcLink.cpp's `BmcLinkReader::send`): false when the device is not
+    /// open or takes nothing now. What it takes only a part of counts as sent: the rest goes before
+    /// anything else, at the latest within the reader's next wait. Takes the write lock, as the C++ does.
     pub fn send(&self, frame: &[u8]) -> bool {
-        let fd = lock(&self.shared.write);
-        *fd >= 0 && unsafe { write(*fd, frame.as_ptr() as *const std::os::raw::c_void, frame.len()) } == frame.len() as isize
+        lock(&self.shared.write).put(frame).is_ok()
     }
 }
 
@@ -228,10 +228,11 @@ impl Drop for LinkReader {
         if let Some(thread) = self.thread.take() {
             let _ = thread.join();
         }
-        let mut fd = lock(&self.shared.write);
-        if *fd >= 0 {
-            unsafe { close(*fd) };
-            *fd = -1;
+        let mut writer = lock(&self.shared.write);
+        if writer.fd >= 0 {
+            let _ = writer.flush(); // else the next to open the link writes into the middle of a frame
+            unsafe { close(writer.fd) };
+            *writer = Writer::new(-1);
         }
     }
 }
@@ -275,8 +276,42 @@ fn pause(shared: &Shared) -> bool {
     !shared.stop.load(Ordering::SeqCst)
 }
 
-fn write_fd(fd: i32, bytes: &[u8]) -> isize {
-    unsafe { write(fd, bytes.as_ptr() as *const std::os::raw::c_void, bytes.len()) }
+/// The link's writing side: the device (-1: not open) and the rest of a frame it took only a part of.
+struct Writer {
+    fd: i32,
+    rest: Vec<u8>, // less than one frame: nothing is begun before it has gone
+}
+
+impl Writer {
+    fn new(fd: i32) -> Self {
+        Writer { fd, rest: Vec::new() }
+    }
+
+    /// The part of `bytes` the device took, or the errno.
+    fn write(&self, bytes: &[u8]) -> Result<usize, i32> {
+        let n = unsafe { write(self.fd, bytes.as_ptr() as *const std::os::raw::c_void, bytes.len()) };
+        usize::try_from(n).map_err(|_| errno())
+    }
+
+    /// The rest of a frame begun written, as far as the device takes it: whether all of it has gone.
+    fn flush(&mut self) -> Result<bool, i32> {
+        if !self.rest.is_empty() {
+            let n = self.write(&self.rest)?;
+            self.rest.drain(..n);
+        }
+        Ok(self.rest.is_empty())
+    }
+
+    /// A whole frame, or an errno and none of it.
+    fn put(&mut self, frame: &[u8]) -> Result<(), i32> {
+        const EAGAIN: i32 = if cfg!(any(target_os = "macos", target_os = "ios")) { 35 } else { 11 };
+        if !self.flush()? {
+            return Err(EAGAIN);
+        }
+        let n = self.write(frame)?;
+        self.rest.extend_from_slice(&frame[n..]);
+        Ok(())
+    }
 }
 
 /// The raw-mode settings BmcLink.cpp clears and checks back (the ECHO/ICANON group and flow control).
@@ -291,16 +326,10 @@ fn flow_clear_mask() -> Flag {
 }
 
 /// Writes the panel's start word and logs `sent`, or why not.
-fn panel_start(fd: i32, sent: &str, log: &mut impl FnMut(&str), shared: &Shared) {
-    let (n, err) = {
-        let _guard = lock(&shared.write);
-        (write_fd(fd, &PANEL_START), errno())
-    };
-    if n == PANEL_START.len() as isize {
-        log(sent);
-    } else {
-        let why = if n < 0 { strerror(err) } else { "a short write".to_string() };
-        log(&format!("cold start: the panel's start word not sent: {why}"));
+fn panel_start(put: Result<(), i32>, sent: &str, log: &mut impl FnMut(&str)) {
+    match put {
+        Ok(()) => log(sent),
+        Err(e) => log(&format!("cold start: the panel's start word not sent: {}", strerror(e))),
     }
 }
 
@@ -342,46 +371,27 @@ fn open_device(path: &str, report: bool, log: &mut impl FnMut(&str), local_off: 
         unsafe { close(fd) };
         return -1;
     }
+    let mut writer = Writer::new(fd);
     if cold.is_some() {
-        panel_start(fd, "cold start: the panel's start word sent", log, shared);
+        panel_start(writer.put(&PANEL_START), "cold start: the panel's start word sent", log);
     }
     if *local_off {
         *local_off = false;
-        let n = write_fd(fd, &LOCAL_OFF);
-        let err = if n < 0 { Some(errno()) } else { None };
-        if n == LOCAL_OFF.len() as isize {
-            log("Local Switch off sent");
-        } else {
-            let why = err.map_or_else(|| "a short write".to_string(), strerror);
-            log(&format!("Local Switch off not sent: {why}"));
+        match writer.put(&LOCAL_OFF) {
+            Ok(()) => log("Local Switch off sent"),
+            Err(e) => log(&format!("Local Switch off not sent: {}", strerror(e))),
         }
     }
     if let Some(value) = *cold {
         let up = crate::linux_up(value);
         let value_text = value.to_string();
         *cold = None;
-        let n = write_fd(fd, &up);
-        let mut err = if n < 0 { Some(errno()) } else { None };
-        let m = if n == up.len() as isize {
-            let m = write_fd(fd, &SELECTOR3);
-            if m < 0 {
-                err = Some(errno());
-            }
-            m
-        } else {
-            0
-        };
-        if m == SELECTOR3.len() as isize {
-            log(&format!("cold start: the sound engine told the Linux side is up (selector 2, value {value_text}, then selector 3)"));
-        } else {
-            let why = err.map_or_else(|| "a short write".to_string(), strerror);
-            log(&format!("cold start: the Linux side's start not sent: {why}"));
+        match writer.put(&up).and_then(|()| writer.put(&SELECTOR3)) {
+            Ok(()) => log(&format!("cold start: the sound engine told the Linux side is up (selector 2, value {value_text}, then selector 3)")),
+            Err(e) => log(&format!("cold start: the Linux side's start not sent: {}", strerror(e))),
         }
     }
-    {
-        let mut current = lock(&shared.write);
-        *current = fd;
-    }
+    *lock(&shared.write) = writer;
     fd
 }
 
@@ -435,9 +445,11 @@ where
             shared.opened.fetch_add(1, Ordering::SeqCst);
         }
         if resend_at.is_some_and(|at| Instant::now() >= at) {
-            panel_start(fd, "cold start: the panel's start word sent again", &mut log, &shared);
+            let put = lock(&shared.write).put(&PANEL_START);
+            panel_start(put, "cold start: the panel's start word sent again", &mut log);
             resend_at = resend_waits.next().map(|&wait| Instant::now() + wait);
         }
+        let _ = lock(&shared.write).flush(); // a link that fails is found by the read
         let mut p = PollFd { fd, events: POLLIN, revents: 0 };
         let ready = unsafe { poll(&mut p, 1, 100) }; // the timeout bounds how long stopping waits
         let poll_err = if ready < 0 { errno() } else { 0 };
@@ -499,7 +511,7 @@ where
         {
             let mut current = lock(&shared.write);
             unsafe { close(fd) };
-            *current = -1;
+            *current = Writer::new(-1);
         }
         fd = -1;
         let mut deliver = |input: usize, bytes: &[u8]| {

@@ -182,6 +182,130 @@ fn it_follows_an_external_clock() -> Res {
     Ok(())
 }
 
+/// A device on the clock output: what it was sent, played as MIDI 1.0 says. Each pulse it lands on, with its sample.
+#[derive(Default)]
+struct Device {
+    running: bool,
+    next: i64,
+    at: Vec<(i64, i64)>,
+    heard: Vec<u8>, // all but clock
+}
+impl Device {
+    fn hear(&mut self, s: &Rig, from: i64) {
+        for m in s.audio.midi_output() {
+            match m.bytes[0] {
+                0xf8 if self.running => {
+                    self.at.push((self.next, from + i64::from(m.time)));
+                    self.next += 1;
+                }
+                0xfa => (self.running, self.next) = (true, 0),
+                0xfb => self.running = true,
+                0xfc => self.running = false,
+                0xf2 => self.next = 6 * (i64::from(m.bytes[1]) | i64::from(m.bytes[2]) << 7),
+                _ => {}
+            }
+            if m.bytes[0] != 0xf8 {
+                self.heard.push(m.bytes[0]);
+            }
+        }
+    }
+}
+/// A Session of the clock's source, 1,000 samples a pulse, with a device on its clock output.
+fn clocked() -> Res<Rig> {
+    let mut s = session(BLOCK)?;
+    s.set_midi_outputs(vec![MidiEndpoint { kind: EndpointKind::Usb, source: 3, name: "TR-8S".into(), port: 0 }]);
+    s.set_clock_outputs(vec![named("tr-8", "contains")])?;
+    s.set_tempo(120.0)?;
+    Ok(s)
+}
+
+/// Song Position counts sixteenths and the first clock after Continue is that sixteenth: played on from between two, the
+/// device joins at the next, never behind.
+#[test]
+fn a_device_continued_between_sixteenths_is_in_step() -> Res {
+    let _home = Home::new("session-clock-step")?;
+    // Stopped after so many samples: on a pulse, between two, just past a sixteenth, on one, just before one.
+    for stop in [1000i64, 2500, 5900, 6000, 6300, 12_000, 14_999, 100_250] {
+        let mut s = clocked()?;
+        let (mut device, mut now, mut played) = (Device::default(), 0i64, 0i64);
+        let mut run = |s: &mut Rig, device: &mut Device, frames: i64| {
+            while now < frames {
+                let n = (frames - now).min(BLOCK as i64);
+                assert!(render(s, n as usize, &[], &[]).0);
+                device.hear(s, now);
+                now += n;
+            }
+        };
+        s.set_playing(true);
+        run(&mut s, &mut device, stop);
+        played += stop;
+        s.set_playing(false);
+        run(&mut s, &mut device, stop + 700);
+        assert!(!device.running && device.heard == [0xfa, 0xfc], "{stop}: {:x?}", device.heard);
+        device.at.clear();
+        s.set_playing(true);
+        run(&mut s, &mut device, stop + 20_700);
+        assert_eq!(device.heard, [0xfa, 0xfc, 0xf2, 0xfb], "{stop}");
+        assert!(device.at.len() >= 14, "{stop}: it joins within a sixteenth: {}", device.at.len());
+        for (i, &(pulse, at)) in device.at.iter().enumerate() {
+            let late = played + (at - stop - 700) - pulse * 1000; // from where the Session was at that sample
+            assert!(late.abs() <= 1 || (i == 0 && (0..1000).contains(&late)), "{stop}: pulse {pulse} is {late} samples off");
+        }
+    }
+    Ok(())
+}
+
+/// The Session between a sequencer and a device: Start, Stop, Song Position and Continue go through, and the device's count
+/// is the sequencer's.
+#[test]
+fn it_passes_a_followed_clock_on_in_step() -> Res {
+    let _home = Home::new("session-clock-through")?;
+    let mut s = clocked()?;
+    s.set_tempo(77.0)?; // its own, which must not matter
+    s.set_clock_source(ClockSource::MidiClock);
+    let mut device = Device::default();
+    // The sequencer: Start, 100 pulses, Stop; bar 9, Continue, 50; moved to bar 3 while it plays, 50; Stop.
+    let mut events: Vec<MidiClockEvent> = Vec::new();
+    let mut landed: Vec<(i64, i64)> = Vec::new();
+    let mut at = 1300i64;
+    let mut push = |status: u8, sample_time: i64, song_position: u16| events.push(MidiClockEvent { status, sample_time, song_position });
+    let mut pulses = |push: &mut dyn FnMut(u8, i64, u16), at: &mut i64, first: i64, count: i64| {
+        for n in 0..count {
+            push(0xf8, *at, 0);
+            landed.push((first + n, *at));
+            *at += 1000;
+        }
+    };
+    push(0xfa, at - 200, 0);
+    pulses(&mut push, &mut at, 0, 100);
+    push(0xfc, at - 900, 0);
+    at += 30_000;
+    push(0xf2, at - 5000, 128);
+    push(0xfb, at - 700, 0);
+    pulses(&mut push, &mut at, 768, 50);
+    push(0xf2, at - 500, 32);
+    pulses(&mut push, &mut at, 192, 50);
+    push(0xfc, at - 900, 0);
+    for block in 0..(at / BLOCK as i64 + 4) {
+        let from = block * BLOCK as i64;
+        // The messages of the block before, as the host gives them.
+        let clocks: Vec<_> = events.iter().filter(|e| (from - BLOCK as i64..from).contains(&e.sample_time)).copied().collect();
+        assert!(render(&mut s, BLOCK, &[], &clocks).0);
+        device.hear(&s, from);
+    }
+    assert_eq!(device.heard, [0xfa, 0xfc, 0xf2, 0xfb, 0xfc, 0xf2, 0xfb, 0xfc]);
+    assert!(!device.running);
+    // Each pulse it landed on is one the sequencer did, at most a block and the pulse moved from after it.
+    assert!(device.at.len() >= 195, "{}", device.at.len());
+    for (pulse, at) in &device.at {
+        let source = landed.iter().filter(|(p, _)| p == pulse).map(|(_, t)| at - t).min_by_key(|late| late.abs()).ok_or(format!("pulse {pulse} was never played"))?;
+        assert!((-1..=2 * BLOCK as i64).contains(&source), "pulse {pulse} is {source} samples late");
+    }
+    assert_eq!(device.at.iter().filter(|(p, _)| *p < 100).count(), 100, "none missed after Start");
+    assert_eq!(device.at.iter().filter(|(p, _)| *p >= 768).count(), 50, "nor after Continue");
+    Ok(())
+}
+
 fn named(pattern: &str, matching: &str) -> DeviceRule {
     let at = |list: &[&str], name: &str| list.iter().position(|n| *n == name).unwrap_or(usize::MAX);
     let mut rule = DeviceRule::default();
@@ -227,28 +351,41 @@ fn it_sends_clock_to_the_outputs_chosen() -> Res {
     let sent = [run(&mut s, 100), run(&mut s, 100)].concat();
     assert_eq!(sent.iter().map(|m| m.1.clone()).collect::<Vec<_>>(), [[0xfc]], "Stop once, then nothing");
     s.set_playing(true);
-    let sixteenths = (played as f64 / (60.0 * RATE / 133.0) * 4.0) as u16;
-    let sent = run(&mut s, 64);
-    assert_eq!(sent.first().map(|m| m.1.clone()), Some(vec![0xf2, (sixteenths & 127) as u8, (sixteenths >> 7) as u8]), "played on from where it stopped: its place");
+    // A sixteenth's blocks and more: a device joins at the next sixteenth.
+    let mut sixteenth = |s: &mut Rig| -> Vec<_> { (0..12).flat_map(|_| run(s, BLOCK)).collect() };
+    let next = ((played as f64 / period) as u16).div_ceil(6); // the one whose pulse plays now or is still to come
+    let sent = sixteenth(&mut s);
+    assert_eq!(sent.first().map(|m| m.1.clone()), Some(vec![0xf2, (next & 127) as u8, (next >> 7) as u8]), "played on from where it stopped: its sixteenth");
     assert_eq!(to(&sent, tr), [0xf2, 0xfb], "and Continue, then clock");
 
     s.set_clock_outputs(Vec::new())?;
-    let sent = run(&mut s, 512);
+    let sent = sixteenth(&mut s);
     assert!(to(&sent, tr) == [0xfc] && sent.len() == 1 && s.transport_state().clock_outputs.is_empty(), "no outputs: Stop to the one left: {sent:?}");
-    assert!(run(&mut s, 512).is_empty(), "and nothing after");
+    assert!(sixteenth(&mut s).is_empty(), "and nothing after");
     s.set_clock_outputs(vec![named("tr-8", "contains")])?;
-    let sent = run(&mut s, 64);
+    let sent = sixteenth(&mut s);
     assert!(to(&sent, tr) == [0xf2, 0xfb] && sent.iter().all(|m| m.2 == tr), "an output chosen while it plays is started: {sent:?}");
     s.set_clock_outputs(vec![named("smk", "contains")])?;
-    let sent = run(&mut s, 64);
+    let sent = sixteenth(&mut s);
     assert_eq!((to(&sent, smk), to(&sent, tr)), (vec![0xf2, 0xfb], vec![0xfc]), "another in its place: started, and the one left stopped");
     s.set_clock_outputs(vec![named("smk", "contains"), named("tr-8", "contains")])?;
-    let sent: Vec<_> = (0..8).flat_map(|_| run(&mut s, 256)).collect();
+    let sent = sixteenth(&mut s);
     assert_eq!((to(&sent, tr), to(&sent, smk)), (vec![0xf2, 0xfb], vec![]), "a second: it alone is started");
     assert!(sent.iter().any(|m| m.1 == [0xf8] && m.2 == tr | smk), "then clock to both");
     s.set_clock_outputs(vec![named("smk", "contains")])?;
-    let sent: Vec<_> = (0..8).flat_map(|_| run(&mut s, 256)).collect();
+    let sent = sixteenth(&mut s);
     assert_eq!((to(&sent, tr), to(&sent, smk)), (vec![0xfc], vec![]), "one taken away: it alone is stopped");
+    // Chosen between two sixteenths and dropped before the next: never started.
+    let mut waited = false;
+    for _ in 0..40 {
+        s.set_clock_outputs(vec![named("smk", "contains"), named("tr-8", "contains")])?;
+        let joined = to(&run(&mut s, 16), tr);
+        s.set_clock_outputs(vec![named("smk", "contains")])?;
+        let sent = to(&run(&mut s, 500), tr);
+        waited |= joined == [0xf2];
+        assert!(joined.starts_with(&[0xf2]) && sent == [0xfc], "its place, then Stop: {joined:x?} {sent:x?}");
+    }
+    assert!(waited, "it was dropped while it waited");
     assert!(s.set_clock_outputs(vec![named("(", "regex")]).is_err(), "a pattern that is none");
     Ok(())
 }

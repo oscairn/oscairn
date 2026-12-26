@@ -6,13 +6,16 @@
 //! it replaced; a custom or replaced row's value is drawn in the accent. Other notes ride along: stacked
 //! targets, a Sound's own mapping that plays in a part (a plugin's own panel mapping), an extra input
 //! unlinked from the wheel it follows, a switch that is momentary. The first row is the part the knobs
-//! follow (the Performance's own controls, or one part: the defaults differ). A press on a control goes
-//! back to its default (`assignments.reset`: undone with Undo). The bar's action takes the part's panel
+//! follow (the Performance's own controls, or one part: the defaults differ). A press on a control opens a
+//! menu of what it may play (`assignments.set`), Default first when the Performance changed it
+//! (`assignments.reset`: undone with Undo). The bar's Learn opens the same menu for the next control moved on
+//! the panel; its Take up takes the part's panel
 //! mapping up to the Performance (`assignments.takeUp`): what the controls play for the part's plugins
 //! by default becomes the Performance's, stacked with other parts', so it works with the editor closed.
+//! A control the Performance assigns that this device lacks has a row too, `Not on this device`: its menu only resets it.
 //! Without touch: the left knob or the dial moves the cursor, a press on a row that is not a control starts
-//! changing it (on the first the dial then steps the part), a press on a control resets it, Cancel ends a change, drops the
-//! cursor, then goes back. Under Follows, one row per part shows how it takes the functioned control
+//! changing it (on the first the dial then steps the part), a press on a control opens its menu, Cancel ends Learn or a change,
+//! drops the cursor, then goes back. Under Follows, one row per part shows how it takes the functioned control
 //! assigned to it — the part's own `input.receive` for that control's function: `own` is Replace
 //! (the Sound's mapping plays instead of the function), `all` is Both, `none` is Off — and the dial
 //! on the row (after a press, or its − and +) steps it by sending `parts.input` for that part only, its
@@ -22,16 +25,27 @@
 //! assignment of that control plays instead there, and the row says so.
 
 use crate::browser::{Browser, Nav};
+use crate::knobs::{self, Override, Source, Target};
+use crate::menu::Item;
 use crate::nav::Action;
 use crate::play_controls::control_name as name;
 use crate::topbar::Tool;
 use crate::{InfoLine, SettingData, Shell};
 use serde_json::{json, Value};
+use std::collections::HashMap;
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Request {
     /// assignments.controls: the list for the part followed.
     Controls,
+    /// assignments.get: the Performance's assignments, those of controls this device lacks among them.
+    Assigned,
+    /// params.list of a plugin, for the menu and the names.
+    List(u64),
+    /// assignments.set of a control.
+    Assign,
+    /// controllers.get: where the controls' moves stand, the baseline for Learn.
+    Touches,
     /// assignments.reset of a control.
     Reset,
     /// assignments.takeUp of the part followed.
@@ -117,6 +131,11 @@ fn read(c: &Value) -> Control {
     }
 }
 
+/// The controls an `assignments.controls` answer lists that can be assigned, each with what it plays now.
+pub fn assignable(answer: &Value) -> Vec<(String, String)> {
+    answer["controls"].as_array().into_iter().flatten().map(read).filter(Control::assignable).map(|c| (format!("{}: {}", name(&c.id), c.plays()), c.id)).collect()
+}
+
 /// The layer a default comes from, in words.
 fn layer_text(layer: &str) -> &'static str {
     match layer {
@@ -135,10 +154,20 @@ impl Control {
         self.status != "default"
     }
 
+    /// A control the Performance assigns and this device lacks.
+    fn missing(&self) -> bool {
+        self.status == "missing"
+    }
+
+    /// A screen knob plays the editor page shown, never an assignment.
+    fn assignable(&self) -> bool {
+        !self.missing() && !self.id.starts_with("screen:")
+    }
+
     /// Whether it can select scenes by its position: no switch, no dial, and no standard function to lose.
     fn selects_scenes(&self) -> bool {
         let kind = self.id.split(':').next().unwrap_or_default();
-        !matches!(kind, "button" | "footswitch" | "jog" | "screen") && self.function.is_empty() && self.follows.is_empty()
+        !self.missing() && !matches!(kind, "button" | "footswitch" | "jog" | "screen") && self.function.is_empty() && self.follows.is_empty()
     }
 
     /// What it plays now.
@@ -160,6 +189,7 @@ impl Control {
     /// The row's detail: its state first, then what rides along.
     fn detail(&self) -> String {
         let mut out = vec![match self.status.as_str() {
+            "missing" => "Not on this device".to_string(),
             "custom" => "Custom".to_string(),
             "replaced" => format!("Replaced: {}", self.default_label),
             _ if self.layer == "system" => "Every Performance".to_string(),
@@ -189,7 +219,22 @@ pub struct Screen {
     /// The part the controls follow: 0, the Performance's own.
     part: u64,
     parts: Vec<(u64, String)>,
+    /// The device's controls, then those the Performance assigns that it lacks.
     controls: Vec<Control>,
+    /// The Performance's assignments.
+    assigned: Vec<Override>,
+    graph: Value,
+    /// Each plugin's parameters, with the revision they were read at; the plugin being read and at which: one at a time, as a
+    /// large reply fills the engine's queue.
+    lists: HashMap<u64, (u64, Vec<crate::grid::Param>)>,
+    reading: Option<(u64, u64)>,
+    /// The control whose menu waits for the plugins' parameters, the menu ready to open, and what its choices do.
+    waiting: Option<String>,
+    ready: Option<(String, Vec<Item>)>,
+    picks: Vec<(String, Target)>,
+    /// Learn: the next control moved opens its menu; the count of moves it starts from, once read.
+    learning: bool,
+    seen: Option<u64>,
     /// How each part takes a functioned control assigned to it, from the last list.
     takes: Vec<PartTake>,
     /// Each part's `input` as `graph.get` gives it, kept to send a `parts.input` change whole.
@@ -201,7 +246,7 @@ pub struct Screen {
 
 impl Screen {
     pub fn new(ui: &Shell) -> Screen {
-        Screen { b: Browser::new(ui), part: 0, parts: vec![], controls: vec![], takes: vec![], inputs: vec![], scene_select: String::new(), out: vec![] }
+        Screen { b: Browser::new(ui), part: 0, parts: vec![], controls: vec![], assigned: vec![], graph: Value::Null, lists: HashMap::new(), reading: None, waiting: None, ready: None, picks: vec![], learning: false, seen: None, takes: vec![], inputs: vec![], scene_select: String::new(), out: vec![] }
     }
 
     pub fn at_top(&self) -> bool {
@@ -212,15 +257,159 @@ impl Screen {
     pub fn open(&mut self) {
         self.b.reset();
         self.b.say("");
+        (self.learning, self.waiting) = (false, None);
         self.ask();
         self.out.push((Request::SceneSelect, "controllers.sceneSelect", json!({})));
     }
 
     fn ask(&mut self) {
         self.out.push((Request::Controls, "assignments.controls", json!({"part": self.part})));
+        self.out.push((Request::Assigned, "assignments.get", json!({})));
+    }
+
+    fn revision(&self, node: u64) -> u64 {
+        self.graph["nodes"].as_array().and_then(|n| n.iter().find(|n| n["id"].as_u64() == Some(node))).and_then(|n| n["parameterRevision"].as_u64()).unwrap_or(0)
+    }
+
+    /// The Performance's parts, plugins, controls and scenes by name, with the parameters read so far.
+    fn source(&self) -> Source {
+        Source::from_graph(&self.graph, vec![], &|n| self.lists.get(&n).map(|(_, l)| knobs::assignable(l)))
+    }
+
+    /// The next plugin whose parameters are wanted and not read: every one for a menu, else those the rows of missing
+    /// controls name. With none left the menu that waited is ready.
+    fn read_lists(&mut self) {
+        if self.reading.is_some() {
+            return;
+        }
+        let source = self.source();
+        let named = |c: &Control| self.assigned.iter().filter(|a| a.control == c.id).find_map(|a| if let Target::Parameter { node, .. } = a.target { Some(node) } else { None });
+        let wanted: Vec<u64> = if self.waiting.is_some() { source.parts.iter().flat_map(|p| p.nodes.clone()).collect() } else { self.controls.iter().filter(|c| c.missing()).filter_map(named).collect() };
+        if let Some(node) = wanted.into_iter().find(|n| self.lists.get(n).map(|l| l.0) != Some(self.revision(*n))) {
+            self.reading = Some((node, self.revision(node)));
+            self.out.push((Request::List(node), "params.list", json!({"node": node})));
+        } else if let Some(control) = self.waiting.take() {
+            self.b.say("");
+            self.ready = Some(self.menu(&source, control));
+        }
+    }
+
+    /// What `control` may play, as a menu.
+    fn menu(&mut self, source: &Source, control: String) -> (String, Vec<Item>) {
+        let known = self.controls.iter().find(|c| c.id == control);
+        let (resettable, assignable) = known.map_or((false, false), |c| (c.resettable(), c.assignable()));
+        let presses = control.starts_with("button:") || control.starts_with("footswitch:");
+        let mut picks = vec![];
+        let mut pick = |label: String, t: Target| {
+            picks.push((control.clone(), t));
+            Item::choice(label, picks.len() - 1)
+        };
+        let mut items = vec![];
+        if resettable {
+            items.push(pick("Default".into(), Target::None));
+        }
+        if assignable {
+            let (mut plugins, mut bypasses, mut levels, mut mutes, mut sends) = (vec![], vec![], vec![], vec![], vec![]);
+            for p in &source.parts {
+                for node in &p.nodes {
+                    let name = format!("{}: {}", p.name, source.nodes.get(node).map_or("Plugin", |n| n.name.as_str()));
+                    let own = self.lists.get(node).into_iter().flat_map(|(_, l)| l).filter(|x| !x.readonly());
+                    plugins.push(Item::sub(name.clone(), own.map(|x| pick(x.name.clone(), Target::Parameter { node: *node, param: x.id })).collect()));
+                    bypasses.push(pick(name, Target::Bypass(*node)));
+                }
+                levels.push(pick(p.name.clone(), Target::PartLevel(p.id)));
+                mutes.push(pick(p.name.clone(), Target::PartMute(p.id)));
+                for bus in &p.sends {
+                    let t = Target::SendLevel { part: p.id, bus: *bus };
+                    sends.push(pick(source.name_of(&t), t));
+                }
+            }
+            let controls = source.controls.iter().map(|c| pick(c.name.clone(), Target::Control(c.id))).collect();
+            let mut scenes: Vec<Item> = source.scenes.iter().map(|(id, name)| pick(name.clone(), Target::Scene(*id))).collect();
+            if !presses && !scenes.is_empty() {
+                scenes.insert(0, pick("By value".into(), Target::Scene(0)));
+            }
+            items.extend([
+                Item::sub("Plugin parameter", plugins),
+                Item::sub("Control", controls),
+                Item::sub("Part level", levels),
+                Item::sub("Part mute", mutes),
+                Item::sub("Part send", sends),
+                Item::sub("Plugin bypass", bypasses),
+                Item::sub("Scene", scenes),
+            ]);
+            if presses {
+                items.push(pick("Play / Stop".into(), Target::Transport));
+                items.push(pick("Panic".into(), Target::Panic));
+            }
+        }
+        self.picks = picks;
+        (name(&control), items)
+    }
+
+    /// A menu now ready: the shell opens it.
+    pub fn take_menu(&mut self) -> Option<(String, Vec<Item>)> {
+        self.ready.take()
+    }
+
+    /// A choice of the menu.
+    pub fn chosen(&mut self, id: usize) {
+        let Some((control, target)) = self.picks.get(id).cloned() else { return };
+        if target == Target::None {
+            self.out.push((Request::Reset, "assignments.reset", json!({"control": control})));
+        } else {
+            let mut params = target.json();
+            params["control"] = json!(control);
+            self.out.push((Request::Assign, "assignments.set", params));
+        }
+    }
+
+    /// The menu of `control`, once every plugin's parameters are read.
+    fn open_menu(&mut self, control: String) {
+        self.waiting = Some(control);
+        self.b.say("Reading the plugins' parameters...");
+        self.read_lists();
+    }
+
+    /// The rows of controls the Performance assigns and this device lacks, after the device's own.
+    fn add_missing(&mut self) {
+        self.controls.retain(|c| !c.missing());
+        let source = self.source();
+        let mut missing: Vec<Control> = vec![];
+        for a in self.assigned.iter().filter(|a| a.target != Target::None) {
+            if self.controls.iter().any(|c| c.id == a.control) {
+                continue;
+            }
+            if let Some(c) = missing.iter_mut().find(|c| c.id == a.control) {
+                c.also += 1;
+                continue;
+            }
+            let label = source.name_of(&a.target);
+            missing.push(Control { id: a.control.clone(), status: "missing".into(), label: if label.is_empty() { "A plugin's parameter".into() } else { label }, ..Default::default() });
+        }
+        self.controls.append(&mut missing);
+    }
+
+    /// controllers: the control moved last and how many moves so far. Learn takes the first after it began.
+    pub fn controllers(&mut self, state: &Value) {
+        let (Some(touches), Some(control)) = (state["touches"].as_u64(), state["touched"].as_str()) else { return };
+        if !self.learning || self.seen.is_none_or(|s| s == touches) {
+            return;
+        }
+        self.learning = false;
+        match self.controls.iter().position(|c| c.id == control && c.assignable()) {
+            Some(i) => {
+                self.b.cursor.at = Some(1 + i);
+                self.open_menu(control.into());
+            }
+            None => self.b.say(&format!("{} takes no assignment here", name(control))),
+        }
+        self.show();
     }
 
     pub fn graph(&mut self, graph: &Value) {
+        self.graph = graph.clone();
+        self.lists.retain(|id, _| graph["nodes"].as_array().is_some_and(|n| n.iter().any(|n| n["id"].as_u64() == Some(*id))));
         self.parts = graph["parts"].as_array().into_iter().flatten().filter_map(|p| Some((p["id"].as_u64()?, text(&p["name"])))).collect();
         self.inputs = graph["parts"].as_array().into_iter().flatten().filter_map(|p| Some((p["id"].as_u64()?, p["input"].clone()))).collect();
         if self.part != 0 && !self.parts.iter().any(|(id, _)| *id == self.part) {
@@ -284,7 +473,7 @@ impl Screen {
     }
 
     fn scene_detail(&self) -> String {
-        let here = self.controls.iter().find(|c| c.id == self.scene_select);
+        let here = self.controls.iter().find(|c| c.id == self.scene_select && !c.missing());
         match here {
             Some(c) if c.layer == "override" => format!("Every Performance · here it plays {}", c.plays()),
             None if !self.scene_select.is_empty() => "Every Performance · not on this device".into(),
@@ -312,12 +501,16 @@ impl Screen {
         }
         if let Some(c) = self.b.cursor.at.and_then(|at| at.checked_sub(1)).and_then(|i| self.controls.get(i)) {
             out.push(head(&name(&c.id)));
-            out.push(line(format!("Plays now: {}", c.plays())));
+            out.push(line(format!("{}: {}", if c.missing() { "Assigned to" } else { "Plays now" }, c.plays())));
+            if c.missing() {
+                out.push(line("The Performance assigns it and this device has no such control, so it plays nothing here. Kept for a device that has it.".into()));
+            }
             let layer = layer_text(&c.layer);
             if !layer.is_empty() {
                 out.push(line(format!("From {layer} mapping")));
             }
             out.push(line(match (c.default_label.as_str(), layer_text(&c.default_layer)) {
+                _ if c.missing() => "By default: nothing here".into(),
                 ("", _) => "By default: nothing".into(),
                 (label, "") => format!("By default: {label}"),
                 (label, layer) => format!("By default: {label} ({layer} mapping)"),
@@ -328,12 +521,15 @@ impl Screen {
             for id in &c.parts {
                 out.push(line(format!("{} plays its own mapping of it", self.parts.iter().find(|(p, _)| p == id).map_or("A part", |(_, n)| n.as_str()))));
             }
-            if c.resettable() {
+            if c.assignable() {
+                out.push(line("Press to choose what it plays".into()));
+            } else if c.resettable() {
                 out.push(line("Press to go back to the default".into()));
             }
         }
         out.push(head("Panel"));
         out.push(line("Default: nothing changed by the Performance. Custom: the Performance gave it a job. Replaced: the Performance changed what it plays by default.".into()));
+        out.push(line("The bar's Learn waits for a control moved on the panel, then asks what it should play.".into()));
         out.push(line("The bar's Take up copies the mapping the controls have for the part's plugins to the Performance.".into()));
         out
     }
@@ -343,32 +539,63 @@ impl Screen {
         self.b.show("Panel", "Panel controls", "Control", rows, info);
     }
 
-    /// The bar's action: take the part's panel mapping up (a part is followed).
+    /// The bar's actions: take the part's panel mapping up (a part is followed), and Learn.
     pub fn bar_tools(&self) -> Vec<Tool> {
         let mut take_up = Tool::new("Take up");
         take_up.enabled = self.part != 0;
-        vec![take_up]
+        vec![take_up, Tool { on: self.learning, ..Tool::new("Learn") }]
     }
 
     pub fn bar_tool(&mut self, i: usize) {
         if i == 0 && self.part != 0 {
             self.out.push((Request::TakeUp, "assignments.takeUp", json!({"part": self.part})));
+        } else if i == 1 {
+            self.learning = !self.learning;
+            self.seen = None;
+            self.b.say(if self.learning { "Move a control on the panel" } else { "" });
+            if self.learning {
+                self.out.push((Request::Touches, "controllers.get", json!({})));
+            }
+            self.show();
         }
     }
 
     pub fn reply(&mut self, request: Request, result: Result<Value, crate::client::Error>) {
         match (request, result) {
+            // A plugin that is gone or gives no list has no parameters, so a menu never waits for it.
+            (Request::List(_), Err(e)) if e.code == 0 => (self.reading, self.waiting) = (None, None), // the engine is gone
+            (Request::List(node), result) => {
+                let revision = self.reading.take().map_or(0, |r| r.1);
+                self.lists.insert(node, (revision, result.map(|r| crate::grid::parse(&r)).unwrap_or_default()));
+                self.add_missing();
+                self.read_lists();
+            }
             (request, Err(e)) if e.code != 0 => {
                 self.b.say(&crate::client::refusal(&e));
+                if request == Request::Touches {
+                    self.learning = false;
+                }
                 if request == Request::SetSceneSelect {
                     self.out.push((Request::SceneSelect, "controllers.sceneSelect", json!({}))); // what it still is
                 }
             }
             (Request::Controls, Ok(r)) => {
                 self.controls = r["controls"].as_array().into_iter().flatten().map(read).collect();
+                self.add_missing();
+                self.read_lists();
                 // How each part takes a functioned control assigned to it, the live list.
                 self.takes = self.controls.iter().filter(|c| !c.function.is_empty())
                     .flat_map(|c| c.parts.iter().map(|p| PartTake { part: *p, control: c.id.clone(), function: c.function.clone() }).collect::<Vec<_>>()).collect();
+            }
+            (Request::Assigned, Ok(r)) => {
+                self.assigned = Override::parse(&r);
+                self.add_missing();
+                self.read_lists();
+            }
+            (Request::Touches, Ok(r)) => self.seen = r["touches"].as_u64(),
+            (Request::Assign, Ok(_)) => {
+                self.b.say("Assigned");
+                self.ask();
             }
             (Request::Reset, Ok(_)) => {
                 self.b.say("Back to the default");
@@ -440,10 +667,11 @@ impl Screen {
             self.b.editing = true; // Follows, a part's row or Scene select: the dial steps it
             return;
         };
-        if c.resettable() {
-            self.out.push((Request::Reset, "assignments.reset", json!({"control": c.id})));
+        if c.missing() || c.assignable() {
+            let id = c.id.clone();
+            self.open_menu(id);
         } else {
-            self.b.say("Already the default");
+            self.b.say("A screen knob plays the editor page shown");
         }
     }
 
@@ -478,6 +706,10 @@ impl Screen {
     }
 
     pub fn act(&mut self, action: Action) -> Outcome {
+        if self.learning && matches!(action, Action::Cancel(_)) {
+            self.bar_tool(1);
+            return Outcome::Stay;
+        }
         let nav = self.b.nav(action);
         self.handle(nav)
     }
@@ -504,6 +736,7 @@ impl Screen {
     }
 
     pub fn hidden(&mut self) {
+        (self.learning, self.waiting) = (false, None);
         self.b.hidden();
         self.show();
     }

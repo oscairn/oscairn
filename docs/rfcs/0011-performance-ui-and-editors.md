@@ -1,6 +1,6 @@
 # RFC 0011: Performance UI, routing views and plugin editors
 
-Status: in progress, 2026-11-01. Steps 1–4, undo and Play implemented (see [Progress](#progress)). Builds on the graph, note routes and parameter
+Status: in progress, 2026-11-01. Steps 1–4 and 7, undo and Play implemented (see [Progress](#progress)). Builds on the graph, note routes and parameter
 lanes that exist today ([architecture](../architecture.md#live-note-routes)), the planned
 controller-mapping service ([physical controls](../architecture.md#physical-controls-takeover-and-direct-position-access-planned))
 and the theme contract ([design language](../design-language.md)).
@@ -11,6 +11,9 @@ Removed: the JUCE Performance views this RFC describes (DesktopShell, PlayView, 
 
 Removed (B7b): the rest of the JUCE desktop UI (its window and menu bar, the plugin browser, Recordings, the Save questions, the theme, text keyboard and splash code, the panel layouts) and the tests desktop-launch, desktop-theme, desktop-popups, desktop-list-cursor, text-keyboard, desktop-quit and desktop-xshm-segments were deleted in #285; the desktop app is a windowless host that starts the engine and the Rust UI.
 
+Removed (RFC 0049 step 5): the C++ control layer, engine and standalone host that the status sections cite by file
+(`parts.h`, `undo.cpp`, `Pump.h`, `PlayView.cpp` and the like) were deleted; the Rust control layer is `core/control/rust`.
+
 Checked when built and tested; the sections below say how.
 
 - [x] 1. Model: wire and part ownership, implicit Mixes, port routes, saved and in the protocol ([status](#step-1-status))
@@ -19,9 +22,9 @@ Checked when built and tested; the sections below say how.
 - [x] 4. Routing view on the desktop ([status](#step-4-status))
 - [x] Undo for every edit ([status](#undo-status)); preset and state loads remain
 - [ ] 5. Editors: knob pages for every plugin done through [RFC 0019](0019-adaptive-ui.md)'s
-      generated editors ([status](#step-5-status)); what modulates each knob and the Modular
-      grid remain (#63)
-- [ ] 6. Physical controls: default layers, overrides, learn, banks (layers, banks, overrides saved, learn on a panel's knobs, plugin roles and screen knobs following the editor page done; [status](#step-6-status)) (#64)
+      generated editors, and what modulates each knob ([status](#step-5-status)); the Modular
+      grid remains (#63)
+- [ ] 6. Physical controls: default layers, overrides, learn, banks (all built but MIDI CC learn from a controller no profile describes; [status](#step-6-status)) (#64)
   - [x] [instant controls](#instant-controls): live gains for part levels, mutes, pans, send levels, the master and scene glides ([status](#live-gains-status))
   - [x] a plugin's parameters played by a controller heard without the control thread ([status](#live-gains-status))
   - [x] morphs played by a controller heard without the control thread, what plays live ([status](#live-gains-status))
@@ -31,8 +34,9 @@ Checked when built and tested; the sections below say how.
   - [x] values pushed to clients (`controls.changed`), so the UI and devices follow without reading the graph ([status](#latency-status))
   - [x] faders and mutes edited on screen shown at once and sent without waiting ([status](#screen-edits-status))
   - [x] Play shows the controls the Performance assigns, beside the strips or in their place, with labels and a view it keeps ([rust-ui.md](../rust-ui.md#play), #513)
-  - [x] control targets on a part's send levels, as on its level ([status](#step-6-status)); bypass and the transport remain
-- [ ] 7. Groups, pedal view, move, copy and share (#65)
+  - [x] control targets on a part's send levels, as on its level ([status](#step-6-status))
+  - [x] overrides that play a send, a plugin's bypass or the transport, chosen from a control's menu, by Learn or from a plugin's page; those this device lacks a control for listed; brought by an import ([status](#step-6-status))
+- [x] 7. Groups, pedal view, move, copy and share ([status](#step-7-status)) (#65)
 - [x] Play: the Performance app's view for the stage ([design](#play-the-performance-apps-first-view), [status](#play-status))
 - [x] The full scene model (blocks and wires enabled per scene, what each scene saves),
       seamless on the engine's draining and retiring ([status](#scenes-status))
@@ -834,7 +838,7 @@ kept: the base survives it, so the value comes back as the controls go back.
   offsets reach past the range.
 - **Scenes** store and restore the control values, then the parameter values and faders they
   hold, which have the last word: a stored value plays as stored, and the controls offset
-  from it afterwards. Glides and morphs move them alike.
+  from it afterward. Glides and morphs move them alike.
 - **Saving never captures modulation** (decided 2026-11-08). A Performance loads exactly as it
   was last saved, whatever a plugin's lane was doing at the time. A relative target is CLAP
   modulation, which never touches the parameter's value, the Session's records or the plugin's
@@ -958,7 +962,7 @@ override it could not apply.
 | 4. Routing view | Nodes and wires, part wires shown and hidable, user wires, badges | Every structure from steps 2–3 appears; wiring a second source creates a shared row |
 | 5. Editors | Knob pages for every plugin, structured-editor description draft, Modular grid as the first case | Basic Synth, Legacy Sampler and one third-party plugin editable on the device without a plugin window |
 | 6. Physical controls | Default layers, overrides, learn, banks per control group | A new performance with three sounds has working knobs, faders and buttons with no programming |
-| 7. Groups, pedal view, move/copy/share | | |
+| 7. Groups, pedal view, move/copy/share | Groups with knobs of their own, the chain as pedals with their footswitches, a box or a group moved, copied or shared on a bus | A group plays, saves and undoes as its boxes do; each of the three is one step to undo and leaves everything as it was when it is refused; all of it by the dial and buttons |
 
 ## Step 1 status
 
@@ -1360,9 +1364,21 @@ the pages. `desktop-shell` checks the gate's plugins on all three: the Basic Syn
 Legacy Sampler (which has no parameters yet, so nothing to edit there) and Odin 2 (258 parameters, 26
 pages, checked where it is built beside the checkout); the bundled Delay, Transpose and Step
 Sequencer were rendered and looked at. Two-valued parameters written 0 and 1 are switches
-labeled Off and On. Not yet: what modulates each knob (parameter lanes, aftertouch), the
+labeled Off and On. Not yet: the
 structured-editor description beyond `oscairn.ui`'s hints, and the Modular grid; the Legacy Sampler's
 zones, sounds and envelope wait on its parameters and RFC 0019 step 5.
+
+**What modulates each knob** (2026-12-24, the Rust UI's `modulation.rs`): a parameter's row says "Modulated by LFO Wave",
+and a layout's tile says it along its foot (a small mark where the tile has no room; a screen reader gets the names either
+way; a widget draws its own controls and does not). Named are the plugin lanes mapped to the parameter, the controls with a
+target on it, each with what drives it ("Wobble (LFO Wave)", "Bright (Aftertouch 1)"), and the physical controls assigned to
+it. A target off in the scene that plays is left out, and so is what a knob plays only by default.
+
+**The Modular grid waits on its plugin.** Modular's parameters are eight macros, a level and a preset; its modules, cables
+and modulations are a patch inside its state, which the host cannot read or edit. A grid needs that patch published, and
+edits sent, by an extension that does not exist yet, or a patch made of parameters, which a widget of the plugin's own
+layout could draw within its limits ([RFC 0051](0051-layout-widgets-and-tabs.md) keeps a plugin's own material out of the host).
+Which one is not decided; the plugin's Rust rewrite is #451.
 
 ## Step 6 status
 
@@ -1511,11 +1527,55 @@ send within one block; `control-sounds` a Sound saved without the target; `contr
 the protocol. A converter writes, for "controller X to the reverb send", a control with a
 `sendLevel` target on the part's send to its reverb bus, assigned to the controller.
 
-Not yet: name matching beyond exact names (per-oscillator levels, other spellings); the
-Legacy Sampler's roles; no panel layout binds faders, buttons or a row-switching group, so
-those resolve but are not yet played, and row buttons have no layout binding; targets for
-bypass and the transport; overrides in a Performance import; MIDI CC learn; reporting
-overrides a device could not apply.
+**Every override target, and ways to assign** (2026-12-24, #64):
+
+- An override may also play a part's send (`sendLevel`: the part's `id` and its `bus`), a plugin's bypass (`bypass`: its
+  `node`, off at half the control's travel or more, as a mute) or the transport (`transport`: play or stop on each press, a
+  button's or footswitch's only). A send is heard as a control's send target is; a bypass goes through a new plan, as in the
+  editor. They are the Performance's: a Sound's own assignments still play only its plugins and controls.
+- On the Rust UI's Panel screen a press on a control opens a menu of everything it may play, Default first when it has been
+  changed. The bar's **Learn** opens the same menu for the next control moved. On a plugin's page the bar's **Assign**
+  gives the value under the cursor to a control chosen from a menu. All three work by dial and buttons.
+- A control the Performance assigns and this device lacks has a row on the Panel screen, `Not on this device`, with what it
+  would play; the assignment is kept for a device that has it, or reset there.
+- An import of a whole Performance brings its overrides for the controls the open one assigns nothing, and notes each
+  control that plays what it did here; an import of parts brings only their Sounds' own.
+- A plugin that declares no roles has more of its parameters found by name: usual spellings (`Filt Freq`, `VCF Env Attack`)
+  and each source's level (`Osc 2 Level`, `Op 3 Volume`).
+
+`assignment_targets.rs` (core/control/rust/tests) checks the targets played, refused, falling through when what they name
+is gone, saved, damaged and imported; the UI's `panel`, `part_edit`, `plugin_layout` and `row` tests the menus, Learn, the
+missing controls and the tiles.
+
+Not yet: MIDI CC learn from a controller no profile describes, which has no control identities to assign; the Legacy Sampler's
+roles.
+
+## Step 7 status
+
+Built 2026-12-24 in the Rust engine core and UI, with the requests in the
+[control protocol](../control-protocol.md#groups-and-boxes-between-parts).
+
+- **A group is a run of neighboring boxes of one chain** (`Part::groups`, `core/control/rust/src/session/parts.rs`), saved
+  with the part and in a Sound. It is layout, not a node of the graph: every plugin in it plays, is addressed, recovers and
+  is saved as it does without the group. It follows the chain through every edit and undo: a box put between its boxes
+  joins it, one moved out of its place leaves it, and it ends with its last box. Groups do not nest.
+- **A group's knob is one of the part's controls** with a parameter in the group as its target, starting where the
+  parameter is. Scenes, physical controls and more targets work on it as on any control, on the Controls screen.
+- **Pedal view:** the bar's "Pedals" on the chain screen, a row per plugin and one per group, with its bypass switch and the
+  footswitch or assignable button that stomps it. The switch is an assignment of the Performance (`bypass`), chosen from
+  "Footswitch..." among the actions of a plugin or group, beside what else that switch plays.
+- **Move, copy, share** (`core/control/rust/src/session/part_boxes.rs`): chosen on a page of their own whose panel says what
+  will change; Apply is one request, committed as one step to undo, and one that is refused leaves everything as it was. A
+  moved box keeps its instance, its user wires, and the controls and physical controls that are about it alone. A copy
+  starts with the settings, user wires and scene values of the original. A shared effect moves onto the bus, and each part
+  chosen feeds it by a send at -6 dB or by its output.
+
+Tests: `core/control/rust/tests/part_boxes.rs` (with sound rendered through the moved and shared effects),
+`ui/src/tests/chain_boxes.rs`, and the chain walked by panel moves only in `ui/src/tests/chain.rs`.
+
+Not yet: a group with a split in it cannot be moved, copied or shared; a plugin on a shared instrument is copied by saving
+its part as a Sound; the send level is changed in the Mixer after sharing; Part Edit's column names the group on each of
+its tiles and does not fold them into one.
 
 ## Play status
 

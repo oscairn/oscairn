@@ -8,18 +8,22 @@
 //! withdrawn; else the newest, faint, the panel saying why), and a state word: "Installed" when it is installed,
 //! "Update from X" when an older version X is installed, nothing when it is not installed. A repository that fails to
 //! read shows the app's usual failed row with the engine's words and the rest still lists.
+//!
+//! After a restore (settings_backup.rs) the bar also has Restore packages: those the backup names and this device lacks
+//! (`system.restorePackages`), installed one after another as any other, each only from the repository it came from.
 
 use crate::client::Error;
 use crate::library::files::size_text;
-use crate::apps::prompt::{Answer, Prompt};
+use crate::apps::prompt::{clean, Answer, Prompt};
 use crate::library::{install_ended, install_params, offers, older, progress_text, trust_params, why_not, CodeQuestion, CANCELED, Ended, InstallCtx, InstalledPackage, Listing, Package};
 use crate::settings_app::{failed, faint, head, line, row, said, Ctx, Go, Id, Page, Step as Any};
+use crate::settings_backup::some;
 use crate::settings_installed::kind_word;
 use crate::settings_plugins::Group;
 use crate::topbar::Tool;
 use crate::{InfoLine, SettingData};
 use serde_json::{json, Value};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, VecDeque};
 use std::time::Duration;
 
 #[derive(Clone, Debug, PartialEq)]
@@ -28,6 +32,8 @@ pub enum Step {
     Repos,
     /// packages.installed.
     Installed,
+    /// system.restorePackages: what a restored backup names that is not here.
+    Wanted,
     /// packages.list of one repository: the job.
     Listed(Repo),
     /// packages.job of that listing.
@@ -51,6 +57,8 @@ pub enum Step {
 #[derive(Clone, Debug, PartialEq)]
 enum Ask {
     Install(Box<Offer>),
+    /// A restored backup's packages: the installs that bring those the repositories have.
+    Wanted(VecDeque<(String, InstallCtx)>),
     Code(InstallCtx, Box<CodeQuestion>),
     /// The install prompt (#710): the install it holds back, and the prompt at the page shown.
     Apps(InstallCtx, Box<Prompt>),
@@ -64,6 +72,17 @@ pub struct Repo {
     pub address: String,
     pub name: String,
 }
+
+/// A package a restored backup names that is not here: `system.restorePackages`' words, untrusted.
+#[derive(Clone, Debug, PartialEq)]
+struct Wanted {
+    id: String,
+    name: String,
+    version: String,
+    repository: String,
+}
+
+const RESTORE: &str = "Restore packages";
 
 /// One row of the list: the Catalog's offer, its kind word and its state word.
 #[derive(Clone, Debug, PartialEq)]
@@ -145,6 +164,9 @@ pub struct Available {
     failed_install: String,
     /// The plugin versions sounds were left behind at before the install; none when that could not be read.
     behind: Option<Vec<Group>>,
+    wanted: Vec<Wanted>,
+    /// A restored backup's packages still to install after the one under way; none when that one is not from a backup.
+    batch: Option<VecDeque<(String, InstallCtx)>>,
 }
 
 impl Available {
@@ -164,6 +186,87 @@ impl Available {
         self.job = None;
         self.said.clear();
         self.failed_install.clear();
+        self.batch = None;
+    }
+
+    /// What the page shows, asked for.
+    fn read(c: &mut Ctx) {
+        c.ask(Any::Available(Step::Repos), "packages.repositories", json!({}));
+        c.ask(Any::Available(Step::Installed), "packages.installed", json!({}));
+        c.ask(Any::Available(Step::Wanted), "system.restorePackages", json!({}));
+    }
+
+    /// Both lists read again, as Refresh reads them, what the installs said still shown.
+    fn read_again(&mut self, c: &mut Ctx) {
+        self.queue.clear();
+        self.listings.clear();
+        self.failed.clear();
+        self.repos_error.clear();
+        self.installed_error.clear();
+        self.installed.clear();
+        self.reading = true;
+        self.active = false;
+        Available::read(c);
+    }
+
+    /// The install that brings back what a backup names: from the repository it came from alone, as an ID in another proves
+    /// nothing about who made it; the backup's version, else the one the engine would install.
+    fn brings(&self, w: &Wanted) -> Option<(u64, InstallCtx)> {
+        let from = self.listings.iter().find(|l| l.0 == w.repository)?;
+        let o = offers(std::slice::from_ref(from), &self.installed, &BTreeMap::new()).into_iter().find(|o| o.package.id == w.id)?;
+        let same = o.package.versions.iter().find(|v| v.version == w.version && v.incompatible.is_empty() && v.yanked.is_empty() && v.withdrawn.is_none());
+        let v = same.or(o.installable.then_some(&o.version))?;
+        let p = &o.package;
+        Some((v.size, InstallCtx { source: o.source.clone(), id: p.id.clone(), version: v.version.clone(), publisher: p.publisher.clone(), publisher_key: p.publisher_key.clone(), replace: false, accept: false, locked: Value::Null, grant: Value::Null, optional: None }))
+    }
+
+    /// The question before a backup's packages are installed: which are, and which no repository here has.
+    fn ask_wanted(&mut self, c: &mut Ctx) {
+        let (mut names, mut without, mut size, mut installs) = (vec![], vec![], 0u64, VecDeque::new());
+        for w in &self.wanted {
+            let name = clean(if w.name.is_empty() { &w.id } else { &w.name });
+            match self.brings(w) {
+                Some((bytes, ctx)) => {
+                    names.push(format!("{name} {}", ctx.version));
+                    size = size.saturating_add(bytes);
+                    installs.push_back((name, ctx));
+                }
+                None => without.push(name),
+            }
+        }
+        let mut message = String::new();
+        if !names.is_empty() {
+            message += &format!("{}. {} to download. ", some(&names), size_text(size));
+        }
+        if !without.is_empty() {
+            message += &format!("Not in the repository each came from, or that one is not on here: {}.", some(&without));
+        }
+        let mut choices = vec!["Forget them".into(), "Cancel".into()];
+        if !installs.is_empty() {
+            choices.insert(0, "Install".into());
+        }
+        c.notice = Some((if installs.is_empty() { "The backup's packages".into() } else { "Install the backup's packages?".into() }, message.trim_end().into(), choices));
+        self.asking = Some(Ask::Wanted(installs));
+    }
+
+    /// The backup's next package, or, after the last, both lists again.
+    fn next_wanted(&mut self, c: &mut Ctx) {
+        match self.batch.as_mut().map(VecDeque::pop_front) {
+            Some(Some((name, ctx))) => {
+                self.naming = name;
+                self.install(ctx, c);
+            }
+            Some(None) => self.stop_wanted(c),
+            None => {}
+        }
+    }
+
+    /// No more of the backup's packages: one was canceled, declined or refused at once, or all are done.
+    fn stop_wanted(&mut self, c: &mut Ctx) {
+        if self.batch.take().is_some() {
+            self.read_again(c);
+            c.ask(Any::Available(Step::After), "plugins.compatibilityReport", json!({}));
+        }
     }
 
     /// The rows: the Catalog's offers, each package once (one this device can install over one it cannot, then the newer
@@ -231,7 +334,12 @@ impl Available {
         self.active_install = false;
         self.job = None;
         self.progress.clear();
-        self.failed_install = error.to_string();
+        if self.batch.is_none() {
+            self.failed_install = error.to_string();
+        } else if !error.is_empty() {
+            // One of several: each says which it was.
+            self.failed_install += &format!("{}{}: {error}", if self.failed_install.is_empty() { "" } else { " " }, self.naming);
+        }
     }
 
     /// The install prompt's page shown, holding the install back until it is answered.
@@ -242,15 +350,24 @@ impl Available {
         self.asking = Some(Ask::Apps(ctx, Box::new(prompt)));
     }
 
+    /// What sounds are behind already, so only what the install leaves behind is said after it.
+    fn before(&mut self, c: &mut Ctx) {
+        self.behind = None;
+        c.ask(Any::Available(Step::Before), "plugins.compatibilityReport", json!({}));
+    }
+
     /// `packages.install` by the Library's own install (catalog_flow.rs `install_params`), its job asked about every
     /// 100 ms until it ends.
     fn install(&mut self, ctx: InstallCtx, c: &mut Ctx) {
         self.active_install = true;
-        self.failed_install.clear();
-        self.said.clear();
+        if self.batch.is_none() {
+            self.failed_install.clear();
+            self.said.clear();
+        }
         self.progress = format!("Installing {} {}...", self.naming, ctx.version);
-        self.behind = None;
-        c.ask(Any::Available(Step::Before), "plugins.compatibilityReport", json!({}));
+        if self.batch.is_none() {
+            self.before(c);
+        }
         let params = install_params(&ctx);
         c.ask(Any::Available(Step::Install(ctx)), "packages.install", params);
     }
@@ -288,25 +405,29 @@ impl Available {
                 self.ask_apps(ctx, *p, c);
                 return;
             }
-            Ended::Canceled => return self.install_over(CANCELED),
-            Ended::Failed(error) => return self.install_over(&error),
+            Ended::Canceled => {
+                self.install_over(CANCELED);
+                return self.stop_wanted(c);
+            }
+            Ended::Failed(error) => {
+                self.install_over(&error);
+                return self.next_wanted(c);
+            }
             Ended::Done(said) => said,
         };
         #[cfg(feature = "widgets")]
         crate::widgets::installed(); // its widgets are checked (RFC 0051)
         self.install_over("");
+        if let Some(rest) = &mut self.batch {
+            self.said = format!("{} {said}", self.said).trim_start().into();
+            // What it brought because it needs it is not installed a second time.
+            let brought: Vec<&str> = state["installed"]["dependencies"].as_array().into_iter().flatten().filter_map(|d| d["id"].as_str()).collect();
+            rest.retain(|(_, ctx)| !brought.contains(&ctx.id.as_str()));
+            return self.next_wanted(c);
+        }
         self.said = said;
-        // Both lists are read again, as Refresh reads them, so what installed shows and nothing more is asked.
-        self.queue.clear();
-        self.listings.clear();
-        self.failed.clear();
-        self.repos_error.clear();
-        self.installed_error.clear();
-        self.installed.clear();
-        self.reading = true;
-        self.active = false;
-        c.ask(Any::Available(Step::Repos), "packages.repositories", json!({}));
-        c.ask(Any::Available(Step::Installed), "packages.installed", json!({}));
+        // So what installed shows and nothing more is asked.
+        self.read_again(c);
         c.ask(Any::Available(Step::After), "plugins.compatibilityReport", json!({}));
     }
 
@@ -330,8 +451,7 @@ fn groups(report: &Value) -> Vec<Group> {
 impl Page for Available {
     fn open(&mut self, c: &mut Ctx) {
         self.reset();
-        c.ask(Any::Available(Step::Repos), "packages.repositories", json!({}));
-        c.ask(Any::Available(Step::Installed), "packages.installed", json!({}));
+        Available::read(c);
     }
 
     fn noun(&self) -> &'static str {
@@ -411,6 +531,9 @@ impl Page for Available {
         if let Some(label) = action {
             v.push(Tool { label: label.into(), enabled: !busy, on: false });
         }
+        if !self.wanted.is_empty() {
+            v.push(Tool { label: RESTORE.into(), enabled: !busy, on: false });
+        }
         if self.job.is_some() {
             v.push(Tool::new("Cancel install"));
         }
@@ -425,6 +548,9 @@ impl Page for Available {
                 c.ask(Any::Available(Step::Cancel), "packages.cancel", json!({"job": job}));
             }
             return;
+        }
+        if self.tools(at).get(i).is_some_and(|t| t.label == RESTORE) {
+            return self.ask_wanted(c);
         }
         if i == 0 {
             self.reset();
@@ -443,8 +569,7 @@ impl Page for Available {
             self.asking = Some(Ask::Install(Box::new(o)));
             return;
         }
-        c.ask(Any::Available(Step::Repos), "packages.repositories", json!({}));
-        c.ask(Any::Available(Step::Installed), "packages.installed", json!({}));
+        Available::read(c);
     }
 
     fn noticed(&mut self, choice: Option<usize>, c: &mut Ctx) {
@@ -457,6 +582,15 @@ impl Page for Available {
                 let ctx = InstallCtx { source: o.offer.source.clone(), id: p.id.clone(), version: o.offer.version.version.clone(), publisher: p.publisher.clone(), publisher_key: p.publisher_key.clone(), replace: false, accept: false, locked: Value::Null, grant: Value::Null, optional: None };
                 self.install(ctx, c);
             }
+            (Some(Ask::Wanted(installs)), Some(0)) if !installs.is_empty() => {
+                self.said.clear();
+                self.failed_install.clear();
+                self.batch = Some(installs);
+                self.before(c);
+                self.next_wanted(c);
+            }
+            // "Forget them", the last but Cancel.
+            (Some(Ask::Wanted(installs)), Some(i)) if i == usize::from(!installs.is_empty()) => c.ask(Any::Available(Step::Wanted), "system.restorePackages", json!({"forget": true})),
             // The code question, answered as the Library's is (actions.rs `code_answer`): install anyway, or trust the keys
             // for plugins and try again.
             (Some(Ask::Code(ctx, q)), Some(i)) if Some(i) == q.anyway => self.install(InstallCtx { accept: true, ..ctx }, c),
@@ -464,12 +598,14 @@ impl Page for Available {
             (Some(Ask::Apps(ctx, mut prompt)), choice) => match prompt.answer(choice) {
                 Answer::Next(_) => self.ask_apps(ctx, *prompt, c),
                 Answer::Confirmed { grant, accept } => self.install(InstallCtx { grant: crate::apps::prompt::merged(&ctx.grant, grant), accept: ctx.accept || accept, ..ctx }, c),
+                Answer::Declined if self.batch.is_some() => self.stop_wanted(c),
                 Answer::Declined => self.said = "Nothing installed.".into(),
             },
             (Some(Ask::Code(ctx, q)), Some(i)) if Some(i) == q.trust => {
                 self.active_install = true;
                 c.ask(Any::Available(Step::TrustList(ctx, q.keys.clone())), "trust.list", json!({}));
             }
+            (Some(Ask::Code(..)), _) => self.stop_wanted(c),
             _ => {}
         }
     }
@@ -511,6 +647,11 @@ impl Available {
             (Step::Installed, Err(e)) => {
                 self.installed_error = e.message;
             }
+            (Step::Wanted, Ok(r)) => {
+                let text = |p: &Value, k: &str| p[k].as_str().unwrap_or_default().to_string();
+                self.wanted = r["packages"].as_array().into_iter().flatten().map(|p| Wanted { id: text(p, "id"), name: text(p, "name"), version: text(p, "version"), repository: text(p, "repository") }).collect();
+            }
+            (Step::Wanted, Err(e)) => self.failed.push(format!("The restored backup's packages ({})", e.message)),
             (Step::Listed(repo), Ok(r)) => match r["job"].as_u64() {
                 Some(job) => c.ask_after(Duration::from_millis(100), Any::Available(Step::Poll(repo, job)), "packages.job", json!({"job": job})),
                 None => {
@@ -540,7 +681,10 @@ impl Available {
                 c.ask_after(Duration::from_millis(100), Any::Available(Step::InstallPoll(ctx, job)), "packages.job", json!({"job": job}));
             }
             // A job already running is refused (`-32007`, reason `busy`) and says so; any other at-once failure is said.
-            (Step::Install(_), Err(e)) => self.install_over(&e.message),
+            (Step::Install(_), Err(e)) => {
+                self.install_over(&e.message);
+                self.stop_wanted(c);
+            }
             (Step::InstallPoll(ctx, job_id), result) => {
                 let state = match &result {
                     Ok(r) => r.clone(),
@@ -567,7 +711,10 @@ impl Available {
                     self.failed_install = e.message; // the job goes on, and its end is said
                 }
             }
-            (Step::TrustList(..), Err(e)) | (Step::TrustSet(_), Err(e)) => self.install_over(&e.message),
+            (Step::TrustList(..), Err(e)) | (Step::TrustSet(_), Err(e)) => {
+                self.install_over(&e.message);
+                self.stop_wanted(c);
+            }
             (Step::TrustSet(ctx), Ok(_)) => {
                 // The last key trusted: the install is tried again, not asking for code.
                 self.trusting_left = self.trusting_left.saturating_sub(1);

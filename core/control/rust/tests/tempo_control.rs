@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 #![allow(clippy::indexing_slicing)]
-//! tempo_control.cpp's checks the transcripts (tempo_ramps.txt, scenes.txt) do not make: a scene captures no tempo, a scene's
+//! tempo_control.cpp's checks: a scene captures no tempo, a scene's
 //! tempo and length come in with performance.import, and the keep-tempo choice is saved in the engine's data folder for the
 //! next engine. Its own test binary: the data folder is the process's.
 mod common;

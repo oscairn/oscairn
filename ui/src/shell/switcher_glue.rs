@@ -32,6 +32,28 @@ impl App {
         self.send(Request::Memory, "memory.state", json!({}));
     }
 
+    /// The panel button between the Library and the Performance app (#275): to the Library from any screen, and from it to the
+    /// screen the Performance app was left on. A question or the text keyboard is answered first.
+    pub(super) fn switch_library(&mut self) {
+        // Under an app's surface nobody sees the screen: this UI comes back first, and a Library under it is gone to, not left.
+        #[cfg(unix)]
+        let hidden = self.app_in_front();
+        #[cfg(not(unix))]
+        let hidden = false;
+        #[cfg(unix)]
+        if hidden {
+            self.compositor.show(0);
+        }
+        if self.question.is_some() || self.keyboard.is_some() || (hidden && self.screen == Screen::Library) {
+            return;
+        }
+        if self.screen != Screen::Library {
+            return self.go(Screen::Library);
+        }
+        let screen = self.left.take().unwrap_or(Screen::Play);
+        self.go(screen);
+    }
+
     pub(super) fn close_switcher(&mut self) {
         if let Some(s) = self.switcher.take() {
             s.close();

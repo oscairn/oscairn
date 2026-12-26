@@ -357,6 +357,10 @@ impl Profile {
                 one_of(&text(v, "edge", true)?, &["bottom", "right"], "screenKnobs' edge is bottom or right")?;
             }
         }
+        if present(&root, "clock").is_some() {
+            // Checked here, read by the UI only.
+            one_of(&text(&root, "clock", true)?, &["rtc", "network", "none"], "clock is rtc, network or none")?;
+        }
         if let Some(v) = present(&root, "install") {
             p.install = install(v)?;
         }
@@ -664,4 +668,24 @@ pub fn read_profile(name_or_file: &str) -> Result<Profile, String> {
     file.take(MAX_PROFILE_BYTES as u64 + 1).read_to_end(&mut source).map_err(|e| format!("profile: {name_or_file}: {e}"))?;
     require(source.len() <= MAX_PROFILE_BYTES, "larger than 64 KiB")?;
     Profile::parse(std::str::from_utf8(&source).map_err(|_| "profile: not valid JSON")?)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The clock field (RFC 0030). No built-in profile has it yet, and profile_differential.rs's recorded answers have no case of it.
+    #[test]
+    fn a_profiles_clock_is_one_the_shell_knows() {
+        let with = |clock: &str| {
+            let text = include_str!("../../profiles/fantom-07.json").replacen('{', &format!("{{\"clock\": {clock},"), 1);
+            Profile::parse(&text).map(|_| ())
+        };
+        for known in ["\"rtc\"", "\"network\"", "\"none\""] {
+            assert_eq!(with(known), Ok(()));
+        }
+        for bad in ["\"sun\"", "\"\"", "1", "{}"] {
+            assert!(with(bad).is_err_and(|e| e.contains("clock")), "{bad}");
+        }
+    }
 }

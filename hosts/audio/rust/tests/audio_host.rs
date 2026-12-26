@@ -368,6 +368,35 @@ fn inputs(e: &mut AudioEngine) -> Vec<(u8, String)> {
     status(e).midi_inputs.into_iter().map(|i| (i.source, i.name)).collect()
 }
 
+/// MIDI clock in from the inputs: Start, clock and Song Position are followed, but not from an input ignored (its device's
+/// other port sends the same), nor a Song Position that is none.
+#[test]
+fn a_clock_is_followed_unless_its_input_is_ignored() -> Result<(), String> {
+    let _home = Home::new();
+    let backend = NullBackend::new(vec![fake("Studio")], Vec::new(), false);
+    backend.set_midi(vec![port("in-1", "Sequencer"), port("in-2", "Sequencer Copy")], Vec::new());
+    let mut e = engine(config(&[]), Some(&backend))?;
+    request(&mut e, "transport.set", "{\"clockSource\":\"midi\"}");
+    request(&mut e, "midi.ignore", "{\"inputs\":[\"Sequencer Copy\"]}");
+    render(&backend, 2);
+    let mut after = |input: &str, messages: &[&[u8]]| {
+        messages.iter().for_each(|m| backend.feed(input, m));
+        render(&backend, 2);
+        let t = e.with_session(|s| s.transport_state());
+        (t.playing, (t.beat * 24.0).floor())
+    };
+    assert_eq!(after("in-2", &[&[0xFA], &[0xF8]]), (false, 0.0), "the ignored input's");
+    assert_eq!(after("in-1", &[&[0xF2, 0, 1]]), (false, 768.0), "bar 9");
+    for bad in [&[0xF2][..], &[0xF2, 5], &[0xF2, 0x80, 0], &[0xF2, 0, 0xFF], &[0xF2, 1, 0, 0]] {
+        assert_eq!(after("in-1", &[bad]), (false, 768.0), "{bad:x?}");
+    }
+    assert_eq!(after("in-1", &[&[0xFB]]), (false, 768.0), "Continue waits for its clock");
+    assert_eq!(after("in-1", &[&[0xF8]]), (true, 768.0));
+    assert!(after("in-2", &[&[0xFC]]).0, "nor does the ignored input's Stop stop it");
+    assert!(!after("in-1", &[&[0xFC]]).0);
+    Ok(())
+}
+
 #[test]
 fn midi_comes_in_goes_out_when_due_and_ports_keep_their_numbers() -> Result<(), String> {
     let _home = Home::new();
@@ -422,6 +451,64 @@ fn midi_comes_in_goes_out_when_due_and_ports_keep_their_numbers() -> Result<(), 
     pump(&mut e, 50);
     assert_eq!(inputs(&mut e), [pads[0].clone(), (source, "Keys".into())], "the first keeps its number");
     assert!(status(&mut e).midi_outputs.is_empty());
+    Ok(())
+}
+
+/// Two controllers and two modules, a part that plays the first and the clock out to both.
+fn stage() -> Result<(Home, NullBackend, AudioEngine), String> {
+    let home = Home::new();
+    let backend = NullBackend::new(vec![fake("Studio")], Vec::new(), false);
+    backend.set_midi(vec![port("in-1", "Keys"), port("in-2", "Pads")], vec![port("out-1", "Module"), port("out-2", "Rack")]);
+    let mut e = engine(config(&[]), Some(&backend))?;
+    e.with_session(|s| s.add_part("Keys", Default::default(), None).and_then(|_| s.commit()))?;
+    request(&mut e, "transport.set", "{\"playing\":true,\"clockOutputs\":[{\"kind\":\"all\"}]}");
+    Ok((home, backend, e))
+}
+fn opened(backend: &NullBackend, identifier: &str) -> usize {
+    backend.midi_opened().iter().filter(|id| *id == identifier).count()
+}
+
+/// A port closed and opened again loses what comes meanwhile, so one unplugged or plugged in leaves the others open (#863).
+#[test]
+fn a_port_that_goes_or_comes_leaves_the_others_open() -> Result<(), String> {
+    let (_home, backend, mut e) = stage()?;
+    let keys = inputs(&mut e)[0].clone();
+    backend.feed("in-1", &[0x90, 60, 100]);
+    render(&backend, 10);
+    backend.set_midi(vec![port("in-1", "Keys")], vec![port("out-1", "Module")]);
+    pump(&mut e, 50);
+    assert_eq!((inputs(&mut e), status(&mut e).midi_outputs.len()), (vec![keys.clone()], 1));
+    backend.set_midi(vec![port("in-3", "Drums"), port("in-2", "Pads"), port("in-1", "Keys")], vec![port("out-2", "Rack"), port("out-1", "Module")]);
+    pump(&mut e, 50);
+    let names: Vec<_> = inputs(&mut e).into_iter().map(|(_, name)| name).collect();
+    assert_eq!(names, ["Drums", "Pads", "Keys"], "in the system's order");
+    let outputs: Vec<_> = status(&mut e).midi_outputs.into_iter().map(|o| o.name).collect();
+    assert_eq!(outputs, ["Rack", "Module"]);
+    assert_eq!(["in-1", "out-1", "in-2", "out-2", "in-3"].map(|id| opened(&backend, id)), [1, 1, 2, 2, 1], "only what came was opened");
+    backend.feed("in-1", &[0x80, 60, 0]);
+    backend.feed("in-2", &[0x90, 40, 100]);
+    render(&backend, 10);
+    pump(&mut e, 20);
+    let pads = inputs(&mut e)[1].0;
+    assert_eq!(status(&mut e).held_notes, [(pads, vec![40])], "each is heard, on its own number");
+    Ok(())
+}
+
+/// A controller pulled out and put back between two looks at the ports: listed as before, but its connection is gone (#863).
+#[test]
+fn a_port_replugged_between_two_looks_plays_again() -> Result<(), String> {
+    let (_home, backend, mut e) = stage()?;
+    let before = inputs(&mut e);
+    backend.replug_midi(&["in-1", "out-1"]);
+    pump(&mut e, 50);
+    assert_eq!(inputs(&mut e), before, "the same ports, with their numbers");
+    backend.feed("in-1", &[0x90, 60, 100]);
+    let sent = backend.sent().len();
+    render(&backend, 100);
+    pump(&mut e, 100);
+    assert_eq!(status(&mut e).held_notes, [(before[0].0, vec![60])], "it is heard");
+    assert!(backend.sent()[sent..].iter().any(|m| m.identifier == "out-1"), "and played to");
+    assert_eq!(["in-1", "out-1", "in-2", "out-2"].map(|id| opened(&backend, id)), [2, 2, 1, 1], "the others were left open");
     Ok(())
 }
 

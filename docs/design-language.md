@@ -16,7 +16,7 @@ Changing either must not change the audio graph, parameters, MIDI assignments or
   ([RFC 0019](rfcs/0019-adaptive-ui.md#screens-of-any-size)).
 - Use a sans-serif family. On the desktop, text sizes are fixed by role, not by the box they
   sit in: small 12 (13 with touch), body 14 (16), buttons 13 (15), titles 18 (20), times the
-  theme's font scale (`textSize` in `Theme.h`). A device's panel scales its text with the
+  theme's font scale (`font-scale` in `ui/slint/theme.slint`). A device's panel scales its text with the
   panel. Fit or truncate labels without moving targets.
 - Buttons, dropdowns, text boxes and value boxes share the theme's corner radius and outline.
 - Use one corner radius and visible borders/focus rings. Keep a text label for every action:
@@ -36,7 +36,7 @@ Changing either must not change the audio graph, parameters, MIDI assignments or
   preparation or compatibility checks fail. Never silently choose a different plugin.
 
 The Rust UI reads the theme files and draws every screen from them (ui/src/theme.rs); the JUCE
-look-and-feel and semantic palette they came from (`hosts/standalone/Theme.h`, the `Panel`,
+look-and-feel and semantic palette they came from (the C++ `Theme.h`, the `Panel`,
 `Screen` and `PluginBrowser` views) are gone with the JUCE app (#285). First-party and
 third-party generated parameter pages inherit the same styling. A vendor's own native plugin
 GUI is outside this theme contract; future declarative plugin pages will use these tokens, and
@@ -160,7 +160,7 @@ incoming each look different by shape as well as color. Note names label the C k
 ### Text keyboard
 
 Where a screen has no typing keyboard (the profile's `textEntry`), a text field's focus brings up
-`TextKeyboard` (`TextKeyboard.h`), docked along the bottom of its window: a surface-ink band with a
+the text keyboard (`ui/src/keyboard.rs`, `ui/slint/keyboard.slint`), docked along the bottom of its window: a surface-ink band with a
 hairline above it, a line over the keys with the field's text, selection and caret, and rows of
 the theme's buttons, each a touch target tall with `denseGap` between them and `denseMargin`
 round. Done is in the accent. It uses the theme's colors and no assets of its own.
@@ -168,20 +168,18 @@ round. Done is in the accent. It uses the theme's colors and no assets of its ow
 ### Joined buttons
 
 Adjacent buttons that belong together, a choice of one (Performances or Sounds) or a few
-toggles of a kind (Favorites, Recent), are joined into one control: `JoinedButtons` in
-`Icons.h` lays them side by side with no gap, rounds only the control's two ends (by the theme's
-`buttons` style) and puts a hairline between segments. The theme draws each segment as any
-button, with its `edges`, `depth`, the accent when on and the disabled fade (JUCE's connected
-edges, which `drawButtonBackground` honors). Each segment stays a button of its own, focusable,
+toggles of a kind (Favorites, Recent), are joined into one control: they lie side by side
+with no gap, only the control's two ends are rounded (by the theme's
+`buttons` style) and a hairline lies between segments. The theme draws each segment as any
+button, with its `edges`, `depth`, the accent when on and the disabled fade. Each segment stays a button of its own, focusable,
 with a title and a tooltip. A segment may be text or an icon; keep text where an icon would be
 ambiguous. Joined buttons are not tabs: tabs switch views and follow the `tabs` style.
 
 Oscairn's own mark ([branding](../branding/README.md)) is built in the same way, from the
-SVGs `branding/logo.mjs` draws: `drawBrandMark` draws it in its colors for a dark or light
-ground, where the brand shows (the splash screen), and `drawMonoMark` in one ink, where it
-follows the theme like an icon (Home's header). `markName` in `Icons.h` names the mark shown;
-the alternate is embedded too, so switching to it is that name alone. The app bundle's icon is
-`branding/app-icon-1024.png`.
+SVGs `branding/logo.mjs` draws: one in its colors for a dark ground and one for a light ground, for
+where the brand shows, and one in a single ink, for where it follows the theme like an icon. The JUCE
+shell drew them on its splash screen and in Home's header.
+The app bundle's icon is `branding/app-icon-1024.png`.
 
 ## Settings pages
 

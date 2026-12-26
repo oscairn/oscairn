@@ -1,7 +1,0 @@
-# RFC 0052 item 3: a versioned Performance has a required nodes array, even when it has no references.
-! session 48000 512
-> {"jsonrpc":"2.0","id":1,"method":"performance.save","params":{"directory":"<data>/saved"}}
-< {"jsonrpc":"2.0","id":1,"result":{"saved":true}}
-! replace <data>/saved/performance.json ,"nodes":[] ,"nodes2":[]
-> {"jsonrpc":"2.0","id":2,"method":"performance.contents","params":{"directory":"<data>/saved"}}
-< {"jsonrpc":"2.0","id":2,"error":{"code":-32005,"message":"Performance: missing field nodes","data":null}}

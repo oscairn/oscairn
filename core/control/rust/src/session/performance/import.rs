@@ -2,15 +2,16 @@
 //! Inspecting and importing parts and scenes from another Performance
 //! (`performanceContents` and `importPerformance` in `core/control/src/performance.cpp`).
 
-use super::load::{
-    array, boolean, check_host_ports, check_note_ports, field, fields, has_param, in_room, input_from, integer, key_from, master_from, memory_refusal, midi_out_from, number,
+use super::load::{read_groups,
+    array, assignment_from, boolean, check_host_ports, check_note_ports, field, fields, has_param, in_room, input_from, integer, key_from, master_from, memory_refusal, midi_out_from, number,
     apart_sibling_host, off_main, parameter_refs, part_source_from, read_document, read_lock, saved_sound, scene_moves, scene_scope, scene_tempo, sibling_stand_in, sound_of,
     stand_in, text, wire_ref, zones_from, Fault, MAX_AUDIO_CHANNELS, MAX_AUDIO_CONNECTIONS,
 };
+use super::blocks::{blocks_of, read_source, BlockEntry};
 use super::super::controls::control_paths;
 use super::super::parts::{bus_ways, check_room, split_paths, BUS_VISITS, SPLIT_VISITS};
 use super::super::{
-    InputKind, Lane, LaneState, Macro, MacroTarget, OffMode, Part, PartState, Scene, Send, Session, Split, SplitKind, TargetKind, Wire, WireKind, WireMix,
+    AssignmentKind, AssignmentOverride, InputKind, Lane, LaneState, Macro, MacroTarget, OffMode, Part, PartState, Scene, Send, Session, Split, SplitKind, TargetKind, Wire, WireKind, WireMix,
     WireOwner, WireRef, GRAPH_INPUT, GRAPH_OUTPUT, SPLIT_MARK,
 };
 use super::{bad, check_item_dependencies, item_dependency, item_load_notices, lv2_path, missing_items_of, saved_item_dependencies, validate_tree, ItemDependency, LockEntry};
@@ -19,18 +20,21 @@ use crate::rpc;
 use oscairn_clap_host::state;
 use oscairn_engine_core::context::SoundContext;
 use oscairn_engine_core::graph::{Host, Mapping};
+use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::sync::Arc;
 
 const CONTROL_VISITS: usize = 4096;
 
-/// One part listed by `performance.contents`.
+/// One part listed by `performance.contents`: a Sound's only one has no ID (0).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PartEntry {
     pub id: u32,
     pub name: String,
     pub bus: bool,
+    /// Its engine blocks in signal order.
+    pub blocks: Vec<BlockEntry>,
 }
 
 /// One scene listed by `performance.contents`.
@@ -45,6 +49,8 @@ pub struct SceneEntry {
 pub struct PerformanceContents {
     pub parts: Vec<PartEntry>,
     pub scenes: Vec<SceneEntry>,
+    /// The scene it was saved in, 0 for none.
+    pub scene: u32,
 }
 
 /// Result of `performance.import` (`Control::Imported`).
@@ -54,6 +60,11 @@ pub struct Imported {
     pub notes: Vec<String>,
     /// As `Installed::missing_items` (RFC 0052).
     pub missing_items: Vec<ItemDependency>,
+}
+
+/// A saved node's key, `node-` and up to seven digits: it names the folder its state is in.
+pub(super) fn valid_node_key(key: &str) -> bool {
+    key.len() <= 12 && key.strip_prefix("node-").is_some_and(|k| !k.is_empty() && k.bytes().all(|c| c.is_ascii_digit()))
 }
 
 fn next_free(name: &str, taken: impl Fn(&str) -> bool) -> String {
@@ -74,7 +85,7 @@ fn next_free(name: &str, taken: impl Fn(&str) -> bool) -> String {
     }
 }
 
-fn merge_lock(existing: &mut Vec<LockEntry>, incoming: Vec<LockEntry>) {
+pub(super) fn merge_lock(existing: &mut Vec<LockEntry>, incoming: Vec<LockEntry>) {
     for e in incoming {
         if !existing.iter().any(|x| x.format == e.format && x.id == e.id && x.version == e.version && x.platform == e.platform) {
             existing.push(e);
@@ -92,30 +103,29 @@ fn collect_keys(list: &Value, keys: &mut BTreeSet<String>) -> Result<(), String>
 }
 
 impl Session {
-    /// `Session::performanceContents`: lists the parts and scenes of a saved Performance folder.
-    pub fn performance_contents(&self, directory: &str) -> Result<PerformanceContents, String> {
-        if directory.is_empty() || directory.contains('\0') {
-            return Err(bad("invalid directory"));
-        }
-        let at = Path::new(directory);
-        let root = std::fs::canonicalize(at).map_err(|e| state::std_fs_error("canonical", &e, &[at, Path::new("")]).message)?;
-        let doc = read_document(&root)?;
-        if text(doc.member("format"))? != "oscairn.performance" || integer(field(&doc, "version")?, u32::MAX)? != 14 {
-            return Err(bad("unsupported format version"));
-        }
-        check_item_dependencies(&doc)?;
+    /// `Session::performanceContents`: lists the parts, their engine blocks and the scenes of a saved Performance's folder,
+    /// or the one part of a Sound's. The blocks only when asked for: the parts are listed of a document whose nodes are damaged.
+    pub fn performance_contents(&self, directory: &str, blocks: bool) -> Result<PerformanceContents, String> {
+        let (_, doc) = read_source(directory)?;
+        let listed = |part: &Value| if blocks { blocks_of(&doc, part) } else { Ok(Vec::new()) };
         let mut out = PerformanceContents::default();
+        if let Some(part) = doc.member("part") {
+            let name = text(Some(field(field(&doc, "info")?, "name")?))?.to_owned();
+            out.parts.push(PartEntry { id: 0, name, bus: false, blocks: listed(part)? });
+            return Ok(out);
+        }
         for p in array(field(&doc, "parts")?, 256)? {
             let id = integer(field(p, "id")?, u32::MAX)?;
             let name = text(Some(field(p, "name")?))?.to_owned();
             let bus = text(Some(field(field(p, "input")?, "kind")?))? == "bus";
-            out.parts.push(PartEntry { id, name, bus });
+            out.parts.push(PartEntry { id, name, bus, blocks: listed(p)? });
         }
         for s in array(field(&doc, "scenes")?, 256)? {
             let id = integer(field(s, "id")?, u32::MAX)?;
             let name = text(Some(field(s, "name")?))?.to_owned();
             out.scenes.push(SceneEntry { id, name });
         }
+        out.scene = doc.member("scene").map_or(Ok(0), |s| integer(s, u32::MAX))?;
         Ok(out)
     }
 
@@ -210,6 +220,9 @@ impl Session {
                     let sb = integer(field(s, "bus")?, u32::MAX)?;
                     stack.push(sb);
                 }
+                if let Some(from) = field(p, "input")?.member("part") {
+                    stack.push(integer(from, u32::MAX)?);
+                }
             }
         }
 
@@ -238,7 +251,7 @@ impl Session {
         ids.insert("output".to_owned(), GRAPH_OUTPUT);
 
         let parsed = self.parse_imported_body(d, part_list, scene_list, &taking, whole, chosen_scenes, &ids);
-        let (parts, users, mixes, mappings, macros, untouched, mut scenes, mut notes) = match parsed {
+        let (parts, users, mixes, mappings, macros, untouched, mut scenes, assignments, mut notes) = match parsed {
             Ok(v) => v,
             Err(e) => {
                 for &n in &added {
@@ -253,6 +266,7 @@ impl Session {
         let parts_before = self.parts.clone();
         let wires_before = self.wires.clone();
         let next_wire_before = self.next_wire;
+        let assignments_before = self.physical.assignments.clone();
         let applied = (|| -> Result<(), String> {
             check_room(self.parts.len() + parts.len(), self.controls.list.len() + macros.len())?;
             self.parts.extend(parts.iter().cloned());
@@ -261,6 +275,7 @@ impl Session {
                 self.next_wire = self.next_wire.saturating_add(1);
                 self.wires.push(w);
             }
+            self.physical.assignments.extend(assignments); // before the wires: a Sound's own turn its controllers off in its zones
             self.build_parts()?;
             for w in &mut self.wires {
                 if w.owner == WireOwner::Part && parts.iter().any(|p| p.id == w.part) {
@@ -278,6 +293,7 @@ impl Session {
             self.parts = parts_before;
             self.wires = wires_before;
             self.next_wire = next_wire_before;
+            self.physical.assignments = assignments_before;
             let _ = self.sync_wires();
             for &n in &added {
                 self.wires.retain(|w| w.from != n && w.to != n);
@@ -359,6 +375,7 @@ impl Session {
             self.scenes.next = self.scenes.next.max(s.id.saturating_add(1));
         }
         self.scenes.list.extend(scenes);
+        self.controller.invalidate();
         self.staged = true;
         self.commit()?;
         notes.shrink_to_fit();
@@ -368,7 +385,7 @@ impl Session {
     }
 
     /// Session::adopt: a host made here as a node.
-    fn adopt(&mut self, name: &str, host: Arc<Host>) -> Result<u32, String> {
+    pub(super) fn adopt(&mut self, name: &str, host: Arc<Host>) -> Result<u32, String> {
         let n = self.graph.add_host(host)?;
         self.nodes.insert(n, name.to_owned());
         self.observe(n);
@@ -376,8 +393,30 @@ impl Session {
         Ok(n)
     }
 
+    /// Every sound asset a saved node requires must resolve; an optional one that does not is a notice.
+    pub(super) fn check_assets(&mut self, node: &Value) -> Result<(), String> {
+        let Some(assets) = node.member("assets") else { return Ok(()) };
+        for asset in array(assets, 65536)? {
+            fields(asset, &["library", "path", "sha256", "optional"])?;
+            let of = |k: &str| text(Some(field(asset, k)?));
+            let (library, path, sha256) = (of("library")?, of("path")?, of("sha256")?);
+            let optional = asset.member("optional").is_some() && boolean(field(asset, "optional")?)?;
+            if item_dependency(library, path, sha256, optional)?.is_some() {
+                continue; // the load rule reports model items
+            }
+            if let Err(e) = self.resolve_asset(library, path, sha256) {
+                if !optional {
+                    return Err(bad(format!("missing sound asset: {e}")));
+                }
+                let name = text(Some(field(node, "name")?))?;
+                self.performance.notices.push(format!("{name}: optional {path} unavailable, so it plays without it: {e}"));
+            }
+        }
+        Ok(())
+    }
+
     /// The import's nodes, a plugin version not here played by a newer one that sounds the same, as `read_value` has it.
-    fn add_imported_nodes(
+    pub(super) fn add_imported_nodes(
         &mut self,
         d: &Value,
         root: &Path,
@@ -435,23 +474,7 @@ impl Session {
             if only.is_some() && !keep.contains(text(Some(field(node, "key")?))?) {
                 continue;
             }
-            let Some(assets) = node.member("assets") else { continue };
-            for asset in array(assets, 65536)? {
-                fields(asset, &["library", "path", "sha256", "optional"])?;
-                let of = |k: &str| text(Some(field(asset, k)?));
-                let (library, path, sha256) = (of("library")?, of("path")?, of("sha256")?);
-                let optional = asset.member("optional").is_some() && boolean(field(asset, "optional")?)?;
-                if item_dependency(library, path, sha256, optional)?.is_some() {
-                    continue; // the load rule reports model items
-                }
-                if let Err(e) = self.resolve_asset(library, path, sha256) {
-                    if !optional {
-                        return Err(bad(format!("missing sound asset: {e}")));
-                    }
-                    let name = text(Some(field(node, "name")?))?;
-                    self.performance.notices.push(format!("{name}: optional {path} unavailable, so it plays without it: {e}"));
-                }
-            }
+            self.check_assets(node)?;
         }
         let result = (|| -> Result<(), String> {
             for siblings in [false, true] {
@@ -469,8 +492,7 @@ impl Session {
                     if only.is_some() && !keep.contains(key) {
                         continue;
                     }
-                    let digits = key.get(5..).is_some_and(|k| k.bytes().all(|c| c.is_ascii_digit()));
-                    if key.len() < 6 || key.len() > 12 || !key.starts_with("node-") || !digits || !seen.insert(key.to_owned()) {
+                    if !valid_node_key(key) || !seen.insert(key.to_owned()) {
                         return Err(bad("invalid or duplicate node key"));
                     }
                     let plugin = field(node, "plugin")?;
@@ -617,7 +639,7 @@ impl Session {
         whole: bool,
         chosen_scenes: &[u32],
         ids: &BTreeMap<String, u32>,
-    ) -> Result<(Vec<Part>, Vec<Wire>, Vec<Wire>, Vec<Mapping>, Vec<Macro>, Vec<(u32, u32)>, Vec<Scene>, Vec<String>), String> {
+    ) -> Result<(Vec<Part>, Vec<Wire>, Vec<Wire>, Vec<Mapping>, Vec<Macro>, Vec<(u32, u32)>, Vec<Scene>, Vec<AssignmentOverride>, Vec<String>), String> {
         let has = |v: &Value| -> Result<bool, String> { Ok(ids.contains_key(text(Some(v))?)) };
         let node_of = |v: &Value| -> Result<u32, String> {
             let key = text(Some(v))?;
@@ -686,9 +708,12 @@ impl Session {
             if !taking.contains(&file_id) {
                 continue;
             }
-            fields(p, &["id", "name", "input", "chain", "splits", "output", "bus", "sends", "level", "pan", "mute", "solo", "midiOut", "key", "from"])?;
+            fields(p, &["id", "name", "input", "chain", "splits", "groups", "output", "bus", "sends", "level", "pan", "mute", "solo", "midiOut", "key", "from"])?;
             let name = text(Some(field(p, "name")?))?.to_owned();
             let mut input = input_from(field(p, "input")?)?;
+            if input.part != 0 {
+                input.part = *part_ids.get(&input.part).ok_or_else(|| bad("a reference to something not in that Performance"))?;
+            }
             let midi_out = midi_out_from(field(p, "midiOut")?)?;
             let key = match field(p, "key")? {
                 Value::Null => None,
@@ -754,6 +779,7 @@ impl Session {
                 }
                 splits.push(Split { id, kind, splitter, joiner, lanes });
             }
+            let groups = read_groups(p.member("groups"), &chain, &splits, &node_of)?;
             let bus = integer(field(p, "bus")?, u32::MAX)?;
             let bus = if bus == 0 { 0 } else { *part_ids.get(&bus).ok_or_else(|| bad("a reference to something not in that Performance"))? };
             let mut sends = Vec::new();
@@ -797,6 +823,7 @@ impl Session {
                 from,
                 midi_out,
                 key,
+                groups,
             });
         }
 
@@ -994,6 +1021,9 @@ impl Session {
             let mapped_id = *control_ids.get(&file_id).ok_or_else(|| bad("a reference to something not in that Performance"))?;
             macros.push(Macro { id: mapped_id, part, name, value, targets, source_node, source_lane });
         }
+        for g in parts.iter_mut().flat_map(|p: &mut Part| &mut p.groups) {
+            g.knobs = g.knobs.iter().filter_map(|k| control_ids.get(k).copied()).collect();
+        }
         if control_paths(&macros) > CONTROL_VISITS {
             return Err(bad("a control reaches other controls by more than 4096 paths"));
         }
@@ -1137,6 +1167,43 @@ impl Session {
             scenes.push(scene);
         }
 
-        Ok((parts, users, mixes, mappings, macros, untouched, scenes, notes))
+        // The physical controls: a part's Sound's own come with it; the Performance's with a whole import, each control
+        // that plays nothing of this Performance's own already. What names something not taken is left out.
+        let mut assignments: Vec<AssignmentOverride> = Vec::new();
+        let mut kept = BTreeSet::new();
+        for a in array(field(d, "assignments")?, 4096)? {
+            let gone = Cell::new(false);
+            let mut o = assignment_from(a, &|n| if has(n)? { node_of(n) } else { gone.set(true); Ok(0) })?;
+            let own = o.part != 0;
+            if gone.get() || (!own && !whole) {
+                continue;
+            }
+            let t = &mut o.target;
+            let mapped = |ids: &BTreeMap<u32, u32>, id: u32| ids.get(&id).copied();
+            let to = match t.kind {
+                AssignmentKind::Parameter => {
+                    check_param(t.node, t.param)?;
+                    Some((0, t.param))
+                }
+                AssignmentKind::Control => mapped(&control_ids, t.id).map(|id| (id, 0)),
+                AssignmentKind::PartLevel | AssignmentKind::PartMute => mapped(&part_ids, t.id).map(|id| (id, 0)),
+                AssignmentKind::SendLevel => mapped(&part_ids, t.id).zip(mapped(&part_ids, t.param)),
+                AssignmentKind::Scene if t.id != 0 => mapped(&scene_ids, t.id).map(|id| (id, 0)),
+                _ => Some((t.id, t.param)),
+            };
+            let (Some(to), Some(part)) = (to, if own { mapped(&part_ids, o.part) } else { Some(0) }) else { continue };
+            ((t.id, t.param), o.part) = (to, part);
+            if !own && self.physical.assignments.iter().any(|x| x.part == 0 && x.control == o.control) {
+                if kept.insert(o.control.clone()) {
+                    notes.push(format!("{} plays what it did here", o.control));
+                }
+                continue;
+            }
+            if !assignments.iter().any(|x| x.control == o.control && x.part == o.part && (own || x.target == o.target)) {
+                assignments.push(o);
+            }
+        }
+
+        Ok((parts, users, mixes, mappings, macros, untouched, scenes, assignments, notes))
     }
 }

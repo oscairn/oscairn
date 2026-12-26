@@ -10,6 +10,7 @@ for build commands and the contracts for a new plugin.
 | Step Sequencer | [lib.rs](step-sequencer/rust/src/lib.rs), in Rust | Note-only source, transport timing, editable steps and parameter-lock lanes |
 | LFO | [lfo.cpp](lfo/lfo.cpp) | A modulator with no sound: a MODULATE param-target lane to parameters and controls, free or transport-synced rate, `oscairn.ui` hints |
 | Motion Sequencer | [lib.rs](motion-sequencer/src/lib.rs) | One lane of a motion sequence, in Rust on the [SDK](../sdk/rust/README.md): a SET param-target lane to parameters and controls, at the tempo or free, starting with the notes |
+| Envelope Follower | [lib.rs](envelope-follower/src/lib.rs) | An effect that passes its sound unchanged, in Rust on the [SDK](../sdk/rust/README.md): how loud it is on a SET param-target lane to parameters and controls |
 | Test Sampler | [test_sampler.cpp](../core/engine/tests/test_sampler.cpp), built for the tests, not installed or bundled | A stand-in for the Oscairn Sampler (its own repository): one WAV per sound named by an SFZ-shaped patch, resolved through the asset store, held in memory and played from its start, with the library, folder and file saved in its state |
 | Test Delay | [test_delay.cpp](../core/engine/tests/test_delay.cpp), built for the tests, not installed or bundled | A stand-in for Oscairn Delay (`org.oscairn.delay`, shipped from oscairn/effects): independent native effect contexts, parameter/state APIs, tails and tempo glide, a `mix` role |
 | Split / Join | [splitters.cpp](splitters/splitters.cpp) | The nodes at either end of a part's left/right, mid/side and band lanes (RFC 0011 step 3): two plugins in one bundle, fixed ports, the mode a parameter; Linkwitz-Riley crossovers whose bands sum flat |
@@ -88,7 +89,7 @@ beats (0.0625–4, default 0.75), 2 = Feedback (0–0.95, default 0.45), and 3 =
 default 0.3). Dry stays at unity. The history capacity is two seconds; longer beat values
 are capped to that capacity at slow tempos. Default tempo without transport is 120 BPM.
 
-Use `Graph::addEffectContext(source)` or `effects.create` through control, then connect
+Use `Graph::add_effect_context(source)` or `effects.create` through control, then connect
 normal audio routes. This preserves serial dependency ordering even when siblings share
 an engine. `effects.resources` reports memory/capacity and whether history remains.
 See [RFC 0007](../docs/rfcs/0007-effect-contexts.md) for retirement and measurements.
@@ -129,12 +130,11 @@ channel scope selects the track's channel. Native contexts support this addressi
 Global is the plugin default so generic mappings to global-only targets keep working.
 For an ordinary LV2 control port or a CLAP parameter without per-channel automation, keep
 that track's scope global. Global locks affect the entire target; two lanes
-mapped to the same global parameter are ordered by track. The desktop Brightness locks
-control sets channel scope when enabling its lane. If two channels select the same native
+mapped to the same global parameter are ordered by track. If two channels select the same native
 context, they share its patch edits; select distinct contexts for independent locks.
 
 `step-sequencer-cargo` holds every output to what the C++ plugin this one replaced gave
-(`rust/tests/vectors.txt`). `sequencer-tracks` checks different lengths/channels, mute/channel release identity,
+(`rust/tests/vectors.txt`). `graph_sequencer` (in `control-rust`, `core/control/rust/tests/graph_sequencer.rs`) checks different lengths/channels, mute/channel release identity,
 inactive edits, launch cancellation and exact 3/4 and 4/4 boundaries across 37/512-frame
 blocks with allocation guards. Performance and sound-picker tests cover persistence and
 channel-specific sound/mapping selection. Audible acceptance is tracked separately.
@@ -167,7 +167,7 @@ LFO swings around the knob. SET sends a position, 0.5 ± Depth/2 bipolar or 0 to
 Synced while the transport plays, its phase follows the song position; stopped, or free,
 it runs on. Sample and hold draws a new value at each cycle
 from a fixed seed, so a render repeats. It has no state extension: the host saves its
-parameters. `control-source` checks its sine and triangle at every point through a control's
+parameters. `control_source` (`core/control/rust/tests/control_source.rs`) checks its sine and triangle at every point through a control's
 relative targets, in the engine and in a worker, at 3 Hz and at 1,000 Hz (four targets, every
 point, nothing dropped); its other shapes, Sync, Retrigger and SET are not checked by a test yet.
 
@@ -184,7 +184,7 @@ Its limits at high rates:
 - A target takes 512 points a block from all the lanes reaching it. At the top rate a lane
   brings it 64 in a 128-sample block, 256 in a 512-sample one; past 512 the graph thins them,
   each newest point replacing the last one waiting for the same parameter, and counts each point
-  lost in its dropped events. `control-source` reaches that with three controls on one gain in
+  lost in its dropped events. `control_source` reaches that with three controls on one gain in
   512-sample blocks: the points are thinned and counted, and the target is not reset.
 
 ## Motion Sequencer
@@ -238,3 +238,35 @@ points.
 The rules follow a MODX's as measured; its Speed `s` is `8 s / 127` steps a second here. Not here:
 its Random, its Swing, Sync to the arpeggio and the trigger button. A lane with Sync off delays
 and fades by steps here, not by time.
+
+## Envelope Follower
+
+`org.oscairn.envelope-follower` (`oscairn-envelope-follower.clap`, 0.1.0) is a stereo effect that passes
+its sound unchanged and says how loud it is on one param-target lane, **Envelope** (lane 0,
+[RFC 0002](../docs/rfcs/0002-param-target.md)), which the user maps to a parameter or makes a control's
+source ([RFC 0011](../docs/rfcs/0011-performance-ui-and-editors.md#the-control-tree)).
+
+- **Following a part, a bus or an audio input:** put it at that place in the chain, or wire the sound
+  to it and leave its output unconnected.
+- **It hears what reaches it**: a follower in a part's chain is before the part's fader.
+- **Not what is before it.** A lane cannot move a plugin whose sound it follows: that is a loop, and the
+  host refuses it. Effects after it in the chain, and other parts, are fine.
+
+| Parameter ID | Control | Values | Default | |
+| --- | --- | --- | --- | --- |
+| 1 | Gain | -24 to 24 | 0.00 dB | Added to the level; 24 dB is a quarter of the lane's range |
+| 2 | Attack | 1 to 40 | 26.00 ms | The time constant while the sound is above the level |
+| 3 | Release | 10 to 680 | 75.00 ms | and while it is below |
+
+The two channels are rectified, added and smoothed by one pole, whose level in decibels is the lane's
+value: 0 at -76 dB, 1 at +20 dB, evenly between. So a steady sine at full scale on both channels is
+about 0.84, and after a sound ends the value falls in a straight line, faster the shorter the Release.
+A sample that is not a number counts as silence. The lane has a point every 32 samples while the value
+moves, whatever the host's block size, and none while it stands still; the plugin sleeps in silence. The
+saved state is the Rust SDK's, the parameters alone.
+
+The rules follow a MODX's followers as measured: eleven recorded levels, at several peaks, pitches, Attacks
+and Releases, agree within 1.1 dB, where the recording itself steps by 1 dB. It moves its targets about
+every 10 ms and starts 10 to 20 ms late; this one does neither. That the channels are added
+is measured on a sound at the center and at one side; how it adds channels out of phase is not, and
+here they do not cancel.

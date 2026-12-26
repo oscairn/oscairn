@@ -25,9 +25,9 @@ Checked when built and tested; the sections below say how.
       limits, fallback, focus stops, theme tokens, accessibility (#624): `ui/src/widgets.rs` and the parameter page
       (`ui/src/params.rs`), behind the `widgets` feature, tested by `ui/src/tests/widget_runtime.rs` (the `ui-widgets`
       ctest)
-- [x] 5. The widget check and the rest of layout format version 2: the `widget` element in the schema, `layout.cpp` and
+- [x] 5. The widget check and the rest of layout format version 2: the `widget` element in the schema, the layout check and
       `layout-file.md`; the Rust widget checker run by `oscairn-plugin-check`; widgets in the build part (#625). Built:
-      the element in the schema, `layout.cpp` and `oscairn_layout`, one set of cases all three answer alike
+      the element in the schema, the C++ `layout.cpp` (deleted in RFC 0049's step 5) and `oscairn_layout`, one set of cases all three answer alike
       (`files.txt`, `layout_docs.py`); the check is the runtime's own compile, audit and trial, run as
       `oscairn-ui --check-widgets` in a child process ([As built](#the-contract-widget-api-version-1)); the deny list
       became an allow list of elements and functions, read through the widget's globals too; a refusal names its file and
@@ -114,7 +114,8 @@ paths or from draft 6's `tab_count`, `tab` and `param_tab`, as now. The host dec
 | --- | --- | --- |
 | Part Edit's pane (#531) | `bottom` | the chain column is at the left and the top bar above; tabs along the bottom keep the editor's top edge in line with the column and sit by the screen knobs that play them |
 | A plugin's own desktop window | `auto` (the larger content area of `top` and `side`) | the person sizes the window; a tall narrow one wants rails, a wide one strips |
-| A full-screen plugin page on a device | `auto`, at the profile's size | as today ([ui/TABS.md](../../ui/TABS.md#placement-the-two-forms-on-the-keyboards-screen-2026-11-16)) |
+| A full-screen plugin page on a device with its knobs under the screen (`screenKnobs` at the `bottom` edge: the FANTOM-07) | `bottom` (#907) | by the screen knobs, and the same place as in Part Edit's pane |
+| A full-screen plugin page on another device | `auto`, at the profile's size | as today ([ui/TABS.md](../../ui/TABS.md#placement-the-two-forms-on-the-keyboards-screen-2026-11-16)) |
 | The DAW plugin's editor | as a desktop window | it is one ([RFC 0047](0047-daw-plugin.md)) |
 
 `bottom` is new: `TabPages` in `ui/slint/theme.slint` today draws `top` (two strips over the content) and `side`
@@ -123,9 +124,10 @@ knobs), the tabs' strip above it; `auto` stays the choice between `top` and `sid
 own, since only a context does.
 
 The context's choice is a function of the screen: the shell's `Grid` is told its context (`bottom` while Part Edit's
-chain column is beside it, else `auto`) and `params::Screen` reads the placement drawn (`grid-layout`), so every screen
+chain column is beside it or the device's knobs are under the screen, else `auto`) and `params::Screen` reads the placement drawn (`grid-layout`), so every screen
 that shows parameter pages gets it without code of its own. (Built so in #622; a plugin's own desktop window does not
-exist yet, and a page outside Part Edit's pane gets `auto`, as that window will.)
+exist yet, and a page outside Part Edit's pane gets `auto`, as that window will, but on a device with its knobs
+under the screen, #907.)
 
 **The override.** Settings, Appearance (the look page), "Tab placement": **Automatic** (the default), `top`, `side`,
 `bottom`, kept in the configuration folder's `tab-placement.txt` ([ui/SETTINGS-APP.md](../../ui/SETTINGS-APP.md) A8).
@@ -422,7 +424,7 @@ compiled; it is never compiled while input goes on.
   `widgets/` folder is the widget's folder: the loader and the source read serve only regular files whose canonical
   path is in it, so a symbolic link out of it (to another plugin's widgets or anything else), a device or a pipe is
   refused, and an import cannot reach another plugin's files. The Rust layout reader (`oscairn_layout`) reads the
-  `widget` element in version 2 files, and layout.cpp checks it the same (#625).
+  `widget` element in version 2 files, and the C++ layout.cpp, since deleted, checked it the same (#625).
 - A widget changes a parameter only in answer to the person: its `set`, `begin` and `select` are taken while the host
   calls its `adjust` or `activate`, or while one of its own touch areas is pressed (`pressed` is the touch's, which
   the widget cannot set); otherwise they are dropped (`end` always closes a gesture it began). A value that is not a
@@ -695,10 +697,10 @@ nothing. No new part kind. RFC 0050's limits and path rules apply, and the widge
 
 ### The layout check
 
-`core/control/src/layout.cpp` (`oscairn::layoutError`) and `docs/layout-file.schema.json` learn version 2 (the `tabs`
+`core/layout/rust` (`oscairn_layout::check`) and `docs/layout-file.schema.json` learn version 2 (the `tabs`
 block and nested pages came first, in step 3, #623; step 5 adds the rest): the
 `widget` element (its fields, its parameter references, a required `fallback` checked as an element, `source`
-under its own layout folder's `widgets/`, `api` a whole number) and the `tabs` block (levels, placements, nesting). `layout.cpp` does
+under its own layout folder's `widgets/`, `api` a whole number) and the `tabs` block (levels, placements, nesting). `check` does
 not compile Slint: `oscairn-plugin-check` runs the Rust widget checker for each `widget` element and reports
 its `FAIL:` lines under the layout file's name and JSON path, as it does now. The widget checker is Rust (new
 components are), lives in `ui/` beside the runtime that shares its loader, allow list and limits, and is built
@@ -732,7 +734,7 @@ A widget that several plugins want becomes vocabulary:
    `oscairn.ui` fields (adding fields to `ui.h` in a new draft where needed), like `fm` and `envelope`.
 3. The host implements it as compiled Slint in `ui/slint/` (the widget's source may be the start when its
    license allows; [decision 2](#decided-by-the-owner-2026-12-13)), with tests, and adds its name to the
-   `view` names (or a new element kind) in the schema, `layout.cpp` and `layout-file.md`.
+   `view` names (or a new element kind) in the schema, `core/layout/rust` and `layout-file.md`.
 4. Plugins switch their layout to the vocabulary name in their next version and drop the widget file. A host
    too old to know the name refuses the layout at install and draws the generated editor, as for any unknown
    view. The host keeps no copy of any plugin's widget.

@@ -4,6 +4,7 @@
 //! navigation actions move, nothing opened until it is confirmed (or tapped). The tiles are large, small, or rows of a
 //! list. While arranging, Confirm picks the tile under the cursor up, the same moves carry it, and Confirm puts it down.
 
+use crate::cards::{Act, Card};
 use crate::nav::{Action, Cursor};
 use serde_json::{json, Value};
 
@@ -63,6 +64,13 @@ pub struct Home {
     /// moved: its number and title.
     open: Vec<(u32, String)>,
     pub cursor: Cursor,
+    /// The launcher's cards, over the tiles, how many of them the window has room for, and the card action the cursor is
+    /// on, counted over all of them; it is on a tile when None.
+    pub cards: Vec<Card>,
+    pub card_room: usize,
+    pub card_at: Option<usize>,
+    /// The launcher should answer and does not: the apps show as a plain list until it does, whatever the person's view.
+    pub plain: bool,
     pub columns: usize,
     /// The tiles a view holds (how many rows fit the window, times the columns): the shared scroll bar's
     /// `per-view`. Unset (fits them all): nothing scrolls and no bar shows.
@@ -96,6 +104,10 @@ impl Home {
             tiles: vec![],
             open: vec![],
             cursor: Cursor::default(),
+            cards: vec![],
+            card_room: usize::MAX,
+            card_at: None,
+            plain: false,
             columns: columns.max(1),
             per_view: usize::MAX,
             scroll: Cursor::default(),
@@ -162,7 +174,94 @@ impl Home {
 
     /// The cursor is on the first app and carries none: moving up leaves for the top bar.
     pub fn at_top(&self) -> bool {
-        self.cursor.at == Some(0) && self.held.is_none()
+        match self.card_stops() {
+            0 => self.cursor.at == Some(0) && self.held.is_none(),
+            _ => self.card_at == Some(0),
+        }
+    }
+
+    /// How the apps show now.
+    pub fn shown_mode(&self) -> Mode {
+        if self.plain { Mode::List } else { self.mode }
+    }
+
+    /// The cards the window has room for.
+    pub fn shown_cards(&self) -> &[Card] {
+        &self.cards[..self.cards.len().min(self.card_room)]
+    }
+
+    /// How many card actions the cursor can reach: none while the tiles are arranged.
+    fn card_stops(&self) -> usize {
+        if self.arranging { 0 } else { self.shown_cards().iter().map(|c| c.actions.len()).sum() }
+    }
+
+    /// The card action `n`, counted over the shown cards, and its card.
+    pub fn card_action(&self, n: usize) -> Option<(&Card, &Act)> {
+        self.shown_cards().iter().flat_map(|c| c.actions.iter().map(move |a| (c, a))).nth(n)
+    }
+
+    /// New cards, or a window with room for others: the cursor stays on them while it can.
+    pub fn set_cards(&mut self, cards: Vec<Card>, room: usize) {
+        self.cards = cards;
+        self.card_room = room;
+        if let Some(at) = self.card_at {
+            self.card_at = self.card_stops().checked_sub(1).map(|last| at.min(last));
+            if self.card_at.is_none() && self.count() > 0 {
+                self.cursor = self.cursor.to(0);
+            }
+        }
+    }
+
+    /// No cursor, on the cards or the tiles.
+    pub fn clear_cursor(&mut self) {
+        self.card_at = None;
+        self.cursor = self.cursor.clear();
+    }
+
+    /// A move that begins or ends on the cards: their actions are one row of stops before the first tile. False when it
+    /// is the tiles' alone.
+    fn act_on_cards(&mut self, action: Action) -> bool {
+        let (stops, tiles) = (self.card_stops() as i64, self.count() as i64);
+        if stops == 0 {
+            return false;
+        }
+        // Every stop in one line: the card actions, then the tiles.
+        let at = match (self.card_at, self.cursor.at) {
+            (Some(at), _) => at as i64,
+            (None, Some(at)) => stops + at as i64,
+            (None, None) => {
+                let shows = !matches!(action, Action::Confirm(_) | Action::Cancel(_) | Action::Reset);
+                if shows {
+                    self.card_at = Some(0); // the first move shows the cursor
+                }
+                return shows;
+            }
+        };
+        let to = match action {
+            Action::Move { by, .. } => at + i64::from(by),
+            Action::Arrow { dy, .. } if at < stops && dy > 0 && tiles > 0 => stops,
+            Action::Arrow { dx, .. } if at < stops => (at + i64::from(dx)).min(stops - 1),
+            Action::Arrow { dy, .. } if dy < 0 && at - stops < self.columns as i64 => 0,
+            Action::Page(by) | Action::End(by) => if by < 0 { 0 } else { stops + tiles - 1 },
+            Action::Cancel(_) if at < stops => {
+                self.clear_cursor();
+                return true;
+            }
+            _ => return at < stops,
+        };
+        if at >= stops && to >= stops {
+            return false; // from tile to tile
+        }
+        let to = to.clamp(0, stops + tiles - 1);
+        if to < stops {
+            self.clear_cursor();
+            self.card_at = Some(to as usize);
+        } else {
+            self.card_at = None;
+            self.cursor = self.cursor.to((to - stops) as usize);
+        }
+        self.keep_in_view();
+        true
     }
 
     /// What home.json keeps.
@@ -200,6 +299,9 @@ impl Home {
 
     /// Arranging begins, on the tile under the cursor or the first; or ends, a tile still held put back.
     pub fn arrange(&mut self, on: bool) {
+        if on {
+            self.card_at = None; // the tiles alone are moved
+        }
         if on && self.cursor.at.is_none() {
             self.cursor = self.cursor.to(0);
         }
@@ -231,6 +333,9 @@ impl Home {
     /// Moves or drops the cursor; the app to open on a confirm. While arranging, moves carry the tile held, Confirm picks
     /// one up or puts it down, and Cancel puts it back where it was, then ends arranging.
     pub fn act(&mut self, action: Action) -> Option<App> {
+        if self.act_on_cards(action) {
+            return None;
+        }
         let c = self.cursor;
         match action {
             Action::Confirm(_) if self.arranging => match self.held.take() {
@@ -308,7 +413,7 @@ impl Home {
     /// and the next tap puts it down there.
     pub fn tap(&mut self, tile: usize) -> Option<App> {
         if !self.arranging {
-            self.cursor = self.cursor.clear();
+            self.clear_cursor();
             return self.tiles.get(tile).cloned();
         }
         if tile < self.tiles.len() {
@@ -341,6 +446,68 @@ mod tests {
 
     const STEP: Action = Action::Move { pane: None, by: 1 };
     const BACK: Action = Action::Move { pane: None, by: -1 };
+
+    /// Two cards of two actions each and one.
+    fn cards() -> Vec<Card> {
+        crate::cards::read(&json!([
+            {"title": "Dusk Choir", "actions": [{"label": "Play", "action": "a"}, {"label": "Next", "action": "b"}]},
+            {"title": "Takes", "actions": [{"label": "Stop", "action": "c"}]},
+        ]))
+    }
+
+    #[test]
+    fn the_cards_actions_come_before_the_tiles() {
+        let mut h = Home::new(&[], 3);
+        h.set_cards(cards(), 9);
+        let at = |h: &Home| (h.card_at, h.cursor.at);
+        assert!(h.act(Action::Confirm(None)).is_none() && at(&h) == (None, None), "no cursor: nothing to confirm");
+        h.act(STEP);
+        assert_eq!((at(&h), h.at_top()), ((Some(0), None), true), "the first move shows it on the first action");
+        h.act(Action::Arrow { dx: 9, dy: 0 });
+        assert_eq!((at(&h), h.at_top()), ((Some(2), None), false));
+        assert_eq!(h.card_action(2).unwrap().1.label, "Stop");
+        h.act(STEP);
+        assert_eq!((at(&h), h.at_top()), ((None, Some(0)), false), "then the tiles, whose first is no longer the top");
+        h.act(BACK);
+        assert_eq!(at(&h), (Some(2), None));
+        h.act(Action::Move { pane: None, by: 4 });
+        assert_eq!(at(&h), (None, Some(3)), "a fast turn goes on into the tiles");
+        h.act(Action::Arrow { dx: 0, dy: -1 });
+        assert_eq!(at(&h), (None, Some(0)), "a row up within the tiles");
+        h.act(Action::Arrow { dx: 0, dy: -1 });
+        assert_eq!(at(&h), (Some(0), None), "and up from their first row to the cards");
+        h.act(Action::Arrow { dx: 0, dy: 1 });
+        assert_eq!(at(&h), (None, Some(0)));
+        h.act(Action::End(1));
+        assert_eq!(at(&h), (None, Some(4)));
+        h.act(Action::End(-1));
+        assert_eq!(at(&h), (Some(0), None));
+        h.act(Action::Cancel(None));
+        assert_eq!(at(&h), (None, None));
+    }
+
+    #[test]
+    fn cards_that_go_leave_the_cursor_on_a_stop_there_is() {
+        let mut h = Home::new(&[], 3);
+        h.set_cards(cards(), 9);
+        h.act(STEP);
+        h.act(Action::Arrow { dx: 2, dy: 0 });
+        h.set_cards(cards(), 1);
+        assert_eq!((h.card_at, h.card_action(2).is_none()), (Some(1), true), "room for one card: its last action");
+        h.set_cards(vec![], 9);
+        assert_eq!((h.card_at, h.cursor.at), (None, Some(0)), "none: the first tile");
+        h.set_cards(cards(), 9);
+        h.act(BACK);
+        h.arrange(true);
+        h.act(BACK);
+        assert_eq!((h.card_at, h.cursor.at), (None, Some(0)), "arranging is the tiles' alone");
+        let mut none = Home::new(&["oscairn.unknown".into()], 3);
+        none.set_cards(cards(), 9);
+        for action in [STEP, Action::End(1), STEP, Action::Arrow { dx: 0, dy: 1 }] {
+            none.act(action);
+        }
+        assert_eq!((none.card_at, none.cursor.at), (Some(2), None), "no tiles to go on to");
+    }
 
     #[test]
     fn installed_apps_join_the_list_at_its_end_and_leave_it() {

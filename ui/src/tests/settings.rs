@@ -253,15 +253,15 @@ impl Rig {
 
 // ---- S: the frame ----
 
-// The pages the profile has, as tabs in the order Appearance, Top bar, MIDI controllers, Audio, Package repositories,
+// The pages the profile has, as tabs in the order Appearance, Top bar, MIDI controllers, Audio, Ableton Link, Package repositories,
 // Signing keys, About; the keyboard's profile fixes its audio device, which its Audio page shows read-only beside the capture length (S2, S3, #19).
 #[test]
 fn the_pages_are_the_profiles_tabs() {
     let r = Rig::desktop("tabs-desktop");
-    assert_eq!(tabs(r.ui()), ["Appearance", "Top bar", "MIDI controllers", "Audio", "Package repositories", "Installed", "Available", "Plugins", "Signing keys", "Backup", "Apps", "Start", "Diagnostics", "About"]);
+    assert_eq!(tabs(r.ui()), ["Appearance", "Top bar", "MIDI controllers", "Audio", "Ableton Link", "Package repositories", "Installed", "Available", "Plugins", "Signing keys", "Backup", "Apps", "Start", "Diagnostics", "About"]);
     assert_eq!(r.c.path(), ["Settings", "Appearance"]);
     let r = Rig::new("tabs-fantom", Some("fantom-07"), Fake::null());
-    assert_eq!(tabs(r.ui()), ["Appearance", "Top bar", "MIDI controllers", "Audio", "Package repositories", "Installed", "Available", "Plugins", "Signing keys", "Backup", "Apps", "Start", "Diagnostics", "About"], "Audio is there where the profile fixes the device");
+    assert_eq!(tabs(r.ui()), ["Appearance", "Top bar", "MIDI controllers", "Audio", "Ableton Link", "Package repositories", "Installed", "Available", "Plugins", "Signing keys", "Backup", "Apps", "Start", "Diagnostics", "About"], "Audio is there where the profile fixes the device");
     for id in ["ignite", "imx8mm-evk", "kick", "modx-m", "qemu-aarch64"] {
         let r = Rig::new(&format!("tabs-{id}"), Some(id), Fake::new());
         assert!(tabs(r.ui()).contains(&"Audio".to_string()), "{id} leaves the device to the engine: it has the page");
@@ -888,6 +888,62 @@ fn each_audio_choice_is_one_request() {
     r.press_row("Input");
     r.choose("Studio Interface");
     assert_eq!(r.e.called("audio.set").len(), n);
+}
+
+// ---- L: Ableton Link ----
+
+// Off on every interface; each has a switch, start and stop have theirs, all by the dial and a press; who is there is read
+// again a moment after a change, and by a press; anyone on the network can change the tempo, which the page says (RFC 0039).
+#[test]
+fn link_is_turned_on_per_interface() {
+    let mut r = Rig::desktop("link");
+    r.page(Id::Link);
+    assert_eq!(r.e.called("link.get").len(), 1);
+    assert_eq!(labels(r.ui()), ["This device's own apps", "en0", "stage wifi", "Share start and stop", "Others connected"]);
+    assert_eq!(value_of(r.ui(), "en0"), "Off");
+    assert_eq!(value_of(r.ui(), "Others connected"), "Link is off");
+    assert!(info(r.ui()).join(" ").contains("anyone on that network can change the tempo"), "{:?}", info(r.ui()));
+    r.press_row("en0");
+    r.press_row("stage wifi");
+    assert_eq!(r.e.called("link.set"), [json!({"interfaces": ["en0"]}), json!({"interfaces": ["en0", "stage wifi"]})]);
+    assert!(info(r.ui()).join(" ").contains("Not connected now"), "{:?}", info(r.ui()));
+    assert_eq!((value_of(r.ui(), "en0"), value_of(r.ui(), "Others connected")), ("On".into(), "0".into()));
+    r.e.link["peers"] = json!(2);
+    r.later();
+    assert_eq!(value_of(r.ui(), "Others connected"), "2");
+    assert!(r.waiting.is_empty(), "read once, not over and over");
+    r.press_row("Share start and stop");
+    assert_eq!(r.e.called("link.set").last().unwrap(), &json!({"startStopSync": true}));
+    r.later();
+    r.e.link["peers"] = json!(1);
+    r.press_row("Others connected");
+    assert_eq!(value_of(r.ui(), "Others connected"), "1");
+    r.e.fail = vec![("link.set".into(), "the disk is full".into())];
+    r.press_row("en0");
+    assert!(r.danger_lines().join(" ").contains("the disk is full"));
+    assert_eq!(value_of(r.ui(), "en0"), "On", "as the engine has it");
+    r.e.fail.clear();
+    r.press_row("stage wifi");
+    r.press_row("en0");
+    assert_eq!(r.e.called("link.set").last().unwrap(), &json!({"interfaces": []}));
+    assert_eq!(value_of(r.ui(), "Others connected"), "Link is off");
+    assert!(r.danger_lines().is_empty());
+}
+
+#[test]
+fn an_engine_without_link_says_so() {
+    for fail in [true, false] {
+        let mut r = Rig::desktop("link-none");
+        r.e.link = json!({"available": false, "startStopSync": false, "peers": 0, "interfaces": [{"name": "en0", "address": "", "thisComputer": false, "chosen": false}]});
+        if fail {
+            r.e.fail = vec![("link.get".into(), "Method not found".into())];
+        }
+        r.page(Id::Link);
+        assert_eq!(labels(r.ui()), ["Ableton Link"]);
+        assert_eq!(value_of(r.ui(), "Ableton Link"), "Not on this engine");
+        r.press_row("Ableton Link");
+        assert!(r.e.called("link.set").is_empty());
+    }
 }
 
 // While a change is out every choice is faint and a second is ignored; the line says what is being done (D7).

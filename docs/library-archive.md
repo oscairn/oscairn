@@ -539,7 +539,8 @@ nothing behind:
   whose document's ID is not the one listed, or a plugin build not under `Plugins/`, not there
   when it is for this device's platform (below), or for a platform other than `linux-arm64`,
   `linux-x86_64`, `macos-arm64`, `macos-x86_64` and `windows-x86_64`, or whose path is not a
-  `.clap` or `.lv2` bundle (the store finds builds by that extension);
+  `.clap` bundle (the store finds builds by that extension), or a plugin whose format is not `clap`: an LV2 plugin runs
+  inside the engine, not in a sandboxed worker, so it is installed on each device by hand;
 - a file whose SHA-256 is not the one `files` lists, a file `files` does not list or one it
   lists that is not there (but under an absent build, below), and a plugin build whose digest is
   not its own;
@@ -702,7 +703,27 @@ files this version does not know.
 **Secrets.** `secrets` is there only when a passphrase was given: a blob of `oscairn-secrets-1` and a NUL, Argon2id's memory
 (KiB), passes and lanes (three little-endian 32-bit numbers: 65536, 3 and 4), a 16-byte salt and a 24-byte nonce, then the
 signing keys sealed with XChaCha20-Poly1305, all before them authenticated too. A reader refuses costs over 262144, 10 and 16.
-Everything else in a backup is readable by anyone who has it.
+Everything else in a backup is readable by anyone who has it, unless all of it is encrypted.
+
+**Encrypted.** When the user asks, the whole backup is encrypted. Its `library.json` then says only this:
+
+```json
+{"format": "oscairn.backup", "version": 1, "sealed": {"sha256": "...", "size": 1234}}
+```
+
+`sealed` is a blob in the form of `secrets`, whose contents are `{"key": "<64 hex digits>", "manifest": {...}}`: the backup's
+own random 32-byte key, and the manifest above, which always has `secrets`. Every other blob is sealed with that key:
+
+- Its name is the SHA-256 of the key, `name` and the 64 hex digits of its contents' SHA-256, so the same file has the same
+  blob, a later backup writes only what changed, and no hash of the contents shows.
+- Its own key is the SHA-256 of the key, `blob` and the same digits. Its contents are cut in chunks of 64 KiB (an empty file is
+  one empty chunk), each sealed with XChaCha20-Poly1305, 16 bytes longer; the nonce is the chunk's number (64 bits,
+  little-endian), a byte that is 1 for the last chunk, and zeros. A chunk moved, dropped or cut off is refused, and the opened
+  contents must still have their size and SHA-256.
+
+What still shows is how many blobs there are, their sizes and the files' dates. An encrypted backup is brought up to date only
+encrypted and with its own passphrase, and keeps its key. One that was not encrypted becomes so, its plain blobs deleted; a
+drive may keep traces of deleted files.
 
 **Written** with the manifest last, replaced whole, so an earlier backup brought up to date stays whole until the new one is.
 Only blobs it lacks are written, and those no longer named are removed.
@@ -722,6 +743,9 @@ its own settings and themes the same way before it draws. Nothing the user made 
   `controllers.json`, `controller-profiles.json`, `measurements.json`, `top-bar.json`) only from the same device profile.
 - Trusted keys, repositories, favorites and tags are added to the ones here; a key either side revoked stays revoked.
 - Sample packs pass the sample store's full verification first; a damaged one is left out and logged.
+- The packages the backup names that are not here are kept in `restored-packages.json` until each is installed or the user
+  forgets them. Settings, Available, Restore packages installs them (`system.restorePackages`, `packages.install`): each only
+  from the repository it came from, at the backup's version or, when that is no longer offered, the newest stable one.
 
 ## Version 4
 
@@ -751,7 +775,7 @@ bytes its files take, which must be the sum of its listing's sizes):
 
 | Kind | Its own fields |
 | --- | --- |
-| `build` | `platform` (one of the five), `license?` and `source?` (its own, [below](#license-and-source)), `builds`: 1 to 64 entries, one per plugin the bundle holds, each `{format, id, version, path, sha256, signatures?, estimate?}`. `path` is the one `.clap` or `.lv2` bundle at the part's root; `sha256` is its `bundleDigest`, which the reader computes from the listing and compares; each signature is over `oscairn-build-1\0` and the build's format, ID, version, platform and digest |
+| `build` | `platform` (one of the five), `license?` and `source?` (its own, [below](#license-and-source)), `builds`: 1 to 64 entries, one per plugin the bundle holds, each `{format, id, version, path, sha256, signatures?, estimate?}`. `path` is the one `.clap` bundle at the part's root; `sha256` is its `bundleDigest`, which the reader computes from the listing and compares; each signature is over `oscairn-build-1\0` and the build's format, ID, version, platform and digest |
 | `assets` | `id`, `version`, `name`, `license`, `source?` (its own, else the manifest's) |
 | `library` | `id`, `version`, `name`, `license?` (its own, or none) and `source?` (its own, else the manifest's), `items`: each `{kind, id, name, path, signatures?}`, `path` being `<type folder>/<folder>` holding at least one of the part's files |
 | `licenses` | none |

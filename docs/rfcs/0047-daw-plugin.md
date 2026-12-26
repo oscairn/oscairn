@@ -14,7 +14,7 @@ Checked when built and tested; the sections below say how.
 
 - [x] 1. Wrapper core around one Performance (#293)
 - [ ] 2. CLAP format (#294): built and tested in the build tree (Oscairn.clap: notes and MIDI, main stereo out, state, the universal controls as automatable parameters); clap-validator 0.4.1 passes (Linux); a run in a real CLAP host is left; learn waits for step 6, the Linux and macOS installs for step 14
-- [ ] 3. VST3 format (#295): Oscairn.vst3 through clap-wrapper (`OSCAIRN_DAW_FORMATS`) on macOS and Linux, around the C++ CLAP shell and the Rust one, passing the VST 3 SDK's validator and a test host that plays a Performance, automates it and restores its state; Windows waits for the core's port (RFC 0041); a run in a real VST3 host is left
+- [ ] 3. VST3 format (#295): Oscairn.vst3 through clap-wrapper (`OSCAIRN_DAW_FORMATS`) on macOS and Linux, around the Rust CLAP shell (and the C++ one before it was deleted), passing the VST 3 SDK's validator and a test host that plays a Performance, automates it and restores its state; Windows waits for the core's port (RFC 0041); a run in a real VST3 host is left
 - [ ] 4. AU format (#296): Oscairn.component (AU v2) through clap-wrapper on macOS, around either shell, checked by auval in CI and by the same test host; a run in Logic Pro is left
 - [ ] 5. AAX format, after the first public release if need be (#297)
 - [ ] 6. Parameter slots and learn (#298): built and tested in the Rust core and CLAP shell; turning learn on waits for the editor (step 12)
@@ -24,7 +24,7 @@ Checked when built and tested; the sections below say how.
 - [ ] 10. Output buses and routing (#302): built and tested in the Rust core and CLAP shell; choosing a part's out waits for the editor (step 12), a run in a real host is left
 - [ ] 11. Out-of-process workers and shared samples (#303): built and tested in the Rust core and CLAP shell, the worker ships in the bundles; the editor shows a crashed plugin (step 12), a run in a real host, a sandboxed one too, is left
 - [ ] 12. Embedded UI (#304): built in the Rust CLAP shell and tested in a host's window on macOS and X11, where a Performance is picked in it, and a plugin's own window opens on X11. Left: a plugin's own window on macOS, from its worker (step 11), not tried yet; Windows, which waits for the core's port (RFC 0041), its view written; a run in real hosts, VST3's and AU's too
-- [ ] 13. Host tempo and transport (#305): built and tested in the Rust core and CLAP shell; the C++ ones, which ship until RFC 0049's flip, do not follow the host; a run in a real host is left
+- [ ] 13. Host tempo and transport (#305): built and tested in the Rust core and CLAP shell, and through VST3 and AU, whose test hosts tell tempo, position, play and stop as those formats do; a run in a real host is left
 - [ ] 14. CI and release builds of the formats (#306): the macOS dmg and the Linux tarballs carry them, each checked ([releasing](../releasing.md#the-daw-plugin)); signing and notarization are written and wait for the owner's secrets, so not tried; Windows waits for the core's port (RFC 0041), the installer is #292
 
 ## Problem
@@ -43,10 +43,10 @@ of outputs, a project file that must open later, and a host that must not crash.
 
 Each plugin instance holds one Performance, picked in the editor from the library. Setlists,
 Groovebox and Recordings are not in the plugin. The wrapper core (step 1) is shared by every
-format; each format is a thin shell over it. It is `hosts/plugin-core`, in C++ over the engine's
+format; each format is a thin shell over it. It is `hosts/plugin-core`, in Rust (`hosts/plugin-core/rust`) over the engine's
 Session: the instance's Session runs on a control thread of its own, where picks and restores
 load while the DAW's blocks keep playing; the state is the Performance's identity and its folder
-as Session::savePerformance writes it, versioned; `oscairn-plugin-core-test` is its test host.
+as Session::save_performance writes it, versioned; its test host is `hosts/plugin-core/rust/tests/plugin_core.rs` (the `plugin-core-rust` test).
 
 ### Parameter slots
 
@@ -138,14 +138,16 @@ saved in the plugin and opened on the device, plays to the first one, and the lo
   the Performance's tempo before any. The host's stop ends what note effects hold, as the panel's
   STOP does, and a scene set to wait for the bar waits for the host's. A host with no transport
   leaves the Performance at its own tempo, stopped. The Performance's saved tempo is not changed.
-  The host's loop range and its tempo's change per sample are not passed to the plugins.
+  The host's loop range and its tempo's change per sample are not passed to the plugins. A VST3
+  host may give a plugin only what it asks for, and clap-wrapper asks for nothing, so the build
+  patches it to ask (`hosts/plugin-clap/clap-wrapper-transport.patch`).
 - Every event of a block plays, however many the host sends in one. A reset cuts every voice and
   tail at once, and the notes and transport that come after it play from their first frame.
 - Of several loads asked for in a row, the status tells the last one's end: loading until then.
 - What an instance writes for a restore or a save is in new folders of its own in the temporary
   folder, private to the user and gone with the instance or the save.
-- These four, like the transport, are the Rust core's and shell's (#813); the C++ ones drop a
-  block's events past 256, ignore a reset, say ready between two loads and share one folder.
+- These four, like the transport, are the Rust core's and shell's (#813); the C++ ones, since deleted, dropped a
+  block's events past 256, ignored a reset, said ready between two loads and shared one folder.
 
 ### UI
 

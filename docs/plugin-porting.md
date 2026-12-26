@@ -107,7 +107,7 @@ are `build`, `assets`, `library`, `licenses` and `app`; a plugin package uses th
 | The plugin, one bundle per platform | `build`, required | `--build <platform>=<bundle>` | `builds` |
 | Its `Layouts/` | inside each `build` part, beside the bundle | `--layouts <folder>` | `layouts` (`layouts.zip`) |
 | The item types it declares, `Types/<package id>/*.json` | `library`, **required** | `--library <id> <version> <name> <folder>` | `examples`, or the `init` library |
-| Its init library: the Sound it starts from | `library`, required | `--library ...` | `init` |
+| Its init library: [the Sound a new block starts from](#the-init-sound) | `library`, required | `--library ...` | `init` |
 | Example Sounds and Performances | `library`, optional: the user may leave it out | `--library ... --optional` | `examples` |
 | Files the plugin reads that are not items | `assets`, required | `--assets <id> <version> <name> <folder>` | `assets` |
 | License texts and notices | `licenses` | `--license-file <file>` | `licenseFiles` |
@@ -122,6 +122,18 @@ any other an optional one.
   part of the plugin's own package, or by a package it depends on. The part may hold only `Types/`, no items.
 - **An instrument that is silent without content** ships an init library, so there is a Sound to check it with
   ([Testing](#testing)).
+
+### The init Sound
+
+A block added with the plugin starts from its init Sound (`graph.add`, issue 17). Nothing in the plugin or the package's
+manifest names it; it is found by where it is:
+
+- The library part's ID is **the package's ID and `.init`** (`org.example.synth.init` in `org.example.synth`), and the part is **required**.
+- In it, a Sound whose part holds **that plugin alone**. Of several, the one named `Init` is used, else the first by name.
+- The package has to be the one that installed the plugin, at the version that is loaded. The Sound is loaded as saved, so
+  save it again with a version whose state changed.
+
+Ship one with every engine, simple and audible (a sampler's is one waveform). A plugin without one starts as it does by itself.
 
 ### Item types and folders
 
@@ -365,6 +377,9 @@ An `oscairn.ui` extension without `param_hint` is ignored, not refused.
   too. The host does not scale the bend: full travel is 0 to 16383 and the bend range is the
   plugin's. A part whose Sound assigns the wheel itself (the converter's wheel assignments) gets no
   CC 1 from it unless the assignment says `passes`, and a Performance that sets the wheel to something else (a part's volume) sends none to any part unless its assignment says `passes`; a part can also ignore either (its `receive`). A lever or joystick that follows a wheel by default arrives as that wheel's messages; nothing about it reaches a plugin separately.
+  A plugin that starts to play while a wheel is off its rest (a new Performance, a part added) is sent where the wheels are at the
+  start of its first block, and one that stays while the part or the device that moved them goes is sent their rest: 8192, 0 for
+  CC 1, 2, 4 and 65, 127 for CC 11. Only controls that were moved are sent. `reset()` puts them all at rest.
 - **Pedals:** the sustain pedal (CC 64) and the others reach a plugin as MIDI, unchanged and
   per channel, half-pedal values included; the host holds no note for a CLAP-dialect plugin, so
   an instrument sustains its own voices (a note-off with CC 64 at 64 or more keeps the voice;
@@ -392,6 +407,9 @@ An `oscairn.ui` extension without `param_hint` is ignored, not refused.
   A sequencer's or MIDI effect's note output reaches them as MIDI: notes, pressure (as
   aftertouch) and its MIDI events' channel messages; parameter events and other CLAP events
   stay inside. MIDI clock out follows the transport; a plugin does nothing for it.
+- **One plugin for several parts:** an arranger or a multi-track sequencer sends each track on a note output
+  port or MIDI channel of its own, and each part's input picks one. What it plays now (a chord, a section) it
+  shows an app as read-only parameters: [Arrangers](developing/arrangers.md).
 - **SysEx between plugins:** a plugin may send `CLAP_EVENT_MIDI_SYSEX` on a note output, and
   receives it on a note input whose dialects include MIDI, at its sample and in order with the
   block's other events ([RFC 0032](rfcs/0032-arpeggiator.md#step-1-status)). A message must
@@ -449,7 +467,7 @@ An `oscairn.ui` extension without `param_hint` is ignored, not refused.
   Each becomes an instant-switch sound: prepared in a native context, or loaded with the
   plugin's preset-load extension into a spare instance, never during `process`. Plugins that
   only offer presets in their own window have none listed. Presets are tested with a fixture
-  plugin (`clap-presets`) and the Basic Synth (`control-sound-presets`); no third-party
+  plugin (`clap_presets.rs`) and the Basic Synth (`sound_presets.rs`, both in `control-rust`); no third-party
   plugin's presets have been tried yet.
 
 ## Extensions to implement
@@ -489,7 +507,7 @@ development; rebuild against the current headers.
 | Harmony (`oscairn.harmony`, `oscairn.harmony/draft`) | For harmonizers, chord memories and scripts: the part's key, scale and held chord | [harmony](https://github.com/oscairn/oscairn-clap/blob/main/docs/harmony.md) | Test fixture (`follower_fixture.cpp`) |
 | Sound assets (`oscairn.assets/draft-5`, `oscairn.asset-dependencies/draft-2`, `oscairn.item-choice/draft-1`) | For samplers and model plugins: the host resolves sample files, and Performances list their samples so they can be checked and moved between machines; draft 4 adds samples in Oscairn Sample Packs and waveforms by id (`sample:<id>`, `waveform:<id>`), a sample resolved to its pack and record offset by `resolve_sample` ([library archive](library-archive.md#samples-and-waveforms)); draft 5 lists the installed library items of a type (`item_count`, `item_get`: [models as library items](#models-as-library-items)); `oscairn.item-choice/draft-1` lets the host's picker hand a chosen item (or NULL for the built-in choice) to the plugin per picker on the main thread while audio runs (`set_item`, `get_item`) | [assets](https://github.com/oscairn/oscairn-clap/blob/main/docs/assets.md) | Legacy Sampler; asset libraries' preset providers (Oscairn Analog's factory patches); the sample fixture (`core/engine/tests/sample_fixture.cpp`) for draft 4; the stepped fixture (`core/clap-host/tests/Fixture.cpp`) for `item-choice` |
 | Hardware backends (`oscairn.hardware/draft`) | A backend of your own for a device's DSP, FPGA region or sound chip, with your CPU path for every other device, offline rendering and failures. Draft | The header, `core/clap-ext/include/oscairn-clap/hardware.h`; [below](#hardware-backends-draft) | Test fixture (`core/hardware/tests/hardware_fixture.cpp`) |
-| Data feeds for widgets (`oscairn.widget-data/draft-1`) | Numbers only the plugin can compute (a curve through its own law, a filter's response) for the custom widgets of its layout files | [widget-data](https://github.com/oscairn/oscairn-clap/blob/main/docs/widget-data.md); [below](#data-feeds-for-widgets) | Stepped fixture (`core/clap-host/tests/Fixture.cpp`) |
+| Data feeds for widgets (`oscairn.widget-data/draft-1`) | Numbers only the plugin can compute (a curve through its own law, a filter's response) for the custom widgets and the LEDs of its layout files | [widget-data](https://github.com/oscairn/oscairn-clap/blob/main/docs/widget-data.md); [below](#data-feeds-for-widgets) | Stepped fixture (`core/clap-host/tests/Fixture.cpp`) |
 | CLAP preset discovery | Presets listed in Oscairn's sound lists and prepared as instant-switch sounds | SDK [preset-discovery-plugin](https://github.com/oscairn/oscairn-clap/blob/main/docs/preset-discovery-plugin.md) | Basic Synth |
 
 The sections below are what the host does around them, which no single extension's page covers.
@@ -517,7 +535,7 @@ the item's contents; `path` is the item's document, read-only, and stays valid w
   preset indexer the two members are null.
 
 The `assets.items` request ([control protocol](control-protocol.md)) answers from the same code, so a
-test can compare what your plugin read with it field by field (`control-asset-items-plugin` does so for
+test can compare what your plugin read with it field by field (`asset_items_plugin.rs` (`control-rust`) does so for
 the fixture, in the engine and in a worker).
 
 **The host's item picker (`oscairn.item-choice/draft-1`).** On Oscairn, the host draws the picker for each
@@ -545,7 +563,7 @@ processing (the host neither deactivates nor stops it):
 - **The layout** names the pickers the host calls: their `id` and `type` (and `filter` and `maxVersion`) are
   what `set_item` receives, so keep picker IDs and mode values from version to version, as parameter IDs.
 - **In a worker** each `set_item` and `get_item` is one exchange with the worker's main thread; the path is
-  the same file on the same filesystem (`item-choice` tests both in-process and in a worker, with
+  the same file on the same filesystem (`item_choice.rs` in `control-rust` tests both in-process and in a worker, with
   `AllocationGuard.h` checking zero allocations in `process()`).
 
 ### A plugin as a control source
@@ -556,7 +574,7 @@ every target it has, each with its own range and curve, absolute or relative, su
 other controls on the same parameter ([RFC 0011](rfcs/0011-performance-ui-and-editors.md#the-control-tree)).
 The plugin never knows which. Routing's **Connect lane to...** lists the lanes and draws each
 connection as a control line. A plugin whose only outputs are its lanes, with no audio or note
-port, loads and runs as any node; the Oscairn LFO and Motion Sequencer are two. What the plugin sends, the modes, the
+port, loads and runs as any node; the Oscairn LFO and Motion Sequencer are two. An effect may send on lanes too, as the Envelope Follower does. What the plugin sends, the modes, the
 timing and the 512-event limits are on the
 [param-target](https://github.com/oscairn/oscairn-clap/blob/main/docs/param-target.md) page.
 
@@ -822,8 +840,8 @@ The host tells the plugin which output ports it takes sound from with CLAP's
 - The state is not saved: the host tells it again after every load, a worker restart included.
 
 The element-ports fixture (`core/engine/tests/audio_fixture.cpp`, `org.oscairn.test.element-ports`)
-does all of it in a few lines; `control-parts` plays it through a ports split. The Basic Synth
-does it for its sound buses, and `control-shared-parts` checks each sharing part's own meter.
+does all of it in a few lines; `parts.rs` (`control-rust`) plays it through a ports split. The Basic Synth
+does it for its sound buses, and `shared_parts.rs` (`control-rust`) checks each sharing part's own meter.
 
 ### Presets
 
@@ -883,8 +901,8 @@ the UI. A plugin with a layout file is drawn from the file instead. The rules:
 The fields and rules in full:
 [ui](https://github.com/oscairn/oscairn-clap/blob/main/docs/ui.md#pages-and-tabs-tab_count-tab-param_tab-draft-6-each-may-be-null).
 
-By default, where the pages and tabs go is the host's: along the bottom in Part Edit's pane, strips or rails
-elsewhere by the room there is, with the person's Tab placement setting considered
+By default, where the pages and tabs go is the host's: along the bottom in Part Edit's pane and on a
+device with its knobs under the screen, strips or rails elsewhere by the room there is, with the person's Tab placement setting considered
 ([RFC 0051](rfcs/0051-layout-widgets-and-tabs.md#the-hosts-placement-step-2)). A version 2 layout can instead declare each level's placement with `tabs.levels`
 ([Tabs](#tabs)); the plugin still says which pages and tabs it has.
 
@@ -943,8 +961,8 @@ panel plays at that moment has nothing to take up, and the page says so.
 
 ### Tabs
 
-The pages of a layout are tabs. By default the host places them: along the bottom in Part Edit's pane, and according to the
-person's Tab placement setting elsewhere. A version 2 layout can instead declare `tabs.levels` for its page levels, with
+The pages of a layout are tabs. By default the host places them: where the person's Tab placement setting
+says, and with that on Automatic along the bottom in Part Edit's pane and on a device with its knobs under the screen. A version 2 layout can instead declare `tabs.levels` for its page levels, with
 `top`, `bottom`, `left`, `right` or `host` placement; nested `pages` add the next level. The host keeps the themed tab style
 and uses its own placement when a requested one does not fit. See [Tabs in the layout format](layout-file.md#tabs). Pages can
 also draw [custom widgets](layout-widgets.md), each with a fallback.
@@ -960,7 +978,8 @@ allow list and limits, testing, checklist, example and upstreaming: [Writing a w
 
 A widget draws; it does not know the plugin's laws. `oscairn.widget-data/draft-1`
 (`core/clap-ext/include/oscairn-clap/widget-data.h`) lets the plugin compute numbers for it: named lists of floats, which a
-layout's `widget` element names in `data` and the widget reads as `data[0]`, `data[1]`...
+layout's `widget` element names in `data` and the widget reads as `data[0]`, `data[1]`... A layout's
+[`led`](layout-file.md#patch-jacks-and-leds) names one in `feed` and is lit by its first number, without any widget.
 
 ```cpp
 static const oscairn_plugin_widget_data_t feeds{
@@ -987,7 +1006,7 @@ static const oscairn_plugin_widget_data_t feeds{
   follows the state is read again only after `feed_changed(host, id)` (from `clap_host.get_extension`), which any
   thread may call, `process()` included: it sets a flag.
 - **It costs nothing unseen.** The host reads a feed at most 30 times a second and only while something asks for it: a page
-  showing a widget that names it.
+  showing a widget or an `led` that names it.
 - **Be quick.** A plugin in a worker has 50 ms for a read. Past that the widget keeps its last numbers, and other
   main-thread requests to the plugin wait for the read to end; the sound goes on. Compute what is slow elsewhere and hand over the result.
 - **Not for state or for positions.** What a Performance must keep is a parameter or in the state. A voice's place on
@@ -1299,7 +1318,9 @@ stepped, hidden and read-only flags. How the editors use them:
   control target is a modulation amount, which the plugin quantizes itself;
 - a mode or algorithm (a reverb's Hall, Room and Plate) is best a stepped parameter with its
   names as value texts, first by priority. When a mode changes which controls matter, hide
-  the others (`CLAP_PARAM_IS_HIDDEN`) or change names or modules, and call
+  the others (`CLAP_PARAM_IS_HIDDEN`; a layout file may still name them:
+  [Hidden parameters](layout-file.md#hidden-parameters)) or change names or modules (a layout page with
+  `titleFromModule` [takes its title from them](layout-file.md#pages)), and call
   `clap_host_params.rescan(CLAP_PARAM_RESCAN_INFO)` from the main thread: the host takes the
   new info in place, without deactivating the plugin, so the sound does not stop, and the
   editors redraw their pages within half a second. Adding or removing parameters still needs
@@ -1368,7 +1389,7 @@ stepped, hidden and read-only flags. How the editors use them:
 - **Say when you are silent:** return `CLAP_PROCESS_SLEEP` from `process` when the plugin will
   make no sound until it gets input or events (an instrument with no voice playing, an effect
   whose tail has ended). A plugin switched off by a scene, or left behind by a Performance
-  change ([RFC 0021](rfcs/0021-sounds-performances-and-library.md#seamless-switching)), plays
+  change or a Sound loaded into its part ([RFC 0021](rfcs/0021-sounds-performances-and-library.md#seamless-switching)), plays
   out its held notes and tail and stops once it is idle: one that sleeps stops as soon as it
   is done; one that never does waits for three seconds of silence. Until then it runs beside
   the new Performance, so memory and CPU for both are needed for a moment; when both would not
@@ -1501,7 +1522,7 @@ What changes for the plugin:
   values as last published (only where every channel selects the same sound: on an instance
   parts share they are one sound's), its active output ports and its voice limits. Then, at the
   start of its first block, before that block's own events, it gets again what it keeps only in
-  memory: on each channel the last mod wheel, breath, foot, expression, sustain, sostenuto and soft
+  memory (its controllers, bend and pressure since it was last reset): on each channel the last mod wheel, breath, foot, expression, sustain, sostenuto and soft
   controllers, pitch bend, channel pressure and channel-wide note expressions, and every
   parameter value and non-zero modulation sent to a channel (or to all) since that channel last
   selected a sound or a state was loaded: a shared sound's bus event, edits, values and
@@ -1536,7 +1557,8 @@ What changes for the plugin:
   has real-time priority; yours run at normal priority. Their memory counts toward the worker's
   memory limit. Thread-check reports them as neither the main nor the audio thread, so call the
   host from them only through CLAP's thread-safe functions (such as `request_callback`), and
-  stop them by `destroy`. A restart ends the process and them with it. `process` must not wait
+  stop them by `destroy`. On a device each one's stack is locked whole, so give it a size: Rust's own
+  2 MiB (`std::thread::spawn`) costs 2 MiB of the worker's memory. A restart ends the process and them with it. `process` must not wait
   for them: a block that does is late like any other.
 - **Locked memory and large files:** on a device (the instrument and pass-through levels, Linux)
   the worker locks its memory before it loads a plugin: `mlockall(MCL_CURRENT | MCL_FUTURE)`,
@@ -1726,10 +1748,11 @@ load only what every image carries and need no newer glibc or libstdc++ than the
   | QEMU ARM64 (`oscairn_qemu_aarch64_defconfig`) | 2.44 | `GLIBC_2.44` | GCC 15.3.0's, `libstdc++.so.6.0.34` | `GLIBCXX_3.4.34` |
   | i.MX8M Mini EVK (`oscairn_imx8mm_evk_defconfig`) | 2.44 | `GLIBC_2.44` | GCC 15.3.0's, `libstdc++.so.6.0.34` | `GLIBCXX_3.4.34` |
 
-  Both are Buildroot 2026.08.1 (`os/scripts/container-build.sh`) with its own toolchain: its
-  `package/glibc/glibc.mk` has glibc 2.44 (`2.44-57-g34106fee`), its default GCC is 15.3.0, and
-  `readelf -V` of each built image's `/lib/libc.so.6` and `/usr/lib/libstdc++.so.6` gives the
-  newest versions above. `oscairn_qemu_aarch64_rt_defconfig` has the same toolchain lines and
+  Both are Buildroot 2026.11 (`os/scripts/container-build.sh`) with its own toolchain: its
+  `package/glibc/glibc.mk` has glibc 2.44 (`2.44-92-gc7f65355`), its default GCC is 15.3.0, and
+  `readelf -V` of each image's `/lib/libc.so.6` and `/usr/lib/libstdc++.so.6`, built with Buildroot
+  2026.08.1 (the same glibc and GCC releases), gave the newest versions above.
+  `oscairn_qemu_aarch64_rt_defconfig` has the same toolchain lines and
   was not read built. A build made on GitHub's `ubuntu-24.04-arm` runner (glibc 2.39, GCC 13)
   fits: Oscairn Arpeggiator and Oscairn Effects built as their CI builds them need only
   `libc.so.6`, `libm.so.6`, `libstdc++.so.6`, `libgcc_s.so.1` and the loader, up to `GLIBC_2.38`
@@ -1883,6 +1906,8 @@ The bundled plugins are working references ([plugins](../plugins/README.md)):
   in Hz, transport sync, and `oscairn.ui` hints.
 - **Motion Sequencer** (`plugins/motion-sequencer`): a modulator in Rust alone, on the [Rust SDK](#the-rust-sdk): a SET lane, the
   host's beat, and measured curves in the state's body. Built for every target, the devices' too.
+- **Envelope Follower** (`plugins/envelope-follower`): an effect in Rust alone that passes its sound unchanged and sends how
+  loud it is on a SET lane, asleep once its level has fallen.
 
 ## Known limits
 

@@ -51,6 +51,7 @@ export component Loading inherits Rectangle {
         border-radius: self.height / 2;
         clip: true;
         if root.progress >= 0: Rectangle {
+            x: 0px; // else a child narrower than its parent is centered
             width: parent.width * min(root.progress, 1.0);
             background: root.bar-ink;
             border-radius: parent.border-radius;

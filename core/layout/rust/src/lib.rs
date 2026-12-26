@@ -5,7 +5,7 @@
 //! same), and `read` is what the UI draws (ui/src/plugin_layout.rs), built only from a file `check` passes.
 //!
 //! Drawn: pages; `label` (a heading over the controls after it, or at its cells with a `place`); `knob`, `slider`,
-//! `drawbar`, `switch`, `list`, `stepper`, `range` and `button` (the tile's control); `table` (a heading per row, its
+//! `drawbar`, `switch`, `list`, `patch-jack`, `stepper`, `range` and `button` (the tile's control); `led` (a light a feed drives); `table` (a heading per row, its
 //! columns' parameters under it); `detail` (its controls bound to the selected row of its table); `view` (the
 //! parameters of a rich view: `fm`, `envelope`, `keymap`); `visible` rules by a parameter's value or a table's row;
 //! `widget` (format version 2, RFC 0051): a `.slint` file under its layout folder's `widgets/` that the UI's widget
@@ -29,6 +29,8 @@ pub struct Param {
     pub index: u64,
     pub stepped: bool,
     pub view: u64,
+    /// Its `CLAP_PARAM_IS_HIDDEN` now: a reference to it resolves, and a page with nothing else to show is left out.
+    pub hidden: bool,
 }
 
 /// One layout file read against a plugin's parameters.
@@ -54,6 +56,29 @@ pub struct Layout {
     /// How many `keyboard` elements the file has (#531). Keyboard `k`'s item's `param` comes after the pickers' as theirs
     /// come after the selections': a key (0 to 127) of the host's own.
     pub keyboards: usize,
+    /// The `patch-jack` elements' groups (#906), one entry for each jack drawn.
+    pub jacks: Vec<Jack>,
+}
+
+/// A `patch-jack` element (#906): its parameter (an index into the editor's), and its picker's groups in order, each its
+/// label and the parameter's value it begins at.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Jack {
+    pub param: usize,
+    pub groups: Vec<(String, i64)>,
+    pub dead: Option<i64>,
+}
+
+/// An `led` element (#906): a light as bright as its feed's first number, from 0 to 1.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Led {
+    pub label: String,
+    pub feed: String,
+    pub place: Place,
+    /// Its visibility rules and its nested page, as an `Item`'s.
+    pub visible: Option<(usize, f64)>,
+    pub rows: Option<(String, Vec<u64>)>,
+    pub tab: Option<usize>,
 }
 
 /// An `item-picker` element as the host draws it: its id, item type, label (its `label`, else its id), built-in name
@@ -79,6 +104,7 @@ pub struct Selection {
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct LayoutPage {
+    /// Its `title`, or its first shown parameter's module (`titleFromModule`, #909), as `tabs` and `groups` are named too.
     pub title: String,
     /// The headings placed at their cells (`label` elements with a `place`), with the nested page they are on.
     pub labels: Vec<(String, Place, Option<usize>)>,
@@ -95,6 +121,8 @@ pub struct LayoutPage {
     pub widgets: Vec<Widget>,
     /// What the screen knobs play, first to last, where the file says it itself (`knobs`, #473).
     pub knobs: Vec<Knob>,
+    /// The `led` elements (#906).
+    pub leds: Vec<Led>,
 }
 
 /// An entry of a page's `knobs`: the parameter, its own `label`, and the nested page it is on as an item's `tab`.
@@ -282,9 +310,15 @@ impl Layout {
         })
     }
 
+    /// The LEDs a page (or nested page) shows: those whose rules hold.
+    pub fn leds(&self, page: usize, tab: Option<usize>, value: &dyn Fn(usize) -> f64, selected: &dyn Fn(&str) -> u64) -> Vec<&Led> {
+        let on = |l: &&Led| l.tab == tab && l.visible.is_none_or(|(q, v)| value(q) == v) && l.rows.as_ref().is_none_or(|(t, rows)| rows.contains(&selected(t)));
+        self.pages.get(page).map_or(vec![], |p| p.leds.iter().filter(on).collect())
+    }
+
     /// Whether a parameter's value decides what a page shows.
     pub fn watches(&self, param: usize) -> bool {
-        self.pages.iter().flat_map(|p| &p.items).any(|i| i.visible.is_some_and(|(q, _)| q == param))
+        self.pages.iter().flat_map(|p| p.items.iter().map(|i| i.visible).chain(p.leds.iter().map(|l| l.visible))).flatten().any(|(q, _)| q == param)
     }
 }
 
@@ -659,7 +693,43 @@ fn visible(v: Option<&Value>, file: &str, path: &str, ps: &[Param], tables: &Tab
     Ok(())
 }
 
-const CONTROLS: [&str; 7] = ["knob", "slider", "drawbar", "switch", "list", "stepper", "button"];
+const CONTROLS: [&str; 8] = ["knob", "slider", "drawbar", "switch", "list", "patch-jack", "stepper", "button"];
+
+/// A patch-jack's optional dead-patch value (#906): plugged in with no signal.
+fn jack_dead(el: &Value, file: &str, here: &str) -> Check<Option<i64>> {
+    if el.member("dead").is_none() {
+        return Ok(None);
+    }
+    Ok(Some(whole_member(el, "dead", file, here)?))
+}
+
+/// A patch-jack's groups (#906): each a label and the value it begins at, in ascending order.
+fn jack_groups(el: &Value, file: &str, here: &str) -> Check<Vec<(String, i64)>> {
+    let Some(v) = el.member("groups") else { return Ok(vec![]) };
+    let path = format!("{here}/groups");
+    let list = match v {
+        Value::Array(list) if (1..=64).contains(&list.len()) => list,
+        _ => return Err(problem(file, &path, "is not an array of 1 to 64 groups")),
+    };
+    let mut groups: Vec<(String, i64)> = Vec::with_capacity(list.len());
+    for (k, g) in list.iter().enumerate() {
+        let at = format!("{path}/{k}");
+        if !matches!(g, Value::Object(_)) {
+            return Err(problem(file, &at, "is not an object"));
+        }
+        only_keys(g, &["label", "first"], file, &at)?;
+        let label = string_member(g, "label", file, &at)?;
+        if label.is_empty() {
+            return Err(problem(file, &format!("{at}/label"), "is empty"));
+        }
+        let first = whole_member(g, "first", file, &at)?;
+        if groups.last().is_some_and(|before| before.1 >= first) {
+            return Err(problem(file, &format!("{at}/first"), "is not after the group before it"));
+        }
+        groups.push((label.to_owned(), first));
+    }
+    Ok(groups)
+}
 
 /// The walk's state: the parameters, the page's tables, the grid, and each detail's answer once worked out (a detail
 /// inside a detail checks the same for every row of the outer one, so it is checked once).
@@ -711,6 +781,8 @@ impl Walk<'_, '_> {
             match kind {
                 "knob" | "slider" | "drawbar" | "switch" | "list" | "stepper" => allowed.push("parameter"),
                 "button" => allowed.extend(["parameter", "icon"]),
+                "patch-jack" => allowed.extend(["parameter", "groups", "dead"]),
+                "led" => allowed.push("feed"),
                 "range" => allowed.extend(["parameter", "high", "learn"]),
                 "keyboard" => {}
                 "label" => allowed.push("text"),
@@ -781,11 +853,11 @@ impl Walk<'_, '_> {
                     };
                     answer?;
                 }
-                "knob" | "slider" | "drawbar" | "switch" | "list" | "stepper" | "button" => {
+                _ if CONTROLS.contains(&kind) => {
                     let at = format!("{here}/parameter");
                     let r = reference(el.member("parameter"), file, &at)?;
                     let p = resolve(&r, rows, file, &at, self.ps)?;
-                    if (kind == "stepper" || kind == "button") && !self.ps.get(p).is_some_and(|p| p.stepped) {
+                    if matches!(kind, "stepper" | "button" | "patch-jack") && !self.ps.get(p).is_some_and(|p| p.stepped) {
                         return Err(problem(file, &here, &format!("a {kind} needs a whole-number parameter")));
                     }
                     if kind == "button" && el.member("icon").is_some() {
@@ -794,6 +866,10 @@ impl Walk<'_, '_> {
                         if !ICONS.contains(&name) {
                             return Err(problem(file, &here, &format!("names an icon the host does not draw: \"{name}\"")));
                         }
+                    }
+                    if kind == "patch-jack" {
+                        jack_groups(el, file, &here)?;
+                        jack_dead(el, file, &here)?;
                     }
                 }
                 "range" => {
@@ -825,6 +901,17 @@ impl Walk<'_, '_> {
                 }
                 "image" if !matches!(el.member("source"), Some(Value::String(s)) if !s.is_empty()) => return Err(missing(file, &here, "source")),
                 "keyboard" if el.member("place").is_none() => return Err(missing(file, &here, "place")),
+                "led" => {
+                    if rows.is_some() {
+                        return Err(problem(file, &here, "is an led inside a detail (an led belongs on its page)"));
+                    }
+                    if string_member(el, "feed", file, &here)?.is_empty() {
+                        return Err(problem(file, &format!("{here}/feed"), "is empty"));
+                    }
+                    if el.member("place").is_none() {
+                        return Err(missing(file, &here, "place"));
+                    }
+                }
                 "item-picker" => item_picker(el, file, &here, self.ps, self.pickers)?,
                 "widget" => self.widget(el, &here, rows)?,
                 _ => {} // a label, a keyboard, or an image with its source
@@ -1060,7 +1147,10 @@ fn pages_of(pages: Option<&Value>, file: &str, path: &str, level: usize, depth: 
         if !matches!(page, Value::Object(_)) {
             return Err(problem(file, &here, "is not a page object"));
         }
-        only_keys(page, &["id", "title", "elements", "pages", "knobs"], file, &here)?;
+        only_keys(page, &["id", "title", "titleFromModule", "elements", "pages", "knobs"], file, &here)?;
+        if !matches!(page.member("titleFromModule"), None | Some(Value::Bool(_))) {
+            return Err(problem(file, &format!("{here}/titleFromModule"), "is not true or false"));
+        }
         let (kids, elements) = (page.member("pages"), page.member("elements"));
         if kids.is_some() && elements.is_some() {
             return Err(problem(file, &here, "has both \"elements\" and \"pages\""));
@@ -1143,11 +1233,12 @@ fn tabs_block(tabs: &Value, file: &str) -> Check<usize> {
 // ---- what the UI draws: ui/src/plugin_layout.rs's parse, over a file the check passed
 
 /// A layout file read against the editor's parameters: what `check` refuses, with its words, else what the screen
-/// draws (`file` names it in the words).
+/// draws (`file` names it in the words). A page whose controls are all of hidden parameters is not in it, so it may have
+/// none.
 pub fn read(text: &[u8], file: &str, ps: &[Param]) -> Result<Layout, String> {
     let mut pickers = HashSet::new();
     let (doc, grid) = checked(text, file, ps, &mut pickers)?;
-    let mut drawn = Drawn { ps, count: 0, file, selections: vec![], pickers: vec![], keyboards: 0 };
+    let mut drawn = Drawn { ps, count: 0, file, selections: vec![], pickers: vec![], keyboards: 0, jacks: vec![] };
     let screen = doc.member("screen");
     let min = screen.and_then(|s| s.member("min"));
     let size = |k: &str| min.and_then(|m| m.member(k)).and_then(as_number).unwrap_or(0.) as f32;
@@ -1155,7 +1246,7 @@ pub fn read(text: &[u8], file: &str, ps: &[Param]) -> Result<Layout, String> {
     let mut pages = Vec::new();
     if let Some(Value::Array(list)) = doc.member("pages") {
         for page in list {
-            pages.push(drawn.page(page, grid)?);
+            pages.extend(drawn.page(page, grid)?);
         }
     }
     let mut places = [-1; LEVELS];
@@ -1178,7 +1269,7 @@ pub fn read(text: &[u8], file: &str, ps: &[Param]) -> Result<Layout, String> {
         Some(Value::Object(colors)) => colors.iter().filter_map(|(name, c)| Some((name.to_string(), as_str(c)?.to_owned()))).collect(),
         _ => vec![],
     };
-    Ok(Layout { mode, min: (size("width"), size("height")), grid: (cells(grid.columns), cells(grid.rows)), pages, places, selections: drawn.selections, pickers: drawn.pickers, palette, keyboards: drawn.keyboards })
+    Ok(Layout { mode, min: (size("width"), size("height")), grid: (cells(grid.columns), cells(grid.rows)), pages, places, selections: drawn.selections, pickers: drawn.pickers, palette, keyboards: drawn.keyboards, jacks: drawn.jacks })
 }
 
 fn as_str(v: &Value) -> Option<&str> {
@@ -1206,6 +1297,7 @@ fn widget(kind: &str) -> &'static str {
         "knob" => "knob",
         "slider" => "slider",
         "drawbar" => "drawbar",
+        "patch-jack" => "patch-jack",
         "switch" => "switch",
         "stepper" => "stepper",
         "range" => "range",
@@ -1224,6 +1316,7 @@ struct Drawn<'a> {
     selections: Vec<Selection>,
     pickers: Vec<Picker>,
     keyboards: usize,
+    jacks: Vec<Jack>,
 }
 
 impl Drawn<'_> {
@@ -1256,41 +1349,77 @@ impl Drawn<'_> {
     }
 
     /// A first-level page: its elements, or its nested pages as its tabs (the second level's names its groups where a
-    /// third level is under it).
-    fn page(&mut self, page: &Value, grid: Grid) -> Check<LayoutPage> {
-        let title = |p: &Value| text_of(p, "title").unwrap_or_default().to_owned();
-
-        let mut out = LayoutPage { title: title(page), labels: vec![], items: vec![], tabs: vec![], groups: vec![], widgets: vec![], knobs: vec![] };
+    /// third level is under it). None: every control on it is hidden.
+    fn page(&mut self, page: &Value, grid: Grid) -> Check<Option<LayoutPage>> {
+        let mut out = LayoutPage { title: String::new(), labels: vec![], items: vec![], tabs: vec![], groups: vec![], widgets: vec![], knobs: vec![], leds: vec![] };
         let Some(second) = nested(page) else {
-            self.leaf(page, None, &mut out, grid)?;
-            return Ok(out);
+            let shown = self.leaf(page, None, &mut out, grid)?;
+            out.title = self.title(page, &out, 0);
+            return Ok(shown.then_some(out));
         };
         let mut third = false;
         for entry in second {
             let start = out.tabs.len();
             match nested(entry) {
                 None => {
-                    out.tabs.push(title(entry));
-                    self.leaf(entry, Some(start), &mut out, grid)?;
-                }
-                Some(list) => {
-                    third = true;
-                    for p in list {
-                        out.tabs.push(title(p));
-                        self.leaf(p, Some(out.tabs.len() - 1), &mut out, grid)?;
+                    if self.leaf(entry, Some(start), &mut out, grid)? {
+                        out.tabs.push(self.title(entry, &out, start));
                     }
                 }
+                Some(list) => {
+                    for p in list {
+                        let tab = out.tabs.len();
+                        if self.leaf(p, Some(tab), &mut out, grid)? {
+                            out.tabs.push(self.title(p, &out, tab));
+                        }
+                    }
+                    third |= out.tabs.len() > start;
+                }
             }
-            out.groups.push((title(entry), start..out.tabs.len()));
+            if out.tabs.len() > start {
+                out.groups.push((self.title(entry, &out, start), start..out.tabs.len()));
+            }
+        }
+        if out.tabs.is_empty() {
+            return Ok(None);
         }
         if !third {
             out.groups.clear(); // no third level under this page: the tabs are the second
         }
-        Ok(out)
+        out.title = self.title(page, &out, 0);
+        Ok(Some(out))
     }
 
-    /// A page of elements drawn into `out`, its items and placed headings on its nested page `tab`.
-    fn leaf(&mut self, page: &Value, tab: Option<usize>, out: &mut LayoutPage, grid: Grid) -> Check {
+    /// A page's title, its nested pages those of `out` from `tab` on: its `title`, or with `titleFromModule` the last part of
+    /// the module path of its first parameter that is not hidden, where that has one.
+    fn title(&self, page: &Value, out: &LayoutPage, tab: usize) -> String {
+        let given = text_of(page, "title").unwrap_or_default();
+        if !matches!(page.member("titleFromModule"), Some(Value::Bool(true))) {
+            return given.to_owned();
+        }
+        let on = |t: Option<usize>| t.is_none_or(|t| t >= tab);
+        // The host's own items are numbered apart from the parameters until `read` ends; a widget comes before its fallback.
+        let widgets = out.widgets.iter().filter(|w| on(w.tab)).flat_map(|w| w.params.iter().map(|&p| (w.items.start, p)));
+        let items = out.items.iter().enumerate().filter(|(_, i)| on(i.tab) && i.widget != "picker" && i.widget != "keyboard").map(|(k, i)| (k, i.param));
+        let first = widgets.chain(items).filter_map(|(k, p)| Some((k, self.ps.get(p).filter(|p| !p.hidden)?))).min_by_key(|(k, _)| *k);
+        first.and_then(|(_, p)| p.module.rsplit('/').find(|part| !part.is_empty())).unwrap_or(given).to_owned()
+    }
+
+    /// Whether these items and widgets of one page are controls of hidden parameters and nothing else. The host's own
+    /// selections and keyboards, and a light, only serve the others; an item picker is a control, and so is a widget that
+    /// binds nothing.
+    fn all_hidden(&self, items: &[Item], widgets: &[Widget]) -> bool {
+        let hidden = |i: usize| self.ps.get(i).is_some_and(|p| p.hidden);
+        let mut controls = items.iter().filter(|i| i.widget != "keyboard" && (i.widget == "picker" || i.param < self.ps.len())).peekable();
+        (controls.peek().is_some() || !widgets.is_empty())
+            && controls.all(|i| i.widget != "picker" && hidden(i.param))
+            && widgets.iter().all(|w| !w.params.is_empty() && w.params.iter().all(|&i| hidden(i)))
+    }
+
+    /// A page of elements drawn into `out`, its items and placed headings on its nested page `tab`; false, and `out` as it
+    /// was, when all its controls are hidden.
+    fn leaf(&mut self, page: &Value, tab: Option<usize>, out: &mut LayoutPage, grid: Grid) -> Check<bool> {
+        let (widgets, leds, page_knobs, selections, keyboards) = (out.widgets.len(), out.leds.len(), out.knobs.len(), self.selections.len(), self.keyboards);
         if let Some(Value::Array(knobs)) = page.member("knobs") {
             for k in knobs {
                 out.knobs.push(Knob { param: self.param(k.member("parameter"), None)?, label: label_of(k), tab });
@@ -1343,6 +1472,9 @@ impl Drawn<'_> {
             match kind {
                 _ if CONTROLS.contains(&kind) => {
                     let param = self.param(e.member("parameter"), None)?;
+                    if kind == "patch-jack" {
+                        self.jacks.push(Jack { param, groups: jack_groups(e, "", "")?, dead: jack_dead(e, "", "")? });
+                    }
                     let (text, icon) = if kind == "button" { (text_of(e, "label").map(String::from), icon(e)) } else { (None, 0) };
                     let item = Item {
                         heading: heading.clone(),
@@ -1388,6 +1520,10 @@ impl Drawn<'_> {
                         Some(at) => out.labels.push((text, at, None)),
                         None => heading = text,
                     }
+                }
+                "led" => {
+                    let Some(place) = at else { continue }; // the check requires it
+                    out.leds.push(Led { label: label_of(e).unwrap_or_default(), feed: text_of(e, "feed").unwrap_or_default().to_owned(), place, visible, rows, tab });
                 }
                 "table" => {
                     let id = text_of(e, "id").unwrap_or_default().to_owned();
@@ -1509,9 +1645,12 @@ impl Drawn<'_> {
                             let (cv, cr) = self.rules(c)?;
                             let (param, high) = match kind {
                                 "range" => (self.param(c.member("parameter"), Some(row))?, Some(self.param(c.member("high"), Some(row))?)),
-                                "knob" | "slider" | "drawbar" | "switch" | "list" | "stepper" => (self.param(c.member("parameter"), Some(row))?, None),
+                                "knob" | "slider" | "drawbar" | "switch" | "list" | "patch-jack" | "stepper" => (self.param(c.member("parameter"), Some(row))?, None),
                                 _ => continue, // shortcut: a detail's other elements are not drawn yet
                             };
+                            if kind == "patch-jack" {
+                                self.jacks.push(Jack { param, groups: jack_groups(c, "", "")?, dead: jack_dead(c, "", "")? });
+                            }
                             let item = Item {
                                 heading: title.clone(),
                                 param,
@@ -1605,9 +1744,19 @@ impl Drawn<'_> {
         if let Some(w) = fallback_of {
             close(out, w);
         }
+        if self.all_hidden(out.items.get(items..).unwrap_or_default(), out.widgets.get(widgets..).unwrap_or_default()) {
+            out.items.truncate(items);
+            out.labels.truncate(labels);
+            out.widgets.truncate(widgets);
+            out.leds.truncate(leds);
+            out.knobs.truncate(page_knobs);
+            self.selections.truncate(selections);
+            self.keyboards = keyboards;
+            return Ok(false);
+        }
         out.items.iter_mut().skip(items).for_each(|i| i.tab = tab);
         out.labels.iter_mut().skip(labels).for_each(|l| l.2 = tab);
-        Ok(())
+        Ok(true)
     }
 }
 

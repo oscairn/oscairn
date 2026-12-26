@@ -7,7 +7,7 @@
 // an accent one; by touch knobs and sliders drag, switches, stops and dropdowns tap.
 
 import { Theme, Section, Button, Cursor, EditedMark, Field, FitText, TabPages, TabLabel, TabPlacement, Thumb, SliderBar, SliderStyle, DepthStyle, SectionStyle } from "theme.slint";
-import { Row, ScrollBar } from "part.slint";
+import { DragGap, Row, ScrollBar } from "part.slint";
 import { StripState } from "strip.slint";
 import { WidgetLayer } from "@oscairn-widgets/slot.slint";
 
@@ -19,6 +19,7 @@ export struct GridTile {
     kind: int, // 0 slider, 1 knob, 2 buttons, 3 switch, 4 list, 5 range, 6 value, 7 upright slider, 8 drawbar, 9 stepper, 10 button,
               // 11 a widget's focus stop (the widget draws it: the tile is its cursor and its accessible node),
               // 13 the keyboard with the page's key ranges tinted (`chosen` the key a learned end would take, -1 none),
+              // 15 a patch jack (`symbol` its cable's color: 0 unpatched, -1 dead-patched, else from 1 the group of what is plugged in),
               // 12 an item picker (the Library's item row: its label and what it plays; `symbol` its mark)
     name: string,
     value: string,
@@ -39,6 +40,7 @@ export struct GridTile {
     symbol: int, // a button's icon: 0 none, 1 power, 2 edit (src/plugin_layout.rs `ICONS`), 3 learn; an item picker's mark: 1 changed, 2 missing
     accessible: string, // the picker's accurate accessible label; empty uses the Row's generic label
     default: bool, // the value differs from the parameter's reported default (`params.list` `defaultValue`): a marker on a list row (#511)
+    modulated: string, // what modulates the parameter (src/modulation.rs): "LFO Wave, Aftertouch 1"; empty: nothing
     ghost: float, // where a physical control waiting to pick the value up sits, 0 to 1 as `norm` (-1: none): a hollow handle (#545)
 }
 
@@ -54,6 +56,16 @@ export struct GridHeading {
     y: length,
     w: length, // below 0: the page's width
     text: string,
+}
+
+// An LED (a layout's `led`, #906): its light from 0 to 1, and its name beside it.
+export struct GridLed {
+    x: length,
+    y: length,
+    w: length,
+    h: length,
+    text: string,
+    level: float,
 }
 
 // A handle of a view (an envelope's node): where it is, whether the cursor's tile sets it, whether a touch holds it.
@@ -140,6 +152,7 @@ export global GridState {
     in property <[int]> key-tints;
     in property <[GridCard]> cards;
     in property <[GridHeading]> headings;
+    in property <[GridLed]> leds;
     in property <[GridPanel]> panels;
     in property <length> scroll; // how far the tiles are scrolled up
     in property <length> content; // how high the page is in all: a mark at the right edge says where the view is when it is more
@@ -154,6 +167,7 @@ export global GridState {
     in property <string> list-title;
     in property <[string]> list;
     in property <[int]> list-icons;
+    in property <[bool]> list-heads; // a row that is a group's name, not a value (a patch jack's list)
     in property <int> list-cursor;
     in property <int> list-offset; // how far the values are scrolled, in thousandths of a value
     // The tiles' area, set by the screen: what grid.rs lays out for and scrolls within.
@@ -443,10 +457,13 @@ component Tile inherits Rectangle {
     callback tap(int, int);
     // A tile's insides (ParameterGrid's): the name line, the control under it, a knob at most 76 wide, a drag of 150 for the whole range.
     // On one line (a layout's row that would not fit as tiles): the name at the left as wide as it needs (at most 45%,
-    // 60% beside a switch or a stepper, whose value is short),
+    // 60% beside a stepper, whose value is short, and beside a switch all its button leaves),
     // the control beside it, a slider's or range's value at the right; a button has no name line either way.
-    property <bool> line: data.line && data.kind != 10 && data.kind != 12 && data.kind != 13;
-    property <length> name-w: root.line ? min(name-measure.preferred-width, self.width * (data.kind == 3 || data.kind == 9 ? 0.6 : 0.45)) : 0px;
+    property <bool> line: data.line && data.kind != 10 && data.kind != 12 && data.kind != 13 && data.kind != 15;
+    // A switch's button on a line is one size at the right edge, whatever the name's length (#908).
+    property <length> switch-w: min(Theme.button * 6, (self.width - 2 * root.pad) * 0.4);
+    property <length> name-most: data.kind == 3 ? self.width - 2 * root.pad - Theme.pad-narrow - root.switch-w : self.width * (data.kind == 9 ? 0.6 : 0.45);
+    property <length> name-w: root.line ? min(name-measure.preferred-width, root.name-most) : 0px;
     property <length> value-w: root.line && (data.kind == 0 || data.kind == 5) ? min(value-measure.preferred-width, self.width * 0.3) + Theme.pad-narrow : 0px;
     property <length> pad: Theme.pad;
     property <length> name-y: Theme.pad-narrow;
@@ -516,7 +533,7 @@ component Tile inherits Rectangle {
         vertical-alignment: center;
         overflow: elide;
     }
-    if !root.line && data.kind != 10 && data.kind != 11 && data.kind != 12 && data.kind != 13: Text {
+    if !root.line && data.kind != 10 && data.kind != 11 && data.kind != 12 && data.kind != 13 && data.kind != 15: Text {
         x: root.pad;
         y: root.name-y;
         width: (data.kind == 2 && !root.says) || data.kind == 3 || data.kind == 4 || data.kind == 9 || root.upright || root.stacked ? parent.width - 2 * root.pad : parent.width - 2 * root.pad - root.beside-w;
@@ -528,7 +545,7 @@ component Tile inherits Rectangle {
         overflow: elide;
     }
     // The value as the plugin writes it (the control says it for lists, switches and buttons).
-    if ((data.kind != 2 && data.kind != 3 && data.kind != 4 && data.kind != 9 && data.kind != 10 && data.kind != 11 && data.kind != 12 && data.kind != 13) || root.says) && !root.line && !root.upright && !root.stacked: Text {
+    if ((data.kind != 2 && data.kind != 3 && data.kind != 4 && data.kind != 9 && data.kind != 10 && data.kind != 11 && data.kind != 12 && data.kind != 13 && data.kind != 15) || root.says) && !root.line && !root.upright && !root.stacked: Text {
         x: parent.width - root.pad - root.beside-w;
         y: root.name-y;
         width: root.beside-w;
@@ -611,9 +628,9 @@ component Tile inherits Rectangle {
     }
     // A switch is a button, on in the accent.
     if data.kind == 3: Button {
-        x: root.cx;
+        x: root.line ? parent.width - root.pad - root.switch-w : root.cx;
         y: root.control-y;
-        width: root.cw;
+        width: root.line ? root.switch-w : root.cw;
         height: root.control-h;
         text: data.value;
         on: data.on;
@@ -770,7 +787,55 @@ component Tile inherits Rectangle {
         };
         tapped => { root.tap(root.index, -1); }
     }
-    if data.ghost >= 0 && (data.kind == 2 || data.kind == 3 || data.kind == 4): GhostStrip {
+    // A patch jack (#906): the socket's ring, hollow while nothing is plugged in, else in its cable's color; the jack's
+    // name over what it is connected to.
+    if data.kind == 15: jack := Rectangle {
+        property <bool> patched: data.symbol > 0;
+        property <bool> dead: data.symbol < 0;
+        property <int> cable-of: mod(data.symbol - 1, 4);
+        property <color> cable: self.cable-of == 0 ? Theme.accent : self.cable-of == 1 ? Theme.wire-audio : self.cable-of == 2 ? Theme.wire-control : Theme.wire-notes;
+        property <length> ring: min(Theme.icon, parent.height - 2 * Theme.pad-tight);
+        accessible-role: button;
+        accessible-label: data.name;
+        accessible-value: data.value;
+        accessible-action-default => { root.tap(root.index, -1); }
+        Rectangle {
+            x: root.pad;
+            y: (parent.height - self.height) / 2;
+            width: jack.ring;
+            height: jack.ring;
+            border-radius: self.width / 2;
+            border-width: self.width * 0.14;
+            border-color: jack.patched ? jack.cable : Theme.muted.with-alpha(0.6);
+            background: Theme.background;
+            if jack.patched || jack.dead: Rectangle {
+                width: parent.width * 0.45;
+                height: self.width;
+                border-radius: self.width / 2;
+                background: jack.patched ? jack.cable : Theme.muted;
+            }
+        }
+        VerticalLayout {
+            x: root.pad + jack.ring + Theme.pad-narrow;
+            width: max(0px, parent.width - self.x - Theme.pad-tight);
+            alignment: center;
+            FitText {
+                height: Theme.small * 1.35;
+                text: data.name;
+                size: Theme.small;
+                bold: true;
+                align: TextHorizontalAlignment.left;
+            }
+            FitText {
+                height: Theme.small * 1.35;
+                text: data.value;
+                ink: jack.patched ? jack.cable : Theme.muted;
+                size: Theme.small;
+                align: TextHorizontalAlignment.left;
+            }
+        }
+    }
+    if data.ghost >= 0 && (data.kind == 2 || data.kind == 3 || data.kind == 4 || data.kind == 15): GhostStrip {
         x: root.pad;
         y: min(root.control-y + root.control-h + Theme.pad-tight, parent.height - self.height - Theme.hair);
         width: parent.width - 2 * root.pad;
@@ -806,20 +871,41 @@ component Tile inherits Rectangle {
             }
         }
         clicked => {
-            if (data.kind == 3 || data.kind == 4 || data.kind == 10) { root.tap(root.index, -1); }
+            if (data.kind == 3 || data.kind == 4 || data.kind == 10 || data.kind == 15) { root.tap(root.index, -1); }
         }
     }
     // A parameter whose value differs from its default: one edited mark in the padding at the left, clear of the name,
-    // the value and the control. A padding narrower than the mark (a compact tile's) holds a smaller box, as the #511
-    // dot's did (`side: min(Theme.mark, root.pad)` in origin/main's grid.slint); the glyph is the mark's own ink at
-    // `Theme.small`, so on a compact tile it reaches past the box and is drawn in the background color over the
-    // surface (#511, #531).
+    // the value and the control. The glyph is centered on its place and keeps its size where the padding is narrower
+    // (a compact tile's) (#511, #531, #905).
     if data.default: EditedMark {
         property <length> side: min(Theme.small, root.pad);
         x: (root.pad - self.side) / 2;
         y: (parent.height - self.side) / 2;
         width: self.side;
         height: self.side;
+    }
+    // What modulates it (RFC 0011 step 5): along the foot where the control leaves the room, else a wave mark at the end of
+    // the name's line, and the names to a screen reader either way.
+    if data.modulated != "" && data.kind != 11: Rectangle {
+        property <length> used: data.kind == 1 ? root.control-y + root.knob-side + (root.stacked ? Theme.small * 1.5 : 0px) : data.kind == 0 || data.kind == 5 ? root.control-y + (root.control-h + 1.5 * Theme.thumb) / 2 : root.control-y + root.control-h; // a slider's bar is thinner than its touch box
+        property <bool> fits: !root.line && !root.upright && data.kind != 10 && data.kind != 12 && data.kind != 13 && root.height - self.used >= (data.kind == 1 ? Theme.small * 0.9 : self.line-h); // a round knob's last pixels leave the corner free
+        property <length> line-h: Theme.small * 1.3;
+        x: self.fits ? root.pad : 0px;
+        y: self.fits ? root.height - self.line-h - Theme.hair : Theme.pad-narrow;
+        width: self.fits ? root.width - 2 * root.pad : root.pad;
+        height: self.line-h;
+        accessible-role: text;
+        accessible-label: data.name + ", modulated by " + data.modulated;
+        Text {
+            width: parent.width;
+            height: parent.height;
+            text: parent.fits ? "~ " + data.modulated : "~";
+            color: Theme.accent;
+            font-size: Theme.small;
+            horizontal-alignment: parent.fits ? left : center;
+            vertical-alignment: center;
+            overflow: elide;
+        }
     }
     if data.cursor || data.editing: Cursor {
         shown: data.cursor;
@@ -946,7 +1032,7 @@ export component Grid inherits Rectangle {
     // The sections' gap (none in a theme whose sections join); a heading's height (ParameterGrid's).
     property <length> gap: Theme.gap-between(Theme.gap);
     property <length> heading: 28px;
-    // Where the screen is (RFC 0051): Part Edit's pane says `bottom`; elsewhere `auto`.
+    // Where the screen is (RFC 0051): Part Edit's pane and a device with its knobs under the screen say `bottom`; elsewhere `auto`.
     in property <TabPlacement> context: TabPlacement.auto;
     // The tabs' placement: the person's or the theme's choice, else the context's, else the one that leaves the content the
     // larger area (TabPages).
@@ -1054,6 +1140,43 @@ export component Grid inherits Rectangle {
             font-weight: 700;
             overflow: elide;
         }
+        for l in GridState.leds: Rectangle {
+            property <length> dot: Theme.small * 0.7;
+            x: l.x;
+            y: l.y - GridState.scroll;
+            width: l.w;
+            height: root.heading;
+            accessible-role: text;
+            accessible-label: l.text;
+            accessible-value: l.level >= 0.5 ? "On" : "Off";
+            // The glow round the light, then the light, over the dark lens.
+            Rectangle {
+                x: 0px;
+                width: 2 * parent.dot;
+                height: self.width;
+                border-radius: self.width / 2;
+                background: Theme.positive.with-alpha(0.3 * l.level);
+            }
+            Rectangle {
+                x: parent.dot / 2;
+                width: parent.dot;
+                height: self.width;
+                border-radius: self.width / 2;
+                border-width: Theme.hair;
+                border-color: Theme.border;
+                background: Theme.positive.mix(Theme.raised, l.level);
+            }
+            Text {
+                x: 2 * parent.dot + Theme.pad-tight;
+                width: max(0px, parent.width - self.x);
+                height: parent.height;
+                text: l.text;
+                color: Theme.muted;
+                font-size: Theme.small;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+        }
         for p[i] in GridState.panels: ViewPanel {
             x: p.x;
             y: p.y - GridState.scroll;
@@ -1110,10 +1233,12 @@ export component Grid inherits Rectangle {
                 Row {
                     width: parent.width;
                     height: parent.height;
-                    data: { label: t.name, value: t.value, kind: 2, cursor: t.cursor, editing: t.editing };
+                    // What modulates it is between the name and the value, where a waiting control's strip goes while there is one.
+                    data: { label: t.name, value: t.value, kind: 2, cursor: t.cursor, editing: t.editing, fluid: t.modulated != "",
+                        detail: t.modulated != "" && t.ghost < 0 ? "Modulated by " + t.modulated : "",
+                        accessible: t.modulated != "" ? t.name + ", modulated by " + t.modulated : "" };
                     // A parameter whose value differs from its default: one edited mark in the padding before its name,
-                    // clear of the value at the right edge. A padding narrower than the mark holds a smaller box, as the
-                    // #511 dot's did (#511, #531).
+                    // clear of the value at the right edge (#511, #531).
                     if t.default: EditedMark {
                         property <length> side: min(Theme.small, Theme.pad);
                         x: (Theme.pad - self.side) / 2;
@@ -1188,7 +1313,13 @@ export component Grid inherits Rectangle {
     // A dropdown open: its values over the grid, the chosen one under the cursor; the shared scroll bar and a finger
     // drag turn its view when it holds more than fits (issue #269), as the shared lists scroll.
     property <bool> dz-on: false;
-    property <int> dz-last: 0;
+    property <int> dz-off0: 0;
+    property <length> dz-y0: 0px;
+    function dz-list(dy: length) {
+        if (!root.dz-on) { root.dz-on = true; root.dz-off0 = GridState.list-offset; root.dz-y0 = dy; }
+        let target = max(0, min(GridState.list.length * 1000 - root.list-view, root.dz-off0 + round((root.dz-y0 - dy) / root.list-pitch * 1000)));
+        if (target != GridState.list-offset) { GridState.list-scrolled(target); }
+    }
     property <length> list-pitch: Theme.touch + root.gap;
     // The values' view: all of them while they fit, else all the room, scrolled continuously through it.
     property <length> list-avail: root.height - root.top - 2 * Theme.margin - Theme.touch;
@@ -1211,6 +1342,7 @@ export component Grid inherits Rectangle {
             height: Theme.touch + root.list-view-h + Theme.margin;
             Text {
                 x: Theme.pad-wide;
+                y: 0px;
                 height: Theme.touch;
                 vertical-alignment: center;
                 text: GridState.list-title;
@@ -1235,21 +1367,27 @@ export component Grid inherits Rectangle {
               width: parent.width - 2 * Theme.margin - root.lane;
               height: root.list-view-h;
               clip: true;
+            DragGap {
+                drag-move(dy) => { root.dz-list(dy); }
+                drag-end() => { root.dz-on = false; }
+            }
             for v[k] in GridState.list: Section {
+                property <bool> head: k < GridState.list-heads.length && GridState.list-heads[k];
                 property <length> press-y: 0px;
                 property <bool> armed: false;
                 property <bool> dragging: false;
                 y: k * root.list-pitch - GridState.list-offset * root.list-pitch / 1000;
                 width: parent.width;
                 height: Theme.touch;
-                fill: k == GridState.list-cursor ? Theme.wash-color : Theme.raised;
+                fill: self.head ? transparent : k == GridState.list-cursor ? Theme.wash-color : Theme.raised;
+                divider: !self.head && Theme.sections == SectionStyle.joined;
+                border-width: self.head || self.divider ? 0px : Theme.edge-width;
                 TouchArea {
                     pointer-event(e) => {
                         if (e.button == PointerEventButton.left && e.kind == PointerEventKind.down) {
                             parent.press-y = self.absolute-position.y + self.mouse-y;
                             parent.armed = true;
                             parent.dragging = false;
-                            root.dz-last = GridState.list-offset;
                         } else if (e.kind == PointerEventKind.up || e.kind == PointerEventKind.cancel) {
                             if (parent.armed && !parent.dragging && e.kind == PointerEventKind.up) {
                                 GridState.choose(k);
@@ -1267,8 +1405,7 @@ export component Grid inherits Rectangle {
                             }
                         }
                         if (parent.dragging) {
-                            let target = max(0, min(GridState.list.length * 1000 - root.list-view, root.dz-last + round((parent.press-y - (self.absolute-position.y + self.mouse-y)) / root.list-pitch * 1000)));
-                            if (target != GridState.list-offset) { GridState.list-scrolled(target); }
+                            root.dz-list(self.absolute-position.y + self.mouse-y - parent.press-y);
                         }
                     }
                 }
@@ -1280,6 +1417,9 @@ export component Grid inherits Rectangle {
                     icon: k < GridState.list-icons.length ? GridState.list-icons[k] : 0;
                     room: self.width;
                     left: true;
+                    bold: parent.head;
+                    ink: parent.head ? Theme.muted : Theme.text;
+                    size: parent.head ? Theme.small : Theme.button;
                 }
                 Cursor {
                     shown: k == GridState.list-cursor;

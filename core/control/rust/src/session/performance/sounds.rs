@@ -80,7 +80,7 @@ fn remove_all(path: &Path) -> Result<(), String> {
     result.map_err(|error| error.to_string())
 }
 
-fn next_free_name(name: &str, taken: impl Fn(&str) -> bool) -> String {
+pub(crate) fn next_free_name(name: &str, taken: impl Fn(&str) -> bool) -> String {
     if !taken(name) {
         return name.to_owned();
     }
@@ -199,7 +199,7 @@ impl Session {
         )?;
         let info = sound_info_from_bytes(bytes, types)?;
         let sound_part = load::field(d, "part")?;
-        load::fields(sound_part, &["chain", "splits"])?;
+        load::fields(sound_part, &["chain", "splits", "groups"])?;
         let part_id = target.id;
 
         let mut wires = Vec::new();
@@ -252,7 +252,7 @@ impl Session {
             ("priority", number(0)),
             ("receive", constant("{}")?),
         ]);
-        let part = object(vec![
+        let mut part = vec![
             ("id", number(part_id)),
             ("name", string(&info.name)),
             ("input", input),
@@ -268,7 +268,9 @@ impl Session {
             ("midiOut", constant(r#"{"devices":[],"channel":0}"#)?),
             ("key", Value::Null),
             ("from", Value::Null),
-        ]);
+        ];
+        part.extend(sound_part.member("groups").map(|g| ("groups", g.clone())));
+        let part = object(part);
         let key = self.key();
         let scale = (0..12).filter(|i| key.scale >> i & 1 != 0).map(number).collect();
         let key = object(vec![("root", number(key.root)), ("scale", Value::Array(scale))]);
@@ -360,7 +362,12 @@ impl Session {
             }
         };
         let old_nodes = super::super::controls::part_nodes(&old_part);
-        let sound_part = p.parts.first().cloned().ok_or_else(|| bad("a Sound has no part"))?;
+        let mut sound_part = p.parts.first().cloned().ok_or_else(|| bad("a Sound has no part"))?;
+        // A group's knobs are the Sound's controls, which have other IDs here (prepare_sound_controls, in the same order).
+        let ids: BTreeMap<u32, u32> = p.sections.macros.iter().map(|m| m.id).zip(control_merge.arriving.iter().map(|m| m.id)).collect();
+        for knob in sound_part.groups.iter_mut().flat_map(|g| &mut g.knobs) {
+            *knob = ids.get(knob).copied().unwrap_or(0);
+        }
         let info = p.info.clone();
         let incoming_wires = std::mem::take(&mut p.wires);
         let sections = std::mem::take(&mut p.sections);
@@ -438,9 +445,11 @@ impl Session {
                 self.next_wire += 1;
                 self.wires.push(wire);
             }
+            self.retire_chain(&old_nodes)?;
             if let Some(part) = self.parts.iter_mut().find(|part| part.id == part_id) {
                 part.chain = sound_part.chain.clone();
                 part.splits = sound_part.splits.clone();
+                part.groups = sound_part.groups.clone();
             }
             self.build_parts()?;
             for wire in self.wires.iter_mut().filter(|wire| wire.owner == WireOwner::Part && wire.part == part_id) {
@@ -461,8 +470,8 @@ impl Session {
                     .map_err(|r| r.0.to_owned())?;
             }
             for &node in &old_nodes {
-                self.drop_node(node);
-                self.performance.loaded.remove(&node);
+                self.forget_node(node);
+                self.performance.loaded.remove(&node); // undo holds it: no Performance takes it over, nor is it kept warm
             }
             Ok(flagged)
         })();
@@ -471,6 +480,11 @@ impl Session {
             Err(error) => {
                 self.parts = parts_before;
                 self.wires = wires_before;
+                for &node in &old_nodes {
+                    if self.performance.leaving.remove(&node) {
+                        self.graph.set_retiring(node, self.disabled.contains(&node));
+                    }
+                }
                 for &node in &added {
                     self.drop_node(node);
                     self.performance.loaded.remove(&node);
@@ -540,32 +554,85 @@ impl Session {
         }
         self.note_bases();
         self.settle_lanes(&arriving);
-        self.loading.insert(part_id);
-        let committed = self.commit();
-        self.loading.remove(&part_id);
-        committed?;
         Ok(flagged)
     }
     /// Load a Sound from a folder into a part without marking the library item used.
     pub fn load_sound_into(&mut self, part_id: u32, path: &Path) -> Result<Vec<String>, String> {
+        self.load_sounds_into(&[(part_id, path)])
+    }
+    /// Sounds from folders into several parts: every one read before any part changes, then all of them in one commit, which
+    /// is one undo step. One that fails leaves every part with what it plays.
+    // shortcut: Sounds loaded together join an engine that plays here already, not one another's; merge each as it is read
+    // when loading a set must fit in less memory.
+    fn load_sounds_into(&mut self, sounds: &[(u32, &Path)]) -> Result<Vec<String>, String> {
         if self.staged {
             return Err(bad("commit staged graph edits before loading a Sound"));
         }
         self.record();
-        let _ = self.find_part(part_id)?;
-        let prepared = self.read_sound(path, part_id)?;
-        self.merge_sound(part_id, prepared)
+        for (i, &(part, _)) in sounds.iter().enumerate() {
+            self.find_part(part)?;
+            if sounds.iter().take(i).any(|s| s.0 == part) {
+                return Err(bad("a part takes one Sound at a time"));
+            }
+        }
+        let mut read = Vec::with_capacity(sounds.len());
+        for &(part, path) in sounds {
+            let prepared = self.read_sound(path, part)?;
+            self.graph.reserve_ids(&prepared.next); // the next Sound's nodes are numbered after this one's
+            read.push((part, prepared));
+        }
+        let (before, earlier) = (self.model(), self.performance.leaving.clone());
+        let (mut flagged, mut notices, mut merged) = (Vec::new(), Vec::new(), 0);
+        let mut result = Ok(());
+        for (part, prepared) in read {
+            match self.merge_sound(part, prepared) {
+                Ok(lines) => flagged.extend(lines),
+                Err(e) => {
+                    result = Err(e);
+                    break;
+                }
+            }
+            notices.append(&mut self.performance.notices);
+            merged += 1;
+        }
+        if result.is_ok() {
+            self.performance.notices = notices;
+            self.loading.extend(sounds.iter().map(|s| s.0));
+            result = self.commit();
+            for (part, _) in sounds {
+                self.loading.remove(part);
+            }
+        }
+        if let Err(e) = result {
+            if merged > 0 {
+                let now = self.model();
+                self.apply(&now, &before).map_err(|undo| format!("{e}; and the parts loaded before it could not be put back: {undo}"))?;
+            }
+            return Err(e);
+        }
+        self.fit_ringing(&earlier)?;
+        Ok(flagged)
     }
 
     /// `Session::loadSound`: load a library Sound into an existing part and mark it used.
     pub fn load_sound(&mut self, part_id: u32, id: &str) -> Result<Vec<String>, String> {
-        let path = {
+        self.load_sounds(&[(part_id, id)])
+    }
+    /// Library Sounds into several parts at once, all or none, as one undo step: a registration's, a style's backing parts.
+    pub fn load_sounds(&mut self, sounds: &[(u32, &str)]) -> Result<Vec<String>, String> {
+        let mut paths = Vec::with_capacity(sounds.len());
+        {
             let library = self.library()?;
-            let item = library.find(id).filter(|item| item.kind == "sound").cloned().ok_or_else(|| bad("no such Sound in the library"))?;
-            item.path
-        };
-        let flagged = self.load_sound_into(part_id, Path::new(&path))?;
-        self.library()?.used(id)?;
+            for &(part, id) in sounds {
+                let item = library.find(id).filter(|item| item.kind == "sound").ok_or_else(|| bad("no such Sound in the library"))?;
+                paths.push((part, PathBuf::from(&item.path)));
+            }
+        }
+        let folders: Vec<(u32, &Path)> = paths.iter().map(|(part, path)| (*part, path.as_path())).collect();
+        let flagged = self.load_sounds_into(&folders)?;
+        for (_, id) in sounds {
+            self.library()?.used(id)?;
+        }
         Ok(flagged)
     }
     /// `Session::savePartAsSound`: save a part as a new Sound, or as the next revision of its own.
@@ -660,7 +727,7 @@ impl Session {
 mod tests {
     use super::*;
     use crate::files::item_types::built_in;
-    use crate::session::MacroTarget;
+    use crate::session::{MacroTarget, WireKind};
 
     const VALID_SOUND: &[u8] = br#"{"format":"oscairn.sound","version":9,"info":{"id":"s","name":"S","description":"","tags":[],"color":"","revision":"r","parent":"","hash":"","origin":null},"dependencies":{"items":[]},"nodes":[]}"#;
 
@@ -702,6 +769,53 @@ mod tests {
             Ok(_) => return Err("the combined control graph was accepted".into()),
         };
         assert!(error.contains("more than 4096 paths"), "{error}");
+        Ok(())
+    }
+
+    // A Sound refused once the old chain already retires: the part has it back, the note held on it too, and nothing rings out.
+    #[test]
+    fn a_change_that_fails_late_puts_the_chain_back() -> Result<(), String> {
+        let Some(synth) = std::env::var("OSCAIRN_TEST_PLUGIN").ok().filter(|p| !p.is_empty()) else {
+            eprintln!("OSCAIRN_TEST_PLUGIN not set: skipped");
+            return Ok(());
+        };
+        let mut session = Session::new(48000.0, 256)?;
+        let mut audio = session.take_audio().ok_or("no audio half")?;
+        let mut render = |session: &mut Session, blocks: u32| -> Result<f32, String> {
+            let (mut left, mut right) = (vec![0f32; 256], vec![0f32; 256]);
+            for _ in 0..blocks {
+                session.service()?;
+                audio.process(&[left.as_mut_ptr(), right.as_mut_ptr()], 256);
+            }
+            Ok(left.iter().fold(0.0, |most, v| v.abs().max(most)))
+        };
+        let node = session.add("synth", &synth, "")?;
+        let part = session.add_part("Keys", crate::session::PartInput::default(), None)?;
+        session.insert_into_part(part, 0, node, Default::default())?;
+        session.commit()?;
+        let root = std::env::temp_dir().join(format!("oscairn-sounds-late-{}", std::process::id()));
+        remove_all(&root)?;
+        let own = session.find_part(part)?.clone();
+        session.write_document_inner(&root.to_string_lossy(), super::super::PerformanceInfo::default(), Some(&own))?;
+        session.note(true, 60, 1.0, 0)?;
+        render(&mut session, 8)?;
+        let (routes, history) = (session.graph.audio_routes().len(), session.history());
+
+        let mut prepared = session.read_sound(&root, part)?;
+        remove_all(&root)?;
+        let from = prepared.next.nodes().next().ok_or("no node")?.0;
+        let to_output = session.wires.iter().find(|w| w.kind == WireKind::Audio).cloned().ok_or("no wire to the output")?;
+        let refused = Wire { from, owner: WireOwner::User, level: f64::INFINITY, live: false, faders: Vec::new(), ..to_output }; // by the graph
+        prepared.wires.push(refused);
+        assert!(session.merge_sound(part, prepared).is_err());
+        session.commit()?;
+        assert!(session.performance.leaving.is_empty() && session.graph.draining().is_empty(), "nothing rings out");
+        assert_eq!(session.nodes.keys().collect::<Vec<_>>(), [&node], "the part's own chain");
+        assert_eq!((session.graph.audio_routes().len(), session.history()), (routes, history));
+        assert!(render(&mut session, 8)? > 1e-3, "its note is still held");
+        session.note(false, 60, 0.0, 0)?;
+        render(&mut session, 48000 * 5 / 256)?;
+        assert!(render(&mut session, 1)? < 1e-4, "until its key is let go");
         Ok(())
     }
 

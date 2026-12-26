@@ -65,6 +65,7 @@ fn action_int(a: Action) -> i32 {
         Action::Apps => 4,
         Action::Number => 5,
         Action::Bank => 6,
+        Action::Library => 7,
     }
 }
 
@@ -305,4 +306,67 @@ fn the_panel_holder_holds_the_same_device_as_the_cpp() {
     assert_eq!(count_log(&logs, "another panel holder runs"), 1);
     assert_eq!(count_log(&logs, "second: open"), 0, "the refused holder never opens the device");
     assert_eq!(count_log(&logs, "released "), 1);
+}
+
+/// A reader that stops reading a while (#888) misses nothing: what its socket has no room for waits for it, in order. One that
+/// never reads is let go once it is too far behind, and holds no other reader up.
+#[test]
+fn a_slow_reader_hears_every_message_and_one_that_never_reads_is_detached() {
+    let folder = recorded::folder("panel-holder-slow");
+    let _ = std::fs::remove_dir_all(&folder);
+    std::fs::create_dir(&folder).expect("makes the test's folder");
+    let (socket_path, device_path) = (folder.join("holder.sock"), folder.join("device"));
+    std::fs::write(&device_path, b"").expect("writes the stand-in device file");
+    let logs = Arc::new(Mutex::new(Vec::<String>::new()));
+    let (data_read, mut data_write) = UnixStream::pair().expect("the data pair");
+    data_read.set_nonblocking(true).expect("a nonblocking device, as the driver's read is");
+    let (mut bell, mut bell_write) = UnixStream::pair().expect("the bell pair");
+    let open = Box::new(move |_: &str, _: i32| data_read.try_clone().map(|s| s.into_raw_fd()).map_err(|e| e.raw_os_error().unwrap_or(5)));
+    let wait = Box::new(move |_: i32| match bell.read(&mut [0]) {
+        Ok(1) => Ok(0),
+        Err(e) if e.kind() == std::io::ErrorKind::Interrupted => Ok(0),
+        _ => Err(5),
+    });
+    let holder = {
+        let (logs, device, socket) = (Arc::clone(&logs), device_path.to_str().unwrap().to_string(), socket_path.to_str().unwrap().to_string());
+        std::thread::spawn(move || {
+            let device_seam = PanelDevice { open: Some(open), wait: Some(wait), patience: 200, take_over: false };
+            oscairn_fantom_link::hold_panel(&device, &socket, move |line| logs.lock().unwrap().push(line.to_string()), device_seam)
+        })
+    };
+    assert!(wait_log(&logs, |l| count_log(l, "holding ") == 1), "the holder holds the device");
+    let attach = |bell: &mut UnixStream, number: usize| {
+        let reader = UnixStream::connect(&socket_path).expect("a reader attaches");
+        reader.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+        bell.write_all(b"!").unwrap();
+        assert!(wait_log(&logs, |l| count_log(l, &format!("a reader attached ({number} now)")) == 1), "the holder takes it in");
+        reader
+    };
+    let (mut slow, mut stuck) = (attach(&mut bell_write, 1), attach(&mut bell_write, 2));
+
+    let sent: Vec<u8> = (0..100_000).flat_map(|i| analog(9, i % 1000)).collect();
+    let (first, second) = sent.split_at(40_000 * 4);
+    let mut heard = vec![0; sent.len()];
+    let (early, late) = heard.split_at_mut(first.len());
+    let mut send = |bytes: &[u8]| {
+        for part in bytes.chunks(4096) {
+            data_write.write_all(part).expect("the panel sends");
+            bell_write.write_all(b"!").expect("rings the bell");
+        }
+    };
+    send(first);
+    std::thread::sleep(Duration::from_millis(100)); // the slow one reads nothing meanwhile
+    slow.read_exact(early).expect("everything sent while it stood still");
+    std::thread::scope(|scope| {
+        scope.spawn(|| slow.read_exact(late).expect("and everything after"));
+        send(second);
+    });
+    assert!(heard == sent, "each message once, in order");
+    assert!(wait_log(&logs, |l| count_log(l, "a reader detached, too far behind (1 left)") == 1), "the one that never reads is let go");
+    let mut left = Vec::new();
+    stuck.read_to_end(&mut left).expect("its connection ends");
+    assert!(sent.starts_with(&left), "with nothing left out before the end");
+    drop((data_write, bell_write)); // the wait fails: the holder ends
+    assert_eq!(holder.join().unwrap(), 1);
+    let _ = std::fs::remove_dir_all(&folder);
 }

@@ -32,7 +32,7 @@ How (a) works:
 
 - **The engine runs on its own** (the start script's engine-only start, `oscairn-engine-run`
   with the profile's options), so neither UI program starting or ending touches the audio.
-  Today the JUCE app starts and owns its engine; on the Rust path it only connects to it.
+  The JUCE app (deleted, #285) started and owned its engine; the Rust shell on a device only connects to it.
 - **The Rust shell** (`oscairn-ui`) draws on the display with Slint's `linuxkms` backend and is
   a trusted client of `/run/oscairn/engine.sock`.
 - **What the musician sees:** Home looks the same with the screen either app draws; a tile of a
@@ -112,7 +112,7 @@ How (a) works:
 
 ## Session setup
 
-What the JUCE app sends the engine when it starts and when it reconnects, what each depends on,
+What the JUCE app (now deleted) sent the engine when it started and when it reconnected, what each depends on,
 and where it is applied now. The rule: what must hold whichever UI runs (engine policy, from the
 device profile and the user's settings) is applied by the engine itself when it starts with the
 profile, through one shared function; only what is a UI's own is sent by that UI.
@@ -124,11 +124,11 @@ profile, through one shared function; only what is a UI's own is sent by that UI
 | The device's package repositories: `packages.setDeviceRepositories` | the profile's `repositories`, `hideOfficial` | the same |
 | Capture's buffer: `record.retro` | the configuration folder's `capture` (Settings' choice), else `compute.captureSeconds`, else 120 or 600 s by memory (`read_capture_seconds`, session_setup.rs) | the engine at start; the JUCE app for its own engine (Main.cpp, not for `--snapshot`) |
 | The UI's own memory: `memory.shell` (new) | the UI process's resident memory | each UI, on connecting: the JUCE app with its setup (it was part of `budget.set`'s `system`), the Rust shell (ui/src/shell.rs) |
-| The Performance last open: `performance.reopen` | the engine's own record | the engine itself at its start, not managed nor with `--startup-performance` (hosts/engine/rust/src/main.rs); each UI too (Main.cpp with a separate engine, not `--play`; shell.rs), which keeps what an engine that asked already opened |
+| The Performance last open: `performance.reopen` | the engine's own record | the engine itself at its start, not managed nor with `--startup-performance` (hosts/engine/rust/src/main.rs); the UI too (shell.rs), which keeps what an engine that asked already opened |
 | The device's control groups: `controllers.set` | the profile's controls | the engine with `--device-profile` already took them, and it plays external controllers and Mackie Control (from the engine's MIDI inputs, feedback to its outputs) whatever UI runs; choosing a controller is `controllers.choose` |
-| What the screen shows: `controllers.view` | the UI's lists, part and page | each UI (Engine.cpp; the Rust shell's `lists`) |
-| The engine's options and environment: the audio device, panel, keys, keyboard (`Profile::configureAudio`, Main.cpp), `OSCAIRN_RELIABILITY`, the audio cores and worker settings (Main.cpp) | the profile | the JUCE app for the engine it starts; for the engine alone, os/scripts/engine-args.py and the start script, as before |
-| On reconnecting (`Engine::attach`, Engine.cpp): `engine.attach` (a managed engine), `record.retro` when the length differs, `controllers.set`, `controllers.view` | the app's own state | the JUCE app; the budget, classes and repositories were never sent again, which an engine started with the profile now applies itself |
+| What the screen shows: `controllers.view` | the UI's lists, part and page | the UI (the Rust shell's `lists`, shell.rs) |
+| The engine's options and environment: the audio device, panel, keys, keyboard (`Profile::configure_audio`, hosts/common/rust/src/profile.rs), `OSCAIRN_RELIABILITY`, the audio cores and worker settings | the profile | the desktop UI for the engine it starts (`engine_arguments`, ui/src/desktop.rs); for the engine alone, os/scripts/engine-args.py and the start script, as before |
+| On reconnecting (the JUCE app's `Engine::attach`): `engine.attach` (a managed engine), `record.retro` when the length differs, `controllers.set`, `controllers.view` | the app's own state | the JUCE app, while it existed; the budget, classes and repositories were never sent again, which an engine started with the profile now applies itself |
 | Opening an app: `memory.launch`, `memory.closed`; a process app's `apps.connect` | an app that runs as a program of its own, when it is first asked for something | the Rust UI's apps host (ui/src/apps/host.rs), not at start: `memory.launch` with the manifest's `memory.reserve`, or the most the app was measured to use where that is more (`app-memory.json` in the data folder, up to `memory.max`; [RFC 0025](rfcs/0025-resource-budgets.md)), before the app is connected and started (refused, it does not start and the asker is told why; when only the next song, prepared ahead, is in the way, a question over the screen offers **Let the next song go**, chosen with the dial, the knobs, the arrows or a tap, which asks again with `dropNext`), `memory.closed` when it ends; the engine's `app.close` and `app.kill` stop one let go to make room. The shell's own screens reserve nothing. A launch is now let go when the connection that asked it closes without `memory.closed` (a shell killed), as an app's own connections are |
 
 After a Rust-path start (the engine started by the start script with the profile, then the Rust
@@ -175,7 +175,7 @@ for its content.
 
 From the left: Home (not on Home itself), Back (the same), the open apps' icon, where the musician is, the open Performance and its
 scene (`performance.info`, `graph.get`, asked again on each `graph.changed`), the tempo
-(`transport.get`; a tap on it, or a press where the bar's cursor has its last stop, opens [the tempo popup](#the-tempo-popup))
+(`transport.get`; a tap on it, or a press where the bar's cursor has the stop before its last, opens [the tempo popup](#the-tempo-popup))
 and the resource section. Everything right of the Performance has a fixed
 width, so a changing figure never moves anything.
 
@@ -245,11 +245,26 @@ The resource section shows two meters, CPU over RAM:
   rectangle inside the section and that no pixel outside it changes, and that nothing is drawn at
   rest.
 
+At its right end the bar also has (#68):
+
+- **The MIDI mark,** a dot inside the tempo's width while keys are held on a MIDI input (`session.status`'s `heldNotes`). It is
+  what the status already says, so nothing more is asked or counted: a note shorter than a status (a quarter second), a knob
+  or a clock does not light it.
+- **The time,** only where the profile's `clock` says the device knows it: `rtc` (once the clock has been set) or `network`
+  (once a time server has set it). A computer shows none, its own does; no built-in profile says one yet. It is the first thing a
+  narrow bar leaves out: it shows only where the title and the actions keep their room. One timer a minute, none without a clock.
+- **Quick settings** (`shell/quick_glue.rs`): a touch on the clock or the meters (on the tempo where the bar has room for neither), or
+  the bar cursor's last stop, opens a menu
+  over any screen: All notes off, Stop (while the transport plays), the output level, the way to [the tempo popup](#the-tempo-popup), its clock, the Audio,
+  Controllers and Appearance pages of Settings, and the **touch lock**: the screens take no touch, and of the bar only Back and
+  these marks do; the panel's controls all go on. It lasts until quick settings ends it or the UI starts again.
+- **The banner of a plugin that failed** (below, Waits) leads to the Parts list: a touch on it, or quick settings' first row.
+
 ## The app switcher
 
 `switcher.rs`, `slint/switcher.slint`, `shell/switcher_glue.rs` (#274): the open apps as a list over the screen, the one
 used last first, opened by the icon beside Back on every screen's bar, Home's included, and by a panel button whose map says
-`navigate` `apps` (a second press puts it away; no FANTOM button is mapped to it yet). The list is `memory.state`'s `recent`,
+`navigate` `apps` (a second press puts it away; on the FANTOM it is MENU, which the engine counts itself, as it is not on the panel's bus). The list is `memory.state`'s `recent`,
 with `running`'s `reason` and `locked`, read as it opens, after each thing done in it, and with every later `memory.state`.
 
 | Row | Drawn |
@@ -273,6 +288,17 @@ screen: the dial up out of the first item, Home's tiles included.
 
 An app that runs as a program of its own has no screen in the shell yet, so its row says so when opened; and such an app
 is in the list only once its host starts it through `memory.launch`, which `apps/host.rs` does not do yet.
+
+## Between the Library and the Performance
+
+One press each way (#275), `switch_library` in `shell/switcher_glue.rs`: a panel button whose map says `navigate` `library`
+goes to the Library from any screen, and from the Library to the screen the Performance app was left on (Play, when another
+Performance was opened meanwhile). A question or the text keyboard is answered first; with an app in front it brings this UI back.
+
+- **The button is the device's**, chosen in its [panel map](panel-map.schema.json), so there is no setting for it: on the
+  FANTOM it is SINGLE TONE, whose own job on that keyboard is choosing a sound and which did nothing here.
+- **By touch** the way is the app switcher's icon and the row of the other app, the one the cursor starts on. The bar has no icon
+  of its own for this: at the FANTOM's scale one more folds the Setlist's Play into More.
 
 ## Waits
 
@@ -304,11 +330,12 @@ normal wait (a fraction of a second to a few seconds; 4 to 20 s for a big one on
   100 ms, the Library's and the Setlist's alike: the Setlist's refused load stays "opening" meanwhile), and a screen that shows a refusal
   says "Still opening a Performance. Try again in a moment." (`client::refusal`), not the engine's text. An edit refused during a
   load is not retried: it would land on the Performance that opens next.
-- **The banner** under the bar stays for three cases and says what is happening in plain words, in the danger color so it
+- **The banner** under the bar stays for four cases and says what is happening in plain words, in the danger color so it
   reads as something other than the yellow chip; it takes its own room (the screen starts under it, nothing is hidden) and the
   chip steps aside while it shows: the connection lost, a wait far past its usual (30 s, half as long again as the slowest
   measured load: "Opening X is taking much longer than usual. Wait for it, or restart the instrument if it never ends."), and a request that is no load, no
-  install, with no answer after 2 s (reading a setlist: "The sound engine is slow to answer...").
+  install, with no answer after 2 s (reading a setlist: "The sound engine is slow to answer..."); and, after those, a plugin that
+  failed ("Rhodes is silent. The Parts list says why."), until the Parts list is opened or the plugin plays again.
 
 ## The Setlist
 
@@ -671,7 +698,7 @@ a panel under it for what is chosen.
   Meters is on, `params.list`, `window.info`, and `graph.connect`, `wires.disconnect`, `wires.mix`, `wires.enable`,
   `wires.zones`, `graph.enable`, `graph.add`, `graph.remove`, `graph.unmap`, `controls.add`, `controls.source`,
   `controls.targets`, `controls.set`, each edit followed by `graph.commit`. None new. The choice of "Parts collapsed" is kept
-  in `routing-view.txt` beside the theme choice, as the JUCE app keeps it.
+  in `routing-view.txt` beside the theme choice, as the JUCE app kept it.
 
 ## Part
 
@@ -717,7 +744,7 @@ list. Back returns to the one it was opened from; Play's Cancel goes to where Pl
   as each JUCE setter commits: before this the Part screen sent `parts.input` alone, which the
   engine only stages, so those edits were not compiled until something else committed. Level,
   pan, mute and solo are live and are not committed.
-- **Key** (the JUCE app has no control for it; RFC 0033, `harmony.get` and `harmony.set`, asked on
+- **Key** (the JUCE app had no control for it; RFC 0033, `harmony.get` and `harmony.set`, asked on
   opening): the part follows the Performance's key (shown named, "Performance's (D Minor)") or has a
   root of its own, the dial stepping from "Performance's" through C to B; with a key of its own a
   Scale row steps through the scales' names (a scale with no name shows as "Custom (0 2 7)"). Each step
@@ -800,7 +827,17 @@ panel; `Nav` turns an action into a press, a dial step, the right knob or back).
   "Scene controls..." opens the Scene screen's "Parameters left alone" at the plugin (above); Back returns to its actions.
   A plugin's actions also have Presets...: `presets.list` for the node, and a press on one is `graph.replace`
   with the plugin's own `path`, `pluginId` and the preset's `uri` (no commit follows: the request commits).
-  Their tests are `src/tests/chain.rs`, `chain_splits.rs` and `chain_presets.rs`.
+  Groups, the pedal view and a box moved, copied or shared (`chain/boxes.rs`,
+  [RFC 0011 step 7](rfcs/0011-performance-ui-and-editors.md#step-7-status)): "Group..." among a plugin's actions asks which
+  box the group ends with (`parts.group`); a group is one row of its chain and opens its boxes, its knobs (`controls.set`
+  as the dial turns), Add knob (a plugin in it, then a parameter: `parts.groupKnob`), Turn off or on, Move earlier or
+  later (whole: `parts.move` with `count`), Rename and Ungroup. A box moved past a group passes all of it. "Pedals" on the
+  bar lists the chain as pedals, each with its switch and the footswitch that stomps it; a press stomps (`graph.enable`),
+  a group whole in one commit. "Footswitch..." chooses that switch from `assignments.controls`' footswitches and buttons
+  (`assignments.set` with the kind `bypass`, stacked beside what else it plays). "Move to a part...", "Copy to parts..."
+  and "Share on a bus..." choose the parts, or the bus and how each part feeds it, with "What will change" in the panel,
+  and send `parts.moveTo`, `parts.copyTo` or `parts.share` on Apply (no commit follows: the request commits).
+  Their tests are `src/tests/chain.rs`, `chain_splits.rs`, `chain_presets.rs` and `chain_boxes.rs`.
 - **The plugin scanner** (`scan.rs`): as the JUCE app finds plugins, the helper `oscairn-plugin-scan`
   beside the program run once per plugin file (`--worker FILE`, 5 s, 4 MiB) over `--plugins DIR`
   (else `plugins` beside the program, else `../lib/clap`), CLAP then LV2, started the first time the
@@ -819,7 +856,8 @@ panel; `Nav` turns an action into a press, a dial step, the right knob or back).
   LFO, filter; the node or handle a tile sets is marked under the cursor) and dragged by touch
   where the reference drags them; a plugin of more than 24 parameters has the search field above the page
   list (the on-screen keyboard for its text; back from the first tile reaches it). A page higher than its view shows a mark at
-  its right edge. The host has no FM operator view: FM's own layout draws its operators (ui/GRID.md "FM"). The grid framework and the views are in ui/GRID.md.
+  its right edge. What modulates a parameter (lanes, controls and assigned physical controls: `modulation.rs`, from
+  `graph.get` and `assignments.get`) is said on its row and its tile. The host has no FM operator view: FM's own layout draws its operators (ui/GRID.md "FM"). The grid framework and the views are in ui/GRID.md.
 - **Sound chooser** (`sounds.rs`): `library.query` of kind `sound` (a search typed on the keyboard
   narrows it), and for the one pressed `parts.loadSound`, `parts.fromSound`, `audition.start` and
   `audition.stop`, and `parts.saveSound` (over its Sound, or new with a name typed). The engine's refusals
@@ -933,7 +971,7 @@ whole and **Home's tile opens it** (the JUCE Library app and the `OSCAIRN_UI_LIB
   `scroll-lane`, `scroll-thumb-min`): a thin bar in its own lane at the list's right edge (the rows are narrower by the
   lane), always shown, its thumb the view's share of the list (at least a touch target long) at the view's place. A touch
   only: a tap on the track or a drag on it asks for the view at that place (`PartState.scrolled`, `Browser::scroll_to`,
-  scrolling is continuous, never by page: the offset is any value from 0 to the content less the view, so the last row is always reachable and a row shows in part at an edge; the thumb drags by the pixel, a tap on the track moves one view, a finger drag on the rows follows the finger; its lane is a touch target wide, `Theme.scroll-lane`, the visible bar a third of that), drops the cursor
+  scrolling is continuous, never by page: the offset is any value from 0 to the content less the view, so the last row is always reachable and a row shows in part at an edge; the thumb drags by the pixel, a tap on the track moves one view, a finger drag on the rows, or on the space between two of them (`DragGap`), follows the finger; its lane is a touch target wide, `Theme.scroll-lane`, the visible bar a third of that), drops the cursor
   (scrolling selects nothing), keeps the footer in step, and asks the engine
   for nothing (the list is held whole); it is not a cursor stop.
 - **Requests:** `library.query` (`kind`, `limit` 1000, `text`, `tags`, `favorites`, `recent`, `source`), `library.libraries`,
@@ -967,9 +1005,8 @@ by `packages.job`, tabs, a package's details and optional parts, install, update
 
 The Settings app (`ui/src/settings_app.rs` and `settings_*.rs`, `ui/slint/settings.slint`; `ui/SETTINGS-APP.md` is the
 checklist, 54 rows and 8 that are not in the app) is ported whole and **Home's tile opens it**
-(the JUCE Settings app and the `OSCAIRN_UI_SETTINGS=0` fallback to it were removed, #285). Appearance writes `appearance.txt` and `themes/` in the configuration folder the JUCE
-app reads (Theme.cpp's root: `OSCAIRN_CONFIG_HOME`, else the platform's place), so a theme chosen in either shows in the
-other within a second. It is the shared list
+(the JUCE Settings app and the `OSCAIRN_UI_SETTINGS=0` fallback to it were removed, #285). Appearance writes `appearance.txt` and `themes/` in the configuration folder
+(`OSCAIRN_CONFIG_HOME`, else the platform's place), where the JUCE app kept them. It is the shared list
 screen under the shared tab family (a strip or a rail by the theme's `tabPlacement`), as the Library is, one page a tab, each
 page a `Page` that makes its rows and the panel's lines and takes a press, a menu's choice, a question's answer and the
 keyboard's text.
@@ -978,7 +1015,7 @@ keyboard's text.
   profile; **Audio** only where the profile does not fix the audio device (`audio.device` absent: a computer, and the devices
   that leave the choice to the engine), so not on the keyboard, where the engine says `fixed`. A page for hardware a product
   lacks is not there at all (the reference's Bluetooth, network, storage and date pages have no request and are not built).
-- **Kept outside the engine, in the configuration folder the JUCE app reads** (`OSCAIRN_CONFIG_HOME`, else
+- **Kept outside the engine, in the configuration folder the JUCE app read** (`OSCAIRN_CONFIG_HOME`, else
   `~/Library/Application Support/Oscairn` or `~/.config/Oscairn`): `appearance.txt` (the theme chosen, replaced whole through a
   temporary file, applied to every screen at once), `themes/<id>/` (an installed theme: Install... on the Appearance page copies
   one in as `Theme::install` does) and `top-bar.json` (what the CPU and RAM meters show, shown at once). Everything else is the
@@ -1045,6 +1082,30 @@ Home's own menu (the top bar's "More") has:
 
 The order and the view are kept in `home.json` in the configuration folder, a file of this UI's own that no update touches. An app
 installed since comes last, and one that is gone keeps its place for when it is back.
+
+### The launcher
+
+The cards over Home's tiles come from the launcher: an app like any other (RFC 0022), a program of its own that answers
+`oscairn.home` ([RFC 0030](rfcs/0030-system-shell-launcher-and-navigation.md) step 2). It describes the cards and the shell draws
+them, so any launcher works on any screen. Oscairn's own is `src/bin/oscairn-launcher.rs`, with its manifest `launcher/app.json`,
+in the built-in apps' folder (`Apps/` beside the program, else `share/oscairn/apps`); another app that offers `oscairn.home` takes
+its place once it is chosen for it on Settings' Apps page. A launcher has no tile.
+
+- **Its card** is the open Performance's: its name, the scene playing, whether it has unsaved changes, and Play, Previous
+  scene and Next scene. The cards the installed apps describe in their manifests follow.
+- **The request** (`shell/launcher_glue.rs`): `{"seen": REVISION, "cards": [...]}`, the revision of the cards the shell has (0: none)
+  and the apps' cards, each with its `app`. **The answer:** `{"revision": N, "cards": [...]}`, N from 1. The launcher holds the
+  request until its cards are not those seen, so nothing is asked at rest and a change shows at once; a newer request cancels
+  the one held. Home shown again asks anew.
+- **A card** (`cards.rs`): `title`, `lines` (2), `values` (4, each `label` and `value`), `actions` (3, each `label`, `action`,
+  `argument` and `enabled`), and `app` for an app's own. Four cards at most, as many shown as fit at 300 wide; longer texts are
+  cut, and what is not a card is left out.
+- **An action** of a card with an `app` goes to that app, if its manifest offers it; `oscairn.open` opens the app its argument
+  names; any other goes to the launcher. Without touch the actions are the cursor's stops before the first tile.
+- **When it does not answer** (killed, hung, no memory for it) Home is the shell's own plain list of the apps, the person's view
+  kept for later, and it is asked again every five seconds Home shows. The host starts one that keeps crashing three times a
+  minute at most. It never asks to let the next song go. The engine is another process: the sound goes on.
+- On Windows no app runs as a program yet (#167): Home is the tiles, as it is wherever no launcher is installed.
 
 ## On a computer
 
@@ -1113,7 +1174,7 @@ the todo list, including window structure"); none of this is built:
    app); decide what a drop does (a Performance, a Sound, a library, a sample).
 9. **Keyboard shortcuts**: Cmd-Z and Shift-Cmd-Z (Control off a Mac) are Undo and Redo again, where the screen's top bar offers them (`shell.rs` `shortcut`); the menus' keys are not (#285). The Rust UI also has Escape for Back and the playing keyboard's keys.
 10. **The Mac's audio and MIDI device choice**: the Rust Settings app's Audio and MIDI controllers
-    pages (settings_audio.rs, settings_controllers.rs; AudioPage.cpp the reference) are not yet
+    pages (settings_audio.rs, settings_controllers.rs; the JUCE AudioPage.cpp was the reference) are not yet
     tried on a computer with the Rust UI as the interface.
 11. **Multiple monitors**: each window's place and size are kept in `windows.json` in the configuration folder
     (`places.rs`), and a window no display shows is brought back when it takes the focus. Not yet tried with two displays.

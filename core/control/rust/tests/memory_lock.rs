@@ -89,6 +89,10 @@ fn no_page_fault_on_the_audio_path() -> Result<(), String> {
         assert_eq!(score.trim(), "300", "worker {pid} goes before the engine when memory runs out");
     }
 
+    let supervisors = stacks_of("oscairn-supervi"); // the kernel's 15 letters
+    assert!(!supervisors.is_empty(), "each worker has a supervisor");
+    assert!(supervisors.iter().all(|&(resident, locked)| resident <= 128 && locked == 0), "a supervisor's stack costs what it touches: {supervisors:?} kB");
+
     let mut audio = s.take_audio().ok_or("no audio half")?;
     s.engine_timing(true);
     let render = std::thread::Builder::new().stack_size(512 << 10).spawn(move || {
@@ -135,6 +139,23 @@ fn mapping_kb(at: usize) -> (u64, u64) {
         }
     }
     (rss, locked)
+}
+/// The stacks of this process's threads named `name` that wait in the kernel, which then gives their stack pointer: each one's
+/// Rss and Locked in kB.
+fn stacks_of(name: &str) -> Vec<(u64, u64)> {
+    let tasks = std::fs::read_dir("/proc/self/task").unwrap().flatten().map(|t| t.path());
+    let named = tasks.filter(|t| std::fs::read_to_string(t.join("comm")).is_ok_and(|n| n.trim() == name));
+    let pointers = named.filter_map(|t| {
+        (0..100).find_map(|_| {
+            let call = std::fs::read_to_string(t.join("syscall")).ok()?;
+            let pointer = call.split_whitespace().nth_back(1).and_then(|p| usize::from_str_radix(p.trim_start_matches("0x"), 16).ok()).filter(|&p| p != 0);
+            if pointer.is_none() {
+                std::thread::sleep(Duration::from_millis(1)); // running now
+            }
+            pointer
+        })
+    });
+    pointers.map(mapping_kb).collect()
 }
 /// One test at a time: the locked memory is the process's.
 static ONE_AT_A_TIME: std::sync::Mutex<()> = std::sync::Mutex::new(());
@@ -198,4 +219,77 @@ fn a_file_read_after_the_lock_is_locked_only_when_mapped_readable() -> Result<()
     assert!(mapped.1 * 1024 >= SIZE as u64, "a file mapped readable is read in and locked whole at the mmap: {} kB", mapped.1);
     assert!(made && touched == SIZE / 4096 && unlocked.1 == 0, "a file mapped PROT_NONE, unlocked, then made readable is read as touched and not locked: {} kB", unlocked.1);
     Ok(())
+}
+
+/// apply_memory_policy, as the engine and a worker call it; whether this process's memory is locked now.
+fn policy_locks() -> bool {
+    std::env::set_var("OSCAIRN_RELIABILITY", "instrument");
+    let missed = oscairn_engine_core::process::apply_memory_policy(0);
+    let locks = !missed.contains("not locked");
+    if !locks {
+        eprintln!("{missed}: skipped");
+    }
+    locks
+}
+/// An address in the calling thread's stack.
+#[inline(never)]
+fn stack_address() -> usize {
+    let mark = 0u8;
+    std::ptr::from_ref(std::hint::black_box(&mark)) as usize
+}
+/// Writes 200 KiB of the calling thread's stack.
+#[inline(never)]
+fn use_stack() {
+    let mut room = [0u8; 200 << 10];
+    for byte in std::hint::black_box(&mut room).iter_mut().step_by(4096) {
+        *byte = 1;
+    }
+    std::hint::black_box(&room);
+}
+
+/// A thread's stack is locked whole from its start; one off the audio path gives its own back, and an audio thread whose
+/// stack is not locked (glibc hands on ended threads' stacks) locks it as it joins, so it takes no fault there.
+#[test]
+fn a_service_threads_stack_is_let_go_and_an_audio_threads_is_locked() {
+    use oscairn_engine_core::{device_thread::EngineAudio, process::unlock_stack};
+    let _turn = ONE_AT_A_TIME.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    if !policy_locks() {
+        return;
+    }
+    let audio = EngineAudio::new();
+    let thread = std::thread::Builder::new().stack_size(2 << 20).spawn(move || {
+        let at = stack_address();
+        let whole = mapping_kb(at);
+        unlock_stack();
+        let service = mapping_kb(at);
+        let _ = audio.join(); // real-time priority may be refused here; the stack is locked all the same
+        let joined = mapping_kb(at - (100 << 10));
+        let before = faults();
+        use_stack();
+        (whole, service, joined, faults() - before)
+    });
+    let (whole, service, joined, faulted) = thread.unwrap().join().unwrap();
+    assert!(whole.1 >= 2000, "a stack is locked whole from the start: {whole:?} kB");
+    assert!(service.0 <= 128 && service.1 == 0, "a service thread's stack costs what it touches: {service:?} kB");
+    assert!(joined.1 >= 256, "an audio thread's stack is locked: {joined:?} kB");
+    assert_eq!(faulted, 0, "no page fault on an audio thread's stack");
+}
+
+/// Large blocks freed go back to the system, whatever was freed before them: a locked process cannot give back holes in its heap.
+#[test]
+fn large_blocks_freed_are_given_back() {
+    let _turn = ONE_AT_A_TIME.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    if !policy_locks() {
+        return;
+    }
+    drop(std::hint::black_box(vec![1u8; 8 << 20])); // glibc's own threshold would be 8 MiB from here
+    let before = locked_kb();
+    let mut kept = Vec::new();
+    let blocks: Vec<_> = (0..16).map(|_| (vec![1u8; 1 << 20], kept.push(Box::new([1u8; 256])))).collect();
+    let held = locked_kb();
+    drop(std::hint::black_box(blocks));
+    let after = locked_kb();
+    assert!(held >= before + (16 << 10), "{before} -> {held} kB with 16 MiB held");
+    assert!(after <= before + 1024, "{before} -> {held} -> {after} kB: the blocks are given back");
+    assert_eq!(kept.len(), 16);
 }

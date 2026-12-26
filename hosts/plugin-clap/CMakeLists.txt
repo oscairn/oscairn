@@ -76,7 +76,9 @@ if(OSCAIRN_DAW_FORMATS)
         set(CMAKE_OSX_DEPLOYMENT_TARGET "")
     endif()
     FetchContent_Declare(clap_wrapper GIT_REPOSITORY https://github.com/free-audio/clap-wrapper.git
-        GIT_TAG c3a2531a5e66572b4246fc64271e2103d0de37bb) # v0.18.0
+        GIT_TAG c3a2531a5e66572b4246fc64271e2103d0de37bb # v0.18.0
+        # Undone first: CMake may run the step again on sources it patched already.
+        PATCH_COMMAND git checkout -- src/wrapasvst3.cpp COMMAND git apply "${CMAKE_CURRENT_SOURCE_DIR}/clap-wrapper-transport.patch")
     FetchContent_MakeAvailable(clap_wrapper)
 
     file(WRITE ${CMAKE_CURRENT_BINARY_DIR}/vst3-exports.ver "{ global: clap_entry; GetPluginFactory; ModuleEntry; ModuleExit; local: *; };\n")
@@ -98,7 +100,7 @@ if(OSCAIRN_DAW_FORMATS)
         target_link_libraries(oscairn-daw-formats-test PRIVATE "-framework Cocoa" "-framework AudioToolbox")
     endif()
     set_source_files_properties(tests/daw_formats.cpp PROPERTIES COMPILE_OPTIONS "-Wall;-Wextra")
-    add_dependencies(oscairn-daw-formats-test oscairn_basic_synth oscairn-plugin-core-edited-synth oscairn_control_rust) # which builds oscairn-json-rpc
+    add_dependencies(oscairn-daw-formats-test oscairn_basic_synth oscairn_step_sequencer oscairn-plugin-core-edited-synth oscairn_control_rust) # which builds oscairn-json-rpc
 
     # Each format's module carries the shell itself, linked from the Rust library; only the format's entry points and
     # clap_entry (the wrapper finds the plugin through it) are exported.
@@ -117,7 +119,9 @@ if(OSCAIRN_DAW_FORMATS)
             INSTRUMENT_TYPE aumu MANUFACTURER_NAME Oscairn MANUFACTURER_CODE Oscn SUBTYPE_CODE Oscr)
         target_link_options(oscairn_auv2 PRIVATE -Wl,-exported_symbol,_clap_entry -Wl,-exported_symbol,_*Factory)
         add_test(NAME plugin-auv2-host COMMAND oscairn-daw-formats-test $<TARGET_BUNDLE_DIR:oscairn_auv2> $<TARGET_FILE:oscairn_basic_synth> "${CMAKE_BINARY_DIR}/control-cargo/release/oscairn-json-rpc" $<TARGET_FILE:oscairn-plugin-core-edited-synth>)
-        set_tests_properties(plugin-auv2-host PROPERTIES TIMEOUT 180)
+        add_test(NAME plugin-auv2-transport COMMAND "${plugin_formats_transport_test}" $<TARGET_FILE:oscairn_auv2>
+            $<TARGET_FILE:oscairn_basic_synth> $<TARGET_FILE:oscairn_step_sequencer>)
+        set_tests_properties(plugin-auv2-host plugin-auv2-transport PROPERTIES TIMEOUT 180)
         # Each configure writes CMake's own Info.plist over the wrapper's, which names the Audio Unit and is copied at a link alone.
         add_custom_target(oscairn_auv2_plist ALL COMMAND ${CMAKE_COMMAND} -E copy_if_different
             "${CMAKE_CURRENT_BINARY_DIR}/oscairn_auv2-build-helper-output/auv2_Info.plist" $<TARGET_BUNDLE_CONTENT_DIR:oscairn_auv2>/Info.plist)
@@ -130,7 +134,10 @@ if(OSCAIRN_DAW_FORMATS)
     add_test(NAME plugin-vst3 COMMAND ${CMAKE_BINARY_DIR}/validator-build/bin/Debug/validator ${vst3_path})
     set_tests_properties(plugin-vst3 PROPERTIES TIMEOUT 300)
     add_test(NAME plugin-vst3-host COMMAND oscairn-daw-formats-test ${vst3_path} $<TARGET_FILE:oscairn_basic_synth> "${CMAKE_BINARY_DIR}/control-cargo/release/oscairn-json-rpc" $<TARGET_FILE:oscairn-plugin-core-edited-synth>)
-    set_tests_properties(plugin-vst3-host PROPERTIES TIMEOUT 180)
+    # Tempo, position, play and stop through each format, whose host gives a VST3 only what it asks for (#305).
+    add_test(NAME plugin-vst3-transport COMMAND "${plugin_formats_transport_test}" $<TARGET_FILE:oscairn_vst3>
+        $<TARGET_FILE:oscairn_basic_synth> $<TARGET_FILE:oscairn_step_sequencer>)
+    set_tests_properties(plugin-vst3-host plugin-vst3-transport PROPERTIES TIMEOUT 180)
     add_dependencies(oscairn-daw-formats-test oscairn_vst3)
     add_dependencies(oscairn_vst3_validator vst3_validator)
 endif()

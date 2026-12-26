@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! What the engine's own process asks of the system at its start (hosts/engine), as a worker's does.
 
-pub use crate::worker::sys::{apply_memory_policy, disable_transparent_huge_pages, ignore_tick_signal, steady_ns};
+pub use crate::worker::sys::{apply_memory_policy, disable_transparent_huge_pages, ignore_tick_signal, steady_ns, unlock_stack};
 
 /// plugin_host.cpp's applyCpuPolicy: the process moved to the control group OSCAIRN_AUDIO_CGROUP names (Linux, RFC 0035).
 /// What could not be done; empty if nothing.

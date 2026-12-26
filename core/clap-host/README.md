@@ -1,8 +1,7 @@
 # CLAP host
 
 Oscairn's CLAP host is Rust (`rust/`, one crate in the engine core's workspace, `core/Cargo.toml`). The `kick-clap-*` tool
-names are from the KICK host imported with its history. The C++ host it replaced is deleted; what it did with the test
-fixtures is kept in `tests/vectors`, which `clap-host-vectors-rust` holds the Rust host to. The host's own windows for
+names are from the KICK host imported with its history. The C++ host it replaced is deleted. The host's own windows for
 plugins' editors are in `rust/src/window.rs` (Cocoa on macOS through the Objective-C runtime, X11 on Linux through libxcb opened
 at run time, Win32 on Windows); the C++ left here is the test fixtures. It has no device or JUCE dependency. The engine core's
 graph (`core/engine/rust`) builds on it; new plugin authors should start with the [developer guide](../../docs/developer-guide.md).
@@ -130,13 +129,14 @@ Graph note/event routing is separate from physical MIDI output, which is not imp
 SysEx and pointer-bearing events are deliberately rejected by the bounded event API.
 
 Discovery runs binaries in a separate executable with deadlines and crash detection.
-This is crash isolation, not a security sandbox (run by root on Linux, the executable gives up
-root before it loads a plugin). Playback runs in-process: a plugin memory
+On Linux the executable also sandboxes itself, and gives up root, before it loads a plugin
+([RFC 0010](../../docs/rfcs/0010-plugin-worker-isolation.md#step-6-status)); elsewhere this is crash
+isolation, not a security sandbox. Playback runs in-process: a plugin memory
 fault can terminate the engine. Error statuses and nonfinite audio fault/silence the instance.
 
 ## Verification
 
-The host's CTest targets (`clap-host-fixtures-rust`, `clap-host-vectors-rust`, `clap-host-window-rust`, `plugin-host-discovery-rust`, the crate's own in `engine-core-cargo`) use shared-library fixtures for lifecycle/thread checks,
+The host's CTest targets (`clap-host-fixtures-rust`, `clap-host-window-rust`, `plugin-host-discovery-rust`, the crate's own in `engine-core-cargo`) use shared-library fixtures for lifecycle/thread checks,
 native/MIDI note conversion, sample offsets, ports, parameters, state, idle sleep/wake,
 concurrent rendering, overflow recovery, and plugin failures. Scanner fixtures deliberately
 crash/hang in child processes. Oscairn's separate engine tests exercise graph ownership,

@@ -538,10 +538,10 @@ fn an_unchanged_status_costs_no_request_and_no_frame() {
     assert_eq!(r["method"], "memory.state");
 }
 
-// A plugin that failed (a Performance opened with one that refused its state, #331) is named once in the bar, and a
-// status that says the same again says nothing more.
+// A plugin that failed (a Performance opened with one that refused its state, #331) is named in the banner under the bar
+// (#68) until the Parts list, which says why, is opened, or the plugin plays again; looked at, it is not said again.
 #[test]
-fn a_failed_plugin_is_named_once_in_the_bar() {
+fn a_failed_plugin_is_named_in_the_banner_until_the_parts_list_is_opened() {
     let mut f = Fixture::new("failed-part");
     f.engine.answer(); // session.hello
     f.pump();
@@ -550,14 +550,31 @@ fn a_failed_plugin_is_named_once_in_the_bar() {
         f.engine.send(&format!("{}\n", json!({"jsonrpc": "2.0", "method": "status", "params": {"cpuLoad": 0.1, "audioDevice": "null", "failures": failures}})));
         f.pump();
     };
-    let notice = |f: &Fixture| f.screen.ui.global::<Bar>().get_notice().to_string();
+    let banner = |f: &Fixture| f.screen.ui.get_engine().to_string();
+    let rhodes = json!([{"node": 4, "name": "Rhodes", "reason": "org.kick.rhodes 1.0 refused its saved state (Plugin rejected state); its place and saved state are kept"}]);
     status(&mut f, json!([]));
-    assert_eq!(notice(&f), "");
-    status(&mut f, json!([{"node": 4, "name": "Rhodes", "reason": "org.kick.rhodes 1.0 refused its saved state (Plugin rejected state); its place and saved state are kept"}]));
-    assert_eq!(notice(&f), "Rhodes is silent. The Parts list says why.");
-    f.screen.ui.global::<Bar>().set_notice("".into());
-    status(&mut f, json!([{"node": 4, "name": "Rhodes", "reason": "x"}]));
-    assert_eq!(notice(&f), "", "the same failure is not said again");
+    assert_eq!(banner(&f), "");
+    status(&mut f, rhodes.clone());
+    assert_eq!(banner(&f), "Rhodes is silent. The Parts list says why.");
+    status(&mut f, json!([{"node": 4, "name": "Rhodes", "reason": "x"}, {"node": 5, "name": "Bass", "reason": "y"}]));
+    assert_eq!(banner(&f), "Rhodes, Bass are silent. The Parts list says why.");
+    status(&mut f, rhodes.clone());
+    assert_eq!(banner(&f), "Rhodes is silent. The Parts list says why.", "the bass plays again");
+    // Without touch: quick settings, whose first row it is.
+    shell::act(Action::Move { pane: Some(2), by: 1 });
+    shell::act(Action::End(1));
+    shell::act(Action::Confirm(None));
+    shell::act(Action::Confirm(None));
+    assert_eq!((f.screen.ui.get_screen(), banner(&f)), (shell::Screen::Parts as i32, String::new()), "the Parts list, and nothing more to say");
+    shell::goto(shell::Screen::Home);
+    status(&mut f, json!([{"node": 4, "name": "Rhodes", "reason": "z"}]));
+    assert_eq!(banner(&f), "", "the same failure is not said again");
+    // It fails again after it played: said again, and a touch on the banner is the way too.
+    status(&mut f, json!([]));
+    status(&mut f, rhodes);
+    assert_ne!(banner(&f), "");
+    f.screen.ui.invoke_engine_tapped();
+    assert_eq!((f.screen.ui.get_screen(), banner(&f)), (shell::Screen::Parts as i32, String::new()));
 }
 
 // Issue #26 item 4: the Settings tile's status line on Home is a plain short line (the engine's
@@ -1869,6 +1886,9 @@ mod apps_host;
 #[cfg(unix)]
 mod compositor;
 mod home_apps;
+#[cfg(unix)]
+mod launcher;
+mod quick;
 mod play_controls;
 mod bar;
 mod play;
@@ -1887,7 +1907,9 @@ mod keyboard;
 mod pages;
 mod chain;
 mod chain_splits;
+mod chain_boxes;
 mod chain_presets;
+mod chain_import;
 mod sounds_filters;
 mod library_fake;
 mod library;
@@ -1926,6 +1948,7 @@ mod palette;
 mod fm_cost;
 mod grid;
 mod tab_placement;
+mod jacks;
 mod tabs;
 mod tabs_model;
 mod vertical_tabs;

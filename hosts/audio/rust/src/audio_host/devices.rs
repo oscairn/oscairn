@@ -10,9 +10,13 @@ use crate::cpal_backend::{CpalBackend, CpalMidiInput, CpalMidiOutput, CpalStream
 use crate::device_selection::{device_candidates, device_fixed, make_stream_request, validate_device_setting, AudioDevice, AudioDevices, AudioSetting, DeviceSettings};
 use crate::json::{self, Value};
 use crate::null_backend::{AudioCaps, Device, MidiInputPort, MidiOutputPort, MidiPortInfo, MidiReceive, NullBackend, NullStream, StreamInfo, StreamRequest, StreamStats};
+#[cfg(target_os = "linux")]
+use crate::raw_midi::RawMidiReader;
 use oscairn_control::session::{DeviceChannel, HostAudio, HostError};
 use oscairn_control::Session;
 use std::path::PathBuf;
+#[cfg(target_os = "linux")]
+use std::sync::atomic::AtomicBool;
 use std::sync::atomic::Ordering::*;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -32,6 +36,9 @@ enum Stream {
 pub(super) enum MidiInput {
     System(#[allow(dead_code)] CpalMidiInput),
     Null(#[allow(dead_code)] MidiInputPort),
+    /// Raw MIDI, read on a thread of its own, and whether that ended.
+    #[cfg(target_os = "linux")]
+    Raw(#[allow(dead_code)] RawMidiReader, Arc<AtomicBool>),
 }
 
 pub(super) enum MidiOutput {
@@ -85,6 +92,13 @@ impl Backend {
         match self {
             Backend::System(b) => b.midi_generation(),
             Backend::Null(b) => b.midi_generation(),
+        }
+    }
+    /// Whether a port opened is still connected: one unplugged and plugged in again between two looks is not.
+    pub(super) fn midi_connected(&self, identifier: &str, input: bool) -> bool {
+        match self {
+            Backend::System(b) => b.midi_connected(identifier, input),
+            Backend::Null(b) => b.midi_connected(identifier, input),
         }
     }
     pub(super) fn open_midi_input(&self, identifier: &str, receive: MidiReceive) -> Result<MidiInput, String> {

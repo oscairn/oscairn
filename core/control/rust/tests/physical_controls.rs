@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! physical_controls.cpp's roles on the Rust Session: the Basic Synth and the Delay declare theirs through oscairn.ui (the names
-//! alone are role_from_name's unit test). The role banks and the controls' transcripts are physical_controls.txt's; the banks' widths
+//! alone are role_from_name's unit test). The banks' widths
 //! and blanks are unit tests of assignments.rs. Aftertouch, breath and switch overrides played and saved are here.
 //! Its own test binary: the data folder is the process's.
 mod common;

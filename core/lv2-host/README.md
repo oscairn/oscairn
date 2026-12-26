@@ -1,6 +1,6 @@
 # LV2 hosting: initial subset
 
-The graph loads CLAP modules and LV2 bundles through `oscairn::PluginHost`. The LV2
+The graph loads CLAP modules and LV2 bundles through the engine's `Plugin` (`core/engine/rust/src/plugin.rs`). The LV2
 adapter uses [Lilv](https://gitlab.com/lv2/lilv) to read Turtle metadata and instantiate
 plugins. It does not parse Turtle itself or wrap LV2 in a synthetic CLAP plugin.
 The graph/session retain the existing CLAP-shaped event and metadata structures;
@@ -24,8 +24,8 @@ Lilv >= 0.24 is required. Plugins must match the host's OS and CPU architecture.
 Pass the `.lv2` bundle directory, not its binary or a Turtle file. For a bundle with one
 plugin the URI can be omitted. Multiple-plugin bundles require an explicit URI:
 
-```cpp
-auto node = graph.add("/path/to/plugin.lv2", "https://example.org/plugin");
+```rust
+let node = graph.add("/path/to/plugin.lv2", "https://example.org/plugin")?;
 ```
 
 The same operation is available through `graph.add` in the control API:
@@ -109,15 +109,8 @@ Required ports get the budget first; optional ports that exceed either limit rem
 disconnected. Required over-budget ports reject loading with a specific error.
 Invalid or overflowing size declarations never become small allocations by truncation.
 
-Hosts can choose another `Lv2BufferLimits` policy at construction through `loadPlugin`,
-`Graph`, `Chain`, or `Session`. For example, a constrained hardware host can use:
-
-```cpp
-oscairn::Lv2BufferLimits limits;
-limits.maxPortBytes = 256 * 1024;
-limits.maxTotalBytes = 1024 * 1024;
-oscairn::Session session(sampleRate, maxFrames, limits);
-```
+`load_lv2_plugin` (`rust/src/load.rs`) takes an `Lv2BufferLimits` (`rust/src/clap.rs`). The engine passes the
+defaults; `Graph` and `Session` have no way to choose others.
 
 Limits count aligned allocations including Atom headers, across both input and output
 ports. They apply separately to every LV2 instance; this does not impose a whole-graph
@@ -162,8 +155,7 @@ synchronously. This supports patterns such as replacing a sample and freeing the
 one from `work_response()`. A plugin whose work never returns can still block teardown;
 there is no safe in-process cancellation of arbitrary native plugin code.
 
-`loadPlugin`, `Graph` and `Chain` accept `ProcessingMode::Offline` at construction;
-the default remains `Realtime`. `oscairn-render` selects Offline. LV2 work then runs
+`load_lv2_plugin` and `Graph` take `ProcessingMode::Offline`; the default remains `Realtime`. `oscairn-render` selects Offline. LV2 work then runs
 synchronously, with responses applied before `schedule_work()` returns (after the work
 callback exits, avoiding overlapping work calls). Offline processing may allocate and
 block inside plugin work; it must not be used on a live audio callback. Mode is fixed
@@ -178,8 +170,8 @@ This serialization also applies to plugins that do not advertise thread-safe res
 
 ## State, presets and patch properties
 
-The shared C++ `PluginHost` API now exposes `supportsState()`, `saveState(directory)`
-and `loadState(directory)` for CLAP and LV2. Access it directly or through `Graph::host`.
+The engine's `Plugin` exposes `supports_state()`, `save_state(directory)`
+and `load_state(directory)` for CLAP and LV2.
 State export, preset enumeration and typed patch properties are also exposed through
 [Control/JSON-RPC](../../docs/control-protocol.md#state-export-presets-and-patch-properties).
 Eligible instruments load state/presets through `sounds.prepare` followed by `sounds.select`.
@@ -207,18 +199,18 @@ and CLAP opaque-state files are limited to 64 MiB; sample asset sizes are not ca
 
 CLAP wraps the existing host state stream with plugin identity. It does **not** rewrite
 or copy asset paths hidden inside opaque CLAP data. CLAP preset discovery/loading
-extensions remain unimplemented. LV2 `presets()` and `loadPreset(uri)` enumerate/load
+extensions remain unimplemented. LV2 `presets()` and `load_preset(uri)` enumerate/load
 preset resources associated with the selected bundle; there is no global preset-library
 scan yet. Complete state support is advertised only when the plugin supplies its state
 interface, not merely because some parameters can be saved. LV2 default state is loaded
 before activation when declared; plugins without one retain their normal startup state.
 
 `properties()` reports advertised LV2 patch properties and their known scalar types.
-`setProperty(uri, value)` and `requestProperty(uri)` enqueue requests for the next process
+`set_property(uri, value)` and `request_property(uri)` enqueue requests for the next process
 block. Supported values are Bool, Int, Long, Float, Double, String and Path (`FilePath`),
 with finite numeric validation and existing regular-file checks for outgoing paths.
 Acceptance means queued, not successfully loaded. Call `service()` on the control thread
-and read `propertyValue(uri)` for the last plugin-confirmed value; it remains absent
+and read `property_value(uri)` for the last plugin-confirmed value; it remains absent
 until reported. Set and Put notifications are decoded, including safe trailing zero
 padding used by samplv1. Unsupported/custom Atom types are not a generic UI transport.
 CLAP has no direct equivalent of LV2's generic patch protocol; these capabilities remain
@@ -231,7 +223,7 @@ input receives requests. Parsing/strings/cache updates happen in `service()`, wh
 rendering only copies bounded packets. Requests must also fit the input Atom port; full
 queues reject requests, and overflowed output or malformed notifications contribute to
 host counters. A full Atom input block can still drop an accepted request, so callers
-must check confirmation/counters. No acknowledgements, request IDs, arbitrary nested
+must check confirmation/counters. No acknowledgments, request IDs, arbitrary nested
 property values, or sample-offset scheduling API are implied. Queued patch requests
 must be processed before saving; Worker requests already accepted are drained first.
 

@@ -3258,6 +3258,7 @@ dependencies = [
 name = "oscairn-audio-device"
 version = "0.1.0"
 dependencies = [
+ "alsa",
  "cpal",
  "midir",
 ]

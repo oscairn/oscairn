@@ -3,7 +3,7 @@
 //! restart). The audio thread allocates nothing, takes no lock, touches no file and logs nothing here: every buffer is
 //! made with the node.
 use super::node::{Node, Param, MAX_IDS};
-use super::{calls, record, AUDIO_THREADS, CORES, OFFLINE_NS, WORKER_REST};
+use super::{calls, AUDIO_THREADS, CORES, OFFLINE_NS, WORKER_REST};
 use crate::bindings::{
     clap_event_transport, oscairn_voice_budget_context_t, oscairn_voice_budget_importance_t, oscairn_worker_fused as Fused, oscairn_worker_shared as Shared,
 };
@@ -982,7 +982,7 @@ impl Node {
         }
         s.ringOut = u32::from(s.ringOutChannels != 0 && no >= self.out_channels);
         if !transport.is_null() {
-            // SAFETY: the engine's transport, copied whole (its padding too: a transcript holds its bytes).
+            // SAFETY: the engine's transport, copied whole.
             unsafe { std::ptr::copy_nonoverlapping(transport, &mut s.transport, 1) };
         }
         // The worker spins for the next block only while every worker's audio thread and this one have a core each.
@@ -991,7 +991,6 @@ impl Node {
         self.requested_at.store(a.sent, Release);
         a.sequence = a.sequence.wrapping_add(1);
         self.requested.store(a.sequence, Release);
-        record!(block(p.socket(), self.node.load(Relaxed), a.sequence, s, self.in_channels, self.capacity));
         s.request.store(a.sequence, Release);
         self.count(HANDED, 1);
         // One doorbell for all the worker's nodes (RFC 0045): a system call only while its audio thread sleeps.
@@ -1552,6 +1551,9 @@ impl Node {
     }
     fn track(&self, events: *const Event, count: u32) {
         let a = self.audio();
+        if self.controls_reset.swap(false, Acquire) {
+            a.channels = [Channel::new(); 16];
+        }
         for slot in 0..17 {
             let n = self.selections[slot].load(Acquire);
             if n != a.selections_seen[slot] {

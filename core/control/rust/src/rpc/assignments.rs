@@ -12,9 +12,16 @@ fn refused(e: String) -> Failure {
     Failure::new(-32003, &e)
 }
 
+/// A target's fields as every answer writes them; a send has its part as `id` and its bus as `bus`.
+pub(super) fn target_fields(a: &Assignment) -> String {
+    if a.kind == AssignmentKind::SendLevel {
+        return format!(r#""kind":"sendLevel","node":0,"param":0,"id":{},"bus":{}"#, a.id, a.param);
+    }
+    format!(r#""kind":"{}","node":{},"param":{},"id":{}"#, a.kind.name(), a.node, a.param, a.id)
+}
 /// A target as assignments.controls writes it.
 fn target(a: &Assignment) -> String {
-    format!(r#"{{"kind":"{}","node":{},"param":{},"id":{}}}"#, a.kind.name(), a.node, a.param, a.id)
+    format!("{{{}}}", target_fields(a))
 }
 
 pub(super) fn assignments(session: &mut Session, method: &str, p: &Value) -> Result<String> {
@@ -26,12 +33,9 @@ pub(super) fn assignments(session: &mut Session, method: &str, p: &Value) -> Res
                 .iter()
                 .map(|o| {
                     format!(
-                        r#"{{"control":{},"kind":"{}","node":{},"param":{},"id":{},"part":{}{}}}"#,
+                        r#"{{"control":{},{},"part":{}{}}}"#,
                         quote(&o.control),
-                        o.target.kind.name(),
-                        o.target.node,
-                        o.target.param,
-                        o.target.id,
+                        target_fields(&o.target),
                         o.part,
                         if o.passes { r#","passes":true"# } else { "" }
                     )
@@ -101,15 +105,20 @@ pub(super) fn assignments(session: &mut Session, method: &str, p: &Value) -> Res
 
 /// assignments.set: what a control plays, or with `stack` one more target on the Performance's.
 fn assignments_set(session: &mut Session, p: &Value) -> Result<String> {
-    fields(p, &["control", "kind", "node", "param", "id", "part", "passes", "stack"])?;
-    let kind =
-        AssignmentKind::named(string(p.member("kind"))?).ok_or_else(|| invalid("kind is none, parameter, control, partLevel, partMute, scene or panic"))?;
+    fields(p, &["control", "kind", "node", "param", "id", "bus", "part", "passes", "stack"])?;
+    let kind = AssignmentKind::named(string(p.member("kind"))?)
+        .ok_or_else(|| invalid("kind is none, parameter, control, partLevel, partMute, sendLevel, bypass, scene, transport or panic"))?;
     let mut t = Assignment { kind, ..Assignment::default() };
     if kind == AssignmentKind::Parameter {
         t.node = node(session, p.member("node"))?;
         t.param = integer(p.member("param"), u32::MAX)?;
-    } else if kind != AssignmentKind::None && kind != AssignmentKind::Panic {
+    } else if kind == AssignmentKind::Bypass {
+        t.node = node(session, p.member("node"))?;
+    } else if !matches!(kind, AssignmentKind::None | AssignmentKind::Panic | AssignmentKind::Transport) {
         t.id = integer(p.member("id"), u32::MAX)?;
+        if kind == AssignmentKind::SendLevel {
+            t.param = integer(p.member("bus"), u32::MAX)?;
+        }
     }
     let stack = p.member("stack").is_some() && boolean(p.member("stack"))?;
     if stack && p.member("part").is_some() && integer(p.member("part"), u32::MAX)? != 0 {

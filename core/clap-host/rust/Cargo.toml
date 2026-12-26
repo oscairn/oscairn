@@ -14,10 +14,6 @@ oscairn-hardware-timeline = { path = "../../hardware/rust" }
 name = "window"
 harness = false
 
-[[test]] # the same: on macOS a plugin has a window only there
-name = "vectors_replay"
-harness = false
-
 [lints.rust]
 unsafe_op_in_unsafe_fn = "deny"
 

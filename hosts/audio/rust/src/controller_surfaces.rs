@@ -43,6 +43,8 @@ pub trait Session {
     fn set_macro(&mut self, id: u32, value: f64) -> Result<(), SessionError>;
     fn set_part_level(&mut self, part: u32, level: f64, mute: bool) -> Result<(), SessionError>;
     fn select_scene(&mut self, scene: u32) -> Result<(), SessionError>;
+    fn send_level(&self, part: u32, bus: u32) -> f64;
+    fn bypassed(&self, node: u32) -> bool;
     fn all_notes_off(&mut self);
     fn knob_banks(&self, part: u32, width: u32) -> Vec<Bank>;
     fn resolved_controls(&self, view: &SurfaceView) -> Vec<ResolvedControl>;
@@ -220,7 +222,8 @@ impl ControllerSurfaces {
                 session.all_notes_off();
                 Ok(())
             }
-            AssignmentKind::None => Ok(()),
+            // A surface's own faders and buttons play none of these; what a knob is assigned the engine plays.
+            AssignmentKind::None | AssignmentKind::SendLevel | AssignmentKind::Bypass | AssignmentKind::Transport => Ok(()),
         };
         if result.is_ok() && commit {
             session.commit();
@@ -280,7 +283,9 @@ fn read_value<S: Session + ?Sized>(session: &S, graph: &GraphState, recent: &mut
                 0.0
             }
         }
-        AssignmentKind::None | AssignmentKind::Panic => 0.0,
+        AssignmentKind::SendLevel => session.send_level(target.id, target.param),
+        AssignmentKind::Bypass => f64::from(u8::from(session.bypassed(target.node))),
+        AssignmentKind::None | AssignmentKind::Panic | AssignmentKind::Transport => 0.0, // the last two a button's only
     }
 }
 

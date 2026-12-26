@@ -5,7 +5,9 @@
 //! `top-bar.json` over it). Kept as what is shown: whole percents, tempo text, so a change too
 //! small to see changes nothing and draws nothing.
 
+use crate::profile::Clock;
 use serde_json::Value;
+use std::time::Duration;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Show {
@@ -108,6 +110,52 @@ pub fn performance(info: &Value) -> String {
 pub fn scene(graph: &Value) -> String {
     let id = &graph["scene"];
     graph["scenes"].as_array().and_then(|s| s.iter().find(|s| &s["id"] == id)).and_then(|s| s["name"].as_str()).unwrap_or_default().into()
+}
+
+/// The local time as the bar shows it ("14:05") and how long until it changes; no text while the device does not know
+/// the time: a clock never set (an RTC after its battery died starts in 1970 or 2000), a time server not reached yet.
+pub fn clock(source: Clock) -> Option<(String, Duration)> {
+    if source == Clock::None {
+        return None;
+    }
+    let (year, hour, minute, second) = local_time()?;
+    let known = year >= 2026 && (source == Clock::Rtc || synchronized());
+    Some((if known { format!("{hour:02}:{minute:02}") } else { String::new() }, Duration::from_secs(60 - second.min(59))))
+}
+
+#[cfg(unix)]
+fn local_time() -> Option<(i32, i32, i32, u64)> {
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).ok()?.as_secs();
+    let now = libc::time_t::try_from(now).ok()?;
+    let mut tm = std::mem::MaybeUninit::<libc::tm>::zeroed();
+    // SAFETY: localtime_r reads `now` and writes `tm`, both of this function's; zeroed is a valid tm.
+    let tm = unsafe { !libc::localtime_r(&now, tm.as_mut_ptr()).is_null() }.then(|| unsafe { tm.assume_init() })?;
+    Some((tm.tm_year + 1900, tm.tm_hour, tm.tm_min, tm.tm_sec.max(0) as u64))
+}
+
+// A device runs Linux; a computer shows its own clock.
+#[cfg(not(unix))]
+fn local_time() -> Option<(i32, i32, i32, u64)> {
+    None
+}
+
+/// Whether a time server has set the system's clock.
+#[cfg(target_os = "linux")]
+fn synchronized() -> bool {
+    // SAFETY: a zeroed timex asks for nothing to be changed; adjtimex fills it in.
+    let state = unsafe { libc::adjtimex(&mut std::mem::zeroed()) };
+    state >= 0 && state != libc::TIME_ERROR
+}
+#[cfg(not(target_os = "linux"))]
+fn synchronized() -> bool {
+    false
+}
+
+/// Whether keys are held on a MIDI input (session.status's `heldNotes`; source 0 is the built-in keys and the screen's).
+/// shortcut: a dot for keys held, not a blink per message (knobs, clock and a note shorter than a status, a quarter
+/// second, are not seen), until the engine counts the messages of each input.
+pub fn midi(status: &Value) -> bool {
+    status["heldNotes"].as_array().into_iter().flatten().any(|h| h["source"].as_i64().is_some_and(|s| s != 0) && h["keys"].as_array().is_some_and(|k| !k.is_empty()))
 }
 
 /// What an action of the top bar does.
@@ -270,6 +318,25 @@ mod tests {
         assert_eq!(ram(&json!({"systemAvailable": 0}), 992 * MIB), Meter(None)); // macOS: not known
         assert_eq!(ram(&json!({"systemAvailable": 2000 * MIB}), 992 * MIB), Meter(Some(0)));
         assert_eq!(ram(&memory, 0), Meter(None)); // nothing says the device's memory
+    }
+
+    #[test]
+    fn the_clock_shows_only_a_time_that_is_known() {
+        assert_eq!(clock(Clock::None), None, "nothing to wake for");
+        #[cfg(unix)]
+        {
+            let (text, next) = clock(Clock::Rtc).unwrap();
+            let (h, m) = text.split_once(':').unwrap();
+            assert!(text.len() == 5 && h.parse::<u8>().unwrap() < 24 && m.parse::<u8>().unwrap() < 60, "{text}");
+            assert!((1..=60).contains(&next.as_secs()), "{next:?}");
+        }
+    }
+
+    #[test]
+    fn the_midi_mark_is_for_keys_of_an_input() {
+        let held = |source: i64, keys: Value| midi(&json!({"heldNotes": [{"source": source, "keys": keys}]}));
+        assert!(held(3, json!([60])) && !held(0, json!([60])) && !held(3, json!([])));
+        assert!(!midi(&json!({})) && !midi(&json!({"heldNotes": 2})) && !midi(&json!({"heldNotes": [1, null]})));
     }
 
     #[test]

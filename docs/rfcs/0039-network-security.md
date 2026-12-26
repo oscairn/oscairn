@@ -81,11 +81,11 @@ because the image has no TLS library.
   `-nic none` (`os/build.sh`, `os/scripts/boot-test.py`), so it has never had a network.
 - **The defconfig sets no root password** (`BR2_TARGET_GENERIC_ROOT_PASSWD` is not set), so the
   console takes a root login with no password. Fine for a development image; not for a product.
-- **The local socket** (`core/control/src/local_socket.cpp`) is a Unix-domain stream, 0600 in a
+- **The local socket** (`core/control/rust/src/local_socket.rs`) is a Unix-domain stream, 0600 in a
   0700 directory, same-user only, and "not a sandbox for untrusted clients" (control protocol).
-  Its limits: at most 8 clients (`maxClients`), 16 documents dispatched per client per tick
-  (`maxRequestsPerTick`), about 64 KiB read and written per client per tick, 1 MiB of queued
-  output per client (`maxQueuedBytes`); input of at most 65,536 bytes, 32 levels of nesting and
+  Its limits: at most 8 clients (`MAX_CLIENTS`), 16 documents dispatched per client per tick
+  (`MAX_REQUESTS_PER_TICK`), about 64 KiB read and written per client per tick, 1 MiB of queued
+  output per client (`MAX_QUEUED_BYTES`); input of at most 65,536 bytes, 32 levels of nesting and
   64 requests per batch, checked before parsing. An oversized frame, an I/O failure or a full
   output queue disconnects that client; malformed JSON gets an error and later frames are still
   read. Requests run synchronously on the control thread, which also runs plugin main-thread
@@ -167,7 +167,9 @@ Any Link peer on a network can change the session's tempo, and every peer follow
 Wi-Fi that means any phone running a Link app. Link stays off by default and is chosen per
 interface like the rest; the setting says that any device on that network can change the tempo.
 Whether Oscairn offers a "follow only on this network, lead on that one" choice is
-[open](#open-questions).
+[open](#open-questions). Built that way in
+[RFC 0012 step 3](0012-sync-external-midi-and-multi-device.md#step-3-status), without the firewall rule and
+the top bar's indicator, which wait for steps 2 and 5.
 
 ### The OSC bridge and RFC 0026
 
@@ -552,9 +554,20 @@ unauthenticated exception (a source allow-list, Play methods only). RFC 0003's b
 - **System over the network:** allowed by default for the owner's laptop, or off unless the
   owner enables it per device, with code installs always confirmed on the device's screen?
 - **Mbed TLS 4.1 versus the 3.6 Buildroot packages:** carry our own package, or wait for
-  Buildroot; and whether libcurl and libwebsockets build against 4.x. As of 2026-12-22 Buildroot's
-  master still packages 3.6.7, 3.6 support ends in March 2027, and libcurl 8.22.0's source has code
-  for 4.x; no build against it was tried.
+  Buildroot; and whether libcurl and libwebsockets build against 4.x. As of 2026-12-24 every
+  Buildroot branch (2026.08.x, 2026.11.x, master) packages 3.6.7 and its patch list has no update
+  waiting; 28 of its other packages name Mbed TLS, so its move to 4.x is a change across its tree. 3.6
+  support ends in March 2027. Tried on 2026-12-24, on arm64 Linux outside Buildroot, against Mbed
+  TLS 4.1.2 with its default configuration: curl 8.23.0 builds with `--with-mbedtls`, fetches
+  over TLS 1.2 and 1.3, and refuses an expired, a self-signed, an untrusted and a wrong-name
+  certificate; libwebsockets 5.1.0 (Buildroot 2026.11's) builds with QUIC off; libwebsockets 4.5.8
+  (Buildroot 2026.08's) does not build (`mbedtls/entropy.h` is gone). Not tried: a Buildroot
+  package of it, and `os/build.sh test-https` on an image with it. A br2-external tree cannot
+  replace Buildroot's `mbedtls`, so our own package means our own `libcurl` package too. Mbed TLS
+  3.6.8 (2026-11-16) fixes 21 security issues, several in the TLS client and in certificate
+  checks, that 3.6.7 has; the NVD had not analyzed them by 2026-12-24, so the image report does
+  not list them. OpenSSL 3.5 (3.5.10 in Buildroot, supported to 2030-04-08) is one line in a
+  defconfig (#820).
 - **mutual TLS or a signed challenge** for native clients.
 - **Network MIDI:** RTP-MIDI is not designed in any RFC; its session protocol's authentication,
   if any, needs checking before it is offered.

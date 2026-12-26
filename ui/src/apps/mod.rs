@@ -49,6 +49,10 @@ pub const SETLIST: &str = "oscairn.setlist";
 /// What the shell asks an app that is already running when its tile on Home is chosen: its window brought forward. One
 /// that is not running is started, and asked nothing.
 pub const OPEN: &str = "app.open";
+/// What the shell asks the launcher (RFC 0030): the cards Home shows, described (docs/rust-ui.md, "The launcher").
+pub const HOME: &str = "oscairn.home";
+/// Oscairn's own launcher, which answers HOME while no other is chosen.
+pub const LAUNCHER: &str = "oscairn.launcher";
 /// The answer to OPEN when the person chose not to open it after all (host.rs, let_next_go); any other is its process group's number.
 pub const CANCELED: &str = "canceled";
 
@@ -88,6 +92,8 @@ pub struct Manifest {
     pub icon: Option<PathBuf>,
     /// Where it draws (`desktop`, `panel`); empty: it does not say.
     pub surfaces: Vec<String>,
+    /// The cards it describes for Home, each its own.
+    pub cards: Vec<crate::cards::Card>,
 }
 
 impl Manifest {
@@ -126,7 +132,7 @@ pub fn marked_name(name: &str, status: &str) -> String {
 
 
 /// 1 to 128 letters, digits, dots, hyphens and underscores: an action, a permission.
-fn named(s: &str) -> bool {
+pub fn named(s: &str) -> bool {
     !s.is_empty() && s.len() <= 128 && s.bytes().all(|c| c.is_ascii_alphanumeric() || b".-_".contains(&c))
 }
 
@@ -213,6 +219,8 @@ pub fn read(folder: &Path) -> Result<Manifest, String> {
     m.permissions = list("permissions").iter().filter_map(Value::as_str).filter(|p| named(p)).map(String::from).collect();
     m.icon = doc["icon"].as_str().filter(|p| !p.is_empty()).and_then(|p| inside(folder, p));
     m.surfaces = list("surfaces").iter().filter_map(Value::as_str).filter(|s| named(s)).take(MAX_LIST).map(String::from).collect();
+    m.cards = crate::cards::read(&doc["cards"]);
+    m.cards.iter_mut().for_each(|c| c.app = m.id.clone());
     m.reserve = doc["memory"]["reserve"].as_u64().unwrap_or(0);
     m.maximum = doc["memory"]["max"].as_u64().unwrap_or(0);
     Ok(m)

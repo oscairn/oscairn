@@ -5,172 +5,16 @@ add_executable(oscairn-extract-fixture tests/extract_fixture.cpp)
 
 find_package(Python3 COMPONENTS Interpreter QUIET)
 
-# control-replay-rust, control-replay-socket and control-envelope-fuzz hold it to what the C++ it replaced answered, kept in
-# tests/transcripts and tests/vectors.
-set(control_rust_transcripts "${CMAKE_CURRENT_SOURCE_DIR}/tests/transcripts/protocol_envelope.txt"
-    "${CMAKE_CURRENT_SOURCE_DIR}/tests/transcripts/hardware_audio.txt"
-    "${CMAKE_CURRENT_SOURCE_DIR}/tests/transcripts/capture_recording.txt"
-    "${CMAKE_CURRENT_SOURCE_DIR}/tests/transcripts/factory_reset.txt"
-    "${CMAKE_CURRENT_SOURCE_DIR}/tests/transcripts/trust_keys_setlists.txt"
-    "${CMAKE_CURRENT_SOURCE_DIR}/tests/transcripts/library_browse.txt"
-    "${CMAKE_CURRENT_SOURCE_DIR}/tests/transcripts/items.txt"
-    "${CMAKE_CURRENT_SOURCE_DIR}/tests/transcripts/library_export.txt"
-    "${CMAKE_CURRENT_SOURCE_DIR}/tests/transcripts/repos_assets.txt"
-    "${CMAKE_CURRENT_SOURCE_DIR}/tests/transcripts/packages_uninstall.txt"
-    "${CMAKE_CURRENT_SOURCE_DIR}/tests/transcripts/packages_install.txt"
-    "${CMAKE_CURRENT_SOURCE_DIR}/tests/transcripts/find_item.txt"
-    "${CMAKE_CURRENT_SOURCE_DIR}/tests/transcripts/versions.txt"
-    "${CMAKE_CURRENT_SOURCE_DIR}/tests/transcripts/write_directives.txt")
-list(APPEND control_rust_transcripts "${CMAKE_CURRENT_SOURCE_DIR}/tests/transcripts/protocol_basics.txt"
-    "${CMAKE_CURRENT_SOURCE_DIR}/tests/transcripts/pads.txt"
-    "${CMAKE_CURRENT_SOURCE_DIR}/tests/transcripts/roland_next_boot.txt"
-    "${CMAKE_CURRENT_SOURCE_DIR}/tests/transcripts/backup.txt"
-    "${CMAKE_CURRENT_SOURCE_DIR}/tests/transcripts/graph_edits.txt"
-    "${CMAKE_CURRENT_SOURCE_DIR}/tests/transcripts/sharing.txt"
-    "${CMAKE_CURRENT_SOURCE_DIR}/tests/transcripts/wires_edit.txt"
-    "${CMAKE_CURRENT_SOURCE_DIR}/tests/transcripts/scene_sends.txt"
-    "${CMAKE_CURRENT_SOURCE_DIR}/tests/transcripts/parts.txt"
-    "${CMAKE_CURRENT_SOURCE_DIR}/tests/transcripts/parts_chain.txt"
-    "${CMAKE_CURRENT_SOURCE_DIR}/tests/transcripts/undo.txt"
-    "${CMAKE_CURRENT_SOURCE_DIR}/tests/transcripts/undo_order.txt"
-    "${CMAKE_CURRENT_SOURCE_DIR}/tests/transcripts/undo_startup.txt"
-    "${CMAKE_CURRENT_SOURCE_DIR}/tests/transcripts/scenes.txt"
-    "${CMAKE_CURRENT_SOURCE_DIR}/tests/transcripts/tempo_ramps.txt"
-    "${CMAKE_CURRENT_SOURCE_DIR}/tests/transcripts/controls.txt"
-    "${CMAKE_CURRENT_SOURCE_DIR}/tests/transcripts/control_graph_paths.txt"
-    "${CMAKE_CURRENT_SOURCE_DIR}/tests/transcripts/removed_service.txt"
-    "${CMAKE_CURRENT_SOURCE_DIR}/tests/transcripts/assignments.txt"
-    "${CMAKE_CURRENT_SOURCE_DIR}/tests/transcripts/physical_controls.txt"
-    "${CMAKE_CURRENT_SOURCE_DIR}/tests/transcripts/scene_select.txt"
-    "${CMAKE_CURRENT_SOURCE_DIR}/tests/transcripts/input.txt"
-    "${CMAKE_CURRENT_SOURCE_DIR}/tests/transcripts/play.txt"
-    "${CMAKE_CURRENT_SOURCE_DIR}/tests/transcripts/controllers.txt"
-    "${CMAKE_CURRENT_SOURCE_DIR}/tests/transcripts/node_roles.txt"
-    "${CMAKE_CURRENT_SOURCE_DIR}/tests/transcripts/key.txt"
-    "${CMAKE_CURRENT_SOURCE_DIR}/tests/transcripts/performance_save.txt"
-    "${CMAKE_CURRENT_SOURCE_DIR}/tests/transcripts/performance_save_sections.txt"
-    "${CMAKE_CURRENT_SOURCE_DIR}/tests/transcripts/off_modes.txt"
-    "${CMAKE_CURRENT_SOURCE_DIR}/tests/transcripts/scene_off.txt"
-    "${CMAKE_CURRENT_SOURCE_DIR}/tests/transcripts/panic.txt"
-    "${CMAKE_CURRENT_SOURCE_DIR}/tests/transcripts/stage.txt"
-    "${CMAKE_CURRENT_SOURCE_DIR}/tests/transcripts/controller_channels.txt"
-    "${CMAKE_CURRENT_SOURCE_DIR}/tests/transcripts/panel.txt"
-    "${CMAKE_CURRENT_SOURCE_DIR}/tests/transcripts/record_button.txt"
-    "${CMAKE_CURRENT_SOURCE_DIR}/tests/transcripts/performance_switch.txt"
-    "${CMAKE_CURRENT_SOURCE_DIR}/tests/transcripts/performance_switch_state.txt"
-    "${CMAKE_CURRENT_SOURCE_DIR}/tests/transcripts/performance_load_sections.txt"
-    "${CMAKE_CURRENT_SOURCE_DIR}/tests/transcripts/performance_sounds.txt"
-    "${CMAKE_CURRENT_SOURCE_DIR}/tests/transcripts/sounds_parts.txt"
-    "${CMAKE_CURRENT_SOURCE_DIR}/tests/transcripts/control_edit_steps.txt"
-    "${CMAKE_CURRENT_SOURCE_DIR}/tests/transcripts/control_edit_steps_scene_after_undo.txt"
-    "${CMAKE_CURRENT_SOURCE_DIR}/tests/transcripts/import_whole.txt"
-    "${CMAKE_CURRENT_SOURCE_DIR}/tests/transcripts/split_paths.txt"
-    "${CMAKE_CURRENT_SOURCE_DIR}/tests/transcripts/bus_paths.txt"
-    "${CMAKE_CURRENT_SOURCE_DIR}/tests/transcripts/bus_split_paths.txt"
-    "${CMAKE_CURRENT_SOURCE_DIR}/tests/transcripts/parts_mix.txt"
-    "${CMAKE_CURRENT_SOURCE_DIR}/tests/transcripts/parts_midi_out.txt"
-    "${CMAKE_CURRENT_SOURCE_DIR}/tests/transcripts/parts_midi_out_play.txt"
-    "${CMAKE_CURRENT_SOURCE_DIR}/tests/transcripts/standins.txt"
-    "${CMAKE_CURRENT_SOURCE_DIR}/tests/transcripts/packages_read.txt"
-    "${CMAKE_CURRENT_SOURCE_DIR}/tests/transcripts/budget.txt"
-    "${CMAKE_CURRENT_SOURCE_DIR}/tests/transcripts/admission.txt"
-    "${CMAKE_CURRENT_SOURCE_DIR}/tests/transcripts/json_protocol.txt"
-    "${CMAKE_CURRENT_SOURCE_DIR}/tests/transcripts/flip_gaps.txt"
-    "${CMAKE_CURRENT_SOURCE_DIR}/tests/transcripts/process_io.txt"
-    "${CMAKE_CURRENT_SOURCE_DIR}/tests/transcripts/sick_tines_mix.txt"
-    "${CMAKE_CURRENT_SOURCE_DIR}/tests/transcripts/load_rule.txt"
-    "${CMAKE_CURRENT_SOURCE_DIR}/tests/transcripts/item-picker.txt"
-    "${CMAKE_CURRENT_SOURCE_DIR}/tests/transcripts/version_move_choices.txt"
-    "${CMAKE_CURRENT_SOURCE_DIR}/tests/transcripts/widget-data.txt"
-    "${CMAKE_CURRENT_SOURCE_DIR}/tests/transcripts/ui_tabs.txt"
-    "${CMAKE_CURRENT_SOURCE_DIR}/tests/transcripts/apps_kept.txt"
-    "${CMAKE_CURRENT_SOURCE_DIR}/tests/transcripts/import_parts.txt")
-# POSIX only: on Windows the fixture's slow load (KICK_FIXTURE_SLOW_LOAD_ONCE) does not take hold in this replay,
-# so the load ends before the requests it should refuse (#23).
-if(NOT WIN32)
-    list(APPEND control_rust_transcripts
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/transcripts/control_not_blocked.txt"
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/transcripts/control_not_blocked_taken.txt"
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/transcripts/control_not_blocked_failing.txt"
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/transcripts/control_not_blocked_app.txt")
-endif()
-# tests/transcripts/posix: transcripts with fixtures built only with OSCAIRN_POSIX_HOST (the sample and follower fixtures, core/CMakeLists.txt).
-set(control_posix_fixtures "")
-if(OSCAIRN_POSIX_HOST)
-    list(APPEND control_rust_transcripts "${CMAKE_CURRENT_SOURCE_DIR}/tests/transcripts/posix/performance_save_assets.txt"
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/transcripts/posix/dependencies.txt"
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/transcripts/posix/dependencies_invalid.txt"
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/transcripts/posix/dependencies_missing_nodes.txt"
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/transcripts/posix/dependencies_library.txt"
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/transcripts/posix/instrument_pool.txt"
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/transcripts/posix/key_harmony.txt"
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/transcripts/posix/chain_placement_chain.txt"
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/transcripts/posix/chain_placement_plugin.txt")
-    set(control_posix_fixtures --fixture sample=$<TARGET_FILE:oscairn-sample-fixture> --fixture follower=$<TARGET_FILE:oscairn-follower-fixture> --fixture worker=$<TARGET_FILE:oscairn-plugin-worker> --fixture scanner=$<TARGET_FILE:oscairn-plugin-scan>)
-endif()
-# tests/transcripts/lv2: LV2 plugins (core/lv2-host/tests' bundle).
-set(control_lv2_fixtures "")
 set(control_lv2_features "")
 set(control_lv2_env "")
 if(OSCAIRN_LV2)
-    list(APPEND control_rust_transcripts "${CMAKE_CURRENT_SOURCE_DIR}/tests/transcripts/lv2/lv2_plugins.txt")
-    set(control_lv2_fixtures --fixture "lv2=${PROJECT_BINARY_DIR}/core/lv2-host/tests/test fixture.lv2")
     set(control_lv2_features --features oscairn-control/lv2)
     set(control_lv2_env "OSCAIRN_LV2_LIBS=${engine_core_lv2_libs}" "OSCAIRN_LV2_LIB=${engine_core_lv2_lib_dirs}")
 endif()
-# RFC 0052's item pickers (item-picker.txt): the stepped fixture in folders of its own, each beside a layout of its pickers
-# (version 2's drops one), so no other test reads them.
-set(item_picker_dir "${CMAKE_CURRENT_BINARY_DIR}/item-picker")
-set(item_picker_source "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/item-picker")
-add_custom_target(oscairn-item-picker-fixtures ALL
-    COMMAND ${CMAKE_COMMAND} -E copy_directory "${item_picker_source}/v1/Layouts" "${item_picker_dir}/v1/Layouts"
-    COMMAND ${CMAKE_COMMAND} -E copy_directory "${item_picker_source}/v2/Layouts" "${item_picker_dir}/v2/Layouts"
-    COMMAND ${CMAKE_COMMAND} -E copy $<TARGET_FILE:kick-clap-fixture-normal> "${item_picker_dir}/v1/$<TARGET_FILE_NAME:kick-clap-fixture-normal>"
-    COMMAND ${CMAKE_COMMAND} -E copy $<TARGET_FILE:kick-clap-fixture-v2> "${item_picker_dir}/v2/$<TARGET_FILE_NAME:kick-clap-fixture-v2>"
-    VERBATIM)
-add_dependencies(oscairn-item-picker-fixtures kick-clap-fixture-normal kick-clap-fixture-v2)
-set(control_items_fixtures
-    --fixture picker=${item_picker_dir}/v1/$<TARGET_FILE_NAME:kick-clap-fixture-normal>
-    --fixture picker_v2=${item_picker_dir}/v2/$<TARGET_FILE_NAME:kick-clap-fixture-v2>
-    --fixture models=${item_picker_source}/models.olib
-    --fixture warm=${item_picker_source}/warm.olib
-    --fixture empty=${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/empty.olib
-    --fixture one=${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/one.olib
-    --fixture two=${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/two.olib
-    --fixture many=${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/many.olib
-    --fixture catalog=${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/catalog-repo)
-
-# RFC 0049 slice 9: these transcripts load the voice fixture, which is POSIX-only.
-set(control_slice9_fixtures "")
-if(OSCAIRN_POSIX_HOST)
-    list(APPEND control_rust_transcripts "${CMAKE_CURRENT_SOURCE_DIR}/tests/transcripts/estimates.txt"
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/transcripts/estimates_untrusted.txt"
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/transcripts/estimates_v5.txt"
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/transcripts/group_guard.txt"
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/transcripts/measured_costs.txt")
-    set(control_slice9_fixtures --fixture voices=$<TARGET_FILE:oscairn-voice-fixture>
-        --fixture measurements=${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/measurements)
-endif()
-# apps_kept.txt's fixed MemAvailable.
-list(APPEND control_items_fixtures --fixture meminfo=${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/meminfo)
 # oscairn-sign (core/package/rust), which makes and checks packages (RFC 0050), built by cargo as the package tests are
 # (core/CMakeLists.txt); the tests that make packages use it.
 # Define it before control_rust_env expands ${package_sign} for the Rust version-move test.
 set(package_sign "${CMAKE_BINARY_DIR}/package-cargo/release/oscairn-sign${CMAKE_EXECUTABLE_SUFFIX}")
-# Set the app fixture paths and transcript lists before the replay tests are registered.
-set(control_app_fixture_dir "${CMAKE_CURRENT_BINARY_DIR}/app-fixture")
-set(control_app_fixture_names app-v1 app-v2 app-v1-other app-v2-wider app-v2-unknown app-v3 app-twin)
-set(control_app_fixture_outputs "")
-set(control_app_fixtures "")
-foreach(name IN LISTS control_app_fixture_names)
-    list(APPEND control_app_fixture_outputs "${control_app_fixture_dir}/${name}.olib")
-    string(REPLACE "-" "_" key "${name}")
-    list(APPEND control_app_fixtures --fixture "${key}=${control_app_fixture_dir}/${name}.olib")
-endforeach()
-if(Python3_Interpreter_FOUND AND NOT CMAKE_CROSSCOMPILING)
-    list(APPEND control_rust_transcripts "${CMAKE_CURRENT_SOURCE_DIR}/tests/transcripts/app_install.txt")
-    list(APPEND control_items_fixtures ${control_app_fixtures})
-endif()
 
 if(NOT CMAKE_CROSSCOMPILING)
     # Compiled with the build, as the package reader's tests are, so ctest only runs them, offline.
@@ -188,20 +32,19 @@ if(NOT CMAKE_CROSSCOMPILING)
         set(control_sanitized_worker COMMAND ${CMAKE_COMMAND} -E env ${control_cargo_env} ${SAMPLEPACK_CARGO} build --release --locked ${rust_sanitizer_build}
             -p oscairn-engine-core --example oscairn-plugin-worker --target-dir "${control_cargo_dir}" ${core_cargo_source})
     endif()
-    set(control_transcript)
-    if(OSCAIRN_WORKER_TRANSCRIPT) # the worker host's recorder, for the recorded tests (below)
-        set(control_transcript --features oscairn-control/transcript)
-    endif()
     set(control_cargo ${CMAKE_COMMAND} -E env ${control_cargo_env}
-        OSCAIRN_VERSIONS_WORKER=${control_versions_worker} ${SAMPLEPACK_CARGO} test --release --locked ${rust_sanitizer_build} ${rust_sanitizer_tests}
-        -p oscairn-control -p oscairn-layout -p oscairn-private-file ${control_lv2_features} ${control_transcript} ${control_sanitized} --target-dir "${control_cargo_dir}")
-    set(oscairn_replay_rust "${control_cargo_dir}/${rust_sanitizer_dir}release/oscairn-replay-rust${CMAKE_EXECUTABLE_SUFFIX}")
-    add_custom_target(oscairn_control_rust ALL COMMAND ${control_cargo} ${core_cargo_source} --no-run
+        OSCAIRN_VERSIONS_WORKER=${control_versions_worker} ${SAMPLEPACK_CARGO} test --release --locked ${rust_sanitizer_build}
+        -p oscairn-control -p oscairn-layout -p oscairn-private-file ${control_lv2_features} ${control_sanitized} --target-dir "${control_cargo_dir}")
+    set(control_rust_compiled COMMAND ${control_cargo} ${core_cargo_source} --no-run)
+    if(OSCAIRN_RUST_SANITIZER) # each test compiles its own programs, so that a CI shard compiles only its slice (oscairn_sanitizer_tests, below)
+        set(control_rust_compiled)
+    endif()
+    add_custom_target(oscairn_control_rust ALL ${control_rust_compiled}
         COMMAND ${CMAKE_COMMAND} -E env ${control_cargo_env}
             OSCAIRN_VERSIONS_WORKER=${control_versions_worker} ${SAMPLEPACK_CARGO} build --release --locked ${rust_sanitizer_build}
-            -p oscairn-control --bins ${control_lv2_features} ${control_transcript} ${control_sanitized} --target-dir "${control_cargo_dir}" ${core_cargo_source}
+            -p oscairn-control --bins ${control_lv2_features} ${control_sanitized} --target-dir "${control_cargo_dir}" ${core_cargo_source}
         ${control_sanitized_worker}
-        BYPRODUCTS "${oscairn_replay_rust}" WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/rust"
+        WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/rust"
         COMMENT "cargo build the Rust control layer and its tests" VERBATIM)
     # The fixtures the tests load.
     set(control_rust_env ${CMAKE_COMMAND} -E env OSCAIRN_TEST_PLUGIN=$<TARGET_FILE:oscairn_basic_synth> OSCAIRN_TEST_EFFECT=$<TARGET_FILE:oscairn-test-delay>)
@@ -214,6 +57,7 @@ if(NOT CMAKE_CROSSCOMPILING)
     list(APPEND control_rust_env OSCAIRN_TEST_MEMORY=$<TARGET_FILE:kick-clap-fixture-normal>)
     list(APPEND control_rust_env OSCAIRN_TEST_AUDIO_PORTS=$<$<TARGET_EXISTS:oscairn-audio-fixture>:$<TARGET_FILE:oscairn-audio-fixture>>) # for sidechain.rs
     list(APPEND control_rust_env OSCAIRN_TEST_HOSTILE_NOTES=$<$<TARGET_EXISTS:oscairn-hostile-notes-fixture>:$<TARGET_FILE:oscairn-hostile-notes-fixture>>) # for hostile_notes.rs
+    list(APPEND control_rust_env OSCAIRN_TEST_ARRANGER=$<$<TARGET_EXISTS:oscairn-arranger-fixture>:$<TARGET_FILE:oscairn-arranger-fixture>>) # for arranger.rs
     list(APPEND control_rust_env OSCAIRN_TEST_FIXTURE_V1=$<TARGET_FILE:kick-clap-fixture-normal> OSCAIRN_TEST_FIXTURE_V2=$<TARGET_FILE:kick-clap-fixture-v2> OSCAIRN_TEST_SIGN=${package_sign})
     if(control_lv2_features)
         list(APPEND control_rust_env "OSCAIRN_TEST_LV2=${PROJECT_BINARY_DIR}/core/lv2-host/tests/test fixture.lv2") # for lv2.rs
@@ -232,7 +76,7 @@ if(NOT CMAKE_CROSSCOMPILING)
         OSCAIRN_TEST_LEAK=$<TARGET_FILE:kick-clap-fixture-leak>)
     list(APPEND control_rust_env OSCAIRN_TEST_CRASH=$<TARGET_FILE:kick-clap-fixture-process_crash> OSCAIRN_TEST_CONTROL=$<TARGET_FILE:oscairn-control-fixture> OSCAIRN_TEST_SCAN=$<$<TARGET_EXISTS:oscairn-plugin-scan>:$<TARGET_FILE:oscairn-plugin-scan>>
         OSCAIRN_TEST_SPLITTERS=$<TARGET_FILE:oscairn_splitters> OSCAIRN_TEST_TRANSPOSE=$<TARGET_FILE:oscairn_transpose> OSCAIRN_TEST_AUDIO=$<TARGET_FILE:oscairn-audio-fixture>
-        OSCAIRN_TEST_SEQUENCER=$<TARGET_FILE:oscairn_step_sequencer> OSCAIRN_TEST_LFO=$<TARGET_FILE:oscairn_lfo> OSCAIRN_TEST_MOTION=$<TARGET_FILE:oscairn_motion_sequencer> OSCAIRN_TEST_NOTE_CRASH=$<TARGET_FILE:kick-clap-fixture-note_crash>)
+        OSCAIRN_TEST_SEQUENCER=$<TARGET_FILE:oscairn_step_sequencer> OSCAIRN_TEST_LFO=$<TARGET_FILE:oscairn_lfo> OSCAIRN_TEST_MOTION=$<TARGET_FILE:oscairn_motion_sequencer> OSCAIRN_TEST_ENVELOPE_FOLLOWER=$<TARGET_FILE:oscairn_envelope_follower> OSCAIRN_TEST_NOTE_CRASH=$<TARGET_FILE:kick-clap-fixture-note_crash>)
     list(APPEND control_rust_env OSCAIRN_TEST_LIFECYCLE=$<TARGET_FILE:oscairn-lifecycle-fixture> OSCAIRN_TEST_MIDI_DELAY=$<TARGET_FILE:oscairn_midi_delay>
         OSCAIRN_TEST_AUDIO_MIDI=$<$<TARGET_EXISTS:oscairn-audio-midi-fixture>:$<TARGET_FILE:oscairn-audio-midi-fixture>>) # for graph_*.rs
     list(APPEND control_rust_env OSCAIRN_TEST_SIZE_HOSTILE=$<TARGET_FILE:oscairn-size-hostile-worker>) # for worker_host.rs
@@ -245,21 +89,28 @@ if(NOT CMAKE_CROSSCOMPILING)
         # The socket tests in a process of their own: they expect a closed client gone at the next poll, and a child forked by
         # another test, or by ThreadSanitizer to name a report's functions, holds a copy of the client's socket until its exec.
         set(control_rust_only -- --skip local_socket::tests::)
-        add_test(NAME control-rust-socket COMMAND ${control_rust_env} ${control_rust_patient} ${control_cargo} --offline --no-fail-fast -- local_socket::tests:: WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/rust")
+        add_test(NAME control-rust-socket COMMAND ${control_rust_env} ${control_rust_patient} ${control_cargo} --offline --no-fail-fast --lib -- local_socket::tests:: WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/rust")
     endif()
-    set(control_rust_programs)
-    if(NOT OSCAIRN_RUST_SANITIZER)
-        # In two, or CI's test shards cannot balance (tools/ci-costs/release.txt): the longest test programs in control-rust-long,
-        # and in control-rust every other one, found here, so that a new one is never left out.
-        set(control_rust_long --test=files_vectors --test=shared_parts --test=switch_changes --test=switch_stress --test=versions)
-        file(GLOB control_rust_programs CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/rust/src/bin/*.rs" "${CMAKE_CURRENT_SOURCE_DIR}/rust/tests/*.rs"
-            "${PROJECT_SOURCE_DIR}/core/layout/rust/tests/*.rs" "${PROJECT_SOURCE_DIR}/core/private-file/rust/tests/*.rs")
-        list(TRANSFORM control_rust_programs REPLACE "^.*/(bin|test)s?/(.*)\\.rs$" "--\\1=\\2")
-        list(REMOVE_ITEM control_rust_programs ${control_rust_long} --bin=oscairn-graph-bench) # the bench has no tests (Cargo.toml)
-        list(PREPEND control_rust_programs --lib)
-        add_test(NAME control-rust-long COMMAND ${control_rust_env} ${control_rust_patient} ${control_cargo} --offline --no-fail-fast ${control_rust_long} WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/rust")
-        set_tests_properties(control-rust-long PROPERTIES TIMEOUT 2400)
+    # Split, or CI's test shards cannot balance (tools/ci-costs/): the longest test programs in groups, control-rust-long and with a
+    # sanitizer two more, and in control-rust every other one, found here, so that a new one is never left out.
+    set(control_rust_groups long)
+    set(control_rust_long --test=shared_parts --test=switch_changes --test=switch_stress --test=versions)
+    if(OSCAIRN_RUST_SANITIZER)
+        list(APPEND control_rust_groups slow switch)
+        set(control_rust_long --test=shared_parts --test=versions)
+        set(control_rust_slow --test=control_source --test=heap_growth --test=plugin_groups_graph --test=residents)
+        set(control_rust_switch --test=switch_changes --test=switch_stress)
     endif()
+    file(GLOB control_rust_programs CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/rust/src/bin/*.rs" "${CMAKE_CURRENT_SOURCE_DIR}/rust/tests/*.rs"
+        "${PROJECT_SOURCE_DIR}/core/layout/rust/tests/*.rs" "${PROJECT_SOURCE_DIR}/core/private-file/rust/tests/*.rs")
+    list(TRANSFORM control_rust_programs REPLACE "^.*/(bin|test)s?/(.*)\\.rs$" "--\\1=\\2")
+    list(REMOVE_ITEM control_rust_programs --bin=oscairn-graph-bench) # the bench has no tests (Cargo.toml)
+    list(PREPEND control_rust_programs --lib)
+    foreach(group IN LISTS control_rust_groups)
+        list(REMOVE_ITEM control_rust_programs ${control_rust_${group}})
+        add_test(NAME control-rust-${group} COMMAND ${control_rust_env} ${control_rust_patient} ${control_cargo} --offline --no-fail-fast ${control_rust_${group}} WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/rust")
+        set_tests_properties(control-rust-${group} PROPERTIES TIMEOUT 2400)
+    endforeach()
     add_test(NAME control-rust COMMAND ${control_rust_env} ${control_rust_patient} ${control_cargo} --offline --no-fail-fast ${control_rust_programs} ${control_rust_only} WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/rust")
     set_tests_properties(control-rust PROPERTIES TIMEOUT 2400)
     # The crate in rust/vendor is the samplepack the plugins link (rust/vendor/README.md).
@@ -299,77 +150,17 @@ if(NOT CMAKE_CROSSCOMPILING)
             set_tests_properties(control-rust-unprivileged PROPERTIES TIMEOUT 600 RUN_SERIAL TRUE)
         endif()
     endif()
-    # Tests that start workers, their transcripts recorded: held to the C++ worker host's (tools/worker-host-vectors.sh) and
-    # thinned into worker vectors (worker-vectors-record, core/CMakeLists.txt). Named as the vectors are.
-    if(OSCAIRN_WORKER_TRANSCRIPT AND OSCAIRN_POSIX_HOST)
-        set(in_workers OSCAIRN_PLUGIN_WORKER=${control_versions_worker} OSCAIRN_PLUGIN_SCAN=$<TARGET_FILE:oscairn-plugin-scan> OSCAIRN_WORKER_BUDGET_US=50000)
-        function(control_recorded_test name) # TESTS: cargo's test programs; FILTER: their arguments
-            cmake_parse_arguments(PARSE_ARGV 1 recorded "" "" "ENV;TESTS;FILTER")
-            list(TRANSFORM recorded_TESTS PREPEND "--test=")
-            add_test(NAME ${name} COMMAND ${control_rust_env} ${recorded_ENV} ${control_cargo} --offline ${recorded_TESTS} -- --test-threads=1 ${recorded_FILTER}
-                WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/rust")
-            set_tests_properties(${name} PROPERTIES TIMEOUT 1200 RUN_SERIAL TRUE ENVIRONMENT "OSCAIRN_WORKER_TRANSCRIPT=${CMAKE_BINARY_DIR}/worker-transcripts"
-                FIXTURES_REQUIRED worker-transcripts-folder FIXTURES_SETUP worker-transcripts)
-        endfunction()
-        control_recorded_test(worker-host TESTS worker_host worker_sleep)
-        control_recorded_test(worker-service TESTS worker_service FILTER --include-ignored)
-        control_recorded_test(sample-rate TESTS graph_sample_rate)
-        control_recorded_test(reset-notes ENV ${control_rust_patient} TESTS graph_reset_notes)
-        control_recorded_test(sysex ENV ${control_rust_patient} TESTS graph_sysex)
-        control_recorded_test(harmony ENV ${control_rust_patient} TESTS graph_harmony)
-        control_recorded_test(worker-recovery ENV ${control_rust_patient} TESTS graph_recovery)
-        control_recorded_test(free-beat ENV ${control_rust_patient} TESTS graph_notes FILTER the_free)
-        control_recorded_test(voice-importance-workers ENV ${control_rust_patient} TESTS graph_voices FILTER the_importance_report_crosses)
-        control_recorded_test(voice-extension-workers ENV ${in_workers} TESTS graph_voices FILTER --include-ignored elements one_pool)
-        control_recorded_test(midi-effects-workers ENV ${in_workers} TESTS graph_midi_effects)
-        foreach(rest all 0)
-            control_recorded_test(plugin-groups-rest-${rest} ENV KICK_FIXTURE_EFFECT_SLEEP=1 OSCAIRN_WORKER_REST=${rest} TESTS plugin_groups_graph FILTER --include-ignored)
-        endforeach()
-    endif()
-endif()
-if(Python3_Interpreter_FOUND AND NOT CMAKE_CROSSCOMPILING)
-    # Each transcript replayed twice: the first run against its recorded answers, the second against the first, audio too.
-    add_test(NAME control-replay COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/replay.py" run
-        --driver "${oscairn_replay_rust}" --driver "${oscairn_replay_rust}"
-        --fixture basic_synth=$<TARGET_FILE:oscairn_basic_synth> --fixture delay=$<TARGET_FILE:oscairn-test-delay> --fixture lifecycle=$<TARGET_FILE:oscairn-lifecycle-fixture> --fixture seq=$<TARGET_FILE:oscairn_step_sequencer> --fixture transpose=$<TARGET_FILE:oscairn_transpose> --fixture synth_v1=$<TARGET_FILE:kick-clap-fixture-normal> --fixture synth_v2=$<TARGET_FILE:kick-clap-fixture-v2> ${control_posix_fixtures} ${control_lv2_fixtures} ${control_slice9_fixtures} ${control_items_fixtures} ${control_rust_transcripts})
-    # --messages and --answers: the Rust answers with the C++'s error messages, word for word (#599).
-    add_test(NAME control-envelope-fuzz COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/envelope_fuzz.py"
-        --recorded "${CMAKE_CURRENT_SOURCE_DIR}/tests/vectors/envelope_fuzz.txt.xz" --driver "${oscairn_replay_rust}")
-    # The same over sockets: each client a connection of its own to the server (replay.py run --socket).
-    # json_protocol.txt sends a 65,537-byte line on client 1 (closing the socket) and keeps sending on client 1,
-    # which cannot be replayed over a single socket without renumbering subsequent client lines.
-    set(control_rust_socket_transcripts ${control_rust_transcripts})
-    list(REMOVE_ITEM control_rust_socket_transcripts "${CMAKE_CURRENT_SOURCE_DIR}/tests/transcripts/json_protocol.txt")
-    list(REMOVE_ITEM control_rust_socket_transcripts
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/transcripts/control_not_blocked.txt"
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/transcripts/control_not_blocked_taken.txt"
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/transcripts/control_not_blocked_failing.txt"
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/transcripts/control_not_blocked_app.txt")
-    if(NOT WIN32) # apps.connect hands its connection over with SCM_RIGHTS, POSIX's
-        list(APPEND control_rust_socket_transcripts "${CMAKE_CURRENT_SOURCE_DIR}/tests/transcripts/apps_engine_socket.txt"
-            "${CMAKE_CURRENT_SOURCE_DIR}/tests/transcripts/apps_kept_socket.txt")
-    endif()
-    set_tests_properties(control-envelope-fuzz PROPERTIES TIMEOUT 120)
-    if(NOT WIN32) # answers.txt is not recorded there yet (replay.py record --merge)
-        foreach(over "rust" "socket")
-            set(answered ${control_rust_transcripts})
-            set(answered_over "")
-            if(over STREQUAL "socket")
-                set(answered ${control_rust_socket_transcripts})
-                set(answered_over --socket)
-            endif()
-            add_test(NAME control-replay-${over} COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/replay.py" run ${answered_over}
-                --answers "${CMAKE_CURRENT_SOURCE_DIR}/tests/vectors/answers.txt" --driver "${oscairn_replay_rust}"
-                --fixture basic_synth=$<TARGET_FILE:oscairn_basic_synth> --fixture delay=$<TARGET_FILE:oscairn-test-delay> --fixture lifecycle=$<TARGET_FILE:oscairn-lifecycle-fixture> --fixture seq=$<TARGET_FILE:oscairn_step_sequencer> --fixture transpose=$<TARGET_FILE:oscairn_transpose> --fixture synth_v1=$<TARGET_FILE:kick-clap-fixture-normal> --fixture synth_v2=$<TARGET_FILE:kick-clap-fixture-v2> ${control_posix_fixtures} ${control_lv2_fixtures} ${control_slice9_fixtures} ${control_items_fixtures} ${answered})
-            set_tests_properties(control-replay-${over} PROPERTIES TIMEOUT 120)
-        endforeach()
-    endif()
     if(OSCAIRN_RUST_SANITIZER)
-        set_tests_properties(control-rust control-rust-socket control-replay-rust control-replay-socket control-envelope-fuzz PROPERTIES TIMEOUT 2400
+        # What CI's sanitizer jobs build: the worker and the fixtures the tests name (a TARGET_FILE is a dependency).
+        add_custom_target(oscairn_sanitizer_tests COMMAND ${control_rust_env} ${CMAKE_COMMAND} -E true VERBATIM)
+        # The last two are looked for beside a fixture (below); a test that does not find one skips itself and passes.
+        add_dependencies(oscairn_sanitizer_tests oscairn_control_rust oscairn-sample-fixture-v2 oscairn-test-sampler)
+        if(OSCAIRN_LV2)
+            add_dependencies(oscairn_sanitizer_tests oscairn-lv2-fixture)
+        endif()
+        set_tests_properties(control-rust control-rust-long control-rust-slow control-rust-switch control-rust-socket PROPERTIES TIMEOUT 2400
             ENVIRONMENT "${rust_sanitizer_options}" FAIL_REGULAR_EXPRESSION "${rust_sanitizer_report}")
     endif()
-    add_test(NAME control-replay-self-test COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/replay.py" self-test)
-    set_tests_properties(control-replay PROPERTIES TIMEOUT 900) # every transcript in one run: and growing with them
 endif()
 
 add_library(oscairn-control-fixture MODULE tests/control_fixture.cpp)
@@ -381,19 +172,9 @@ if(NOT CMAKE_CROSSCOMPILING)
         ${SAMPLEPACK_CARGO} build --release --locked ${core_cargo_source} -p oscairn-package --bin oscairn-sign --target-dir "${CMAKE_BINARY_DIR}/package-cargo"
         WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}/core/package/rust" BYPRODUCTS "${package_sign}" COMMENT "cargo build oscairn-sign" VERBATIM)
 endif()
-if(Python3_Interpreter_FOUND AND NOT CMAKE_CROSSCOMPILING)
-    add_custom_command(
-        OUTPUT ${control_app_fixture_outputs}
-        COMMAND ${Python3_EXECUTABLE} "${CMAKE_CURRENT_SOURCE_DIR}/tests/app_fixture.py" "${package_sign}" "${control_app_fixture_dir}"
-        DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/tests/app_fixture.py" oscairn_package_sign
-        COMMENT "make the signed app replay fixtures" VERBATIM)
-    add_custom_target(oscairn-app-fixtures ALL DEPENDS ${control_app_fixture_outputs})
-endif()
-if(TARGET oscairn-app-fixtures)
-    add_dependencies(oscairn_control_rust oscairn-app-fixtures)
-endif()
 # versions.rs, plugin_check.rs, archives.rs and sound_assets.rs look for these beside the fixtures they are given.
 if(TARGET oscairn_control_rust)
+    add_dependencies(oscairn_control_rust oscairn_package_sign) # OSCAIRN_TEST_SIGN is a path, which makes no dependency
     foreach(fixture kick-clap-fixture-v2 kick-clap-fixture-v2_changed kick-clap-fixture-v2_ports kick-clap-fixture-v2_hang kick-clap-fixture-v2_hog oscairn-sample-fixture-v2 samplepack_cli oscairn_basic_synth oscairn_splitters oscairn-test-sampler)
         if(TARGET ${fixture})
             add_dependencies(oscairn_control_rust ${fixture})

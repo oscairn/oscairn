@@ -1,5 +1,8 @@
 # The Library app: inventory and checklist
 
+(The JUCE shell and the C++ control layer were deleted in RFC 0049 step 5. The C++ names below are the record of
+what was ported; the live request handlers are the Rust ones under `core/control/rust/src/rpc/`.)
+
 Owner's decision (2026-11-15, `.trail/learnings/2026-11-15-port-a-whole-app-to-the-jacob.md`) and request
 (2026-11-16: "the library app and finishing the performance app are more important than more ui stuff for the
 engines"): the whole Library app of the JUCE program (app id `oscairn.library`, Home's tile "Library: Performances
@@ -15,7 +18,7 @@ the ask-to-save question; deleted in #285, Save, Export and the ask-to-save ques
 (`applySoundAction`: what a job sends) and `Main.cpp` (`showLibraryApp`, `libraryPane`, `showPicker`, the Home
 line); RFCs 0021 (sounds, Performances and the library), 0006 (packages, signatures), 0009 (assets), 0023
 (item types), 0025 (resource budgets: "will it fit"), 0031 (repositories and the Catalog); and the handlers of
-`core/control/src/json_rpc.cpp`, read for every request below.
+`core/control/rust/src/rpc/` (then `json_rpc.cpp`), read for every request below.
 
 ## Layout (2026-11-17)
 
@@ -111,6 +114,7 @@ difference is recorded in the row.
 | D13 | 2 | The fingerprint of a key as people read it (16 hex digits in groups of four) | SigningKeys.h:14-20 | none | - | [x] src/library/install.rs `fingerprint`, tested there |
 | D14 | 2 | Import a Performance's parts and scenes into the open one (Pick mode's other user, a command of the JUCE Performance menu): another Performance is chosen, its parts and scenes listed all ticked ("Choose at least one part, and one scene: the scene sets how the parts come."), the chosen ones come with what they need ("Performance imported.") | :245-279; Main.cpp:676-701 | `performance.contents {directory: path}` -> `{parts:[{id,name,bus}],scenes:[{id,name}]}`; `[performance.import {directory, parts, scenes}]` -> `{parts,notes}` | from a Performance's item menu | [x] src/library/import.rs: the Performance item menu's "Import into the open Performance..." (the JUCE reaches it from the Performance window's menu and the Library's Pick mode); rows for its parts and scenes with switches, Import, Cancel. tests/library_import.rs |
 | D15 | - | The open Performance's missing plugins (RFC 0031 step 12; not in the JUCE app), opened by the Parts list's "Find missing" button ("Install 1.0.0" while one version alone is missing and a newer one could play it, #893), there only while a plugin is not on this device: each with what was found of it, those offered ticked (one its publisher does not recommend is not, and asks first) and the others saying why not; Install (one package after another, with D7's questions, held to the build the Performance locked), Look again (reads the repositories; nothing else does), Reload the Performance once one is here, Not now. An engine without the method (the C++ one) says so | none | `packages.lookup {refresh?}` -> `{job}`, `packages.job`'s `lookup`; `packages.install {..., locked}`; `performance.reload` | a list of ticks and rows; Back and Not now go back to the Parts list | [x] src/library/missing.rs, src/parts.rs `tools`; tests/library_missing.rs |
+| D16 | - | The Library opened to choose what an engine block is imported from (issue 17; not in the JUCE app), by the chain screen's "Import block..." and "Replace with a block...": its Performances and Sounds with their search, tags and filters, no actions on the bar; a press names the item and returns to the chain, which lists its blocks | - | none of its own; the chain asks `performance.contents {directory, blocks:true}` and `performance.importBlock` | the list as it is, Cancel back to the chain | [x] src/library/mod.rs `source`, src/chain.rs `source`, `import_block`. tests/chain_import.rs; the walk by panel moves in tests/chain.rs |
 
 ## Items without a request
 
@@ -149,8 +153,8 @@ are rows above; the rest are the Performance app's or the desktop's.
 
 ## Verified shapes: the real handlers against docs/control-protocol.md
 
-Read in `core/control/src/json_rpc.cpp` (line numbers of this tree) and, for what the JUCE client sends,
-`core/control/src/remote_control.cpp`. The test fake (`ui/src/tests/library_fake.rs`) answers as these do: a
+Read in the handlers of `core/control/rust/src/rpc/` (then `json_rpc.cpp`; its line numbers are not kept) and, for what
+the JUCE client sent, `remote_control.cpp`. The test fake (`ui/src/tests/library_fake.rs`) answers as these do: a
 request carries the fields its handler takes and no others (`fields` refuses an unknown one with -32602), the
 ones the handler reads without a default must be there, and the answers have these names and types. A request
 from the Rust shell is a client of the socket, not an app (`apps.connect`), so no permission or path rule applies to

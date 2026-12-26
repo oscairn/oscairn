@@ -59,7 +59,7 @@ Checked when built and tested; the sections below say how.
 - [x] Importing a Performance, all of it or chosen parts (with what they need) and scenes ([design](#importing-a-performance))
 - [ ] 4. Plugin presets (#146)
 - [x] Engine support for seamless changes: draining note connections, retiring nodes, plugin
-      sleep ([status](#seamless-switching)); loading a Sound cuts, by decision
+      sleep ([status](#seamless-switching))
 - [x] Seamless Performance changes: the outgoing Performance rings out beside the new one ([status](#seamless-switching))
 - [x] Pooled instruments restore a snapshot in the instances they have ([design](#free-instances-across-a-change-and-instances-kept-warm))
 - [x] Free instances taken over across a change ([design](#free-instances-across-a-change-and-instances-kept-warm))
@@ -307,7 +307,7 @@ are one reader.
 **Format changes replace version 2.** Adding the info block, provenance and control owners
 makes the Performance format version 3. Under the
 [initial-development policy](../developer-guide.md#initial-development-compatibility-policy)
-there is no version 2 reader afterwards; fixtures are recreated, and version 2 documents are
+there is no version 2 reader afterward; fixtures are recreated, and version 2 documents are
 refused with a clear message, as version 1 is today.
 
 The info block, the same in both:
@@ -344,6 +344,9 @@ controls; mappings come with the scenes they are off in).
   plugins and controls. The open Performance's scenes keep the arriving parts, scene
   parameters and controls as they arrive; the arriving scenes keep the open Performance's as
   they are.
+- **Physical controls:** each part's Sound's own assignments come with the part. The imported Performance's overrides come
+  only with all of it, and only for controls the open Performance assigns nothing; a note names each control left as it was
+  here. Which controls are unlinked or momentary stays with the open Performance.
 - Pads, tempo, transport and the imported info block stay with the open Performance.
 - Notes held in the open Performance's parts carry on through an import (`control-import`).
 
@@ -368,7 +371,7 @@ A preset is one plugin's state. In the picker:
 - **Tags from presets:** CLAP preset metadata carries `add_feature` strings ("bass", "pad",
   "acid" … in CLAP's own examples), flags (factory, user, favorite), creators and a
   sound pack. The host's discovery receiver ignores all of these today (empty callbacks in
-  `core/clap-host/src/Host.cpp`). Step 4 reads them: features become tags, flags set the
+  `core/clap-host/rust/src/discovery.rs`). Step 4 reads them: features become tags, flags set the
   favorite, creators the author. Its factory and user flags are not used: a preset
   is a preset wherever it came from.
 
@@ -542,7 +545,7 @@ seamless check for the selected item against that target.
 
 Audition tries an item without keeping it, and without losing what it replaces.
 
-- **A Sound** plays in the target part's place: the part's chain is set aside, silent, and the
+- **A Sound** plays in the target part's place: the part's chain is set aside, its held notes and tails ringing out, and the
   Sound's chain takes its notes and plays to the same place, so the musician hears the
   candidate in place.
 - **A Performance** opens in place of the open one (decided by Jacob, 2026-11-01), which stays
@@ -556,7 +559,7 @@ Audition tries an item without keeping it, and without losing what it replaces.
   beside the open one is refused, saying so; a Sound's plugins pass the same check as adding
   them, while the part's own chain is still loaded.
 
-Built 2026-11-01 (`core/control/src/audition.cpp`; `audition.start`, `audition.stop`,
+Built 2026-11-01 (`core/control/rust/src/session/audition.rs`; `audition.start`, `audition.stop`,
 `audition.get`). What is set aside is held the way the undo history holds a removed plugin
 (the model before the audition, holding the plugins), so putting it back is the undo
 machinery's own. Earlier designs used a hidden audition part beside the target; trying the
@@ -579,9 +582,11 @@ The architecture asks for this:
 > Scene and sound changes should keep held notes and effect tails rather than rebuild the
 > graph and cut audio. … The host reports when a transition cannot be seamless.
 
-Decided 2026-10-31: seamless switching is for **scene and Performance changes**, which happen
-while playing. **Loading a Sound into a part** (Load into part, New part from sound, Update
-from library) is editing, and replaces the part's chain at once, cutting its notes and tails.
+**Scene and Performance changes** are seamless, and so is **loading a Sound into a part** (Load
+into part, Update from library) since 2026-12-24, by
+[RFC 0007's chain management](0007-effect-contexts.md#automatic-sound-to-chain-management). From
+2026-10-31 until then a Sound's load cut the part's notes and tails, as editing. Saying before a
+load that it cannot be seamless is step 5's, not built.
 
 What the engine has for it, tested in `note-routing`:
 
@@ -621,6 +626,14 @@ notice. `control-parts` checks a held note
 through the change, an edit to the new Performance leaving the old one ringing, a new note
 reaching only the new one and the old one going; `control-performance` checks a held note
 through the change and, once it has rung out, output identical to a fresh load.
+
+**The wheels stay where they are** (2026-12-24, #866): a new Performance takes pitch bend and CC 1, 2, 4, 11 and 65 at their
+present positions, as a hardware keyboard does. A plugin it loads is sent them at the start of its first block; one it keeps
+holds them, or is sent their rest where its new part does not take that control; a hardware output's instrument the same. So a
+kept and a fresh plugin agree, and a worker's restart replays nothing the present Performance did not send. With several devices
+on a channel the one moved last counts, and a device unplugged hands back to the one before it, or to the rest. After a panic,
+which resets every plugin, all are at rest until moved. Channel and key pressure are not kept: they go to the notes sounding.
+`switch_wheels.rs` checks it by the pitch each plugin plays.
 
 Measured 2026-11-01 (`control-setlist-change`, Release, Apple Silicon, in-process plugins): two
 Performances of eight parts each (four Samplers with their own 16 MiB sample, four Basic Synths,

@@ -35,6 +35,7 @@ fn navigation(n: link::Navigation) -> Navigation {
         link::Action::Apps => NavigationAction::Apps,
         link::Action::Number => NavigationAction::Number,
         link::Action::Bank => NavigationAction::Bank,
+        link::Action::Library => NavigationAction::Library,
     };
     Navigation { action, pane: n.pane, steps: n.steps }
 }

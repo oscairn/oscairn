@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! The CLAP host in Rust, with the behavior of the C++ host it replaced (kick::clap::Host, deleted), which tests/vectors_replay.rs
-//! replays from recorded vectors through the rust_clap_* functions below.
+//! The CLAP host in Rust, with the behavior of the C++ host it replaced (kick::clap::Host, deleted).
 
 /// `eprintln!` for every crate the engine is made of (`#[macro_use(eprintln)]` in each): std's panics once the log reader its stderr
 /// is a pipe to (RFC 0038) is gone, and the engine plays on then.
@@ -24,6 +23,8 @@ pub mod plugin_discovery;
 pub mod services;
 mod more;
 mod queue;
+#[cfg(target_os = "linux")]
+mod sandbox;
 /// StateFiles.h's bundle, published whole, and std::filesystem's error text, for the control layer's saves too.
 pub mod state;
 mod window;
@@ -35,6 +36,7 @@ pub use instance::{general, note_plugin_load, plugin_instances_loaded, precise, 
 /// For Rust callers of Instance: the asset table a plugin resolves through, and the failure kind that is a bad argument.
 pub use bindings::{oscairn_clap_assets, oscairn_clap_statistics, OSCAIRN_CLAP_INVALID_ARGUMENT as INVALID_ARGUMENT};
 /// The window events of a process with no event loop of its own, on its main thread (kick::clap::runWindowEvents).
+pub use library::NOT_LOADED;
 pub use window::run_events as run_window_events;
 use host::*;
 use std::cell::RefCell;
@@ -127,7 +129,7 @@ fn load(s: H, path: &str, id: &CStr, rate: f64, frames: u32) -> bool {
     s.failed.store(true, SeqCst);
     false
 }
-/// The vectors' view of the host (tests/vectors_replay.rs, tests/hardware_plugin.rs), one table: `fn` takes a live host first (made an H here), `raw fn` its arguments as given.
+/// The host as C functions (tests/hardware_plugin.rs), one table: `fn` takes a live host first (made an H here), `raw fn` its arguments as given.
 macro_rules! exports {
     () => {};
     (fn $name:ident($h:ident $(, $a:ident: $t:ty)*) -> $r:ty $body:block $($rest:tt)*) => {

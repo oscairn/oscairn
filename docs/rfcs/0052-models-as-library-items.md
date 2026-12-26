@@ -52,8 +52,9 @@ a local model can take with this text as its brief; **judgment** marks one that 
 - [x] 5. **Export collectors** (judgment: the largest piece, two layers' archive code). Exports carry
       the model items their Performances and Sounds name, with their types and licenses
       ([below](#exports-and-imports)); an install of such an archive lists what it lacks as
-      `missingItems`. C++ `core/control/src/performance.cpp` and `library.cpp`, Rust
-      `core/control/rust/src/session/export.rs` and `assets.rs`. Tests: `control-archives` (export, then
+      `missingItems`. Built in
+      `core/control/rust/src/session/export.rs` and `assets.rs` (and in the C++ `performance.cpp` and
+      `library.cpp`, until RFC 0049's step 5 deleted them). Tests: `core/control/rust/tests/archives.rs` (export, then
       install on a second home with and without the model), `docs/library-archive.md`.
 - [x] 6. **Catalog lookup by hash** (judgment for the index; the request is bounded). The index's
       library parts gain `typed` ([below](#the-catalog-lookup-by-hash)), written and checked by
@@ -85,7 +86,7 @@ a local model can take with this text as its brief; **judgment** marks one that 
       export and reload that keeps the map. `versions.move` of a fixture version that drops a picker. Docs:
       `docs/control-protocol.md`. Needs slices 1 and 9.
 - [x] 11. **The `item-picker` element and its check** (bounded). `docs/layout-file.schema.json`,
-      `layout.cpp`, `oscairn_layout`, `docs/layout-file.md`, the shared cases in `files.txt` and
+      `core/layout/rust` (`oscairn_layout`), `docs/layout-file.md`, the shared cases in `files.txt` and
       `layout_docs.py`; `oscairn-plugin-check`'s package type rule, its extension check and its `set_item`
       call ([below](#what-the-layout-check-refuses)), with a refused-package case for each.
 - [ ] 12. **The device's picker** (judgment: UI and the frame budget). The element and the Library's pick
@@ -102,13 +103,13 @@ a local model can take with this text as its brief; **judgment** marks one that 
       validation by type rules; no builds and no plugin-check; one release per package by tag prefix
       and one manifest per release; the index accepting several packages of one source repository.
       Tests: an import of a model package beside a plugin package of the same repository.
-- [x] 14. **The readers accept dormant items** (judgment: hostile input, both layers). `Package4.cpp` and
+- [x] 14. **The readers accept dormant items** (judgment: hostile input, both layers). The C++ `Package4.cpp` (deleted in RFC 0049's step 5) and
       the Rust reader accept a library part file of a type not installed, under the size, count and
       path limits ([above](#model-packages)); `modelsFor` read and checked as a well formed ID. Corpus
       cases: an unknown type within limits, and each limit exceeded.
 - [x] 15. **Install-time warning and link** (bounded). The approval shows the not-installed warning
       with the link when a trusted repository has the plugin's package; the install is never refused or
-      extended for it. Both layers, `packages.cpp` and the Rust package code.
+      extended for it. Both layers, the C++ `packages.cpp` and the Rust package code.
 - [x] 16. **Activation when the type arrives** (judgment: library index and read-only state). Dormant items
       are listed grayed and read-only, absent from pickers, and work with no reinstall once the
       declaring package is installed; removing that package makes them dormant again.
@@ -150,9 +151,9 @@ packages still declare none; models never ship in `assets` parts.
 A model type's ID is `<package ID>.<kind>`, where `<kind>` is one lowercase word (letters, digits and
 `-`) naming one model in the singular; for an effect's models it is `<effect>-model`. Its document
 `format` is the type ID, its folder suffix `.o` plus the kind, its folder the plural in capitals.
-The suffix is a dot and a lowercase word of at most 16 characters, dot included: both readers refuse
+The suffix is a dot and a lowercase word of at most 16 characters, dot included: both readers (the C++ one is deleted since) refuse
 any other (`t.suffix.len() < 2 || t.suffix.len() > 16` in `core/control/rust/src/files/item_types.rs`,
-`t.suffix.size() < 2 || t.suffix.size() > 16` in `core/control/src/item_types.cpp`), so a kind is at
+`t.suffix.size() < 2 || t.suffix.size() > 16` in the C++ `item_types.cpp`), so a kind is at
 most 14 characters. The first two:
 
 | Type ID | Declared by | `recognize` | `folder` |
@@ -226,7 +227,7 @@ never fetches the plugin's package and is never refused for lacking it.
 - The items install anyway and stay **dormant**: read-only and of an unknown type, as RFC 0023's
   orphaned-type items are. When the package declaring the type is installed later, they work with no
   reinstall; the order of the two installs does not matter.
-- So both readers (`Package4.cpp` and the Rust reader) accept a library part file in a folder of a type
+- So both readers (the C++ `Package4.cpp` and the Rust reader) accepted a library part file in a folder of a type
   not installed yet. Limits that still apply to such an item: the part's total size and file count as
   for any part, the item count per part, the path rules (no `..`, absolute path, backslash, duplicate
   or reserved name, depth), and the size of each file. An item whose document does not parse, or whose
@@ -599,8 +600,8 @@ lists models as at any load; a model missing there is reported and does not fail
 ## Removing a model
 
 `packages.removal`, `packages.removePart` and `library.delete` name the saved Performances and Sounds
-whose `dependencies.items` the removed items satisfy at steps 1 or 2, as a warning. Nothing is refused:
-those Performances then play by the load rule, and say so.
+whose `dependencies.items` the removed items satisfy at steps 1 or 2, as a warning; not those removed with
+them. Nothing is refused: those Performances then play by the load rule, and say so.
 
 ## Ruled out
 

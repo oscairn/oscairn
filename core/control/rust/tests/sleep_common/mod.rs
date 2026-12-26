@@ -202,7 +202,7 @@ pub fn run(mode: &str) -> Res {
     // The beat and harmony wake no plugin asleep: the follower, asleep after every block, is not called for the beat alone (its
     // outputs silence), and the transport starting wakes it with the free-running beat's position at that block.
     {
-        fixture_env("FOLLOWER_SLEEPS", Some("1")); // the worker inherits it
+        fixture_env("OSCAIRN_FOLLOWER_SLEEPS", Some("1")); // the worker inherits it
         let mut node = Node::new(&follower, "org.oscairn.test.follower", false)?;
         node.g.transport.set_playing(false);
         let block = |node: &mut Node| node.block(&[]).0;
@@ -222,7 +222,7 @@ pub fn run(mode: &str) -> Res {
         assert_eq!(block(&mut node).0, 1, "the transport starting wakes it");
         let heard = node.g.audio.audio_output(node.n, 2, FRAMES as u32).map_or(f32::NAN, |o| o[0]);
         assert!((f64::from(heard) - beat_at).abs() < 1e-3, "with the free-running beat's position: {heard} against {beat_at}");
-        fixture_env("FOLLOWER_SLEEPS", None);
+        fixture_env("OSCAIRN_FOLLOWER_SLEEPS", None);
     }
     // The policy's own case (disabled): the instrument's note connection off (draining, as a part a scene switches off), so no note
     // can reach it; it rests. Turned back on, with a note in that very block: called on it, and it sounds.

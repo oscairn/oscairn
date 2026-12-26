@@ -1,0 +1,8 @@
+# As release.txt, for the address sanitizer: engine-core-cargo from CI's runs 51811873243 and 51831356787 (2026-12-25), the mean. The control-rust
+# ones are estimates: control-rust's 911 and 1209 s there, as one test, split as in a Linux container. Refresh them from a CI log.
+control-rust 433
+control-rust-long 232
+control-rust-slow 131
+control-rust-socket 60
+control-rust-switch 264
+engine-core-cargo 169

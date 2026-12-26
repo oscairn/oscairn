@@ -1,15 +1,17 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Backup and restore of the user's own data (RFC 0038, "Backup and restore"; docs/library-archive.md, "Backups"): the
 //! library, samples, takes, settings and app data as files named by hash in the package container (container.rs, its folder
-//! form), and the signing keys sealed with a passphrase (secrets.rs). Installed packages are listed, not copied: code comes
-//! back only through an install, which checks who signed it. A backup is as untrusted as any file: every path must be one a
-//! backup holds (`kind`), every byte is checked against its hash before anything here changes, and nothing panics.
+//! form), and the signing keys sealed with a passphrase (secrets.rs), or all of it (sealed.rs). Installed packages are listed,
+//! not copied: code comes back only through an install, which checks who signed it. A backup is as untrusted as any file:
+//! every path must be one a backup holds (`kind`), every byte is checked against its hash before anything here changes, and
+//! nothing panics.
 //!
 //! A restore is staged whole in `<data>/.restore` (restore.rs) and moved into place by the engine's next start, before it
 //! opens anything (apply.rs), so a failure or a power cut on the way leaves what is here untouched or finishes the move.
 pub mod apply;
 pub mod jobs;
 mod restore;
+mod sealed;
 mod secrets;
 #[cfg(test)]
 mod tests;
@@ -18,6 +20,7 @@ pub use restore::{describe, stage};
 
 use crate::rules::{plain_id, safe_path};
 use crate::{is_sha256, sha256};
+use sealed::Key;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::collections::HashSet;
@@ -29,8 +32,10 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 #[derive(Debug)]
 pub enum Error {
     Canceled,
-    /// The passphrase does not open the backup's secrets.
+    /// The passphrase does not open the backup, or its secrets.
     Passphrase,
+    /// The whole backup is encrypted, and no passphrase was given.
+    Encrypted,
     Failed(String),
 }
 
@@ -53,7 +58,8 @@ impl std::fmt::Display for Error {
     fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
         match self {
             Error::Canceled => f.write_str("canceled"),
-            Error::Passphrase => f.write_str("the passphrase does not open this backup's signing keys"),
+            Error::Passphrase => f.write_str("the passphrase does not open this backup"),
+            Error::Encrypted => f.write_str("this backup is encrypted: it opens with the passphrase it was made with"),
             Error::Failed(why) => f.write_str(why),
         }
     }
@@ -112,8 +118,10 @@ const CONFIG_SETTINGS: [&str; 14] = [
 const MERGED_SETTINGS: [(&str, &str); 3] = [("user.json", "library/user.json"), ("trust.json", "trust.json"), ("repositories.json", "repositories.json")];
 /// Settings that fit only the model they were made on (RFC 0038, "Restoring").
 const MODEL_SETTINGS: [&str; 6] = ["audio.json", "controller-profiles.json", "controllers.json", "measurements.json", "scene-select", "top-bar.json"];
+/// The packages a restored backup names and this device lacks, in the data folder until each is installed or they are forgotten.
+const WANTED: &str = "restored-packages.json";
 /// What the data folder holds that a backup leaves out, known to be caches, logs or what packages installed.
-const LEFT_OUT: [&str; 16] = [
+const LEFT_OUT: [&str; 17] = [
     "AppOwners",
     "Apps",
     "AssetLibraries",
@@ -129,6 +137,7 @@ const LEFT_OUT: [&str; 16] = [
     "packages.json",
     "parameter-revision",
     "preinstalled.json",
+    WANTED,
     "widget-checks.json",
 ];
 
@@ -368,6 +377,38 @@ fn packages(home: &Path) -> Vec<Value> {
     out
 }
 
+/// Those of `named`, a backup's or `WANTED`'s, that are not installed here, at most 300, as untrusted as the backup was. An
+/// address too long to be one is left empty: no known source.
+fn missing(home: &Path, named: &Value) -> Vec<Value> {
+    let here: HashSet<String> = packages(home).iter().map(|p| text(p, "id")).collect();
+    let mut seen = HashSet::new();
+    list(named, "packages")
+        .filter(|p| {
+            let id = text(p, "id");
+            plain_id(&id) && !here.contains(&id) && seen.insert(id)
+        })
+        .take(300)
+        .map(|p| {
+            let repository = Some(text(p, "repository")).filter(|r| r.len() <= 1000 && !r.chars().any(char::is_control)).unwrap_or_default();
+            json!({"id": text(p, "id"), "name": clipped(&text(p, "name")), "version": clipped(&text(p, "version")), "repository": repository})
+        })
+        .collect()
+}
+
+/// The packages the last restore named and this device still lacks: `{packages}`. One installed since is forgotten, so
+/// removing it later does not bring it back; all are when `forget`.
+fn wanted(home: &Path, forget: bool) -> Result<Value> {
+    let file = home.join(WANTED);
+    let Some(kept) = read_json(&file, MAX_SETTING) else { return Ok(json!({"packages": []})) };
+    let left = json!({"packages": if forget { Vec::new() } else { missing(home, &kept) }});
+    if list(&left, "packages").next().is_none() {
+        fs::remove_file(&file).map_err(io(&file))?;
+    } else if left != kept {
+        write_atomically(&file, left.to_string().as_bytes())?;
+    }
+    Ok(left)
+}
+
 /// Reads `from` whole through `each`; its SHA-256 and size.
 fn hashed(from: &Path, mut each: impl FnMut(&[u8]) -> Result<()>) -> Result<(String, u64)> {
     let mut file = fs::File::open(from).map_err(io(from))?;
@@ -409,34 +450,60 @@ fn new_blob(folder: &Path, sha256: &str) -> Result<PathBuf> {
     Ok(path)
 }
 
+/// The name of the blob with these contents: their hash, or what an encrypted backup's key makes of it.
+fn blob_name(key: Option<&Key>, sha256: &str) -> String {
+    key.map_or_else(|| sha256.to_owned(), |k| k.name(sha256))
+}
+
 /// `bytes` as a blob of the backup.
-fn put_bytes(folder: &Path, bytes: &[u8]) -> Result<Value> {
+fn put_bytes(folder: &Path, key: Option<&Key>, bytes: &[u8]) -> Result<Value> {
     let sha = sha256(bytes);
-    write_atomically(&new_blob(folder, &sha)?, bytes)?;
+    let to = new_blob(folder, &blob_name(key, &sha))?;
+    match key {
+        None => write_atomically(&to, bytes)?,
+        Some(key) => {
+            let (mut sealer, mut sealed) = (key.sealer(&sha), Vec::new());
+            sealer.write(bytes, &mut sealed).and_then(|()| sealer.finish(&mut sealed)).map_err(io(&to))?;
+            write_atomically(&to, &sealed)?;
+        }
+    }
     Ok(json!({"sha256": sha, "size": bytes.len()}))
 }
 
 /// A file as a blob, written only when the backup does not hold it yet. One changed while it is read is read again.
 /// shortcut: a blob is one file, so a FAT32 drive refuses one over 4 GiB; chunk them as write.rs does if takes grow so long.
-fn put_file(folder: &Path, from: &Path, progress: &Progress, written: &mut u64) -> Result<(String, u64)> {
+fn put_file(folder: &Path, key: Option<&Key>, from: &Path, progress: &Progress, written: &mut u64) -> Result<(String, u64)> {
     let before = progress.done.load(Ordering::Relaxed);
     for _ in 0..3 {
         progress.done.store(before, Ordering::Relaxed);
         let (sha, size) = hashed(from, |bytes| progress.step(bytes.len()))?;
-        let to = new_blob(folder, &sha)?;
+        let to = new_blob(folder, &blob_name(key, &sha))?;
+        let held = if key.is_some() { sealed::sealed_size(size) } else { size };
         // The drive's copy may have gone bad since: it is read again, as its size alone says nothing.
-        let wanted = |_: &[u8]| if progress.cancel.load(Ordering::Relaxed) { Err(Error::Canceled) } else { Ok(()) };
-        if fs::symlink_metadata(&to).is_ok_and(|m| m.is_file() && m.len() == size) && hashed(&to, wanted).is_ok_and(|(held, _)| held == sha) {
+        let wanted = |_: &[u8]| if progress.cancel.load(Ordering::Relaxed) { Err(crate::Error::Other(String::new())) } else { Ok(()) };
+        let good = |to: &Path| match key {
+            Some(key) => key.open(to, &sha, size, wanted).is_ok(),
+            None => hashed(to, |bytes| Ok(wanted(bytes)?)).is_ok_and(|(held, _)| held == sha),
+        };
+        if fs::symlink_metadata(&to).is_ok_and(|m| m.is_file() && m.len() == held) && good(&to) {
             return Ok((sha, size));
         }
         let partial = to.with_file_name(".partial");
         let mut out = create_new(&partial).map_err(io(&partial))?;
+        let mut sealer = key.map(|k| k.sealer(&sha));
         let copied = hashed(from, |bytes| {
             if progress.cancel.load(Ordering::Relaxed) {
                 return Err(Error::Canceled);
             }
-            out.write_all(bytes).map_err(io(&partial))
+            match &mut sealer {
+                Some(s) => s.write(bytes, &mut out),
+                None => out.write_all(bytes),
+            }
+            .map_err(io(&partial))
         })?;
+        if let Some(s) = sealer {
+            s.finish(&mut out).map_err(io(&partial))?;
+        }
         sync_file(&out).map_err(io(&partial))?;
         drop(out);
         if copied.0 == sha {
@@ -461,6 +528,8 @@ pub struct Request<'a> {
     pub profile: &'a str,
     /// With one, the signing keys go in, sealed with it.
     pub passphrase: Option<&'a str>,
+    /// Everything is sealed with the passphrase, not the signing keys alone.
+    pub encrypt: bool,
 }
 
 /// Writes the backup: `{folder,files,bytes,written,keys,leftOut,packages}`. Its manifest is replaced last, whole, so an
@@ -473,6 +542,14 @@ pub fn write(r: &Request, progress: &Progress) -> Result<Value> {
     }
     let chosen = r.folder.to_owned();
     let update = is_backup(&chosen);
+    let earlier = if update { restore::sealed_in(&chosen)? } else { None };
+    // Before anything is written: a drive that holds an encrypted backup never gets the same in the open.
+    let key = match (r.encrypt, earlier) {
+        (false, None) => None,
+        (false, Some(_)) => return Err(Error::Failed("the backup in this folder is encrypted: encrypt this one too, or choose another folder".into())),
+        (true, None) => Some(Key::random()?),
+        (true, Some(sealed)) => Some(restore::unseal(r.passphrase.unwrap_or_default(), &sealed)?.0),
+    };
     let folder = if update {
         chosen
     } else {
@@ -481,14 +558,14 @@ pub fn write(r: &Request, progress: &Progress) -> Result<Value> {
         fs::create_dir(&folder).map_err(io(&folder))?;
         folder
     };
-    let result = fill(r, &folder, progress);
+    let result = fill(r, &folder, key.as_ref(), progress);
     if result.is_err() && !update {
         let _ = fs::remove_dir_all(&folder); // made above, and holding no whole backup
     }
     result
 }
 
-fn fill(r: &Request, folder: &Path, progress: &Progress) -> Result<Value> {
+fn fill(r: &Request, folder: &Path, key: Option<&Key>, progress: &Progress) -> Result<Value> {
     let Collected { files, left_out } = collect(r.home, r.config)?;
     if files.len() > MAX_FILES {
         return Err(Error::Failed(format!("more than {MAX_FILES} files to back up")));
@@ -497,12 +574,12 @@ fn fill(r: &Request, folder: &Path, progress: &Progress) -> Result<Value> {
     progress.total.store(bytes, Ordering::Relaxed);
     let (mut listing, mut written, mut kept) = (String::new(), 0, HashSet::new());
     for f in &files {
-        let (sha, size) = put_file(folder, &f.from, progress, &mut written)?;
+        let (sha, size) = put_file(folder, key, &f.from, progress, &mut written)?;
         listing += &format!("{sha} {size} {}\n", f.path);
-        kept.insert(sha);
+        kept.insert(blob_name(key, &sha));
     }
-    let listed = put_bytes(folder, listing.as_bytes())?;
-    kept.insert(text(&listed, "sha256"));
+    let listed = put_bytes(folder, key, listing.as_bytes())?;
+    kept.insert(blob_name(key, &text(&listed, "sha256")));
     let mut manifest = json!({
         "format": FORMAT, "version": 1, "profile": r.profile, "platform": crate::rules::platform(), "files": listed, "packages": packages(r.home), "leftOut": left_out,
     });
@@ -510,15 +587,21 @@ fn fill(r: &Request, folder: &Path, progress: &Progress) -> Result<Value> {
     if let Some(passphrase) = r.passphrase {
         let found = signing_keys(r.home)?;
         keys = found.len();
-        let sealed = put_bytes(folder, &secrets::seal(passphrase, json!({"keys": found}).to_string().into_bytes())?)?;
-        kept.insert(text(&sealed, "sha256"));
+        let sealed = put_bytes(folder, key, &secrets::seal(passphrase, json!({"keys": found}).to_string().into_bytes())?)?;
+        kept.insert(blob_name(key, &text(&sealed, "sha256")));
         if let Some(m) = manifest.as_object_mut() {
             m.insert("secrets".into(), sealed);
         }
     }
-    let out = manifest.to_string();
+    let mut out = manifest.to_string();
     if out.len() > MAX_MANIFEST {
         return Err(Error::Failed("too many packages to list in a backup".into()));
+    }
+    if let Some(key) = key {
+        let contents = json!({"key": key.hex(), "manifest": manifest}).to_string().into_bytes();
+        let sealed = put_bytes(folder, None, &secrets::seal(r.passphrase.unwrap_or_default(), contents)?)?;
+        kept.insert(text(&sealed, "sha256"));
+        out = json!({"format": FORMAT, "version": 1, "sealed": sealed}).to_string();
     }
     sync_all();
     write_atomically(&folder.join("library.json"), out.as_bytes())?;

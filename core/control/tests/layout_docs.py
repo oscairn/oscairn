@@ -29,6 +29,12 @@ for line in table.splitlines():
 schema_elements = set(schema['$defs']['element']['properties']['element']['enum'])
 assert named == schema_elements, f'docs name {sorted(named)}, the schema {sorted(schema_elements)}'
 
+# The Pages section names every field a page has, at each level.
+pages_doc = doc.split('### Pages', 1)[1].split('###', 1)[0]
+for level in ('page', 'page2', 'page3'):
+    for field in schema['$defs'][level]['properties']:
+        assert f'`{field}`' in pages_doc, f'docs/layout-file.md "Pages" does not name the {level} field {field}'
+
 try:
     import jsonschema
 except ImportError:
@@ -85,6 +91,22 @@ for bad in (
         {**picker, 'parameter': {'id': 1}}, {**picker, 'fallback': {'element': 'label'}}):
     assert refused(picker_file(bad)), bad
 
+# The patch jack and the LED (#906): a whole-number parameter, groups in ascending order and a table's rows are the check's.
+place = {'x': 0, 'y': 0, 'w': 4, 'h': 1}
+jack = {'element': 'patch-jack', 'label': 'Cutoff 1 In', 'parameter': {'id': 1}, 'place': place,
+        'groups': [{'label': 'LFO', 'first': 1}, {'label': 'Envelopes', 'first': 3}]}
+led = {'element': 'led', 'label': 'LFO', 'feed': 'lfo', 'place': place}
+for good in (jack, {**jack, 'dead': 1}, led, {'element': 'patch-jack', 'parameter': {'id': 1}},
+             {'element': 'detail', 'from': 't', 'elements': [jack]}):
+    assert refused(picker_file(good)) == [], refused(picker_file(good))
+for bad in ({'element': 'patch-jack'}, {**jack, 'groups': []}, {**jack, 'groups': [{'label': '', 'first': 1}]},
+            {**jack, 'groups': [{'label': 'LFO'}]}, {**jack, 'groups': [{'label': 'LFO', 'first': 1.5}]},
+            {**jack, 'dead': 1.5}, {**jack, 'dead': 1, 'element': 'list'},
+            {**jack, 'icon': 'edit'}, {**jack, 'element': 'list'}, {**jack, 'feed': 'lfo'},
+            {'element': 'led', 'feed': 'lfo'}, {'element': 'led', 'place': place}, {**led, 'feed': ''},
+            {**led, 'parameter': {'id': 1}}, {'element': 'detail', 'from': 't', 'elements': [led]}):
+    assert refused(picker_file(bad)), bad
+
 # Nested pages and the tabs block (RFC 0051 step 3, format version 2): three levels with their own placements validate;
 # a placement outside the five, a fourth level, a page with both elements and pages, a fourth level of tabs, and either
 # in a version 1 file do not.
@@ -101,11 +123,11 @@ assert refused({**nested, 'version': 1, 'pages': [leaf]}), 'a version 1 file wit
 assert refused({**base, 'pages': [{'id': 'a', 'pages': [leaf]}]}), 'a version 1 file with nested pages is refused'
 assert refused({**base, 'version': 3, 'pages': [leaf]}), 'version 3 is refused'
 
-# The widget and selection elements (RFC 0051, format version 2, #625, #716): the schema accepts and refuses exactly what
-# the check does, on the check's own cases (core/control/tests/files_vectors.cpp widgetLayout, widgetCases,
-# selectionLayout and selectionCases, whose answers files.txt records and oscairn_layout gives again,
-# core/control/rust/tests/files_vectors.rs), but for what only the check can know (a reference resolving, {i} bound, a
-# place fitting the grid, a whole-number parameter, an id given twice or naming what the page lacks, a table's rows).
+# The widget and selection elements (RFC 0051, format version 2, #625, #716) and the item picker: the schema accepts and
+# refuses exactly what the check does, on fixtures/layout-cases.jsonl, a layout and the check's words (empty: accepted) a
+# line, which core/control/rust/tests/layout_check.rs holds the check to. What only the check can know (a reference
+# resolving, {i} bound, a place fitting the grid, a whole-number parameter, an id given twice or naming what the page
+# lacks, a table's rows) is not among them.
 class KeyTwice(ValueError):
     pass
 
@@ -117,26 +139,20 @@ def once(pairs):
     return dict(pairs)
 
 
-needs_parameters = ('resolves to no parameter', 'uses {i}', "does not fit the screen's grid", 'needs a whole-number parameter', 'matches ',
-                    'points to no', 'uses id', 'is not a row of table', 'not stepped')
 compared = 0
-for line in (root / 'core/control/tests/vectors/files.txt').read_text(encoding='utf-8').splitlines():
+for line in (root / 'core/control/tests/fixtures/layout-cases.jsonl').read_text(encoding='utf-8').splitlines():
     case = json.loads(line)
-    text = case.get('in', '')
-    if case.get('op') != 'layout' and case.get('seed') not in ('layout-widget', 'layout-selection', 'layout-item-picker') or ('"element":"widget"' not in text and '"element":"selection"' not in text and '"element":"item-picker"' not in text):
-        continue
-    if any(n in case.get('out', '') for n in needs_parameters):
-        continue
+    text = case['layout']
     try:
         layout = json.loads(text, object_pairs_hook=once)
     except KeyTwice:
         layout = None  # refused as the check refuses it (#722): a schema validator reads one value of a key given twice
     except ValueError:
         continue
-    check_refuses = case.get('out', '') != '' if case.get('op') else False
+    check_refuses = case['refused'] != ''
     schema_refuses = layout is None or bool(refused(layout))
     assert schema_refuses == check_refuses, f'the schema {"refuses" if schema_refuses else "accepts"} what the check ' \
-        f'{"refuses" if check_refuses else "accepts"} ({case.get("out")!r}): {text[:300]} {refused(layout)[:2]}'
+        f'{"refuses" if check_refuses else "accepts"} ({case["refused"]!r}): {text[:300]} {refused(layout)[:2]}'
     compared += 1
 assert compared > 60, f'only {compared} widget cases compared'
 
@@ -166,5 +182,15 @@ assert refused({**base, 'pages': [own]}), 'a version 1 page with knobs is refuse
 assert refused({**v2, 'pages': [{'id': 'a', 'pages': [leaf], 'knobs': own['knobs']}]}), 'knobs on a page of pages are refused'
 for bad in ([], own['knobs'] * 33, [{'label': 'Key'}], [{**own['knobs'][0], 'at': 1}]):
     assert refused({**v2, 'pages': [{**leaf, 'knobs': bad}]}), bad
+
+# A page titled by its first parameter's module (#909): at every level, in either version, true or false.
+titled = {**leaf, 'titleFromModule': True}
+assert refused({**base, 'pages': [titled]}) == [], refused({**base, 'pages': [titled]})
+deep = {**v2, 'pages': [{'id': 'a', 'titleFromModule': True, 'pages': [{'id': 'b', 'titleFromModule': False, 'pages': [titled]}]}]}
+assert refused(deep) == [], refused(deep)
+for bad in (1, 'true', None):
+    for pages in ([{**leaf, 'titleFromModule': bad}], [{'id': 'a', 'pages': [{**leaf, 'titleFromModule': bad}]}],
+                  [{'id': 'a', 'pages': [{'id': 'b', 'pages': [{**leaf, 'titleFromModule': bad}]}]}]):
+        assert refused({**v2, 'pages': pages}), f'titleFromModule {bad!r} is refused'
 
 print('PASSED')

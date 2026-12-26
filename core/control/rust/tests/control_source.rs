@@ -826,3 +826,81 @@ fn a_recorded_part_has_the_lanes_fades() -> Res {
     assert!(a.len() > 100_000 && a.iter().any(|v| *v != 0) && a == b, "{} and {} bytes, first apart at {:?}", a.len(), b.len(), a.iter().zip(b).position(|(x, y)| x != y));
     Ok(())
 }
+
+/// A synth through a level follower to Main, whose lane drives a control over the synth's own gain.
+fn followed(level: &str, fixture: &str, frames: usize) -> Res<(Rig, [u32; 2], u32)> {
+    let mut s = two_outputs(frames)?;
+    let (a, l) = (s.add("a", fixture, "")?, s.add("level", level, "")?);
+    s.connect_notes(GRAPH_INPUT, a)?;
+    s.connect_route(&Connection { from: (a, 0, 0), to: (l, 0, 0), channels: 1, gain: 1.0, live: [0; 4] })?;
+    wire(&mut s, l, 0, 0)?;
+    let control = s.add_macro("Follow", 0)?;
+    s.set_macro_targets(control, &[gain_of(a, 0.1, 0.7, false)])?;
+    s.commit()?;
+    Ok((s, [a, l], control))
+}
+/// Issue 890: a lane moves the plugin whose sound it follows, 512 samples late, whatever the blocks and wherever the plugins
+/// run, through a change of plan too: from its 0.5 the gain becomes 0.1 and 0.6 of what it was at the follower's point 512
+/// samples before. Nothing is allocated, and a longer block, or a loop of sound, is refused.
+#[test]
+fn a_follower_moves_the_synth_it_follows() -> Res {
+    const LATE: usize = 512;
+    let Some([level, fixture]) = fixtures(["OSCAIRN_TEST_LEVEL", "OSCAIRN_TEST_FIXTURE_V1"]) else { return Ok(()) };
+    let home = begin("source-follower")?;
+    let follows = |take: &Take, from: f64, what: &str| {
+        let mut expected = vec![from; LATE];
+        for i in LATE..take.end() {
+            let point = expected.get((i - LATE) / 32 * 32).copied().unwrap_or(f64::NAN);
+            expected.push(0.1 + 0.6 * point);
+        }
+        for (i, &e) in expected.iter().enumerate().skip(take.start) {
+            assert!(near(take.at(0, i), e), "{what}: sample {i} is {}, not {e}", take.at(0, i));
+        }
+    };
+    let down = [Event::midi(0x90, 60, 100, 0)];
+    for (name, worker, hosts) in placements() {
+        place(&worker, hosts);
+        for block in [512, 256, 100, 37] {
+            let (mut s, [_, l], control) = followed(&level, &fixture, 512)?;
+            s.set_macro_source(control, l, 0)?;
+            s.commit()?;
+            let mut take = Take { start: 0, out: Default::default() };
+            for i in 0..8 * LATE / block {
+                if i % 5 == 3 {
+                    s.commit()?; // a plan in place of the last, points on their way
+                }
+                s.service()?;
+                let mut out = [(); 4].map(|()| vec![0f32; block]);
+                let outs = out.each_mut().map(|o| o.as_mut_ptr());
+                assert!(forbid_allocation(|| s.audio.process_with(&[], &outs, block as u32, if i == 0 { &down } else { &[] }, &[], &[])));
+                take.out.iter_mut().zip([0, 2, 1, 3]).for_each(|(whole, o)| whole.extend(out.get(o).into_iter().flatten()));
+            }
+            follows(&take, 0.5, &format!("{name}, blocks of {block}"));
+            assert_eq!(s.session_status().graph_event_drops, 0);
+        }
+    }
+    place("", 0);
+
+    // Saved and loaded. The lane taken away, no point on its way arrives any more.
+    let (mut s, [a, l], control) = followed(&level, &fixture, 512)?;
+    s.set_macro_source(control, l, 0)?;
+    s.commit()?;
+    let saved = home.path("follower");
+    s.save_performance(&saved)?;
+    let mut t = two_outputs(512)?;
+    t.load_performance(&saved, false)?;
+    follows(&render(&mut t, 128, &mut 0, 0.1, true)?, 0.1, "loaded, the control at 0");
+    render(&mut s, 128, &mut 0, 0.1, true)?;
+    s.set_macro_source(control, 0, 0)?;
+    s.set_parameter(a, GAIN, 0.9)?;
+    s.commit()?;
+    let take = render(&mut s, 128, &mut 0, 0.1, false)?;
+    assert!((128..take.end()).all(|i| near(take.at(0, i), 0.9)), "the gain set stays");
+
+    // Sound fed back is refused as ever, and so is the lane where a block may be longer than the delay.
+    let back = Connection { from: (l, 0, 0), to: (l, 0, 0), channels: 2, gain: 1.0, live: [0; 4] };
+    assert!(s.connect_route(&back).and_then(|()| s.commit()).is_err());
+    let (mut long, [_, l], control) = followed(&level, &fixture, 1024)?;
+    assert!(long.set_macro_source(control, l, 0).is_err());
+    Ok(())
+}

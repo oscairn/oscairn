@@ -12,7 +12,7 @@ use super::parts::{check_name, check_room};
 use super::scenes::{PartState, Scene, SceneCurve, MIX, MUTES, PARAMETERS};
 use super::{Part, Session, MASTER_SLOTS, SPLIT_MARK};
 use clap_sys::ext::params::{CLAP_PARAM_IS_MODULATABLE, CLAP_PARAM_IS_READONLY, CLAP_PARAM_IS_STEPPED};
-use oscairn_engine_core::graph::{curve_shape, ControlCurve, ControlTarget, ControlTargets, Graph, Host, GAIN_MUTE, GRAPH_INPUT, GRAPH_OUTPUT};
+use oscairn_engine_core::graph::{curve_shape, hears, ControlCurve, ControlTarget, ControlTargets, Graph, Host, GAIN_MUTE, GRAPH_INPUT, GRAPH_OUTPUT};
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::atomic::Ordering::SeqCst;
 use std::sync::Weak;
@@ -1097,21 +1097,20 @@ impl Session {
     }
 
     /// Session::checkControlLoops: a lane's events go to its parameters in the same block, after it; one that reaches
-    /// its own plugin, directly or through the graph's connections and other lanes, would loop.
+    /// its own plugin, directly or through the graph's connections and other lanes, would loop. Not where that plugin hears
+    /// the one the lane moves: those events arrive late (the planner's `delayed`).
     fn check_control_loops(&self, macros: &[Macro]) -> Result<(), String> {
         let mut edges: BTreeMap<u32, BTreeSet<u32>> = BTreeMap::new();
-        for r in self.graph.audio_routes() {
-            edges.entry(r.from.0).or_default().insert(r.to.0);
-        }
-        for (from, to) in self.graph.note_connections() {
-            edges.entry(from).or_default().insert(to);
-        }
-        for m in self.graph.mappings() {
-            edges.entry(m.source).or_default().insert(m.target);
-        }
+        let audio: Vec<(u32, u32)> = self.graph.audio_routes().iter().map(|r| (r.from.0, r.to.0)).collect();
+        let notes = self.graph.note_connections();
+        let mut lanes: BTreeSet<(u32, u32)> = self.graph.mappings().iter().map(|m| (m.source, m.target)).collect();
         let flat = flatten_controls(&self.graph, macros, self.scenes.mapping, &self.scenes.list, &LaneGains::default()); // a gain's loop, or a morph's: the planner leaves it out
         for (lane, targets) in &flat {
-            edges.entry(lane.0).or_default().extend(targets.iter().filter(|t| !t.yields).map(|t| t.target));
+            lanes.extend(targets.iter().filter(|t| !t.yields).map(|t| (lane.0, t.target)));
+        }
+        lanes.retain(|&(from, to)| !(self.graph.delays_lanes() && hears(&audio, &notes, from, to)));
+        for (from, to) in audio.into_iter().chain(notes).chain(lanes) {
+            edges.entry(from).or_default().insert(to);
         }
         for lane in flat.keys() {
             let mut pending: Vec<u32> = edges.get(&lane.0).map(|e| e.iter().copied().collect()).unwrap_or_default();

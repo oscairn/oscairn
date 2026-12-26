@@ -185,7 +185,8 @@ const _: () = {
 };
 /// Where one of a step's parameter-target lanes goes (Graph::mapParamTarget, setControlTargets): the target step and
 /// parameter and its range; the target's note connection from this step that per-note lane events address (-1: none); a
-/// shared engine's context's channel (-1: none); a control (an index into the run's controls, -1: a plain mapping).
+/// shared engine's context's channel (-1: none); a control (an index into the run's controls, -1: a plain mapping); whether
+/// its events arrive run.rs's LANE_DELAY late, the target rendering before the lane's step.
 #[repr(C)]
 #[derive(Copy, Clone, PartialEq)]
 pub struct oscairn_lane_route {
@@ -198,6 +199,7 @@ pub struct oscairn_lane_route {
     pub notes: i16,
     pub channel: i16,
     pub control: i32,
+    pub delayed: bool,
 }
 #[allow(clippy::unnecessary_operation, clippy::identity_op)]
 const _: () = {
@@ -212,6 +214,7 @@ const _: () = {
     ["Offset of field: oscairn_lane_route::notes"][::core::mem::offset_of!(oscairn_lane_route, notes) - 34usize];
     ["Offset of field: oscairn_lane_route::channel"][::core::mem::offset_of!(oscairn_lane_route, channel) - 36usize];
     ["Offset of field: oscairn_lane_route::control"][::core::mem::offset_of!(oscairn_lane_route, control) - 40usize];
+    ["Offset of field: oscairn_lane_route::delayed"][::core::mem::offset_of!(oscairn_lane_route, delayed) - 44usize];
 };
 #[repr(C)]
 #[derive(Copy, Clone, PartialEq)]

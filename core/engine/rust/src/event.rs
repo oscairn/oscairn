@@ -70,6 +70,9 @@ impl Event {
     pub fn time(&self) -> u32 {
         self.u32_at(4)
     }
+    pub fn set_time(&mut self, time: u32) {
+        self.set_u32(4, time)
+    }
     pub fn space(&self) -> u16 {
         self.u16_at(8)
     }

@@ -342,6 +342,10 @@ add_subdirectory(control)
 add_library(oscairn-audio-fixture MODULE engine/tests/audio_fixture.cpp)
 target_link_libraries(oscairn-audio-fixture PRIVATE oscairn_clap_headers)
 set_target_properties(oscairn-audio-fixture PROPERTIES PREFIX "" SUFFIX ".clap")
+# A level follower whose lane moves the plugin it hears (control_source.rs).
+add_library(oscairn-level-fixture MODULE engine/tests/level_fixture.cpp)
+target_link_libraries(oscairn-level-fixture PRIVATE oscairn_clap_headers)
+set_target_properties(oscairn-level-fixture PROPERTIES PREFIX "" SUFFIX ".clap")
 # A worker writing huge sizes into the shared block: the engine keeps its own.
 oscairn_rust_worker(oscairn-size-hostile-worker oscairn_size_hostile_worker_main)
 # The logs' crate (log/rust, RFC 0038): the rings, the line, what is kept on the disk.

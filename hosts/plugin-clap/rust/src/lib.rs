@@ -52,8 +52,9 @@ use std::ptr::{null, null_mut};
 use std::sync::atomic::{AtomicBool, Ordering::*};
 use std::sync::{Arc, OnceLock};
 
-/// The most frames one core block takes: a longer host block is played in slices of it.
-const SLICE: u32 = 1024;
+/// The most frames one core block takes: a longer host block is played in slices of it. No longer than a delayed lane's delay
+/// (the engine core's LANE_DELAY), or a Performance with a follower on its own part would not open here.
+const SLICE: u32 = 512;
 /// The most transport events a block follows; past them, the last one is.
 const MAX_TRANSPORTS: usize = 32;
 /// The most a state is read to: a Performance's files with samples by reference are far smaller.

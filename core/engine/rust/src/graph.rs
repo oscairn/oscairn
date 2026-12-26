@@ -19,6 +19,7 @@ use crate::event::Event;
 use crate::math;
 use crate::notes::Notes;
 use crate::plan;
+pub use crate::plan::hears;
 pub use crate::pool::Host;
 /// Graph::MidiMessage: one message for hardware MIDI outputs, its ports the outputs' numbers, a bit each.
 pub use crate::bindings::oscairn_midi as MidiMessage;
@@ -1096,6 +1097,10 @@ impl Graph {
         self.param_targets.insert((source, lane), (target, param));
         Ok(())
     }
+    /// Whether a lane may move the plugin its own follows, late (RFC 0002): only where no block is longer than the delay.
+    pub fn delays_lanes(&self) -> bool {
+        self.max_frames <= crate::run::LANE_DELAY
+    }
     /// Graph::unmapParamTarget.
     pub fn unmap_param_target(&mut self, source: u32, lane: u32) {
         self.param_targets.remove(&(source, lane));
@@ -1444,6 +1449,7 @@ impl Graph {
         let mut input = plan::Input {
             ramped: false, // a played change keeps the nodes it reaches out of plugin groups instead (end_routes' ramping)
             worker_groups: env("OSCAIRN_WORKER_GROUPS").is_none_or(|v| v != "0"),
+            delays: self.delays_lanes(),
             worker_rest: worker_rest(),
             max_frames: self.max_frames,
             layout_inputs: self.inputs.iter().map(|p| plan::Port { id: p.id, channels: p.channels }).collect(),
@@ -1775,6 +1781,7 @@ impl Graph {
                         notes: r.notes,
                         channel: r.channel,
                         control: r.control,
+                        delayed: r.delayed,
                     })
                     .collect()
             })

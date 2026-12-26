@@ -175,6 +175,7 @@ fn random_plan(rng: &mut Xor, routes: &mut u32) -> Plan {
                 notes: -1,
                 channel: if rng.below(4) != 0 { -1 } else { 1 },
                 control: -1,
+                delayed: false,
             };
             if !p.steps[target as usize].sources.is_empty() && rng.below(2) != 0 {
                 r.notes = rng.below(p.steps[target as usize].sources.len() as u32) as i16;

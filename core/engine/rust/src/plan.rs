@@ -97,6 +97,7 @@ pub(crate) struct ControlLane {
 pub(crate) struct Input {
     pub(crate) ramped: bool,
     pub(crate) worker_groups: bool,
+    pub(crate) delays: bool, // a lane on what its plugin follows arrives late (run.rs's LANE_DELAY); else such a lane is a cycle
     pub(crate) worker_rest: u8,
     pub(crate) max_frames: u32,
     pub(crate) layout_inputs: Vec<Port>,
@@ -141,6 +142,7 @@ pub(crate) struct LaneRoute {
     pub(crate) notes: i16,
     pub(crate) channel: i16,
     pub(crate) control: i32,
+    pub(crate) delayed: bool,
 }
 pub(crate) struct Fused {
     pub(crate) source: i32,
@@ -207,6 +209,18 @@ impl Fail {
 
 type Edge = (u32, u32);
 
+/// Whether `node` hears `other`: its sound, or that of what `other`'s sound or notes reach.
+pub fn hears(audio: &[Edge], notes: &[Edge], node: u32, other: u32) -> bool {
+    let (mut pending, mut seen) = (vec![other], std::collections::BTreeSet::from([other]));
+    while let Some(id) = pending.pop() {
+        if audio.contains(&(id, node)) {
+            return true;
+        }
+        pending.extend(audio.iter().chain(notes).filter(|e| e.0 == id).map(|e| e.1).filter(|&to| seen.insert(to)));
+    }
+    false
+}
+
 pub(crate) fn plan(input: &Input, out: &mut Output) -> Result<(), Fail> {
     let nodes: BTreeMap<u32, &Node> = input.nodes.iter().map(|n| (n.id, n)).collect();
     let has = |id: u32| nodes.contains_key(&id);
@@ -228,6 +242,14 @@ pub(crate) fn plan(input: &Input, out: &mut Output) -> Result<(), Fail> {
     let mut mapping_edges: Vec<Edge> = input.mappings.iter().map(|m| led(m.source, m.target)).collect();
     for c in &input.controls {
         mapping_edges.extend(c.targets.iter().filter(|t| t.target != GRAPH_OUTPUT && !t.yields).map(|t| led(c.source, t.target)));
+    }
+    // Issue 890: a lane on a plugin whose sound its own hears (an envelope follower on its part's synth) is delayed, so its
+    // target need not wait for it. Any other loop stays one.
+    let mut delayed: std::collections::BTreeSet<Edge> = std::collections::BTreeSet::new();
+    if input.delays {
+        let lanes: std::collections::BTreeSet<Edge> = mapping_edges.iter().copied().filter(|&e| internal(e)).collect();
+        delayed.extend(lanes.into_iter().filter(|&(source, target)| hears(&audio_dependencies, &note_dependencies, source, target)));
+        mapping_edges.retain(|e| !delayed.contains(e));
     }
     // A live gain a lane moves: every step whose input it scales comes after the lane's. One that would close a cycle (the
     // lane's plugin hears what it would move), or that scales nothing, is left out: that gain follows only the Session. So does a
@@ -586,6 +608,7 @@ pub(crate) fn plan(input: &Input, out: &mut Output) -> Result<(), Fail> {
             notes,
             channel,
             control,
+            delayed: delayed.contains(&led(source, target)),
         });
         steps.get_mut(t as usize).ok_or(Fail::Range)?.lanes_in = true;
         Ok(())
@@ -611,6 +634,7 @@ pub(crate) fn plan(input: &Input, out: &mut Output) -> Result<(), Fail> {
                     notes: -1,
                     channel: -1,
                     control: out.controls.len() as i32,
+                    delayed: false,
                 });
                 out.controls.push((g as u32, k as u32));
                 continue;
@@ -720,6 +744,38 @@ mod tests {
         assert_eq!((out.steps.len(), gains(&out, 9)), (2, vec![]));
         let out = planned(vec![node(3), node(9)], vec![route(GRAPH_INPUT, 3, 6)], moved(9), false);
         assert_eq!(gains(&out, 9), []);
+    }
+
+    // Issue 890: a lane on the plugin its own hears is delayed, through a note effect and an effect between them too, and its
+    // target renders first. A lane on its own plugin, a loop of notes or through another lane, and one where nothing delays,
+    // are cycles still.
+    #[test]
+    fn a_lane_on_what_its_plugin_hears_is_delayed() {
+        let with = |id| Node { params: vec![Param { id: 1, minimum: 0.0, maximum: 1.0, stepped: false, readonly: false }], ..node(id) };
+        let note = |from, to| NoteEdge { from, to, ..NoteEdge::default() };
+        let lane = |source, target| Mapping { source, lane: 0, target, param: 1 };
+        let run = |routes: Vec<Route>, notes: Vec<NoteEdge>, mappings: Vec<Mapping>, delays: bool| {
+            let port = || vec![Port { id: 0, channels: 2 }];
+            let nodes = [2, 3, 4, 9].map(with).into();
+            let input = Input { max_frames: 128, layout_inputs: port(), layout_outputs: port(), nodes, routes, notes, mappings, delays, ..Input::default() };
+            let mut out = Output::default();
+            plan(&input, &mut out).map(|()| out)
+        };
+        // 2 plays 3, which goes through 4 to the follower, 9.
+        let chain = || (vec![route(3, 4, 0), route(4, 9, 0)], vec![note(2, 3)]);
+        for target in [2, 3, 4] {
+            let out = run(chain().0, chain().1, vec![lane(9, target)], true).expect("a plan");
+            let r = &out.steps[place(&out, 9)].routes[0];
+            assert!(r.delayed && r.target as usize == place(&out, target) && place(&out, target) < place(&out, 9), "{target}");
+            assert!(out.steps[place(&out, target)].lanes_in);
+            assert_eq!(run(chain().0, chain().1, vec![lane(9, target)], false).err(), Some(Fail::Cycle), "{target}");
+        }
+        let out = run(chain().0, chain().1, vec![lane(2, 9)], true).expect("a plan");
+        assert!(!out.steps[place(&out, 2)].routes[0].delayed, "a lane on what comes after is not late");
+        assert_eq!(run(chain().0, chain().1, vec![lane(9, 9)], true).err(), Some(Fail::Cycle), "its own plugin");
+        assert_eq!(run(vec![], vec![note(2, 3)], vec![lane(3, 2)], true).err(), Some(Fail::Cycle), "notes alone");
+        assert_eq!(run(vec![], vec![], vec![lane(2, 3), lane(3, 2)], true).err(), Some(Fail::Cycle), "lanes alone");
+        assert_eq!(run(vec![route(3, 9, 0), route(9, 3, 0)], vec![], vec![], true).err(), Some(Fail::Cycle), "sound");
     }
 
     // Issue 828: nor does a parameter a morph under the lane moves, whose scenes hold whatever the plugins had: it is left

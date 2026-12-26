@@ -73,6 +73,7 @@ impl Reader<'_> {
         Some(Input {
             ramped: self.bool()?,
             worker_groups: self.bool()?,
+            delays: false, // the C++ refused every such lane
             worker_rest: self.u8()?,
             max_frames: self.u32()?,
             layout_inputs: {

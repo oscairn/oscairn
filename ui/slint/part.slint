@@ -284,10 +284,12 @@ export component Row inherits Section {
 // than `Theme.scroll-thumb-min`) at the view's exact place, a drag of the thumb moves the view as far as the finger (`scrolled`),
 // and a tap on the track above or below the thumb moves it by one view. Offsets and sizes are thousandths of a row (`total` rows
 // of 1000, a view of `view`); the bar is not a cursor stop and draws nothing while the list fits.
+// A touch takes the bar's own width and `reach` right of it, the container's space there, and nothing left of it: that is the rows' (#922).
 export component ScrollBar inherits Rectangle {
     in property <int> total;
     in property <int> offset;
     in property <int> view;
+    in property <length> reach: Theme.margin;
     callback scrolled(int);
     out property <length> thumb-w: root.width;
     property <int> room: max(1, root.total * 1000 - root.view);
@@ -317,6 +319,8 @@ export component ScrollBar inherits Rectangle {
         }
     }
     TouchArea {
+        x: 0px;
+        width: root.width + root.reach;
         pointer-event(e) => {
             if (e.button == PointerEventButton.left && e.kind == PointerEventKind.down) {
                 if (self.mouse-y >= root.thumb-y && self.mouse-y <= root.thumb-y + root.thumb-h) {

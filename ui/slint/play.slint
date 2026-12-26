@@ -691,16 +691,17 @@ export component Play inherits Rectangle {
             vertical-alignment: center;
             wrap: word-wrap;
         }
-        if root.panel-long: ScrollBar {
-            x: parent.width - Theme.scroll-lane;
-            y: 0px;
-            width: Theme.scroll-lane;
-            height: parent.height;
-            total: root.panel-rows;
-            offset: PlayState.panel-offset;
-            view: root.panel-view;
-            scrolled(to) => { PlayState.panel-scrolled(to); }
-        }
+    }
+    // Beside the cells' area, not in it: the area's clip would take the touches right of the bar.
+    if PlayState.panel != 0 && root.panel-long: ScrollBar {
+        x: root.panel-x + root.panel-width - Theme.scroll-lane;
+        y: root.strips-y;
+        width: Theme.scroll-lane;
+        height: root.strips-height;
+        total: root.panel-rows;
+        offset: PlayState.panel-offset;
+        view: root.panel-view;
+        scrolled(to) => { PlayState.panel-scrolled(to); }
     }
 
     if root.footer > 0px: Text {

@@ -480,3 +480,97 @@ fn a_finger_between_two_rows_scrolls_too() {
     note("the Setlist's panel", dead_places(&ui, middle(&ui) / 3., 250., touch + gap, &|| p.set_offset(0), &|| p.get_offset()));
     assert!(dead.is_empty(), "no drag from these places, in pixels from the first: {dead:#?}");
 }
+
+/// Where across the window (a place each unit) a finger put down at `y` and drawn down takes the scroll bar of a list at its top: a
+/// drag down on the rows leaves it there, one on the thumb, or a tap on the track under it, moves it on.
+fn takes_the_bar(ui: &Shell, y: f32, go: &dyn Fn(), offset: &dyn Fn() -> i32) -> Vec<i32> {
+    let wide = (ui.window().size().width as f32 / ui.window().scale_factor()).round() as i32;
+    (0..wide)
+        .filter(|&x| {
+            go();
+            super::owner::finger_on(ui, (x as f32 + 0.5, y), (x as f32 + 0.5, y + 40.), 8);
+            offset() > 0
+        })
+        .collect()
+}
+
+// A scroll bar is taken from its left edge, as drawn, to the end of the space at its right, and never from the rows at its left
+// (#922): the Library's sidebar (lines and bubbles) and list, Play's controls, a plugin's page, the menu and the notice.
+#[test]
+fn a_scroll_bar_takes_the_touches_on_it_and_right_of_it_and_none_left_of_it() {
+    // The units whose middle is in the bar's lane, from `left`, or the `reach` after it.
+    let span = |left: f32, wide: f32| (0..2000).filter(|&x| (left..left + wide).contains(&(x as f32 + 0.5))).collect::<Vec<i32>>();
+    let mut s = scene("scroll-touch", 40);
+    let names: Vec<String> = (0..90).map(|i| format!("tag{i:03}")).collect();
+    s.e.items[0].tags = names;
+    shell::goto(shell::Screen::Home);
+    shell::goto(shell::Screen::Library);
+    s.serve();
+    let ui = s.ui();
+    let t = ui.global::<crate::Theme>();
+    let (lane, margin) = (t.get_scroll_lane(), t.get_margin());
+    let lib = ui.global::<LibraryState>();
+    let top = ui.get_list_y() + margin;
+    for bubbles in [false, true] {
+        if bubbles {
+            lib.invoke_view_toggled();
+        }
+        s.f.screen.frame();
+        s.f.screen.frame();
+        let taken = takes_the_bar(&ui, top + 10., &|| lib.invoke_side_scrolled(0), &|| lib.get_side_offset());
+        // The entries' own width, the gap after them, then the bar.
+        assert_eq!(taken, span(margin + lib.get_side_room() + t.get_scroll_gap(), lane + margin), "the sidebar, bubbles {bubbles}");
+    }
+    let ps = ui.global::<PartState>();
+    let taken = takes_the_bar(&ui, top + 10., &|| ps.invoke_scrolled(0), &|| offset(&ui));
+    assert_eq!(taken, span(ui.get_list_x() + ui.get_lane_x(), lane + margin), "the shared list");
+    drop(s);
+
+    // Play's controls alone: more cells than fit.
+    let mut s = Screen::new();
+    let ui = s.ui.clone_strong();
+    let t = ui.global::<crate::Theme>();
+    let (lane, margin) = (t.get_scroll_lane(), t.get_margin());
+    ui.set_screen(3);
+    let p = ui.global::<crate::PlayState>();
+    p.set_panel(1);
+    p.set_cells(slint::ModelRc::new(slint::VecModel::from(vec![crate::ControlCell::default(); 200])));
+    let weak = ui.as_weak();
+    p.on_panel_scrolled(move |to| weak.unwrap().global::<crate::PlayState>().set_panel_offset(to));
+    s.frame();
+    s.frame();
+    let l = p.get_layout();
+    let taken = takes_the_bar(&ui, 400., &|| p.set_panel_offset(0), &|| p.get_panel_offset());
+    assert_eq!(taken, span(l.panel_x + l.panel_width - lane, lane + margin), "Play's controls");
+
+    // A plugin's page taller than its view.
+    ui.set_screen(7);
+    let g = ui.global::<crate::GridState>();
+    g.set_content(3000.);
+    let weak = ui.as_weak();
+    g.on_scroll_tiles(move |to| weak.unwrap().global::<crate::GridState>().set_scroll(to as f32 / 1000.));
+    s.frame();
+    s.frame();
+    let taken = takes_the_bar(&ui, 300., &|| g.set_scroll(0.), &|| g.get_scroll() as i32);
+    assert_eq!(taken, span(ui.window().size().width as f32 / ui.window().scale_factor() - margin - lane, lane + margin), "a plugin's page");
+
+    // The menu and the notice: as wide as the bar and the padding right of it, so inside their frame.
+    let mut menu = crate::menu::Menu::open(&ui, "M", (0..40).map(|i| crate::menu::Item::choice(format!("Choice {i}"), i)).collect());
+    s.frame();
+    s.frame();
+    menu.show();
+    let ms = ui.global::<MenuState>();
+    let weak = ui.as_weak();
+    ms.on_scrolled(move |to| weak.unwrap().global::<MenuState>().set_shift(to));
+    let taken = takes_the_bar(&ui, 300., &|| ms.set_shift(0), &|| ms.get_shift());
+    assert_eq!((taken.len() as f32, *taken.last().unwrap() as usize), (lane + t.get_pad_tight(), taken[0] as usize + taken.len() - 1), "the menu");
+    ms.set_open(false);
+    crate::notice::Notice::open(&ui, "Many", "A message.", &["A choice"; 40]);
+    s.frame();
+    s.frame();
+    let ns = ui.global::<crate::NoticeState>();
+    let weak = ui.as_weak();
+    ns.on_scrolled(move |to| weak.unwrap().global::<crate::NoticeState>().set_shift(to));
+    let taken = takes_the_bar(&ui, 300., &|| ns.set_shift(0), &|| ns.get_shift());
+    assert_eq!((taken.len() as f32, *taken.last().unwrap() as usize), (lane + t.get_pad(), taken[0] as usize + taken.len() - 1), "the notice");
+}

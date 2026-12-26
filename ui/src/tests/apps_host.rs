@@ -1112,8 +1112,8 @@ data = os.environ["OSCAIRN_APP_DATA"]
 open(os.path.join(data, "rlimit"), "w").write(str(resource.getrlimit(resource.RLIMIT_AS)[0]))
 if os.path.exists("/proc/self/oom_score_adj"):
     open(os.path.join(data, "score"), "w").write(open("/proc/self/oom_score_adj").read())
-# A spike of a second, in a process of its group that then ends: memory freed in this one may stay counted (macOS
-# keeps a freed large block) or come back uncounted (a block marked reusable), so neither spike nor hold would be true.
+# A spike of a second, in a process of its group that then ends: memory freed in this one may come back
+# uncounted (macOS, a block marked reusable), so the hold would not be true.
 subprocess.run([sys.executable, "-c", "import time; b = b'x' * (120 << 20); time.sleep(1)"], check=True)
 time.sleep(0.5)
 open(os.path.join(data, "held"), "w").write("")
@@ -1134,6 +1134,27 @@ time.sleep(60)
     if cfg!(target_os = "linux") && std::env::var_os("OSCAIRN_CGROUP").is_none() {
         assert_eq!(std::fs::read_to_string(data.join("rlimit")).unwrap(), (4u64 << 40).to_string(), "RLIMIT_AS at 4 TiB");
     }
+    drop(host);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// Memory: a heap an app has freed is not its use. macOS's malloc would keep the freed block, counted, for as long as the
+/// app runs (#36).
+#[test]
+fn a_freed_heap_peak_does_not_stop_an_app() {
+    if std::process::Command::new("python3").arg("-c").arg("pass").status().map_or(true, |s| !s.success()) {
+        eprintln!("a_freed_heap_peak_does_not_stop_an_app: skipped, no python3");
+        return;
+    }
+    let script = "#!/usr/bin/env python3\nimport os, time\nb = b'x' * (120 << 20)\ndel b\ntime.sleep(5)\nopen(os.path.join(os.environ['OSCAIRN_APP_DATA'], 'pid'), 'w').write(str(os.getpid()))\ntime.sleep(60)\n";
+    let (root, mut gig) = supervised("freed", script);
+    gig.maximum = 50;
+    let (host, _engine, _answers, reports) = supervising(&root);
+    host.ask(gig, SEND_PERFORMANCE, "p", 1);
+    if let Ok(r) = reports.recv_timeout(std::time::Duration::from_secs(8)) {
+        panic!("{}", r.text);
+    }
+    app_pid(&root); // it ran 5 s past its peak
     drop(host);
     let _ = std::fs::remove_dir_all(&root);
 }

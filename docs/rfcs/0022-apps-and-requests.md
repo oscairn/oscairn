@@ -275,6 +275,10 @@ path:
   seconds (a shorter spike, such as a window's graphics drawn afresh, is not counted) it is
   stopped and reported like a crash, and its measured peak raises its reservation at the next
   start, as RFC 0025 says. An app that names no maximum has 512 MiB, or its reservation where that is more.
+  On macOS an app is started with `MallocLargeCache=0`: malloc otherwise keeps large freed blocks, and the footprint counts
+  them, so one passing peak would stop the app (#36). Measured on macOS 27.2 with a peak of 600 MB freed: 128 to 693 MB still
+  counted by default, 1 to 19 MB with the cache off (79 for 64-byte blocks, and 232 with one in 1000 of those kept). A runtime
+  with a heap of its own, not malloc's, gives memory back by its own rules.
 - **Processes:** at most 256 at once. The supervisor counts them every 100 ms and stops an app past it like one past
   its memory; on Linux its cgroup's `pids.max` is 256 too, which counts threads as well.
 - **What it is given:** of the shell's environment only the variables programs need to find their files, the person's

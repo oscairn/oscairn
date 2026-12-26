@@ -441,6 +441,9 @@ fn an_unprofiled_controllers_controls_are_learned_and_saved() -> Res {
     assert_eq!(s.selected_scene(), scene, "its position picks the last scene");
     send(&mut s, 8, [0xB1, 75, 0])?;
     assert_ne!(s.selected_scene(), scene, "and the first");
+    Ok(())
+}
+
 // #929: an encoder on a stepped parameter moves it a whole step a detent: right turns a toggle On (a small turn truncated to
 // Off before), left turns it Off, and a choice steps through every option to its end and back, a fast turn several at once.
 #[test]

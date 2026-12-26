@@ -983,6 +983,12 @@
         "hideOfficial": {
           "type": "boolean",
           "description": "Heavily discouraged (RFC 0031): the official repository off by default, and its publisher's key (org.oscairn) not trusted out of the box. It is never removed: Settings keeps it one switch away, and no profile can take that switch out"
+        },
+        "downloads": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 4,
+          "description": "RFC 0050: the most files of a package fetched at once from the web, for a device whose CPU or Wi-Fi four at once would strain. Absent: 4. From a folder or drive it is always one"
         }
       },
       "additionalProperties": false

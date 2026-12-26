@@ -160,6 +160,33 @@ fn the_page_reads_controls_and_names_what_targets_drive() {
     assert_eq!(c.out.iter().map(|o| o.0.clone()).collect::<Vec<_>>(), [Request::List(1)]);
 }
 
+// Several controls on one destination add up there (RFC 0011's summing rule, #544): each of their rows names the others, once
+// each, in the list and By scene. Two targets of one control are both in view, and a control two controls move does not sum.
+#[test]
+fn a_target_names_the_other_controls_that_add_up_on_it() {
+    let mut g = graph();
+    let foot = json!({"id": 3, "part": 0, "name": "Foot", "value": 0.0, "source": null, "targets": [
+        target("partLevel", json!({"part": 10, "relative": true})),
+        target("partLevel", json!({"part": 10, "relative": true})),
+        target("control", json!({"control": 1})),
+    ]});
+    let wheel = json!({"id": 4, "part": 0, "name": "Wheel", "value": 0.0, "source": null, "targets": [target("partLevel", json!({"part": 10}))]});
+    g["controls"].as_array_mut().unwrap().extend([foot, wheel]);
+    let mut s = Screen::sized(1280, 1600);
+    let mut c = controls_screen(&mut s, &g);
+    let shown = |ui: &Shell| rows(ui).into_iter().filter(|r| r.0 == 1).map(|r| r.1).collect::<Vec<_>>();
+    assert_eq!(
+        shown(&s.ui),
+        [
+            "Rhodes · 7", "Keys level (+ Foot, Wheel)", "Morph Verse → Chorus", "→ Brightness", "Keys level (+ Brightness, Wheel)", "Keys level (+ Brightness, Wheel)",
+            "→ Brightness", "Keys level (+ Brightness, Foot)"
+        ]
+    );
+    c.tap_tool(0);
+    let table: Vec<String> = s.ui.global::<ControlsState>().get_table_rows().iter().map(|r| r.label.to_string()).collect();
+    assert!(table.contains(&"Wheel  ·  Keys level (+ Brightness, Foot)".to_string()), "{table:?}");
+}
+
 // The curves' shapes and a target's point in its range are the engine's (Graph::ControlCurve).
 #[test]
 fn curves_shape_as_the_engine_shapes_them() {

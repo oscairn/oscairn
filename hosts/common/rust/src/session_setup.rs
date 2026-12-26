@@ -63,6 +63,7 @@ pub fn set_up_session(session: &mut Session, profile: &Profile, shell: u64) -> R
         .map(|r| Repository { address: r.address.clone(), name: r.name.clone(), key: r.key.clone(), origin: "device".into(), enabled: true })
         .collect();
     session.set_device_repositories(&shipped, profile.hide_official).map_err(|e| e.to_string())?;
+    session.set_downloads_at_once(usize::try_from(profile.downloads).unwrap_or(0));
     if !always.is_empty() {
         session.set_always_available(always)?; // after the budget they must fit
     }

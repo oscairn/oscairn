@@ -2,8 +2,9 @@
 // The hand-picked mistakes of hosts/common/tests/profile.cpp on the shipped FANTOM-07 profile: each one changed on its own is refused,
 // and the unchanged profile, and the changes that are allowed, are read.
 use oscairn_audio_host::channel_map::AudioConfiguration;
+use oscairn_control::session::Session;
 use oscairn_hosts_common::profile::Profile;
-use oscairn_hosts_common::session_setup::apply_device_profile;
+use oscairn_hosts_common::session_setup::{apply_device_profile, set_up_session};
 
 const FANTOM: &str = include_str!("../../profiles/fantom-07.json");
 
@@ -131,4 +132,18 @@ fn a_screens_gpu_is_true_or_false() {
     let read = |value: &str| Profile::parse(&changed("\"frameRate\": 30", &format!("\"frameRate\": 30, \"gpu\": {value}")));
     assert!(read("true").is_ok() && read("false").is_ok());
     assert!(read("1").is_err() && read("\"yes\"").is_err());
+}
+
+#[test]
+fn a_profile_lowers_the_downloads_at_once_to_one_at_least() {
+    let with = |repositories: &str| Profile::parse(&changed("\"audio\": {", &format!("\"repositories\": {repositories}, \"audio\": {{")));
+    assert_eq!(with("{}").unwrap().downloads, 0, "the engine's own number");
+    assert_eq!(with("{ \"downloads\": 1 }").unwrap().downloads, 1);
+    assert_eq!(with("{ \"downloads\": 4 }").unwrap().downloads, 4);
+    let mut session = Session::new(48000.0, 64).unwrap();
+    set_up_session(&mut session, &with("{ \"downloads\": 2 }").unwrap(), 0).unwrap();
+    assert_eq!(session.downloads_at_once(), 2, "the engine fetches as many as the profile says");
+    for bad in ["0", "5", "-1", "1.5", "\"2\"", "true"] {
+        assert!(with(&format!("{{ \"downloads\": {bad} }}")).is_err(), "{bad} is read");
+    }
 }

@@ -641,6 +641,14 @@ impl Screen {
         }
     }
 
+    /// What `t`, control `ci`'s, drives, and the other controls whose offsets add up with its own there (RFC 0011's
+    /// summing rule): `Rotary · Drive (+ Foot)`.
+    fn describe_shared(&self, ci: usize, t: &Target) -> String {
+        let others: Vec<&str> =
+            self.controls.iter().enumerate().filter(|(i, c)| *i != ci && c.targets.iter().any(|o| o.same_destination(t))).map(|(_, c)| c.name.as_str()).collect();
+        if others.is_empty() { self.describe(t) } else { format!("{} (+ {})", self.describe(t), others.join(", ")) }
+    }
+
     fn entries(&self) -> Vec<Entry> {
         let mut v = vec![];
         for (i, c) in self.controls.iter().enumerate() {
@@ -836,7 +844,7 @@ impl Screen {
                 let c = &self.controls[*ci];
                 let t = &c.targets[*ti];
                 let on_row = matches!(self.stop, Some(Stop::Cell(row, _)) if row == at);
-                rows.push(TableRowData { label: format!("{}  ·  {}", c.name, self.describe(t)).into(), cursor: on_row });
+                rows.push(TableRowData { label: format!("{}  ·  {}", c.name, self.describe_shared(*ci, t)).into(), cursor: on_row });
                 for (k, (id, _)) in self.scenes.iter().enumerate().take(cols_end).skip(self.col_first) {
                     cells.push(TableCellData { row: r as i32, col: (k - self.col_first) as i32, on: !t.off_in.contains(id), cursor: self.stop == Some(Stop::Cell(at, k)) });
                 }
@@ -866,7 +874,7 @@ impl Screen {
                             let t = &self.controls[*ci].targets[*ti];
                             ControlRowData {
                                 kind: 1,
-                                name: self.describe(t).into(),
+                                name: self.describe_shared(*ci, t).into(),
                                 start: t.start.clamp(0., 1.) as f32,
                                 end: t.end.clamp(0., 1.) as f32,
                                 curve: CURVES[t.curve.kind.min(6)].into(),

@@ -246,6 +246,8 @@ An illustrative profile (the values are an example, not a real product's):
   `hideOfficial`, **heavily discouraged**, which turns the official repository off by default
   and leaves its publisher's key (built in otherwise, for plugins, apps and content) untrusted.
   Hidden is never removed: Settings keeps it one switch away, and no field takes that away.
+  `downloads` (1 to 4, added 2026-12-25 with [RFC 0050](0050-packages-with-multiple-part-types.md)):
+  the most files of a package fetched at once from the web; absent: 4.
 - **`onScreenKeyboard`** (optional, added 2026-11-11): whether the on-screen keyboard is offered,
   a keyboard per MIDI input and the built-in one, each playing as its input (a floating window on
   the desktop, a dismissable sheet over a device's screen, never opened by itself). Absent: offered

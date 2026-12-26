@@ -551,3 +551,73 @@ fn the_chip_s_text_is_centered_in_the_pill() {
     }
     theme::apply(&ui, &theme::chosen(&theme::Places::default(), "", ""));
 }
+
+// The UI connects while the engine still opens the last Performance (issue #920): all but the subscription is refused as
+// busy. The chip is all the player sees, no message and no banner; once the engine says the load is over, what was refused is
+// asked again, and the Performance, the counts and the CPU and RAM meters are shown.
+#[test]
+fn connecting_while_the_last_performance_opens_settles_without_a_message() {
+    let mut f = Fixture::new("loading-startup");
+    shell::goto(shell::Screen::Play); // a screen that asks what undo names too
+    f.engine.answer(); // session.hello
+    f.pump();
+    let mut refused = vec![];
+    while let Some(r) = f.engine.try_request(Duration::from_millis(200)) {
+        if r["method"] == "subscribe" {
+            f.reply(&r, json!({"result": {"accepted": true}}));
+            continue;
+        }
+        refused.push(r["method"].as_str().unwrap().to_string());
+        f.reply(&r, json!({"error": {"code": -32009, "message": "busy", "data": {"busy": "performance.reopen", "ms": 800}}}));
+        f.pump(); // its busy event and then its reply
+    }
+    let own = ["memory.shell", "performance.reopen", "performance.info", "graph.get", "edit.history", "library.query", "packages.installed", "audition.get"];
+    for method in own {
+        assert!(refused.iter().any(|m| m == method), "{method} was asked: {refused:?}");
+    }
+    let said = |f: &Fixture| {
+        let ui = &f.screen.ui;
+        [banner(f), ui.global::<Bar>().get_notice().to_string(), footer(ui).0]
+    };
+    assert_eq!(said(&f), ["", "", ""], "nothing is said of a refusal nobody caused");
+    assert_eq!(loading(&f), "Loading a Performance");
+    // Answers what is asked until the Library's reads (500 ms) have come too, and says what was asked.
+    let serve = |f: &mut Fixture| {
+        let mut asked = vec![];
+        for _ in 0..12 {
+            std::thread::sleep(Duration::from_millis(50));
+            slint::platform::update_timers_and_animations();
+            while let Some(r) = f.engine.try_request(Duration::from_millis(50)) {
+                let method = r["method"].as_str().unwrap().to_string();
+                let result = match method.as_str() {
+                    "performance.reopen" => json!({"notice": ""}),
+                    "performance.info" => json!({"id": "p1", "name": "Grand Piano", "unsaved": false}),
+                    "graph.get" => json!({"scene": 1, "scenes": [{"id": 1, "name": "Verse"}]}),
+                    "library.query" => json!({"items": [], "total": 24}),
+                    "memory.state" => json!({"systemAvailable": 496u64 << 20, "device": 0}),
+                    "transport.get" => json!({"tempo": 96.5, "playing": false}),
+                    _ => json!({}),
+                };
+                asked.push(method);
+                f.reply(&r, json!({"result": result}));
+            }
+        }
+        asked
+    };
+    // The load ends: what was refused is asked again, with no status needed for it.
+    f.engine.send(&format!("{}\n", json!({"jsonrpc": "2.0", "method": "engine.busy", "params": {"busy": false, "method": "performance.reopen", "ms": 4000}})));
+    f.pump();
+    let again = serve(&mut f);
+    for method in own {
+        assert!(again.iter().any(|m| m == method), "{method} is asked again: {again:?}");
+    }
+    // And the status, followed all along, moves the meters.
+    f.engine.send(&format!("{}\n", json!({"jsonrpc": "2.0", "method": "status", "params": {"cpuLoad": 0.42, "audioDevice": "null"}})));
+    f.pump();
+    serve(&mut f);
+    let bar = f.screen.ui.global::<Bar>();
+    assert_eq!((bar.get_cpu(), bar.get_cpu_known(), bar.get_ram(), bar.get_ram_known()), (42, true, 50, true), "the meters");
+    assert_eq!((bar.get_performance().as_str(), bar.get_scene().as_str()), ("Grand Piano", "Verse"));
+    assert!(f.screen.ui.global::<HomeState>().get_tiles().iter().any(|t| t.line.contains("24 Performances")), "Home's count");
+    assert_eq!((said(&f), loading(&f)), (Default::default(), String::new()));
+}

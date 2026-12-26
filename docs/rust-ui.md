@@ -329,7 +329,9 @@ normal wait (a fraction of a second to a few seconds; 4 to 20 s for a big one on
   other's), and with an engine that tells no count (an older one). The Setlist slot's and the Library row's bars sweep.
 - **Busy answers** during a load are never errors: reads and steps are asked again as before (after `client::BUSY_RETRY`,
   100 ms, the Library's and the Setlist's alike: the Setlist's refused load stays "opening" meanwhile), and a screen that shows a refusal
-  says "Still opening a Performance. Try again in a moment." (`client::refusal`), not the engine's text. An edit refused during a
+  says "Still opening a Performance. Try again in a moment." (`client::refusal`), not the engine's text. What the UI asks by
+  itself says nothing: what it asks on connecting (its memory, `performance.reopen`, the Performance, the counts, the setlists)
+  while the engine still opens the last Performance is asked again on `engine.busy`, or for the Library's reads after 500 ms. An edit refused during a
   load is not retried: it would land on the Performance that opens next.
 - **The banner** under the bar stays for four cases and says what is happening in plain words, in the danger color so it
   reads as something other than the yellow chip; it takes its own room (the screen starts under it, nothing is hidden) and the

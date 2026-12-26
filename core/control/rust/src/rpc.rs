@@ -401,6 +401,22 @@ const PATHS: &[(&str, &str)] = &[
     ("packages.addRepository", "address"),
 ];
 
+/// The topics of an app's `subscribe`, each held to the permission it needs.
+fn topics_permitted(granted: u32, method: &str, p: &Value) -> Result<()> {
+    if method == "subscribe" {
+        if let Some(Value::Array(topics)) = p.member("topics") {
+            for topic in topics {
+                if let Value::String(name) = topic {
+                    if let Some(needs) = grant(name).filter(|&needs| needs != 0 && needs & granted == 0) {
+                        return Err(refuse(name, needs));
+                    }
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
 /// An app's call checked against its grants before it runs (`permitted`). A path on the engine's
 /// filesystem is refused too (RFC 0022), but a folder in the library's own to those reading a
 /// Performance, and a repository's web address.
@@ -415,17 +431,7 @@ fn permitted(session: &Session, granted: u32, method: &str, p: &Value) -> Result
     if matches!(method, "library.install" | "packages.install" | "packages.addPart") && p.member("grant").is_some() {
         return Err(Failure::with_data(-32008, format!("{method} takes no grant from an app: only the person confirms what an app may do"), r#"{"permissions":[]}"#));
     }
-    if method == "subscribe" {
-        if let Some(Value::Array(topics)) = p.member("topics") {
-            for topic in topics {
-                if let Value::String(name) = topic {
-                    if let Some(needs) = grant(name).filter(|&needs| needs != 0 && needs & granted == 0) {
-                        return Err(refuse(name, needs));
-                    }
-                }
-            }
-        }
-    }
+    topics_permitted(granted, method, p)?;
     let field = PATHS.iter().find(|(m, _)| *m == method).map(|&(_, f)| f);
     let v = field.and_then(|f| p.member(if method == "performance.prepare" && p.member("directories").is_some() { "directories" } else { f }));
     let text = match v {
@@ -545,20 +551,7 @@ fn invoke(session: &mut Session, client: &mut JsonRpc, relay: Option<&mut (dyn A
             session.ignore_midi_inputs(names);
             Ok(r#"{"accepted":true}"#.to_owned())
         }
-        "subscribe" | "unsubscribe" => {
-            fields(p, &["topics", "allChanges"])?;
-            let topics = array(p.member("topics"), 7, 1)?;
-            let all = if p.member("allChanges").is_some() { boolean(p.member("allChanges"))? } else { false };
-            for topic in topics {
-                if !TOPICS.contains(&string(Some(topic))?) {
-                    return Err(invalid("Unknown subscription topic"));
-                }
-            }
-            for topic in topics {
-                client.subscription(session, string(Some(topic))?, method == "subscribe", all);
-            }
-            Ok(r#"{"accepted":true}"#.to_owned())
-        }
+        "subscribe" | "unsubscribe" => client.subscribe(session.change_sequence(), method, p),
         // The Rust hardware service is a direct Rust dependency; no C++ hardware face is needed here.
         "hardware.capabilities" => {
             fields(p, &[])?;
@@ -2595,9 +2588,9 @@ fn request(session: &mut Session, client: &mut JsonRpc, relay: Option<&mut (dyn 
     })
 }
 
-/// One control-free request (`session.hello` or `apps.{connect,request,answer,pong}`), dispatched
+/// One control-free request (`session.hello`, `subscribe`, `unsubscribe` or `apps.{connect,request,answer,pong}`), dispatched
 /// without touching `Session` (for `LocalServer`'s helper thread during long requests).
-fn request_control_free(relay: Option<&mut dyn AppRelay>, v: &Value) -> Option<String> {
+fn request_control_free(client: &mut JsonRpc, sequence: u64, relay: Option<&mut dyn AppRelay>, v: &Value) -> Option<String> {
     let Value::Object(_) = v else { return Some(error("null", &Failure::new(-32600, "Invalid Request"))) };
     if duplicated(v) {
         return Some(error("null", &Failure::new(-32600, "Duplicate request member")));
@@ -2623,6 +2616,7 @@ fn request_control_free(relay: Option<&mut dyn AppRelay>, v: &Value) -> Option<S
     let p = params.unwrap_or(&empty);
     let answer = match method.as_str() {
         "session.hello" => fields(p, &[]).map(|()| HELLO.to_owned()),
+        "subscribe" | "unsubscribe" => client.permissions.map_or(Ok(()), |granted| topics_permitted(granted, method, p)).and_then(|()| client.subscribe(sequence, method, p)),
         _ => match relay {
             Some(r) => apps::call_control_free(r, method, p),
             None => Err(Failure::new(-32601, "Method not found")),
@@ -2699,8 +2693,8 @@ impl JsonRpc {
     }
 
     /// Dispatches a message without touching `Session`: malformed JSON/envelope errors, `session.hello`,
-    /// or `apps.{connect,request,answer,pong}`.
-    pub fn dispatch_control_free(&mut self, message: &[u8], relay: Option<&mut dyn AppRelay>) -> Option<String> {
+    /// `apps.{connect,request,answer,pong}`, or `subscribe` and `unsubscribe`, which hear the changes after `sequence`.
+    pub fn dispatch_control_free(&mut self, sequence: u64, message: &[u8], relay: Option<&mut dyn AppRelay>) -> Option<String> {
         let top = |f: Failure| Some(error("null", &f));
         if message.len() > MAX_MESSAGE_BYTES {
             return top(Failure::new(-32006, "Message size limit exceeded"));
@@ -2709,7 +2703,7 @@ impl JsonRpc {
             return top(Failure::new(if e == "JSON nesting limit exceeded" { -32006 } else { -32700 }, e));
         }
         let Some(root) = json::parse(message) else { return top(Failure::new(-32700, "Parse error")) };
-        request_control_free(relay, &root)
+        request_control_free(self, sequence, relay, &root)
     }
 
     fn respond(&mut self, session: &mut Session, mut relay: Option<&mut (dyn AppRelay + '_)>, message: &[u8]) -> Option<String> {
@@ -2788,12 +2782,28 @@ impl JsonRpc {
         self.status
     }
 
+    /// `subscribe` or `unsubscribe`: this connection's own state, so no `Session` is needed, only the change `sequence` it hears from.
+    fn subscribe(&mut self, sequence: u64, method: &str, p: &Value) -> Result<String> {
+        fields(p, &["topics", "allChanges"])?;
+        let topics = array(p.member("topics"), 7, 1)?;
+        let all = if p.member("allChanges").is_some() { boolean(p.member("allChanges"))? } else { false };
+        for topic in topics {
+            if !TOPICS.contains(&string(Some(topic))?) {
+                return Err(invalid("Unknown subscription topic"));
+            }
+        }
+        for topic in topics {
+            self.subscription(sequence, string(Some(topic))?, method == "subscribe", all);
+        }
+        Ok(r#"{"accepted":true}"#.to_owned())
+    }
+
     /// A topic subscribed to or left (JsonRpc::subscription).
-    fn subscription(&mut self, session: &Session, topic: &str, enabled: bool, all_changes: bool) {
+    fn subscription(&mut self, sequence: u64, topic: &str, enabled: bool, all_changes: bool) {
         match topic {
             "params.changed" => {
                 if enabled && !self.params {
-                    self.params_cursor = session.change_sequence();
+                    self.params_cursor = sequence;
                     self.last_params = None;
                 }
                 self.params = enabled;
@@ -2808,7 +2818,7 @@ impl JsonRpc {
             }
             "graph.changed" => {
                 if enabled && !self.graph {
-                    self.graph_cursor = session.change_sequence();
+                    self.graph_cursor = sequence;
                 }
                 self.graph = enabled;
             }
@@ -3224,6 +3234,8 @@ mod tests {
         assert!(call(&mut rpc, r#"{"jsonrpc":"2.0","id":1,"method":"subscribe","params":{"topics":["record"]}}"#)
             .unwrap()
             .contains("record needs the library permission"));
+        let during_load = rpc.dispatch_control_free(0, br#"{"jsonrpc":"2.0","id":1,"method":"subscribe","params":{"topics":["record"]}}"#, None).unwrap();
+        assert!(during_load.contains("record needs the library permission"), "{during_load}");
         assert!(call(&mut rpc, r#"{"jsonrpc":"2.0","id":1,"method":"presets.list"}"#).unwrap().contains("-32602"));
         rpc.restrict(1023);
         assert!(call(&mut rpc, r#"{"jsonrpc":"2.0","id":1,"method":"graph.add","params":{"path":"/x"}}"#).unwrap().contains("takes no file path"));

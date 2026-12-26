@@ -555,7 +555,9 @@ opened from); Edit, the last action of the top bar, opens the Parts list (below)
 - **The control popup** (`ui/slint/popup.slint`, shell.rs `show_popup`, issue #513): a card over every screen, until 1.5 s after the
   last move, with the name and value of the control (macro) a knob moves; the Start page's "Control popup" turns it off. A knob that has
   not picked the value up yet shows it from its first move (issue #897): the filled handle stays at the value and a hollow one is where
-  the knob is (`controllers`' `waiting`), until they meet.
+  the knob is (`controllers`' `waiting`), until they meet. A control with one parameter target (not a relative one) shows that
+  parameter's own text (`params.text`: Off and On, a choice, 1.2 kHz) in place of a percent, and a stepped one's bar at its step
+  (issue #929): the node's `params.list` once at its `parameterRevision`, then `params.get` and `params.text`, one at a time.
 - **The controls panel** (`play_controls.rs`, issue #513): a cell for each physical control the Performance assigns, and only
   those, in the order of the profile's control groups and then by number: the control's name, what it plays, its value in the
   target's own words and a bar of where that stands. The label is the target's name (a drawbar parameter's own, "16'"), the first

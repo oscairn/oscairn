@@ -645,6 +645,7 @@ impl ControllerMapping {
         port: u32,
         bytes: &[u8],
         value: &dyn Fn(&Assignment) -> f64,
+        steps: &dyn Fn(&Assignment) -> f64,
     ) -> Vec<Action> {
         let Some((g, index, row)) = midi_control(groups, device, port, bytes) else { return Vec::new() };
         let byte = |i: usize| bytes.get(i).map_or(0, |b| b & 0x7F);
@@ -677,7 +678,7 @@ impl ControllerMapping {
             };
             ControlInput { kind: InputKind::Absolute, value: v }
         };
-        self.play(r, group.midi.latch, input, s, value, group.jump)
+        self.play(r, group.midi.latch, input, s, value, steps, group.jump)
     }
 
     /// ControllerMapping::handle for a control by identity (a panel's): what it plays at `input`.
@@ -691,11 +692,12 @@ impl ControllerMapping {
         control: &str,
         input: ControlInput,
         value: &dyn Fn(&Assignment) -> f64,
+        steps: &dyn Fn(&Assignment) -> f64,
     ) -> Vec<Action> {
         let resolved = resolve_controls(s, groups, part, positions);
         let Some(r) = resolved.iter().find(|c| c.control == control) else { return Vec::new() };
         let jump = groups.get(r.group).is_some_and(|g| g.jump);
-        self.play(r, false, input, s, value, jump)
+        self.play(r, false, input, s, value, steps, jump)
     }
 
     /// ControllerMapping::latest: each continuous target (a parameter, control, part level or send) once, at its last value
@@ -716,7 +718,9 @@ impl ControllerMapping {
         kept
     }
 
-    /// ControllerMapping::play: a control's input to its targets' values.
+    /// ControllerMapping::play: a control's input to its targets' values; steps: a stepped parameter's number of steps
+    /// (its maximum less its minimum), 0 for any other target.
+    #[allow(clippy::too_many_arguments)]
     fn play(
         &mut self,
         r: &ResolvedControl,
@@ -724,6 +728,7 @@ impl ControllerMapping {
         input: ControlInput,
         s: &AssignmentSource,
         value: &dyn Fn(&Assignment) -> f64,
+        steps: &dyn Fn(&Assignment) -> f64,
         jump: bool,
     ) -> Vec<Action> {
         let mut out = Vec::new();
@@ -768,7 +773,16 @@ impl ControllerMapping {
                 continue; // a button's only
             }
             if input.kind == InputKind::Relative {
-                out.push(action(t, (now + input.value).clamp(0.0, 1.0)));
+                let n = steps(&t);
+                if n >= 1.0 && input.value != 0.0 {
+                    // A stepped parameter moves whole steps: one a detent (1/127), at least one a message, so a small
+                    // turn still reaches the next choice. A hair over the step: the send truncates.
+                    let by = (input.value.abs() * 127.0).round().max(1.0).copysign(input.value);
+                    let to = ((now * n).round() + by).clamp(0.0, n);
+                    out.push(action(t, (to / n + 1e-9).min(1.0)));
+                } else {
+                    out.push(action(t, (now + input.value).clamp(0.0, 1.0)));
+                }
                 continue;
             }
             // Absolute: pick up. Lost when the target changes or something else moves it (a value that is none of
@@ -842,6 +856,14 @@ type Key = (i32, u32, u32, u32);
 
 /// A send's level among the values, as its assignment's key: {SEND_KEY, 0, bus, part}.
 const SEND_KEY: i32 = AssignmentKind::SendLevel as i32;
+
+/// A stepped parameter's number of steps, 0 for any other target.
+fn stepped_steps(ranges: &BTreeMap<Key, Range>, a: &Assignment) -> f64 {
+    match ranges.get(&key(a)) {
+        Some(r) if a.kind == AssignmentKind::Parameter && r.stepped && r.maximum > r.minimum => (r.maximum - r.minimum).round(),
+        _ => 0.0,
+    }
+}
 
 fn key(a: &Assignment) -> Key {
     (a.kind as i32, a.node, a.param, a.id)
@@ -1480,9 +1502,10 @@ impl Session {
         let c = &mut self.controller;
         for (device, port) in &bound {
             let actions = {
-                let ControllerInput { mapping, source, groups, part, positions, values, macros, scene, .. } = &mut *c;
+                let ControllerInput { mapping, source, groups, part, positions, values, macros, scene, ranges, .. } = &mut *c;
                 let value = |a: &Assignment| value_of(values, macros, *scene, reach.playing, a);
-                mapping.handle(source, groups, *part, positions, device, *port, bytes, &value)
+                let steps = |a: &Assignment| stepped_steps(ranges, a);
+                mapping.handle(source, groups, *part, positions, device, *port, bytes, &value, &steps)
             };
             if let Some(control) = c.mapping.held_back.take().filter(|_| actions.is_empty()) {
                 c.touched = control; // it moved, though it plays nothing until it picks up
@@ -1615,9 +1638,10 @@ impl Session {
             let panic = || super::all_notes_off(shared);
             let c = &mut self.controller;
             let actions = {
-                let ControllerInput { mapping, source, groups, part, positions, values, macros, scene, .. } = &mut *c;
+                let ControllerInput { mapping, source, groups, part, positions, values, macros, scene, ranges, .. } = &mut *c;
                 let value = |a: &Assignment| value_of(values, macros, *scene, reach.playing, a);
-                mapping.handle_control(source, groups, *part, positions, control, input, &value)
+                let steps = |a: &Assignment| stepped_steps(ranges, a);
+                mapping.handle_control(source, groups, *part, positions, control, input, &value, &steps)
             };
             held_back = c.mapping.held_back.take().is_some();
             for action in actions {

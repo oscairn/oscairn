@@ -7,6 +7,8 @@ env:
   # (release.yml, Buildroot) keep the manifests' profile.
   CARGO_PROFILE_RELEASE_LTO: "off"
   CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "16"
+  # What the Linux test shards alone run (#919): the placement sweeps and the timed tests, whose code is the same on every system.
+  LINUX_ONLY_TESTS: control-rust-(in-(workers|hosts|chain)|timing|cost-budget)
 
 # Branches run once, through their pull request; a push runs only on main. A newer push to a pull request
 # cancels the run of the older one.
@@ -46,6 +48,7 @@ jobs:
       daw: ${{ steps.diff.outputs.daw }}
       standalone: ${{ steps.diff.outputs.standalone }}
       core: ${{ steps.diff.outputs.core }}
+      fantom: ${{ steps.diff.outputs.fantom }}
       windows: ${{ steps.diff.outputs.windows }}
       https_macos: ${{ steps.diff.outputs.https_macos }}
     steps:
@@ -69,6 +72,7 @@ jobs:
             tools/ci-skippable.sh --daw < changed.txt | tee -a "$GITHUB_OUTPUT"
             tools/ci-skippable.sh --standalone < changed.txt | tee -a "$GITHUB_OUTPUT"
             tools/ci-skippable.sh --core < changed.txt | tee -a "$GITHUB_OUTPUT"
+            tools/ci-skippable.sh --fantom < changed.txt | tee -a "$GITHUB_OUTPUT"
             tools/ci-skippable.sh --windows < changed.txt | tee -a "$GITHUB_OUTPUT"
             tools/ci-skippable.sh --https-macos < changed.txt | tee -a "$GITHUB_OUTPUT"
           else
@@ -78,6 +82,7 @@ jobs:
             echo "daw=true" >> "$GITHUB_OUTPUT"
             echo "standalone=true" >> "$GITHUB_OUTPUT"
             echo "core=true" >> "$GITHUB_OUTPUT"
+            echo "fantom=true" >> "$GITHUB_OUTPUT"
             echo "windows=true" >> "$GITHUB_OUTPUT"
             echo "https_macos=true" >> "$GITHUB_OUTPUT"
           fi
@@ -198,7 +203,7 @@ jobs:
   build-and-test:
     # Shard 0 of each OS also runs the checks that need the build but no test number (the production tests below).
     name: build-and-test (${{ matrix.os }}, shard ${{ matrix.shard }} of ${{ matrix.shards }})
-    needs: [build, choose-macos-runner]
+    needs: [changes, build, choose-macos-runner]
     strategy:
       fail-fast: false
       matrix:
@@ -261,7 +266,10 @@ jobs:
         run: cargo +$(sed -n 's/^set(OSCAIRN_RUST_VERSION \([0-9.]*\))$/\1/p' ../CMakeLists.txt) clippy --locked --no-deps --all-targets -p oscairn-layout -p oscairn-package -p oscairn-control -p oscairn-engine-core -p oscairn-clap-host -p oscairn-plugin-core -p oscairn-plugin-clap -p oscairn-hosts-common -p oscairn-render -p oscairn-engine-host -p oscairn-engine-timing -p oscairn-lv2-host -p oscairn-log -p oscairn-factory-reset -p oscairn-plugin-scan -- -D warnings
 
       - name: Test
-        run: tools/ci-ctest-shard.sh build ${{ matrix.shards }} ${{ matrix.shard }} "" tools/ci-costs/release.txt
+        env:
+          # On Linux the simulated FANTOM starts, minutes of real waits, only for a change to what they run (tools/ci-skippable.sh --fantom).
+          EXCLUDE: ${{ matrix.os == 'macos-15' && format('^{0}$', env.LINUX_ONLY_TESTS) || needs.changes.outputs.fantom != 'true' && '^devices-fantom-start(-boot|-supervisor|-start)?$' || '' }}
+        run: tools/ci-ctest-shard.sh build ${{ matrix.shards }} ${{ matrix.shard }} "$EXCLUDE" tools/ci-costs/release.txt
 
       # A root engine's plugins as users of their own: skipped above, where the runner is not root. With the profile above, else cargo
       # builds the control layer again for this one test, with full LTO.
@@ -418,7 +426,7 @@ jobs:
           build-dir: build-standalone
 
       - name: Test
-        run: ctest --test-dir build-standalone -R "^(desktop-rust-ui|plugin-clap-shell-rust|common-rust-differential)$" --output-on-failure  # plugin-clap-shell-rust: the DAW plugin's bundle opened as a host does; the others click a real window or time real audio, which a shared runner cannot do
+        run: ctest --test-dir build-standalone -R "^(desktop-rust-ui|plugin-clap-shell-rust)$" --output-on-failure  # plugin-clap-shell-rust: the DAW plugin's bundle opened as a host does; the others click a real window or time real audio, which a shared runner cannot do
       - name: The apps' host against the real engine, and its supervision on macOS (ui/src/tests/apps_host.rs)
         working-directory: ui
         run: |
@@ -443,8 +451,10 @@ jobs:
           - { sanitizer: thread, shards: 4, shard: 1 }
           - { sanitizer: thread, shards: 4, shard: 2 }
           - { sanitizer: thread, shards: 4, shard: 3 }
-          - { sanitizer: address, shards: 2, shard: 0 }
-          - { sanitizer: address, shards: 2, shard: 1 }
+          - { sanitizer: address, shards: 4, shard: 0 }
+          - { sanitizer: address, shards: 4, shard: 1 }
+          - { sanitizer: address, shards: 4, shard: 2 }
+          - { sanitizer: address, shards: 4, shard: 3 }
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     steps:
@@ -541,8 +551,8 @@ jobs:
   windows:
     # RFC 0041 (#257): the engine, the plugin worker, the scan helper and the desktop app (OSCAIRN_STANDALONE, OSCAIRN_ENGINE,
     # OSCAIRN_UI) on MSVC, with the tests that run there: the engine core's (engine-core-cargo), the control layer's
-    # (control-rust), the UI's headless ones and desktop-rust-ui (the app on --audio null). The app's folder is kept as a zip,
-    # unsigned. Not ported yet, and switched off here: OSCAIRN_POSIX_HOST (the tests that use POSIX processes, hosts/' POSIX
+    # (control-rust) and desktop-rust-ui (the app on --audio null); the UI's headless ones run on Linux (ui-rust). The app's
+    # folder is kept as a zip, unsigned. Not ported yet, and switched off here: OSCAIRN_POSIX_HOST (the tests that use POSIX processes, hosts/' POSIX
     # tests, the CLAP tools, devices/); OSCAIRN_LV2 stays at its default, off. Each port moves a part out of
     # OSCAIRN_POSIX_HOST; the list only shrinks.
     # Two shards, each with a build of its own; shard 0 also packages the app and its installer.
@@ -597,7 +607,7 @@ jobs:
           path: build/oscairn-windows-x86_64.zip
       - name: Choose the shard's tests
         shell: bash
-        run: PLAN_ONLY=1 tools/ci-ctest-shard.sh build 2 ${{ matrix.shard }} "" tools/ci-costs/windows.txt
+        run: PLAN_ONLY=1 tools/ci-ctest-shard.sh build 2 ${{ matrix.shard }} "^(ui-rust|$LINUX_ONLY_TESTS)\$" tools/ci-costs/windows.txt
       - name: Test
         # not in bash, whose PATH has a link.exe of its own before MSVC's
         run: ctest --test-dir build --output-on-failure --no-tests=error -R (Get-Content build/shards-${{ matrix.shard }}.re)

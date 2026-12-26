@@ -101,7 +101,7 @@ group by area:
 | `control-rust-in-workers`, `-in-hosts`, `-in-chain` | Many of the same tests with every plugin in a worker of its own, in three plugin hosts, and placed as on the FANTOM-07 | default |
 | `control-plugin-check-*` | `oscairn-plugin-check` on the fixture plugins | default |
 | `render-*`, `oscairn-render-cargo` | `oscairn-render`: its output repeatable and independent of block size, its plugins told they render offline; its command line and WAV header | default |
-| `engine-shell-*` | The engine process: its sessions, sounds, repositories, backup and factory reset, timing and memory | `OSCAIRN_ENGINE` |
+| `engine-shell-*` | The engine process: its sessions, sounds, repositories, backup and factory reset, timing and memory; the profiles, session setup and app manifests of `hosts/common` (`engine-shell-rust`) | `OSCAIRN_ENGINE` |
 | `ui-rust`, `desktop-rust-ui` | The UI's models and screens | `OSCAIRN_UI` |
 | `midi-monitor` | The MIDI monitor | `OSCAIRN_STANDALONE` or `OSCAIRN_ENGINE` |
 | `lv2-*`, `*-lv2` | LV2 hosting | `OSCAIRN_LV2` |
@@ -146,7 +146,7 @@ A control curve's shape, a zone's velocity curve and a tempo ramp use the core's
 arithmetic alone), so they do not depend on the platform's libm, whose last bit differs between macOS and glibc.
 
 The Rust ports outside the engine core (`core/hardware`, `core/lv2-host`, `core/package`, `core/clap-host`, the sample
-store, `hosts/common`, `hosts/audio`) are compared with what the C++ answered to each question, kept in
+store, `hosts/audio`) are compared with what the C++ answered to each question, kept in
 `tests/recorded/` of each crate (`core/test-support/recorded.rs`). The records are never written again: a question a record
 does not hold fails, so a new case gets a test of its own. Windows replays the same records; a test gives a path to the
 record with their separators (`recorded::slashes`).

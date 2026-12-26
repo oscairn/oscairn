@@ -10,7 +10,8 @@
 #                                    from hosts/common/profiles and themes, hosts/standalone/icons, and .github/, the workflow itself)
 #   tools/ci-skippable.sh --daw      names on stdin: daw=true|false (daw-formats: hosts/plugin-*, core/, build system)
 #   tools/ci-skippable.sh --standalone names on stdin: standalone=true|false (standalone-launch: ui/, hosts/standalone/, hosts/common/, core/, build system)
-#   tools/ci-skippable.sh --core     names on stdin: core=true|false (rust-sanitizer & control-rust: core/, hosts/audio/, docs/*.json, build system)
+#   tools/ci-skippable.sh --core     names on stdin: core=true|false (rust-sanitizer & control-rust: core/, hosts/audio/, hosts/common/, docs/*.json, build system)
+#   tools/ci-skippable.sh --fantom   names on stdin: fantom=true|false (the devices-fantom-start tests: devices/roland-fantom0/, os/, .github/)
 #   tools/ci-skippable.sh --windows  names on stdin: windows=true|false (windows MSVC: skips Linux/FANTOM-only, ui-only, and docs-only changes)
 #   tools/ci-skippable.sh --https-macos names on stdin: https_macos=true|false (macOS trusted-cert HTTPS: HTTP/TLS/repository code and Cargo manifests)
 #   tools/ci-skippable.sh --self-test
@@ -53,8 +54,16 @@ decide_core() {
   awk 'BEGIN { n = 0; v = 0 }
     NF == 0 { next }
     { n++ }
-    $0 ~ /^core\// || $0 ~ /^hosts\/audio\// || $0 ~ /^docs\/.*\.json$/ || $0 ~ /^CMakeLists\.txt$/ || $0 ~ /^cmake\// || $0 ~ /^tools\// || $0 ~ /^\.github\// { v = 1 }
+    $0 ~ /^core\// || $0 ~ /^hosts\/(audio|common)\// || $0 ~ /^docs\/.*\.json$/ || $0 ~ /^CMakeLists\.txt$/ || $0 ~ /^cmake\// || $0 ~ /^tools\// || $0 ~ /^\.github\// { v = 1 }
     END { print (n == 0 || v) ? "core=true" : "core=false" }'
+}
+
+decide_fantom() {
+  awk 'BEGIN { n = 0; v = 0 }
+    NF == 0 { next }
+    { n++ }
+    $0 ~ /^devices\/roland-fantom0\// || $0 ~ /^os\// || $0 ~ /^\.github\// { v = 1 }
+    END { print (n == 0 || v) ? "fantom=true" : "fantom=false" }'
 }
 
 decide_windows() {
@@ -79,6 +88,7 @@ case "${1:-}" in
   --daw) decide_daw; exit ;;
   --standalone) decide_standalone; exit ;;
   --core) decide_core; exit ;;
+  --fantom) decide_fantom; exit ;;
   --windows) decide_windows; exit ;;
   --https-macos) decide_https_macos; exit ;;
 esac
@@ -103,8 +113,15 @@ if [ "${1:-}" = "--self-test" ]; then
   check_fn decide_standalone 'standalone=false' 'os/fantom/go.sh'
   check_fn decide_core 'core=true' 'core/engine/rust/src/graph.rs'
   check_fn decide_core 'core=true' 'hosts/audio/rust/src/lib.rs'
+  check_fn decide_core 'core=true' 'hosts/common/rust/src/profile.rs'
   check_fn decide_core 'core=false' 'ui/src/main.rs'
   check_fn decide_core 'core=false' 'hosts/plugin-clap/rust/src/lib.rs'
+  check_fn decide_fantom 'fantom=true' 'devices/roland-fantom0/bundle/oscairn-fantom-boot'
+  check_fn decide_fantom 'fantom=true' 'os/scripts/control-request.c'
+  check_fn decide_fantom 'fantom=true' '.github/workflows/ci.yml'
+  check_fn decide_fantom 'fantom=true' ''
+  check_fn decide_fantom 'fantom=false' 'core/engine/rust/src/graph.rs'
+  check_fn decide_fantom 'fantom=false' 'hosts/common/profiles/fantom-07.json'
   check_fn decide_windows 'windows=true' 'core/engine/rust/src/graph.rs'
   check_fn decide_windows 'windows=false' 'ui/src/main.rs'
   check_fn decide_windows 'windows=false' 'os/fantom/go.sh'

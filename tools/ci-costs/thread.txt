@@ -1,8 +1,7 @@
-# As release.txt, for the thread sanitizer: engine-core-cargo from CI's run 51831356787 (2026-12-25). The control-rust ones are
-# estimates: control-rust's 2140 to 2237 s there, as one test, split by CI's run 51823635196 and a Linux container's. Refresh them from a CI log.
-control-rust 690
-control-rust-long 440
-control-rust-slow 500
-control-rust-socket 60
-control-rust-switch 600
-engine-core-cargo 440
+# As release.txt, for the thread sanitizer: the mean of CI's runs 51892882037 and 51902222993 (2026-12-26).
+control-rust 847
+control-rust-long 354
+control-rust-slow 493
+control-rust-socket 92
+control-rust-switch 938
+engine-core-cargo 47

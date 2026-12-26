@@ -78,12 +78,12 @@ if(Python3_Interpreter_FOUND)
     engine_shell_test(profile-budget profile_budget.py "${PROJECT_SOURCE_DIR}/hosts/common/profiles/fantom-07.json")
 endif()
 
-# The engine's cargo tests, its unit tests too: offline, on the crates the control layer's build fetched. Panics unwind, as the test
-# harness's do.
+# The engine's cargo tests, its unit tests too, and those of what it shares with the app (hosts/common/rust): offline, on the crates the
+# control layer's build fetched. Panics unwind, as the test harness's do.
 if(NOT CMAKE_CROSSCOMPILING)
     list(JOIN shell_features "," shell_test_features)
     add_test(NAME engine-shell-rust COMMAND ${CMAKE_COMMAND} -E env RUSTUP_TOOLCHAIN=${OSCAIRN_RUST_VERSION} CARGO_PROFILE_RELEASE_PANIC=unwind
-        CARGO_PROFILE_RELEASE_LTO=off OSCAIRN_TEST_PLUGINS=$<TARGET_FILE_DIR:oscairn_step_sequencer> ${SAMPLEPACK_CARGO} test --release --locked --offline --features "${shell_test_features}" --tests
+        CARGO_PROFILE_RELEASE_LTO=off OSCAIRN_TEST_PLUGINS=$<TARGET_FILE_DIR:oscairn_step_sequencer> ${SAMPLEPACK_CARGO} test --release --locked --offline -p oscairn-engine-host -p oscairn-hosts-common --features "${shell_test_features}" --tests
         --target-dir "${CMAKE_BINARY_DIR}/engine-shell-cargo" WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/rust")
     set_tests_properties(engine-shell-rust PROPERTIES TIMEOUT 900 RUN_SERIAL TRUE)
 endif()

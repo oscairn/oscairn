@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! The Session (RFC 0049 step 4), grown section by section and proven on the transcripts against the C++ `Session`
+//! The Session (RFC 0049 step 4), grown section by section from the C++ `Session`
 //! it replaced. This file holds the graph (oscairn_engine_core::graph), its nodes, the user
 //! wires an engine starts with, the musical transport, the note queue and `process()`.
 //!
@@ -3021,7 +3021,7 @@ mod tests {
     }
 
     // A note lost to the full queue drops the burst and releases what the graph input holds (Graph::panicInput), as the
-    // C++ does: no transcript can fill the queue, which a client's notes reach one request at a time.
+    // C++ did.
     #[test]
     fn a_lost_note_releases_the_held_ones() -> Result<(), String> {
         let Some(synth) = std::env::var("OSCAIRN_TEST_PLUGIN").ok().filter(|p| !p.is_empty()) else {
@@ -3190,7 +3190,7 @@ mod tests {
     }
 
     // input.aftertouch channel: key pressure folds into its channel's, the highest key's, sent only on change
-    // (foldPressure). No transcript can send key pressure to the Rust Session yet, so this holds it to the C++'s rule.
+    // (foldPressure).
     #[test]
     fn key_pressure_folds_into_channel_pressure() {
         let (mut keys, mut sent) = ([[0u8; 128]; 16], [0u8; 16]);

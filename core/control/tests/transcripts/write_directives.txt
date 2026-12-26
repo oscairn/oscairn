@@ -1,6 +1,0 @@
-# Host write parsing: separator whitespace and empty TEXT match replay.cpp.
-! write  <data>/write.txt text
-! write <data>/write2.txt  two spaces
-! write <data>/empty.txt
-! files <data>
-< {"files":[{"path":"empty.txt","sha256":"e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"},{"path":"write.txt","sha256":"982d9e3eb996f559e633f4d194def3761d909f5a3b647d1a851fead67c32c9d1"},{"path":"write2.txt","sha256":"4cb76bc8bb7ef7f9b172831d88f16e137c0894b0b8126fd466ea21c5c2fca587"}]}

@@ -1,6 +1,6 @@
 //! A part plays through its fader and pan as live gains (parts.cpp's assignSlots and compileWires): each channel's route
-//! names the part's fader slot, its pan slot for that side, then the master's. graph.get does not show the slots, so the
-//! transcripts cannot hold them to the C++; this does.
+//! names the part's fader slot, its pan slot for that side, then the master's. graph.get does not show the slots, so this
+//! reads the routes.
 use oscairn_control::session::{PartInput, Session, GRAPH_OUTPUT};
 
 #[test]

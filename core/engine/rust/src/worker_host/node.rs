@@ -2,7 +2,7 @@
 //! A plugin node in a worker (WorkerHost.cpp's WorkerHost): its shared block, its description, and its control requests;
 //! the recovery record a restart gives back. Its audio path is audio.rs's.
 use super::audio::Audio;
-use super::{expect, lock, os, pool, read_pod, record, Engine, Error, Held, Process, OFFLINE_NS, R};
+use super::{expect, lock, os, pool, read_pod, Engine, Error, Held, Process, OFFLINE_NS, R};
 use crate::bindings::oscairn_worker_shared as Shared;
 use crate::worker::sys;
 use crate::worker::wire::{self, Reader, Writer};
@@ -517,7 +517,6 @@ impl Node {
                 shared.map_err(|e| format!("Cannot hand a plugin worker its state: {e}"))?;
             }
             w.str(path_bytes(&lent.0));
-            record!(asked(self.process().socket(), path_bytes(&lent.0), directory));
             return self.ask(&w);
         }
         w.str(directory);
@@ -531,7 +530,6 @@ impl Node {
             let bundle = state::Bundle::new(&String::from_utf8_lossy(directory)).map_err(state_error)?;
             let saved = self.process().records.join("saved");
             w.str(path_bytes(&saved));
-            record!(asked(self.process().socket(), path_bytes(&saved), directory));
             let copied = self.ask(&w).and_then(|_| state::copy_bundle(&saved, &bundle.temporary, Some(self.process().user)).map_err(state_error));
             let _ = std::fs::remove_dir_all(&saved);
             copied?;
@@ -544,9 +542,7 @@ impl Node {
     /// Hands the worker this node's shared block, which it maps, then answers. Under control.
     fn connect(&self) -> R<()> {
         let (p, socket) = (self.process(), self.process().socket());
-        record!(message(socket, &[1u8], true));
         p.in_step(wire::send(socket, &[1]))?;
-        record!(shared(socket, self.shared(), self.bytes));
         os::send_mapping(socket, self.shm, self.done_event).map_err(|e| p.lost(&e))?; // the worker waits for it
         expect(p.in_step(p.receive(socket))?).map(|_| ())
     }

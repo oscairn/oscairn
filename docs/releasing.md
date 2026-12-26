@@ -113,7 +113,6 @@ these in the Actions cache between runs, the first two through one composite act
   had no entry. The sanitizer jobs' entries hold the std they build; cargo takes `rust-src` for changed when its files are
   newer than the entry, and rustup dates them at the install, so the job dates them back. Measured on macOS (Apple
   silicon, 2026-12-24): 256 MB compressed, and 1117 s of CPU time for a cold build against 886 s with them.
-  Not for the worker vectors jobs, to stay inside the 10 GB.
 
 Not cached, and why: the FetchContent downloads (samplepack, and what carries the DAW plugin's formats) are part of the configure step, not
 worth an entry, and the checkout is not patched. The preinstalled packages (`tools/preinstalled.txt`): the fetch

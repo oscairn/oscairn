@@ -4,6 +4,7 @@
 //! (control-layout-check); its layout folder and widget path cases are core/layout/rust/tests/folders.rs.
 #![allow(clippy::unwrap_used)]
 
+use oscairn_layout::json::{parse, Value};
 use oscairn_layout::{check, check_with_pickers, Param};
 use std::collections::HashSet;
 
@@ -21,6 +22,24 @@ fn fm() -> Vec<Param> {
     }
     ps.push(param(ps.len() as u32 + 1, "Master", "", 0));
     ps
+}
+
+/// The PART page's parameters, every one a whole number, zone 1's fields the ranges'.
+fn part_page() -> Vec<Param> {
+    (1..100)
+        .map(|id| match id {
+            8 => param(id, "Part", "keyLow", 1),
+            9 => param(id, "Part", "keyHigh", 1),
+            10 => param(id, "Part", "velocityLow", 1),
+            11 => param(id, "Part", "velocityHigh", 1),
+            _ => param(id, "Part", "", 0),
+        })
+        // Zone n's range (ui/src/part/page.rs ZONE): its keys, its velocities and whether it shows.
+        .chain((1..=8).flat_map(|n: u32| {
+            ["keyLow", "keyHigh", "velocityLow", "velocityHigh", ""].into_iter().zip(100 + 10 * n..).map(move |(field, id)| param(id, "Part", field, if field.is_empty() { 0 } else { u64::from(n) + 1 }))
+        }))
+        .map(|p| Param { name: format!("P{}", p.id), stepped: true, ..p })
+        .collect()
 }
 
 fn stepped(id: u32, module: &str) -> Param {
@@ -120,21 +139,7 @@ fn steppers_ranges_and_buttons_need_parameters_of_their_kind() {
 #[test]
 fn the_part_page_s_layout_file_passes() {
     let text = std::fs::read(concat!(env!("CARGO_MANIFEST_DIR"), "/../../../ui/layouts/part.json")).unwrap();
-    let ps: Vec<Param> = (1..100)
-        .map(|id| match id {
-            8 => param(id, "Part", "keyLow", 1),
-            9 => param(id, "Part", "keyHigh", 1),
-            10 => param(id, "Part", "velocityLow", 1),
-            11 => param(id, "Part", "velocityHigh", 1),
-            _ => param(id, "Part", "", 0),
-        })
-        // Zone n's range (ui/src/part/page.rs ZONE): its keys, its velocities and whether it shows.
-        .chain((1..=8).flat_map(|n: u32| {
-            ["keyLow", "keyHigh", "velocityLow", "velocityHigh", ""].into_iter().zip(100 + 10 * n..).map(move |(field, id)| param(id, "Part", field, if field.is_empty() { 0 } else { u64::from(n) + 1 }))
-        }))
-        .map(|p| Param { name: format!("P{}", p.id), stepped: true, ..p })
-        .collect();
-    assert_eq!(check(&text, "part.json", &ps), Ok(()));
+    assert_eq!(check(&text, "part.json", &part_page()), Ok(()));
 }
 
 #[test]
@@ -311,4 +316,23 @@ fn item_pickers_are_checked_and_their_ids_unique() {
     let bad = layout(&picker(r#""id":"bad","type":"oscairn.performance""#));
     assert!(check_with_pickers(bad.as_bytes(), "bad.json", &ps, &mut untouched).is_err());
     assert!(untouched.is_empty(), "a refused file commits no picker ids");
+}
+
+/// The check's own words for each layout of fixtures/layout-cases.jsonl, whose verdicts layout_docs.py holds the schema to.
+#[test]
+fn the_schemas_cases_are_answered_as_they_say() {
+    let text = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../tests/fixtures/layout-cases.jsonl")).unwrap();
+    let mut cases = 0;
+    for line in text.lines() {
+        let case = parse(line.as_bytes()).unwrap();
+        let text = |k: &str| match case.member(k) {
+            Some(Value::String(s)) => Some(s.as_str()),
+            _ => None,
+        };
+        let ps = if text("params") == Some("part10") { part_page() } else { fm() };
+        let answer = check(text("layout").unwrap().as_bytes(), "layout.json", &ps).err().unwrap_or_default();
+        assert_eq!(answer, text("refused").unwrap(), "{line:.400}");
+        cases += 1;
+    }
+    assert!(cases > 60, "only {cases} cases");
 }

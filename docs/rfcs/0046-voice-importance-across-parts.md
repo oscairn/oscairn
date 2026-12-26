@@ -671,7 +671,7 @@ proportional split. `importance_mismatch` counts a context found over its cap tw
 since, while it still lists a voice it may give up (with none listed, the helper's rule 1 keeps them:
 a part's reserve, a held mono key). The vectors of engine-core-diff,
 engine-run-diff and engine-audio-diff were recorded again from the Rust core
-([developer guide](../developer-guide.md#the-engine-cores-vectors)): the first two because the
+(removed since with the rest of the C++'s recorded outputs, #913): the first two because the
 victims change on purpose, the third only for the two counters a node's activity gained (its
 samples replay unchanged against the old vectors with the activity's digest cut to its old size).
 

@@ -191,7 +191,7 @@ pub fn read_some(socket: Socket, data: &mut [u8]) -> Result<usize, String> {
         return Ok(n as usize);
     }
 }
-/// A descriptor passed over the socket (SCM_RIGHTS), with one byte (the replay's, as the engine passes one).
+/// A descriptor passed over the socket (SCM_RIGHTS), with one byte.
 pub fn send_descriptor(socket: Socket, fd: c_int) -> Result<(), String> {
     let mut byte = 0u8;
     let mut io = Iovec { base: (&mut byte as *mut u8).cast(), len: 1 };
@@ -259,7 +259,7 @@ pub fn poll_in(socket: Socket, milliseconds: c_int) -> Result<c_int, bool> {
     }
     Ok(n)
 }
-/// A connected pair of stream sockets, both close-on-exec (the engine's side of a worker; the replay's).
+/// A connected pair of stream sockets, both close-on-exec (the engine's side of a worker).
 #[cfg(test)]
 pub fn socket_pair() -> Result<(Socket, Socket), String> {
     extern "C" {
@@ -305,49 +305,6 @@ pub fn close_socket(socket: Socket) {
     // SAFETY: ours to close.
     unsafe { close(socket) };
 }
-/// A worker program started on a socket pair, as WorkerHost starts one (the replay's): it, and the engine's end.
-#[cfg(test)]
-pub fn start_worker(program: &str) -> std::io::Result<(std::process::Child, Socket)> {
-    let (mine, theirs) = socket_pair().map_err(std::io::Error::other)?;
-    let child = spawn_with_socket(program, theirs);
-    close_socket(theirs);
-    Ok((child?, mine))
-}
-/// A mapping of a file of ours, shared with a worker (the replay's).
-#[cfg(test)]
-pub struct Mapping {
-    pub memory: *mut u8,
-    pub bytes: usize,
-    pub event: Event,
-    file: std::fs::File,
-}
-#[cfg(test)]
-impl Mapping {
-    pub fn new(bytes: usize) -> Mapping {
-        use std::os::fd::AsRawFd;
-        static MADE: AtomicU32 = AtomicU32::new(0);
-        let path = std::env::temp_dir().join(format!("oscairn-replay-{}-{}", std::process::id(), MADE.fetch_add(1, Relaxed)));
-        let file = std::fs::OpenOptions::new().read(true).write(true).create_new(true).open(&path).expect("a shared file");
-        let _ = std::fs::remove_file(&path);
-        file.set_len(bytes as u64).expect("its size");
-        let dup = file.try_clone().expect("a descriptor to map");
-        let (memory, bytes) = map_shared(dup.as_raw_fd(), bytes, "too small").expect("mapped");
-        std::mem::forget(dup); // map_shared closed it
-        Mapping { memory, bytes, event: 0, file }
-    }
-    /// The mapping passed to the worker, as the engine passes it.
-    pub fn send(&self, socket: Socket) -> Result<(), String> {
-        use std::os::fd::AsRawFd;
-        send_descriptor(socket, self.file.as_raw_fd())
-    }
-}
-#[cfg(test)]
-impl Drop for Mapping {
-    fn drop(&mut self) {
-        unmap(self.memory, self.bytes);
-    }
-}
-
 /// A shared mapping of a descriptor received, the whole of it, and its size; the descriptor closed. `least` the size it
 /// must have, else `small` is the failure.
 pub fn map_shared(fd: Fd, least: usize, small: &str) -> Result<(*mut u8, usize), String> {

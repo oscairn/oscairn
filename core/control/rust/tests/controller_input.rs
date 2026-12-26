@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 #![allow(clippy::indexing_slicing)]
-//! controller_input.cpp's checks the transcripts and unit tests do not make: list navigation's totals, a device with only
+//! controller_input.cpp's checks the unit tests do not make: list navigation's totals, a device with only
 //! wheels, identical controllers (RFC 0024), and the box law's tables played by a controller. The control thread maps a
 //! controller's message here (the C++ mapped it in the audio thread), so each is heard after a service tick.
 //! Its own test binary: the environment and the data folder are the process's.

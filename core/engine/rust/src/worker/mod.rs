@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! The plugin worker process (RFC 0010, RFC 0045): hosts the CLAP plugins the engine loads into it and their effect
 //! contexts, serving the engine's control requests on its socket, every node's blocks rendered by one audio thread
-//! behind the worker's doorbell. The C++ worker (Worker.cpp, worker_main.cpp; deleted, kept as engine/tests/worker-vectors)
+//! behind the worker's doorbell. The C++ worker (Worker.cpp, worker_main.cpp; deleted)
 //! in Rust, on the Rust CLAP host directly (oscairn_clap_host::Instance). bindings.rs is the one definition of what the
 //! engine and the worker share.
 //!
@@ -9,8 +9,6 @@
 //! blocks, with each node's buffers made before the node is handed to it.
 #![allow(clippy::undocumented_unsafe_blocks)] // a process's boundary with the OS and the engine: each unsafe block says why below
 mod hostile;
-#[cfg(test)]
-mod replay;
 #[cfg(unix)]
 pub(crate) mod sys;
 #[cfg(windows)]

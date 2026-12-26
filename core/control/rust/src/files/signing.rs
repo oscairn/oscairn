@@ -3,7 +3,7 @@
 //! core/control/src/signing.cpp function by function. Ed25519 itself, the keys' IDs and the
 //! signed messages are the package reader's (oscairn_package::signing), which signs as
 //! Monocypher does: RFC 8032 is deterministic, so the same key over the same bytes gives the same
-//! signature. Both are checked against the C++ by the recorded vectors (core/control/tests/vectors/files.txt).
+//! signature.
 
 use crate::json::{self, quote, Value};
 pub use oscairn_package::signing::{archive_message, build_message, index_message, item_message, key_id, verify, Key, Signature};
@@ -185,6 +185,8 @@ mod tests {
         assert!(verify(&s, &build), "a build signature verifies");
         assert!(!verify(&s, &build_message("clap", "com.example.synth", "1.1", "macos-arm64", &"a".repeat(64))), "not for another version");
         assert!(!verify(&Signature { key: other.public_key(), signature: s.signature.clone() }, &build), "not under another key");
+        let identity = format!("01{}", "0".repeat(62)); // a small-order key: some checks take its signature for any message
+        assert!(!verify(&Signature { key: identity.clone(), signature: format!("{identity}{}", "0".repeat(64)) }, &build), "a small-order key signs nothing");
         let item = key.sign(&item_message(&"a".repeat(64)));
         assert!(!verify(&item, &archive_message("a".repeat(64).as_bytes())), "an item signature does not pass as an archive's");
         let file = key.sign(&index_message(b"{}"));

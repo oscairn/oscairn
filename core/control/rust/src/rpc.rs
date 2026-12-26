@@ -8,7 +8,6 @@ use crate::session::{
     functions_from, nonzero, pedals_from, pedals_json, role_name, valid_scene_select, Boxes, Change, ChangeKind, DeviceRule, HostError, InputKind, Lamp, MusicalKey, NoteZone, OffMode, PadMap, Part,
     PartInput, PartMidiOut, ReplaceError, Session, SplitKind, DEVICE_MATCHES, DEVICE_RULE_KINDS, PADS, PAD_BANKS, PAD_SCALES, SPLIT_MARK,
 };
-use crate::transcript;
 use crate::transport::{ClockSource, TempoCurve};
 use oscairn_engine_core::graph::Connection;
 use std::collections::BTreeMap;
@@ -2624,10 +2623,9 @@ fn request_control_free(relay: Option<&mut dyn AppRelay>, v: &Value) -> Option<S
     })
 }
 
-/// One client's connection: an app's grants when it is one, and its number in the transcript.
+/// One client's connection: an app's grants when it is one.
 #[derive(Debug, Default)]
 pub struct JsonRpc {
-    client: u32,
     permissions: Option<u32>,
     app: String,
     attached: bool,
@@ -2685,13 +2683,7 @@ impl JsonRpc {
 
     /// As `dispatch`, with an optional `AppRelay` for `apps.{front,connect,request,answer,pong}`.
     pub fn dispatch_with_relay(&mut self, session: &mut Session, message: &[u8], relay: Option<&mut dyn AppRelay>) -> Option<String> {
-        if !transcript::recording() {
-            return self.respond(session, relay, message);
-        }
-        self.record(b'>', message);
-        let response = self.respond(session, relay, message);
-        self.record(b'<', response.as_deref().unwrap_or("").as_bytes());
-        response
+        self.respond(session, relay, message)
     }
 
     /// Dispatches a message without touching `Session`: malformed JSON/envelope errors, `session.hello`,
@@ -2777,9 +2769,6 @@ impl JsonRpc {
     /// An app's connection (RFC 0022): only the methods and topics its permissions give.
     pub fn restrict(&mut self, permissions: u32) {
         self.permissions = Some(permissions);
-        if transcript::recording() {
-            self.record(b'!', format!("restrict {permissions}").as_bytes());
-        }
     }
 
     /// Whether the client follows the `status` topic.
@@ -2980,18 +2969,7 @@ impl JsonRpc {
             }
             self.graph_cursor = changes.latest;
         }
-        if transcript::recording() {
-            self.record(b'!', format!("poll {now}").as_bytes());
-            self.record(b'<', join(&result).as_bytes());
-        }
         result
-    }
-
-    fn record(&mut self, tag: u8, text: &[u8]) {
-        transcript::record(&mut self.client, tag, text);
-    }
-    pub fn record_transport(&mut self, tag: u8, text: &[u8]) {
-        self.record(tag, text);
     }
 }
 

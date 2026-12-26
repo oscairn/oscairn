@@ -608,14 +608,10 @@ fn a_value_that_is_not_a_number_never_reaches_the_engine() {
     assert!(sent.is_empty(), "{sent:?}");
 }
 
-/// The answers to the requests of the control layer's own transcript (widget-data.txt, which the C++ and the Rust server
-/// both replay) that ask for these feeds: what the test plugin computed.
+/// The control layer's answer for both feeds: what the test plugin computed (core/clap-host/tests/Fixture.cpp).
 #[cfg(feature = "widgets")]
-fn recorded(id: u64) -> serde_json::Value {
-    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../core/control/tests/transcripts/widget-data.txt");
-    let text = std::fs::read_to_string(path).unwrap();
-    let answer = |l: &str| serde_json::from_str::<serde_json::Value>(l.strip_prefix("< ")?).ok().filter(|v| v["id"] == id);
-    text.lines().find_map(answer).unwrap()["result"].clone()
+fn answered() -> serde_json::Value {
+    json!({"feeds": [{"name": "curve", "revision": 1831919978, "values": [2, 0, 0]}, {"name": "frames", "revision": 953042355, "values": [1, -1, -1, -1, -1, -1, -1, -1]}]})
 }
 
 /// The `widgets.data` requests sent since the last time.
@@ -647,14 +643,14 @@ fn a_plugins_feeds_reach_the_widget() {
 
     s.frame();
     let empty = s.pixels.clone();
-    assert!(!p.borrow_mut().reply(Request::Data(3), Ok(recorded(5))));
+    assert!(!p.borrow_mut().reply(Request::Data(3), Ok(answered())));
     assert_eq!(all(), [3., 3., 2., 1.]);
     s.frame();
     assert_ne!(empty, s.pixels, "the numbers are drawn");
 
     // The revisions it has are sent; what an answer leaves out stays, and so does everything when there is no answer.
     p.borrow_mut().ask_data();
-    let (curve, frames) = (&recorded(5)["feeds"][0]["revision"], &recorded(5)["feeds"][1]["revision"]);
+    let (curve, frames) = (&answered()["feeds"][0]["revision"], &answered()["feeds"][1]["revision"]);
     assert_eq!(asked(&p), [json!({"node": 3, "feeds": [{"name": "curve", "revision": curve}, {"name": "frames", "revision": frames}]})]);
     p.borrow_mut().reply(Request::Data(3), Ok(json!({"feeds": [{"name": "frames", "revision": 9, "values": [7]}]})));
     assert_eq!(all(), [3., 3., 2., 7.], "a stalled feed keeps its last numbers");

@@ -1,7 +1,5 @@
 //! The engine thread's core in Rust: note routing, the voice budget, the budget's per-block
-//! bookkeeping and the plan's audio (buffers, mixing, the output guard, meters), behind the rust_core_* functions. The differential
-//! tests (core_diff.rs, audio_diff.rs, run_diff.rs) hold it to the outputs its C++ reference gave, recorded in
-//! core/engine/tests/vectors. All unsafe code is in this file, at that boundary, and in the plugin worker process (worker/), at its boundary with the system and the shared blocks.
+//! bookkeeping and the plan's audio (buffers, mixing, the output guard, meters), behind the rust_core_* functions. All unsafe code is in this file, at that boundary, and in the plugin worker process (worker/), at its boundary with the system and the shared blocks.
 
 #[macro_use(eprintln)]
 extern crate oscairn_clap_host;
@@ -13,16 +11,6 @@ pub mod context;
 mod budget;
 pub mod bench;
 pub mod device_thread;
-#[cfg(test)]
-mod digests;
-#[cfg(test)]
-mod core_diff;
-#[cfg(test)]
-mod run_diff;
-#[cfg(test)]
-mod audio_diff;
-#[cfg(test)]
-mod vectors;
 mod edit;
 mod edit_notes;
 mod event;
@@ -266,47 +254,6 @@ fn control_curve(c: &oscairn_curve) -> graph::ControlCurve {
     // SAFETY: the caller's contract: `points` holds `point_count` values.
     let points = unsafe { slice(c.points, c.point_count) }.to_vec();
     graph::ControlCurve { kind: c.kind, start: c.start, end: c.end, shift: c.shift, low: c.low, high: c.high, exponent: c.exponent, points }
-}
-
-/// # Safety
-/// `route` is a live route; the others are writable.
-#[cfg(test)]
-pub unsafe extern "C" fn rust_core_route_shape(route: *const NoteRoute, ports: *mut u32, clap_ports: *mut u16, fade_frames: *mut u32) {
-    // SAFETY: the caller's contract.
-    unsafe { (*ports, *clap_ports, *fade_frames) = (*route).shape() };
-}
-
-/// # Safety
-/// `route` is a live route; `pedals` holds 256 bytes.
-#[cfg(test)]
-pub unsafe extern "C" fn rust_core_route_pedals(route: *const NoteRoute, pedals: *mut [[u8; 16]; 16]) {
-    // SAFETY: the caller's contract: a live route and 256 writable bytes.
-    unsafe { *pedals = (*route).pedals[0] };
-}
-
-/// # Safety
-/// `route` is a live route; `keys` holds two words.
-#[cfg(test)]
-pub unsafe extern "C" fn rust_core_route_held_keys(route: *const NoteRoute, keys: *mut [u64; 2]) {
-    // SAFETY: the caller's contract: a live route and two writable words.
-    unsafe { *keys = (*route).held_keys };
-}
-
-/// # Safety
-/// `route` is a live route; `remaining` holds 768 bytes; `emit` is a valid callback for `context`.
-#[cfg(test)]
-pub unsafe extern "C" fn rust_core_route_retire(route: *mut NoteRoute, remaining: *const route::Pedals, emit: Emit, context: *mut c_void) -> bool {
-    // SAFETY: the caller's contract: a live route used by nothing else, 768 readable bytes.
-    let (route, remaining) = unsafe { (&mut *route, &*remaining) };
-    route.retire(remaining, &mut emitter(emit, context))
-}
-
-/// # Safety
-/// `route` is a live route; `emit` is a valid callback for `context`.
-#[cfg(test)]
-pub unsafe extern "C" fn rust_core_route_let_go(route: *mut NoteRoute, emit: Emit, context: *mut c_void) {
-    // SAFETY: a live route used by nothing else during the call (the caller's contract).
-    unsafe { &mut *route }.let_go(&mut emitter(emit, context));
 }
 
 /// # Safety
@@ -768,7 +715,7 @@ mod tests {
     use std::mem::{offset_of, size_of};
     use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 
-    // The layouts the shared blocks and the recorded vectors hold.
+    // The layouts the shared blocks hold.
     #[test]
     fn layouts() {
         assert_eq!(size_of::<Event>(), 64);
@@ -939,7 +886,7 @@ mod tests {
     }
 
     // Run asks the worker stamps after the block's finishes, only for a lane in trouble (Notes::time_lanes): its lanes come
-    // out as finish leaves them with the stamps given there (the core-diff vectors' way), held judged the same; a lane
+    // out as finish leaves them with the stamps given there, held judged the same; a lane
     // within its time is not asked.
     #[test]
     fn stamps_asked_late_judge_the_same() {

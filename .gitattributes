@@ -1,9 +1,6 @@
 # Bundled third-party sources: left out of GitHub's language statistics.
 **/third_party/** linguist-vendored
-# Control transcripts are compared byte for byte (RFC 0049): no line ending conversion.
-core/control/tests/transcripts/** -text
-# Recorded vectors are compared byte for byte too.
-core/control/tests/vectors/** -text
+# Recorded answers are compared byte for byte: no line ending conversion.
 **/tests/recorded/** -text
 # Signed test fixtures (catalog, archives) are verified byte for byte: no line ending conversion.
 core/control/tests/fixtures/** -text

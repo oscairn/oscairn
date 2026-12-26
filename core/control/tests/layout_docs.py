@@ -123,11 +123,11 @@ assert refused({**nested, 'version': 1, 'pages': [leaf]}), 'a version 1 file wit
 assert refused({**base, 'pages': [{'id': 'a', 'pages': [leaf]}]}), 'a version 1 file with nested pages is refused'
 assert refused({**base, 'version': 3, 'pages': [leaf]}), 'version 3 is refused'
 
-# The widget and selection elements (RFC 0051, format version 2, #625, #716): the schema accepts and refuses exactly what
-# the check does, on the check's own cases (core/control/tests/files_vectors.cpp widgetLayout, widgetCases,
-# selectionLayout and selectionCases, whose answers files.txt records and oscairn_layout gives again,
-# core/control/rust/tests/files_vectors.rs), but for what only the check can know (a reference resolving, {i} bound, a
-# place fitting the grid, a whole-number parameter, an id given twice or naming what the page lacks, a table's rows).
+# The widget and selection elements (RFC 0051, format version 2, #625, #716) and the item picker: the schema accepts and
+# refuses exactly what the check does, on fixtures/layout-cases.jsonl, a layout and the check's words (empty: accepted) a
+# line, which core/control/rust/tests/layout_check.rs holds the check to. What only the check can know (a reference
+# resolving, {i} bound, a place fitting the grid, a whole-number parameter, an id given twice or naming what the page
+# lacks, a table's rows) is not among them.
 class KeyTwice(ValueError):
     pass
 
@@ -139,26 +139,20 @@ def once(pairs):
     return dict(pairs)
 
 
-needs_parameters = ('resolves to no parameter', 'uses {i}', "does not fit the screen's grid", 'needs a whole-number parameter', 'matches ',
-                    'points to no', 'uses id', 'is not a row of table', 'not stepped')
 compared = 0
-for line in (root / 'core/control/tests/vectors/files.txt').read_text(encoding='utf-8').splitlines():
+for line in (root / 'core/control/tests/fixtures/layout-cases.jsonl').read_text(encoding='utf-8').splitlines():
     case = json.loads(line)
-    text = case.get('in', '')
-    if case.get('op') != 'layout' and case.get('seed') not in ('layout-widget', 'layout-selection', 'layout-item-picker') or ('"element":"widget"' not in text and '"element":"selection"' not in text and '"element":"item-picker"' not in text):
-        continue
-    if any(n in case.get('out', '') for n in needs_parameters):
-        continue
+    text = case['layout']
     try:
         layout = json.loads(text, object_pairs_hook=once)
     except KeyTwice:
         layout = None  # refused as the check refuses it (#722): a schema validator reads one value of a key given twice
     except ValueError:
         continue
-    check_refuses = case.get('out', '') != '' if case.get('op') else False
+    check_refuses = case['refused'] != ''
     schema_refuses = layout is None or bool(refused(layout))
     assert schema_refuses == check_refuses, f'the schema {"refuses" if schema_refuses else "accepts"} what the check ' \
-        f'{"refuses" if check_refuses else "accepts"} ({case.get("out")!r}): {text[:300]} {refused(layout)[:2]}'
+        f'{"refuses" if check_refuses else "accepts"} ({case["refused"]!r}): {text[:300]} {refused(layout)[:2]}'
     compared += 1
 assert compared > 60, f'only {compared} widget cases compared'
 

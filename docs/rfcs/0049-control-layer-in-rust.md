@@ -44,7 +44,8 @@ Checked when built and tested; the sections below say how.
   What the C++-only tests alone checked is a Rust test in the crate it is about, run by CTest (`control-rust`, `control-rust-timing`,
   `control-rust-in-workers`, `-hosts` and `-chain`, `engine-core-cargo`, `audio-rust`, `engine-shell-rust`, `clap-host-*-rust`). The Rust has
   sanitizer builds of its own (`OSCAIRN_RUST_SANITIZER`, CI's `rust sanitizer` jobs). The C++'s outputs are kept as records
-  (`core/test-support/recorded.rs`, `core/control/tests/vectors`, `core/engine/tests`), which every system replays. The C++ that
+  (`core/test-support/recorded.rs`), which every system replays; the recorded vectors, digests and transcripts
+  of the engine core, plugin worker, CLAP host and control layer, with their replays, went after it (#913). The C++ that
   stays is plugins, the tests' fixture plugins and the C entry of the plugin worker.
 
 ## Problem

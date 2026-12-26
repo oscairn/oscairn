@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! RFC 0049 step 1: the graph's plan compiler (Graph::compile) in Rust, over plain data: an
-//! Input (the staged topology, what the plugins say of themselves) and an Output. engine-graph-diff
-//! (plan_diff.rs) replays against it, byte for byte, the plans of the C++ it replaced, recorded before its deletion. Control thread; nothing here panics on
+//! Input (the staged topology, what the plugins say of themselves) and an Output. Control thread; nothing here panics on
 //! any input: what cannot be read or planned is an error.
 
 use std::collections::BTreeMap;
@@ -649,10 +648,6 @@ fn max(a: f32, b: f32) -> f32 {
         a
     }
 }
-
-#[cfg(test)]
-#[path = "plan_diff.rs"]
-mod diff;
 
 #[cfg(test)]
 mod tests {

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 #![allow(clippy::indexing_slicing)]
-//! parts.cpp's checks on the Rust Session that no transcript or other test makes: a ports split (a lane for each of an
+//! parts.cpp's checks on the Rust Session that no other test makes: a ports split (a lane for each of an
 //! instrument's output ports, with the plugin told which are taken), the taken ports of a wire, a stop ending a note effect's
 //! notes, and a solo undone saving the same Performance. Its own test binary: the environment and the data folder are the
 //! process's.

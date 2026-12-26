@@ -1757,7 +1757,7 @@ mod tests {
 
     #[test]
     fn digests_are_the_ones_the_cpp_writes() {
-        // Pinned: the replays mask a files answer's hashes, so these values are what holds a lock's digests and a saved
+        // Pinned: these values are what holds a lock's digests and a saved
         // Performance's hash to package.cpp's bundleDigest and library.cpp's contentHash.
         let root = std::env::temp_dir().join(format!("oscairn-hashes-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);

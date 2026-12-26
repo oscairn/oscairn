@@ -241,8 +241,7 @@ Icons: `grid::icon` takes the declared icon first and falls back to the name rul
 of a parameter has a declared icon the host guesses none for the others (`grid::icons_for`). Saw down and sample
 and hold are drawn too.
 
-Tested with a fake engine that gives the fields (tests/tabs_model.rs) and, from a plugin to `params.list`, in
-core/control/tests/transcripts/ui_tabs.txt. ui.h's "a view is drawn once, on the first of its parameters' tabs"
+Tested with a fake engine that gives the fields (tests/tabs_model.rs). ui.h's "a view is drawn once, on the first of its parameters' tabs"
 has nothing to act on: a generated page is the compact list and draws no views. The list is asked again when the
 plugin's `parameterRevision` moves (a loaded model's names, defaults and tabs).
 

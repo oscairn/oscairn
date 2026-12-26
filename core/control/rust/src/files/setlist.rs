@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Setlists (docs/setlist-format.md): setlist.json, version 2, and the Setlist app's version 1
-//! file. Ported from core/control/src/setlist.cpp function by function and checked against it by
-//! the recorded vectors (core/control/tests/vectors/files.txt).
+//! file. Ported from core/control/src/setlist.cpp function by function.
 
 use super::info::{content_hash, info_json, read_info, valid_color, Info};
 use super::item_types::ItemType;

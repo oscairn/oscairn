@@ -40,7 +40,6 @@ samplepack = { path = "vendor/samplepack" }
 [features]
 sanitized = ["oscairn-package/sanitized"]
 lv2 = ["oscairn-engine-core/lv2"]
-transcript = ["oscairn-engine-core/transcript"]
 cost-counters = ["oscairn-engine-core/cost-counters"]
 
 # The transport's system calls std does not make (poll, the user's ID, Windows' DACLs): src/sys.rs, the one module allowed unsafe code.

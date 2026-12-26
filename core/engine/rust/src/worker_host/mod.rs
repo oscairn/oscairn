@@ -18,8 +18,6 @@ pub(crate) mod os;
 #[cfg(windows)]
 #[path = "os_windows.rs"]
 mod os;
-#[cfg(feature = "transcript")]
-mod transcript;
 
 use crate::bindings::oscairn_worker_doorbell as Doorbell;
 use crate::worker::sys::{self, Socket};
@@ -38,18 +36,6 @@ use crate::worker::tsan;
 use std::ops::{Deref, DerefMut};
 use std::sync::{Arc, Condvar, LazyLock, Mutex, MutexGuard, Weak};
 use std::time::Duration;
-
-// The transcript recorder's calls, nothing without the feature (the engine records nothing; a block's record, a lock and a
-// file write on the audio thread, exists only in the build of the recording tests).
-macro_rules! record {
-    ($($call:tt)*) => {
-        #[cfg(feature = "transcript")]
-        {
-            crate::worker_host::transcript::$($call)*;
-        }
-    };
-}
-pub(crate) use record;
 
 /// Where a CLAP plugin runs (`plugin_host.h`'s `Placement`).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -638,7 +624,6 @@ impl Process {
         bell.rendering.store(u32::MAX, SeqCst);
         bell.serving.store(u32::MAX, SeqCst);
         bell.faulted.store(u32::MAX, SeqCst);
-        record!(begin(socket, self.rate(), self.frames, u8::from(self.offline)));
         wire::send(socket, &Writer(Vec::new()).u8(wire::INIT).f64(self.rate()).u32(self.frames).u8(u8::from(self.offline)).0)?;
         os::send_mapping(socket, self.bell_fd, self.bell_event)?;
         Ok(())
@@ -693,7 +678,6 @@ impl Process {
     /// Under control.
     fn without_block(&self) -> R<()> {
         let socket = self.socket();
-        record!(message(socket, &[0u8], true));
         self.in_step(wire::send(socket, &[0]))?;
         expect(self.in_step(self.receive(socket))?).map(|_| ())
     }
@@ -839,7 +823,6 @@ impl Process {
         REQUESTS.fetch_add(1, Relaxed);
         let socket = self.socket();
         let deadline = sys::steady_ns() + self.timeout_seconds.load(SeqCst) * 1_000_000_000;
-        record!(message(socket, message, false));
         match wire::send_by(socket, message, deadline) {
             Err(e) if e == TIMEOUT => Err(self.lost(&e)),
             r => r.map(|()| deadline).map_err(|e| self.broke(e)),
@@ -882,7 +865,6 @@ impl Process {
                 if let Err(e) = self.reserve(&mut r) {
                     answer = [&[wire::FAILED][..], e.text().as_bytes()].concat();
                 }
-                record!(message(socket, &answer, true));
                 send(&answer)?;
                 continue;
             }
@@ -909,7 +891,6 @@ impl Process {
             let spent = (sys::steady_ns() - began).min(credit);
             credit -= spent;
             deadline.set(deadline.get() + spent);
-            record!(message(socket, &answer, true));
             send(&answer)?;
         }
     }

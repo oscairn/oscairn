@@ -430,9 +430,8 @@ jobs:
 
   rust-sanitizer:
     # The Rust control layer and engine core under ThreadSanitizer and AddressSanitizer (#23), std instrumented with them
-    # (OSCAIRN_RUST_SANITIZER, core/CMakeLists.txt): their cargo tests, with the plugin worker they start, and the replay driver
-    # against the C++'s recorded answers. The C++ (test plugins) is a normal build. In shards that each build only what the tests start:
-    # the test programs are compiled by the test that runs them.
+    # (OSCAIRN_RUST_SANITIZER, core/CMakeLists.txt): their cargo tests, with the plugin worker they start. The C++ (test plugins) is
+    # a normal build. In shards that each build only what the tests start: the test programs are compiled by the test that runs them.
     name: rust sanitizer (${{ matrix.sanitizer }}, shard ${{ matrix.shard }} of ${{ matrix.shards }})
     needs: changes
     if: needs.changes.outputs.core == 'true'
@@ -474,7 +473,7 @@ jobs:
       - name: Test
         run: >
           tools/ci-ctest-shard.sh build ${{ matrix.shards }} ${{ matrix.shard }} "" tools/ci-costs/${{ matrix.sanitizer }}.txt
-          '^(engine-core-cargo|control-rust(-long|-slow|-switch|-socket)?|control-replay-(rust|socket)|control-envelope-fuzz)$'
+          '^(engine-core-cargo|control-rust(-long|-slow|-switch|-socket)?)$'
       - name: Save the crates
         if: matrix.shard == 0 # one entry for a sanitizer's shards: std and the crates are the same in each
         uses: ./.github/actions/cache-cargo
@@ -628,7 +627,7 @@ jobs:
           name: ci-windows
 
   control-rust:
-    # The engine and its tests (elsewhere only Windows runs any), the control replay and the DAW plugin's tests. Linux only.
+    # The engine and its tests (elsewhere only Windows runs any) and the DAW plugin's tests. Linux only.
     name: engine and control layer (ubuntu-24.04)
     needs: changes
     if: needs.changes.outputs.core == 'true'
@@ -654,7 +653,7 @@ jobs:
           cargo +1.95.0 clippy --locked --no-deps --all-targets --manifest-path core/Cargo.toml -p oscairn-engine-host --features roland-fantom0,usb-gadget -- -D warnings
           cargo +1.95.0 clippy --locked --no-deps --all-targets --manifest-path hosts/audio/rust/Cargo.toml --features roland-fantom0,usb-gadget -- -D warnings
       - name: Test
-        run: ctest --test-dir build --output-on-failure -j3 -R '^(engine-|control-replay|plugin-clap)'
+        run: ctest --test-dir build --output-on-failure -j3 -R '^(engine-|plugin-clap)'
       - name: Trust a test authority
         # With it, the next step checks that a good certificate is accepted, and one expired or for another name refused (RFC 0039).
         run: |

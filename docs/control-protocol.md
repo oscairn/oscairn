@@ -673,11 +673,7 @@ checks input UTF-8, raw control characters and nesting depth.
 
 ## Validation
 
-`control-replay` replays the transcripts in `core/control/tests/transcripts/`
-([RFC 0049](rfcs/0049-control-layer-in-rust.md) step 3) and compares the replies as parsed
-JSON, error codes but not messages: requests, replies, IDs, errors, notifications, batches,
-limits, queue refusal/recovery, app permissions, pads, assignments and budgets. Python is
-optional for the build; CI environments include it. `control_flow.rs` (`control-rust`) additionally checks retained final
+`control_flow.rs` (`control-rust`) checks retained final
 values, ordered gestures, independent subscribers, explicit history gaps and staged graph edits without interrupting held notes, and that controls sent as JSON render the
 same audio as the typed calls, sample for sample over uneven blocks, the audio half allocating nothing.
 CI's `rust sanitizer` jobs run the Rust tests under ThreadSanitizer and AddressSanitizer.

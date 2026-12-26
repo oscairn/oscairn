@@ -387,12 +387,6 @@ impl ServerState {
             }
             return Err("An app sending too much".to_owned());
         }
-        if let BudgetDecision::Refuse { reply } = &decision {
-            if let Some(rpc) = self.peer_by_id_mut(peer_id).and_then(|p| p.rpc.as_mut()) {
-                rpc.record_transport(b'>', line);
-                rpc.record_transport(b'<', reply.as_deref().unwrap_or("").as_bytes());
-            }
-        }
         Ok(decision)
     }
 

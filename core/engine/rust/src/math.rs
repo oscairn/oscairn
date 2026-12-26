@@ -1,9 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! exp, log, log1p and pow in IEEE arithmetic alone, for a control curve's shape, a zone's velocity curve and a tempo
 //! ramp: libms differ in the last bit (glibc's
-//! log1p and macOS's do), so a value a curve gives would differ between platforms, and with it the transcripts and
-//! Performances that hold it. Bit for bit vectors_math.c's (engine-run.vec, recorded through those, holds them to
-//! it); a few ulps from the best answer, the same everywhere.
+//! log1p and macOS's do), so a value a curve gives would differ between platforms, and with it the
+//! Performances that hold it. A few ulps from the best answer, the same everywhere.
 
 const LN2_HI: f64 = 0.6931471803691238; // LN2_HI * k is exact for |k| < 2^20
 const LN2_LO: f64 = 1.9082149292705877e-10;

@@ -141,7 +141,7 @@ target_link_libraries(oscairn-test-sampler PRIVATE oscairn_clap_headers)
 set_target_properties(oscairn-test-sampler PROPERTIES PREFIX "" SUFFIX ".clap" CXX_VISIBILITY_PRESET hidden VISIBILITY_INLINES_HIDDEN ON)
 
 # The effect the host's tests use, with native effect contexts, a tail and a state: a stand-in for org.oscairn.delay, which
-# ships from oscairn/effects. It keeps the 0.1.0 ID and state the recorded transcripts hold; not installed.
+# ships from oscairn/effects. It keeps the 0.1.0 ID and state; not installed.
 add_library(oscairn-test-delay MODULE ../core/engine/tests/test_delay.cpp)
 target_link_libraries(oscairn-test-delay PRIVATE oscairn_clap_headers)
 set_target_properties(oscairn-test-delay PROPERTIES PREFIX "" SUFFIX ".clap" CXX_VISIBILITY_PRESET hidden VISIBILITY_INLINES_HIDDEN ON)

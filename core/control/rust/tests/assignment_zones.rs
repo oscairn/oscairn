@@ -1,7 +1,7 @@
 //! A Sound's own assignment of a control with a function (a wheel's pitch bend, a footswitch's sustain) turns that
 //! controller off in the part's note zones unless it passes (physical_controls.cpp's inputFor, parts.cpp's buildPart).
-//! zonesJson leaves the receive bits out of graph.get, and this branch has no notes.controller, so the transcripts
-//! cannot see them; this does.
+//! zonesJson leaves the receive bits out of graph.get, and this branch has no notes.controller, so the protocol
+//! does not show them; this does.
 use oscairn_control::session::{Assignment, AssignmentKind, ControlGroup, PartInput, Session, WireKind, GRAPH_INPUT, GROUP_ROLES};
 
 fn group(kind: &str, functions: &[&str]) -> ControlGroup {

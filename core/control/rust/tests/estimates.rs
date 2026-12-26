@@ -1,8 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! RFC 0025's CPU estimates must not be spoiled by one stall or burst (estimates.cpp): one stalled block does not move a plugin's cost
 //! at rest, whether it slept (a plugin's thread not scheduled) or computed (longer than a block's time, no sample); notes held feed the
-//! cost per voice, not the rest. The files that are not trusted, forgetting, and a plugin update are in the replayed transcripts
-//! (estimates.txt, estimates_untrusted.txt, estimates_v5.txt).
+//! cost per voice, not the rest.
 mod common;
 use common::*;
 use oscairn_control::session::{Budget, PartInput, GRAPH_OUTPUT};

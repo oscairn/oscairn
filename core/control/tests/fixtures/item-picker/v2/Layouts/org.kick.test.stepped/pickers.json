@@ -1,3 +1,0 @@
-{"format":"oscairn.layout","version":1,"screen":{"mode":"full","min":{"width":960,"height":560}},
- "pages":[{"id":"models","title":"Models","elements":[
-  {"element":"item-picker","id":"primary","type":"org.kick.test.model","label":"Model","maxVersion":1,"place":{"x":0,"y":0,"w":3,"h":1}}]}]}

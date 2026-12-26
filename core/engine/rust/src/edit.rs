@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! RFC 0049 step 1: the graph's staged audio routes and the checks of its edits. edit_diff.rs replays against it the answers
-//! of the C++ it replaced (recorded before its deletion). Control thread; what the edits ask of the plugins comes through
-//! the graph's facts callbacks.
+//! RFC 0049 step 1: the graph's staged audio routes and the checks of its edits. Control
+//! thread; what the edits ask of the plugins comes through the graph's facts callbacks.
 
 use crate::route::Zone;
 use std::collections::BTreeSet;
@@ -385,11 +384,6 @@ pub(crate) unsafe extern "C" fn get(routes: *const Routes, data: *mut *const Rou
         (*routes).routes.len() as u32
     }
 }
-#[cfg(test)]
-unsafe extern "C" fn set(routes: *mut Routes, data: *const Route, count: u32) {
-    // SAFETY: slice's contract.
-    unsafe { (*routes).routes = slice(data, count).to_vec() };
-}
 pub(crate) unsafe extern "C" fn connect(routes: *mut Routes, facts: *const Facts, data: *const Route, count: u32) -> i32 {
     // SAFETY: slice's contract.
     unsafe { code((*routes).connect(&*facts, slice(data, count))) }
@@ -641,7 +635,3 @@ pub(crate) unsafe extern "C" fn keep_harmonies(old: *const Harmony, no: u32, nex
         };
     }
 }
-
-#[cfg(test)]
-#[path = "edit_diff.rs"]
-mod diff;

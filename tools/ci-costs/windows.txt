@@ -2,7 +2,6 @@
 # control-rust-cost-budget and common-rust-differential compile in their shard.
 clap-host-fixtures-rust 4
 common-rust-differential 81
-control-replay 48
 control-rust 276
 control-rust-cost-budget 171
 control-rust-in-chain 32

@@ -4541,7 +4541,7 @@ mod tests {
     }
 
     // unfed (performance.cpp): a node kept as it is loses its place when a node that is not kept, and sounds, plays into
-    // it (its tail would go on without what feeds it); a silent feeder takes nothing. No transcript reaches it: a node
+    // it (its tail would go on without what feeds it); a silent feeder takes nothing. A node
     // sounds and is not kept only when its plugin's own editor changed it.
     #[test]
     fn unfed_drops_kept_nodes_a_sounding_one_feeds() -> Result<(), String> {
@@ -4578,7 +4578,7 @@ mod tests {
     }
 
     // open's inputFor: a part's input wire hears what its input chooses with the controllers a Sound's own assignment
-    // replaces turned off. No transcript reaches it: the replay's controllers have no functions, and graph.get does not
+    // replaces turned off. graph.get does not
     // show a zone's classes.
     #[test]
     fn a_sound_s_assignment_turns_its_controller_off_at_open() -> Result<(), String> {

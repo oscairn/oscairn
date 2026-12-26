@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! LV2 plugins in the Rust Session while a second thread plays (#807): parameters, states, properties and a save from the
 //! control thread reach a plugin whose blocks are being rendered; no block plays half a state, and the audio thread
-//! allocates nothing. What needs no second thread is in transcripts/lv2/lv2_plugins.txt, compared with the C++ Session.
+//! allocates nothing.
 #![cfg(feature = "lv2")]
 mod common;
 use common::*;

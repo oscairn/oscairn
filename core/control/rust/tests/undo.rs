@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 #![allow(clippy::indexing_slicing)]
-//! undo.cpp's checks the transcripts (undo.txt, control_edit_steps*.txt) and held_removed.rs do not make: a key held
+//! undo.cpp's checks held_removed.rs does not make: a key held
 //! through a plugin's removal and its undo, a replaced plugin undone, a fader drag as one step, a mid/side split undone and
 //! redone with its nodes, and playing not being a change for the unsaved flag.
 //! Its own test binary: the data folder is the process's.

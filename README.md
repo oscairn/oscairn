@@ -224,7 +224,7 @@ can go in the chain (`path.clap#plugin-id` picks one plugin from a module).
 
 What is in place:
 
-- **CLAP hosting** (`core/clap-host`): a Rust host, held by recorded vectors to the behavior of the C++
+- **CLAP hosting** (`core/clap-host`): a Rust host with the behavior of the C++
   host it replaced, which began as Randy Chabot's host core from
   [KICK PR #13](https://github.com/MusicTribeOpenSource/0700-AAM/pull/13). Parameters, state, latency,
   tail, note and audio ports, timers, thread checks, sample-accurate events, and out-of-process plugin

@@ -173,8 +173,9 @@ fn the_shipped_profiles_match() {
     assert!(profiles.len() >= 8, "the shipped profiles are missing: {:?}", profiles);
     profiles.push(root.join("core/hardware/tests/simulated-profile.json"));
     for path in &profiles {
-        // The C++ was asked while the FANTOM-07's floor was 200 MiB (#901 made it 100).
+        // The C++ was asked while the FANTOM-07's floor was 200 MiB (#901 made it 100), and before its A/D input (#883).
         let profile = std::fs::read_to_string(path).expect("reads the profile").replace("\"availableMemory\": 100", "\"availableMemory\": 200");
+        let profile = profile.replace(r#", "inputs": { "main": [0, 1] }"#, "");
         check(profile.as_bytes());
     }
 }

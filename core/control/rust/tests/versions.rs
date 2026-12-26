@@ -1764,6 +1764,7 @@ fn a_newer_version_that_is_not_as_claimed_leaves_the_performance_open() {
     let path = item_path(&mut s, &lead);
     let nth = home.path.join("refuse-nth");
     std::fs::write(&nth, "1").unwrap();
+    set_fixture_env(c"OSCAIRN_PLUGIN_WRITES", "OSCAIRN_PLUGIN_WRITES", home.path.to_str()); // the fixture counts the file down
     set_fixture_env(c"KICK_FIXTURE_REFUSE_NTH", "KICK_FIXTURE_REFUSE_NTH", Some(nth.to_str().unwrap()));
     let opened = s.load_performance(path.to_str().unwrap(), true);
     set_fixture_env(c"KICK_FIXTURE_REFUSE_NTH", "KICK_FIXTURE_REFUSE_NTH", None);

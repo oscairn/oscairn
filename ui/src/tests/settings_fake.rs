@@ -163,6 +163,11 @@ pub struct Settings {
     pub roland: Option<bool>,
     /// `system.reset`: the factory reset waiting for the next start; none, an engine before it.
     pub reset: Option<String>,
+    /// `system.update`: the last answer (its `state`); none, the engine has no updater (a computer's).
+    pub update: Option<Value>,
+    /// What each word asked for changes in that answer, and how many times it is said to go on.
+    pub update_does: Vec<(String, Value)>,
+    pub update_polls: u32,
     /// The next this many requests that are not session ones are refused as busy.
     pub busy: u32,
     pub calls: Vec<(String, Value)>,
@@ -235,6 +240,9 @@ impl Settings {
             lookup: Value::Null,
             roland: None,
             reset: None,
+            update: None,
+            update_does: vec![],
+            update_polls: 0,
             busy: 0,
             calls: vec![],
             notifications: vec![],
@@ -765,6 +773,25 @@ impl Settings {
                     self.reset = Some(to.into());
                 }
                 Ok(json!({"pending": self.reset}))
+            }
+            // rpc/update.rs: a word starts the work, and the answer is there once it is done.
+            "system.update" => {
+                self.fields(p, &["do"])?;
+                let Some(state) = &mut self.update else { return Ok(json!({"supported": false})) };
+                if let Some(word) = p.get("do") {
+                    let word = word.as_str().ok_or_else(|| refused(-32602, "Expected a string"))?;
+                    let does = self.update_does.iter().find(|d| d.0 == word).map(|d| d.1.clone()).unwrap_or(json!({}));
+                    let fresh = json!({"did": word, "error": "", "available": "", "skipped": []});
+                    for (k, v) in fresh.as_object().unwrap().iter().chain(does.as_object().unwrap()) {
+                        state[k] = v.clone();
+                    }
+                    self.update_polls = 1;
+                } else if self.update_polls == 0 {
+                    return Ok(json!({"supported": true, "busy": false, "state": state}));
+                } else {
+                    self.update_polls -= 1;
+                }
+                Ok(json!({"supported": true, "busy": true}))
             }
             "system.backup" | "system.restoreRead" | "system.restore" => {
                 self.fields(p, match method {

@@ -1917,6 +1917,7 @@ mod settings_plugins;
 mod settings_second;
 mod settings_shell;
 mod settings_shots;
+mod settings_update;
 mod recorder;
 mod panel_keys;
 mod piano;

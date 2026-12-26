@@ -31,6 +31,9 @@ pub struct Device {
     pub free: fn(&Path) -> Option<u64>,
 }
 
+/// An update found on a drive: its release and its file.
+pub type Found = (String, PathBuf);
+
 /// Held while an update is installed; let go by name, as a child started meanwhile may hold the file too.
 struct Lock(File);
 
@@ -268,16 +271,22 @@ impl Device {
         Ok(())
     }
 
+    /// The system that ran before the last update, when it can be gone back to.
+    fn spare(&self, running: &str) -> Result<String> {
+        let spare = self.note("update-spare").filter(|s| system_name(s) && s != running && self.base.join(s).join("oscairn-fantom-start").is_file());
+        let spare = spare.ok_or_else(|| other("there is no previous system on this device"))?;
+        if self.note("update-result").is_some_and(|r| r.starts_with("failed")) {
+            return Err(other(format!("{spare} did not start when it was tried")));
+        }
+        Ok(spare)
+    }
+
     /// Names the system that ran before the last update as the one to try at the next power-on.
     pub fn previous(&self) -> Result<String> {
         let _lock = self.lock()?;
         let running = self.running()?;
         self.content()?;
-        let spare = self.note("update-spare").filter(|s| system_name(s) && *s != running && self.base.join(s).join("oscairn-fantom-start").is_file());
-        let spare = spare.ok_or_else(|| other("there is no previous system on this device"))?;
-        if self.note("update-result").is_some_and(|r| r.starts_with("failed")) {
-            return Err(other(format!("{spare} did not start when it was tried")));
-        }
+        let spare = self.spare(&running)?;
         put(&self.boot.join("update-next"), &format!("{spare}\n"))?;
         fs::remove_file(self.boot.join("update-spare")).map_err(|e| Error::io(e, &self.boot))?;
         Ok(spare)
@@ -295,12 +304,28 @@ impl Device {
         Ok(text)
     }
 
+    /// What `status` says, for a screen (`oscairn-update --json`): each a release, or the system's name when it has none; empty
+    /// when there is none. `previous` is there only when it can be gone back to, `failed` when the last update did not start
+    /// ("1.1.0: why"), `blocked` why no update can be installed here yet.
+    pub fn state(&self) -> Result<Vec<(&'static str, String)>> {
+        let running = self.running()?;
+        let called = |system: &str| self.release(system).unwrap_or_else(|| system.to_owned());
+        let failed = self.note("update-result").and_then(|r| r.strip_prefix("failed ").map(str::to_owned));
+        Ok(vec![
+            ("running", called(&running)),
+            ("next", self.note("update-next").filter(|n| system_name(n)).map(|n| called(&n)).unwrap_or_default()),
+            ("previous", self.spare(&running).map(|s| called(&s)).unwrap_or_default()),
+            ("failed", failed.map(|f| f.split_once(": ").map_or(f.clone(), |(s, why)| format!("{}: {why}", if system_name(s) { called(s) } else { s.to_owned() }))).unwrap_or_default()),
+            ("blocked", self.content().err().map(|e| e.to_string()).unwrap_or_default()),
+        ])
+    }
+
     /// The newest update for this device, signed by a key it trusts, at the top of `folders` (USB drives), newer than what
-    /// runs; and why each other `.oupdate` there is not it.
-    pub fn find(&self, folders: &[PathBuf]) -> Result<(Option<PathBuf>, Vec<String>)> {
+    /// runs, with its release; and why each other `.oupdate` there is not it.
+    pub fn find(&self, folders: &[PathBuf]) -> Result<(Option<Found>, Vec<String>)> {
         let running = self.running()?;
         let (keys, now) = (self.keys(&running), self.release(&running));
-        let (mut best, mut not): (Option<(String, PathBuf)>, _) = (None, Vec::new());
+        let (mut best, mut not): (Option<Found>, _) = (None, Vec::new());
         let files = folders.iter().filter_map(|d| fs::read_dir(d).ok()).flatten().flatten().map(|e| e.path());
         for path in files.filter(|p| p.extension().is_some_and(|e| e == "oupdate")) {
             let release = match Update::open(&path, &self.profile, &keys) {
@@ -317,7 +342,7 @@ impl Device {
                 best = Some((release, path));
             }
         }
-        Ok((best.map(|(_, path)| path), not))
+        Ok((best, not))
     }
 
     /// The release published at `url`, when it is newer than what runs. `curl` is the command that fetches, with its first

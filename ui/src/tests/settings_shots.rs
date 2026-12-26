@@ -37,6 +37,7 @@ fn busy_engine() -> Fake {
         vec![json!({"kind": "library", "id": "lib-1", "name": "Jacob's Performances", "version": "", "items": 87}), json!({"kind": "own", "id": "", "name": "", "version": "", "items": 3, "examples": ["Keys Split", "Pad", "Lead"]})],
         vec![json!({"id": "org.example.strings", "version": "2.1.0", "kind": "asset", "name": "example strings", "bytes": 1258291}), json!({"id": "org.example.sample-types", "version": "1.0.0", "kind": "library", "name": "Sample types", "bytes": 612})],
     )];
+    e.update = Some(json!({"did": "status", "error": "", "available": "", "skipped": [], "running": "1.0.0", "next": "1.1.0", "previous": "0.9.0", "failed": "", "blocked": ""}));
     e
 }
 

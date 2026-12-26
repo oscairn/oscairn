@@ -33,6 +33,7 @@ mod recording;
 mod repositories;
 mod scenes;
 mod trust;
+mod update;
 mod versions;
 pub(crate) use recording::ExportJobs;
 pub use apps::AppRelay;
@@ -600,6 +601,8 @@ fn invoke(session: &mut Session, client: &mut JsonRpc, relay: Option<&mut (dyn A
             }
             Ok(format!(r#"{{"supported":true,"set":{}}}"#, path.try_exists().unwrap_or(false)))
         }
+        // System updates, done outside the engine's chroot. Not in GRANTS: only the person updates the system.
+        "system.update" => update::update(p),
         // Factory reset, done by the engine at its next start (core/factory-reset). Not in GRANTS: only the person resets.
         "system.reset" => {
             fields(p, &["set"])?;
@@ -3092,6 +3095,9 @@ mod tests {
         let refused = call(&mut rpc, r#"{"jsonrpc":"2.0","id":1,"method":"params.set"}"#).unwrap();
         assert!(refused.contains(r#""code":-32008,"message":"params.set needs the edit permission","data":{"permissions":["edit"]}"#), "{refused}");
         assert!(call(&mut rpc, r#"{"jsonrpc":"2.0","id":1,"method":"nothing"}"#).unwrap().contains("is not open to apps"));
+        rpc.restrict(PLAY | EDIT | LIBRARY | SYSTEM);
+        assert!(call(&mut rpc, r#"{"jsonrpc":"2.0","id":1,"method":"system.update"}"#).unwrap().contains("system.update is not open to apps"));
+        rpc.restrict(PLAY);
         assert!(call(&mut rpc, r#"{"jsonrpc":"2.0","id":1,"method":"subscribe","params":{"topics":["record"]}}"#)
             .unwrap()
             .contains("record needs the library permission"));

@@ -76,6 +76,7 @@ mod settings_installed;
 mod settings_look;
 mod settings_plugins;
 mod settings_repos;
+mod settings_update;
 mod shell;
 mod support;
 mod theme;

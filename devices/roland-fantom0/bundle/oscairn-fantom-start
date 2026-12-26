@@ -77,7 +77,7 @@ log=$state/log/oscairn-fantom.log
 [ -n "$dry" ] || mkdir -p "$state/log" "$state/run" || exit 1
 # These files on the flash are only ever added to: past 256 KiB one keeps its last 128 KiB.
 trim() { [ -f "$1" ] && [ $(wc -c < "$1") -gt 262144 ] && tail -c 131072 "$1" > "$1.trim" && mv "$1.trim" "$1"; }
-[ -n "$dry" ] || { trim "$log"; trim "$state/log/ui-keeper.out"; }
+[ -n "$dry" ] || { trim "$log"; trim "$state/log/ui-keeper.out"; trim "$state/log/update.log"; }
 
 say() {
 	echo "oscairn-fantom-start: $*"
@@ -450,11 +450,16 @@ fi
 rm -f "$root/run/oscairn/engine.sock"
 eval "set -- $OSCAIRN_ENGINE_ARGS"
 sink oscairn-engine engine
+# What Settings' Update page asks for, done outside the chroot (oscairn-fantom-update serve): up before the engine, which
+# finds its pipe through OSCAIRN_UPDATE_PIPE. Not for a measurement.
+if [ -z "$alone" ] && [ -x "$root/oscairn-fantom-update" ]; then
+	( trap '' HUP; exec "$root/oscairn-fantom-update" serve ) < /dev/null >> "$state/log/update.log" 2>&1 &
+fi
 # setsid: the bundle's own, as the panel holder detaches itself with; the ssh session ending
 # then does not take the engine with it. OSCAIRN_ROLAND_NEXT_BOOT: where system.rolandNextBoot asks
 # for Roland's system at the next power-on, the bundle's var/oscairn as the chroot sees it (it cannot
 # see the boot folder), which oscairn-fantom-boot reads.
-"$root/start-chroot.sh" setsid env OSCAIRN_RELIABILITY="${OSCAIRN_RELIABILITY:-instrument}" OSCAIRN_ROLAND_NEXT_BOOT=/var/oscairn/stock-next-boot ${cores:+OSCAIRN_AUDIO_THREAD_CORES="$cores"} ${logs}${tuning}${plug}oscairn-engine-run "$@" \
+"$root/start-chroot.sh" setsid env OSCAIRN_RELIABILITY="${OSCAIRN_RELIABILITY:-instrument}" OSCAIRN_ROLAND_NEXT_BOOT=/var/oscairn/stock-next-boot OSCAIRN_UPDATE_PIPE=/var/oscairn/run/update ${cores:+OSCAIRN_AUDIO_THREAD_CORES="$cores"} ${logs}${tuning}${plug}oscairn-engine-run "$@" \
 	>> "$sink" 2>&1 &
 echo $! > "$state/run/engine.pid"
 read_log oscairn-engine engine $!

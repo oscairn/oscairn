@@ -902,12 +902,18 @@ key exists yet, so put yours in `/home/root/oscairn-boot/update-keys/<name>.pub`
 
 ```sh
 cd /home/root/oscairn-current
+./oscairn-fantom-update look                 # is there a newer update on a mounted USB drive?
 ./oscairn-fantom-update usb                  # the newest update on a mounted USB drive
 ./oscairn-fantom-update install FILE         # or this one; --older for one not newer than what runs
 ./oscairn-fantom-update check                # is there a newer release? download installs it
 ./oscairn-fantom-update status               # what runs, what is tried next, how the last one went
 ./oscairn-fantom-update previous             # back to the bundle before, at the next power-on
 ```
+
+Settings › Update does the same without a shell (all but `install` and `--older`): the engine's chroot reaches
+neither the other bundles nor the boot folder, so `oscairn-fantom-start` starts `oscairn-fantom-update serve`
+outside it, which takes the page's words through the pipe `var/oscairn/run/update` at the lowest CPU and drive
+priority, and `oscairn-fantom-stop` ends it. Its log is `var/oscairn/log/update.log`.
 
 Oscairn plays on meanwhile, and nothing changes until the next power-on, which tries the new bundle and
 goes back to the old one if it does not start or does not keep running for a minute. The old bundle

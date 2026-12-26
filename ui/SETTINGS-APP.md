@@ -52,6 +52,7 @@ hardware target (only a given instrument has it). A page shows only where the de
 | Package repositories | U | every profile |
 | Signing keys | U | every profile |
 | Backup | U | every profile (RFC 0038; not in the reference) |
+| Update | H | a profile whose `install.update` is `bundle-swap` (RFC 0028, #219; not in the reference) |
 | Apps | U | every profile: which app answers an action two or more offer (RFC 0022 step 3) |
 | Start | U | every profile |
 | Diagnostics | U | every profile |
@@ -220,6 +221,19 @@ whole app). A refusal or a lost connection is the app's usual failed row.
 | Dg3 | 2 | U | Missed blocks of the last 24 hours, by plugin and minute | new | the same | the same | [x] `misses_are_shown_by_plugin_and_minute`, `a_miss_of_an_earlier_start_or_an_earlier_day_is_not_counted` |
 | Dg4 | 2 | U | Debug logging, until the restart | new | `debug` in the rings' folder | a press | [x] `debug_logging_is_turned_on_and_off` |
 | Dg5 | 2 | U | Create support file: its parts with their sizes, all on but the open Performance; every file read on the screen; saved with the file chooser, a file there asked about | new | `session.status`, `packages.installed`, `graph.get`, `performance.info` | a press on each | [x] src/support.rs; `the_support_file_has_no_secrets_and_no_performance`, `a_part_turned_off_is_absent`, `every_file_is_read_before_it_is_saved`, `a_file_there_is_asked_about`, `a_name_is_not_a_path_and_a_refusal_is_said`, `without_an_engine_the_logs_are_still_saved`, `a_link_among_the_logs_is_not_followed`, `the_document_is_the_open_performances`, `an_engine_that_does_not_answer_is_not_waited_for`, `the_shell_puts_the_file_together_with_an_engine_and_without` |
+
+## U. Update (kind H; new in the Rust app: RFC 0028, #219)
+
+On a device whose profile's `install.update` is `bundle-swap` (the FANTOM-07's). Six rows that never move: Version, Check
+online, Check USB drive, Install update, Go back, Next power-on. Everything is `system.update` (docs/control-protocol.md).
+
+| # | Cut | Kind | Item | Ref | Request or file | No touch | Status |
+|---|---|---|---|---|---|---|---|
+| U1 | 2 | H | How things stand: the version that runs, the next power-on's, one that was not kept and why, and, before anything is tried, why nothing can be installed yet (the user's content still inside the system, #220) | RFC 0028 | `system.update {do:"status"}` as the page opens | rows | [x] src/settings_update.rs; tests/settings_update.rs `what_cannot_be_installed_is_said_before_it_is_tried` |
+| U2 | 2 | H | Check online or a USB drive: the release found stands on Install update; "Nothing newer", with why each file on the drive was not taken | RFC 0028 | `{do:"check"}`, `{do:"look"}` | a press on the row | [x] `an_update_is_found_online_asked_first_and_waited_for`, `an_update_is_found_on_a_drive` |
+| U3 | 2 | H | Install, asked first, from where it was found. While any of this goes on its row says so over the shared loading bar and the others are faint; no warning. Then "turn the power off and on"; no restart is offered, as for B5 | docs/rust-ui.md, "Waits" | `{do:"download"}`, `{do:"usb"}`; `{}` every 300 ms until it is done | press, then the question's choices | [x] the same |
+| U4 | 2 | H | Go back to the version before the last update, asked first | RFC 0028 | `{do:"previous"}` | press, then the question's choices | [x] `the_version_before_can_be_gone_back_to` |
+| U5 | 2 | H | A failure in the engine's or the updater's words; an updater that is not there is said, never waited for | - | `-32005`; `state.error` | - | [x] `an_updater_that_is_not_there_is_said` |
 
 ## St. Start (new in the Rust app: the reference has no such page; `N6`'s boot choice moves here)
 

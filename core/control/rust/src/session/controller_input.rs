@@ -713,7 +713,7 @@ impl ControllerMapping {
                     continue;
                 }
                 let input = ControlInput { kind: if switched { InputKind::Switch } else { InputKind::Absolute }, value: x };
-                out.extend(self.play(&ResolvedControl { target, also: Vec::new(), ..r.clone() }, false, input, s, value, false));
+                out.extend(self.play(&ResolvedControl { target, also: Vec::new(), ..r.clone() }, false, input, s, value, &|_| 0.0, false));
             }
         }
         out

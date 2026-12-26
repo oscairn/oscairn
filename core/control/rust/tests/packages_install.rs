@@ -1396,6 +1396,41 @@ fn finish(rpc: &mut JsonRpc, session: &mut Session, job: u64) -> Result<Value, S
     }
 }
 
+// RFC 0050: a device's profile lowers how many blobs are fetched at once, and never raises it past the source's 4.
+#[test]
+fn a_device_lowers_how_many_downloads_run_at_once() -> Result<(), String> {
+    let _guard = ENV_LOCK.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let home = TempHome::new("downloads-lowered")?;
+    std::env::set_var("OSCAIRN_TIME", "known");
+    let (root_key, index_key, key) = (Key::from_seed(&[23u8; 32]), Key::from_seed(&[24u8; 32]), Key::from_seed(&[25u8; 32]));
+    let repo = home.path.join("repo");
+    let sounds: Vec<Vec<u8>> = (0..12).map(|n| noise(n, (1 << 20) + usize::from(n))).collect();
+    let names: Vec<String> = (0..6).map(|n| format!("{n}.wav")).collect();
+    let mut published = Vec::new();
+    for (id, sounds) in ["org.example.few", "org.example.many"].iter().zip(sounds.chunks(6)) {
+        let files: Vec<(&str, &[u8])> = names.iter().map(String::as_str).zip(sounds.iter().map(Vec::as_slice)).collect();
+        published.push(publish_samples(&home.path, &repo, id, "1.0.0", &files, &key)?);
+    }
+    write_repo_index(&repo, &root_key, &index_key, 1, &published)?;
+    let host = Host::serve(&repo);
+    let mut session = Session::new(48000.0, 256)?;
+    let mut rpc = JsonRpc::new();
+    call(&mut rpc, &mut session, "trust.set", &format!(r#"{{"key":"{}","name":"Repo","scope":["repositories"],"revoked":false}}"#, root_key.public_key()))?;
+    for (id, set, most) in [("org.example.few", 2, 2), ("org.example.many", 9, 4)] {
+        session.set_downloads_at_once(set);
+        host.asked();
+        let job = start_install(&mut rpc, &mut session, id)?;
+        host.hold_after(3)?; // the manifest, its signature and the listing
+        host.until_waiting(most)?;
+        std::thread::sleep(Duration::from_millis(300)); // time for one more, were it allowed
+        let at_once = host.state.lock().map_err(|e| e.to_string())?.waiting;
+        host.hold(false);
+        let ended = finish(&mut rpc, &mut session, job)?;
+        assert_eq!((at_once, as_str(ended.member("state"))?), (most, "done"), "set to {set}: {ended:?}");
+    }
+    Ok(())
+}
+
 // RFC 0050's "Download behavior" over the web: up to 4 blobs at once, their bytes counted, chunks and files the device has
 // not fetched, and the cache cleared when canceled, damaged, or left by another package, but kept when the session ends.
 #[test]

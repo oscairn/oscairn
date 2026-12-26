@@ -33,6 +33,8 @@ pub struct Profile {
     pub always_available: Vec<String>,
     pub repositories: Vec<Repository>,
     pub hide_official: bool,
+    /// The most files of a package fetched at once, 1 to 4; 0: the engine's own 4 (RFC 0050).
+    pub downloads: i32,
     pub estimated: Vec<String>,
 }
 
@@ -60,6 +62,7 @@ impl Default for Profile {
             always_available: Vec::new(),
             repositories: Vec::new(),
             hide_official: false,
+            downloads: 0,
             estimated: Vec::new(),
         }
     }
@@ -376,8 +379,12 @@ impl Profile {
             }
         }
         if let Some(v) = present(&root, "repositories") {
-            fields(v, &["list", "hideOfficial"], "repositories")?;
+            fields(v, &["list", "hideOfficial", "downloads"], "repositories")?;
             p.hide_official = flag(v, "hideOfficial")?;
+            p.downloads = count(v, "downloads", 4)?;
+            if p.downloads == 0 && present(v, "downloads").is_some() {
+                return Err("profile: repositories.downloads is 1 to 4".into());
+            }
             if let Some(list) = present(v, "list") {
                 for v in array(list, 64, "repositories.list must be a list")? {
                     p.repositories.push(repository(v)?);

@@ -1276,19 +1276,6 @@ export component Grid inherits Rectangle {
                 }
             }
         }
-        // The shared scroll bar in its own lane at the right edge: a tap on the track or a drag asks for
-        // the view at that place (the tiles are laid out narrower by the lane, so it never draws over one).
-        page-bar := ScrollBar {
-            visible: root.tall;
-            x: parent.width - Theme.scroll-lane;
-            y: 0px;
-            width: Theme.scroll-lane;
-            height: parent.height;
-            total: ceil(GridState.content / 1px);
-            offset: round(GridState.scroll / 1px * 1000);
-            view: round(parent.height / 1px * 1000);
-            scrolled(to) => { GridState.scroll-tiles(to); }
-        }
         // Lines between a card's tiles.
         for t in GridState.tiles: Rectangle {
             visible: t.linked && t.x > 0;
@@ -1298,6 +1285,20 @@ export component Grid inherits Rectangle {
             height: t.h - 2 * Theme.pad;
             background: Theme.border;
         }
+    }
+    // The shared scroll bar in its own lane at the right edge: a tap on the track or a drag asks for
+    // the view at that place (the tiles are laid out narrower by the lane, so it never draws over one).
+    // Beside the area, not in it: the area's clip would take the touches right of the bar.
+    page-bar := ScrollBar {
+        visible: root.tall;
+        x: area.x + area.width - Theme.scroll-lane;
+        y: area.y;
+        width: Theme.scroll-lane;
+        height: area.height;
+        total: ceil(GridState.content / 1px);
+        offset: round(GridState.scroll / 1px * 1000);
+        view: round(area.height / 1px * 1000);
+        scrolled(to) => { GridState.scroll-tiles(to); }
     }
     if GridState.message != "": Text {
         x: tabs.content-x;

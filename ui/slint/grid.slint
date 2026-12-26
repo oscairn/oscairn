@@ -775,8 +775,8 @@ component Tile inherits Rectangle {
     // An item picker (RFC 0052): drawn as the Library draws an item, not as a parameter, since a press opens a list; its
     // label, what it plays, and a mark when the load rule found a different item or none.
     if data.kind == 12: Row {
-        y: (parent.height - self.height) / 2;
-        height: min(Theme.touch, parent.height);
+        y: 0px;
+        height: parent.height;
         data: {
             label: data.name,
             value: data.value,

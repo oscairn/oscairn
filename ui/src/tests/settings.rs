@@ -261,7 +261,7 @@ fn the_pages_are_the_profiles_tabs() {
     assert_eq!(tabs(r.ui()), ["Appearance", "Top bar", "MIDI controllers", "Audio", "Ableton Link", "Package repositories", "Installed", "Available", "Plugins", "Signing keys", "Backup", "Apps", "Start", "Diagnostics", "About"]);
     assert_eq!(r.c.path(), ["Settings", "Appearance"]);
     let r = Rig::new("tabs-fantom", Some("fantom-07"), Fake::null());
-    assert_eq!(tabs(r.ui()), ["Appearance", "Top bar", "MIDI controllers", "Audio", "Ableton Link", "Package repositories", "Installed", "Available", "Plugins", "Signing keys", "Backup", "Apps", "Start", "Diagnostics", "About"], "Audio is there where the profile fixes the device");
+    assert_eq!(tabs(r.ui()), ["Appearance", "Top bar", "MIDI controllers", "Audio", "Ableton Link", "Package repositories", "Installed", "Available", "Plugins", "Signing keys", "Backup", "Apps", "Start", "Diagnostics", "Update", "About"], "Audio is there where the profile fixes the device");
     for id in ["ignite", "imx8mm-evk", "kick", "modx-m", "qemu-aarch64"] {
         let r = Rig::new(&format!("tabs-{id}"), Some(id), Fake::new());
         assert!(tabs(r.ui()).contains(&"Audio".to_string()), "{id} leaves the device to the engine: it has the page");

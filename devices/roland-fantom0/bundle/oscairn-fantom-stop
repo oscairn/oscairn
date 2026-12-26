@@ -86,6 +86,13 @@ rm -f "$state/run/engine.pid" 2>/dev/null
 reader=$(named oscairn-log)
 [ -z "$reader" ] || end 50 $reader
 
+# What does Settings' updates (oscairn-fantom-update serve). An install it began goes on by itself: it is outside the
+# bundle's mounts, and nothing it does touches this system. (The real /proc: a pid from before a power cut is another's.)
+updates=$(cat "$state/run/update.pid" 2>/dev/null)
+if tr '\0' ' ' 2>/dev/null < "/proc/${updates:-none}/cmdline" | grep -qF "$root/oscairn-fantom-update serve"; then
+	if [ -n "$dry" ]; then say "would run: kill $updates (the updates' listener)"; else kill "$updates" && rm -f "$state/run/update.pid"; fi
+fi
+
 saved=$state/run/governors
 if [ -f "$saved" ]; then
 	while read -r g was; do

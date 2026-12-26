@@ -5,28 +5,55 @@
 # outside the chroot: it runs the bundle's oscairn-update (and curl) with the bundle's own libraries,
 # since the chroot sees neither the other bundles nor the boot folder.
 #
-#   ./oscairn-fantom-update status | usb [DIR...] | install FILE [--older] | check | download | previous
+#   ./oscairn-fantom-update [--json] status | look [DIR...] | usb [DIR...] | install FILE [--older] | check | download | previous
+#   ./oscairn-fantom-update serve
 #
-# usb looks at the drives mounted now, or at DIR. check and download take OSCAIRN_UPDATE_URL in place of
-# the latest release's address.
+# look says what usb would install; both take the drives mounted now, or DIR. check and download take
+# OSCAIRN_UPDATE_URL in place of the latest release's address.
+#
+# serve is how Settings asks (the engine's system.update, docs/control-protocol.md), its chroot reaching none of
+# this: oscairn-fantom-start starts it, oscairn-fantom-stop ends it. It reads one of the words above at a time from
+# the pipe var/oscairn/run/update and leaves the answer, a line of JSON, in update.json beside it. The engine takes
+# that file away as it asks, so while there is none the work goes on.
 set -u
 root=$(cd -P "$(dirname "$0")" && pwd -P) # the real folder: /proc/mounts names it so, never the oscairn-current link
 base=$(dirname "$root")
+if [ "${1:-}" = serve ]; then
+	run=$root/var/oscairn/run
+	# One at a time: an engine started again after a crash finds the one from before, perhaps installing. (The real /proc.)
+	last=$(cat "$run/update.pid" 2>/dev/null)
+	[ "$last" = $$ ] || ! tr '\0' ' ' 2>/dev/null < "/proc/${last:-none}/cmdline" | grep -qF "$root/oscairn-fantom-update serve" || exit 0
+	echo $$ > "$run/update.pid"
+	rm -f "$run/update" "$run/update.json"
+	mkfifo -m 600 "$run/update" && exec 3<> "$run/update" || exit 1
+	# Behind everything that plays: the last of the CPU and of the drive.
+	renice -n 19 -p $$ > /dev/null 2>&1
+	ionice -c 3 -p $$ > /dev/null 2>&1
+	ask=status
+	while :; do
+		case "$ask" in status | look | usb | check | download | previous) ;; *) ask=status ;; esac
+		"$root/oscairn-fantom-update" --json "$ask" 3>&- > "$run/update.part"
+		mv -f "$run/update.part" "$run/update.json"
+		read -r ask <&3 || exit 1
+	done
+fi
+json=""
+[ "${1:-}" != --json ] || { json=--json; shift; }
 url=${OSCAIRN_UPDATE_URL:-https://github.com/oscairn/oscairn/releases/latest/download}
 profile=$(sed -n "s/^OSCAIRN_PROFILE=[\"']\{0,1\}\([A-Za-z0-9.-]*\).*/\1/p" "$root/etc/default/oscairn-engine" | tail -n 1)
 [ -n "$profile" ] || { echo "oscairn-fantom-update: no OSCAIRN_PROFILE in $root/etc/default/oscairn-engine" >&2; exit 1; }
 with="$root/lib/ld-linux-aarch64.so.1 --library-path $root/lib:$root/usr/lib"
 export OSCAIRN_CURL="$with $root/usr/bin/curl --cacert $root/etc/ssl/certs/ca-certificates.crt"
 case "${1:-}" in
-usb)
+look | usb)
 	if [ $# -eq 1 ]; then
-		# A mount's path as /proc/mounts writes it: a space there is \040.
-		drives=$(awk '$1 ~ "^/dev/sd" { print $2 }' "${OSCAIRN_PROC:-/proc}/mounts")
-		[ -n "$drives" ] || { echo "oscairn-fantom-update: no USB drive is mounted" >&2; exit 1; }
-		while read -r d; do set -- "$@" "$(printf '%b' "$d")"; done <<DRIVES
+		# A mount's path as /proc/mounts writes it: a space there is \040. Not the same drives again in this bundle: a
+		# file open there would keep oscairn-fantom-stop from unmounting it. None at all: oscairn-update says so.
+		drives=$(root=$root awk '$1 ~ "^/dev/sd" && index($2, ENVIRON["root"] "/") != 1 { print $2 }' "${OSCAIRN_PROC:-/proc}/mounts")
+		while read -r d; do [ -z "$d" ] || set -- "$@" "$(printf '%b' "$d")"; done <<DRIVES
 $drives
 DRIVES
 	fi ;;
 check | download) [ $# -gt 1 ] || set -- "$1" "$url" ;;
 esac
-exec $with "$root/usr/bin/oscairn-update" --device "$profile" --base "$base" --boot "${OSCAIRN_BOOT_DIR:-$base/oscairn-boot}" "$@"
+exec $with "$root/usr/bin/oscairn-update" $json --device "$profile" --base "$base" --boot "${OSCAIRN_BOOT_DIR:-$base/oscairn-boot}" "$@"

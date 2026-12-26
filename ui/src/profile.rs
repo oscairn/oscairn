@@ -66,6 +66,8 @@ pub struct Profile {
     /// `rolandNextBoot`: the device can start Roland's own system at the next power-on (the FANTOM's), so About asks
     /// the engine about it. False elsewhere (every other profile, the desktop).
     pub roland_next_boot: bool,
+    /// `install.update` is `bundle-swap`: Oscairn updates itself here, so Settings has the Update page.
+    pub updates: bool,
     /// `clock`: what tells the device the time; the top bar shows it only where something does.
     pub clock: Clock,
 }
@@ -135,6 +137,7 @@ impl Profile {
                 Some("network") => Clock::Network,
                 _ => Clock::None,
             },
+            updates: doc["install"]["update"] == "bundle-swap",
         })
     }
 

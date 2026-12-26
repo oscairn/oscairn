@@ -1260,7 +1260,8 @@ impl ControllerInput {
             self.gains.insert(mr as u8, right as f32);
         }
         if scope & PARAMETERS != 0 {
-            for (i, &(at, value)) in mid.values.iter().enumerate() {
+            let morphed = super::morph::governed(&self.macros, &mid.macros); // where their morph's position put them
+            for (i, &(at, value)) in mid.values.iter().enumerate().filter(|(_, v)| !morphed.contains(&v.0)) {
                 let k = kind_key(AssignmentKind::Parameter, at.0, at.1, 0);
                 let Some(r) = self.ranges.get(&k).copied() else { continue };
                 let mut value = value;
@@ -1363,8 +1364,11 @@ impl Drive for SnapshotDrive<'_, '_> {
                 if let Some(v) = c.values.get_mut(&k) {
                     *v = x;
                     c.unapplied.insert(k);
-                    c.send(self.reach.graph, k, true);
-                    c.driven.insert(k);
+                    if !m.glide {
+                        // else the Session's own drive glides it there, at the next service()
+                        c.send(self.reach.graph, k, true);
+                        c.driven.insert(k);
+                    }
                 }
             }
             TargetKind::PartLevel => c.set_fader(self.reach.graph, m.part, Some(x), None),

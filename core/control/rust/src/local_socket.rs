@@ -58,7 +58,7 @@ const CHEAP_METHODS: &[&str] = &[
     "parts.input", "parts.output", "parts.send", "parts.level", "parts.name", "parts.solo", "parts.pan", "parts.midiOut", "parts.lane",
     "wires.enable", "wires.mix", "wires.zones",
     "scenes.remove", "scenes.name", "scenes.scope", "scenes.transition", "scenes.tempo", "scenes.untouched",
-    "controls.add", "controls.remove", "controls.name", "controls.targets", "controls.source",
+    "controls.add", "controls.remove", "controls.name", "controls.targets", "controls.source", "controls.addMorph", "controls.copyMorph",
     "library.types", "library.folders", "library.libraries", "performance.info",
     "audition.get", "record.get", "record.takes", "record.storage", "record.exportJob", "record.exportCancel", "assets.libraries", "versions.job",
     "controllers.get", "controllers.view", "controllers.inputs", "panel.lamps",

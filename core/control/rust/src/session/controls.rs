@@ -8,6 +8,7 @@
 //!
 //! noteBases and settleLanes come with the Performance section that loads controls.
 
+use super::morph::governed;
 use super::parts::{check_name, check_room};
 use super::scenes::{PartState, Scene, SceneCurve, MIX, MUTES, PARAMETERS};
 use super::{Part, Session, MASTER_SLOTS, SPLIT_MARK};
@@ -43,6 +44,8 @@ pub enum Curve {
     Db,
     Power,
     Table,
+    /// The start below a half, the end from there on: a morph's stepped parameter (morph.rs), never in a document or a request.
+    Step,
 }
 pub const CURVE_KINDS: [&str; 7] = ["linear", "exponential", "logarithmic", "s-curve", "db", "power", "table"];
 /// MacroTarget::Delivery: how a parameter target reaches its parameter, worked out from the graph, not saved.
@@ -78,6 +81,8 @@ pub struct MacroTarget {
     pub exponent: f64,
     pub points: Vec<f64>,
     pub delivery: Delivery,
+    /// Its parameter glides to each value on the audio thread (morph.rs).
+    pub glide: bool,
 }
 impl Default for MacroTarget {
     fn default() -> Self {
@@ -101,6 +106,7 @@ impl Default for MacroTarget {
             exponent: 2.0,
             points: Vec::new(),
             delivery: Delivery::Value,
+            glide: false,
         }
     }
 }
@@ -175,6 +181,8 @@ pub struct Macro {
     pub part: u32,
     pub source_node: u32,
     pub source_lane: u32,
+    /// The morph between a part's two versions (morph.rs), which makes its targets.
+    pub morph: bool,
 }
 
 /// Control::LiveValues: each control's value, each part's level, mute and pan, and the master's level and pan.
@@ -182,16 +190,16 @@ pub type LiveValues = (Vec<(u32, f64)>, Vec<(u32, f64, bool, f64)>, f64, f64);
 
 /// Session::Sum: the value is `fixed` plus (1 - `absolute`) times the base.
 #[derive(Default)]
-struct Sum {
+pub(super) struct Sum {
     fixed: f64,
     absolute: i32,
 }
 impl Sum {
-    fn at(&self, base: f64) -> f64 {
+    pub(super) fn at(&self, base: f64) -> f64 {
         self.fixed + f64::from(1 - self.absolute) * base
     }
     /// The base that gives `value`; with one absolute target the base does not count, and stays.
-    fn base_for(&self, value: f64, base: f64) -> f64 {
+    pub(super) fn base_for(&self, value: f64, base: f64) -> f64 {
         if self.absolute == 1 {
             base
         } else {
@@ -228,24 +236,32 @@ impl Controls {
     }
 }
 
-fn parameter_info(graph: &Graph, node: u32, param: u32) -> Option<oscairn_clap_host::Parameter> {
+pub(super) fn parameter_info(graph: &Graph, node: u32, param: u32) -> Option<oscairn_clap_host::Parameter> {
     graph.node(node)?.host.parameters(|ps| ps.iter().find(|p| p.id == param).cloned())
 }
 
 /// Session::contributions: every control's offset into t's destination, `macro_id` taken at `value`.
-fn contributions(macros: &[Macro], mapping_scene: u32, t: &MacroTarget, macro_id: u32, value: f64) -> Sum {
-    let mut sum = Sum::default();
+pub(super) fn contributions(macros: &[Macro], mapping_scene: u32, t: &MacroTarget, macro_id: u32, value: f64) -> Sum {
+    sums(macros, mapping_scene, std::slice::from_ref(t), macro_id, value).remove(&t.destination()).unwrap_or_default()
+}
+/// The contributions to each target's destination, in one pass over the controls: a morph has many targets.
+fn sums(macros: &[Macro], mapping_scene: u32, targets: &[MacroTarget], macro_id: u32, value: f64) -> BTreeMap<Destination, Sum> {
+    let mut sums: BTreeMap<Destination, Sum> = targets.iter().filter(|t| t.sums()).map(|t| (t.destination(), Sum::default())).collect();
+    if sums.is_empty() {
+        return sums;
+    }
     for m in macros {
-        for o in m.targets.iter().filter(|o| o.same_destination(t) && !modulated(o) && !o.off_in_scene(mapping_scene)) {
+        for o in m.targets.iter().filter(|o| o.sums() && !modulated(o) && !o.off_in_scene(mapping_scene)) {
+            let Some(sum) = sums.get_mut(&o.destination()) else { continue };
             let v = if m.id == macro_id { value } else { m.value };
             sum.fixed += if o.relative { o.offset(v) } else { o.point(v) };
             sum.absolute += i32::from(!o.relative);
         }
     }
-    sum
+    sums
 }
 /// Session::setBase.
-fn set_base(macros: &mut [Macro], t: &MacroTarget, base: f64) {
+pub(super) fn set_base(macros: &mut [Macro], t: &MacroTarget, base: f64) {
     for o in macros.iter_mut().flat_map(|m| m.targets.iter_mut()).filter(|o| o.same_destination(t)) {
         o.base = base;
     }
@@ -283,10 +299,13 @@ struct Morph<'a> {
     values: BTreeSet<(u32, u32)>, // the parameters it sets: its scenes have the last word on them
 }
 impl<'a> Morph<'a> {
-    fn of(scenes: &'a [Scene], t: &MacroTarget) -> Option<Self> {
+    fn of(macros: &[Macro], scenes: &'a [Scene], t: &MacroTarget) -> Option<Self> {
         let find = |id: u32| scenes.iter().find(|s| s.id == id);
         let (from, to) = (find(t.scene_from)?, find(t.scene_to)?);
-        let values = if to.scope & PARAMETERS != 0 { to.values.iter().map(|v| v.0).collect() } else { BTreeSet::new() };
+        let mut values: BTreeSet<_> = if to.scope & PARAMETERS != 0 { to.values.iter().map(|v| v.0).collect() } else { BTreeSet::new() };
+        for at in governed(macros, &to.macros) {
+            values.remove(&at);
+        }
         Some(Morph { from, to, values })
     }
     /// The parts in both scenes: as the first has it, and the second.
@@ -359,7 +378,7 @@ pub(super) fn lane_faders(macros: &[Macro], scenes: &[Scene]) -> BTreeSet<(u32, 
                 TargetKind::PartLevel | TargetKind::PartMute => _ = out.insert((t.part, 0)),
                 TargetKind::SendLevel => _ = out.insert((t.part, t.bus)),
                 TargetKind::Morph if morphs.insert((t.scene_from, t.scene_to)) => {
-                    let Some(m) = Morph::of(scenes, t) else { continue };
+                    let Some(m) = Morph::of(macros, scenes, t) else { continue };
                     pending.extend(m.controls(macros).map(|c| c.0.id));
                     for (a, b) in m.parts() {
                         if (m.to.scope & MIX != 0 && a.level != b.level) || (m.to.scope & (MIX | MUTES) != 0 && a.mute != b.mute) {
@@ -413,6 +432,8 @@ impl Flattening<'_> {
             return; // and one on its paths
         }
         let (graph, macros, scene) = (self.graph, self.macros, self.mapping_scene);
+        let rests = sums(macros, scene, &m.targets, 0, 0.0);
+        let rest = |t: &MacroTarget| rests.get(&t.destination()).map_or(0.0, |s| s.at(t.base));
         for t in &m.targets {
             if t.off_in_scene(scene) {
                 continue;
@@ -426,7 +447,7 @@ impl Flattening<'_> {
                 if within.is_some() || self.compared >= MORPH_COMPARES || self.morphed == MORPH_TARGETS {
                     continue; // a scene applied moves no morph (morph_scenes); and the bounds
                 }
-                let Some(morph) = Morph::of(self.scenes, t) else { continue };
+                let Some(morph) = Morph::of(macros, self.scenes, t) else { continue };
                 path.push(t.curve_of(if t.relative { t.base - 0.5 } else { 0.0 }));
                 self.morph(&morph, path, depth);
                 path.pop();
@@ -446,10 +467,10 @@ impl Flattening<'_> {
                 } else {
                     // What this target adds at its control's value now: a relative one its offset, an absolute one its point.
                     let own = if t.relative { t.offset(m.value) } else { t.point(m.value) };
-                    let rest = contributions(macros, scene, t, 0, 0.0).at(t.base) - own;
+                    let rest = rest(t) - own;
                     full.push(t.curve_of(rest - if t.relative { 0.5 } else { 0.0 }));
                 }
-                self.add(t.node, t.param, full, modulates, within.is_some());
+                self.add(t.node, t.param, full, modulates, within.is_some() || m.morph);
             } else if let Some(&(gain, base)) = self.gains.levels.get(&t.destination()) {
                 let own = if t.relative { t.offset(m.value) } else { t.point(m.value) };
                 let rest = contributions(macros, scene, t, 0, 0.0).at(base) - own;
@@ -512,7 +533,7 @@ impl Flattening<'_> {
             if self.morphed == MORPH_TARGETS {
                 return;
             }
-            let Some(a) = was.get(&at).copied().filter(|&a| a != b) else { continue };
+            let Some(a) = was.get(&at).copied().filter(|&a| a != b && morph.values.contains(&at)) else { continue };
             let Some(info) = parameter_info(self.graph, at.0, at.1).filter(|p| p.maximum > p.minimum) else { continue };
             let fraction = |v: f64| (v - info.minimum) / (info.maximum - info.minimum);
             let (a, b) = (fraction(a), fraction(b));
@@ -620,6 +641,8 @@ fn drive_visiting(d: &mut dyn Drive, id: u32, value: f64, visits: &mut usize) ->
     let targets = macros.get(at).map(|m| m.targets.clone()).unwrap_or_default(); // the list may change as children are driven
                                                                                  // Where each destination goes with this control at its new value: its base plus every control's offset, clamped.
                                                                                  // A destination something else has moved since the controls last set it takes that as its base, less the offsets.
+    let after = sums(macros, scene, &targets, id, value);
+    let mut before = None; // worked out only where something else moved a destination
     let mut to = vec![0.0; targets.len()];
     for (i, t) in targets.iter().enumerate() {
         let mut t = t.clone();
@@ -629,11 +652,12 @@ fn drive_visiting(d: &mut dyn Drive, id: u32, value: f64, visits: &mut usize) ->
         let Some(now) = d.current(&t) else { continue };
         let (macros, written, _) = d.controls();
         if t.delivery != Delivery::LaneValue && written.get(&t.destination()).is_some_and(|w| (w - now).abs() > 1e-6) {
-            t.base = contributions(macros, scene, &t, id, was).base_for(now, t.base);
+            let before = before.get_or_insert_with(|| sums(macros, scene, &targets, id, was));
+            t.base = before.get(&t.destination()).map_or(t.base, |s| s.base_for(now, t.base));
             set_base(macros, &t, t.base);
         }
         if let Some(x) = to.get_mut(i) {
-            *x = contributions(macros, scene, &t, id, value).at(t.base).clamp(0.0, 1.0);
+            *x = after.get(&t.destination()).map_or(0.0, |s| s.at(t.base)).clamp(0.0, 1.0);
         }
     }
     if let Some(m) = d.controls().0.iter_mut().find(|m| m.id == id) {
@@ -689,6 +713,9 @@ impl Drive for SessionDrive<'_> {
                 if s.graph.contains(t.node) && s.has_parameter(t.node, t.param) {
                     let info = s.find_parameter(t.node, t.param)?;
                     let plain = info.minimum + (info.maximum - info.minimum) * v;
+                    if t.glide {
+                        return s.glide_to(t.node, t.param, plain);
+                    }
                     // a stepped one switches halfway, as a lane's does (run.rs), not where the host's truncation would
                     s.apply_parameter(t.node, t.param, if info.flags & CLAP_PARAM_IS_STEPPED != 0 { plain.round() } else { plain })?;
                 }
@@ -785,6 +812,7 @@ impl Session {
         if self.find_macro(id)?.source_node != 0 {
             self.settle(id)?; // what its lane drove goes back where its knob puts it
         }
+        self.release_morph(id);
         self.controls.list.retain(|m| m.id != id);
         for m in &mut self.controls.list {
             m.targets.retain(|t| !(t.kind == TargetKind::Macro && t.macro_id == id));
@@ -807,6 +835,9 @@ impl Session {
 
     /// Session::setMacroTargets.
     pub fn set_macro_targets(&mut self, id: u32, requested: &[MacroTarget]) -> Result<(), String> {
+        if self.find_macro(id)?.morph {
+            return Err("a morph's targets are the parameters its part's two versions have apart".into());
+        }
         let owner = self.find_macro(id)?.part;
         let inside = if owner != 0 { self.nodes_of(owner)? } else { BTreeSet::new() };
         let mut targets = requested.to_vec();
@@ -960,7 +991,9 @@ impl Session {
     /// Session::noteBases: each destination's base as the controls hold it, and its value now as the last written.
     pub(super) fn note_bases(&mut self) {
         self.controls.written.clear();
-        let targets: Vec<MacroTarget> = self.controls.list.iter().flat_map(|m| m.targets.iter().cloned()).collect();
+        // A morph's targets last: their base is not saved, the others' is.
+        let of = |morph: bool| self.controls.list.iter().filter(move |m| m.morph == morph).flat_map(|m| m.targets.iter().cloned());
+        let targets: Vec<MacroTarget> = of(false).chain(of(true)).collect();
         for t in targets {
             if t.sums() && !self.controls.written.contains_key(&t.destination()) {
                 set_base(&mut self.controls.list, &t, t.base);
@@ -1307,7 +1340,7 @@ impl Session {
 
 /// undo.cpp's sameMacro: a control's value moves when it is played; its name and targets are what is edited.
 pub(super) fn same_macro(a: &Macro, b: &Macro) -> bool {
-    a.id == b.id && a.name == b.name && a.targets == b.targets && a.part == b.part && a.source_node == b.source_node && a.source_lane == b.source_lane
+    a.id == b.id && a.name == b.name && a.morph == b.morph && a.targets == b.targets && a.part == b.part && a.source_node == b.source_node && a.source_lane == b.source_lane
 }
 pub(super) fn same_macros(a: &[Macro], b: &[Macro]) -> bool {
     a.len() == b.len() && a.iter().zip(b).all(|(x, y)| same_macro(x, y))

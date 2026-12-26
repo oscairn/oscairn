@@ -429,6 +429,11 @@ An `oscairn.ui` extension without `param_hint` is ignored, not refused.
   plugin processes as `CLAP_EVENT_PARAM_VALUE` events at sample 0 of a block. One played on a hardware controller
   (on its own, by a control, by a control's morph between scenes or by a scene button) arrives at the next block and may arrive again, the same value, a block or so later: take a
   repeated value as no change.
+- **Two versions of a sound (a morph):** the host keeps a part's second set of values and moves between the two; a plugin does nothing for
+  it. While the position moves, each parameter arrives as `CLAP_EVENT_PARAM_VALUE` events about 32 frames apart
+  for 10 ms, so a continuous parameter needs no smoothing beyond that. A stepped parameter (`CLAP_PARAM_IS_STEPPED`)
+  switches at half way. One that must stay the same in both versions (a structural choice, a voice count) is declared without
+  `CLAP_PARAM_IS_AUTOMATABLE`, which also keeps scenes from touching it.
 - **Modulation versus value changes:** a control's **relative** target, however the control is
   driven (a knob on screen, a hardware controller, a scene, another plugin's lane), arrives as
   `CLAP_EVENT_PARAM_MOD` on a parameter that declares `CLAP_PARAM_IS_MODULATABLE`: an amount in

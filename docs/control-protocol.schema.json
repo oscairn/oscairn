@@ -9172,6 +9172,77 @@
               "$ref": "#/$defs/Id"
             },
             "method": {
+              "const": "controls.addMorph"
+            },
+            "params": {
+              "type": "object",
+              "properties": {
+                "part": {
+                  "type": "integer",
+                  "minimum": 1
+                }
+              },
+              "required": [
+                "part"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "jsonrpc",
+            "method"
+          ],
+          "additionalProperties": true
+        },
+        {
+          "type": "object",
+          "properties": {
+            "jsonrpc": {
+              "const": "2.0"
+            },
+            "id": {
+              "$ref": "#/$defs/Id"
+            },
+            "method": {
+              "const": "controls.copyMorph"
+            },
+            "params": {
+              "type": "object",
+              "properties": {
+                "control": {
+                  "type": "integer",
+                  "minimum": 1
+                },
+                "to": {
+                  "enum": [
+                    "a",
+                    "b"
+                  ]
+                }
+              },
+              "required": [
+                "control",
+                "to"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "jsonrpc",
+            "method"
+          ],
+          "additionalProperties": true
+        },
+        {
+          "type": "object",
+          "properties": {
+            "jsonrpc": {
+              "const": "2.0"
+            },
+            "id": {
+              "$ref": "#/$defs/Id"
+            },
+            "method": {
               "const": "controls.remove"
             },
             "params": {
@@ -12887,6 +12958,11 @@
               "additionalProperties": false
             }
           ]
+        },
+        "morph": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Only on a morph between two versions of its part's sound: in how many parameters they differ"
         }
       },
       "required": [

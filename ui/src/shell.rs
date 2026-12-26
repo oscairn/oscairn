@@ -496,7 +496,7 @@ fn live(screen: Screen) -> bool {
 }
 
 /// Whether `controls.changed` is subscribed: while a live screen shows, or while the control popup is on (issue #513).
-fn follows(screen: Screen, popup: bool) -> bool {
+pub(crate) fn follows(screen: Screen, popup: bool) -> bool {
     live(screen) || popup
 }
 
@@ -1323,6 +1323,9 @@ impl App {
                     self.on_parts(|p| p.controls(&params));
                     self.on_mixer(|m| m.controls(&params));
                     self.on_controls(|c| c.changed(&params));
+                    if self.screen == Screen::Params {
+                        self.on_params(|p| p.controls(&params));
+                    }
                     self.popup_changed(&params);
                 }
                 // Read always, so the totals stay current; acted on only by the screen shown.
@@ -2447,7 +2450,9 @@ impl App {
             Screen::Params => {
                 parts.push(self.edit.title(&self.last_graph));
                 if !self.params.is_local() {
-                    parts.push(self.params.name().to_string());
+                    // In the title, as the bar's actions fold into "More" on a small screen.
+                    let morph = self.params.morph_place().map_or(String::new(), |m| format!(" · {m}"));
+                    parts.push(format!("{}{morph}", self.params.name()));
                 }
             }
             Screen::Parts => parts.push("Parts".into()),
@@ -3159,7 +3164,7 @@ impl App {
                     self.on_panel(|p| p.chosen(id));
                 }
                 if screen == Some(Screen::Params) {
-                    self.on_params(|p| p.assign(id));
+                    self.on_params(|p| p.chosen(id));
                 }
                 if screen == Some(Screen::Routing) {
                     self.on_routing(|r| r.chosen(id));
@@ -3346,10 +3351,10 @@ impl App {
     fn open_params(&mut self, node: u64, name: &str, from: Screen) {
         self.params_from = from;
         self.params.open(node, name);
+        self.params.set_part(self.edit.part);
         self.params.graph(&self.last_graph);
         let found = self.last_graph["nodes"].as_array().and_then(|n| n.iter().find(|n| n["id"].as_u64() == Some(node)));
         self.params.set_shared(found.is_some_and(|n| n["shared"].is_object()));
-        self.params.set_part(self.edit.part);
         // Its layout files, beside its build on this machine (RFC 0048 tier 2), its id's own in a bundle of several; none:
         // the generated editor.
         let plugin = found.map(|n| &n["plugin"]);

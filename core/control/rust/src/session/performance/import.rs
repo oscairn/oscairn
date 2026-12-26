@@ -4,7 +4,7 @@
 
 use super::load::{read_groups,
     array, assignment_from, boolean, check_host_ports, check_note_ports, field, fields, has_param, in_room, input_from, integer, key_from, master_from, memory_refusal, midi_out_from, number,
-    apart_sibling_host, off_main, parameter_refs, part_source_from, read_document, read_lock, saved_sound, scene_moves, scene_scope, scene_tempo, sibling_stand_in, sound_of,
+    apart_sibling_host, off_main, parameter_refs, part_source_from, read_document, read_lock, read_morph, saved_sound, scene_moves, scene_scope, scene_tempo, sibling_stand_in, sound_of,
     stand_in, text, wire_ref, zones_from, Fault, MAX_AUDIO_CHANNELS, MAX_AUDIO_CONNECTIONS,
 };
 use super::blocks::{blocks_of, read_source, BlockEntry};
@@ -934,7 +934,7 @@ impl Session {
         }
         let mut macros: Vec<Macro> = Vec::new();
         for m in control_list {
-            fields(m, &["id", "part", "name", "value", "targets", "source"])?;
+            fields(m, &["id", "part", "name", "value", "targets", "source", "morph"])?;
             let file_id = integer(field(m, "id")?, u32::MAX)?;
             if !coming.contains(&file_id) {
                 continue;
@@ -1018,8 +1018,14 @@ impl Session {
                 }
                 targets.push(target);
             }
+            if let Some(list) = m.member("morph") {
+                if part == 0 || !targets.is_empty() || macros.iter().any(|x| x.morph && x.part == part) {
+                    return Err(bad("invalid morph"));
+                }
+                targets = read_morph(list, &self.graph, node_of)?;
+            }
             let mapped_id = *control_ids.get(&file_id).ok_or_else(|| bad("a reference to something not in that Performance"))?;
-            macros.push(Macro { id: mapped_id, part, name, value, targets, source_node, source_lane });
+            macros.push(Macro { id: mapped_id, part, name, value, targets, source_node, source_lane, morph: m.member("morph").is_some() });
         }
         for g in parts.iter_mut().flat_map(|p: &mut Part| &mut p.groups) {
             g.knobs = g.knobs.iter().filter_map(|k| control_ids.get(k).copied()).collect();

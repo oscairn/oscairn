@@ -458,9 +458,9 @@ fn the_bar_takes_the_plugins_panel_mapping_up() {
     let mut p = open(&mut s, vec![detailed()]);
     let message = || ui.global::<crate::GridState>().get_message().to_string();
     p.set_part(10);
-    assert_eq!(p.bar_tools().iter().map(|t| t.label.as_str()).collect::<Vec<_>>(), ["Generated editor", "Take up", "Assign"]);
+    assert_eq!(p.bar_tools().iter().map(|t| t.label.as_str()).collect::<Vec<_>>(), ["+ Morph", "Generated editor", "Take up", "Assign"]);
     p.out.clear();
-    p.tool(1);
+    p.tool(2);
     assert_eq!(std::mem::take(&mut p.out), vec![(Request::TakeUp(2), "assignments.takeUp", json!({"part": 10, "node": 2}))]);
     assert_eq!(pages(ui), ["Operators"], "the view is not toggled");
     p.reply(Request::TakeUp(2), Ok(json!({"added": 9})));
@@ -471,8 +471,8 @@ fn the_bar_takes_the_plugins_panel_mapping_up() {
     p.reply(Request::TakeUp(2), Err(refused));
     assert!(message().contains("not in this part"), "{}", message());
     // The other actions keep their places.
-    p.tool(0);
-    assert!(p.bar_tools()[0].on);
+    p.tool(1);
+    assert!(p.bar_tools()[1].on);
     p.open_local("PART", &detailed());
     p.set_part(10);
     assert!(p.bar_tools().iter().all(|t| t.label != "Take up" && t.label != "Assign"));
@@ -487,13 +487,13 @@ fn the_bar_assigns_the_cursors_parameter_to_a_control() {
     let message = || ui.global::<crate::GridState>().get_message().to_string();
     p.set_part(10);
     p.out.clear();
-    p.tool(2);
+    p.tool(3);
     assert_eq!((p.out.len(), message().as_str()), (0, "Move the cursor to the value to assign"));
     for _ in 0..4 {
         p.act(crate::nav::Action::Move { pane: None, by: 1 }); // past the tabs, onto a tile
     }
     p.out.clear();
-    p.tool(2);
+    p.tool(3);
     let (request, method, params) = std::mem::take(&mut p.out).pop().expect("the controls are asked for");
     let Request::Assignable(2, param) = request else { panic!("{request:?}") };
     assert_eq!((method, params), ("assignments.controls", json!({"part": 10})));
@@ -502,13 +502,91 @@ fn the_bar_assigns_the_cursors_parameter_to_a_control() {
     p.reply(Request::Assignable(2, param), Ok(json!({"controls": [{"control": "screen:1", "label": "x"}, {"control": "knob:1", "status": "default", "label": "Swell"}, {"control": "fader:2"}]})));
     let (_, items) = p.take_menu().expect("the menu");
     assert_eq!(items.iter().map(|i| i.label.as_str()).collect::<Vec<_>>(), ["Knob 1: Swell", "Fader 2: Nothing"], "never a screen knob");
-    p.assign(1);
-    p.assign(7); // no such choice
+    p.chosen(1);
+    p.chosen(7); // no such choice
     assert_eq!(std::mem::take(&mut p.out), vec![(Request::Assign, "assignments.set", json!({"control": "fader:2", "kind": "parameter", "node": 2, "param": param}))]);
     p.reply(Request::Assign, Ok(json!({"accepted": true})));
     assert_eq!(message(), "Assigned");
     p.reply(Request::Assignable(2, param), Ok(json!({"controls": []})));
     assert_eq!((message().as_str(), p.take_menu().is_none()), ("This device has no controls to assign", true));
+}
+
+/// graph.get with part 10's morph (#497) at `value`, `apart` parameters apart, after another part's.
+fn morph_graph(value: f64, apart: u64) -> serde_json::Value {
+    json!({"nodes": [], "controls": [
+        {"id": 1, "part": 10, "name": "Brightness", "value": 0.5, "targets": []},
+        {"id": 2, "part": 11, "name": "Morph", "value": 1.0, "targets": [], "morph": 9},
+        {"id": 3, "part": 10, "name": "Morph", "value": value, "targets": [], "morph": apart}]})
+}
+
+// The bar's Morph (#497), over a layout file and over the generated editor alike: it makes the second version, and the page
+// then says which version is played and edited, or how far between them; its menu goes to A, B or between, copies and removes.
+#[test]
+fn the_bar_has_the_parts_two_versions_and_the_place_between_them() {
+    use crate::menu::Kind;
+    for layouts in [vec![detailed()], vec![]] {
+        let mut s = Screen::new();
+        let ui = &s.ui.clone_strong();
+        let mut p = open(&mut s, layouts);
+        let label = |p: &crate::params::Screen| p.bar_tools()[0].label.clone();
+        let place = |p: &crate::params::Screen| p.morph_place().unwrap_or_default();
+        p.graph(&morph_graph(0.5, 1));
+        assert!(p.morph_place().is_none() && p.bar_tools().iter().all(|t| !t.label.contains("Morph")), "a page that knows no part has none");
+        p.set_part(10);
+        p.graph(&json!({"nodes": [], "controls": []}));
+        p.out.clear();
+        assert_eq!(label(&p), "+ Morph");
+        p.tool(0);
+        assert_eq!(std::mem::take(&mut p.out), vec![(Request::Morph(2), "controls.addMorph", json!({"part": 10}))]);
+        assert!(p.take_menu().is_none());
+        assert!(p.reply(Request::Morph(2), Ok(json!({"control": 3}))), "the graph is read again");
+
+        p.graph(&morph_graph(0., 0));
+        assert_eq!((label(&p).as_str(), place(&p).as_str()), ("Morph", "Morph A"));
+        // The position live, and only this control's; never the name of a version before it is there.
+        for (at, says) in [(0.37, "Morph 37%"), (0.001, "Morph 1%"), (0.999, "Morph 99%"), (1., "Morph B")] {
+            p.controls(&json!({"controls": [{"control": 3, "value": at}, {"control": 2, "value": 0.2}]}));
+            assert_eq!(place(&p), says);
+        }
+
+        // The same versions: nothing to copy. B is ticked, as is its place.
+        p.tool(0);
+        let (title, items) = p.take_menu().unwrap();
+        assert_eq!(title, "Morph: A and B are the same");
+        let rows: Vec<_> = items.iter().map(|i| (i.label.as_str(), i.enabled, i.tick)).collect();
+        assert_eq!(rows, [("Edit A", true, Some(false)), ("Edit B", true, Some(true)), ("Position", true, None), ("Copy A to B", false, None), ("Copy B to A", false, None), ("Remove, keep what plays", true, None)]);
+        p.graph(&morph_graph(0.3, 2));
+        p.tool(0);
+        let (title, items) = p.take_menu().unwrap();
+        assert_eq!(title, "Morph: 2 parameters differ");
+        assert!(items.iter().all(|i| i.enabled));
+        let Kind::Sub(places) = &items[2].kind else { panic!("the positions are a list") };
+        assert_eq!(places.iter().filter(|i| i.tick == Some(true)).map(|i| i.label.as_str()).collect::<Vec<_>>(), ["30%"]);
+        let id = |i: &crate::menu::Item| if let Kind::Choice(id) = i.kind { id } else { panic!("{i:?}") };
+        p.out.clear(); // each graph read asks for the assignments again
+        for (item, request, method, params, says) in [
+            (&items[0], Request::MorphAt(2), "controls.set", json!({"control": 3, "value": 0.0}), "Morph A"),
+            (&items[1], Request::MorphAt(2), "controls.set", json!({"control": 3, "value": 1.0}), "Morph B"),
+            (&places[4], Request::MorphAt(2), "controls.set", json!({"control": 3, "value": 0.4}), "Morph 40%"),
+            (&items[3], Request::Morph(2), "controls.copyMorph", json!({"control": 3, "to": "b"}), "Morph 40%"),
+            (&items[4], Request::Morph(2), "controls.copyMorph", json!({"control": 3, "to": "a"}), "Morph 40%"),
+            (&items[5], Request::Morph(2), "controls.remove", json!({"control": 3}), "Morph 40%"),
+        ] {
+            p.chosen(id(item));
+            assert_eq!(std::mem::take(&mut p.out), vec![(request, method, params)]);
+            assert_eq!(place(&p), says, "a position shows at once");
+        }
+
+        // A refusal is said on its own page only.
+        let refused = |m: &str| Err(crate::client::Error { code: -32003, message: m.into(), data: Default::default() });
+        let message = || ui.global::<crate::GridState>().get_message().to_string();
+        p.reply(Request::Morph(7), refused("another page's"));
+        assert_eq!(message(), "");
+        p.reply(Request::Morph(2), refused("the part has two versions already"));
+        assert!(message().contains("two versions already"), "{}", message());
+        p.graph(&json!({"nodes": [], "controls": []}));
+        assert_eq!((label(&p).as_str(), p.morph_place()), ("+ Morph", None), "removed");
+    }
 }
 
 fn envelope_list() -> serde_json::Value {

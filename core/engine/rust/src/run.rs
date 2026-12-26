@@ -799,7 +799,7 @@ impl Run {
             for q in b.params.iter().filter(|q| q.node == step.id) {
                 total += 1;
                 if keys.len() < capacity {
-                    key(keys, &q.event, 0, -1, UNTAGGED, false);
+                    key(keys, &q.event, q.event.time(), -1, UNTAGGED, false);
                 } else {
                     overflow = true;
                 }
@@ -812,7 +812,7 @@ impl Run {
                 total += 1;
                 if step.contexts_in.len() < MAX_BLOCK_EVENTS && keys.len() < capacity {
                     step.contexts_in.push(e.on_channel(context.channel));
-                    key(keys, step.contexts_in.last().expect("pushed"), 0, -1, UNTAGGED, false);
+                    key(keys, step.contexts_in.last().expect("pushed"), e.time(), -1, UNTAGGED, false);
                 } else {
                     overflow = true;
                 }
@@ -1076,6 +1076,7 @@ mod tests {
     struct World {
         sent: Vec<Event>,
         clock: Cell<i64>,
+        sorted: Cell<bool>, // every block handed on so far in time order
     }
     fn world<'a>(c: *mut c_void) -> &'a World {
         // SAFETY: the test's World, alive for every call it is passed to.
@@ -1090,7 +1091,11 @@ mod tests {
     extern "C-unwind" fn yes(_: *mut c_void, s: u32) -> bool {
         s.is_multiple_of(2)
     }
-    extern "C-unwind" fn play(_: *mut c_void, _: u32, _: *const Event, _: u32) -> bool {
+    extern "C-unwind" fn play(c: *mut c_void, _: u32, events: *const Event, n: u32) -> bool {
+        // SAFETY: the run's events, for this call.
+        let events = unsafe { std::slice::from_raw_parts(events, n as usize) };
+        let w = world(c);
+        w.sorted.set(w.sorted.get() && events.is_sorted_by_key(Event::time));
         true
     }
     extern "C-unwind" fn nothing(_: *mut c_void, _: u32) {}
@@ -1144,7 +1149,7 @@ mod tests {
         let mut whole = Event::header(48, 40, PARAM_TARGET_SPACE, 0, 0); // no note's: a live gain takes only these
         whole.set_i32(24, -1);
         whole.set_f64(40, 0.6);
-        let w = World { sent: vec![note, Event::note(false, 60, 0.0, 90, 0, 0), lane, whole], clock: Cell::new(1_000_000) };
+        let w = World { sent: vec![note, Event::note(false, 60, 0.0, 90, 0, 0), lane, whole], clock: Cell::new(1_000_000), sorted: Cell::new(true) };
         let activity = [Activity::default(), Activity::default(), Activity::default()];
         let zones = Zones::default();
         let routes = [rust_core_route_new(1, 1, 64), rust_core_route_new(1, 0, 0), rust_core_route_new(16, 0, 0), rust_core_route_new(16, 0, 0)];
@@ -1226,6 +1231,8 @@ mod tests {
         let (beat, live, mut out) = (Event::header(40, 0, 1001, 0, 0), [1f32; 256], [0f32; 256]);
         let (mut next_id, mut drops, mut midi) = (0u32, 0u64, [NO_MIDI; 1024]);
         let mut midi_count: u32;
+        // A point of a glide in the block's middle (Graph::glide_parameter), for a step and for a context.
+        let params = [0, 10].map(|node| oscairn_param { node, event: Event::header(PARAM_SIZE, 50, CORE_SPACE, PARAM_VALUE, 0) });
         let input = [Event::note(true, 64, 0.5, 3, 0, 0), Event::midi(0xb0, 64, 127, 0), Event::note(false, 64, 0.0, 60, 0, 0)];
         let make = |budgeted: &mut [bool; 2]| {
             // SAFETY: arrays that outlive the run; its notes and audio freed after it.
@@ -1254,8 +1261,8 @@ mod tests {
                 events: input.as_ptr(),
                 count: if b % 3 == 0 { 3 } else { 0 },
                 tags: std::ptr::null(),
-                params: std::ptr::null(),
-                param_count: 0,
+                params: params.as_ptr(),
+                param_count: 2,
                 beat: &beat,
                 panic_input: b % 50 == 7,
                 panic_notes: false,
@@ -1297,6 +1304,7 @@ mod tests {
         assert!(moved, "the lane moved the gain");
         // Six blocks are a panic's, which drops what comes with it.
         assert_eq!(late, 300 - 4 - 6, "each block's point for all notes came four blocks late, at its sample, through the change of plan");
+        assert!(w.sorted.get(), "each step's events in time order");
         // SAFETY: made above, freed once, each run before its notes and audio.
         unsafe {
             for (n, a, r) in [(n1, a1, r1), (n2, a2, r2)] {
@@ -1449,7 +1457,7 @@ mod tests {
     #[test]
     fn cost_budget() {
         const STEPS: usize = 8;
-        let w = World { sent: Vec::new(), clock: Cell::new(1_000_000) };
+        let w = World { sent: Vec::new(), clock: Cell::new(1_000_000), sorted: Cell::new(true) };
         let activity: [Activity; STEPS] = std::array::from_fn(|_| Activity::default());
         for a in &activity {
             a.rest.set(-1.0);

@@ -104,6 +104,7 @@ const char* effect[]{CLAP_PLUGIN_FEATURE_AUDIO_EFFECT, nullptr};
 // v2_sound plays 10% quieter with every setting the same (a sound change, oscairn-plugin-check --state-from).
 // v2_added adds a parameter (45) that sits at 0 and changes nothing there, v2_added_loud one that sits at .5 and halves the
 // level there (oscairn-plugin-check --state-from: an added parameter is a note at its default with the same render, a failure otherwise).
+// KICK_FIXTURE_FIXED_TOGGLE makes the stepped fixture's Toggle one a host may set but not automate (a structural choice).
 // KICK_FIXTURE_SILENT_DEFAULT starts the gain at 0, silent until a state sets it (a sampler without its sound).
 // v2_hang never returns from a state load (two minutes), v2_hog takes 1 GiB in one (a version move's worker limits).
 #if defined(FIXTURE_v2) || defined(FIXTURE_v2_changed) || defined(FIXTURE_v2_ports) || defined(FIXTURE_v2_sound) || defined(FIXTURE_v2_added) || defined(FIXTURE_v2_added_loud) || defined(FIXTURE_v2_hang) || defined(FIXTURE_v2_hog)
@@ -626,6 +627,7 @@ struct Plugin {
                     out->flags = CLAP_PARAM_IS_STEPPED | CLAP_PARAM_IS_AUTOMATABLE;
                     if (index == 2 && get(p).shownMode >= 2) out->flags |= CLAP_PARAM_IS_HIDDEN; // modes 2 and up have no toggle
                     if (index == 3) out->flags |= CLAP_PARAM_IS_ENUM;
+                    if (index == 2 && variable("KICK_FIXTURE_FIXED_TOGGLE")) out->flags &= ~CLAP_PARAM_IS_AUTOMATABLE;
                     if (index == 2 && get(p).shownMode == 3 && variable("KICK_FIXTURE_UI_TABS")) out->default_value = 1; // mode 3's own default, as a loaded model's
                     out->min_value = 0; out->max_value = index == 2 ? 1 : 4; return true;
                 }

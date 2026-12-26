@@ -393,7 +393,7 @@ mod tests {
         ("edit", "change the open Performance: its parts, sounds, routing and parameters", &[
             "assets.choose", "assignments.controls", "assignments.get", "assignments.latch", "assignments.link",
             "assignments.reset", "assignments.set", "assignments.takeUp", "controllers",
-            "controllers.get", "controls.add", "controls.changed", "controls.name",
+            "controllers.get", "controls.add", "controls.addMorph", "controls.changed", "controls.copyMorph", "controls.name",
             "controls.remove", "controls.source", "controls.targets", "edit.history",
             "edit.redo", "edit.undo", "effects.create", "effects.resources",
             "graph.add", "graph.changed", "graph.commit", "graph.connect",

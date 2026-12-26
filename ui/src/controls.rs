@@ -246,6 +246,8 @@ pub struct Control {
     pub name: String,
     pub value: f64,
     pub targets: Vec<Target>,
+    /// The part whose two versions of a sound this moves between (#497): it takes no targets of its own.
+    pub morph: Option<u32>,
 }
 
 /// A part or bus as the target descriptions and menus need it.
@@ -285,6 +287,7 @@ pub fn read(graph: &Value) -> (Vec<Control>, Vec<PartInfo>) {
             name: m["name"].as_str().unwrap_or_default().into(),
             value: m["value"].as_f64().unwrap_or(0.),
             targets: m["targets"].as_array().into_iter().flatten().map(Target::read).collect(),
+            morph: m["morph"].is_u64().then(|| m["part"].as_u64().unwrap_or(0) as u32),
         })
         .collect();
     let parts = graph["parts"]
@@ -615,6 +618,11 @@ impl Screen {
         self.parts.iter().find(|p| p.id == id).map_or("a part".to_string(), |p| p.name.clone())
     }
 
+    /// A control's name as the page shows it: a morph's says of which part, as every part's is made with the same name.
+    fn label(&self, c: &Control) -> String {
+        c.morph.map_or_else(|| c.name.clone(), |part| format!("{}  ·  {}", c.name, self.part_name(part)))
+    }
+
     fn scene_name(&self, id: u32) -> String {
         self.scenes.iter().find(|s| s.0 == id).map_or("a scene".to_string(), |s| s.1.clone())
     }
@@ -628,7 +636,7 @@ impl Screen {
             },
             Kind::SendLevel(p, b) => format!("{} send to {}", self.part_name(*p), self.part_name(*b)),
             Kind::Control(c) => match self.controls.iter().find(|x| x.id == *c) {
-                Some(x) => format!("→ {}", x.name),
+                Some(x) => format!("→ {}", self.label(x)),
                 None => "a control".into(),
             },
             Kind::Parameter(n, p) => {
@@ -678,13 +686,14 @@ impl Screen {
         self.by_scene && !self.scenes.is_empty() && !self.mappings().is_empty()
     }
 
-    /// The cells of row `at` the cursor can be on: a control's four, a target's seven less Scenes
+    /// The cells of row `at` the cursor can be on: a control's four (a morph's three), a target's seven less Scenes
     /// when there are no scenes and Now for a morph; in the table a column for each scene.
     fn cells(&self, at: usize) -> Vec<usize> {
         if self.table_shown() {
             return (0..self.scenes.len()).collect();
         }
         match self.entries().get(at) {
+            Some(Entry::Control(c)) if self.controls[*c].morph.is_some() => vec![0, 1, 3],
             Some(Entry::Control(_)) => vec![0, 1, 2, 3],
             Some(Entry::Target(c, t)) => {
                 let morph = matches!(self.controls[*c].targets[*t].kind, Kind::Morph(..));
@@ -868,7 +877,7 @@ impl Screen {
                     match e {
                         Entry::Control(ci) => {
                             let c = &self.controls[*ci];
-                            ControlRowData { kind: 0, name: c.name.as_str().into(), value: c.value.clamp(0., 1.) as f32, cell, editing, ..Default::default() }
+                            ControlRowData { kind: 0, name: self.label(c).into(), morph: c.morph.is_some(), value: c.value.clamp(0., 1.) as f32, cell, editing, ..Default::default() }
                         }
                         Entry::Target(ci, ti) => {
                             let t = &self.controls[*ci].targets[*ti];
@@ -1152,7 +1161,7 @@ impl Screen {
                 }
             }
         }
-        let others: Vec<Item> = self.controls.iter().filter(|m| m.id != control).map(|m| Item::choice(m.name.clone(), pick(Pick::Add(control, Kind::Control(m.id)), &mut picks))).collect();
+        let others: Vec<Item> = self.controls.iter().filter(|m| m.id != control).map(|m| Item::choice(self.label(m), pick(Pick::Add(control, Kind::Control(m.id)), &mut picks))).collect();
         let morphs: Vec<Item> = self
             .scenes
             .iter()

@@ -173,6 +173,21 @@ pub(super) fn controls(session: &mut Session, method: &str, p: &Value) -> Result
             let id = session.add_macro(name, part).map_err(refused)?;
             return Ok(format!(r#"{{"control":{id}}}"#));
         }
+        "controls.addMorph" => {
+            fields(p, &["part"])?;
+            room(session)?;
+            let id = session.add_morph(integer(p.member("part"), u32::MAX)?).map_err(refused)?;
+            return Ok(format!(r#"{{"control":{id}}}"#));
+        }
+        "controls.copyMorph" => {
+            fields(p, &["control", "to"])?;
+            let to_b = match string(p.member("to"))? {
+                "a" => false,
+                "b" => true,
+                _ => return Err(invalid("to is a or b")),
+            };
+            session.copy_morph(control(p)?, to_b).map_err(refused)?;
+        }
         "controls.remove" => {
             fields(p, &["control"])?;
             session.remove_macro(control(p)?).map_err(refused)?;
@@ -239,6 +254,7 @@ pub(super) fn macros_json(macros: &[Macro]) -> String {
             let targets: Vec<String> = m
                 .targets
                 .iter()
+                .filter(|_| !m.morph) // the parameters its versions have apart: their number is enough, and there may be many
                 .map(|t| {
                     let off: Vec<String> = t.off_in.iter().map(u32::to_string).collect();
                     format!(
@@ -261,8 +277,9 @@ pub(super) fn macros_json(macros: &[Macro]) -> String {
                 })
                 .collect();
             let source = if m.source_node != 0 { format!(r#"{{"node":{},"lane":{}}}"#, m.source_node, m.source_lane) } else { "null".to_owned() };
+            let morph = if m.morph { format!(r#","morph":{}"#, m.targets.len()) } else { String::new() };
             format!(
-                r#"{{"id":{},"part":{},"name":{},"value":{},"targets":{},"source":{source}}}"#,
+                r#"{{"id":{},"part":{},"name":{},"value":{},"targets":{},"source":{source}{morph}}}"#,
                 m.id,
                 m.part,
                 json::quote(&m.name),

@@ -216,7 +216,7 @@ impl Session {
         }
         let mut controls = Vec::new();
         for control in load::array(load::field(d, "controls")?, 4096)? {
-            load::fields(control, &["id", "part", "name", "value", "targets", "source"])?;
+            load::fields(control, &["id", "part", "name", "value", "targets", "source", "morph"])?;
             // loadSoundInto accepts only parameter and control targets, not the Performance reader's part targets.
             for target in load::array(load::field(control, "targets")?, 256)? {
                 let kind = load::text(Some(load::field(target, "kind")?))?;

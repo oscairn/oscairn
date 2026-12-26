@@ -2073,6 +2073,37 @@
             "lane"
           ],
           "additionalProperties": false
+        },
+        "morph": {
+          "type": "array",
+          "maxItems": 1024,
+          "description": "Only on a control that moves its part's sound between two versions, A at 0 and B at 1 (its targets are then empty): the parameters the versions differ in, each with both plain values",
+          "items": {
+            "type": "object",
+            "properties": {
+              "node": {
+                "$ref": "#/$defs/NodeKey"
+              },
+              "param": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 4294967295
+              },
+              "a": {
+                "type": "number"
+              },
+              "b": {
+                "type": "number"
+              }
+            },
+            "required": [
+              "node",
+              "param",
+              "a",
+              "b"
+            ],
+            "additionalProperties": false
+          }
         }
       },
       "required": [

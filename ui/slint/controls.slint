@@ -14,6 +14,7 @@ export struct ControlRowData {
     kind: int, // 0 a control, 1 one of its targets
     name: string, // a control's name; what a target drives
     value: float, // a control's fader
+    morph: bool, // the control moves between two versions of a sound: no targets
     start: float,
     end: float,
     curve: string,
@@ -189,7 +190,7 @@ component ControlRow inherits Section {
                 moved(f) => { root.level(f); }
                 held(down) => { root.held(down); }
             }
-            Cell {
+            if !data.morph: Cell {
                 preferred-width: Theme.button-width;
                 text: "+ Target";
                 cursor: data.cell == 2;

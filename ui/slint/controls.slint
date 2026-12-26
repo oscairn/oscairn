@@ -440,10 +440,13 @@ export component Controls inherits Rectangle {
     if !ControlsState.table: Rectangle {
         x: Theme.margin;
         y: root.list-y;
-        width: root.list-width;
-        height: root.list-height;
+        // A hair past the right and bottom, where a joined section's last line is.
+        width: root.list-width + Theme.hair;
+        height: root.list-height + Theme.hair;
         clip: true;
         VerticalLayout {
+        x: 0px;
+        width: parent.width - Theme.hair;
         y: -ControlsState.shift;
         spacing: root.gap;
         alignment: start;

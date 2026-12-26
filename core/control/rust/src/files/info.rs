@@ -286,6 +286,28 @@ pub(crate) fn strings(v: Option<&Value>) -> Result<Vec<String>, String> {
     }
 }
 
+/// An info block's members, their types checked: `name` must be there, any other left out is empty (#924); an empty
+/// `id` is the caller's to refuse. Without the document's version and `fits`.
+fn members(info: &Value) -> Result<Info, String> {
+    let text = |key: &str| info.member(key).map_or(Ok(String::new()), |v| str(Some(v)));
+    let origin = match info.member("origin") {
+        None | Some(Value::Null) => Origin::default(),
+        Some(o) => Origin { library: str(o.member("library"))?, item: str(o.member("item"))?, hash: str(o.member("hash"))? },
+    };
+    Ok(Info {
+        id: text("id")?,
+        name: str(info.member("name"))?,
+        description: text("description")?,
+        tags: info.member("tags").map_or(Ok(Vec::new()), |v| strings(Some(v)))?,
+        color: text("color")?,
+        revision: text("revision")?,
+        parent: text("parent")?,
+        hash: text("hash")?,
+        origin,
+        ..Info::default()
+    })
+}
+
 /// A document file's info block, the document of `format` at the version its type reads.
 pub fn read_info_file(file: &Path, format: &str, types: &[ItemType]) -> Result<Info, String> {
     read_info(&read_bounded(file, MAX_FILE)?, format, true, types)
@@ -312,27 +334,7 @@ pub fn read_info(document: &[u8], format: &str, need_id: bool, types: &[ItemType
         Some(i @ Value::Object(_)) => i,
         _ => return Err("no info block".to_owned()),
     };
-    let mut out = Info {
-        id: str(info.member("id"))?,
-        name: str(info.member("name"))?,
-        description: str(info.member("description"))?,
-        tags: strings(info.member("tags"))?,
-        color: str(info.member("color"))?,
-        revision: str(info.member("revision"))?,
-        parent: str(info.member("parent"))?,
-        hash: str(info.member("hash"))?,
-        version: document_version,
-        origin: Origin::default(),
-        fits: String::new(),
-    };
-    let o = info.member("origin");
-    if o != Some(&Value::Null) {
-        out.origin = Origin {
-            library: str(o.and_then(|o| o.member("library")))?,
-            item: str(o.and_then(|o| o.member("item")))?,
-            hash: str(o.and_then(|o| o.member("hash")))?,
-        };
-    }
+    let mut out = Info { version: document_version, ..members(info)? };
     if (need_id && out.id.is_empty())
         || out.id.len() > 64
         || !valid_color(&out.color)
@@ -376,27 +378,7 @@ pub fn read_dormant_info_file(file: &Path) -> Result<Info, String> {
         Some(i @ Value::Object(_)) => i,
         _ => return Err("no info block".to_owned()),
     };
-    let mut out = Info {
-        id: str(info.member("id"))?,
-        name: str(info.member("name"))?,
-        description: str(info.member("description"))?,
-        tags: strings(info.member("tags"))?,
-        color: str(info.member("color"))?,
-        revision: str(info.member("revision"))?,
-        parent: str(info.member("parent"))?,
-        hash: str(info.member("hash"))?,
-        version: document_version,
-        origin: Origin::default(),
-        fits: String::new(),
-    };
-    let o = info.member("origin");
-    if o != Some(&Value::Null) {
-        out.origin = Origin {
-            library: str(o.and_then(|o| o.member("library")))?,
-            item: str(o.and_then(|o| o.member("item")))?,
-            hash: str(o.and_then(|o| o.member("hash")))?,
-        };
-    }
+    let mut out = Info { version: document_version, ..members(info)? };
     if out.id.is_empty()
         || out.id.len() > 64
         || !valid_color(&out.color)
@@ -466,6 +448,37 @@ mod tests {
     fn library_reader_refuses_duplicate_dependency_keys() -> Result<(), String> {
         let document = br#"{"format":"oscairn.sound","version":9,"info":{"id":"s","name":"S","description":"","tags":[],"color":"","revision":"r","parent":"","hash":"","origin":null},"dependencies":{"items":[]},"nodes":[],"nodes":[{"assets":[{"library":"","path":"org.a.model:a","sha256":"2222222222222222222222222222222222222222222222222222222222222222","optional":true}]}]}"#;
         assert!(read_info(document, "oscairn.sound", true, &built_in()).is_err(), "library reader accepted duplicate nodes");
+        Ok(())
+    }
+
+    // #924: an info block needs its id and name alone; what is left out is empty, what is there is still checked.
+    #[test]
+    fn an_info_block_needs_only_its_id_and_name() -> Result<(), String> {
+        let types = [ItemType { id: "org.a.model".into(), format: "org.a.model".into(), version: 1, ..ItemType::default() }];
+        let folder = std::env::temp_dir().join(format!("oscairn-minimal-info-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).map_err(|e| e.to_string())?;
+        let file = folder.join("model.json");
+        let both = |info: &str, need_id: bool| -> Result<[Result<Info, String>; 2], String> {
+            let document = format!(r#"{{"format":"org.a.model","version":1,"info":{info}}}"#);
+            std::fs::write(&file, &document).map_err(|e| e.to_string())?;
+            Ok([read_info(document.as_bytes(), "org.a.model", need_id, &types), read_dormant_info_file(&file)])
+        };
+        let minimal = Info { id: "a".into(), name: "A".into(), version: 1, ..Info::default() };
+        for info in [r#"{"id":"a","name":"A"}"#, r#"{"id":"a","name":"A","origin":null}"#] {
+            assert_eq!(both(info, true)?, [Ok(minimal.clone()), Ok(minimal.clone())], "{info}");
+        }
+        for info in [r#"{"name":"A"}"#, r#"{"id":"","name":"A"}"#, r#"{"id":"a"}"#, r#"{"id":1,"name":"A"}"#, r#"{"id":"a","name":null}"#] {
+            assert!(both(info, true)?.iter().all(Result::is_err), "{info}");
+        }
+        assert!(both(r#"{"name":"A"}"#, false)?[0].is_ok(), "no ID where none is needed");
+        for member in [
+            r#""description":1"#, r#""description":null"#, r#""tags":"keys""#, r#""tags":null"#, r#""tags":[1]"#, r#""tags":[""]"#, r#""color":7"#, r#""color":"red""#,
+            r#""revision":[]"#, r#""parent":{}"#, r#""hash":false"#, r#""origin":"factory""#, r#""origin":{}"#, r#""origin":{"library":"l","item":"i"}"#,
+        ] {
+            let info = format!(r#"{{"id":"a","name":"A",{member}}}"#);
+            assert!(both(&info, true)?.iter().all(Result::is_err), "{info}");
+        }
+        let _ = std::fs::remove_dir_all(&folder);
         Ok(())
     }
 }

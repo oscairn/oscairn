@@ -133,6 +133,33 @@ fn types_libraries_folders_and_persistence() {
     assert!(msg.starts_with("not a folder the library indexes: "), "{msg}");
 }
 
+// #925: the answer says what the items of the type come from and are tagged with, whatever else narrows the matches, so a
+// screen offers no library or tag that has none of them.
+#[test]
+fn a_query_says_the_sources_and_tags_its_type_has() {
+    let home = TempHome::new("type-facets");
+    write_perf(&home.path.join("Performances/Alpha.oscairn"), "id-alpha", "Alpha", "", r#"["pad","live"]"#, "", "[]");
+    write_perf(&home.path.join("Performances/Beta.oscairn"), "id-beta", "Beta", "", r#"["lead"]"#, "", "[]");
+    let mut session = Session::new(48000.0, 512).unwrap();
+    let mut rpc = JsonRpc::new();
+    let facets = |rpc: &mut JsonRpc, session: &mut Session, params: &str| {
+        let q = call(rpc, session, "library.query", params);
+        let r = q.member("result").unwrap();
+        let list = |key: &str| array_field(r, key).iter().map(|v| if let Value::String(s) = v { s.clone() } else { panic!("{v:?}") }).collect::<Vec<_>>();
+        (array_field(r, "items").len(), list("sources"), list("typeTags"))
+    };
+    let all = |items: usize| (items, vec!["mine".to_owned()], ["lead", "live", "pad"].map(String::from).to_vec());
+    assert_eq!(facets(&mut rpc, &mut session, r#"{"kind":"performance"}"#), all(2));
+    for narrowed in [r#""text":"nothing""#, r#""tags":["gone"]"#, r#""source":"factory""#, r#""favorites":true"#, r#""recent":true"#] {
+        assert_eq!(facets(&mut rpc, &mut session, &format!(r#"{{"kind":"performance",{narrowed}}}"#)), all(0), "{narrowed}");
+    }
+    assert_eq!(facets(&mut rpc, &mut session, r#"{"kind":"sound"}"#), (0, vec![], vec![]), "no Sound: nothing to narrow by");
+    assert_eq!(facets(&mut rpc, &mut session, r#"{"type":"oscairn.performance"}"#), all(2));
+    assert_eq!(facets(&mut rpc, &mut session, r#"{"type":"oscairn.performance","maxVersion":13}"#), (0, vec![], vec![]), "past the version cap");
+    call(&mut rpc, &mut session, "library.tag", r#"{"tag":"live","hidden":true}"#);
+    assert_eq!(facets(&mut rpc, &mut session, r#"{"kind":"performance"}"#).2, ["lead", "pad"], "a hidden tag is not offered");
+}
+
 // The favorites and tags in a file that does not read are kept aside, not written over; what would not read back is refused.
 #[test]
 fn a_damaged_user_file_is_kept_aside() {

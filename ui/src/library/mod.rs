@@ -54,7 +54,7 @@ use crate::setlist::color;
 use crate::tabs;
 use crate::topbar::Tool;
 use crate::{InfoLine, LibraryState, SettingData, Shell, SideGeo, TabLabel};
-use filters::Filters;
+use filters::{Filters, Offered};
 use serde_json::{json, Value};
 use slint::{ComponentHandle, ModelRc, VecModel};
 use std::rc::Rc;
@@ -269,6 +269,8 @@ pub struct Screen {
     kind: Kind,
     /// Some item's plugin is not installed: the tab of inactive items shows.
     inactive: bool,
+    /// What the inactive items come from and are tagged with.
+    inactive_offered: Offered,
     filters: Filters,
     mode: Mode,
     /// The query asked last, and the last one answered (a picker shows a loading row between).
@@ -286,6 +288,8 @@ pub struct Screen {
     total: u64,
     /// The tags of the matches with their counts, as the engine gave them.
     tags: Vec<(String, u64)>,
+    /// The libraries and tags the items of the kind shown have.
+    offered: Offered,
     /// The colors the user gave tags (`tagColors`), and the tags they hid (`hiddenTags`).
     tag_colors: Vec<(String, String)>,
     hidden: Vec<String>,
@@ -380,6 +384,7 @@ impl Screen {
             b: Browser::new(ui),
             kind: Kind::Performance,
             inactive: false,
+            inactive_offered: Offered::default(),
             filters: Filters::default(),
             mode: Mode::List,
             generation: 0,
@@ -392,6 +397,7 @@ impl Screen {
             row_builds: Default::default(),
             total: 0,
             tags: vec![],
+            offered: Offered::default(),
             tag_colors: vec![],
             hidden: vec![],
             libraries: vec![],
@@ -554,6 +560,7 @@ impl Screen {
         self.items.clear();
         self.total = 0;
         self.tags.clear();
+        self.offered = Offered::default();
         self.tag_colors.clear();
         self.hidden.clear();
         self.selected = None;
@@ -646,8 +653,9 @@ impl Screen {
         if kind != self.kind {
             // The tags chosen for another kind are cleared (LibraryPane.cpp `showKind`).
             self.filters.chosen.clear();
-            // Nor are the old tab's tags offered while the engine reads the new one's (#896).
+            // Nor are the old tab's tags and libraries offered while the engine reads the new one's (#896, #925).
             self.tags.clear();
+            self.offered = Offered::default();
             self.kind = kind;
             self.side_cursor = Cursor::new(0, 1);
             self.b.reset_cursor();
@@ -1252,9 +1260,17 @@ impl Screen {
             Request::Inactive => {
                 if let Ok(r) = result {
                     // shortcut: seen among the first 1000 items by name (`library.query`'s most); a larger library needs a filter in the engine.
-                    self.inactive = r["items"].as_array().into_iter().flatten().filter_map(Item::from_json).any(|i| i.inactive());
+                    let items: Vec<Item> = r["items"].as_array().into_iter().flatten().filter_map(Item::from_json).filter(Item::inactive).collect();
+                    self.inactive = !items.is_empty();
+                    // The engine has no kind for them: what they come from and are tagged with is read off them.
+                    self.inactive_offered = Offered {
+                        sources: items.iter().map(|i| if i.library.is_empty() { "mine".to_string() } else { i.library.clone() }).collect(),
+                        tags: items.into_iter().flat_map(|i| i.tags).collect(),
+                    };
                     if !self.inactive && self.kind == Kind::Inactive {
                         self.show_page(0); // their plugins came, or they went
+                    } else if self.kind == Kind::Inactive && self.pick.is_none() {
+                        self.offer(self.inactive_offered.clone());
                     }
                 }
                 false
@@ -1296,6 +1312,14 @@ impl Screen {
         changed
     }
 
+    /// The libraries and tags to offer. One chosen that nothing of this kind has is let go: it would list nothing (#925).
+    fn offer(&mut self, offered: Offered) {
+        self.offered = offered;
+        if self.filters.keep_offered(&self.offered) {
+            self.query();
+        }
+    }
+
     /// A list the engine gave.
     fn listed(&mut self, r: &Value) {
         // The cursor stays on the item it was on, by its ID, wherever the new list has it (LibraryPane.cpp `timerCallback`).
@@ -1309,6 +1333,11 @@ impl Screen {
         }
         if self.filters.chosen.is_empty() {
             self.tags = self.tags_of(r); // with one chosen these are its matches' alone: `Request::Tags` brings the rest
+        }
+        if self.lists_inactive() {
+            self.offer(self.inactive_offered.clone());
+        } else {
+            self.offer(Offered::from_json(r));
         }
         self.tag_colors = r["tagColors"].as_array().into_iter().flatten().filter_map(|t| Some((t["tag"].as_str()?.to_string(), t["color"].as_str().unwrap_or_default().to_string()))).collect();
         self.hidden = r["hiddenTags"].as_array().into_iter().flatten().filter_map(Value::as_str).map(String::from).collect();

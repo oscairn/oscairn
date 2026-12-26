@@ -1114,8 +1114,9 @@ export component Grid inherits Rectangle {
     area := Rectangle {
         x: tabs.x + tabs.content-x;
         y: tabs.y + tabs.content-y;
-        width: root.area-width;
-        height: root.area-height;
+        // A hair past the right and bottom, where a joined section's last line is.
+        width: root.area-width + Theme.hair;
+        height: root.area-height + Theme.hair;
         clip: true;
         // Touch: a drag on the background scrolls.
         TouchArea {
@@ -1132,7 +1133,7 @@ export component Grid inherits Rectangle {
             x: h.x;
             y: h.y - GridState.scroll;
             height: root.heading;
-            width: h.w < 0 ? parent.width : h.w;
+            width: h.w < 0 ? root.area-width : h.w;
             vertical-alignment: center;
             text: h.text;
             color: Theme.muted;
@@ -1193,8 +1194,8 @@ export component Grid inherits Rectangle {
         }
         // The page's widgets (RFC 0051), under their stops' tiles.
         if !GridState.list-rows: WidgetLayer {
-            width: parent.width;
-            height: parent.height;
+            width: root.area-width;
+            height: root.area-height;
             scroll: GridState.scroll;
         }
         if !GridState.list-rows: Rectangle {
@@ -1291,13 +1292,13 @@ export component Grid inherits Rectangle {
     // Beside the area, not in it: the area's clip would take the touches right of the bar.
     page-bar := ScrollBar {
         visible: root.tall;
-        x: area.x + area.width - Theme.scroll-lane;
+        x: area.x + root.area-width - Theme.scroll-lane; // the area reaches a hair past the view
         y: area.y;
         width: Theme.scroll-lane;
-        height: area.height;
+        height: root.area-height;
         total: ceil(GridState.content / 1px);
         offset: round(GridState.scroll / 1px * 1000);
-        view: round(area.height / 1px * 1000);
+        view: round(root.area-height / 1px * 1000);
         scrolled(to) => { GridState.scroll-tiles(to); }
     }
     if GridState.message != "": Text {
@@ -1365,8 +1366,8 @@ export component Grid inherits Rectangle {
             Rectangle {
               x: Theme.margin;
               y: Theme.touch;
-              width: parent.width - 2 * Theme.margin - root.lane;
-              height: root.list-view-h;
+              width: parent.width - 2 * Theme.margin - root.lane + Theme.hair;
+              height: root.list-view-h + Theme.hair;
               clip: true;
             DragGap {
                 drag-move(dy) => { root.dz-list(dy); }
@@ -1378,7 +1379,8 @@ export component Grid inherits Rectangle {
                 property <bool> armed: false;
                 property <bool> dragging: false;
                 y: k * root.list-pitch - GridState.list-offset * root.list-pitch / 1000;
-                width: parent.width;
+                x: 0px;
+                width: parent.width - Theme.hair;
                 height: Theme.touch;
                 fill: self.head ? transparent : k == GridState.list-cursor ? Theme.wash-color : Theme.raised;
                 divider: !self.head && Theme.sections == SectionStyle.joined;

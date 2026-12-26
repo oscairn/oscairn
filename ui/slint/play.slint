@@ -670,8 +670,9 @@ export component Play inherits Rectangle {
     if PlayState.panel != 0: Rectangle {
         x: root.panel-x;
         y: root.strips-y;
-        width: root.panel-width;
-        height: root.strips-height;
+        // A hair past the right and bottom, where a joined section's last line is.
+        width: root.panel-width + Theme.hair;
+        height: root.strips-height + Theme.hair;
         clip: true;
         for c[i] in PlayState.cells: CellBox {
             x: mod(i, root.panel-columns) * (root.cell-width + root.gap);

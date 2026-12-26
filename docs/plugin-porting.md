@@ -162,7 +162,9 @@ An item type ([RFC 0023](rfcs/0023-item-types.md)) says how a kind of library it
 | `managed`: a folder holding a document | `Items/<type-id>/<Entry>.<suffix>/<document>.json` | `Items/com.example.organ.voicing/Bright.ovoicing/voicing.json` |
 | `content`, kept by a handler: one file named by its content's SHA-256 | `Items/<type-id>/<sha256>.<ext>` | `Items/org.oscairn.sample-types.sample/<sha256>.osp` |
 
-A managed item's document names its `format`, its `version` and an `info` block with `id` and `name`.
+A managed item's document names its `format`, its `version` and an `info` block with `id` and `name`. The block's other
+members (`description`, `tags`, `color`, `revision`, `parent`, `hash`, `origin`) may be left out; one that is there must be
+of its type, or the library does not list the item.
 `oscairn-sign package --library` lists items by itself: each `Items/<type-id>/<entry>/` folder must hold exactly one JSON
 document with `format`, `info.id` and `info.name`, or packing fails (**checked**).
 

@@ -148,7 +148,7 @@ export component Home inherits Rectangle {
     Rectangle {
         y: Theme.margin + root.strip;
         width: root.width;
-        height: root.view-h;
+        height: root.view-h + Theme.hair; // a joined section's last line
         clip: true;
         for tile[i] in HomeState.tiles: box := Section {
                 x: Theme.margin + mod(i, root.columns) * (root.tile-width + gap);

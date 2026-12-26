@@ -338,6 +338,7 @@ fn items_whose_plugin_is_not_installed_are_listed_grayed() {
     let organ = r.side().into_iter().find(|s| s.label == "organ").expect("the items' tag");
     assert_eq!(organ.value, "2", "the tags count the inactive items alone");
     assert!(!r.side_labels().contains(&"warm".to_string()), "and the other kinds' tags are not there");
+    assert!(r.side_labels().contains(&"A Friend's".to_string()) && !r.side_labels().contains(&"My own".to_string()), "nor a library without one: {:?}", r.side_labels());
     // A press opens nothing: the menu, whose edits are off.
     r.e.calls.clear();
     r.act(Action::Arrow { dx: 0, dy: 1 });

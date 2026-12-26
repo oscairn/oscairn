@@ -226,6 +226,15 @@ fn query(session: &mut Session, p: &Value) -> Result<String> {
     }
     let counts: Vec<String> = r.tags.iter().map(|(tag, n)| format!(r#"{{"tag":{},"count":{n}}}"#, quote(tag))).collect();
     let colors: Vec<String> = r.tag_colors.iter().map(|(tag, color)| format!(r#"{{"tag":{},"color":{}}}"#, quote(tag), quote(color))).collect();
-    let hidden: Vec<String> = r.hidden_tags.iter().map(|tag| quote(tag)).collect();
-    Ok(format!(r#"{{"items":{},"tags":{},"total":{},"tagColors":{},"hiddenTags":{}}}"#, join(&items), join(&counts), r.total, join(&colors), join(&hidden)))
+    let quoted = |list: &[String]| join(&list.iter().map(|t| quote(t)).collect::<Vec<_>>());
+    Ok(format!(
+        r#"{{"items":{},"tags":{},"total":{},"tagColors":{},"hiddenTags":{},"sources":{},"typeTags":{}}}"#,
+        join(&items),
+        join(&counts),
+        r.total,
+        join(&colors),
+        quoted(&r.hidden_tags),
+        quoted(&r.sources),
+        quoted(&r.type_tags)
+    ))
 }

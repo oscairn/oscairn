@@ -25,6 +25,21 @@ pub struct Filters {
     pub chosen: Vec<String>,
 }
 
+/// What the items of the kind listed come from and are tagged with (`library.query`'s `sources` and `typeTags`): the only
+/// libraries and tags worth offering for it.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Offered {
+    pub sources: Vec<String>,
+    pub tags: Vec<String>,
+}
+
+impl Offered {
+    pub fn from_json(r: &Value) -> Offered {
+        let list = |key: &str| r[key].as_array().into_iter().flatten().filter_map(Value::as_str).map(String::from).collect();
+        Offered { sources: list("sources"), tags: list("typeTags") }
+    }
+}
+
 impl Filters {
     /// `library.query`'s parameters for `kind`: the most it takes (1000) at a time.
     pub fn params(&self, kind: Kind) -> Value {
@@ -63,11 +78,23 @@ impl Filters {
         }
     }
 
-    /// The libraries to choose from: everything, the user's own, then each installed one.
-    pub fn sources(&self, libraries: &[Installed]) -> Vec<(String, String, Option<u64>)> {
-        let mut out = vec![(String::new(), "Everything".to_string(), None), ("mine".into(), "My own".into(), None)];
+    /// The libraries to choose from: everything, then the user's own and each installed one that `offered` names.
+    pub fn sources(&self, libraries: &[Installed], offered: &Offered) -> Vec<(String, String, Option<u64>)> {
+        let mut out = vec![("mine".into(), "My own".into(), None)];
         out.extend(libraries.iter().map(|l| (l.id.clone(), l.name.clone(), Some(l.items))));
+        out.retain(|(id, ..)| offered.sources.contains(id));
+        out.insert(0, (String::new(), "Everything".to_string(), None));
         out
+    }
+
+    /// Lets go of a library or a tag chosen that `offered` does not name; whether there was one.
+    pub fn keep_offered(&mut self, offered: &Offered) -> bool {
+        let before = (self.source.len(), self.chosen.len());
+        if !offered.sources.contains(&self.source) {
+            self.source.clear();
+        }
+        self.chosen.retain(|t| offered.tags.contains(t));
+        before != (self.source.len(), self.chosen.len())
     }
 
     /// The tags to choose from, the most used first (stable). The one chosen keeps its place, under the finger that chose it.
@@ -147,18 +174,35 @@ mod tests {
     }
 
     #[test]
-    fn the_libraries_to_choose_are_everything_my_own_then_each_installed() {
+    fn the_libraries_to_choose_are_everything_my_own_then_each_installed_that_has_the_kind() {
         let f = Filters::default();
-        assert_eq!(f.sources(&[]), vec![
+        let offered = |ids: &[&str]| Offered { sources: ids.iter().map(|s| s.to_string()).collect(), tags: vec![] };
+        assert_eq!(f.sources(&[], &offered(&["mine"])), vec![
             (String::new(), "Everything".to_string(), None),
             ("mine".into(), "My own".to_string(), None),
         ]);
-        let libraries = [Installed { id: "factory".into(), name: "Factory".into(), items: 40 }];
-        assert_eq!(f.sources(&libraries), vec![
+        let libraries = [Installed { id: "factory".into(), name: "Factory".into(), items: 40 }, Installed { id: "synths".into(), name: "Synths".into(), items: 9 }];
+        assert_eq!(f.sources(&libraries, &offered(&["factory", "mine"])), vec![
             (String::new(), "Everything".to_string(), None),
             ("mine".into(), "My own".to_string(), None),
             ("factory".to_string(), "Factory".to_string(), Some(40)),
         ]);
+        assert_eq!(f.sources(&libraries, &offered(&[])), vec![(String::new(), "Everything".to_string(), None)]);
+    }
+
+    #[test]
+    fn a_choice_the_kind_does_not_have_is_let_go() {
+        let offered = Offered { sources: vec!["factory".into()], tags: vec!["keys".into()] };
+        let mut f = Filters { source: "factory".into(), chosen: vec!["keys".into()], search: "x".into(), ..Default::default() };
+        assert!(!f.keep_offered(&offered));
+        assert_eq!((f.source.as_str(), f.chosen.len()), ("factory", 1));
+        f.chosen.push("organ".into()); // as the sound chooser, which takes several
+        assert!(f.keep_offered(&offered));
+        assert_eq!((f.source.as_str(), f.chosen.join(" ").as_str(), f.search.as_str()), ("factory", "keys", "x"));
+        f.source = "mine".into();
+        assert!(f.keep_offered(&offered));
+        assert_eq!(f.source, "");
+        assert!(!Filters::default().keep_offered(&Offered::default()), "nothing chosen, nothing let go");
     }
 
     #[test]

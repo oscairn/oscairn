@@ -851,7 +851,7 @@ panel; `Nav` turns an action into a press, a dial step, the right knob or back).
   `audition.stop`, and `parts.saveSound` (over its Sound, or new with a name typed). The engine's refusals
   (staged edits, the library busy) are said. As the library pane narrows the list: a Filters row opens
   Favorites and Recent (switches), Library (everything, my own, or an installed library from
-  `library.libraries`) and Tags (those of the matches with their counts, the chosen first, all of the chosen
+  `library.libraries`, those with a Sound alone) and Tags (those of the matches with their counts, the chosen first, all of the chosen
   must match), each change asking `library.query` again with `favorites`, `recent`, `source`, `tags`; a Sound's
   row has its tags and description, "Locked", "Does not fit this device", "Auditioning" and a star, its color as
   the theme puts a row's, and its actions add it to the favorites or take it out (`library.favorite`).
@@ -932,7 +932,7 @@ whole and **Home's tile opens it** (the JUCE Library app and the `OSCAIRN_UI_LIB
   kinds (Performances, Sounds, Setlists) as the shared tab family in a strip, the search box (a tap or a press asks for the text on the
   keyboard; the text shows in the box; its cross takes it away; the engine's own match narrows the list and the line under it counts
   the matches) and, at the right, the button that shows the panel. Under the row, the **sidebar** at the left (`slint/library.slint`,
-  `src/library/side.rs`: Favorites and Recent, the libraries (All, My own, each installed library with its count), the tags with their
+  `src/library/side.rs`: Favorites and Recent, the libraries (All, then My own and each installed library with its count, where they have an item of the tab's kind or the picker's type), the tags with their
   counts, those of the tab shown only (none of the old tab's while the engine reads the new one), then, folded at first and only when
   there are some, **Templates**: the tags of starting points ("init", "template", the package ID an engine's init Sound is tagged with);
   one line each, a touch target tall, the chosen ticked, one tag at a time, the others staying to be chosen in its place (#923); its own scroll bar; its width

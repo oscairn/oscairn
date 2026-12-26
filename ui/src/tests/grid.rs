@@ -1025,3 +1025,61 @@ fn params_reachable_from_home_by_panel_moves() {
     assert_eq!(last, &(shown_page, ids), "the banks follow the page shown and its tiles by priority; published so far: {published:?}");
     eprintln!("visited {} pages and {visited_entry_count} entries; the last published page has {} banks", visited_pages.len(), published.last().map(|(_, p)| p.len()).unwrap_or(0));
 }
+
+/// Whether the block that holds the text `label` is drawn with an edge on each side (above, below, left, right): going out
+/// from the text to where the background begins, the last pixel is the theme's joined edge.
+fn edges_round(s: &Screen, label: &str) -> [bool; 4] {
+    let t = s.ui.global::<crate::Theme>();
+    let rgb = |c: slint::Color| (c.red(), c.green(), c.blue());
+    let (background, edge) = (rgb(t.get_background()), rgb(t.get_joined_edge()));
+    let (_, (x, y, w, h)) = super::item_picker::slint_text_rects(&s.ui).into_iter().find(|(text, _)| text == label).unwrap_or_else(|| panic!("no text {label}"));
+    let (x, y) = (((x + w / 2.) * s.scale) as i32, ((y + h / 2.) * s.scale) as i32);
+    [(0, -1), (0, 1), (-1, 0), (1, 0)].map(|(dx, dy)| {
+        let line: Vec<_> = (0..)
+            .map(|n| (x + n * dx, y + n * dy))
+            .take_while(|&(x, y)| x >= 0 && y >= 0 && x < s.w as i32 && y < s.h as i32)
+            .map(|(x, y)| s.pixels[y as usize * s.w + x as usize])
+            .map(|p| (p.r, p.g, p.b))
+            .take_while(|p| *p != background)
+            .collect();
+        line.last() == Some(&edge)
+    })
+}
+
+// The keyboard's theme joins its sections: one line between two neighbors, and a line on every outer side, the top one of a
+// grid that begins at its view's top too (#926: half a pixel above, it was cut there at the keyboard's scale). The parameter
+// grid, Home and a list, at the keyboard's scale and at 1 and 1.5; the window is high enough to end the grid in it.
+#[test]
+fn joined_sections_have_a_line_on_every_outer_side() {
+    fit_to_window();
+    let block = theme::chosen(&theme::Places::default(), "oscairn-block", "");
+    assert_eq!(block.data.style.sections, crate::SectionStyle::Joined);
+    for scale in [crate::profile::Profile::load(Some("fantom-07")).unwrap().scale as f32, 1., 1.5] {
+        let mut s = Screen::sized(1280, 1800);
+        s.set_scale(scale);
+        theme::apply(&s.ui, &block);
+        let mut p = open(&mut s, every_kind(), &every_kind_values());
+        p.shown();
+        s.frame();
+        png(&s, &format!("grid-block@{scale}"));
+        assert_eq!(edges_round(&s, "Filter"), [true; 4], "the grid at {scale}: above, below, left, right");
+
+        let mut f = Fixture::new("joined-home");
+        f.screen.resize(1280, 1800);
+        f.screen.set_scale(scale);
+        theme::apply(&f.screen.ui, &block);
+        f.screen.frame();
+        f.screen.frame();
+        png(&f.screen, &format!("home-block@{scale}"));
+        assert_eq!(edges_round(&f.screen, "Performance"), [true; 4], "Home at {scale}: above, below, left, right");
+
+        let mut l = super::owner::scene("joined-list", 4);
+        l.f.screen.set_scale(scale);
+        theme::apply(&l.ui(), &block);
+        l.f.screen.frame();
+        l.f.screen.frame();
+        png(&l.f.screen, &format!("list-block@{scale}"));
+        let row = l.ui().global::<crate::PartState>().get_rows().row_data(0).unwrap().label;
+        assert_eq!(edges_round(&l.f.screen, &row), [true; 4], "a list at {scale}: above, below, left, right");
+    }
+}

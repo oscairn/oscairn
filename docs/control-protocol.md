@@ -1420,6 +1420,9 @@ is listed.
   0 none) and `color`, sorted by name or, with `recent`, most recent first; `tags` counts each
   tag over every match but those the user hid, and `total` counts matches before the limit;
   `tagColors` lists the colors the user gave tags (`{tag,color}`) and `hiddenTags` every hidden one.
+  `sources` and `typeTags` say what can narrow the list at all: every `source` value (`mine`, an installed library's
+  ID) and every tag, but the hidden ones, that at least one item allowed by `kind`, `type`, `maxVersion` and `fits`
+  has, whatever the other parameters leave out.
 - `library.tag` takes `{tag}` and optional `hidden` and `color` (`#rrggbb`; absent or empty for
   none) and sets both: a hidden tag leaves the tag list but still matches a search and a chosen
   tag filter. These are the user's, in `library/user.json` beside favorites, never in an item.

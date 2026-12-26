@@ -78,16 +78,18 @@ export component SetlistPanel inherits Rectangle {
         Rectangle {
             x: Theme.margin;
             y: Theme.margin;
-            width: root.half - root.lane;
-            height: root.list-height;
+            // A hair past the right and bottom, where a joined section's last line is.
+            width: root.half - root.lane + Theme.hair;
+            height: root.list-height + Theme.hair;
             clip: true;
             DragGap {
                 drag-move(dy) => { root.drag(dy); }
                 drag-end() => { root.dragging = false; SetlistPanelState.held = false; }
             }
             for row[i] in SetlistPanelState.items: Row {
+                x: 0px;
                 y: i * root.pitch - mod(SetlistPanelState.offset, 1000) * root.pitch / 1000;
-                width: parent.width;
+                width: parent.width - Theme.hair;
                 height: Theme.touch;
                 data: row;
                 tapped => { SetlistPanelState.tapped(floor(SetlistPanelState.offset / 1000) + i); }

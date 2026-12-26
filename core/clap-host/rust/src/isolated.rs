@@ -532,6 +532,7 @@ mod tests {
             say("signal self", kill(std::process::id() as c_int, 0) == 0);
             say("signal launcher", kill(launcher, 0) == 0);
             say("signal group", kill(0, 0) == 0);
+            say("signal own group", kill(-(std::process::id() as c_int), 0) == 0); // how a worker ends with what it started
             say("limit self", prlimit(0, 7, std::ptr::null(), &mut limits) == 0);
             say("limit launcher", prlimit(launcher, 7, std::ptr::null(), &mut limits) == 0);
             say("launcher memory", std::fs::File::open(format!("/proc/{launcher}/mem")).is_ok());
@@ -580,6 +581,7 @@ mod tests {
             let mut c = Command::new(std::env::current_exe().unwrap());
             c.args(["isolated::tests::sandboxed_plugin", "--exact", "--ignored", "--nocapture"]).env_remove("DISPLAY").env_remove("CLAP_PATH");
             c.env("HOME", top.join("home")).env("OSCAIRN_DATA_HOME", top.join("data")).env("TMPDIR", top.join("tmp"));
+            std::os::unix::process::CommandExt::process_group(&mut c, 0); // as a worker leads its own
             c.env("OSCAIRN_PLUGIN_WRITES", top.join("logs")).env("OSCAIRN_TEST_SOCKET", &name);
             if display {
                 c.env("DISPLAY", ":0");
@@ -612,6 +614,7 @@ mod tests {
             ("signal self", true),
             ("signal launcher", false),
             ("signal group", false),
+            ("signal own group", true),
             ("limit self", true),
             ("limit launcher", false),
             ("launcher memory", false),

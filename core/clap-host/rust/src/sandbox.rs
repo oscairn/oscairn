@@ -213,8 +213,8 @@ const fn argument(i: u32) -> Step {
 }
 
 /// What a plugin may ask of the kernel: all but what reaches other processes, the network, mounts or the running system.
-/// Sockets are the local kind alone, for X11, and with no `display` there are none. Signals go to this process, `pid`,
-/// only, so not to the engine, which on a desktop is the same user's.
+/// Sockets are the local kind alone, for X11, and with no `display` there are none. Signals go to this process, `pid`, and
+/// the group it leads only, so not to the engine, which on a desktop is the same user's.
 fn filter(pid: u32, display: bool) -> Vec<Step> {
     use number::*;
     let mut f = vec![load(4), equal(ARCHITECTURE, 1, 0), refuse(EPERM), load(0)];
@@ -228,7 +228,9 @@ fn filter(pid: u32, display: bool) -> Vec<Step> {
     }
     f.extend([equal(CLONE3, 0, 1), refuse(ENOSYS)]); // its flags are out of a filter's sight: glibc then calls clone
     f.extend([equal(CLONE, 0, 4), argument(0), Step { code: 0x45, yes: 0, no: 1, k: NAMESPACES }, refuse(EPERM), ALLOW]);
-    for n in [KILL, TGKILL, SIGQUEUE[0], SIGQUEUE[1]] {
+    // Its own process group too, by number: how a worker ends with what its plugins started (sys::end_group).
+    f.extend([equal(KILL, 0, 5), argument(0), equal(pid, 2, 0), equal(pid.wrapping_neg(), 1, 0), refuse(EPERM), ALLOW]);
+    for n in [TGKILL, SIGQUEUE[0], SIGQUEUE[1]] {
         f.extend([equal(n, 0, 4), argument(0), equal(pid, 1, 0), refuse(EPERM), ALLOW]);
     }
     f.extend([equal(PRLIMIT, 0, 5), argument(0), equal(pid, 2, 0), equal(0, 1, 0), refuse(EPERM), ALLOW]);
@@ -325,6 +327,9 @@ mod tests {
         for call in [KILL, TGKILL, SIGQUEUE[0], SIGQUEUE[1]] {
             assert_eq!([77, 0, 78, u64::from(u32::MAX)].map(|pid| both(call, pid, 0)), [0, EPERM, EPERM, EPERM], "call {call}: to itself alone");
         }
+        let group = |pid: i32| u64::from(pid.unsigned_abs().wrapping_neg());
+        assert_eq!([group(77), group(78), group(1)].map(|pid| both(KILL, pid, 0)), [0, EPERM, EPERM], "to its own group");
+        assert_eq!(both(TGKILL, group(77), 0), EPERM);
         assert_eq!([77, 0, 78].map(|pid| both(PRLIMIT, pid, 0)), [0, 0, EPERM]);
         assert_eq!([0x5401, 0x5412, 0x541c].map(|request| both(IOCTL, 0, request)), [0, EPERM, EPERM]);
         let sockets = |i: usize| [1, 2, 10, 16].map(|domain| answer(&filters[i], ARCHITECTURE, SOCKET, [domain, 0]));

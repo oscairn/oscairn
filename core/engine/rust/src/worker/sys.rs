@@ -649,7 +649,7 @@ pub fn end_group() {
     // SAFETY: plain calls; a signal to the group this process leads.
     unsafe {
         if getpgrp() == getpid() {
-            kill(0, 9);
+            kill(-getpid(), 9); // by number, which the sandbox lets through (clap-host's sandbox.rs), as it does not 0
         }
     }
 }

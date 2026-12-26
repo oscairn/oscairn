@@ -11,6 +11,7 @@
 
 use oscairn_package::extract::extract;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 
 // The fixtures of core/control/tests/extractors.cpp, byte for byte.
 fn le(v: u32, n: usize) -> Vec<u8> {
@@ -116,11 +117,12 @@ fn mp3(title: &str, frames: &[u8], v1: bool) -> Vec<u8> {
     out
 }
 
-/// A directory of our own, removed at the end.
+/// A directory of our own, each test's another (they run side by side in one process), removed at the end.
 struct Scratch(PathBuf);
 impl Scratch {
     fn new() -> Scratch {
-        let path = std::env::temp_dir().join(format!("oscairn-extract-{}", std::process::id()));
+        static NEXT: AtomicU64 = AtomicU64::new(0);
+        let path = std::env::temp_dir().join(format!("oscairn-extract-{}-{}", std::process::id(), NEXT.fetch_add(1, Relaxed)));
         let _ = std::fs::remove_dir_all(&path);
         std::fs::create_dir_all(&path).expect("the scratch directory");
         Scratch(path)

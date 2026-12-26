@@ -20,6 +20,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, SystemTime};
+include!("common/open_folder.rs");
 
 const SYNTH: &str = "org.kick.test.synth";
 const SAMPLE_TYPES: &str = "org.oscairn.sample-types";
@@ -352,6 +353,7 @@ fn the_index_is_used_while_a_file_is_unchanged() {
 }
 
 #[test]
+#[cfg(unix)] // a loaded plugin's file moved over, which Windows refuses
 fn a_plugin_rebuilt_in_place_is_exported_as_rebuilt() {
     let Some(t) = bench("rebuilt") else { return };
     let build = t.build("f/Synth.clap", "");
@@ -1085,7 +1087,8 @@ fn one_bundle_of_two_plugins_is_packed_once_installed_each_and_exported_with_its
     let builds = &read.parts[0].builds;
     assert!(read.id == "org.oscairn.splitters" && read.plugins.len() == 2 && builds.len() == 2 && builds[0].path == builds[1].path && builds.iter().all(|b| b.signatures.len() == 1), "the bundle is in it once, listed and signed for each plugin");
     assert!(read.license == "AGPL-3.0-or-later" && read.source_url == "https://github.com/oscairn/oscairn" && read.source_revision == revision && read.parts.iter().any(|p| p.kind == Kind::Licenses), "it carries its license, its license text and its source");
-    let listed = std::process::Command::new("unzip").args(["-Z1", &package]).output().unwrap();
+    let (lister, list) = if cfg!(windows) { ("tar", "-tf") } else { ("unzip", "-Z1") }; // Windows has bsdtar, no unzip
+    let listed = std::process::Command::new(lister).args([list, &package]).output().unwrap();
     assert_eq!(String::from_utf8_lossy(&listed.stdout).lines().count(), 6, "the archive holds the bundle once, and the license text (manifest, signature, and each part's listing and pack)");
     // A signature over another ID, such as a preset-discovery provider's, is not packed.
     let provider = t.at("s-provider/oscairn-splitters.clap");
@@ -1233,7 +1236,7 @@ fn the_newest_library_wins_a_shared_id() {
     assert_eq!(hits.iter().map(|i| i.item.name.as_str()).collect::<Vec<_>>(), ["New"]);
     // By install time, not the order the folder lists them in.
     for e in fs::read_dir(t.at("host/Libraries")).unwrap().flatten().filter(|e| e.file_name() != "shadownew") {
-        fs::File::open(e.path()).unwrap().set_modified(SystemTime::now() + Duration::from_secs(3600)).unwrap();
+        open_folder(&e.path()).unwrap().set_modified(SystemTime::now() + Duration::from_secs(3600)).unwrap();
     }
     assert_eq!(opened(&mut t.device("host")), "Old");
     b.uninstall_library("shadownew").unwrap();

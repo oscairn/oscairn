@@ -1365,17 +1365,7 @@ fn publish_samples(home: &Path, repo: &Path, id: &str, version: &str, files: &[(
     publish_olib_to_repo(repo, &olib, key)
 }
 
-/// A folder opened to set its time.
-#[cfg(not(windows))]
-fn open_folder(folder: &Path) -> std::io::Result<fs::File> {
-    fs::File::open(folder)
-}
-#[cfg(windows)]
-fn open_folder(folder: &Path) -> std::io::Result<fs::File> {
-    use std::os::windows::fs::OpenOptionsExt;
-    const FILE_FLAG_BACKUP_SEMANTICS: u32 = 0x0200_0000; // without it Windows opens no folder
-    fs::OpenOptions::new().write(true).custom_flags(FILE_FLAG_BACKUP_SEMANTICS).open(folder)
-}
+include!("common/open_folder.rs");
 
 fn start_install(rpc: &mut JsonRpc, session: &mut Session, id: &str) -> Result<u64, String> {
     let reply = call(rpc, session, "packages.install", &format!(r#"{{"source":"https://repo.test/","id":"{id}"}}"#))?;

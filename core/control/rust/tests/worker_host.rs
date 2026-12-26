@@ -502,7 +502,7 @@ fn the_render_mode_reaches_the_plugin() -> Res {
     let told = |in_worker: bool, offline: bool| -> Res<String> {
         let _ = std::fs::remove_file(&log);
         let _plugin = if in_worker { remote(&worker, &fixture, "org.kick.test.effect", 48000.0, 64, offline)? } else { local(&fixture, "org.kick.test.effect", 48000.0, 64, offline)? };
-        Ok(std::fs::read_to_string(&log).unwrap_or_default())
+        Ok(std::fs::read_to_string(&log).unwrap_or_default().replace("\r\n", "\n")) // the fixture writes a text file
     };
     assert_eq!(told(false, true)?, "offline\n", "offline in the engine");
     assert_eq!(told(false, false)?, "realtime\n", "realtime in the engine");
@@ -527,7 +527,7 @@ fn library_root_answers_a_plugin_in_a_worker_as_in_the_engine() -> Res {
     place("", 0);
     oscairn_engine_core::set_answer(oscairn_control::asset_store::answer);
     // An installed library: its folder under AssetLibraries, one folder a version (the data folder's layout).
-    let installed = home.0.join("data/AssetLibraries/org.kick.test.factory/1.2");
+    let installed = home.0.join("data").join("AssetLibraries").join("org.kick.test.factory").join("1.2");
     std::fs::create_dir_all(&installed).map_err(|e| e.to_string())?;
     let installed = installed.to_string_lossy().into_owned();
     let answer = |host: &Plugin, library: &str, min_version: &str| -> Res<String> {

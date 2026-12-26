@@ -4,6 +4,7 @@
 //! leaves or dies while audio plays. Framing, pressure, client failures, the managed engine's lifetime and the relay's
 //! basics are tests of src/local_socket.rs; what checks only the C++ client (RemoteControl) stays with the C++ test.
 #![allow(clippy::unwrap_used, clippy::indexing_slicing)]
+#![cfg_attr(not(unix), allow(dead_code, unused_imports))] // what only the apps.connect tests use (#167)
 
 use oscairn_control::local_socket::{LocalClient, LocalServer, MAX_REQUESTS_PER_APP};
 use oscairn_control::local_transport::socket_pair;
@@ -146,6 +147,7 @@ impl Rig {
 /// RFC 0022 step 4: an app's connection may do what its host granted and no more, names no file path but the library's
 /// own, and its own connections keep its grant; the host's stays trusted.
 #[test]
+#[cfg(unix)] // apps.connect hands a connection over, not on Windows yet (#167)
 fn an_apps_grant_over_its_connections() {
     let mut r = rig("grants");
     let mut host = r.client();
@@ -201,6 +203,7 @@ fn an_apps_grant_over_its_connections() {
 /// An app's reservation (RFC 0025) lasts while any connection of its own does, or one is back within the grace, and goes
 /// about 3 s after the last closes without memory.closed (an app that died); a shell's launches go with the shell.
 #[test]
+#[cfg(unix)] // apps.connect hands a connection over, not on Windows yet (#167)
 fn a_reservation_lasts_while_its_app_is_connected() {
     let mut r = rig("reserved");
     let mut host = r.client();
@@ -254,6 +257,7 @@ fn a_reservation_lasts_while_its_app_is_connected() {
 /// Issue 360: an app reserves only itself, the lock and letting go are the host's. An app let go is asked to save (2 s to
 /// answer), then its host to close it (3 s), then to kill it.
 #[test]
+#[cfg(unix)] // apps.connect hands a connection over, not on Windows yet (#167)
 fn an_app_let_go_saves_then_closes_then_is_killed() {
     let mut r = rig("letgo");
     let mut host = r.client();
@@ -314,6 +318,7 @@ fn an_app_let_go_saves_then_closes_then_is_killed() {
 /// A connection handed over works while other sockets of the process close: with no copy held while one was in flight,
 /// macOS's kernel took about two in five for garbage and shut it.
 #[test]
+#[cfg(unix)] // apps.connect hands a connection over, not on Windows yet (#167)
 fn connections_handed_over_while_sockets_close() {
     let mut r = rig("handover");
     let mut host = r.client();
@@ -349,6 +354,7 @@ fn connections_handed_over_while_sockets_close() {
 /// RFC 0022 step 4: an app flooding is refused with nothing run, then disconnected with all its connections, while the
 /// host's controls and another app at its own pace are answered all through it.
 #[test]
+#[cfg(unix)] // apps.connect hands a connection over, not on Windows yet (#167)
 fn a_flooding_app_costs_only_itself() {
     let mut r = rig("flood");
     let mut host = r.client();
@@ -412,6 +418,7 @@ fn a_flooding_app_costs_only_itself() {
 /// Which requests are expensive: any method not listed as cheap, so 17 of them in one batch are refused for good (no
 /// retryMs), whatever the grant: those that load a plugin or a Performance, write, or read the disk on every call.
 #[test]
+#[cfg(unix)] // apps.connect hands a connection over, not on Windows yet (#167)
 fn methods_are_expensive_unless_listed() {
     let mut r = rig("costly");
     let mut host = r.client();
@@ -436,6 +443,7 @@ fn methods_are_expensive_unless_listed() {
 
 /// An app's expensive requests run one per poll, over all its connections, so the host never waits behind several.
 #[test]
+#[cfg(unix)] // apps.connect hands a connection over, not on Windows yet (#167)
 fn one_expensive_request_per_poll() {
     let mut r = rig("burst");
     let mut host = r.client();
@@ -484,6 +492,7 @@ fn breaks() -> String {
 /// What an app asks of its host costs the app, never the host's connection: no more than 16 wait for an answer, and none
 /// is queued past the app's share of the host's queue; another app's still goes.
 #[test]
+#[cfg(unix)] // apps.connect hands a connection over, not on Windows yet (#167)
 fn an_apps_requests_cost_the_app() {
     let mut r = rig("requests");
     let mut host = r.client();
@@ -512,6 +521,7 @@ fn an_apps_requests_cost_the_app() {
 
 /// An app's answers cost it as its requests do; a refused answer may be given again once the host reads.
 #[test]
+#[cfg(unix)] // apps.connect hands a connection over, not on Windows yet (#167)
 fn an_apps_answers_cost_the_app() {
     let mut r = rig("answers");
     let mut host = r.client();

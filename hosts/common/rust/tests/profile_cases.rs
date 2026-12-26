@@ -129,7 +129,7 @@ fn the_fantoms_a_d_input_is_taken_from_its_audio_link() {
 /// A GPU to draw on (#911), which the C++ never knew: true, false, and nothing else.
 #[test]
 fn a_screens_gpu_is_true_or_false() {
-    let read = |value: &str| Profile::parse(&changed("\"frameRate\": 30", &format!("\"frameRate\": 30, \"gpu\": {value}")));
+    let read = |value: &str| Profile::parse(&changed("\"rotation\": 90", &format!("\"rotation\": 90, \"gpu\": {value}")));
     assert!(read("true").is_ok() && read("false").is_ok());
     assert!(read("1").is_err() && read("\"yes\"").is_err());
 }

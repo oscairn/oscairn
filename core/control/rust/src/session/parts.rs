@@ -3,7 +3,7 @@
 //! keeps each part's own wires, built from its chain, and compiles them with the user's into the graph's routes and
 //! note connections, each part's fader and pan as live gains.
 
-use super::{channels_of, main_port, pairs, sends_audio, sends_notes, takes_audio, takes_notes, OffMode, RouteKey, Session, Wire, WireKind, WireOwner, WireVia};
+use super::{channels_of, main_port, pairs, sends_audio, sends_notes, sends_only_lanes, takes_audio, takes_notes, OffMode, RouteKey, Session, Wire, WireKind, WireOwner, WireVia};
 use super::{Macro, GRAPH_INPUT, GRAPH_OUTPUT, MASTER_SLOTS};
 use oscairn_engine_core::graph::{self, Connection, Zone};
 use std::collections::{BTreeMap, BTreeSet};
@@ -754,7 +754,7 @@ fn off_mode_of(node: u32, parts: &[Part], off_modes: &BTreeMap<u32, OffMode>) ->
 }
 /// Session::splitPaths: the entries one part's split walk visits, each as often as its ways reach it, counted up to
 /// splitVisits + 1.
-pub(super) fn split_paths(parts: &[Part], disabled: &BTreeSet<u32>, off_modes: &BTreeMap<u32, OffMode>) -> usize {
+pub(super) fn split_paths(graph: &graph::Graph, parts: &[Part], disabled: &BTreeSet<u32>, off_modes: &BTreeMap<u32, OffMode>) -> usize {
     const CAP: usize = SPLIT_VISITS + 1;
     fn add(a: usize, b: usize) -> usize {
         if a >= CAP || b >= CAP || a > CAP - b { CAP } else { a + b }
@@ -763,6 +763,7 @@ pub(super) fn split_paths(parts: &[Part], disabled: &BTreeSet<u32>, off_modes: &
         if a != 0 && b != 0 && (a >= CAP || b >= CAP || a > CAP / b) { CAP } else { a * b }
     }
     struct Walk<'a> {
+        graph: &'a graph::Graph,
         part: &'a Part,
         parts: &'a [Part],
         disabled: &'a BTreeSet<u32>,
@@ -796,6 +797,9 @@ pub(super) fn split_paths(parts: &[Part], disabled: &BTreeSet<u32>, off_modes: &
             for &entry in chain {
                 if entry & SPLIT_MARK == 0 {
                     visits = add(visits, ways);
+                    if sends_only_lanes(self.graph, entry) {
+                        continue;
+                    }
                     ways = if self.disabled.contains(&entry) && off_mode_of(entry, self.parts, self.off_modes) != OffMode::Silent {
                         add(ways, 1)
                     } else {
@@ -816,7 +820,7 @@ pub(super) fn split_paths(parts: &[Part], disabled: &BTreeSet<u32>, off_modes: &
     }
     let mut most = 0;
     for part in parts {
-        let mut w = Walk { part, parts, disabled, off_modes, active: BTreeSet::new(), aggregate: BTreeMap::new() };
+        let mut w = Walk { graph, part, parts, disabled, off_modes, active: BTreeSet::new(), aggregate: BTreeMap::new() };
         let (ways, visits) = w.walk(&part.chain);
         most = most.max(add(visits, ways)); // the final loop over the chain's ends
         if most >= CAP {
@@ -959,7 +963,7 @@ impl Session {
     }
 
     /// Session::midiTaps: each part's MIDI out as graph taps: the note wires into its instruments (plugins taking notes and
-    /// sending none), or with none, the last plugin in its chain sending notes, else its input. Identical wires (layered
+    /// sending sound but no notes), or with none, the last plugin in its chain sending notes, else its input. Identical wires (layered
     /// lanes) send once.
     pub(super) fn midi_taps(&self) -> Vec<graph::MidiTap> {
         let mut taps: Vec<graph::MidiTap> = Vec::new();
@@ -984,7 +988,7 @@ impl Session {
             };
             let first = taps.len();
             for w in self.wires.iter().filter(|w| w.owner == WireOwner::Part && w.part == part.id && w.kind == WireKind::Notes && w.connected) {
-                if takes_notes(&self.graph, w.to) && !sends_notes(&self.graph, w.to) {
+                if takes_notes(&self.graph, w.to) && !sends_notes(&self.graph, w.to) && sends_audio(&self.graph, w.to) {
                     let t = tap(w.from, &w.zones);
                     if !taps.iter().skip(first).any(|o| *o == t) {
                         taps.push(t);
@@ -1606,7 +1610,7 @@ impl Session {
 
     /// Session::buildParts: every part's own wires built again.
     pub(super) fn build_parts(&mut self) -> Result<(), String> {
-        if split_paths(&self.parts, &self.disabled, &self.off_modes) > SPLIT_VISITS {
+        if split_paths(&self.graph, &self.parts, &self.disabled, &self.off_modes) > SPLIT_VISITS {
             return Err("a part's splits would make more than 4096 paths".into());
         }
         for part in self.parts.clone() {
@@ -1879,6 +1883,9 @@ impl Session {
                 let w = Wire { kind: WireKind::Notes, from: e.node, to: node, zones: e.zones.clone(), ..Wire::default() };
                 self.add_wire(previous, part_id, w, !e.zoned);
             }
+        }
+        if sends_only_lanes(&self.graph, node) {
+            return Ok(ends);
         }
         let (audio, notes) = (sends_audio(&self.graph, node), sends_notes(&self.graph, node));
         let port = if audio { main_port(&self.graph, node, false)? } else { 0 };

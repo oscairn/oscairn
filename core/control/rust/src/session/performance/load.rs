@@ -2902,7 +2902,7 @@ impl Session {
             if bus_ways(&parts) > BUS_VISITS {
                 return Err(bad("a bus reaches other buses by more than 256 ways"));
             }
-            if split_paths(&parts, &disabled, &off_modes) > SPLIT_VISITS {
+            if split_paths(&next, &parts, &disabled, &off_modes) > SPLIT_VISITS {
                 return Err(bad("a part's splits make more than 4096 paths"));
             }
         }

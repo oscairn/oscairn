@@ -52,6 +52,8 @@ pub enum Delivery {
     Value,
     Modulation,
     LaneModulation,
+    /// As its value, which a lane moves too: what it is now is the lane's, never a new base.
+    LaneValue,
 }
 
 /// parts.h's MacroTarget.
@@ -160,7 +162,7 @@ impl MacroTarget {
 }
 /// modulated: a relative parameter target sent as CLAP modulation, left out of the summing rule's stored value.
 fn modulated(t: &MacroTarget) -> bool {
-    t.delivery != Delivery::Value
+    matches!(t.delivery, Delivery::Modulation | Delivery::LaneModulation)
 }
 
 /// parts.h's Macro.
@@ -554,11 +556,10 @@ pub(super) fn deliver(graph: &Graph, macros: &mut [Macro], mapping_scene: u32, s
         t.delivery = if modulatable(t) { Delivery::Modulation } else { Delivery::Value };
     }
     let flat = flatten_controls(graph, macros, mapping_scene, scenes, gains);
-    for c in flat.values().flatten().filter(|c| c.modulate) {
-        for t in macros.iter_mut().flat_map(|m| m.targets.iter_mut()) {
-            if modulated(t) && t.node == c.target && t.param == c.param {
-                t.delivery = Delivery::LaneModulation;
-            }
+    let reached: BTreeSet<(u32, u32, bool)> = flat.values().flatten().map(|c| (c.target, c.param, c.modulate)).collect();
+    for t in macros.iter_mut().flat_map(|m| m.targets.iter_mut()).filter(|t| t.kind == TargetKind::Parameter) {
+        if reached.contains(&(t.node, t.param, modulated(t))) {
+            t.delivery = if modulated(t) { Delivery::LaneModulation } else { Delivery::LaneValue };
         }
     }
     flat
@@ -627,7 +628,7 @@ fn drive_visiting(d: &mut dyn Drive, id: u32, value: f64, visits: &mut usize) ->
         }
         let Some(now) = d.current(&t) else { continue };
         let (macros, written, _) = d.controls();
-        if written.get(&t.destination()).is_some_and(|w| (w - now).abs() > 1e-6) {
+        if t.delivery != Delivery::LaneValue && written.get(&t.destination()).is_some_and(|w| (w - now).abs() > 1e-6) {
             t.base = contributions(macros, scene, &t, id, was).base_for(now, t.base);
             set_base(macros, &t, t.base);
         }
@@ -890,15 +891,15 @@ impl Session {
             // first if something else has moved it since), so editing a control's targets does not shift it; a new
             // one starts from its value now.
             if t.sums() {
-                let other = self.controls.list.iter().flat_map(|m| &m.targets).find(|o| o.same_destination(t)).map(|o| o.base);
+                let other = self.controls.list.iter().flat_map(|m| &m.targets).find(|o| o.same_destination(t)).map(|o| (o.base, o.delivery));
                 let now = self.current_fraction(t)?;
                 let w = self.controls.written.get(&t.destination()).copied();
                 t.base = match other {
                     None => now,
-                    Some(base) if w.is_some_and(|w| (w - now).abs() > 1e-6) => {
+                    Some((base, by)) if by != Delivery::LaneValue && w.is_some_and(|w| (w - now).abs() > 1e-6) => {
                         contributions(&self.controls.list, self.scenes.mapping, t, 0, 0.0).base_for(now, base)
                     }
-                    Some(base) => base,
+                    Some((base, _)) => base,
                 };
                 self.controls.written.insert(t.destination(), now);
             }

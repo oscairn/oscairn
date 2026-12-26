@@ -881,6 +881,10 @@ fn sends_notes(graph: &Graph, node: u32) -> bool {
 fn takes_notes(graph: &Graph, node: u32) -> bool {
     node != GRAPH_INPUT && node != GRAPH_OUTPUT && graph.node(node).is_some_and(|n| n.host.note_input_ports() > 0)
 }
+/// A plugin with lanes alone (an LFO): in a part's chain what reaches it goes on past it.
+fn sends_only_lanes(graph: &Graph, node: u32) -> bool {
+    graph.contains(node) && !sends_audio(graph, node) && !sends_notes(graph, node)
+}
 fn main_port(graph: &Graph, node: u32, input: bool) -> Result<u32, String> {
     if node == GRAPH_INPUT || node == GRAPH_OUTPUT {
         let first = layout_ports(graph, node, input).and_then(<[_]>::first);

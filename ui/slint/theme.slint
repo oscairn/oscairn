@@ -32,6 +32,13 @@ export enum TabPlacement { auto, top, side, bottom }
 export enum MarkStyle { square, round }
 export enum SectionStyle { separate, joined }
 export enum RowStyle { left, right, dot, fill }
+// What a control shows while a finger or the pointer is down on it (the device profile's `screens[].touchFeedback`, #963):
+// a translucent layer of the text color over it (overlay), its own fill a step brighter (tint), or nothing, not even the
+// pointer's hover, which a finger down also is (none).
+export enum TouchFeedback { overlay, tint, none }
+// The controls a reorderable row offers (the profile's `screens[].reorderControl`, #962): a grip to drag it, Up and Down
+// buttons, or both. Move in an editor bar still does it by buttons, encoders and the dial whatever this says.
+export enum ReorderControl { both, drag, arrows }
 
 export global Theme {
     // The theme shown now, by its id (the Settings app and the choice's watcher compare it).
@@ -130,6 +137,11 @@ export global Theme {
     // is touch (`touch-primary`, set once at startup from the profile) keeps the touch target.
     in property <bool> touch-primary: false;
     out property <length> list-row: touch-primary ? touch : 1.5 * (body + 1.5 * pad-tight);
+    // The device's press feedback and reorder controls (from the profile, set once at startup like `touch-primary`).
+    in property <TouchFeedback> touch-feedback: TouchFeedback.overlay;
+    in property <ReorderControl> reorder: ReorderControl.both;
+    out property <bool> reorder-drag: reorder != ReorderControl.arrows;
+    out property <bool> reorder-arrows: reorder != ReorderControl.drag;
     // A row of dropdowns a quarter taller than a touch target (the Setlist's bar): this factor on it.
     out property <float> tall-row-scale: 1.25;
     out property <length> tall-row: touch * tall-row-scale;
@@ -223,6 +235,10 @@ export global Theme {
     out property <float> track-alpha: 0.35;
     out property <float> dim: 0.45;
     out property <float> disabled: 0.4;
+    out property <float> press-alpha: 0.18; // the pressed overlay: the text color, this faint
+    out property <float> press-brighten: 0.15; // the pressed tint: a fill this much brighter
+    out property <float> hover-brighten: 0.07;
+    out property <color> press-overlay: text.with-alpha(press-alpha);
     // Derived as Theme.cpp does for the same things.
     // The piano's keys (Panel.cpp's Board): the two inks blended, a white key lighter on a light theme.
     out property <color> white-key: key-light.mix(key-dark, dark ? 0.74 : 0.94);
@@ -382,6 +398,14 @@ export component Cursor inherits Rectangle {
     border-color: root.editing ? Theme.accent : Theme.focus;
 }
 
+// While `pressed`, the theme's press feedback over what is under it (#963): the overlay style's translucent layer, nothing in
+// the other two (tint brightens a Button's own fill; none shows nothing). Placed last in a control, sized to its shape.
+export component PressOverlay inherits Rectangle {
+    in property <bool> pressed;
+    border-radius: Theme.button-radius(self.height);
+    background: root.pressed && Theme.touch-feedback == TouchFeedback.overlay ? Theme.press-overlay : transparent;
+}
+
 // A button (drawButtonBackground): the theme's corners (pill or the radius), edge and shadow;
 // raised, or the tint when on; brighter under a finger. With an `icon` it draws the icon in place of its words, and the
 // words stay its accessible name (#962).
@@ -404,7 +428,7 @@ export component Button inherits Rectangle {
     }
     Rectangle {
         border-radius: Theme.button-radius(root.height);
-        background: !root.enabled ? root.base.with-alpha(Theme.disabled) : touch.pressed ? root.base.brighter(0.15) : touch.has-hover ? root.base.brighter(0.07) : root.base;
+        background: !root.enabled ? root.base.with-alpha(Theme.disabled) : touch.pressed && Theme.touch-feedback == TouchFeedback.tint ? root.base.brighter(Theme.press-brighten) : touch.has-hover && Theme.touch-feedback != TouchFeedback.none ? root.base.brighter(Theme.hover-brighten) : root.base;
         border-width: Theme.edge-width;
         border-color: Theme.edge-color;
     }
@@ -429,6 +453,8 @@ export component Button inherits Rectangle {
         accessible-role: button;
         accessible-label: root.text;
     }
+    out property <bool> pressed: touch.pressed;
+    PressOverlay { pressed: touch.pressed; }
     touch := TouchArea {
         enabled: root.enabled;
         clicked => { root.clicked(); }

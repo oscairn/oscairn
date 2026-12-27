@@ -133,7 +133,8 @@ No .slint file but `theme.slint` has a color, a corner radius or a font size as 
 constants in `theme.slint` (the `Theme` global), listed here as "no theme property": touch target 44
 and bar height 48 (RFC 0019), a small button's width 110, the dropdown 420 and pages column 180, cursor 2 px, key cursor 3 px,
 hairline 1 px, mark 6 px, thumb 16 px, knob arc 6 px, the alphas of theme colors (wash .25 and .17
-and .4, track .35, hairline .6, slider track .55, dim .45, disabled .4), the piano key corner 4, the
+and .4, track .35, hairline .6, slider track .55, dim .45, disabled .4, the pressed overlay .18, the pressed tint's
+brightening .15 and the hover's .07), the piano key corner 4, the
 type scale 13/16/15/20 (the touch scale; the desktop scale 12/14/13/18 is not in this UI yet). A
 screen's own layout rule stays a named property at the top of its component (Home 200 x 120 and its
 icon chip, a strip's meters, a switch 38 x 24, the heading 28, a knob at most 76, a drag of 150, the

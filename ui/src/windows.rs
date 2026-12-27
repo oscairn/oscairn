@@ -214,6 +214,8 @@ pub fn themed(ui: &Shell, profile: &Profile) -> slint::Timer {
     let places = theme::Places::found();
     theme::attach(ui);
     ui.global::<crate::Theme>().set_touch_primary(profile.touch_primary);
+    ui.global::<crate::Theme>().set_touch_feedback(profile.touch_feedback);
+    ui.global::<crate::Theme>().set_reorder(profile.reorder);
     ui.global::<crate::Bar>().set_icon_spacing(profile.bar_spacing);
     theme::apply(ui, &theme::chosen(&places, &crate::settings::chosen_theme(), &profile.theme));
     ui.global::<crate::Theme>().set_tab_placement_setting(crate::settings::tab_placement());

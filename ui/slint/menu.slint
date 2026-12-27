@@ -6,7 +6,7 @@
 // the first. How many rows show is what fills the height, so it follows the window, the spacing and
 // the type scale.
 
-import { Theme, Section, Button, Cursor } from "theme.slint";
+import { Theme, Section, Button, Cursor, PressOverlay } from "theme.slint";
 import { DragGap, ScrollBar } from "part.slint";
 import { SubWindow } from "subwindow.slint";
 
@@ -84,6 +84,10 @@ component Entry inherits Section {
                 root.drag-move(self.absolute-position.y + self.mouse-y - root.press-y);
             }
         }
+    }
+    PressOverlay {
+        border-radius: Theme.section-radius;
+        pressed: root.armed && !root.dragging;
     }
     Text {
         x: Theme.pad;

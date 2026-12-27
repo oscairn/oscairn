@@ -49,6 +49,11 @@ size class of the screen and the kind of window, never a choice of each window (
 is the screen's shorter side in layout units, so a denser screen of the same physical size has the same one: large from
 640, medium from 360, small below it. The profile's `screens[].subWindows` says another class for a device.
 
+While a finger or the pointer is down on a button, a top bar icon, a menu row or a list row, it shows the device's press
+feedback (#963, `PressOverlay` in `ui/slint/theme.slint`): by default a translucent layer of the theme's text color over it
+(`Theme.press-overlay`). The profile's `screens[].touchFeedback` may ask for `tint` (a button's own fill a step brighter) or
+`none` (nothing, not even the pointer's hover, which a finger down also is).
+
 | Class | Screens | Panel over the screen | Takes the screen |
 | --- | --- | --- | --- |
 | large | a desktop window, a tablet | all | none |

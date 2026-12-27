@@ -62,6 +62,8 @@ fn limits_across_sections_are_kept() {
         ("\"workerAudioCores\": [0, 1]", "\"workerAudioCores\": [0, 3]", "\"workerAudioCores\": [0, 4]"),
         ("\"performanceMemory\": 900", "\"performanceMemory\": 3796", "\"performanceMemory\": 3797"),
         ("\"frameRate\": 30", "\"frameRate\": 30, \"subWindows\": \"small\"", "\"frameRate\": 30, \"subWindows\": \"huge\""),
+        ("\"frameRate\": 30", "\"frameRate\": 30, \"touchFeedback\": \"tint\"", "\"frameRate\": 30, \"touchFeedback\": \"glow\""),
+        ("\"frameRate\": 30", "\"frameRate\": 30, \"reorderControl\": \"arrows\"", "\"frameRate\": 30, \"reorderControl\": \"swipe\""),
     ] {
         assert!(full.contains(from), "{from}");
         assert!(Profile::parse(&full.replacen(from, last, 1)).is_ok(), "{last} is refused");

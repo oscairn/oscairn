@@ -235,4 +235,20 @@ impl Screen {
     pub fn tap_editor(&mut self, stop: usize) {
         self.press_editor(stop);
     }
+
+    /// A slot of the view dragged by its grip onto the slot `to` of the view, or moved one place by its Up (`to` the row before)
+    /// or Down (after) in editor mode (#962): Move's swap, the bank's slots only. An empty slot, or a place outside the bank,
+    /// moves nothing.
+    pub fn reorder_slot(&mut self, row: usize, to: i64) {
+        let Some(s) = self.setlist.as_ref().filter(|_| self.editing) else { return };
+        let (first, count) = (s.first(self.page), s.pages[self.page].slots.len() as i64);
+        let (from, to) = (self.slots.first as i64 + row as i64, self.slots.first as i64 + to);
+        if from >= count || to < 0 || to >= count || s.find(first + from as usize).is_none_or(|(_, slot)| slot.empty) {
+            return;
+        }
+        (self.moving, self.copying) = (None, None);
+        self.touched = 1;
+        self.move_slot(first + from as usize, first + to as usize);
+        self.show();
+    }
 }

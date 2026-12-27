@@ -6,7 +6,7 @@
 // envelope's curve) above them. Without touch the cursor is a focus border and a tile being changed
 // an accent one; by touch knobs and sliders drag, switches, stops and dropdowns tap.
 
-import { Theme, Section, Button, Cursor, EditedMark, Field, FitText, TabPages, TabLabel, TabPlacement, Thumb, SliderBar, SliderStyle, DepthStyle, SectionStyle } from "theme.slint";
+import { Theme, Section, Button, Cursor, PressOverlay, TouchFeedback, EditedMark, Field, FitText, TabPages, TabLabel, TabPlacement, Thumb, SliderBar, SliderStyle, DepthStyle, SectionStyle } from "theme.slint";
 import { DragGap, Row, ScrollBar } from "part.slint";
 import { StripState } from "strip.slint";
 import { WidgetLayer } from "@oscairn-widgets/slot.slint";
@@ -227,7 +227,7 @@ component StepButton inherits Rectangle {
     }
     Rectangle {
         border-radius: Theme.button-radius(root.height);
-        background: touch.pressed ? Theme.raised.brighter(0.15) : touch.has-hover ? Theme.raised.brighter(0.07) : Theme.raised;
+        background: touch.pressed && Theme.touch-feedback == TouchFeedback.tint ? Theme.raised.brighter(Theme.press-brighten) : touch.has-hover && Theme.touch-feedback != TouchFeedback.none ? Theme.raised.brighter(Theme.hover-brighten) : Theme.raised;
         border-width: Theme.edge-width;
         border-color: Theme.edge-color;
     }
@@ -241,6 +241,7 @@ component StepButton inherits Rectangle {
         horizontal-alignment: center;
         vertical-alignment: center;
     }
+    PressOverlay { pressed: touch.pressed; }
     touch := TouchArea {
         // The release after a long press is no extra step.
         clicked => { if root.live && !root.repeating { root.step(); } }

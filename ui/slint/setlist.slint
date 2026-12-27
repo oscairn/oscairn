@@ -6,7 +6,7 @@
 // text black or white on it. The cursor is a border, on a stop of the bar or on a slot; the slot playing is marked
 // apart from it.
 
-import { Theme, Section, Button, Field, Cursor } from "theme.slint";
+import { Theme, Section, Button, Field, Cursor, PressOverlay } from "theme.slint";
 import { Loading } from "loading.slint";
 import { ScrollBar } from "part.slint";
 import { SetlistPanel, SetlistPanelState } from "setlist_panel.slint";
@@ -62,6 +62,9 @@ export global SetlistState {
     callback tapped-slot(int);
     callback tapped-stop(int);
     callback tapped-editor(int);
+    // Editor mode: the slot of the view (the first argument) dragged by its grip onto another, or moved by Up (the row
+    // before) or Down (after); the Theme's `reorder` says which of them a slot shows (#962).
+    callback reordered(int, int);
     callback resized(); // the view's size changed (the window, or the theme's paddings): shown again
 }
 
@@ -117,6 +120,18 @@ export component Setlist inherits Rectangle {
     // The grid number's text box against its digits: the descent under the baseline and the side bearing at the right.
     property <length> number-drop: Theme.small * 0.26;
     property <length> number-side: Theme.small * 0.04;
+    // Editor mode's reorder controls on a filled slot (#962): the grip and Up and Down, each a touch target (half a tile's height
+    // at most), at a list row's right end or a tile's upper left. A grip dragged from `drag-from` is over `drag-to`.
+    property <length> tool: SetlistState.grid ? min(Theme.touch, root.cell-height / 2) : Theme.touch;
+    property <length> tools: root.tool * ((Theme.reorder-drag ? 1 : 0) + (Theme.reorder-arrows ? 2 : 0));
+    property <int> drag-from: -1;
+    property <int> drag-to: -1;
+    // The slot of the view at a place in the slots' area: its column, and the row with the view's scroll put back.
+    function slot-at(px: length, py: length) -> int {
+        let col = max(0, min(root.across - 1, floor((px - Theme.margin) / (root.cell-width + root.gap))));
+        let row = floor((py + mod(SetlistState.offset, 1000) * root.pitch / 1000) / root.pitch);
+        return row * root.across + col;
+    }
     l0 := Text { visible: false; text: "X"; font-size: root.s0; font-weight: 700; }
     l1 := Text { visible: false; text: "X"; font-size: root.s1; font-weight: 700; }
     l2 := Text { visible: false; text: "X"; font-size: root.s2; font-weight: 700; }
@@ -176,7 +191,10 @@ export component Setlist inherits Rectangle {
         width: root.width;
         height: root.slots-height + Theme.hair; // a joined section's last line
         clip: true;
+        slots-area := Rectangle { }
         for slot[i] in SetlistState.slots: slot-box := Section {
+            property <bool> reorders: SetlistState.editing && !slot.empty;
+            property <length> tools: self.reorders && !SetlistState.grid ? root.tools : 0px;
             property <color> base: slot.playing ? Theme.raised : Theme.surface;
             property <bool> odd: !SetlistState.grid && mod(i, 2) == 1;
             // A placeholder's box: its color (or the surface, if none) at the theme's disabled strength over the surface, so
@@ -294,7 +312,7 @@ export component Setlist inherits Rectangle {
                 property <length> note-h: slot.note == "" ? 0px : root.small-line;
                 property <color> ink: parent.ink;
                 x: root.number-column;
-                width: parent.width - self.x - (slot.warm ? Theme.icon : 0px) - Theme.pad;
+                width: parent.width - self.x - (slot.warm ? Theme.icon : 0px) - Theme.pad - parent.tools;
                 Text {
                     y: (parent.height - self.height - parent.note-h) / 2;
                     width: parent.width;
@@ -319,7 +337,7 @@ export component Setlist inherits Rectangle {
             }
             // The engine holds it ready (issue #475): a small flame in the corner kept for it, at a list row's right end.
             if slot.warm: Image {
-                x: parent.width - Theme.pad - self.width;
+                x: parent.width - Theme.pad - self.width - parent.tools;
                 y: SetlistState.grid ? Theme.pad : (parent.height - self.height) / 2;
                 width: Theme.icon * 0.7;
                 height: Theme.icon * 0.7;
@@ -377,6 +395,63 @@ export component Setlist inherits Rectangle {
                         let target = max(0, min(root.rows-total * 1000 - root.view, root.dz-off0 + round((self.press-y - (self.absolute-position.y + self.mouse-y)) / root.pitch * 1000)));
                         if (target != SetlistState.offset) { SetlistState.scrolled(target); }
                     }
+                }
+            }
+            // The place a dragged slot would go: the accent frame an armed Move has.
+            if root.drag-from >= 0 && root.drag-to == i && i != root.drag-from: Rectangle {
+                border-width: Theme.mark;
+                border-color: Theme.accent;
+                border-radius: Theme.section-radius;
+            }
+            // Editor mode: the grip and Up and Down (#962), over the slot's own touch. Move on the editor bar does the same by
+            // buttons, encoders and the dial.
+            if slot-box.reorders: HorizontalLayout {
+                x: SetlistState.grid ? 0px : parent.width - root.tools;
+                y: SetlistState.grid ? 0px : (parent.height - root.tool) / 2;
+                width: root.tools;
+                height: root.tool;
+                if Theme.reorder-drag: grip := TouchArea {
+                    width: root.tool;
+                    accessible-role: button;
+                    accessible-label: "Drag to move";
+                    pointer-event(e) => {
+                        if (e.button == PointerEventButton.left && e.kind == PointerEventKind.down) {
+                            root.drag-from = i;
+                            root.drag-to = i;
+                            SetlistState.held = true;
+                        } else if (e.kind == PointerEventKind.up || e.kind == PointerEventKind.cancel) {
+                            if (e.kind == PointerEventKind.up && root.drag-from >= 0 && root.drag-to != root.drag-from) {
+                                SetlistState.reordered(root.drag-from, root.drag-to);
+                            }
+                            root.drag-from = -1;
+                            root.drag-to = -1;
+                            SetlistState.held = false;
+                        }
+                    }
+                    moved => {
+                        if (root.drag-from >= 0) {
+                            root.drag-to = root.slot-at(self.absolute-position.x + self.mouse-x - slots-area.absolute-position.x, self.absolute-position.y + self.mouse-y - slots-area.absolute-position.y);
+                        }
+                    }
+                    Image {
+                        width: Theme.icon * 0.85;
+                        height: self.width;
+                        source: @image-url("../../hosts/standalone/icons/grip-vertical.svg");
+                        colorize: slot-box.ink;
+                    }
+                    PressOverlay { pressed: parent.pressed; }
+                }
+                if Theme.reorder-arrows: Button {
+                    width: root.tool;
+                    text: "Move up";
+                    icon: @image-url("../../hosts/standalone/icons/chevron-up.svg");
+                    clicked => { SetlistState.reordered(i, i - 1); }
+                }
+                if Theme.reorder-arrows: Button {
+                    width: root.tool;
+                    text: "Move down";
+                    icon: @image-url("../../hosts/standalone/icons/chevron-down.svg");
+                    clicked => { SetlistState.reordered(i, i + 1); }
                 }
             }
             // On a colored box the cursor has a second line inside it in the box's ink: the focus color alone could be the box's.

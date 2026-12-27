@@ -2,7 +2,7 @@
 // The shell's window: the top bar, the screen shown under it, and the engine's state when it is
 // busy or gone. Keys go to shell.rs, which makes navigation actions of them.
 
-import { Theme, Section, ButtonStyle, EdgeStyle, DepthStyle, SliderStyle, TabStyle, TabPlacement, TabLabel, MarkStyle, SectionStyle, RowStyle, Pane } from "theme.slint";
+import { Theme, Section, ButtonStyle, EdgeStyle, DepthStyle, SliderStyle, TabStyle, TabPlacement, TabLabel, TouchFeedback, ReorderControl, MarkStyle, SectionStyle, RowStyle, Pane } from "theme.slint";
 import { KnobBar, KnobEdge, ScreenKnobs } from "knobbar.slint";
 import { Bar, BarAction, BarShortcut, TopBar } from "topbar.slint";
 import { Home, HomeState, TileData, CardData, CardAction } from "home.slint";
@@ -28,7 +28,7 @@ import { Notice, NoticeState } from "notice.slint";
 import { ControlPopup, ControlPopupState } from "popup.slint";
 import { EditColumn, EditState, EditTile } from "partedit.slint";
 import { WidgetProbe, WidgetSlot, WidgetState } from "@oscairn-widgets/slot.slint";
-export { Theme, ButtonStyle, EdgeStyle, DepthStyle, SliderStyle, TabStyle, TabPlacement, TabLabel, MarkStyle, SectionStyle, RowStyle, Bar, BarAction, BarShortcut, HomeState, TileData, CardData, CardAction, SetlistState, SlotData, BarStop, SetlistPanelState, PanelButton, PlayState, SceneData, StripData, KnobButton, PlayLayout, PartState, SettingData, InfoLine, PartsState, PartRowData, ChipData, SendData, ToolData, MixerState, MixStrip, ControlsState, ControlRowData, TableRowData, TableCellData, ControlToolData, MenuState, MenuRow, SubWindows, TempoState, SwitcherState, AppRow, RoutingState, RoutingBox, RoutingWire, RoutingLink, PanelCellData, PanelRowData, KeyboardState, KeyData, StripState, StripKey, PianoState, PianoKey, PianoBand, PianoControl, GridState, GridTile, GridCard, GridHeading, GridPanel, GridPoint, LibraryState, SideGeo, NoticeState, SettingsState, KnobEdge, ScreenKnobs, ControlPopupState, EditState, EditTile, WidgetProbe, WidgetState }
+export { Theme, ButtonStyle, EdgeStyle, DepthStyle, SliderStyle, TabStyle, TabPlacement, TabLabel, TouchFeedback, ReorderControl, MarkStyle, SectionStyle, RowStyle, Bar, BarAction, BarShortcut, HomeState, TileData, CardData, CardAction, SetlistState, SlotData, BarStop, SetlistPanelState, PanelButton, PlayState, SceneData, StripData, KnobButton, PlayLayout, PartState, SettingData, InfoLine, PartsState, PartRowData, ChipData, SendData, ToolData, MixerState, MixStrip, ControlsState, ControlRowData, TableRowData, TableCellData, ControlToolData, MenuState, MenuRow, SubWindows, TempoState, SwitcherState, AppRow, RoutingState, RoutingBox, RoutingWire, RoutingLink, PanelCellData, PanelRowData, KeyboardState, KeyData, StripState, StripKey, PianoState, PianoKey, PianoBand, PianoControl, GridState, GridTile, GridCard, GridHeading, GridPanel, GridPoint, LibraryState, SideGeo, NoticeState, SettingsState, KnobEdge, ScreenKnobs, ControlPopupState, EditState, EditTile, WidgetProbe, WidgetState }
 
 export component Shell inherits Window {
     // A computer's window: its title and least size (windows.rs); a device's screen is its size, with neither set.

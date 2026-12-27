@@ -4,7 +4,7 @@
 // part right of the Performance has a fixed width, so a changing figure never moves anything:
 // an update repaints its own digits and bar and nothing else (src/tests.rs proves it).
 
-import { Theme, EditedMark, Field, Button, Cursor, FitText } from "theme.slint";
+import { Theme, EditedMark, Field, Button, Cursor, FitText, PressOverlay } from "theme.slint";
 import { Loading } from "loading.slint";
 
 // The section's columns, from the theme's small type: whole pixels, fixed for a theme.
@@ -221,6 +221,11 @@ component ActionButton inherits Rectangle {
     if root.icon-only: TouchArea {
         enabled: root.data.enabled;
         clicked => { root.clicked(); }
+        PressOverlay {
+            y: (parent.height - Columns.action) / 2;
+            height: Columns.action;
+            pressed: parent.pressed;
+        }
     }
     // Record: a ring in the danger color, filled while a take records.
     if root.data.icon == 3: Rectangle {
@@ -270,6 +275,11 @@ component BarIcon inherits TouchArea {
         source: root.icon;
         colorize: root.here ? Theme.accent : Theme.text;
         opacity: root.active ? 1 : Theme.disabled;
+    }
+    PressOverlay {
+        y: (parent.height - Columns.action) / 2;
+        height: Columns.action;
+        pressed: root.pressed;
     }
     Cursor {
         y: (parent.height - self.height) / 2;

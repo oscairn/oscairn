@@ -451,7 +451,10 @@ sidebar and no footer.
   with a taken one, Copy asks before it replaces one), Color, Title and Done. They act on the slot under the cursor, else the
   last one the cursor or a tap was on in the bank shown (a bank turn leaves it behind). ENTER on a filled slot goes on to the
   editor bar; the dial down past the last slot reaches it too. EXIT leaves one step at a time: the banks screen, an armed Move
-  or Copy, editor mode.
+  or Copy, editor mode. Each filled slot also has a grip and Up and Down (#962), at a list row's right end or a tile's upper
+  left: the slot dragged by its grip onto another swaps with it as Move does, and Up and Down swap it with the slot before or
+  after, in the bank shown only. The profile's `screens[].reorderControl` picks `drag`, `arrows` or `both`; without it, both,
+  and arrows on a device whose screen is not touch.
 - **The Performance picker**: an empty slot chosen in editor mode opens the Library over the Setlist, a
   [sub window](design-language.md#sub-windows) that takes a medium screen whole and is a panel on a large one
   (`library/mod.rs` `pick_for_slot`, `LibraryState.popup`): its list, search, Details and sidebar (Favorites, Recent, the

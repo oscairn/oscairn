@@ -722,3 +722,101 @@ fn pictures_of_the_setlist_editor() {
     }
     shell::set_text_on_screen(false);
 }
+
+/// A finger down at (x, y), moved to (x, ty) and lifted there.
+fn drag(f: &Fixture, x: f32, y: f32, ty: f32) {
+    use slint::platform::{PointerEventButton, WindowEvent};
+    let (window, button) = (f.screen.ui.window(), PointerEventButton::Left);
+    window.dispatch_event(WindowEvent::PointerPressed { position: slint::LogicalPosition::new(x, y), button });
+    for k in 1..=4 {
+        window.dispatch_event(WindowEvent::PointerMoved { position: slint::LogicalPosition::new(x, y + (ty - y) * k as f32 / 4.) });
+    }
+    window.dispatch_event(WindowEvent::PointerReleased { position: slint::LogicalPosition::new(x, ty), button });
+}
+
+/// The middle of a list row's reorder control `k` (0 the first from the left of the row's controls, `n` of them) in row `row`.
+fn tool_at(f: &Fixture, row: usize, k: usize, n: usize) -> (f32, f32) {
+    let t = f.screen.ui.global::<crate::Theme>();
+    let slot_row = t.get_touch() + 2. * t.get_margin();
+    let y = f.screen.ui.get_content_top() + t.get_margin() + t.get_tall_row() + t.get_gap() + row as f32 * (slot_row + t.get_gap()) + slot_row / 2.;
+    (W as f32 - t.get_margin() - (n - k) as f32 * t.get_touch() + t.get_touch() / 2., y)
+}
+
+// Editor mode's reorder controls (#962): a slot dragged by its grip onto another swaps with it, as Move does; Down and Up move it
+// one place; a place outside the bank, an empty slot or a slot outside editor mode moves nothing. The profile's choice of
+// controls is drawn: arrows only, or the grip only, put the others' places to the slot itself.
+#[test]
+fn a_slot_is_reordered_by_its_grip_and_its_arrows() {
+    let mut f = fixture("edit-reorder");
+    edit_on(&mut f);
+    f.screen.frame();
+    let (x, y0) = tool_at(&f, 0, 0, 3);
+    drag(&f, x, y0, tool_at(&f, 2, 0, 3).1);
+    let sent = saved(&mut f, "edit-reorder-1");
+    assert_eq!(names_of(&sent, 0), [song(2), song(1), song(0), song(3)], "the grip's slot swapped with the one it was dropped on");
+    f.screen.frame();
+    let (x, y) = tool_at(&f, 0, 2, 3);
+    touch(&f, x, y); // Down
+    let sent = saved(&mut f, "edit-reorder-1");
+    assert_eq!(names_of(&sent, 0)[..2], [song(1), song(2)], "Down: one place later");
+    // Up on the first and Down on the last go nowhere; neither does a dragged slot dropped where it was.
+    state(&f).invoke_reordered(0, -1);
+    state(&f).invoke_reordered(3, 4);
+    drag(&f, tool_at(&f, 1, 0, 3).0, tool_at(&f, 1, 0, 3).1, tool_at(&f, 1, 0, 3).1);
+    asks_nothing(&mut f, "a move off the bank's ends");
+    // Arrows only: the first control of the row is Up.
+    f.screen.ui.global::<crate::Theme>().set_reorder(crate::ReorderControl::Arrows);
+    f.screen.frame();
+    let (x, y) = tool_at(&f, 1, 0, 2);
+    touch(&f, x, y);
+    let sent = saved(&mut f, "edit-reorder-1");
+    assert_eq!(names_of(&sent, 0)[..2], [song(2), song(1)], "Up: one place earlier");
+    // The grip only: where Up and Down were is the slot's own; a tap there selects it and moves nothing.
+    f.screen.ui.global::<crate::Theme>().set_reorder(crate::ReorderControl::Drag);
+    f.screen.frame();
+    let (x, y) = tool_at(&f, 1, 0, 2);
+    touch(&f, x, y);
+    asks_nothing(&mut f, "no arrows with the grip only");
+    let (x, y0) = tool_at(&f, 0, 0, 1);
+    drag(&f, x, y0, tool_at(&f, 3, 0, 1).1);
+    let sent = saved(&mut f, "edit-reorder-1");
+    assert_eq!(names_of(&sent, 0), [song(3), song(1), song(0), song(2)]);
+    // Outside editor mode a reorder moves nothing.
+    button(&f, "Done");
+    state(&f).invoke_reordered(0, 1);
+    asks_nothing(&mut f, "a reorder outside editor mode");
+}
+
+// A finger held on a button shows the profile's press feedback (#963): the overlay (the default) and the tint change its pixels,
+// none leaves them as they were; a release outside it presses nothing.
+#[test]
+fn a_held_button_shows_the_press_feedback_the_profile_asks_for() {
+    use slint::platform::{PointerEventButton, WindowEvent};
+    let mut f = fixture("edit-press");
+    edit_on(&mut f);
+    f.screen.frame();
+    let ui = f.screen.ui.clone_strong();
+    let t = ui.global::<crate::Theme>();
+    let (margin, n) = (t.get_margin(), state(&f).get_editor().row_count() as f32);
+    let cell = (W as f32 - 2. * margin - (n - 1.) * margin) / n;
+    // The editor bar's Add slot (the first stop, on with nothing selected): a fifth of the way in is the button's fill.
+    let (x, y) = (margin + cell / 5., ui.get_content_bottom() - margin - t.get_tall_row() / 2.);
+    let at = |s: &Screen| s.pixels[y as usize * W + x as usize];
+    for (style, changes) in [(crate::TouchFeedback::Overlay, true), (crate::TouchFeedback::Tint, true), (crate::TouchFeedback::None, false)] {
+        t.set_touch_feedback(style);
+        // The pointer over it first: the hover is not the press.
+        let window = ui.window();
+        window.dispatch_event(WindowEvent::PointerMoved { position: slint::LogicalPosition::new(x, y) });
+        f.screen.frame();
+        let before = at(&f.screen);
+        window.dispatch_event(WindowEvent::PointerPressed { position: slint::LogicalPosition::new(x, y), button: PointerEventButton::Left });
+        f.screen.frame();
+        let held = at(&f.screen);
+        window.dispatch_event(WindowEvent::PointerMoved { position: slint::LogicalPosition::new(x, 2.) });
+        window.dispatch_event(WindowEvent::PointerReleased { position: slint::LogicalPosition::new(x, 2.), button: PointerEventButton::Left });
+        f.screen.frame();
+        assert_eq!(held != before, changes, "{style:?}: {before:?} held {held:?}");
+        assert_eq!(at(&f.screen) == before, style == crate::TouchFeedback::None, "{style:?}: the hover gone once released");
+    }
+    asks_nothing(&mut f, "a press released outside the button");
+}

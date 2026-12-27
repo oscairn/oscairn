@@ -684,6 +684,22 @@
               "large"
             ]
           },
+          "touchFeedback": {
+            "description": "What a button, icon or list row shows while a finger or the pointer is down on it (#963): overlay, a translucent layer of the theme's text color over it (absent: this); tint, its own fill a step brighter; none, nothing",
+            "enum": [
+              "overlay",
+              "tint",
+              "none"
+            ]
+          },
+          "reorderControl": {
+            "description": "What a reorderable row (a Setlist slot in editor mode) offers to move it (#962): drag, a grip to drag it to its place; arrows, Up and Down buttons; both. Absent: both, but arrows on a device whose screen is not touch. Move in the editor bar works by buttons, encoders and the dial whatever this says",
+            "enum": [
+              "drag",
+              "arrows",
+              "both"
+            ]
+          },
           "textEntry": {
             "description": "How text is typed on this screen (RFC 0019): keyboard, a typing keyboard is there (absent: this); onScreen, the app puts its own keyboard up when a text field takes focus",
             "enum": [

@@ -2,7 +2,7 @@
 // The list the Chain, Sounds and other list screens share (src/browser.rs): rows on the left (each its name and value;
 // a cursor is a focus border, a value being changed with the dial an accent one), lines about it on the right, read only.
 
-import { Theme, Section, SectionStyle, Button, Cursor, FitText, RowMark, RowStyle } from "theme.slint";
+import { Theme, Section, SectionStyle, Button, Cursor, FitText, RowMark, RowStyle, PressOverlay } from "theme.slint";
 import { KeyStrip, StripState } from "strip.slint";
 import { Loading } from "loading.slint";
 
@@ -126,6 +126,10 @@ export component Row inherits Section {
                 root.drag-move(self.absolute-position.y + self.mouse-y - root.press-y);
             }
         }
+    }
+    PressOverlay {
+        border-radius: Theme.list-radius;
+        pressed: root.armed && !root.dragging;
     }
     // The item's color mark takes room from the text beside it: at the left (and a dot) from the label, at the right
     // from the value, so the two never overlap.

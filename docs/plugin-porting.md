@@ -227,6 +227,12 @@ of delay lines, taps and filters that compiled nodes run.
 | Tables, curves and laws, voicings, constants, filter settings, delay lengths and taps | An algorithm whose loop needs native code of its own to fit the device's time |
 | Topologies that existing compiled nodes run at close to the compiled cost | A model not yet moved to data, so its package and picker need not wait |
 
+**Data-driven model tables (a permanent rule).** Wherever an engine uses lookup tables, voicing curves, filter
+contours or per-kind presets that vary across instruments or makers, put the numbers and tables themselves in the
+plugin's model format, not only a list of named presets compiled in. A named preset may stay as a shorthand that
+overrides the tables, with its choice defaulting to `Model`: the tables the loaded model holds. A new instrument is
+then a new model document, not a new build.
+
 **Measure, on the device.** The budget is the FANTOM-0's: a 128-frame block at 48 kHz is 2.67 ms, for everything that
 plays. Keep a data model's cost as close to the compiled one's as you can, and optimize rather than raise the budget.
 [Effects' measurements](https://github.com/oscairn/effects/blob/main/docs/design-mode-model.md#cost-evidence-fantom-0-2026-12-19)
@@ -1787,7 +1793,9 @@ page:
   A plugin whose models set defaults (a loaded model's) reports them through `Plugin::param_default`, which the
   param info reads, and calls `Host::rescan_params` (from `on_main_thread`, after `Host::request_callback` on the
   audio thread) with `CLAP_PARAM_RESCAN_INFO`, and `CLAP_PARAM_RESCAN_VALUES` when it set values too. The host takes
-  the new default in place, within the parameter's range, and the editor marks what differs from it.
+  the new default in place, within the parameter's range, and the editor marks what differs from it. Reading it waits
+  for a block in progress; a plugin with no `param_default` or `param_hidden` of its own sets
+  `DYNAMIC_PARAM_INFO = false`, and the host's questions are answered from the table without waiting.
 - **Processing** is split at every event: `event` at its own sample (even out of order), `render` for each run of
   samples between two events, with the input copied into the output port of the same index first, so an effect
   works in place. Events in an event space the plugin did not ask for are ignored without splitting the render; `render` is called once

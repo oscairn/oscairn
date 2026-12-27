@@ -420,7 +420,7 @@ pub struct Block<'a> {
     inputs: &'a [clap_sys::audio_buffer::clap_audio_buffer],
     outputs: &'a [clap_sys::audio_buffer::clap_audio_buffer],
     out: Option<&'a clap_output_events>,
-    transport: Option<&'a clap_event_transport>,
+    transport: Option<clap_event_transport>,
     params: &'a Params,
     start: u32,
     end: u32,
@@ -461,7 +461,7 @@ impl<'a> Block<'a> {
         self.params.get(id)
     }
     pub fn transport(&self) -> Option<&clap_event_transport> {
-        self.transport
+        self.transport.as_ref()
     }
     pub fn output_ports(&self) -> usize {
         self.outputs.len()
@@ -1017,13 +1017,16 @@ pub trait Plugin: Sized + Send + 'static {
     /// Apply a parameter event's value with [`Params::set_clamped`] (clamp, then round a stepped value) rather than
     /// [`Params::set`] (round, then clamp).
     const CLAMP_BEFORE_ROUND: bool = false;
+    /// Whether [`Plugin::param_default`] or [`Plugin::param_hidden`] can differ from the table. False: the host's
+    /// parameter info and hints are answered from the table alone, without waiting for a block in progress.
+    const DYNAMIC_PARAM_INFO: bool = true;
 
     /// [main-thread] A new instance with every parameter at its default. Allocate here or in `activate`, never in
     /// `render`.
     fn new(host: Host) -> Self;
-    /// [main-thread] Whether this plugin accepts activation at `rate`.
+    /// [main-thread] Whether this plugin accepts activation at `rate` (by default 1 Hz to 768 kHz).
     fn accepts_rate(rate: f64) -> bool {
-        rate.is_finite() && rate > 0.0
+        (1.0..=768_000.0).contains(&rate)
     }
     /// [main-thread] Size rate-dependent buffers and clear voices and tails: a host activates again at a new rate,
     /// and an instance that has played must sound as a fresh one.

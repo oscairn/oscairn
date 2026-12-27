@@ -22,6 +22,7 @@ use oscairn_plugin::{sys, CLAP_VERSION};
 use std::cell::UnsafeCell;
 use std::ffi::{c_char, c_void, CStr};
 use std::mem::{size_of, MaybeUninit};
+use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::ptr::{from_ref, null, null_mut};
 use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 
@@ -67,8 +68,8 @@ impl Values {
         {
             return;
         }
-        // SAFETY: the size was checked above.
-        let e = unsafe { &*h.cast::<clap_event_param_value>() };
+        // SAFETY: the size was checked above; a host's list need not align its events.
+        let e = unsafe { h.cast::<clap_event_param_value>().read_unaligned() };
         let Some(spec) = params::index(e.param_id).and_then(|i| params::spec(i as u32)) else { return };
         if spec.is_read_only() || !e.value.is_finite() || e.note_id != -1 || e.port_index != -1 || e.channel != -1 || e.key != -1 {
             return;
@@ -366,6 +367,20 @@ unsafe fn this<'a>(p: *const clap_plugin) -> &'a Sequencer {
     unsafe { &*(*p).plugin_data.cast::<Sequencer>() }
 }
 
+/// `f`'s answer, or `fallback` when it panics: a panic must not unwind into the host.
+fn caught<R>(fallback: R, f: impl FnOnce() -> R) -> R {
+    catch_unwind(AssertUnwindSafe(f)).unwrap_or(fallback)
+}
+
+/// Whether `p` is not null and carries its instance.
+///
+/// # Safety
+/// `p` is null or a clap_plugin.
+unsafe fn live(p: *const clap_plugin) -> bool {
+    // SAFETY: the caller's.
+    !p.is_null() && !unsafe { (*p).plugin_data }.is_null()
+}
+
 /// # Safety
 /// As [`this`], in a call CLAP never makes while another that uses the state runs: init, activate, reset and process.
 #[allow(clippy::mut_from_ref)]
@@ -375,6 +390,17 @@ unsafe fn state<'a>(p: *const clap_plugin) -> &'a mut State {
 }
 
 unsafe extern "C" fn init(p: *const clap_plugin) -> bool {
+    // SAFETY: null or the host's plugin.
+    if !unsafe { live(p) } {
+        return false;
+    }
+    // SAFETY: as init_live.
+    caught(false, || unsafe { init_live(p) })
+}
+
+/// # Safety
+/// `p` is a live plugin, in its init.
+unsafe fn init_live(p: *const clap_plugin) -> bool {
     // SAFETY: the host's table, which outlives the plugin; the id is NUL-terminated.
     let registry = unsafe {
         this(p)
@@ -394,12 +420,16 @@ unsafe extern "C" fn init(p: *const clap_plugin) -> bool {
 }
 
 unsafe extern "C" fn destroy(p: *const clap_plugin) {
-    // SAFETY: the box factory_create leaked; the host's last call for it.
-    drop(unsafe { Box::from_raw((*p).plugin_data.cast::<Sequencer>()) });
+    // SAFETY: null or the host's plugin.
+    if unsafe { live(p) } {
+        // SAFETY: the box factory_create leaked; the host's last call for it.
+        caught((), || drop(unsafe { Box::from_raw((*p).plugin_data.cast::<Sequencer>()) }));
+    }
 }
 
 unsafe extern "C" fn activate(p: *const clap_plugin, rate: f64, _min: u32, _max: u32) -> bool {
-    if !rate.is_finite() || rate < 8000.0 {
+    // SAFETY: null or the host's plugin.
+    if !(8000.0..=768_000.0).contains(&rate) || !unsafe { live(p) } {
         return false;
     }
     // SAFETY: CLAP does not process a plugin while activating it.
@@ -417,17 +447,25 @@ unsafe extern "C" fn stop_processing(_: *const clap_plugin) {}
 unsafe extern "C" fn on_main_thread(_: *const clap_plugin) {}
 
 unsafe extern "C" fn reset(p: *const clap_plugin) {
-    // SAFETY: on the audio thread, never during process.
-    unsafe { state(p) }.stop();
+    // SAFETY: null or the host's plugin.
+    if unsafe { live(p) } {
+        // SAFETY: on the audio thread, never during process.
+        caught((), || unsafe { state(p) }.stop());
+    }
 }
 
 unsafe extern "C" fn process(p: *const clap_plugin, block: *const clap_process) -> clap_process_status {
-    // SAFETY: the host's block with its lists and transport, live for this call, on the one audio thread.
-    unsafe {
-        let block = &*block;
-        let mut run = Run { values: &this(p).values, s: state(p), out: block.out_events.as_ref() };
-        run.block(&mut Input::new(block.in_events), block.transport.as_ref(), block.frames_count).unwrap_or(CLAP_PROCESS_CONTINUE)
+    // SAFETY: null or the host's plugin.
+    if block.is_null() || !unsafe { live(p) } {
+        return CLAP_PROCESS_ERROR;
     }
+    // SAFETY: the host's block with its lists and transport, live for this call, on the one audio thread.
+    caught(CLAP_PROCESS_ERROR, || unsafe {
+        let block = &*block;
+        let transport = (!block.transport.is_null()).then(|| block.transport.read_unaligned());
+        let mut run = Run { values: &this(p).values, s: state(p), out: block.out_events.as_ref() };
+        run.block(&mut Input::new(block.in_events), transport.as_ref(), block.frames_count).unwrap_or(CLAP_PROCESS_CONTINUE)
+    })
 }
 
 /// Copies `text` and its NUL into `to`, cut to fit.
@@ -444,7 +482,7 @@ unsafe extern "C" fn note_ports_count(_: *const clap_plugin, input: bool) -> u32
     u32::from(!input)
 }
 unsafe extern "C" fn note_ports_get(_: *const clap_plugin, index: u32, input: bool, info: *mut clap_note_port_info) -> bool {
-    if input || index != 0 {
+    if input || index != 0 || info.is_null() {
         return false;
     }
     // SAFETY: the host's structure to fill; all zero is a valid one.
@@ -463,7 +501,7 @@ unsafe extern "C" fn params_count(_: *const clap_plugin) -> u32 {
     COUNT
 }
 unsafe extern "C" fn params_info(_: *const clap_plugin, index: u32, info: *mut clap_param_info) -> bool {
-    let Some(spec) = params::spec(index) else { return false };
+    let Some(spec) = params::spec(index).filter(|_| !info.is_null()) else { return false };
     // SAFETY: the host's structure to fill; all zero is a valid one.
     let info = unsafe {
         info.write_bytes(0, 1);
@@ -478,6 +516,10 @@ unsafe extern "C" fn params_info(_: *const clap_plugin, index: u32, info: *mut c
     true
 }
 unsafe extern "C" fn params_value(p: *const clap_plugin, id: clap_id, value: *mut f64) -> bool {
+    // SAFETY: null or the host's plugin.
+    if value.is_null() || !unsafe { live(p) } {
+        return false;
+    }
     // SAFETY: our live instance, of which only the atomic values are read, and the host's out value.
     unsafe { this(p).values.get(id).map(|v| value.write(v)).is_some() }
 }
@@ -489,7 +531,7 @@ fn spec_of(id: clap_id) -> Option<params::Spec> {
     params::spec(params::index(id)? as u32)
 }
 unsafe extern "C" fn params_to_text(_: *const clap_plugin, id: clap_id, value: f64, text: *mut c_char, size: u32) -> bool {
-    let Some(spec) = spec_of(id) else { return false };
+    let Some(spec) = spec_of(id).filter(|_| !text.is_null()) else { return false };
     let number = |v: f64| if v.is_nan() { "nan".into() } else { format!("{v:.0}") }; // as C prints it
     let shown = match id {
         params::REQUESTED_PATTERN | params::ACTIVE_PATTERN => if value >= 0.5 { "B" } else { "A" }.into(),
@@ -504,7 +546,7 @@ unsafe extern "C" fn params_to_text(_: *const clap_plugin, id: clap_id, value: f
     true
 }
 unsafe extern "C" fn params_from_text(_: *const clap_plugin, id: clap_id, text: *const c_char, value: *mut f64) -> bool {
-    let Some(spec) = spec_of(id).filter(|s| !s.is_read_only()) else { return false };
+    let Some(spec) = spec_of(id).filter(|s| !s.is_read_only() && !text.is_null() && !value.is_null()) else { return false };
     // SAFETY: the host's NUL-terminated text.
     let bytes = unsafe { CStr::from_ptr(text) }.to_bytes();
     let parsed = if id == params::REQUESTED_PATTERN && matches!(bytes, b"A" | b"B") {
@@ -527,8 +569,11 @@ unsafe extern "C" fn params_from_text(_: *const clap_plugin, id: clap_id, text: 
     true
 }
 unsafe extern "C" fn params_flush(p: *const clap_plugin, input: *const clap_input_events, _: *const clap_output_events) {
-    // SAFETY: our live instance, of which only the atomic values are touched, and the host's list.
-    unsafe { Input::new(input).apply_until(u32::MAX, &this(p).values) };
+    // SAFETY: null or the host's plugin.
+    if unsafe { live(p) } {
+        // SAFETY: our live instance, of which only the atomic values are touched, and the host's list.
+        caught((), || unsafe { Input::new(input).apply_until(u32::MAX, &this(p).values) });
+    }
 }
 static PARAMS: clap_plugin_params = clap_plugin_params {
     count: Some(params_count),
@@ -543,7 +588,7 @@ unsafe extern "C" fn lanes_count(_: *const clap_plugin) -> u32 {
     TRACKS
 }
 unsafe extern "C" fn lanes_get(_: *const clap_plugin, index: u32, info: *mut sys::oscairn_param_target_lane_info) -> bool {
-    if index >= TRACKS {
+    if index >= TRACKS || info.is_null() {
         return false;
     }
     // SAFETY: the host's structure to fill.

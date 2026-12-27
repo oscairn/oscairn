@@ -1323,7 +1323,7 @@ impl BasicSynth {
         v.channel = note.channel;
         v.note_id = note.id;
         v.context = slot as u32;
-        v.velocity = velocity;
+        v.velocity = velocity.clamp(0.0, 1.0);
         v.started = started;
         v.started_at = started_at;
         v.bend = self.channel_bend[channel];
@@ -1653,9 +1653,10 @@ impl BasicSynth {
                 let brightness = patch[0];
                 let pressure = patch[2];
                 levels[ctx] = patch[1];
-                let cutoff = 120.0
+                let cutoff = (120.0
                     + v.level * v.level * 5000.0 * v.velocity * brightness
-                    + v.pressure * pressure * PRESSURE_CUTOFF;
+                    + v.pressure * pressure * PRESSURE_CUTOFF)
+                    .clamp(20.0, rate * 0.49);
                 let g = 1.0 - (-2.0 * PI * cutoff / rate).exp();
                 v.low1 += g * (oscillator - v.low1);
                 v.low2 += g * (v.low1 - v.low2);
@@ -1742,7 +1743,7 @@ impl Plugin for BasicSynth {
         id: c"org.oscairn.basic-synth",
         name: c"Oscairn Basic Synth",
         vendor: c"Oscairn",
-        version: c"0.3.2",
+        version: c"0.3.3",
         description: c"A small polyphonic subtractive synth for tests and demos",
         url: c"https://github.com/oscairn/oscairn",
         features: &[c"instrument", c"synthesizer", c"stereo"],
@@ -1773,6 +1774,7 @@ impl Plugin for BasicSynth {
     const SOUND_SNAPSHOTS: bool = true;
     const RING_OUT: bool = true;
     const SAVES_SOUNDS: bool = true;
+    const DYNAMIC_PARAM_INFO: bool = false;
 
     fn new(_host: Host) -> Self {
         let (contexts, playing) = Contexts::new(CONTEXTS, DEFAULT_PATCH);

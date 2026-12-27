@@ -11,11 +11,11 @@ start)
 stop)
 	printf "Stopping Oscairn: "
 	start-stop-daemon -K -p "$PIDFILE" && rm -f "$PIDFILE"
-	# The engine is its own process, kept by a subshell of the session.
-	killall oscairn-ui oscairn-engine 2>/dev/null
+	# The engine is its own process, kept by a subshell of the session; the compositor starts the UI.
+	killall oscairn-compositor oscairn-ui oscairn-engine 2>/dev/null
 	remaining=5
-	while pidof oscairn-ui oscairn-engine >/dev/null 2>&1; do
-		if [ "$remaining" -eq 0 ]; then echo "FAIL (audio engine or UI still running)"; exit 1; fi
+	while pidof oscairn-compositor oscairn-ui oscairn-engine >/dev/null 2>&1; do
+		if [ "$remaining" -eq 0 ]; then echo "FAIL (audio engine, compositor or UI still running)"; exit 1; fi
 		sleep 1
 		remaining=$((remaining - 1))
 	done

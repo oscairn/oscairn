@@ -762,3 +762,18 @@ fn processing_allocates_nothing() {
     assert_eq!(status, CLAP_PROCESS_CONTINUE);
     assert_eq!(ALLOCATIONS.with(Cell::get), 0);
 }
+
+/// 64 frames of one note at `velocity` with brightness `brightness`, on a fresh instance at `rate`.
+fn one_note(rate: f64, velocity: f64, brightness: f64) -> Vec<Vec<f32>> {
+    let synth = Instance::new(rate, 256);
+    let mut out = outputs();
+    let mut ev = [param_event(0, 0, brightness), note_event(CLAP_EVENT_NOTE_ON, 0, 60, velocity, 0, 1)];
+    assert_eq!(synth.process(&mut out, &mut ev, 64), CLAP_PROCESS_CONTINUE);
+    out
+}
+
+#[test]
+fn velocity_past_full_plays_as_full() {
+    assert_eq!(one_note(48000.0, 5.0, 0.5), one_note(48000.0, 1.0, 0.5));
+    assert_eq!(one_note(48000.0, -1.0, 0.5), one_note(48000.0, 0.0, 0.5));
+}

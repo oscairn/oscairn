@@ -107,6 +107,13 @@ impl Biquad {
         let y = self.b0.mul_add(x, self.z1);
         self.z1 = self.z2 + self.b1.mul_add(x, -(self.a1 * y));
         self.z2 = self.b2.mul_add(x, -(self.a2 * y));
+        // A decayed tail is flushed to zero before it turns subnormal (slow on most CPUs).
+        if self.z1.abs() < 1e-30 {
+            self.z1 = 0.0;
+        }
+        if self.z2.abs() < 1e-30 {
+            self.z2 = 0.0;
+        }
         y
     }
 }
@@ -474,7 +481,7 @@ impl Plugin for Split {
         id: c"org.oscairn.split",
         name: c"Oscairn Split",
         vendor: c"Oscairn",
-        version: c"0.1.1",
+        version: c"0.1.2",
         description: c"Divides stereo sound into left and right, mid and side, or frequency bands",
         url: c"https://github.com/oscairn/oscairn",
         features: &[c"audio-effect", c"utility", c"stereo"],
@@ -483,13 +490,10 @@ impl Plugin for Split {
     const AUDIO_INPUTS: &'static [AudioPort] = &[AudioPort::STEREO];
     const AUDIO_OUTPUTS: &'static [AudioPort] = &[LANE_1, LANE_2, LANE_3, LANE_4];
     const EVENTS_BEFORE_RENDER: bool = true;
+    const DYNAMIC_PARAM_INFO: bool = false;
 
     fn new(_host: Host) -> Self {
         Split { core: Core::new() }
-    }
-
-    fn accepts_rate(rate: f64) -> bool {
-        rate.is_finite() && (1.0..=768000.0).contains(&rate)
     }
 
     fn buffers_ok(&self, block: &Block) -> bool {
@@ -528,12 +532,14 @@ impl Plugin for Split {
         for i in 0..n {
             // The SDK's prefill has copied input port 0 into output port 0 (Lane 1), so Lane 1 holds
             // the input left and right; read both before writing any output, as splitters.cpp does.
+            // A NaN or infinite sample is silence: in the filters it would stay for good.
+            let finite = |x: f32| if x.is_finite() { f64::from(x) } else { 0.0 };
             let left = match block.output(0, 0) {
-                Some(s) => f64::from(s[i]),
+                Some(s) => finite(s[i]),
                 None => return,
             };
             let right = match block.output(0, 1) {
-                Some(s) => f64::from(s[i]),
+                Some(s) => finite(s[i]),
                 None => return,
             };
             let mut a = [0.0f64; LANES];
@@ -585,7 +591,7 @@ impl Plugin for Join {
         id: c"org.oscairn.join",
         name: c"Oscairn Join",
         vendor: c"Oscairn",
-        version: c"0.1.1",
+        version: c"0.1.2",
         description: c"Joins lanes back into stereo: left and right, mid and side, or a sum",
         url: c"https://github.com/oscairn/oscairn",
         features: &[c"audio-effect", c"utility", c"stereo"],
@@ -594,13 +600,10 @@ impl Plugin for Join {
     const AUDIO_INPUTS: &'static [AudioPort] = &[LANE_1, LANE_2, LANE_3, LANE_4];
     const AUDIO_OUTPUTS: &'static [AudioPort] = &[AudioPort::STEREO];
     const EVENTS_BEFORE_RENDER: bool = true;
+    const DYNAMIC_PARAM_INFO: bool = false;
 
     fn new(_host: Host) -> Self {
         Join { core: Core::new() }
-    }
-
-    fn accepts_rate(rate: f64) -> bool {
-        rate.is_finite() && (1.0..=768000.0).contains(&rate)
     }
 
     fn buffers_ok(&self, block: &Block) -> bool {

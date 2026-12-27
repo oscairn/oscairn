@@ -71,6 +71,8 @@ bindings vendored in `core/clap-host/rust/vendor` (clap-sys 0.5.0 and oscairn-cl
   `Err(())` to refuse a value; `Param::text` and `Param::parse` are the defaults. `Plugin::param_default` overrides a
   parameter's default at runtime, and `Plugin::param_hidden` overrides `CLAP_PARAM_IS_HIDDEN` at runtime; call
   `Host::rescan_params(CLAP_PARAM_RESCAN_INFO)` when either changes; a parameter hidden so has no `oscairn.ui` hint.
+  Asking either waits for a block in progress; a plugin that overrides neither sets `DYNAMIC_PARAM_INFO = false`,
+  and its parameter info and hints come from the table alone, without waiting.
 - **The rest of `oscairn.ui`:** `TABS` with `Param::tab` for the editor's own pages and tabs, `Param::icons` for a
   stepped parameter's value icons, `Plugin::seconds` for an envelope time and `Plugin::algorithm` for FM routings.
 - **Ports:** `AUDIO_INPUTS`, `AUDIO_OUTPUTS` (the first of each is the main port), `NOTE_INPUTS`, `NOTE_OUTPUTS`.
@@ -82,9 +84,11 @@ bindings vendored in `core/clap-host/rust/vendor` (clap-sys 0.5.0 and oscairn-cl
   block for the remaining run, possibly with zero frames. Each input port is copied into the output port of the same
   index first (and outputs without an input are zeroed), so an effect works in place on `block.outputs`. MIDI note
   on and off arrive as `Event::NoteOn` and `Event::NoteOff` (note id -1), so a plugin handles notes once in both
-  dialects. `block.note_end` sends a CLAP_EVENT_NOTE_END at `start + at`, capped at the block's frames. `status` returns `Status::Sleep` when nothing sounds:
+  dialects. A note's velocity is clamped to 0 to 1, and a parameter value, modulation amount, note expression or beat
+  tempo that is not finite is dropped (a beat's tempo is also dropped at 0 or below, and held to 1 to 1000 BPM).
+  `block.note_end` sends a CLAP_EVENT_NOTE_END at `start + at`, capped at the block's frames. `status` returns `Status::Sleep` when nothing sounds:
   Oscairn then stops calling the plugin until something comes for it. `CLAMP_BEFORE_ROUND` makes a parameter event clamp a stepped value before rounding it (`Params::set_clamped`), not after. `Plugin::accepts_rate` refuses an activation
-  rate before `activate`; `Plugin::buffers_ok` refuses a block whose audio buffers lack the channels the plugin
+  rate before `activate` (by default any outside 1 Hz to 768 kHz); a saved state longer than 16 MiB is refused unread; `Plugin::buffers_ok` refuses a block whose audio buffers lack the channels the plugin
   needs (CLAP_PROCESS_ERROR, outputs untouched); and `EVENTS_BEFORE_RENDER` delivers every event first, with an
   empty run, then calls `render` once for the whole block (the C++ Split and Join apply a mid-block change to the
   whole block).

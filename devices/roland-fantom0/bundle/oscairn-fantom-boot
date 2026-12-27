@@ -202,6 +202,11 @@ holds() {
 	done
 	[ ! -e "$new/var/oscairn/run/ui.keeper" ] || [ -n "$(named oscairn-ui)" ]
 }
+# Points the link at bundle $1 in one rename. mv -T is not POSIX: without it the old link goes first.
+relink() {
+	ln -sfn "$1" "$current.new" || return 1
+	mv -fT "$current.new" "$current" 2> /dev/null || { [ -e "$current.new" ] && rm -f "$current" && mv -f "$current.new" "$current"; }
+}
 # Starts the bundle in update-next with a start's options, and becomes its script when it holds;
 # returns when there is none or it did not, for this bundle's own start.
 trial() {
@@ -218,7 +223,7 @@ trial() {
 	say "update: trying $next"
 	if ! bounded "$limit" "$new/oscairn-fantom-start" "$@"; then why="it did not start"
 	elif ! holds "${OSCAIRN_TRIAL_SECS:-60}"; then why="it did not keep running"
-	elif ! { echo "$me" > "$boot/update-spare" && ln -sfn "$next" "$current.new" && mv -fT "$current.new" "$current"; }; then why="$current cannot be changed"
+	elif ! { echo "$me" > "$boot/update-spare.new" && sync && mv -f "$boot/update-spare.new" "$boot/update-spare" && relink "$next"; }; then why="$current cannot be changed"
 	else
 		trial_over "ok $next" "$me"
 		rm -f "$boot/attempt"

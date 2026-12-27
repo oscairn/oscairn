@@ -111,6 +111,11 @@ check "an update that runs is kept: started once in this one's place, the link m
 check "what came of it is written, the old bundle named as the spare, no mark left" "[ \"\$(note update-result)\" = 'ok oscairn-2' ] && [ \"\$(note update-spare)\" = oscairn-1 ] && [ -z \"\$(ls '$OSCAIRN_BOOT_DIR' | grep -e next -e trying -e attempt)\" ]"
 power_on
 check "the power-on after it starts it alone" "stays oscairn-2 && ran 'oscairn-2 start --cold,'"
+# A mv without -T (it is not POSIX): the link still moves, and the spare is written whole.
+printf '#!/bin/sh\nfor a; do case "$a" in -*T*) echo "mv: invalid option -- T" >&2; exit 1 ;; esac; done\nexec %s "$@"\n' "$(command -v mv)" > "$t/bin/mv"; chmod +x "$t/bin/mv"
+fresh; power_on
+check "with a mv that has no -T an update is kept the same" "stays oscairn-2 && [ \"\$(link)\" = oscairn-2 ] && [ \"\$(note update-spare)\" = oscairn-1 ] && [ ! -e '$t/oscairn-current.new' ] && [ ! -e '$OSCAIRN_BOOT_DIR/update-spare.new' ]"
+rm "$t/bin/mv"
 gives_up() { # what, why
 	power_on
 	check "$1: stopped, and this bundle started in the same boot" "stays oscairn-1 && ran 'oscairn-2 start --cold,oscairn-2 stop ,oscairn-1 start --cold,' && [ \"\$(link)\" = oscairn-1 ]"

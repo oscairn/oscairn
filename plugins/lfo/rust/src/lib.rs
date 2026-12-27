@@ -30,7 +30,9 @@ use oscairn_plugin::clap_sys::fixedpoint::CLAP_BEATTIME_FACTOR;
 use oscairn_plugin::clap_sys::host::clap_host;
 use oscairn_plugin::clap_sys::id::CLAP_INVALID_ID;
 use oscairn_plugin::clap_sys::plugin::{clap_plugin, clap_plugin_descriptor};
-use oscairn_plugin::clap_sys::process::{clap_process, clap_process_status, CLAP_PROCESS_CONTINUE};
+use oscairn_plugin::clap_sys::process::{
+    clap_process, clap_process_status, CLAP_PROCESS_CONTINUE, CLAP_PROCESS_ERROR,
+};
 use oscairn_plugin::sys;
 use oscairn_plugin::{Param, Params, CLAP_VERSION};
 use std::cell::UnsafeCell;
@@ -387,7 +389,17 @@ unsafe fn plugin_data(p: *const clap_plugin) -> Option<*mut Lfo> {
     }
 }
 
+/// `f`'s answer, or `fallback` when it panics: a panic must not unwind into the host.
+fn caught<R>(fallback: R, f: impl FnOnce() -> R) -> R {
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(f)).unwrap_or(fallback)
+}
+
 unsafe extern "C" fn plugin_init(p: *const clap_plugin) -> bool {
+    // SAFETY: the host's call, passed on.
+    caught(false, || unsafe { init(p) })
+}
+
+unsafe fn init(p: *const clap_plugin) -> bool {
     // SAFETY: p is the host's plugin pointer, valid for this call.
     let Some(s) = (unsafe { plugin_data(p) }) else {
         return false;
@@ -431,7 +443,7 @@ unsafe extern "C" fn plugin_destroy(p: *const clap_plugin) {
     let data = unsafe { (*p).plugin_data };
     if !data.is_null() {
         // SAFETY: as above; Box::from_raw reclaims the allocation made in Lfo::create.
-        drop(unsafe { Box::from_raw(data.cast::<Lfo>()) });
+        caught((), || drop(unsafe { Box::from_raw(data.cast::<Lfo>()) }));
     }
 }
 
@@ -445,17 +457,17 @@ unsafe extern "C" fn plugin_activate(
     let Some(s) = (unsafe { plugin_data(p) }) else {
         return false;
     };
-    // plugins/lfo/lfo.cpp activate: finite rates of at least 8000 Hz only.
-    if !rate.is_finite() || rate < 8000.0 {
+    // plugins/lfo/lfo.cpp activate: rates of at least 8000 Hz only; and no more than 768 kHz.
+    if !(8000.0..=768_000.0).contains(&rate) {
         return false;
     }
     // SAFETY: s is the live Lfo; activate runs on the main thread while no audio block is in progress.
-    unsafe {
+    caught(false, || unsafe {
         (*s).sample_rate = rate;
         let params = &(*s).params;
         (*s).audio.get().as_mut().unwrap().start(params);
-    }
-    true
+        true
+    })
 }
 
 unsafe extern "C" fn plugin_deactivate(_: *const clap_plugin) {}
@@ -472,16 +484,21 @@ unsafe extern "C" fn plugin_reset(p: *const clap_plugin) {
         return;
     };
     // SAFETY: s is the live Lfo; reset runs between blocks, as CLAP specifies.
-    unsafe {
+    caught((), || unsafe {
         let params = &(*s).params;
         (*s).audio.get().as_mut().unwrap().start(params);
-    }
+    });
 }
 
 unsafe extern "C" fn plugin_process(
     p: *const clap_plugin,
     block: *const clap_process,
 ) -> clap_process_status {
+    // SAFETY: the host's call, passed on.
+    caught(CLAP_PROCESS_ERROR, || unsafe { process(p, block) })
+}
+
+unsafe fn process(p: *const clap_plugin, block: *const clap_process) -> clap_process_status {
     // SAFETY: p is the host's plugin pointer and block its process structure, valid for this call.
     let (Some(s), false) = (unsafe { plugin_data(p) }, block.is_null()) else {
         return CLAP_PROCESS_CONTINUE;
@@ -521,12 +538,10 @@ unsafe extern "C" fn plugin_process(
         (t.flags & CLAP_TRANSPORT_IS_PLAYING) != 0
             && (t.flags & CLAP_TRANSPORT_HAS_BEATS_TIMELINE) != 0
     });
-    // plugins/lfo/lfo.cpp process: tempo defaults to 120 unless finite and >= 1.
+    // plugins/lfo/lfo.cpp process: tempo defaults to 120 unless finite and >= 1; and no more than 1000.
     let tempo = match t {
         Some(t)
-            if (t.flags & CLAP_TRANSPORT_HAS_TEMPO) != 0
-                && t.tempo.is_finite()
-                && t.tempo >= 1.0 =>
+            if (t.flags & CLAP_TRANSPORT_HAS_TEMPO) != 0 && (1.0..=1000.0).contains(&t.tempo) =>
         {
             t.tempo
         }
@@ -804,15 +819,17 @@ unsafe extern "C" fn params_flush(
         unsafe { size(input) }
     });
     let Some(get) = input.get else { return };
-    for i in 0..count {
-        // SAFETY: i is below the list's size; get returns the event header or null.
-        let h = unsafe { get(input, i) };
-        if h.is_null() {
-            continue;
+    caught((), || {
+        for i in 0..count {
+            // SAFETY: i is below the list's size; get returns the event header or null.
+            let h = unsafe { get(input, i) };
+            if h.is_null() {
+                continue;
+            }
+            // SAFETY: h is a host event for this call.
+            apply_param(params, unsafe { &*h });
         }
-        // SAFETY: h is a host event for this call.
-        apply_param(params, unsafe { &*h });
-    }
+    });
 }
 
 unsafe extern "C" fn note_ports_count(_: *const clap_plugin, input: bool) -> u32 {
@@ -906,7 +923,7 @@ static DESCRIPTOR: clap_plugin_descriptor = clap_plugin_descriptor {
     url: c"https://github.com/oscairn/oscairn".as_ptr(),
     manual_url: c"".as_ptr(),
     support_url: c"".as_ptr(),
-    version: c"0.1.1".as_ptr(),
+    version: c"0.1.2".as_ptr(),
     description:
         c"A low-frequency oscillator that modulates other plugins' parameters and controls".as_ptr(),
     features: FEATURES.0.as_ptr(),

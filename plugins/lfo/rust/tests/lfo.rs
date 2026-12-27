@@ -457,3 +457,29 @@ fn state_is_only_the_parameter_values() {
     assert_eq!(value(&h, 1), 0.5);
     assert_eq!(value(&h, 5), 0.25);
 }
+
+#[test]
+fn rates_past_768_khz_are_refused() {
+    assert!(Harness::new(&clap_entry, ID, 768_000.0, 64).is_ok());
+    for rate in [768_001.0, 1e12, f64::INFINITY] {
+        assert!(Harness::new(&clap_entry, ID, rate, 64).is_err(), "{rate}");
+    }
+}
+
+#[test]
+fn a_tempo_past_1000_bpm_is_taken_as_none() {
+    // Synced: a tempo out of range runs at the default 120 BPM, as no tempo does.
+    let values = |tempo: f64| {
+        let mut h = OutputHost::new(&clap_entry, 48000.0, 64);
+        let tr = transport(true, tempo, 0);
+        (0..8)
+            .flat_map(|_| {
+                h.process(64, &[param(0, 2, 1.0), param(0, 3, 7.0)], Some(&tr));
+                h.last_events().into_iter().map(|e| e.value.to_bits())
+            })
+            .collect::<Vec<_>>()
+    };
+    assert!(!values(120.0).is_empty());
+    assert_eq!(values(5000.0), values(120.0));
+    assert_ne!(values(1000.0), values(120.0));
+}

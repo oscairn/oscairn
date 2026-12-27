@@ -6,17 +6,17 @@ for build commands and the contracts for a new plugin.
 
 | Plugin | Source | Demonstrates |
 | --- | --- | --- |
-| Basic Synth | [basic_synth.cpp](basic-synth/basic_synth.cpp) | Polyphonic instrument, sample-timed parameters/expression, native sound contexts, channel parts and per-voice output buses, pitch bend and the mod wheel, `oscairn.ui` hints with roles |
+| Basic Synth | [lib.rs](basic-synth/rust/src/lib.rs), in Rust on the [SDK](../sdk/rust/README.md) | Polyphonic instrument, sample-timed parameters/expression, native sound contexts, channel parts and per-voice output buses, pitch bend and the mod wheel, `oscairn.ui` hints with roles |
 | Step Sequencer | [lib.rs](step-sequencer/rust/src/lib.rs), in Rust | Note-only source, transport timing, editable steps and parameter-lock lanes |
-| LFO | [lfo.cpp](lfo/lfo.cpp) | A modulator with no sound: a MODULATE param-target lane to parameters and controls, free or transport-synced rate, `oscairn.ui` hints |
+| LFO | [lib.rs](lfo/rust/src/lib.rs), in Rust | A modulator with no sound: a MODULATE param-target lane to parameters and controls, free or transport-synced rate, `oscairn.ui` hints |
 | Motion Sequencer | [lib.rs](motion-sequencer/src/lib.rs) | One lane of a motion sequence, in Rust on the [SDK](../sdk/rust/README.md): a SET param-target lane to parameters and controls, at the tempo or free, starting with the notes |
 | Envelope Follower | [lib.rs](envelope-follower/src/lib.rs) | An effect that passes its sound unchanged, in Rust on the [SDK](../sdk/rust/README.md): how loud it is on a SET param-target lane to parameters and controls |
 | Test Sampler | [test_sampler.cpp](../core/engine/tests/test_sampler.cpp), built for the tests, not installed or bundled | A stand-in for the Oscairn Sampler (its own repository): one WAV per sound named by an SFZ-shaped patch, resolved through the asset store, held in memory and played from its start, with the library, folder and file saved in its state |
 | Test Delay | [test_delay.cpp](../core/engine/tests/test_delay.cpp), built for the tests, not installed or bundled | A stand-in for Oscairn Delay (`org.oscairn.delay`, shipped from oscairn/effects): independent native effect contexts, parameter/state APIs, tails and tempo glide, a `mix` role |
-| Split / Join | [splitters.cpp](splitters/splitters.cpp) | The nodes at either end of a part's left/right, mid/side and band lanes (RFC 0011 step 3): two plugins in one bundle, fixed ports, the mode a parameter; Linkwitz-Riley crossovers whose bands sum flat |
-| Transpose / MIDI Delay | [midi_effect.cpp](midi-effects/midi_effect.cpp), [behavior](midi-effects/README.md) | Held-note mapping, pressure/sustain, bounded sample-timed event queues and portable state |
+| Split / Join | [lib.rs](splitters/rust/src/lib.rs), in Rust on the [SDK](../sdk/rust/README.md) | The nodes at either end of a part's left/right, mid/side and band lanes (RFC 0011 step 3): two plugins in one bundle, fixed ports, the mode a parameter; Linkwitz-Riley crossovers whose bands sum flat |
+| Transpose / MIDI Delay | [lib.rs](midi-effects/rust/src/lib.rs), in Rust, [behavior](midi-effects/README.md) | Held-note mapping, pressure/sustain, bounded sample-timed event queues and portable state |
 
-Split / Join 0.1.1 fuses the crossover biquad's multiply-adds (`std::fma`) so every compiler and CPU matches the Rust build, and computes the mode index before indexing the names so GCC 13.3's Join mode texts are right.
+Split / Join 0.1.1 fuses the crossover biquad's multiply-adds (`std::fma`) so every compiler and CPU matches the Rust build, and computes the mode index before indexing the names so GCC 13.3's Join mode texts are right. Split / Join 0.1.2 takes a non-finite input sample as silence and flushes a decayed filter tail to zero.
 
 [Modular](modular/README.md), chillbeast's patchable grid synth, is no longer built or bundled here: it is moving to a repository
 of its own (#441), and its source stays in `modular/` until then.
@@ -31,7 +31,7 @@ part of the MIT plugin SDK beside the extension headers.
 
 ## Basic Synth sounds
 
-One instance shares 16 voices across up to eight prepared sound contexts (including
+One instance shares 128 voices across up to eight prepared sound contexts (including
 Default) and 16 MIDI channel assignments. Each context owns all fourteen parameters;
 held voices retain their context when new notes switch to another sound. Oscillator
 and sine pitch-LFO phases are per voice and restart at note-on.
@@ -94,7 +94,7 @@ normal audio routes. This preserves serial dependency ordering even when sibling
 an engine. `effects.resources` reports memory/capacity and whether history remains.
 See [RFC 0007](../docs/rfcs/0007-effect-contexts.md) for retirement and measurements.
 
-## Step Sequencer 0.2.1
+## Step Sequencer 0.2.2
 
 Two tracks and A/B patterns share transport; each pattern has a 1–16-step length per track.
 Tracks have separate MIDI channels and mutes. Track 2 defaults muted, channels default to
@@ -141,7 +141,7 @@ channel-specific sound/mapping selection. Audible acceptance is tracked separate
 
 ## LFO
 
-`org.oscairn.lfo` (`oscairn-lfo.clap`, 0.1.1) has no audio output and no sound: it sends on one
+`org.oscairn.lfo` (`oscairn-lfo.clap`, 0.1.2) has no audio output and no sound: it sends on one
 param-target lane, **LFO** (lane 0, [RFC 0002](../docs/rfcs/0002-param-target.md)), which the
 user maps to a parameter or makes a control's source ([RFC 0011](../docs/rfcs/0011-performance-ui-and-editors.md#the-control-tree)).
 In a part's chain it lets the part's notes and sound by, wherever it stands, and a control of the part may move the part's
@@ -191,7 +191,7 @@ Its limits at high rates:
 
 ## Motion Sequencer
 
-`org.oscairn.motion-sequencer` (`oscairn-motion-sequencer.clap`, 0.1.1) has no audio output and no
+`org.oscairn.motion-sequencer` (`oscairn-motion-sequencer.clap`, 0.1.2) has no audio output and no
 sound. One instance is one lane of a motion sequence: 1 to 16 steps, each a value and a curve
 through it, sent on one param-target lane, **Motion** (lane 0, [RFC 0002](../docs/rfcs/0002-param-target.md)),
 which the user maps to a parameter or makes a control's source
@@ -243,7 +243,7 @@ and fades by steps here, not by time.
 
 ## Envelope Follower
 
-`org.oscairn.envelope-follower` (`oscairn-envelope-follower.clap`, 0.1.0) is a stereo effect that passes
+`org.oscairn.envelope-follower` (`oscairn-envelope-follower.clap`, 0.1.1) is a stereo effect that passes
 its sound unchanged and says how loud it is on one param-target lane, **Envelope** (lane 0,
 [RFC 0002](../docs/rfcs/0002-param-target.md)), which the user maps to a parameter or makes a control's
 source ([RFC 0011](../docs/rfcs/0011-performance-ui-and-editors.md#the-control-tree)).

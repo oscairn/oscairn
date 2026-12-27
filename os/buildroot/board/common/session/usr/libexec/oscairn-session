@@ -179,6 +179,8 @@ keep_engine &
 # Stopped (/etc/init.d/S95oscairn), its engine's keeper goes too, or it would start the engine again.
 keeper=$!
 trap 'kill $keeper 2>/dev/null; exit 0' TERM
+# A sleep the trap does not wait for: the shell runs a trap only between commands, and wait is one it leaves.
+nap() { sleep "$1" & wait $!; }
 
 # The Rust UI on the display, against the engine's socket, which it waits for: started by the
 # compositor, which has the display, touch and keys, and whose socket for apps is
@@ -202,7 +204,7 @@ while true; do
 	OSCAIRN_CGROUP=$ui_cgroup "$@" >> "$sink" 2>&1 &
 	pid=$!
 	read_log oscairn-ui shell $pid
-	sleep 5
+	nap 5
 	kill -0 "$pid" 2>/dev/null && say "Rust UI running (pid $pid)" && grep "oscairn" /var/log/oscairn-ui.log | tail -n 1 > /dev/console
 	wait "$pid"
 	status=$?
@@ -214,5 +216,5 @@ while true; do
 		say "the compositor could show nothing: the UI straight on the display"
 	fi
 	tail -n 5 /var/log/oscairn-ui.log > /dev/console
-	sleep 2
+	nap 2
 done

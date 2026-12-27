@@ -10,6 +10,7 @@
 // so output depends slightly on where blocks and events fall (fix to be offered upstream).
 #include "prefix.h"
 #include <clap/clap.h>
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
@@ -49,10 +50,13 @@ namespace
         bool sustain = false;
     };
     Modular& self(const clap_plugin_t* p) { return *static_cast<Modular*>(p->plugin_data); }
+    // The host's event, if it is at least as big as the struct its type names.
+    template<typename T> const T* as(const clap_event_header_t* h) { return h->size >= sizeof(T) ? reinterpret_cast<const T*>(h) : nullptr; }
+    float unit(double v) { return float(std::clamp(v, 0.0, 1.0)); }
 
     void apply(Modular& s, const clap_event_header_t* h)
     {
-        if(h->space_id != CLAP_CORE_EVENT_SPACE_ID) return;
+        if(!h || h->space_id != CLAP_CORE_EVENT_SPACE_ID) return;
         auto& e = *s.engine;
         auto off = [&](int key) {
             if(key < 0 || key > 127) return;
@@ -63,33 +67,40 @@ namespace
         {
         case CLAP_EVENT_NOTE_ON:
         {
-            const auto& n = *reinterpret_cast<const clap_event_note_t*>(h);
-            if(n.key >= 0 && n.key < 128) { s.sustained[(size_t)n.key] = false; e.noteOn(n.key, float(n.velocity)); }
+            const auto* n = as<clap_event_note_t>(h);
+            if(n && n->key >= 0 && n->key < 128 && std::isfinite(n->velocity)) { s.sustained[(size_t)n->key] = false; e.noteOn(n->key, unit(n->velocity)); }
             break;
         }
-        case CLAP_EVENT_NOTE_OFF: off(reinterpret_cast<const clap_event_note_t*>(h)->key); break;
+        case CLAP_EVENT_NOTE_OFF: if(const auto* n = as<clap_event_note_t>(h)) off(n->key); break;
         case CLAP_EVENT_NOTE_CHOKE:
         {
-            const auto key = reinterpret_cast<const clap_event_note_t*>(h)->key;
+            const auto* n = as<clap_event_note_t>(h);
+            if(!n) break;
+            const auto key = n->key;
             if(key < 0) { e.allNotesOff(); s.sustained.fill(false); }
             else if(key < 128) { s.sustained[(size_t)key] = false; e.noteOff(key); }
             break;
         }
         case CLAP_EVENT_NOTE_EXPRESSION:
         {
-            const auto& x = *reinterpret_cast<const clap_event_note_expression_t*>(h);
-            if(x.expression_id != CLAP_NOTE_EXPRESSION_PRESSURE) break;
-            if(x.key >= 0 && x.key < 128) e.aftertouch(x.key, float(x.value));
-            else e.channelPressure(float(x.value));
+            const auto* x = as<clap_event_note_expression_t>(h);
+            if(!x || x->expression_id != CLAP_NOTE_EXPRESSION_PRESSURE || !std::isfinite(x->value)) break;
+            if(x->key >= 0 && x->key < 128) e.aftertouch(x->key, unit(x->value));
+            else e.channelPressure(unit(x->value));
             break;
         }
         case CLAP_EVENT_PARAM_VALUE:
         {
-            const auto& v = *reinterpret_cast<const clap_event_param_value_t*>(h);
-            if(v.param_id < s.info.size()) { s.values[v.param_id].store(v.value); e.setParam(int(v.param_id), float(v.value)); }
-            else if(v.param_id == presetParam)
+            const auto* v = as<clap_event_param_value_t>(h);
+            if(!v || !std::isfinite(v->value)) break;
+            if(v->param_id < s.info.size())
             {
-                const int index = juce::jlimit(0, s.presetNames.size() - 1, int(std::lround(v.value)));
+                const double x = std::clamp(v->value, s.info[v->param_id].minValue, s.info[v->param_id].maxValue);
+                s.values[v->param_id].store(x); e.setParam(int(v->param_id), float(x));
+            }
+            else if(v->param_id == presetParam)
+            {
+                const int index = juce::jlimit(0, std::max(0, s.presetNames.size() - 1), int(std::lround(std::clamp(v->value, 0.0, 1e6))));
                 s.preset.store(index); s.pendingPreset.store(index);
                 if(s.host && s.host->request_callback) s.host->request_callback(s.host); // patches change on the main thread
             }
@@ -97,8 +108,9 @@ namespace
         }
         case CLAP_EVENT_MIDI:
         {
-            const auto& m = *reinterpret_cast<const clap_event_midi_t*>(h);
-            const int status = m.data[0] & 0xf0, a = m.data[1] & 0x7f, b = m.data[2] & 0x7f;
+            const auto* m = as<clap_event_midi_t>(h);
+            if(!m) break;
+            const int status = m->data[0] & 0xf0, a = m->data[1] & 0x7f, b = m->data[2] & 0x7f;
             if(status == 0x90 && b > 0) { s.sustained[(size_t)a] = false; e.noteOn(a, b / 127.f); }
             else if(status == 0x80 || status == 0x90) off(a);
             else if(status == 0xa0) e.aftertouch(a, b / 127.f);
@@ -120,9 +132,11 @@ namespace
     clap_process_status process(const clap_plugin_t* p, const clap_process_t* b)
     {
         auto& s = self(p);
-        if(b->audio_outputs_count < 1 || b->audio_outputs[0].channel_count < 2) return CLAP_PROCESS_ERROR;
+        if(b->audio_outputs_count < 1 || !b->audio_outputs || b->audio_outputs[0].channel_count < 2 || !b->audio_outputs[0].data32
+           || !b->audio_outputs[0].data32[0] || !b->audio_outputs[0].data32[1]) return CLAP_PROCESS_ERROR;
         float* const out[]{b->audio_outputs[0].data32[0], b->audio_outputs[0].data32[1]};
-        if(b->transport && (b->transport->flags & CLAP_TRANSPORT_HAS_TEMPO)) s.engine->setTempo(b->transport->tempo);
+        if(b->transport && (b->transport->flags & CLAP_TRANSPORT_HAS_TEMPO) && std::isfinite(b->transport->tempo) && b->transport->tempo > 0)
+            s.engine->setTempo(std::clamp(b->transport->tempo, 1.0, 1000.0));
         const uint32_t frames = b->frames_count, count = b->in_events ? b->in_events->size(b->in_events) : 0;
         uint32_t done = 0;
         auto render = [&](uint32_t until) {
@@ -134,6 +148,7 @@ namespace
         for(uint32_t i = 0; i < count; ++i)
         {
             const auto* h = b->in_events->get(b->in_events, i);
+            if(!h) continue;
             render(std::min(h->time, frames));
             apply(s, h);
         }
@@ -231,11 +246,12 @@ namespace
         },
         [](const clap_plugin_t* p, const clap_istream_t* stream) -> bool {
             auto& s = self(p);
+            if(!stream || !stream->read) return false;
             std::string bytes; char buffer[4096];
             for(;;)
             {
                 const auto n = stream->read(stream, buffer, sizeof buffer);
-                if(n < 0 || bytes.size() + size_t(n) > (8u << 20)) return false;
+                if(n < 0 || n > int64_t(sizeof buffer) || bytes.size() + size_t(n) > (8u << 20)) return false;
                 if(n == 0) break;
                 bytes.append(buffer, size_t(n));
             }
@@ -247,10 +263,14 @@ namespace
             juce::StringArray xml(lines); xml.removeRange(0, 2);
             auto patch = juce::ValueTree::fromXml(xml.joinIntoString("\n"));
             if(!patch.hasType(mt::modular::PatchIDs::MODULAR_PATCH)) return false;
-            for(size_t i = 0; i < s.values.size(); ++i)
+            for(size_t i = 0; i < s.values.size(); ++i) // all checked before any is applied
             {
                 const double v = numbers[int(i)].getDoubleValue();
                 if(!std::isfinite(v) || v < s.info[i].minValue || v > s.info[i].maxValue) return false;
+            }
+            for(size_t i = 0; i < s.values.size(); ++i)
+            {
+                const double v = numbers[int(i)].getDoubleValue();
                 s.values[i].store(v); s.engine->setParam(int(i), float(v));
             }
             s.preset.store(juce::jlimit(0, std::max(0, s.presetNames.size() - 1), numbers[int(s.values.size())].getIntValue()));

@@ -505,13 +505,13 @@ unsafe fn silence(outputs: &[clap_audio_buffer], frames: usize) {
     }
 }
 
-/// The whole event T that `h` heads, or None when its size says it is not one.
+/// A copy of the whole event T that `h` heads, or None when its size says it is not one.
 ///
 /// # Safety
-/// `h` heads `size` bytes of an event of T's type, if they are enough for a T.
-unsafe fn whole<T>(h: &clap_event_header) -> Option<&T> {
-    // SAFETY: the caller's; the size is checked, and CLAP events are aligned for their type.
-    (h.size as usize >= std::mem::size_of::<T>()).then(|| unsafe { &*std::ptr::from_ref(h).cast::<T>() })
+/// `h` heads `size` bytes of an event of T's type, if they are enough for a T; T is plain C data (no Drop).
+unsafe fn whole<T>(h: &clap_event_header) -> Option<T> {
+    // SAFETY: the caller's; the size is checked. A host's event list need not align its events for T.
+    (h.size as usize >= std::mem::size_of::<T>()).then(|| unsafe { std::ptr::from_ref(h).cast::<T>().read_unaligned() })
 }
 
 /// Hands the plugin one event of a block or a flush. A space the plugin did not ask for is ignored, as is an event the
@@ -544,7 +544,9 @@ unsafe fn deliver<'a, P: Plugin>(s: &Instance<P>, plugin: &mut P, h: &'a clap_ev
         let beside = s.beside.get();
         if beside.is_some_and(|b| b.beat == Some(h.space_id)) && h.type_ == sys::OSCAIRN_EVENT_BEAT as u16 {
             // SAFETY: as above.
-            unsafe { whole::<sys::oscairn_event_beat>(h) }.map(|e| Event::Beat { beats: e.beats, tempo: e.tempo })
+            unsafe { whole::<sys::oscairn_event_beat>(h) }
+                .filter(|e| e.tempo.is_finite() && e.tempo > 0.0)
+                .map(|e| Event::Beat { beats: e.beats, tempo: e.tempo.clamp(1.0, 1000.0) })
         } else if beside.is_some_and(|b| b.harmony == Some(h.space_id)) && h.type_ == sys::OSCAIRN_EVENT_HARMONY as u16 {
             // SAFETY: as above.
             unsafe { whole::<sys::oscairn_event_harmony>(h) }.map(|e| Event::Harmony(e.harmony.into()))
@@ -564,7 +566,7 @@ unsafe fn deliver<'a, P: Plugin>(s: &Instance<P>, plugin: &mut P, h: &'a clap_ev
 /// `h` heads a whole event of its `size`.
 pub(crate) unsafe fn decode(h: &clap_event_header, params: &Params, clamp_first: bool) -> Option<Event> {
     // SAFETY: the caller's, and the T each type of event is (CLAP).
-    fn get<T>(h: &clap_event_header) -> Option<&T> {
+    fn get<T>(h: &clap_event_header) -> Option<T> {
         // SAFETY: as above.
         unsafe { whole(h) }
     }
@@ -578,8 +580,8 @@ pub(crate) unsafe fn decode(h: &clap_event_header, params: &Params, clamp_first:
             let n = note(e.note_id, e.port_index, e.channel, e.key);
             match h.type_ {
                 CLAP_EVENT_NOTE_ON if !e.velocity.is_finite() => return None,
-                CLAP_EVENT_NOTE_ON => Event::NoteOn { note: n, velocity: e.velocity },
-                CLAP_EVENT_NOTE_OFF => Event::NoteOff { note: n, velocity: if e.velocity.is_finite() { e.velocity } else { 0.0 } },
+                CLAP_EVENT_NOTE_ON => Event::NoteOn { note: n, velocity: e.velocity.clamp(0.0, 1.0) },
+                CLAP_EVENT_NOTE_OFF => Event::NoteOff { note: n, velocity: if e.velocity.is_finite() { e.velocity.clamp(0.0, 1.0) } else { 0.0 } },
                 _ => Event::Choke(n),
             }
         }
@@ -589,16 +591,16 @@ pub(crate) unsafe fn decode(h: &clap_event_header, params: &Params, clamp_first:
             Event::Expression { note: note(e.note_id, e.port_index, e.channel, e.key), kind: e.expression_id, value: e.value }
         }
         CLAP_EVENT_PARAM_VALUE => {
-            let e = get::<clap_event_param_value>(h)?;
+            let e = get::<clap_event_param_value>(h).filter(|e| e.value.is_finite())?;
             let n = note(e.note_id, e.port_index, e.channel, e.key);
             let mut value = e.value;
-            if n == Note::ANY && value.is_finite() && (if clamp_first { params.set_clamped(e.param_id, value) } else { params.set(e.param_id, value) }) {
+            if n == Note::ANY && (if clamp_first { params.set_clamped(e.param_id, value) } else { params.set(e.param_id, value) }) {
                 value = params.get(e.param_id);
             }
             Event::Param { id: e.param_id, value, note: n }
         }
         CLAP_EVENT_PARAM_MOD => {
-            let e = get::<clap_event_param_mod>(h)?;
+            let e = get::<clap_event_param_mod>(h).filter(|e| e.amount.is_finite())?;
             Event::Modulation { id: e.param_id, amount: e.amount, note: note(e.note_id, e.port_index, e.channel, e.key) }
         }
         CLAP_EVENT_MIDI => {
@@ -661,7 +663,7 @@ unsafe extern "C" fn process<P: Plugin>(p: *const clap_plugin, pr: *const clap_p
         // SAFETY: the host's lists for this call.
         let (events, out) = unsafe { (Events::new(pr.in_events), pr.out_events.as_ref()) };
         // SAFETY: the host's transport for this block, or null.
-        let transport = unsafe { pr.transport.as_ref() };
+        let transport = (!pr.transport.is_null()).then(|| unsafe { pr.transport.read_unaligned() });
         let mut block = Block {
             inputs,
             outputs,
@@ -870,17 +872,21 @@ unsafe extern "C" fn params_info<P: Plugin>(plugin: *const clap_plugin, index: u
     // SAFETY: as init.
     let s = unsafe { Instance::<P>::of(plugin) };
     // A loaded model's default and runtime hidden flag, else the table's (main thread: waits for a block in progress).
-    let (default, flags) = s.guarded((p.default, p.flags), || {
-        let g = s.lock();
-        let Some(plugin) = g.plugin.as_ref() else { return (p.default, p.flags) };
-        let default = plugin.param_default(p.id).map_or(p.default, |d| p.clamp(d));
-        let flags = match plugin.param_hidden(p.id) {
-            Some(true) => p.flags | CLAP_PARAM_IS_HIDDEN,
-            Some(false) => p.flags & !CLAP_PARAM_IS_HIDDEN,
-            None => p.flags,
-        };
-        (default, flags)
-    });
+    let (default, flags) = if !P::DYNAMIC_PARAM_INFO {
+        (p.default, p.flags)
+    } else {
+        s.guarded((p.default, p.flags), || {
+            let g = s.lock();
+            let Some(plugin) = g.plugin.as_ref() else { return (p.default, p.flags) };
+            let default = plugin.param_default(p.id).map_or(p.default, |d| p.clamp(d));
+            let flags = match plugin.param_hidden(p.id) {
+                Some(true) => p.flags | CLAP_PARAM_IS_HIDDEN,
+                Some(false) => p.flags & !CLAP_PARAM_IS_HIDDEN,
+                None => p.flags,
+            };
+            (default, flags)
+        })
+    };
     // SAFETY: the host's structure to fill.
     let info = unsafe { &mut *info };
     info.id = p.id;
@@ -995,7 +1001,10 @@ unsafe fn write_all(stream: *const clap_ostream, mut bytes: &[u8]) -> bool {
     true
 }
 
-/// Reads the whole stream; None when the host's stream fails.
+/// The most a state may hold; a longer stream is refused, not read into memory.
+const MAX_STATE_BYTES: usize = 16 << 20;
+
+/// Reads the whole stream; None when the host's stream fails or holds more than `MAX_STATE_BYTES`.
 ///
 /// # Safety
 /// `stream` is the host's stream for this call.
@@ -1010,6 +1019,7 @@ unsafe fn read_all(stream: *const clap_istream) -> Option<Vec<u8>> {
         match n {
             0 => return Some(bytes),
             n if n < 0 => return None,
+            n if bytes.len() + (n as usize).min(chunk.len()) > MAX_STATE_BYTES => return None,
             n => bytes.extend_from_slice(&chunk[..(n as usize).min(chunk.len())]),
         }
     }
@@ -1037,8 +1047,10 @@ unsafe extern "C" fn state_save<P: Plugin>(p: *const clap_plugin, stream: *const
 }
 
 unsafe extern "C" fn state_load<P: Plugin>(p: *const clap_plugin, stream: *const clap_istream) -> bool {
-    // SAFETY: as init; the host's stream.
-    let (s, bytes) = unsafe { (Instance::<P>::of(p), read_all(stream)) };
+    // SAFETY: as init.
+    let s = unsafe { Instance::<P>::of(p) };
+    // SAFETY: the host's stream.
+    let bytes = s.guarded(None, || unsafe { read_all(stream) });
     let Some(bytes) = bytes else { return false };
     let read = |plugin: &mut P| match state::read(&bytes) {
         Ok(Some(saved)) if saved.version > P::STATE_VERSION => {
@@ -1138,7 +1150,7 @@ unsafe extern "C" fn ui_param_hint<P: Plugin>(plugin: *const clap_plugin, id: cl
     // SAFETY: as init.
     let s = unsafe { Instance::<P>::of(plugin) };
     // One the plugin hides now has no place in the editor; asked with the parameters' info, as param_hidden is.
-    if s.guarded(false, || s.lock().plugin.as_ref().is_some_and(|plugin| plugin.param_hidden(id) == Some(true))) {
+    if P::DYNAMIC_PARAM_INFO && s.guarded(false, || s.lock().plugin.as_ref().is_some_and(|plugin| plugin.param_hidden(id) == Some(true))) {
         return false;
     }
     let h = p.hint;
@@ -1590,6 +1602,7 @@ unsafe extern "C" fn budget_importance<P: Plugin>(p: *const clap_plugin, out: *m
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::Param;
 
     #[test]
     fn prefill_skips_a_zero_frame_block() {
@@ -1672,6 +1685,10 @@ mod tests {
         assert!(!Bare::accepts_rate(0.0));
         assert!(!Bare::accepts_rate(-48000.0));
         assert!(!Bare::accepts_rate(-0.0));
+        assert!(Bare::accepts_rate(768_000.0));
+        assert!(!Bare::accepts_rate(0.5));
+        assert!(!Bare::accepts_rate(768_001.0));
+        assert!(!Bare::accepts_rate(1e300));
     }
 
     fn note_header(type_: u16) -> clap_event_note {
@@ -1752,5 +1769,138 @@ mod tests {
         // SAFETY: as above.
         let result = unsafe { decode(&e.header, &params, false) };
         assert!(matches!(result, Some(Event::Expression { value, .. }) if value == 1.0));
+    }
+
+    #[test]
+    fn note_velocity_is_clamped_to_the_unit_range() {
+        let params = Params::new(&[]);
+        for (type_, given, want) in
+            [(CLAP_EVENT_NOTE_ON, 2.0, 1.0), (CLAP_EVENT_NOTE_ON, -0.5, 0.0), (CLAP_EVENT_NOTE_OFF, 7.0, 1.0), (CLAP_EVENT_NOTE_OFF, -1.0, 0.0)]
+        {
+            let mut e = note_header(type_);
+            e.velocity = given;
+            // SAFETY: a stack-local event of the right size and type.
+            let velocity = match unsafe { decode(&e.header, &params, false) } {
+                Some(Event::NoteOn { velocity, .. } | Event::NoteOff { velocity, .. }) => velocity,
+                other => panic!("{other:?}"),
+            };
+            assert_eq!(velocity, want, "velocity {given}");
+        }
+    }
+
+    #[test]
+    fn non_finite_param_values_and_modulations_are_dropped() {
+        static TABLE: [Param; 1] = [Param::new(3, "P", 0.0, 1.0, 0.25)];
+        let params = Params::new(&TABLE);
+        let header = |type_, size| clap_event_header { size: size as u32, time: 0, space_id: CLAP_CORE_EVENT_SPACE_ID, type_, flags: 0 };
+        for bad in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+            for key in [-1, 60] {
+                let e = clap_event_param_value {
+                    header: header(CLAP_EVENT_PARAM_VALUE, std::mem::size_of::<clap_event_param_value>()),
+                    param_id: 3,
+                    cookie: null_mut(),
+                    note_id: -1,
+                    port_index: -1,
+                    channel: -1,
+                    key,
+                    value: bad,
+                };
+                // SAFETY: a stack-local event of the right size and type.
+                assert!(unsafe { decode(&e.header, &params, false) }.is_none(), "value {bad} for key {key}");
+                let m = clap_event_param_mod {
+                    header: header(CLAP_EVENT_PARAM_MOD, std::mem::size_of::<clap_event_param_mod>()),
+                    param_id: 3,
+                    cookie: null_mut(),
+                    note_id: -1,
+                    port_index: -1,
+                    channel: -1,
+                    key,
+                    amount: bad,
+                };
+                // SAFETY: as above.
+                assert!(unsafe { decode(&m.header, &params, false) }.is_none(), "modulation {bad} for key {key}");
+            }
+        }
+        assert_eq!(params.get(3), 0.25, "the stored value is untouched");
+    }
+
+    #[test]
+    fn an_unaligned_event_is_read() {
+        let mut e = note_header(CLAP_EVENT_NOTE_ON);
+        e.velocity = 0.5;
+        let size = std::mem::size_of::<clap_event_note>();
+        let mut buffer = vec![0u8; size + 16];
+        // Aligned for the header (u32), not for the event's f64 velocity.
+        let at = (1..16).map(|i| (i, buffer.as_ptr() as usize + i)).find(|(_, a)| a.is_multiple_of(4) && !a.is_multiple_of(8)).unwrap().0;
+        // SAFETY: the buffer holds size bytes from at.
+        unsafe { std::ptr::copy_nonoverlapping(std::ptr::from_ref(&e).cast::<u8>(), buffer.as_mut_ptr().add(at), size) };
+        // SAFETY: the copied event, its header aligned for itself.
+        let header = unsafe { &*buffer.as_ptr().add(at).cast::<clap_event_header>() };
+        // SAFETY: as above.
+        let result = unsafe { decode(header, &Params::new(&[]), false) };
+        assert!(matches!(result, Some(Event::NoteOn { velocity, .. }) if velocity == 0.5));
+    }
+
+    #[test]
+    fn a_state_longer_than_the_cap_is_refused() {
+        /// A stream of `ctx`'s count of bytes.
+        unsafe extern "C" fn bytes(s: *const clap_istream, buffer: *mut c_void, size: u64) -> i64 {
+            // SAFETY: the test's stream, its ctx a live Cell.
+            let left = unsafe { &*(*s).ctx.cast::<std::cell::Cell<usize>>() };
+            let n = left.get().min(size as usize);
+            left.set(left.get() - n);
+            // SAFETY: the reader's buffer of `size` bytes.
+            unsafe { std::ptr::write_bytes(buffer.cast::<u8>(), 7, n) };
+            n as i64
+        }
+        for (given, kept) in [(MAX_STATE_BYTES, true), (MAX_STATE_BYTES + 1, false)] {
+            let left = std::cell::Cell::new(given);
+            let stream = clap_istream { ctx: std::ptr::from_ref(&left).cast_mut().cast(), read: Some(bytes) };
+            // SAFETY: a live stream.
+            assert_eq!(unsafe { read_all(&stream) }.map(|b| b.len()), kept.then_some(given), "{given} bytes");
+        }
+    }
+
+    #[test]
+    fn static_param_info_does_not_wait_for_a_block() {
+        use crate::{Descriptor, Plugin};
+        use clap_sys::entry::clap_plugin_entry;
+        struct Static;
+        impl Plugin for Static {
+            const DESCRIPTOR: Descriptor = Descriptor { id: c"test.static", name: c"S", ..Descriptor::DEFAULT };
+            const PARAMS: &'static [Param] = &[Param::new(1, "P", 0.0, 1.0, 0.5).widget(1)];
+            const DYNAMIC_PARAM_INFO: bool = false;
+            fn new(_: Host) -> Self {
+                Static
+            }
+            fn render(&mut self, _: &mut Block) {}
+        }
+        static FACTORY: Factory = Factory::new(&[Class::of::<Static>()]);
+        unsafe extern "C" fn get(id: *const c_char) -> *const c_void {
+            // SAFETY: the host's id.
+            unsafe { FACTORY.get(id) }
+        }
+        static ENTRY: clap_plugin_entry =
+            clap_plugin_entry { clap_version: CLAP_VERSION, init: Some(Factory::init), deinit: Some(Factory::deinit), get_factory: Some(get) };
+        let h = crate::testing::Harness::new(&ENTRY, c"test.static", 48000.0, 64).unwrap();
+        let plugin = std::ptr::from_ref(h.plugin()) as usize;
+        // SAFETY: the live instance; the guard is the audio thread's, held as a long block would.
+        let _block = unsafe { Instance::<Static>::of(plugin as *const clap_plugin) }.try_lock().unwrap();
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let p = plugin as *const clap_plugin;
+            // SAFETY: the live instance and stack-local out structures, all zeros valid.
+            let (info, hint) = unsafe {
+                let mut info: clap_param_info = std::mem::zeroed();
+                let mut hint: sys::oscairn_param_hint = std::mem::zeroed();
+                (params_info::<Static>(p, 0, &mut info) && info.default_value == 0.5, ui_param_hint::<Static>(p, 1, &mut hint))
+            };
+            let _ = tx.send((info, hint));
+        });
+        let answer = rx.recv_timeout(std::time::Duration::from_secs(5));
+        if answer.is_err() {
+            std::mem::forget(h); // the thread still waits on it
+        }
+        assert_eq!(answer, Ok((true, true)), "answered from the table while a block holds the instance");
     }
 }

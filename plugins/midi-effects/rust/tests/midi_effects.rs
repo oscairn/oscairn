@@ -363,7 +363,7 @@ fn check_transpose_metadata<const D: bool>(p: &TestPlugin) {
     assert_eq!(unsafe { CStr::from_ptr(desc.id) }, c"org.oscairn.transpose");
     assert_eq!(unsafe { CStr::from_ptr(desc.name) }, c"Oscairn Transpose");
     assert_eq!(unsafe { CStr::from_ptr(desc.vendor) }, c"Oscairn");
-    assert_eq!(unsafe { CStr::from_ptr(desc.version) }, c"0.1.0");
+    assert_eq!(unsafe { CStr::from_ptr(desc.version) }, c"0.1.1");
     assert_eq!(unsafe { CStr::from_ptr(desc.description) }, c"Sample-timed note processor");
     unsafe {
         let audio = p.extension::<clap_plugin_audio_ports>(CLAP_EXT_AUDIO_PORTS).unwrap();
@@ -782,7 +782,7 @@ fn delay_changes_wait_for_held_and_queued_notes() {
 fn exported_entry_factory_and_state_streams_match_the_selected_mode() {
     let p = TestPlugin::new_entry();
     let desc = unsafe { &*(*p.plugin()).desc };
-    assert_eq!(unsafe { CStr::from_ptr(desc.version) }, c"0.1.0");
+    assert_eq!(unsafe { CStr::from_ptr(desc.version) }, c"0.1.1");
     assert_eq!(unsafe { CStr::from_ptr(desc.vendor) }, c"Oscairn");
     let saved = p.save().expect("save");
     assert_eq!(saved.len(), 8);
@@ -794,4 +794,34 @@ fn exported_entry_factory_and_state_streams_match_the_selected_mode() {
     let _ = clap_version { major: 1, minor: 2, revision: 10 };
     let _: &clap_plugin_entry = &clap_entry;
     let _: *const clap_plugin = p.plugin();
+}
+
+#[test]
+fn a_rate_out_of_range_is_refused_and_leaves_the_last_one() {
+    let d: TestPlugin = TestPlugin::new_direct::<true>();
+    assert!(d.activate(48000.0));
+    for bad in [0.5, 768_001.0, f64::NAN, f64::INFINITY] {
+        assert!(!d.activate(bad), "{bad}");
+    }
+    // 1 ms at the 48 kHz it kept is 48 samples.
+    let out = run(&d, 64, &[param(0, 1.0), note_on(0, 60)]);
+    let on: Vec<u32> = out.events.iter().filter(|e| e.raw.header().type_ == CLAP_EVENT_NOTE_ON).map(|e| e.raw.header().time).collect();
+    assert_eq!(on, vec![48]);
+}
+
+#[test]
+fn a_non_finite_expression_is_dropped() {
+    for delayed in [false, true] {
+        let t = if delayed { TestPlugin::new_direct::<true>() } else { TestPlugin::new_direct::<false>() };
+        assert!(t.activate(48000.0));
+        let mut entries = if delayed { vec![param(0, 0.0)] } else { vec![] };
+        entries.push(note_on(0, 60));
+        for bad in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+            entries.push(InputEntry::event(expression_raw(1, CLAP_NOTE_EXPRESSION_PRESSURE, 0, 0, 60, bad)));
+        }
+        entries.push(InputEntry::event(expression_raw(2, CLAP_NOTE_EXPRESSION_PRESSURE, 0, 0, 60, 0.5)));
+        let out = run(&t, 64, &entries);
+        let values: Vec<f64> = out.events.iter().filter(|e| e.raw.header().type_ == CLAP_EVENT_NOTE_EXPRESSION).map(|e| e.raw.expression().value).collect();
+        assert_eq!(values, vec![0.5], "delayed {delayed}");
+    }
 }

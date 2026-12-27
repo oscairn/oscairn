@@ -383,7 +383,7 @@ fn descriptors_parameters_and_value_texts() {
         assert_eq!(CStr::from_ptr(descriptors[0].name), c"Oscairn Split");
         assert_eq!(CStr::from_ptr(descriptors[1].name), c"Oscairn Join");
         assert_eq!(CStr::from_ptr(descriptors[0].vendor), c"Oscairn");
-        assert_eq!(CStr::from_ptr(descriptors[0].version), c"0.1.1");
+        assert_eq!(CStr::from_ptr(descriptors[0].version), c"0.1.2");
         assert_eq!(CStr::from_ptr(descriptors[0].url), c"https://github.com/oscairn/oscairn");
         let features = |d: &oscairn_plugin::clap_sys::plugin::clap_plugin_descriptor| {
             let mut out = Vec::new();
@@ -916,4 +916,42 @@ fn processing_allocates_nothing() {
     assert_eq!(s1, CLAP_PROCESS_CONTINUE);
     assert_eq!(s2, CLAP_PROCESS_CONTINUE);
     assert_eq!(ALLOCATIONS.with(Cell::get), 0);
+}
+
+/// Split in four bands (crossovers 150, 4000, 8000 Hz) at 48 kHz: one block of `first`, then `blocks` blocks of
+/// silence; the lanes of each block after the first.
+fn bands_after(first: Vec<f32>, blocks: usize) -> Vec<Vec<Vec<f32>>> {
+    let frames = 256;
+    let split = Instance::new(SPLIT_ID, 48000.0, 256);
+    let settings = || [param_event(0, 1, 2.0), param_event(0, 2, 4.0), param_event(0, 3, 4000.0), param_event(0, 4, 150.0)];
+    let mut inputs = vec![first.clone(), first];
+    let mut lanes = vec![vec![0.0f32; frames]; 8];
+    assert_eq!(split.process(&mut inputs, &mut lanes, &mut settings(), frames as u32), CLAP_PROCESS_CONTINUE);
+    let mut inputs = vec![vec![0.0f32; frames]; 2];
+    (0..blocks)
+        .map(|_| {
+            assert_eq!(split.process(&mut inputs, &mut lanes, &mut settings(), frames as u32), CLAP_PROCESS_CONTINUE);
+            lanes.clone()
+        })
+        .collect()
+}
+
+#[test]
+fn a_non_finite_input_sample_does_not_stay_in_the_filters() {
+    for bad in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
+        let mut first = vec![0.25f32; 256];
+        first[3] = bad;
+        let after = bands_after(first, 1);
+        assert!(after[0].iter().flatten().all(|x| x.is_finite()), "{bad} input");
+    }
+}
+
+#[test]
+fn a_decayed_tail_ends_in_zeros() {
+    let mut first = vec![0.0f32; 256];
+    first[0] = 1.0;
+    let after = bands_after(first, 40);
+    let silent = after.iter().position(|lanes| lanes.iter().flatten().all(|x| *x == 0.0));
+    // Flushed, the tail is all zeros from block 24 (6 k samples); left to turn subnormal, from block 29.
+    assert!(silent.is_some_and(|b| b <= 25), "first silent block: {silent:?}");
 }

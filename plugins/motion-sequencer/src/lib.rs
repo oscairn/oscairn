@@ -298,7 +298,7 @@ impl Plugin for Motion {
         id: c"org.oscairn.motion-sequencer",
         name: c"Oscairn Motion Sequencer",
         vendor: c"Oscairn",
-        version: c"0.1.1",
+        version: c"0.1.2",
         description: c"One lane of a motion sequence, for parameters and controls",
         features: &[CLAP_PLUGIN_FEATURE_NOTE_EFFECT, CLAP_PLUGIN_FEATURE_UTILITY],
         ..Descriptor::DEFAULT

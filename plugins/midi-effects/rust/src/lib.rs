@@ -439,7 +439,7 @@ impl Audio {
     }
 
     fn expression(&mut self, panic: &AtomicBool, event: clap_event_note_expression, time: u32) {
-        if event.port_index > 0 {
+        if event.port_index > 0 || !event.value.is_finite() {
             return;
         }
         for i in 0..VOICES {
@@ -610,11 +610,14 @@ impl<const DELAYED: bool> Processor<DELAYED> {
     }
 
     pub fn activate(&self, rate: f64) -> bool {
+        if !(1.0..=768_000.0).contains(&rate) {
+            return false;
+        }
         // SAFETY: CLAP serializes activate against process; no `&mut Audio` is live here.
         unsafe {
             (*self.audio.get()).rate = rate;
         }
-        rate.is_finite() && rate > 0.0
+        true
     }
 
     pub fn deactivate(&self) {
@@ -735,7 +738,7 @@ static DESC_TRANSPOSE: clap_plugin_descriptor = clap_plugin_descriptor {
     url: c"https://github.com/oscairn/oscairn".as_ptr(),
     manual_url: c"".as_ptr(),
     support_url: c"".as_ptr(),
-    version: c"0.1.0".as_ptr(),
+    version: c"0.1.1".as_ptr(),
     description: c"Sample-timed note processor".as_ptr(),
     features: FEATURES.0.as_ptr(),
 };
@@ -748,7 +751,7 @@ static DESC_DELAY: clap_plugin_descriptor = clap_plugin_descriptor {
     url: c"https://github.com/oscairn/oscairn".as_ptr(),
     manual_url: c"".as_ptr(),
     support_url: c"".as_ptr(),
-    version: c"0.1.0".as_ptr(),
+    version: c"0.1.1".as_ptr(),
     description: c"Sample-timed note processor".as_ptr(),
     features: FEATURES.0.as_ptr(),
 };
@@ -761,6 +764,10 @@ fn descriptor<const DELAYED: bool>() -> *const clap_plugin_descriptor {
     }
 }
 
+/// `f`'s answer, or `fallback` when it panics: a panic must not unwind into the host.
+fn caught<R>(fallback: R, f: impl FnOnce() -> R) -> R {
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(f)).unwrap_or(fallback)
+}
 unsafe extern "C" fn plugin_init<const DELAYED: bool>(_: *const clap_plugin) -> bool {
     true
 }
@@ -772,7 +779,7 @@ unsafe extern "C" fn plugin_destroy<const DELAYED: bool>(p: *const clap_plugin) 
     // SAFETY: p is this crate's plugin; plugin_data is the Box<Processor> made in factory_create.
     let data = unsafe { (*p).plugin_data };
     if !data.is_null() {
-        drop(unsafe { Box::from_raw(data.cast::<Processor<DELAYED>>()) });
+        caught((), || drop(unsafe { Box::from_raw(data.cast::<Processor<DELAYED>>()) }));
     }
 }
 
@@ -786,7 +793,7 @@ unsafe extern "C" fn plugin_activate<const DELAYED: bool>(p: *const clap_plugin,
         return false;
     }
     // SAFETY: plugin_data points at the Box<Processor<DELAYED>> until destroy.
-    unsafe { &*data.cast::<Processor<DELAYED>>() }.activate(rate)
+    caught(false, || unsafe { &*data.cast::<Processor<DELAYED>>() }.activate(rate))
 }
 
 unsafe extern "C" fn plugin_deactivate<const DELAYED: bool>(p: *const clap_plugin) {
@@ -830,7 +837,7 @@ unsafe extern "C" fn plugin_process<const DELAYED: bool>(p: *const clap_plugin, 
     // SAFETY: plugin_data points at the live Processor; CLAP calls process on one thread at a time.
     let proc = unsafe { &*data.cast::<Processor<DELAYED>>() };
     // SAFETY: the host's process structure for this call.
-    proc.process(unsafe { &*b })
+    caught(CLAP_PROCESS_ERROR, || proc.process(unsafe { &*b }))
 }
 
 unsafe extern "C" fn audio_ports_count(_: *const clap_plugin, _: bool) -> u32 {
@@ -929,12 +936,14 @@ unsafe extern "C" fn params_flush<const DELAYED: bool>(p: *const clap_plugin, in
     // SAFETY: plugin_data points at the live Processor; flush only reads events and updates its atomic value.
     let proc = unsafe { &*data.cast::<Processor<DELAYED>>() };
     let Some(size) = (unsafe { (*input).size }) else { return };
-    let mut i: u32 = 0;
-    while i < unsafe { size(input) } {
-        let h = unsafe { (*input).get.map_or(null(), |get| get(input, i)) };
-        parameter::<DELAYED>(&proc.value, h);
-        i += 1;
-    }
+    caught((), || {
+        let mut i: u32 = 0;
+        while i < unsafe { size(input) } {
+            let h = unsafe { (*input).get.map_or(null(), |get| get(input, i)) };
+            parameter::<DELAYED>(&proc.value, h);
+            i += 1;
+        }
+    });
 }
 
 static PARAMS_TRANSPOSE: clap_plugin_params = clap_plugin_params {
@@ -964,7 +973,7 @@ unsafe extern "C" fn state_save<const DELAYED: bool>(p: *const clap_plugin, stre
         return false;
     }
     // SAFETY: plugin_data points at the live Processor; save only reads its atomic value.
-    let bytes = unsafe { &*data.cast::<Processor<DELAYED>>() }.state_bytes();
+    let Some(bytes) = caught(None, || Some(unsafe { &*data.cast::<Processor<DELAYED>>() }.state_bytes())) else { return false };
     let Some(write) = (unsafe { (*stream).write }) else { return false };
     let mut offset = 0usize;
     while offset < bytes.len() {
@@ -1001,7 +1010,7 @@ unsafe extern "C" fn state_load<const DELAYED: bool>(p: *const clap_plugin, stre
         }
         offset += n as usize;
     }
-    proc.load_state_bytes(&bytes)
+    caught(false, || proc.load_state_bytes(&bytes))
 }
 
 static STATE_TRANSPOSE: clap_plugin_state = clap_plugin_state { save: Some(state_save::<false>), load: Some(state_load::<false>) };

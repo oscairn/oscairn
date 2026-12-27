@@ -3602,6 +3602,10 @@ impl Session {
         let h = next.node(runtime).map(|x| x.host.clone()).ok_or_else(|| "map::at:  key not found".to_owned())?;
         let key = text(node.member("key"))?;
         let entry = free.get(f).ok_or_else(|| "no free instance".to_owned())?;
+        check_host_ports(node, &h)?;
+        if !check_note_ports(node, &h)? {
+            return Err(bad("note port layout changed").into());
+        }
         // Its state already this node's, byte for byte: reset instead of loading it again.
         if entry.loaded.source == source {
             if let Ok(now) = TemporaryDirectory::new() {

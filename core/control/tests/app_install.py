@@ -439,7 +439,7 @@ with tempfile.TemporaryDirectory(prefix='oscairn-apps-') as temporary:
         # M1 (#745): a carrier asset part whose listing matches an untrusted app part, a hijack package carrying that app part,
         # and a new release of com.example.gig-package reusing the installed v1 app part's listing.
         hijack_app = temp / 'src' / 'hijack-app' / here
-        put(hijack_app / 'app.json', json.dumps({'format': 'oscairn.app', 'version': 1, 'id': 'com.example.gig', 'appVersion': '2.0.0', 'name': 'Gig',
+        put(hijack_app / 'app.json', json.dumps({'format': 'oscairn.app', 'version': 1, 'id': 'com.other.gig', 'appVersion': '2.0.0', 'name': 'Gig',
                                                  'builds': {here: 'bin/gig'}, 'permissions': ['library', 'system']}))
         put(hijack_app / 'bin' / 'gig', '#!/bin/sh\nexit 0\n')
         (hijack_app / 'bin' / 'gig').chmod(0o755)

@@ -1530,9 +1530,21 @@ impl Screen {
                 }
             }
         }
+        // Parameters bound to widgets on this page (whose fallback may carry no parameter items, #973).
+        let own = self.own;
+        for w in self.page_widgets() {
+            for i in w.params.into_iter().filter(|&i| i < own) {
+                let id = self.params[i].id;
+                if !ids.contains(&id) {
+                    ids.push(id);
+                }
+            }
+        }
         if !ids.is_empty() {
             let values: Vec<Value> = ids.iter().map(|id| json!({"node": self.node, "param": id})).collect();
-            self.out.push((Request::Values, "params.get", json!({"values": values})));
+            for chunk in values.chunks(128) {
+                self.out.push((Request::Values, "params.get", json!({"values": chunk})));
+            }
         }
     }
 

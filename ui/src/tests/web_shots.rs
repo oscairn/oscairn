@@ -36,9 +36,13 @@ fn organ_text(param: u64, v: f64) -> String {
         0..=8 | 17 | 24 => format!("{v:.0}"),
         9 => ["Off", "On"][(v as usize).min(1)].into(),
         10 => ["Second", "Third"][(v as usize).min(1)].into(),
-        11 | 12 => ["Normal", "Fast"][(v as usize).min(1)].into(),
+        11 => ["Normal", "Fast"][(v as usize).min(1)].into(),
+        12 => ["Normal", "Soft"][(v as usize).min(1)].into(),
+        13 => ["Single", "Multi"][(v as usize).min(1)].into(),
         14 => ["V1", "V2", "V3", "C0", "C1", "C2", "C3", "Off"][(v as usize).min(7)].into(),
         15 => format!("{:.1} dB", 20. * v.max(1e-4).log10()),
+        16 => ["Post", "Pre"][(v as usize).min(1)].into(),
+        18 => ["Tonewheel", "Transistor"][(v as usize).min(1)].into(),
         21 | 23 => format!("{v:.1} dB"),
         _ => format!("{v:.0}"),
     }
@@ -196,7 +200,7 @@ impl Stage {
         let config = super::settings::folder(name);
         shell::settings_folders(Some(config.clone()), crate::theme::Places { built_in: None, installed: Some(config.join("themes")) });
         let mut set = Settings::new();
-        set.ports = vec![port("Roland FANTOM-07", &[]), port("USB MIDI Interface", &[]), port("Bass Pedalboard", &[])];
+        set.ports = vec![port("Roland FANTOM-07", &[("fantom-07", "Roland FANTOM-07")]), port("USB MIDI Interface", &[]), port("Bass Pedalboard", &[])];
         let mut s = Stage { f, graph: graph(organ_path), lib: library(), set };
         s.serve();
         s

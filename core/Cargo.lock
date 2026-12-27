@@ -3293,6 +3293,7 @@ version = "0.1.0"
 dependencies = [
  "clap-sys",
  "oscairn-clap-sys",
+ "oscairn-example-gain",
  "oscairn-hardware-timeline",
 ]
 
@@ -3356,6 +3357,13 @@ version = "0.1.0"
 dependencies = [
  "oscairn-engine-core",
  "oscairn-layout",
+]
+
+[[package]]
+name = "oscairn-example-gain"
+version = "0.1.0"
+dependencies = [
+ "oscairn-plugin",
 ]
 
 [[package]]

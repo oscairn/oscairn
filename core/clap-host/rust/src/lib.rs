@@ -37,6 +37,8 @@ pub use instance::{general, note_plugin_load, plugin_instances_loaded, precise, 
 pub use bindings::{oscairn_clap_assets, oscairn_clap_statistics, OSCAIRN_CLAP_INVALID_ARGUMENT as INVALID_ARGUMENT};
 /// The window events of a process with no event loop of its own, on its main thread (kick::clap::runWindowEvents).
 pub use library::NOT_LOADED;
+/// First-party plugins linked into the app, and whether plugin binaries load from files (#965, iOS).
+pub use library::{binary_may_load, dynamic_loading_allowed, forbid_dynamic_loading, register_static_entry, static_bundles, BUILT_IN_ONLY};
 pub use window::run_events as run_window_events;
 use host::*;
 use std::cell::RefCell;

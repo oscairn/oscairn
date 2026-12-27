@@ -10,6 +10,10 @@ clap-sys = { path = "vendor/clap-sys-0.5.0" }
 oscairn-clap-sys = { path = "vendor/oscairn-clap-sys" }
 oscairn-hardware-timeline = { path = "../../hardware/rust" }
 
+[dev-dependencies]
+# A plugin linked in, as the iOS app links its engines (tests/static_entries.rs, #965).
+oscairn-example-gain = { path = "../../../sdk/rust/examples/gain" }
+
 [[test]] # its windows are the main thread's
 name = "window"
 harness = false

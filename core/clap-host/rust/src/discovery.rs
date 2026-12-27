@@ -657,7 +657,8 @@ pub fn index_presets_with_helper(helper: &Path, binary: &Path, timeout: Duration
 
 /// Every binary with `extension` under `roots`, each inspected by a fresh helper process (timeout and crash isolation);
 /// one whose library offers preset discovery has its presets indexed by a second helper with its own timeout, so a
-/// failed index leaves its plugins listed.
+/// failed index leaves its plugins listed. The plugins linked into the app (`register_static_entry`) are listed too,
+/// inspected here (they are the app's own code); a binary that may not load (`binary_may_load`) is a failure.
 pub fn scan(roots: &[PathBuf], helper: &Path, timeout: Duration, canceled: Option<&AtomicBool>, extension: &str, preset_timeout: Duration) -> Scan {
     let mut result = Scan::default();
     let limit = Duration::from_secs(60);
@@ -665,11 +666,24 @@ pub fn scan(roots: &[PathBuf], helper: &Path, timeout: Duration, canceled: Optio
         result.failures.push(Problem { path: helper.to_string_lossy().into_owned(), message: "Invalid scanner timeout".into() });
         return result;
     }
-    for path in find_binaries(roots, extension) {
+    let linked = library::static_bundles();
+    let found: BTreeSet<PathBuf> = find_binaries(roots, extension).into_iter().chain(linked.iter().cloned()).collect();
+    for path in found {
         if canceled.is_some_and(|c| c.load(Relaxed)) {
             break;
         }
         let binary = path.to_string_lossy().into_owned();
+        if linked.contains(&path) {
+            let mut single = inspect(&path, true, None);
+            result.plugins.append(&mut single.plugins);
+            result.failures.append(&mut single.failures);
+            continue;
+        }
+        if !library::binary_may_load(&path) {
+            let message = format!("{}: {binary}: {}", library::NOT_LOADED, library::BUILT_IN_ONLY);
+            result.failures.push(Problem { path: binary, message });
+            continue;
+        }
         let mut single = match run_helper(helper, "--worker", &binary, timeout, canceled) {
             Ok(single) => single,
             Err(message) => {

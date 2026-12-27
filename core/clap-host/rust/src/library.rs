@@ -17,9 +17,9 @@ extern "C" {
 }
 #[cfg(unix)]
 const RTLD_NOW: c_int = 2;
-#[cfg(target_os = "macos")]
+#[cfg(target_vendor = "apple")]
 const RTLD_LOCAL: c_int = 4;
-#[cfg(all(unix, not(target_os = "macos")))]
+#[cfg(all(unix, not(target_vendor = "apple")))]
 const RTLD_LOCAL: c_int = 0;
 
 /// The binary loaded, its initializers run (null when it cannot be).
@@ -201,10 +201,16 @@ pub fn dynamic_loading_allowed() -> bool {
 pub fn forbid_dynamic_loading() {
     DYNAMIC_LOADING.store(false, Relaxed);
 }
-/// Whether the binary at `path` (canonical) may load: anywhere while binaries load from any folder, else only inside the
+/// Whether the binary at `path` may load: anywhere while binaries load from any folder, else only inside the
 /// program's own folder (an iOS app's bundle, signed with it).
 pub fn binary_may_load(path: &Path) -> bool {
-    dynamic_loading_allowed() || std::env::current_exe().ok().and_then(|exe| std::fs::canonicalize(exe.parent()?).ok()).is_some_and(|app| path.starts_with(app))
+    if dynamic_loading_allowed() {
+        return true;
+    }
+    let Ok(canonical) = std::fs::canonicalize(path) else {
+        return false;
+    };
+    std::env::current_exe().ok().and_then(|exe| std::fs::canonicalize(exe.parent()?).ok()).is_some_and(|app| canonical.starts_with(app))
 }
 
 /// entry.init and deinit are per binary, not per instance: every host holds the library it uses, and the next

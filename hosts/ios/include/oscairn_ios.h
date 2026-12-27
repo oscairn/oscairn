@@ -22,7 +22,7 @@ typedef struct {
 // The installed instruments, effects, music effects and MIDI processors, at most `capacity` written; how many there are.
 uint32_t oscairn_ios_au_list(oscairn_ios_au_component *out, uint32_t capacity);
 // One instantiated, its render resources allocated for `frames` at `sample_rate` in stereo; null when it cannot be.
-// Blocks until the system has made it, so not on the audio thread.
+// Blocks on a semaphore until the system has made it, so call on a background thread (never the audio or main thread).
 void *oscairn_ios_au_open(const oscairn_ios_au_component *component, double sample_rate, uint32_t frames);
 // One block, on the audio thread: `input` (an effect's, else null) in, `output` out.
 OSStatus oscairn_ios_au_render(void *unit, uint32_t frames, const AudioBufferList *input, AudioBufferList *output, double sample_time);

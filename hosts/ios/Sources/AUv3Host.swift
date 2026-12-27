@@ -24,7 +24,9 @@ final class OscairnAudioUnit {
     private(set) var pull: AURenderPullInputBlock!
 
     init(_ unit: AUAudioUnit, rate: Double, frames: UInt32) throws {
-        let format = AVAudioFormat(standardFormatWithSampleRate: rate, channels: 2)!
+        guard rate.isFinite && rate > 0, let format = AVAudioFormat(standardFormatWithSampleRate: rate, channels: 2) else {
+            throw NSError(domain: NSOSStatusErrorDomain, code: Int(kAudioUnitErr_FormatNotSupported))
+        }
         for bus in [unit.inputBusses, unit.outputBusses] where bus.count > 0 {
             try bus[0].setFormat(format)
         }
@@ -67,6 +69,7 @@ func oscairnAUOpen(_ component: UnsafePointer<oscairn_ios_au_component>, _ rate:
 func oscairnAURender(_ handle: UnsafeMutableRawPointer, _ frames: UInt32, _ input: UnsafePointer<AudioBufferList>?, _ output: UnsafeMutablePointer<AudioBufferList>, _ sampleTime: Double) -> OSStatus {
     let host = Unmanaged<OscairnAudioUnit>.fromOpaque(handle).takeUnretainedValue()
     host.input = input
+    defer { host.input = nil }
     var flags = AudioUnitRenderActionFlags()
     var time = AudioTimeStamp()
     time.mSampleTime = sampleTime

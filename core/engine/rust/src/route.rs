@@ -481,9 +481,13 @@ impl NoteRoute {
         }
         by
     }
+    /// Whether it holds a pedal that zones let in from the source's `port` onto the destination's first.
+    fn pedal_let_in(&self, port: u8, channel: u8) -> bool {
+        self.pedals_by.iter().any(|by| by[usize::from(channel & 15)][UNTAGGED_PEDAL + 1 + usize::from(port & 15)] != 0)
+    }
     /// Whether it holds a note or pedal that zones let in from the source's `port` onto the destination's first.
     fn let_in(&self, port: u8, channel: u8) -> bool {
-        self.used.iter().any(|i| self.slots[i % SLOTS].port == port) || self.pedals_by.iter().any(|by| by[usize::from(channel & 15)][UNTAGGED_PEDAL + 1 + usize::from(port & 15)] != 0)
+        self.used.iter().any(|i| self.slots[i % SLOTS].port == port) || self.pedal_let_in(port, channel)
     }
     fn from(s: &Slot, source: u8) -> bool {
         source == UNTAGGED || s.source == source
@@ -854,7 +858,8 @@ pub fn route(rs: &mut Routes, me: Route, e: &Event, next_id: &mut u32, emit: &mu
         // such zone let in (a note or pedal down when the zones changed) from a port the destination lacks.
         let lacks = u32::from(port) >= r.ports;
         let lifts = release || (kind == 0xb0 && matches!(d[1], 66 | 67) && d[2] < 64);
-        let first = cx.zones.is_some_and(Zones::pick_ports) || (lacks && lifts && r.let_in(port as u8, channel));
+        let first = cx.zones.is_some_and(Zones::pick_ports)
+            || (lifts && if lacks { r.let_in(port as u8, channel) } else { r.pedal_let_in(port as u8, channel) });
         if lacks && !first {
             return emit(&e);
         }
@@ -1616,9 +1621,10 @@ mod tests {
     #[test]
     fn what_a_picked_port_holds_is_let_go_after_its_zone_changed() {
         let every = Zones::of(&[picks(0)]);
-        for (after, note, pedal) in [(None, true, true), (Some(&every), true, true), (None, true, false), (None, false, true)] {
-            let mut r = Rig::new(1, 1, 0);
-            let zones = Zones::of(&[picks(1 << 9)]);
+        for ports in [1, 16] {
+            for (after, note, pedal) in [(None, true, true), (Some(&every), true, true), (None, true, false), (None, false, true)] {
+                let mut r = Rig::new(ports, 1, 0);
+                let zones = Zones::of(&[picks(1 << 9)]);
             if note {
                 r.go(&Event::midi(0x90, 60, 100, 9), Some(&zones));
             }
@@ -1635,8 +1641,10 @@ mod tests {
             if pedal {
                 r.go(&Event::midi(0xb0, 64, 0, 9), after);
                 assert_eq!(r.out.last().map(Event::midi_bytes), Some((0, [0xb0, 64, 0])));
+                assert_eq!(r.route.pedals[0][0][0], 0);
             }
             assert!(!r.route.held.any() && r.route.sounding() == 0);
+            }
         }
     }
 

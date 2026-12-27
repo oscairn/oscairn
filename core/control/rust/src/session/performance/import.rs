@@ -221,7 +221,10 @@ impl Session {
                     stack.push(sb);
                 }
                 if let Some(from) = field(p, "input")?.member("part") {
-                    stack.push(integer(from, u32::MAX)?);
+                    let from = integer(from, u32::MAX)?;
+                    if from != 0 {
+                        stack.push(from);
+                    }
                 }
             }
         }

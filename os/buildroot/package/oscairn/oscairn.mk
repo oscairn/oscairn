@@ -115,12 +115,12 @@ OSCAIRN_POST_INSTALL_TARGET_HOOKS += OSCAIRN_INSTALL_PREINSTALLED
 # The kernel follows the options (RFC 0035). REALTIME_KERNEL makes it real-time (step 2; nothing
 # in Oscairn changes with it). A board's kernel config lists all of its hardware; an option that
 # is off takes that subsystem out (its drivers depend on it), so nothing of it is left behind:
-# the display without the app, the USB gadget without USB_GADGET.
+# the display without the app or the Rust UI, the USB gadget without USB_GADGET.
 define OSCAIRN_LINUX_CONFIG_FIXUPS
 	$(if $(BR2_PACKAGE_OSCAIRN_REALTIME_KERNEL),$(call KCONFIG_ENABLE_OPT,CONFIG_EXPERT))
 	$(if $(BR2_PACKAGE_OSCAIRN_REALTIME_KERNEL),$(call KCONFIG_ENABLE_OPT,CONFIG_PREEMPT_RT))
-	$(if $(BR2_PACKAGE_OSCAIRN_STANDALONE),,$(call KCONFIG_DISABLE_OPT,CONFIG_DRM))
-	$(if $(BR2_PACKAGE_OSCAIRN_STANDALONE),,$(call KCONFIG_DISABLE_OPT,CONFIG_FB))
+	$(if $(or $(BR2_PACKAGE_OSCAIRN_STANDALONE),$(BR2_PACKAGE_OSCAIRN_UI)),,$(call KCONFIG_DISABLE_OPT,CONFIG_DRM))
+	$(if $(or $(BR2_PACKAGE_OSCAIRN_STANDALONE),$(BR2_PACKAGE_OSCAIRN_UI)),,$(call KCONFIG_DISABLE_OPT,CONFIG_FB))
 	$(if $(BR2_PACKAGE_OSCAIRN_USB_GADGET),,$(call KCONFIG_DISABLE_OPT,CONFIG_USB_GADGET))
 endef
 

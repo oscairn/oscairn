@@ -173,5 +173,14 @@ for defconfig in sorted((here.parent / "buildroot/configs").glob("oscairn_*_defc
                    and all(tarball in (patches / p / (p + ".hash")).read_text() for p in ("linux", "linux-headers")),
                    f"{defconfig.name}: board/common/patches holds the hash of {tarball.strip()}, for linux and linux-headers")
 
+# The kernel keeps the display wherever the image has any of its programs: oscairn.mk takes DRM and FB out only when
+# every option of the display feature is off.
+display = next(f for f in check.FEATURES if f.name == "display")
+mk = (here.parent / "buildroot/package/oscairn/oscairn.mk").read_text()
+gate = "$(or " + ",".join(f"$({o})" for o in display.options) + ")"
+for option in display.kernel_off:
+    expect(f"$(if {gate},,$(call KCONFIG_DISABLE_OPT,{option}))" in mk,
+           f"oscairn.mk takes {option} out only without {' and '.join(display.options)}")
+
 print("FAIL" if failures else "PASS")
 sys.exit(1 if failures else 0)

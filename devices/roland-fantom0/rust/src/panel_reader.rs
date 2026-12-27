@@ -610,6 +610,12 @@ fn send_all(fd: RawFd, bytes: &[u8]) -> bool
     unsafe { ffi::send(fd, bytes.as_ptr().cast(), bytes.len(), 0) == bytes.len() as isize }
 }
 
+/// CMSG_SPACE for `n` descriptors: the control message padded to the alignment of its header's length.
+fn control_space(n: usize) -> usize
+{
+    (PASSED_HEADER + n * std::mem::size_of::<c_int>()).next_multiple_of(std::mem::align_of::<sys::ControlLen>())
+}
+
 /// `word`, with the descriptors `fds` in the same message: the receiver gets its own for the same open files.
 fn send_with_fds(conn: RawFd, word: &[u8], fds: &[RawFd]) -> bool
 {
@@ -620,7 +626,7 @@ fn send_with_fds(conn: RawFd, word: &[u8], fds: &[RawFd]) -> bool
     place.copy_from_slice(fds);
     passed.len = (PASSED_HEADER + std::mem::size_of_val(fds)) as sys::ControlLen;
     let mut iov = IoVec { base: word.as_ptr().cast_mut().cast(), len: word.len() };
-    let control_len = passed.len;
+    let control_len = control_space(fds.len()) as sys::ControlLen;
     let message =
         MsgHdr { name: std::ptr::null_mut(), name_len: 0, iov: &mut iov, iov_len: 1, control: (&mut passed as *mut Passed).cast(), control_len, flags: 0 };
     // SAFETY: the message, its one buffer and its control data outlive the call, which only reads them.
@@ -824,6 +830,10 @@ pub fn hold_panel(path: &str, socket: &str, mut log: impl FnMut(&str), mut devic
             let c = unsafe { ffi::accept(listeners, std::ptr::null_mut(), std::ptr::null_mut()) };
             if c < 0 {
                 break;
+            }
+            if !same_user(c) {
+                close_fd(c); // the abstract socket lets any user connect
+                continue;
             }
             if readers.len() >= MOST_READERS {
                 reap(readers, asked, say); // those that have gone do not count
@@ -1257,6 +1267,27 @@ fn run(path: String, owned: bool, shared: Arc<Shared>, mut sink: Box<dyn FnMut(P
         }
         if !pause(&shared) {
             return;
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests
+{
+    use super::*;
+
+    /// The control length is CMSG_SPACE: an odd count of descriptors is padded, and every count fits the buffer.
+    #[test]
+    fn control_space_is_padded_and_fits()
+    {
+        let align = std::mem::align_of::<sys::ControlLen>();
+        for n in 0..=MOST_PASSED {
+            let space = control_space(n);
+            assert_eq!(space % align, 0, "{n} descriptors");
+            assert!(space >= PASSED_HEADER + n * 4 && space < PASSED_HEADER + n * 4 + align && space <= std::mem::size_of::<Passed>(), "{n}");
+        }
+        if align == 8 {
+            assert_eq!(control_space(1), 24, "glibc's CMSG_SPACE(4) on a 64-bit system");
         }
     }
 }

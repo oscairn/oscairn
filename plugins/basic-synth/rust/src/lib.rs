@@ -1835,8 +1835,13 @@ impl Plugin for BasicSynth {
         BasicSynth::render(self, block);
     }
 
+    /// Asleep with no voice sounding (a fading one is still active) and no selection waiting for a block's start.
     fn status(&self, _input_silent: bool) -> Status {
-        Status::Continue
+        if self.voices.iter().any(|v| v.active) || self.playing.changes_queued() {
+            Status::Continue
+        } else {
+            Status::Sleep
+        }
     }
 
     // The state is the C++ plugin's own bytes, with no crate container: every sound, and what each channel plays.

@@ -232,6 +232,10 @@ pub struct ContextInfo {
 }
 
 impl<P: Default> Playing<P> {
+    /// Whether a selection or choke is queued that `next_change` has not applied yet.
+    pub fn changes_queued(&self) -> bool {
+        self.shared.tail.load(Relaxed) != self.shared.head.load(Acquire)
+    }
     /// Applies the next queued selection or choke, at a block's start before its events; None when all are applied.
     pub fn next_change(&mut self) -> Option<Change> {
         let Playing { shared, selected, .. } = self;

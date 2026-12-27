@@ -14,7 +14,7 @@ use oscairn_plugin::clap_sys::ext::state::{clap_plugin_state, CLAP_EXT_STATE};
 use oscairn_plugin::clap_sys::factory::plugin_factory::{clap_plugin_factory, CLAP_PLUGIN_FACTORY_ID};
 use oscairn_plugin::clap_sys::host::clap_host;
 use oscairn_plugin::clap_sys::plugin::clap_plugin;
-use oscairn_plugin::clap_sys::process::{clap_process, clap_process_status, CLAP_PROCESS_CONTINUE};
+use oscairn_plugin::clap_sys::process::{clap_process, clap_process_status, CLAP_PROCESS_CONTINUE, CLAP_PROCESS_ERROR, CLAP_PROCESS_SLEEP};
 use oscairn_plugin::clap_sys::stream::{clap_istream, clap_ostream};
 use oscairn_plugin::sys::ids::OSCAIRN_EXT_VOICE_BUDGET_DRAFT_2;
 use oscairn_plugin::sys::{
@@ -556,13 +556,29 @@ fn midi_all_notes_off_releases_and_all_sound_off_chokes() {
         let synth = Instance::new(rate, 256);
         let mut out = outputs();
         let mut ev = [note_event(CLAP_EVENT_NOTE_ON, 0, 60, 0.8, 0, 1), midi_event(8, [0xb0, 120, 0])];
-        assert_eq!(synth.process(&mut out, &mut ev, 256), CLAP_PROCESS_CONTINUE);
+        assert_ne!(synth.process(&mut out, &mut ev, 256), CLAP_PROCESS_ERROR); // the choke may end in it
         for _ in 0..3 {
-            assert_eq!(synth.process(&mut out, &mut [], 256), CLAP_PROCESS_CONTINUE);
+            assert_eq!(synth.process(&mut out, &mut [], 256), CLAP_PROCESS_SLEEP, "nothing sounds once choked");
         }
         let peak = out[0].iter().fold(0.0f32, |a, b| a.max(b.abs()));
         assert_eq!(peak, 0.0, "CC 120 chokes every note at {rate}: peak {peak}");
     }
+}
+
+/// Idle, the synth asks to sleep: from the start, and once its last voice has rung out; a note wakes it.
+#[test]
+fn it_sleeps_with_no_voice_sounding() {
+    let synth = Instance::new(48000.0, 256);
+    let mut out = outputs();
+    assert_eq!(synth.process(&mut out, &mut [], 256), CLAP_PROCESS_SLEEP, "no voice yet");
+    let mut ev = [note_event(CLAP_EVENT_NOTE_ON, 0, 60, 0.8, 0, 1)];
+    assert_eq!(synth.process(&mut out, &mut ev, 256), CLAP_PROCESS_CONTINUE, "a note sounds");
+    let mut ev = [note_event(CLAP_EVENT_NOTE_OFF, 0, 60, 0.0, 0, 1)];
+    assert_eq!(synth.process(&mut out, &mut ev, 256), CLAP_PROCESS_CONTINUE, "its release rings");
+    let blocks = (0..2000).take_while(|_| synth.process(&mut out, &mut [], 256) == CLAP_PROCESS_CONTINUE).count();
+    assert!(blocks < 2000, "the release ends");
+    assert_eq!(synth.process(&mut out, &mut [], 256), CLAP_PROCESS_SLEEP);
+    assert!(out.iter().all(|c| c.iter().all(|&x| x == 0.0)), "silent once asleep");
 }
 
 #[test]
@@ -712,11 +728,11 @@ fn extreme_parameters_and_hostile_events_do_not_panic() {
     let mut wrong_space = param_event(0, 1, 0.5);
     wrong_space.header.space_id = 42;
     events.push(wrong_space);
-    assert_eq!(synth.process(&mut out, &mut events, 64), CLAP_PROCESS_CONTINUE);
+    assert_ne!(synth.process(&mut out, &mut events, 64), CLAP_PROCESS_ERROR);
     assert!(out.iter().all(|c| c.iter().take(64).all(|x| x.is_finite())));
     // Empty block, then a normal block.
-    assert_eq!(synth.process(&mut out, &mut [], 0), CLAP_PROCESS_CONTINUE);
-    assert_eq!(synth.process(&mut out, &mut [], 64), CLAP_PROCESS_CONTINUE);
+    assert_ne!(synth.process(&mut out, &mut [], 0), CLAP_PROCESS_ERROR);
+    assert_ne!(synth.process(&mut out, &mut [], 64), CLAP_PROCESS_ERROR);
     // Reset ends voices; a note after reset sounds.
     unsafe {
         ((*synth.plugin).reset.expect("reset"))(synth.plugin);

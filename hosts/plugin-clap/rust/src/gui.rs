@@ -3,7 +3,7 @@
 //! embed.rs) in a window the host gives, one for each instance. Cocoa on macOS, Win32 on Windows and X11 on Linux, a Wayland
 //! desktop's through its Xwayland; never floating.
 
-use crate::{done, instance, shell};
+use crate::{done, guard, instance, shell};
 use clap_sys::ext::gui::*;
 use clap_sys::plugin::clap_plugin;
 use oscairn_ui::embed::Editor;
@@ -21,7 +21,8 @@ const API: &CStr = if cfg!(target_os = "macos") {
 /// `p` is the host's plugin, on its main thread, which alone reaches the editor, one call at a time.
 unsafe fn with<R>(p: *const clap_plugin, f: impl FnOnce(&mut Editor) -> R) -> Option<R> {
     // SAFETY: the caller's.
-    unsafe { (*shell(p).editor.get()).as_mut() }.map(f)
+    let editor = unsafe { (*shell(p).editor.get()).as_mut() }?;
+    guard(None, || Some(f(editor))) // a panic is no editor's answer
 }
 
 unsafe extern "C" fn is_api_supported(_: *const clap_plugin, api: *const c_char, floating: bool) -> bool {
@@ -29,6 +30,9 @@ unsafe extern "C" fn is_api_supported(_: *const clap_plugin, api: *const c_char,
     !floating && !api.is_null() && unsafe { CStr::from_ptr(api) } == API
 }
 unsafe extern "C" fn get_preferred_api(_: *const clap_plugin, api: *mut *const c_char, floating: *mut bool) -> bool {
+    if api.is_null() || floating.is_null() {
+        return false;
+    }
     // SAFETY: the host's two values to fill.
     unsafe {
         api.write(API.as_ptr());
@@ -61,6 +65,9 @@ unsafe extern "C" fn set_scale(p: *const clap_plugin, scale: f64) -> bool {
     unsafe { with(p, |e| e.set_scale(scale)) }.unwrap_or(false)
 }
 unsafe extern "C" fn get_size(p: *const clap_plugin, width: *mut u32, height: *mut u32) -> bool {
+    if width.is_null() || height.is_null() {
+        return false;
+    }
     // SAFETY: as `with`.
     let Some((w, h)) = (unsafe { with(p, |e| e.size()) }) else { return false };
     // SAFETY: the host's two numbers to fill.
@@ -75,11 +82,17 @@ unsafe extern "C" fn can_resize(_: *const clap_plugin) -> bool {
 }
 unsafe extern "C" fn get_resize_hints(_: *const clap_plugin, hints: *mut clap_gui_resize_hints) -> bool {
     let any = clap_gui_resize_hints { can_resize_horizontally: true, can_resize_vertically: true, preserve_aspect_ratio: false, aspect_ratio_width: 1, aspect_ratio_height: 1 };
+    if hints.is_null() {
+        return false;
+    }
     // SAFETY: the host's struct to fill.
     unsafe { hints.write(any) };
     true
 }
 unsafe extern "C" fn adjust_size(p: *const clap_plugin, width: *mut u32, height: *mut u32) -> bool {
+    if width.is_null() || height.is_null() {
+        return false;
+    }
     // SAFETY: as `with`; the host's two numbers, read and filled.
     unsafe {
         let Some((w, h)) = with(p, |e| e.fitting((*width, *height))) else { return false };

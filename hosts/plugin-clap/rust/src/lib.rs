@@ -151,6 +151,10 @@ fn done(f: impl FnOnce() -> Result<(), String>) -> bool {
     }
     result.is_ok()
 }
+/// `f`'s result, or `fallback` where it panics: no unwind crosses into the host.
+fn guard<T>(fallback: T, f: impl FnOnce() -> T) -> T {
+    catch_unwind(AssertUnwindSafe(f)).unwrap_or(fallback)
+}
 
 fn data7(v: f64, least: u8) -> u8 {
     ((v * 127.0).round() as u8).clamp(least, 127) // `as`: NaN is 0, the rest to the range
@@ -345,7 +349,7 @@ unsafe extern "C" fn activate(p: *const clap_plugin, sample_rate: f64, _: u32, _
 unsafe extern "C" fn deactivate(p: *const clap_plugin) {
     // SAFETY: the host's plugin.
     if let Some(i) = unsafe { instance(p) } {
-        i.deactivate();
+        guard((), || i.deactivate());
     }
 }
 unsafe extern "C" fn start_processing(_: *const clap_plugin) -> bool {
@@ -356,6 +360,9 @@ unsafe extern "C" fn nothing(_: *const clap_plugin) {}
 unsafe extern "C" fn on_main_thread(p: *const clap_plugin) {
     // SAFETY: the host's plugin, its host alive as long.
     let s = unsafe { shell(p) };
+    guard((), || on_main_thread_of(s));
+}
+fn on_main_thread_of(s: &Shell) {
     if s.edited.swap(false, AcqRel) {
         // SAFETY: the host's extension, on its main thread.
         unsafe {
@@ -373,13 +380,19 @@ unsafe extern "C" fn reset(p: *const clap_plugin) {
     // SAFETY: the host's plugin, on its audio thread between blocks.
     if let Some(i) = unsafe { instance(p) } {
         // SAFETY: as above, the audio thread's one call at a time.
-        unsafe { i.reset() };
+        guard((), || unsafe { i.reset() });
     }
 }
 
 unsafe extern "C" fn process(p: *const clap_plugin, block: *const clap_process) -> clap_process_status {
     // SAFETY: the host's plugin and block, on its audio thread.
     let (s, Some(block)) = (unsafe { shell(p) }, unsafe { block.as_ref() }) else { return CLAP_PROCESS_ERROR };
+    // SAFETY: as above.
+    guard(CLAP_PROCESS_ERROR, || unsafe { process_block(s, block) })
+}
+/// # Safety
+/// `block` is the host's, on its audio thread, for the call.
+unsafe fn process_block(s: &Shell, block: &clap_process) -> clap_process_status {
     // Each port's two channels, null where the host has none.
     let mut buses = [[null_mut::<f32>(); 2]; OUTPUTS];
     if !block.audio_outputs.is_null() {
@@ -459,18 +472,19 @@ fn take(left: &mut Peekable<impl Iterator<Item = MidiEvent>>, slice: &mut [MidiE
     taken
 }
 
-/// `text` and its NUL into `out`, cut to its size.
+/// `text` and its NUL into `out`, cut to its size at a character's start.
 fn put(out: &mut [c_char], text: &str) {
     let Some(room) = out.len().checked_sub(1) else { return };
     out.fill(0);
-    out.iter_mut().take(room).zip(text.bytes()).for_each(|(to, b)| *to = b as c_char);
+    let text = &text[..text.floor_char_boundary(room)];
+    out.iter_mut().zip(text.bytes()).for_each(|(to, b)| *to = b as c_char);
 }
 
 unsafe extern "C" fn audio_port_count(_: *const clap_plugin, input: bool) -> u32 {
     if input { 0 } else { OUTPUTS as u32 }
 }
 unsafe extern "C" fn audio_port_get(_: *const clap_plugin, index: u32, input: bool, info: *mut clap_audio_port_info) -> bool {
-    if input || index >= OUTPUTS as u32 {
+    if input || index >= OUTPUTS as u32 || info.is_null() {
         return false;
     }
     let (flags, name) = if index == 0 { (CLAP_AUDIO_PORT_IS_MAIN, "Main".to_owned()) } else { (0, format!("Out {index}")) };
@@ -486,7 +500,7 @@ unsafe extern "C" fn note_port_count(_: *const clap_plugin, input: bool) -> u32 
     u32::from(input)
 }
 unsafe extern "C" fn note_port_get(_: *const clap_plugin, index: u32, input: bool, info: *mut clap_note_port_info) -> bool {
-    if !input || index != 0 {
+    if !input || index != 0 || info.is_null() {
         return false;
     }
     // The core plays MIDI by channel.
@@ -505,8 +519,11 @@ unsafe extern "C" fn param_count(_: *const clap_plugin) -> u32 {
     Instance::parameters().len() as u32
 }
 unsafe extern "C" fn param_info(p: *const clap_plugin, index: u32, info: *mut clap_param_info) -> bool {
+    if info.is_null() {
+        return false;
+    }
     // SAFETY: the host's plugin.
-    let name = unsafe { instance(p) }.and_then(|i| i.parameter_name(index));
+    let name = guard(None, || unsafe { instance(p) }.and_then(|i| i.parameter_name(index)));
     let Some(p) = parameter(index) else { return false };
     let mut out = clap_param_info {
         id: p.id,
@@ -525,8 +542,11 @@ unsafe extern "C" fn param_info(p: *const clap_plugin, index: u32, info: *mut cl
     true
 }
 unsafe extern "C" fn param_value(p: *const clap_plugin, id: clap_id, value: *mut f64) -> bool {
+    if value.is_null() {
+        return false;
+    }
     // SAFETY: the host's plugin.
-    let Some(now) = unsafe { instance(p) }.and_then(|i| i.parameter(id)) else { return false };
+    let Some(now) = guard(None, || unsafe { instance(p) }.and_then(|i| i.parameter(id))) else { return false };
     // SAFETY: the host's number to fill.
     unsafe { value.write(now) };
     true
@@ -544,7 +564,7 @@ unsafe extern "C" fn param_to_text(_: *const clap_plugin, id: clap_id, value: f6
     true
 }
 unsafe extern "C" fn param_from_text(_: *const clap_plugin, id: clap_id, text: *const c_char, value: *mut f64) -> bool {
-    let Some(p) = parameter(id).filter(|_| !text.is_null()) else { return false };
+    let Some(p) = parameter(id).filter(|_| !text.is_null() && !value.is_null()) else { return false };
     // SAFETY: the host's NUL-ended text.
     let text = unsafe { CStr::from_ptr(text) }.to_string_lossy();
     let read = value_of(p, &text);
@@ -566,12 +586,14 @@ fn value_of(p: &Parameter, text: &str) -> Option<f64> {
 unsafe extern "C" fn param_flush(p: *const clap_plugin, events: *const clap_input_events, _: *const clap_output_events) {
     // SAFETY: the host's plugin.
     let Some(i) = (unsafe { instance(p) }) else { return };
-    // SAFETY: the host's list.
-    for event in unsafe { each_event(events) } {
-        if let Played::Parameter(id, value) = event {
-            i.set_parameter(id, value);
+    guard((), || {
+        // SAFETY: the host's list.
+        for event in unsafe { each_event(events) } {
+            if let Played::Parameter(id, value) = event {
+                i.set_parameter(id, value);
+            }
         }
-    }
+    });
 }
 static PARAMS: clap_plugin_params = clap_plugin_params {
     count: Some(param_count),
@@ -602,9 +624,14 @@ static TAIL: clap_plugin_tail = clap_plugin_tail { get: Some(tail) };
 unsafe extern "C" fn state_save(p: *const clap_plugin, stream: *const clap_ostream) -> bool {
     done(|| {
         // SAFETY: the host's plugin; `main` is the main thread's, which this is.
-        let (i, loading) = unsafe { (instance(p).ok_or("not initialized")?, &*shell(p).main.get()) };
+        let (i, loading) = unsafe { (instance(p).ok_or("not initialized")?, &mut *shell(p).main.get()) };
         // While a load runs the control thread is busy with it: the state it came from is what this one would hold.
-        let bytes = if i.status().load == Load::Loading && !loading.is_empty() { loading.clone() } else { i.state()? };
+        let bytes = if i.status().load == Load::Loading && !loading.is_empty() {
+            loading.clone()
+        } else {
+            *loading = Vec::new(); // that load is over: its state is the instance's own now
+            i.state()?
+        };
         // SAFETY: the host's stream.
         let write = unsafe { stream.as_ref() }.and_then(|s| s.write).ok_or("no stream")?;
         let mut left = bytes.as_slice();
@@ -717,3 +744,40 @@ unsafe extern "C" fn entry_factory(id: *const c_char) -> *const c_void {
 #[no_mangle]
 pub static clap_entry: clap_plugin_entry =
     clap_plugin_entry { clap_version: CLAP_VERSION, init: Some(entry_init), deinit: Some(entry_deinit), get_factory: Some(entry_factory) };
+
+#[cfg(test)]
+#[allow(clippy::undocumented_unsafe_blocks, clippy::indexing_slicing, clippy::panic)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn put_cuts_at_a_character() {
+        let mut out = [1 as c_char; 5];
+        put(&mut out, "aé€"); // 1 + 2 + 3 bytes: four fit, the euro sign's first alone is not written
+        assert_eq!(out.map(|c| c as u8), [b'a', 0xc3, 0xa9, 0, 0]);
+        let mut empty: [c_char; 0] = [];
+        put(&mut empty, "x");
+    }
+
+    #[test]
+    fn null_out_pointers_are_refused() {
+        unsafe {
+            assert!(!audio_port_get(null(), 0, false, null_mut()));
+            assert!(!note_port_get(null(), 0, true, null_mut()));
+            assert!(!param_info(null(), 0, null_mut()));
+            assert!(!param_value(null(), 0, null_mut()));
+            assert!(!param_from_text(null(), 0, c"50".as_ptr(), null_mut()));
+            let gui = &gui::GUI;
+            assert!(!gui.get_preferred_api.unwrap_or_else(|| panic!())(null(), null_mut(), null_mut()));
+            assert!(!gui.get_size.unwrap_or_else(|| panic!())(null(), null_mut(), null_mut()));
+            assert!(!gui.get_resize_hints.unwrap_or_else(|| panic!())(null(), null_mut()));
+            assert!(!gui.adjust_size.unwrap_or_else(|| panic!())(null(), null_mut(), null_mut()));
+        }
+    }
+
+    #[test]
+    fn a_panic_stays_inside() {
+        assert_eq!(guard(7, || panic!("inside")), 7);
+        assert!(!done(|| panic!("inside")));
+    }
+}

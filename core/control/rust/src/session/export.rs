@@ -1237,10 +1237,6 @@ impl Session {
         }
         let mut dependencies = Vec::new();
         let mut seen_sources = BTreeSet::new();
-        for (id, version) in &sample_packages {
-            seen_sources.insert(id.clone());
-            dependencies.push(format!(r#"{{"id":{},"version":{}}}"#, quote(id)?, quote(version)?));
-        }
         let mut carried = BTreeSet::new();
         for (format, id, version, _) in &plugins {
             for source in packages_holding(format, id, version, &installed_libraries, &assets, &data) {
@@ -1351,6 +1347,11 @@ impl Session {
                     ));
                     folders.push(to);
                 }
+            }
+        }
+        for (id, version) in &sample_packages {
+            if seen_sources.insert(id.clone()) {
+                dependencies.push(format!(r#"{{"id":{},"version":{}}}"#, quote(id)?, quote(version)?));
             }
         }
         let mut plugin_json = Vec::new();

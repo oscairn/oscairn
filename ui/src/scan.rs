@@ -74,6 +74,7 @@ pub fn scanner() -> PathBuf {
 /// the DAW, so the editor names its plugin binary's folder, embed.rs).
 static BASE: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
 
+#[cfg(feature = "embed")]
 pub fn set_base(folder: PathBuf) {
     let _ = BASE.set(folder);
 }

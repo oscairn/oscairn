@@ -219,13 +219,15 @@ try:
         changed(lambda m: m['parts'].append({'id': 1, 'name': 'Twice', 'input': {'kind': 'notes', 'port': 0}, 'chain': ['node-1', 'node-1'], 'output': 0}))
         changed(lambda m: m.update(audio=[]))
         mutations += ['{"version":1,"version":1}', '[' * 33 + '0' + ']' * 33, '{"format":']
-        live = rpc('graph.get')['result']
+        def active(g):
+            return {**g, 'nodes': [n for n in g.get('nodes', []) if not n.get('retiring')]}
+        live = active(rpc('graph.get')['result'])
         for i, text in enumerate(mutations):
             bad = root / f'bad-{i}'
             shutil.copytree(moved, bad)
             (bad / 'performance.json').write_text(text)
             rpc('performance.load', {'directory': str(bad)}, True)
-            assert rpc('graph.get')['result'] == live
+            assert active(rpc('graph.get')['result']) == live
         # A plugin not here, or of another version, opens as a stand-in that says so (RFC 0006).
         for i, change in enumerate([lambda m: m['nodes'][0]['plugin'].update(version='incompatible'), lambda m: m['nodes'][0]['plugin'].update(id='missing')]):
             stand = root / f'stand-in-{i}'

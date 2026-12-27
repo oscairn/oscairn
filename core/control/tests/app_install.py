@@ -434,6 +434,8 @@ with tempfile.TemporaryDirectory(prefix='oscairn-apps-') as temporary:
         (repo / 'repository-config.json').write_text(json.dumps(config))
         put(repo / 'publishers' / 'com.example.json', json.dumps({'format': 'oscairn.repository-publisher', 'version': 1, 'id': 'com.example', 'name': 'Example',
                                                                   'key': keys['publisher'][1], 'verification': 'https://example.com/.well-known/oscairn-publisher.json'}))
+        put(repo / 'publishers' / 'com.other.json', json.dumps({'format': 'oscairn.repository-publisher', 'version': 1, 'id': 'com.other', 'name': 'Other',
+                                                                'key': keys['other'][1], 'verification': 'https://other.example/.well-known/oscairn-publisher.json'}))
         # M1 (#745): a carrier asset part whose listing matches an untrusted app part, a hijack package carrying that app part,
         # and a new release of com.example.gig-package reusing the installed v1 app part's listing.
         hijack_app = temp / 'src' / 'hijack-app' / here
@@ -446,20 +448,20 @@ with tempfile.TemporaryDirectory(prefix='oscairn-apps-') as temporary:
         run(tool, 'package', '--key', temp / 'publisher.key', '--id', 'com.example.carrier', '--name', 'Carrier', '--release', '1.0.0',
             '--license', 'MIT', '--assets', 'com.example.carrier.lib', '1.0.0', 'Lib', hijack_app, carrier)
         hijack = temp / 'hijack.olib'
-        run(tool, 'package', '--key', temp / 'publisher.key', '--id', 'com.example.hijack', '--name', 'Hijack', '--release', '1.0.0',
+        run(tool, 'package', '--key', temp / 'other.key', '--id', 'com.other.hijack', '--name', 'Hijack', '--release', '1.0.0',
             '--license', 'MIT', '--app', f'{here}={hijack_app}', hijack)
         v1_r2 = temp / 'v1-r2.olib'
         run(tool, 'package', '--key', temp / 'publisher.key', '--id', 'com.example.gig-package', '--name', 'Gig', '--release', '1.0.1',
             '--license', 'MIT', '--app', f'{here}={temp / "src" / "v1" / here}', '--app', f'{other}={temp / "src" / "v1" / other}', v1_r2)
 
-        for olib, package_id, release in ((v1, 'com.example.gig-package', '1.0.0'), (v1_r2, 'com.example.gig-package', '1.0.1'),
-                                          (with_system_examples, 'com.example.sys-package', '1.0.0'),
-                                          (carrier, 'com.example.carrier', '1.0.0'), (hijack, 'com.example.hijack', '1.0.0')):
+        for olib, package_id, release, publisher in ((v1, 'com.example.gig-package', '1.0.0', 'com.example'), (v1_r2, 'com.example.gig-package', '1.0.1', 'com.example'),
+                                                     (with_system_examples, 'com.example.sys-package', '1.0.0', 'com.example'),
+                                                     (carrier, 'com.example.carrier', '1.0.0', 'com.example'), (hijack, 'com.other.hijack', '1.0.0', 'com.other')):
             folder = repo / 'packages' / package_id
             folder.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(olib, folder / f'{release}.olib')
             data = olib.read_bytes()
-            put(folder / f'{release}.json', json.dumps({'format': 'oscairn.repository-release', 'version': 1, 'id': package_id, 'release': release, 'publisher': 'com.example',
+            put(folder / f'{release}.json', json.dumps({'format': 'oscairn.repository-release', 'version': 1, 'id': package_id, 'release': release, 'publisher': publisher,
                                                         'summary': 'An app', 'license': 'MIT', 'tags': [], 'platforms': [], 'source': None,
                                                         'archive': {'path': f'{release}.olib', 'sha256': hashlib.sha256(data).hexdigest(), 'size': len(data)}, 'yanked': None}))
         site = temp / 'site'
@@ -492,9 +494,9 @@ with tempfile.TemporaryDirectory(prefix='oscairn-apps-') as temporary:
         # M1 (#745): a held assets part with the same listing must not skip an app part or let it hijack the installed record.
         state = job('packages.install', {'source': address, 'id': 'com.example.carrier'})
         check(state['state'] == 'done', 'carrier asset part installs: ' + json.dumps(state)[:300])
-        state = job('packages.install', {'source': address, 'id': 'com.example.hijack'})
+        state = job('packages.install', {'source': address, 'id': 'com.other.hijack'})
         check(state['state'] == 'failed' and versions() == ['com.example.gig@1.0.0'], 'cross-kind held listing does not skip an untrusted app part: ' + json.dumps(state)[:300])
-        hijack_records = [r['id'] for r in json.loads((home / 'packages.json').read_text())['packages'] if r['id'] == 'com.example.hijack']
+        hijack_records = [r['id'] for r in json.loads((home / 'packages.json').read_text())['packages'] if r['id'] == 'com.other.hijack']
         check(hijack_records == [], 'refused hijack package is not recorded in packages.json: ' + json.dumps(hijack_records))
         # M1 (#745): a new release of the same package reusing the installed app's listing skips re-fetching it and keeps its grants.
         state = job('packages.install', {'source': address, 'id': 'com.example.gig-package', 'version': '1.0.1'})

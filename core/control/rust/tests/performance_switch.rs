@@ -31,6 +31,8 @@ fn kept_instance_and_ring_out() -> Result<(), String> {
     session.insert_into_part(part, 0, node, Default::default())?;
     session.commit()?;
     session.save_performance(&saved)?;
+    session.note(true, 60, 0.8, 0)?;
+    render(&mut session, 1);
     session.load_performance(&saved, false)?;
     render(&mut session, 4);
     let contexts = |s: &Session| -> Result<usize, String> {

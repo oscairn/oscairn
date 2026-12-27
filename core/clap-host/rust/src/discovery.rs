@@ -321,6 +321,7 @@ unsafe extern "C" fn library_root(owner: *const c_void, library: *const c_char, 
     if data.is_null() {
         return false;
     }
+    // SAFETY: data is non-null and points to the live Indexing struct created by the indexer.
     let d = unsafe { &*data.cast::<Indexing>() };
     // SAFETY: the resolver's table answers within the plugin's buffer.
     d.assets.is_some_and(|a| a.library_root.is_some_and(|f| unsafe { f(a.context, library, min, path, capacity) }))

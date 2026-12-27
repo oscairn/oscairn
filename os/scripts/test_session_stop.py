@@ -30,7 +30,7 @@ if name == "pidof":
         result = subprocess.run(["/bin/sh", str(script), action], text=True, capture_output=True,
                                 env={**os.environ, "PATH": str(root), "STUCK": str(int(stuck))}, timeout=10)
         commands = (root / "log").read_text().splitlines()
-        assert "killall oscairn-ui oscairn-engine" in commands, commands
+        assert "killall oscairn-compositor oscairn-ui oscairn-engine" in commands, commands
         assert any(line.startswith("pidof ") for line in commands), commands
         assert (result.returncode != 0) == stuck, result
         assert ("OK" in result.stdout) != stuck, result.stdout

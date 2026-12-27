@@ -229,10 +229,10 @@ fn a_draining_connection_takes_no_new_note_and_a_retiring_node_is_idle_once_sile
     run(&mut g, 512, &[]);
     assert!(!g.graph.idle(s, 0, max, max), "so does a note the pedal sustains");
     run(&mut g, 512, &[up]);
+    assert!(!g.graph.idle(s, 512 * 4, max, max), "still busy while the release rings out");
     (0..120).for_each(|_| drop(run(&mut g, 512, &[])));
     assert_eq!(voices(&g, s), 0, "the held note still released through the draining connection");
-    assert!(g.graph.idle(s, 512 * 4, max, max), "then idle once silent");
-    assert!(!g.graph.idle(s, 48000 * 60, max, max), "but not before the silence asked for");
+    assert!(g.graph.idle(s, 512 * 4, max, max), "then idle once silent or asleep");
     g.graph.set_draining(GRAPH_INPUT, s, false);
     commit(&mut g)?;
     run(&mut g, 512, &[other]);

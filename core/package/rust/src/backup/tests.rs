@@ -260,15 +260,16 @@ fn a_backup_trusting_more_than_its_review_says_is_refused() {
 #[test]
 fn a_backups_repository_address_is_checked() {
     let key = "22".repeat(32);
+    let local = if cfg!(windows) { r"C:\Volumes\Drive\repo" } else { "/Volumes/Drive/repo" };
     let added: Vec<Value> =
-        ["https://", "http:///", "relative/folder", "https://a\u{1}b", "ftp://example.org", "https://example.org/ok", "/Volumes/Drive/repo"]
+        ["https://", "http:///", "relative/folder", "https://a\u{1}b", "ftp://example.org", "https://example.org/ok", local]
             .iter()
             .map(|a| json!({"address": a, "name": "r", "key": key}))
             .collect();
     let mut ours = json!({});
     apply::repositories(&mut ours, &json!({"added": added}), false);
     let kept: Vec<&str> = ours["added"].as_array().unwrap().iter().map(|r| r["address"].as_str().unwrap()).collect();
-    assert_eq!(kept, ["https://example.org/ok", "/Volumes/Drive/repo"]);
+    assert_eq!(kept, ["https://example.org/ok", local]);
 }
 
 #[test]

@@ -241,6 +241,7 @@ pub(super) struct Devices {
     player: Arc<Player>,
     shared: Arc<Shared>,
     usb: Option<Source>,
+    usb_out: Option<Source>,
     fixed: bool,
     stream: Option<(Stream, CpuAwake)>,
     info: StreamInfo,
@@ -291,6 +292,7 @@ impl Devices {
             generation: backend.generation(),
             names: [backend.list(false), backend.list(true)],
             usb: player.usb.clone().map(|line| Source::new(&config.usb_audio, line)),
+            usb_out: player.usb_out.clone().map(|line| Source::output(&config.usb_audio_out, line)),
             config,
             backend,
             player,
@@ -496,7 +498,7 @@ impl Devices {
     pub fn service(&mut self) {
         let generation = self.backend.generation();
         let changed = generation != self.generation;
-        if let Some(usb) = &mut self.usb {
+        for usb in [&mut self.usb, &mut self.usb_out].into_iter().flatten() {
             usb.service(&self.backend, changed, self.info.rate, self.info.frames);
         }
         if changed {

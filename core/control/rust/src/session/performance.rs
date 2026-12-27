@@ -166,6 +166,10 @@ pub(super) struct State {
     pub(in crate::session) keep_tempo: bool,
     /// The level of the computer's USB audio on its direct path to the main outputs (#436), 0 to 1.
     pub(in crate::session) usb_level: f64,
+    /// The first of the two graph output channels sent to a computer over USB (#435): 0, the main pair, by default.
+    pub(in crate::session) usb_output: u32,
+    /// The host sends to a computer over USB (#435): this device is a USB audio device, and the build has its gadget.
+    pub(in crate::session) usb_output_present: bool,
 }
 
 /// The keep-tempo setting the last engine saved (issue #471), beside the other persistent settings: an integer read as
@@ -181,6 +185,12 @@ pub(super) fn saved_keep_tempo() -> bool {
 pub(super) fn saved_usb_level() -> f64 {
     let text = crate::files::data_home().and_then(|h| std::fs::read_to_string(h.join("usb-level")).map_err(|e| e.to_string())).unwrap_or_default();
     text.trim().parse::<f64>().ok().filter(|level| (0.0..=1.0).contains(level)).unwrap_or(1.0)
+}
+
+/// The USB audio output's first channel the last engine saved (#435); 0 when none was, or what was is not one.
+pub(super) fn saved_usb_output() -> u32 {
+    let text = crate::files::data_home().and_then(|h| std::fs::read_to_string(h.join("usb-output-channel")).map_err(|e| e.to_string())).unwrap_or_default();
+    text.trim().parse::<u32>().ok().filter(|&channel| channel < oscairn_engine_core::graph::MAX_AUDIO_CHANNELS).unwrap_or(0)
 }
 
 pub(in crate::session) fn weakly_canonical(path: &Path) -> Option<PathBuf> {
@@ -839,6 +849,32 @@ impl Session {
     }
     pub fn usb_level(&self) -> f64 {
         self.performance.usb_level
+    }
+
+    /// What goes to a computer over USB (#435): the graph's output channels `channel` and the next, a pair of the outputs as
+    /// the recorder's output tap takes them (0 and 1 are the main pair). Saved in the engine's data folder like the USB level.
+    /// Only a channel the graph has; one it lacks later (another device) sends the main pair.
+    pub fn set_usb_output(&mut self, channel: u32) -> Result<(), String> {
+        if channel >= self.output_channels() {
+            return Err(format!("the outputs are channels 0 to {}", self.output_channels().saturating_sub(1)));
+        }
+        crate::files::write_atomically(&crate::files::data_home()?.join("usb-output-channel"), &format!("{channel}\n"))?;
+        self.performance.usb_output = channel;
+        Ok(())
+    }
+    pub fn usb_output(&self) -> u32 {
+        self.performance.usb_output
+    }
+    /// The graph's output channels, all its output ports'.
+    pub fn output_channels(&self) -> u32 {
+        self.graph.output_ports().iter().fold(0, |sum, port| sum.saturating_add(port.channels))
+    }
+    /// The host's: whether it sends to a computer over USB (#435).
+    pub fn set_usb_output_present(&mut self, present: bool) {
+        self.performance.usb_output_present = present;
+    }
+    pub fn usb_output_present(&self) -> bool {
+        self.performance.usb_output_present
     }
 
     pub fn set_performance_info(&mut self, info: &PerformanceInfo) -> Result<(), String> {

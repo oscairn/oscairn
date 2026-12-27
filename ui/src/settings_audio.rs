@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! The Settings app's Audio page (ui/SETTINGS-APP.md D; AudioPage.cpp is the reference, RFC 0024's user choice): the
 //! output device, the input device where the engine opens inputs, the sample rate and the buffer size, as
-//! `audio.devices` offers them, each changed with `audio.set`, and the capture buffer's length (`capture.buffer`,
-//! issue #19). Where the device came from and anything passed over are said beside them; a device the profile fixes is
+//! `audio.devices` offers them, each changed with `audio.set`, the capture buffer's length (`capture.buffer`,
+//! issue #19), and on a device that sends its sound to a computer over USB, which pair of outputs goes
+//! (`settings.usbOutput`, #435). Where the device came from and anything passed over are said beside them; a device the profile fixes is
 //! shown so and cannot be changed. Listed again when the status says the devices, the device or its rate or size
 //! changed. A change refused says why, and the last device plays on: the engine opens that one again if a new one does
 //! not open, which is all the protection the reference has (no question, no timed revert), and so all there is here.
@@ -26,6 +27,10 @@ pub enum Step {
     Buffer,
     /// capture.buffer {seconds} — a capture length chosen.
     SetBuffer,
+    /// settings.usbOutput {} — what goes to a computer over USB (#435).
+    Usb,
+    /// settings.usbOutput {channel} — a pair chosen.
+    SetUsb,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -35,6 +40,7 @@ pub enum Which {
     Rate,
     Size,
     Capture,
+    Usb,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -129,6 +135,30 @@ impl Capture {
     }
 }
 
+/// What `settings.usbOutput` answers (#435): the first of the graph output channels sent, how many there are, and whether
+/// this device sends any.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct UsbOutput {
+    pub channel: u64,
+    pub channels: u64,
+    pub available: bool,
+}
+
+impl UsbOutput {
+    pub fn from_json(v: &Value) -> UsbOutput {
+        UsbOutput { channel: v["channel"].as_u64().unwrap_or(0), channels: v["channels"].as_u64().unwrap_or(0).min(256), available: v["available"].as_bool().unwrap_or(false) }
+    }
+}
+
+/// "Outputs 1–2 (main)", "Outputs 3–4", or "Output 5" — a pair of the outputs from channel `first` (from 0) of `channels`.
+pub fn pair(first: u64, channels: u64) -> String {
+    match (first, first + 1 < channels) {
+        (0, true) => "Outputs 1–2 (main)".into(),
+        (_, true) => format!("Outputs {}–{}", first + 1, first + 2),
+        _ => format!("Output {}", first + 1),
+    }
+}
+
 /// What the status says of the devices, which makes the page list them again when it changes.
 #[derive(Clone, Debug, PartialEq)]
 struct Seen {
@@ -143,6 +173,8 @@ pub struct Audio {
     devices: Option<Devices>,
     /// The capture buffer as the engine keeps it (issue #19).
     capture: Option<Capture>,
+    /// What goes to a computer over USB (#435); none: not read, or the engine does not say.
+    usb: Option<UsbOutput>,
     busy: bool,
     /// What is said while a change is out ("Opening it...").
     saying: String,
@@ -187,13 +219,22 @@ impl Audio {
         c.ask(Any::Audio(Step::Buffer), "capture.buffer", json!({}));
     }
 
-    /// The rows that show, in order: the input's only where the engine lists inputs, the capture buffer last.
+    /// settings.usbOutput {} — what goes to a computer over USB (#435).
+    fn usb(&mut self, c: &mut Ctx) {
+        c.ask(Any::Audio(Step::Usb), "settings.usbOutput", json!({}));
+    }
+
+    /// The rows that show, in order: the input's only where the engine lists inputs, the capture buffer, and the USB output
+    /// only where the device sends one.
     fn shown(&self) -> Vec<Which> {
         let mut shown = vec![Which::Output];
         if self.devices.as_ref().is_some_and(|d| !d.inputs.is_empty()) {
             shown.push(Which::Input);
         }
         shown.extend([Which::Rate, Which::Size, Which::Capture]);
+        if self.usb.is_some_and(|u| u.available) {
+            shown.push(Which::Usb);
+        }
         shown
     }
 
@@ -202,6 +243,7 @@ impl Audio {
     fn options(&self, which: Which) -> Vec<String> {
         match which {
             Which::Capture => self.capture.as_ref().map(|c| c.choices.iter().map(|ch| length(ch.seconds, ch.memory)).collect()).unwrap_or_default(),
+            Which::Usb => self.usb.map(|u| (0..u.channels).step_by(2).map(|c| pair(c, u.channels)).collect()).unwrap_or_default(),
             _ => {
                 let Some(d) = &self.devices else { return vec![] };
                 match which {
@@ -209,7 +251,7 @@ impl Audio {
                     Which::Input => d.inputs.iter().map(|o| o.name.clone()).collect(),
                     Which::Rate => d.open().map(|o| o.rates.iter().map(|r| hertz(*r)).collect()).unwrap_or_default(),
                     Which::Size => d.open().map(|o| o.sizes.iter().map(|s| samples(*s, d.rate)).collect()).unwrap_or_default(),
-                    Which::Capture => unreachable!(),
+                    Which::Capture | Which::Usb => unreachable!(),
                 }
             }
         }
@@ -219,13 +261,16 @@ impl Audio {
         if which == Which::Capture {
             return self.capture.as_ref().map(|c| length(c.seconds, c.memory())).unwrap_or_else(|| "Reading...".into());
         }
+        if which == Which::Usb {
+            return self.usb.map(|u| pair(u.channel, u.channels)).unwrap_or_default();
+        }
         let Some(d) = &self.devices else { return "Reading...".into() };
         let text = match which {
             Which::Output => d.output.clone(),
             Which::Input => d.input.clone(),
             Which::Rate => hertz(d.rate),
             Which::Size => samples(d.size, d.rate),
-            Which::Capture => unreachable!(),
+            Which::Capture | Which::Usb => unreachable!(),
         };
         if self.options(which).contains(&text) {
             text
@@ -252,7 +297,7 @@ impl Audio {
             // The handler reads the rate as an integer (json_rpc.cpp:1316).
             Which::Rate => d.open().and_then(|o| o.rates.get(i)).map(|r| json!({"sampleRate": r.round() as i64})),
             Which::Size => d.open().and_then(|o| o.sizes.get(i)).map(|s| json!({"bufferSize": s})),
-            Which::Capture => None,
+            Which::Capture | Which::Usb => None,
         };
         let Some(params) = params else { return };
         self.busy = true;
@@ -271,6 +316,16 @@ impl Audio {
         self.refusal = None;
         self.saying = "Rearming the capture buffer...".into();
         c.ask(Any::Audio(Step::SetBuffer), "capture.buffer", json!({"seconds": seconds}));
+    }
+
+    /// A pair chosen: settings.usbOutput {channel}, read back after.
+    fn set_usb(&mut self, channel: u64, c: &mut Ctx) {
+        if self.busy {
+            return;
+        }
+        self.busy = true;
+        self.refusal = None;
+        c.ask(Any::Audio(Step::SetUsb), "settings.usbOutput", json!({"channel": channel}));
     }
 
     pub fn reply(&mut self, step: Step, result: Result<Value, Error>, c: &mut Ctx) {
@@ -315,6 +370,15 @@ impl Audio {
                 self.refusal = Some((Which::Capture, e.message));
                 self.buffer(c);
             }
+            // An engine that does not know it sends nothing over USB: no row.
+            (Step::Usb, r) => self.usb = r.ok().map(|r| UsbOutput::from_json(&r)),
+            (Step::SetUsb, r) => {
+                self.busy = false;
+                if let Err(e) = r {
+                    self.refusal = Some((Which::Usb, e.message));
+                }
+                self.usb(c);
+            }
         }
     }
 
@@ -351,6 +415,7 @@ impl Page for Audio {
         self.saying.clear();
         self.list(c);
         self.buffer(c);
+        self.usb(c);
     }
 
     fn noun(&self) -> &'static str {
@@ -367,6 +432,7 @@ impl Page for Audio {
                     Which::Rate => "Sample rate",
                     Which::Size => "Buffer size",
                     Which::Capture => "Capture buffer",
+                    Which::Usb => "USB to computer",
                 };
                 let r = choice(label, self.current(w));
                 if self.enabled(w) {
@@ -387,6 +453,7 @@ impl Page for Audio {
             Which::Rate => "Sample rate",
             Which::Size => "Buffer size",
             Which::Capture => "Capture buffer",
+            Which::Usb => "USB to computer",
         })];
         lines.extend(match which {
             Which::Output => self.device_lines(),
@@ -401,6 +468,7 @@ impl Page for Audio {
                 let fixed = here.is_some_and(|c| c.choices.len() == 1);
                 said(if fixed { "Fixed by the device profile." } else { "How much of the last recording the device keeps in memory to capture from, Off or 10 to 120 seconds." })
             }
+            Which::Usb => said("What a computer connected over USB records from this device: the main outputs as they play, or another pair of them."),
         });
         if let Some((w, why)) = &self.refusal {
             if *w == which {
@@ -432,6 +500,7 @@ impl Page for Audio {
             Which::Rate => "Sample rate",
             Which::Size => "Buffer size",
             Which::Capture => "Capture buffer",
+            Which::Usb => "USB to computer",
         };
         c.menu = Some((title.into(), self.options(which).into_iter().enumerate().map(|(i, o)| menu::Item::ticked(o.as_str(), i, o == current)).collect()));
     }
@@ -445,6 +514,8 @@ impl Page for Audio {
             if which == Which::Capture {
                 let Some(seconds) = self.capture.as_ref().and_then(|cap| cap.choices.get(id)).map(|ch| ch.seconds) else { return };
                 self.set_buffer(seconds, c);
+            } else if which == Which::Usb {
+                self.set_usb(id as u64 * 2, c);
             } else {
                 self.apply(which, id, c);
             }

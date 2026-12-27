@@ -28,9 +28,9 @@ use std::time::{Duration, Instant};
 
 /// The engine's options this program passes on from its own command line (hosts/engine/rust/src/options.rs's, and `--plugins`),
 /// each with a value; and the flags it takes.
-const VALUED: [&str; 17] = [
+const VALUED: [&str; 18] = [
     "--plugins", "--audio-inputs", "--audio-outputs", "--input-device", "--output-device", "--buffer-frames", "--device-channels", "--sample-rate",
-    "--panel-device", "--panel-map", "--keyboard-device", "--keyboard-local", "--input-keys", "--input-key-map", "--controller", "--audio", "--usb-audio",
+    "--panel-device", "--panel-map", "--keyboard-device", "--keyboard-local", "--input-keys", "--input-key-map", "--controller", "--audio", "--usb-audio", "--usb-audio-out",
 ];
 const FLAGS: [&str; 2] = ["--play", "--startup-performance"];
 

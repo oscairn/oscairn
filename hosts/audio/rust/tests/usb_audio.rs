@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // The computer's USB audio (#438) through AudioEngine on null devices: straight to the main outputs, through the graph while a
-// Performance routes it, and straight again after; its input gone and back; and a callback that allocates nothing.
+// Performance routes it, and straight again after; its input gone and back; and a callback that allocates nothing. And the
+// other way (#435): what the device plays, to the computer.
 #![cfg(feature = "usb-gadget")]
 
 use oscairn_audio_host::audio_host::{AudioEngine, Backend};
@@ -71,6 +72,10 @@ fn device(name: &str) -> Device {
 
 impl Rig {
     fn new(inputs: &str, devices: Vec<Device>) -> Result<Self, String> {
+        Self::with(&[("--usb-audio", GADGET), ("--audio-inputs", inputs)], devices, vec![device("Studio")])
+    }
+
+    fn with(options: &[(&str, &str)], devices: Vec<Device>, outputs: Vec<Device>) -> Result<Self, String> {
         static ONE: Mutex<()> = Mutex::new(());
         static NEXT: AtomicU64 = AtomicU64::new(0);
         let one = ONE.lock().unwrap_or_else(PoisonError::into_inner);
@@ -78,9 +83,9 @@ impl Rig {
         std::fs::create_dir_all(&home).map_err(|e| e.to_string())?;
         std::env::set_var("OSCAIRN_DATA_HOME", &home);
         std::env::set_var("OSCAIRN_CONFIG_HOME", &home);
-        let backend = NullBackend::new(vec![device("Studio")], devices, false);
+        let backend = NullBackend::new(outputs, devices, false);
         let mut config = AudioConfiguration::default();
-        for (name, value) in [("--usb-audio", GADGET), ("--audio-inputs", inputs)] {
+        for &(name, value) in options {
             config.set_option(name, value).map_err(|e| e.message())?;
         }
         let engine = AudioEngine::new(config, None, Some(Backend::Null(backend.clone())), |rate, frames, layout| {
@@ -232,5 +237,80 @@ fn a_performance_that_routes_it_opens_where_there_is_none() -> Result<(), String
     let mut elsewhere = Session::with_layout(48000.0, 128, vec![], vec![Port { id: 0, channels: 2 }])?;
     elsewhere.load_performance(&saved, true)?;
     assert_eq!(elsewhere.parts().len(), 1);
+    Ok(())
+}
+
+/// The engine on "Studio", the computer's sound played to its outputs, and the Performance's outputs sent to it.
+fn round_trip(outputs: Vec<Device>) -> Result<Rig, String> {
+    let options = [("--usb-audio", GADGET), ("--usb-audio-out", GADGET), ("--audio-inputs", "none")];
+    Rig::with(&options, vec![device(GADGET)], outputs)
+}
+
+fn studio() -> Device {
+    device("Studio")
+}
+
+/// What the computer records over `callbacks` of the engine's: a block of its own after each.
+fn recorded(rig: &mut Rig, callbacks: usize) -> [Vec<f32>; 2] {
+    let mut out = [Vec::new(), Vec::new()];
+    for _ in 0..callbacks {
+        rig.render(1);
+        rig.engine.service();
+        if let Some(block) = rig.backend.playback(GADGET, 128) {
+            out.iter_mut().zip(block).for_each(|(out, block)| out.extend(block));
+        }
+    }
+    out
+}
+
+#[test]
+fn the_computer_records_the_pair_chosen_of_what_the_performance_plays() -> Result<(), String> {
+    let mut rig = round_trip(vec![studio(), device(GADGET)])?;
+    assert!(rig.request("settings.usbOutput", "{}").contains(r#""channel":0,"channels":2,"available":true"#));
+    recorded(&mut rig, 400);
+    is(&recorded(&mut rig, 100), 0.0, "its own sound on the direct path is not sent back to it");
+    is(&rig.render(20), 1.0, "though the device plays it");
+    // A part of the Performance that takes it in, as one would a synth.
+    let part = rig.engine.with_session(|s| -> Result<u32, String> {
+        let part = s.add_part("Voice", PartInput { kind: InputKind::Audio, port: USB_PORT, ..PartInput::default() }, None)?;
+        s.commit()?;
+        Ok(part)
+    })?;
+    rig.request("parts.level", &format!(r#"{{"part":{part},"level":0.5,"mute":false}}"#));
+    recorded(&mut rig, 400);
+    is(&recorded(&mut rig, 100), 0.5, "the main pair, as the Performance plays it");
+    rig.request("settings.usbOutput", r#"{"channel":1}"#);
+    recorded(&mut rig, 400);
+    let [left, right] = recorded(&mut rig, 100);
+    assert!(left.iter().chain(&right).all(|x| (x - 0.5 * LEVEL[1]).abs() < 1e-4), "the last output by itself, on both sides");
+    let refused = rig.engine.with_session(|s| JsonRpc::new().dispatch(s, br#"{"jsonrpc":"2.0","id":1,"method":"settings.usbOutput","params":{"channel":2}}"#));
+    assert!(refused.is_some_and(|r| r.contains("error")), "an output the device lacks is refused");
+    assert_eq!(CALLS.get(), 0, "allocations and frees in the callback");
+    Ok(())
+}
+
+#[test]
+fn the_output_to_the_computer_opens_when_it_comes_and_again_when_it_comes_back() -> Result<(), String> {
+    let mut rig = round_trip(vec![studio()])?;
+    assert!(recorded(&mut rig, 50).iter().all(Vec::is_empty), "not there: nothing taken, and the device plays on");
+    is(&rig.render(20), 1.0, "the device plays on");
+    for _ in 0..2 {
+        rig.backend.change(vec![studio(), device(GADGET)]);
+        recorded(&mut rig, 400);
+        assert!(recorded(&mut rig, 100)[0].len() == 12800, "the computer records");
+        rig.backend.change(vec![studio()]);
+        rig.engine.service();
+        assert!(rig.backend.playback(GADGET, 128).is_none(), "closed once it went away");
+        is(&rig.render(20), 1.0, "and the device plays on");
+    }
+    rig.backend.change(vec![studio(), Device { channels: 1, ..device(GADGET) }]);
+    assert!(recorded(&mut rig, 50).iter().all(Vec::is_empty), "a mono one is refused");
+    Ok(())
+}
+
+#[test]
+fn a_device_that_sends_nothing_says_so() -> Result<(), String> {
+    let mut rig = Rig::new("none", vec![device(GADGET)])?;
+    assert!(rig.request("settings.usbOutput", "{}").contains(r#""available":false"#));
     Ok(())
 }

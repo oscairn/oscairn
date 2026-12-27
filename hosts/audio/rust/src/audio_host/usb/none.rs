@@ -9,6 +9,15 @@ pub enum Line {}
 pub enum UsbAudio {}
 pub enum Source {}
 
+impl Line {
+    pub fn output(_: &AudioConfiguration) -> Option<Arc<Line>> {
+        None
+    }
+    pub fn send(&self, _: &[&mut [f32]], _: usize, _: usize, _: f64, _: u32) {
+        match *self {}
+    }
+}
+
 impl UsbAudio {
     pub fn new(_: &AudioConfiguration) -> Option<Self> {
         None
@@ -26,6 +35,9 @@ impl UsbAudio {
 
 impl Source {
     pub fn new(_: &str, line: Arc<Line>) -> Self {
+        match *line {}
+    }
+    pub fn output(_: &str, line: Arc<Line>) -> Self {
         match *line {}
     }
     pub fn is_open(&self) -> bool {

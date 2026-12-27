@@ -97,7 +97,7 @@ const MAX_FILES: usize = 500_000;
 const MAX_SETTING: u64 = 4 << 20;
 
 /// Settings in the data folder, and in the configuration folder (the same folder on macOS and Windows).
-const DATA_SETTINGS: [&str; 8] = ["audio.json", "capture-buffer", "controllers.json", "keep-tempo", "measurements.json", "scene-select", "take-number", "usb-level"];
+const DATA_SETTINGS: [&str; 9] = ["audio.json", "capture-buffer", "controllers.json", "keep-tempo", "measurements.json", "scene-select", "take-number", "usb-level", "usb-output-channel"];
 const CONFIG_SETTINGS: [&str; 14] = [
     "appearance.txt",
     "apps.json",

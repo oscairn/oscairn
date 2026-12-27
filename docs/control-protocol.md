@@ -219,6 +219,7 @@ request members.
 | `assignments.takeUp` | `part`, optional `node` | `{"added":N}`: the panel mapping the controls have by default for that part's plugins' parameters, or with `node` for that one plugin's, which must be in the part (the plugin's roles and the Sound's own mapping, as `assignments.controls`' `default` shows for the part: from the groups' current pages, rows and modes) added as the Performance's assignments, stacked on what the controls already play, so they keep working with the editor closed and drive the matching parameters of several instances; screen knobs (never assigned) and controls with a function are left, and an assignment already there is not added again. An edit, undone with `edit.undo` |
 | `settings.keepTempo` | `{}` answers `{"keep":false}` (the default) or `{"keep":true}`; with `keep` (boolean) it saves the choice, and the answer repeats it | `{"keep":true}` or `{"accepted":true,"keep":true}` |
 | `settings.usbLevel` | `{}` answers the level of a computer's USB audio on its direct path, `{"level":1}` (the default); with `level` (0 to 1) it saves it, and the answer repeats it | `{"level":1}` or `{"accepted":true,"level":0.5}` |
+| `settings.usbOutput` | `{}` answers what goes to a computer over USB: `channel`, the first of the two graph output channels sent (0, the main pair, by default), `channels`, the graph's output channels, and `available`, whether this device sends any; with `channel` (an integer below `channels`) it saves it, and the answer repeats it | `{"channel":0,"channels":2,"available":true}` or `{"accepted":true,"channel":2}` |
 | `input.get` | omitted or `{}` | `{"aftertouch":"poly"}` (the default) or `"channel"`, and `"controls"`: the Performance's `input` ([format](performance-format.md)); `controls` is `true` (the default) while assignable controls reach the parts, `false` when they are switched off |
 | `input.set` | optional `aftertouch`: `"poly"` (the default: key pressure passed on per note) or `"channel"` (folded into channel pressure, the highest of the channel's keys'); optional `controls`: `true` (the default) or `false` | `{"accepted":true}`. An edit, undone with `edit.undo`, saved with the Performance. `controls` `false` switches every assignable control's input (the panel's knobs, faders, strips and buttons, and the external controllers mapped to them) off at once — an assigned knob or fader plays nothing — while notes, pedals and wheels still play |
 | `play.get` | omitted or `{}` | `{"view":null,"labels":{}}`: what the Play screen shows for the Performance (its `play`, [format](performance-format.md)): `view` is `"mixer"`, `"controls"`, `"both"` or `null`, the default (both when the Performance assigns a fader, else the mixer); `labels`, by control (`{"fader:1":"16'"}`), are shown in place of what the control plays |
@@ -635,6 +636,16 @@ else -32602) it saves it in the engine's config. It is the level of a computer's
 mixer change touches; a Performance that routes the USB input takes its own level from its
 routing. A change takes 5 ms from silence to whole, less for less. A device that takes no USB
 audio keeps the level and plays nothing.
+
+`settings.usbOutput` (`{}`) answers `{"channel":0,"channels":2,"available":false}`; with
+`channel` (an integer below `channels`, else -32602) it saves it in the engine's config. On a
+product that is a USB audio device to a computer (`--usb-audio-out`, a profile's
+`audio.usbOutput`), the graph's output channels `channel` and the one after it go to the computer
+as a stereo input: what the Performance plays, without the computer's own sound on its direct
+path (which would echo). 0 is the main pair, another channel another pair of the outputs, as
+the recorder's output tap takes them; a last channel by itself goes to both sides. A channel the graph lacks
+(another device's saved choice) sends the main pair. `available` is false where the engine sends
+nothing over USB; the choice is kept there all the same.
 
 **Clock in**: with `clockSource` `"midi"` the transport follows the MIDI clock, Start, Stop,
 Continue and Song Position of the MIDI inputs, but for those ignored (`midi.ignore`, and a

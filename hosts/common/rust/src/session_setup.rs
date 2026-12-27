@@ -86,6 +86,9 @@ pub fn apply_device_profile(audio: &mut AudioConfiguration, profile: &Profile, p
     if audio.usb_audio.is_empty() {
         audio.usb_audio.clone_from(&profile.audio.usb_input);
     }
+    if audio.usb_audio_out.is_empty() {
+        audio.usb_audio_out.clone_from(&profile.audio.usb_output);
+    }
     if audio.input_device.is_empty()
         && audio.output_device.is_empty()
         && !audio.explicit_outputs

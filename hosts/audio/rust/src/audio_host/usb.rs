@@ -2,12 +2,16 @@
 //! The computer's USB audio (#438): what it plays to this device, a stereo input with a clock of its own, brought to the
 //! engine's. It is a port of the graph's input (`USB_PORT`), and goes straight to the main outputs while the Performance
 //! playing does not route that port.
+//!
+//! And the other way (#435): a pair of the Performance's outputs, the main one by default, sent to the computer as its input,
+//! without the computer's own sound on the direct path, which would echo. The engine's callback fills a line of its own, and the
+//! output's thread takes it with the same resampling, to the output's clock.
 
 use super::callback::Real;
 use super::devices::Backend;
 use super::MAX_FRAMES;
 use crate::channel_map::AudioConfiguration;
-use crate::null_backend::NullInput;
+use crate::null_backend::{NullInput, NullOutput};
 use oscairn_audio_device::core::Ring;
 use oscairn_engine_core::device_thread::EngineAudio;
 use std::sync::atomic::{AtomicU32, Ordering::*};
@@ -26,6 +30,32 @@ pub struct Line {
     ring: Arc<Ring>, // interleaved
     rate: Real,
     frames: AtomicU32, // the input's block
+}
+
+impl Line {
+    fn new() -> Self {
+        Line { ring: Arc::new(Ring::new(MOST_AHEAD * 4)), rate: Real::default(), frames: AtomicU32::default() }
+    }
+
+    /// The line to the computer (#435), where the device sends it any.
+    pub fn output(config: &AudioConfiguration) -> Option<Arc<Line>> {
+        (!config.usb_audio_out.is_empty()).then(|| Arc::new(Line::new()))
+    }
+
+    /// The engine's callback, this line's one producer: of `outs`, the graph's outputs for a block of `frames` at `rate` in a
+    /// callback of `callback`, channel `first` and the next (`first` again where it is the last; the main pair where there is no
+    /// `first`), a sample that is no number as silence. A full line, of a computer that stopped taking, drops the block: its
+    /// reader begins again with what comes now.
+    pub fn send(&self, outs: &[&mut [f32]], first: usize, frames: usize, rate: f64, callback: u32) {
+        let first = if first < outs.len() { first } else { 0 };
+        let Some(left) = outs.get(first) else { return };
+        let right = outs.get(first + 1).unwrap_or(left);
+        let frames = frames.min(left.len()).min(right.len());
+        self.rate.set(rate);
+        self.frames.store(callback, Relaxed);
+        let sides = [&left[..frames], &right[..frames]];
+        self.ring.write((0..frames * 2).map(|k| sides[k & 1][k >> 1]).map(|x| if x.is_finite() { x } else { 0.0 }));
+    }
 }
 
 /// The callback's end. Its memory is made with it.
@@ -76,9 +106,14 @@ fn sinc() -> Vec<f32> {
 
 impl UsbAudio {
     pub fn new(config: &AudioConfiguration) -> Option<Self> {
+        (!config.usb_audio.is_empty()).then(|| Self::reading(Arc::new(Line::new())))
+    }
+
+    /// The reader of `line`, made off the thread that reads.
+    fn reading(line: Arc<Line>) -> Self {
         let taken = MAX_FRAMES as usize * MAX_STEP as usize + 64;
-        (!config.usb_audio.is_empty()).then(|| UsbAudio {
-            line: Arc::new(Line { ring: Arc::new(Ring::new(MOST_AHEAD * 4)), rate: Real::default(), frames: AtomicU32::default() }),
+        UsbAudio {
+            line,
             sinc: sinc(),
             recent: std::array::from_fn(|_| vec![0.0; TAPS + taken]),
             block: vec![0.0; taken * 2],
@@ -92,7 +127,7 @@ impl UsbAudio {
             last: [0.0; 2],
             step: [0.0; 2],
             ease: 0.0,
-        })
+        }
     }
 
     pub fn line(&self) -> Arc<Line> {
@@ -110,6 +145,16 @@ impl UsbAudio {
         [&left[..frames], &right[..frames]]
     }
 
+    /// The output to the computer (#435), on its thread: a block of any length at the output's `rate`, from what the engine sent.
+    pub fn play_out(&mut self, left: &mut [f32], right: &mut [f32], rate: f64) {
+        let callback = u32::try_from(left.len()).unwrap_or(u32::MAX);
+        for (left, right) in left.chunks_mut(MAX_FRAMES as usize).zip(right.chunks_mut(MAX_FRAMES as usize)) {
+            let [l, r] = self.read(left.len().min(right.len()), callback, rate);
+            left[..l.len()].copy_from_slice(l);
+            right[..r.len()].copy_from_slice(r);
+        }
+    }
+
     fn fill(&mut self, frames: usize, callback: u32, rate: f64) {
         let ring = &self.line.ring;
         let step = self.line.rate.get() / rate;
@@ -123,6 +168,9 @@ impl UsbAudio {
         if starting {
             if waiting < wanted {
                 return;
+            }
+            if waiting > 2 * wanted {
+                return ring.skip(waiting * 2); // what stood in a full line since it filled: begun with what comes next
             }
             ring.skip((waiting - wanted) * 2);
             waiting = wanted;
@@ -204,12 +252,38 @@ impl UsbAudio {
 enum Input {
     System(oscairn_audio_device::Input),
     Null(NullInput),
+    SystemOut(oscairn_audio_device::Stream),
+    NullOut(NullOutput),
 }
 
-/// The input itself: opened, and opened again when it comes back. Control thread.
+/// The output to the computer opened on the system's devices, stereo, at `rate` where it has it, else at its own; `line` is what
+/// it plays, at its thread's real-time priority.
+fn open_output(name: &str, rate: f64, frames: u32, line: &Arc<Line>) -> Result<(f64, u32, Input), String> {
+    let at = Arc::new(Real::default());
+    let process = || -> oscairn_audio_device::core::Process {
+        let (mut usb, played, join, mut joined) = (UsbAudio::reading(line.clone()), at.clone(), realtime(), false);
+        Box::new(move |_: &[Vec<f32>], outputs: &mut [Vec<f32>], _: u32| {
+            if !std::mem::replace(&mut joined, true) {
+                join();
+            }
+            if let [left, right, ..] = outputs {
+                usb.play_out(left, right, played.get());
+            }
+        })
+    };
+    let request = |rate: f64| oscairn_audio_device::Request { output: name, input: "", output_channels: 2, input_channels: 0, exact_channels: true, rate: rate as u32, frames };
+    let (stream, info) = oscairn_audio_device::open(&request(rate), process(), Arc::new(|| {}))
+        .or_else(|_| oscairn_audio_device::open(&request(0.0), process(), Arc::new(|| {})))?;
+    at.set(f64::from(info.rate));
+    stream.start()?;
+    Ok((f64::from(info.rate), info.frames, Input::SystemOut(stream)))
+}
+
+/// The input itself, or the output to the computer (#435): opened, and opened again when it comes back. Control thread.
 pub struct Source {
     name: String,
     line: Arc<Line>,
+    out: bool,
     input: Option<Input>,
     tries: u32, // left before the next change of the devices
     retry_at: Instant,
@@ -218,7 +292,12 @@ pub struct Source {
 
 impl Source {
     pub fn new(name: &str, line: Arc<Line>) -> Self {
-        Source { name: name.into(), line, input: None, tries: 4, retry_at: Instant::now(), said: String::new() }
+        Source { name: name.into(), line, out: false, input: None, tries: 4, retry_at: Instant::now(), said: String::new() }
+    }
+
+    /// The output to the computer (#435), which plays what the engine sends on `line`.
+    pub fn output(name: &str, line: Arc<Line>) -> Self {
+        Source { out: true, ..Source::new(name, line) }
     }
 
     pub fn is_open(&self) -> bool {
@@ -227,14 +306,17 @@ impl Source {
 
     /// Each tick. A computer that is not there is no fault: it is said once in the log.
     pub fn service(&mut self, backend: &Backend, changed: bool, rate: f64, frames: u32) {
+        let what = if self.out { "the USB audio to the computer" } else { "the computer's USB audio" };
         let lost = match &self.input {
             Some(Input::System(input)) => input.lost(),
             Some(Input::Null(input)) => input.lost(),
+            Some(Input::SystemOut(output)) => output.stats().lost != 0,
+            Some(Input::NullOut(output)) => output.lost(),
             None => false,
         };
         if lost {
             self.input = None;
-            self.say(format!("the computer's USB audio ({}) went away", self.name));
+            self.say(format!("{what} ({}) went away", self.name));
         }
         if lost || changed {
             // Looking for a device takes the system a while: a few times after each change, not for ever.
@@ -244,25 +326,34 @@ impl Source {
             return;
         }
         (self.tries, self.retry_at) = (self.tries - 1, Instant::now() + Duration::from_millis(1500));
-        let opened = match backend {
-            Backend::System(_) => oscairn_audio_device::open_input(&self.name, rate as u32, frames, self.line.ring.clone(), realtime())
+        let opened = match (backend, self.out) {
+            (Backend::System(_), false) => oscairn_audio_device::open_input(&self.name, rate as u32, frames, self.line.ring.clone(), realtime())
                 .map(|input| (f64::from(input.rate), input.frames, Input::System(input))),
-            Backend::Null(backend) => {
+            (Backend::System(_), true) => open_output(&self.name, rate, frames, &self.line),
+            (Backend::Null(backend), false) => {
                 let ring = self.line.ring.clone();
                 let receive = move |samples: &[f32]| {
                     ring.write(samples.iter().copied());
                 };
                 backend.open_input(&self.name, rate, Arc::new(receive)).map(|input| (input.rate, input.frames, Input::Null(input)))
             }
+            (Backend::Null(backend), true) => {
+                let mut usb = UsbAudio::reading(self.line.clone());
+                let send = move |left: &mut [f32], right: &mut [f32], rate: f64| usb.play_out(left, right, rate);
+                backend.open_output(&self.name, rate, Box::new(send)).map(|output| (output.rate, output.frames, Input::NullOut(output)))
+            }
         };
         match opened {
             Ok((rate, block, input)) => {
-                self.line.frames.store(if block > 0 { block } else { frames }, Relaxed);
-                self.line.rate.set(rate);
+                if !self.out {
+                    // The engine's callback says these of what it sends.
+                    self.line.frames.store(if block > 0 { block } else { frames }, Relaxed);
+                    self.line.rate.set(rate);
+                }
                 self.input = Some(input);
-                self.say(format!("the computer's USB audio ({}) is open, {rate:.0} Hz", self.name));
+                self.say(format!("{what} ({}) is open, {rate:.0} Hz", self.name));
             }
-            Err(why) => self.say(format!("the computer's USB audio ({}) is not there: {why}", self.name)),
+            Err(why) => self.say(format!("{what} ({}) is not there: {why}", self.name)),
         }
     }
 

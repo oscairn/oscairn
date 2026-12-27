@@ -406,3 +406,18 @@ fn a_computers_usb_audio_is_an_option_and_a_port_after_the_devices_inputs() {
     config.usb_audio = "bad\0name".into();
     assert!(config.validate().is_err() && config.arguments().is_err());
 }
+
+#[test]
+fn the_output_to_a_computer_is_an_option_and_no_port_of_the_graph() {
+    let mut config = AudioConfiguration::default();
+    assert!(AudioConfiguration::is_option("--usb-audio-out") && config.usb_audio_out.is_empty());
+    for bad in ["", "\0", "bad\0value"] {
+        assert!(config.set_option("--usb-audio-out", bad).is_err());
+    }
+    config.set_option("--usb-audio-out", "hw:3,0").unwrap();
+    assert_eq!(config.arguments().unwrap(), ["--usb-audio-out", "hw:3,0"].map(std::ffi::OsString::from));
+    let layout = ChannelMap::new(config.clone(), 128).unwrap().layout();
+    assert!(layout.inputs.is_empty() && layout.outputs.len() == 1, "it takes from the outputs; it adds none");
+    config.usb_audio_out = "bad\0name".into();
+    assert!(config.validate().is_err() && config.arguments().is_err());
+}

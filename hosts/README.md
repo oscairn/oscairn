@@ -347,7 +347,20 @@ takes none and plays on.
 - `session.status` lists its two channels after the device's inputs, unavailable while no computer is there. It is looked for
   again when the system's devices change.
 
-No profile names one yet, and no image sets the USB gadget up (#434).
+**To a computer over USB** (#435, the same file): `--usb-audio-out NAME` (a profile's `audio.usbOutput`) names the output a
+computer records this device from (the USB gadget's ALSA playback device, on Linux), stereo. It needs the same build option.
+
+- What goes is a pair of the graph's outputs, what the Performance plays: the main pair by default, another chosen with
+  `settings.usbOutput` (saved; the Audio page's "USB to computer"). A last output by itself goes to both sides; a channel this
+  device lacks sends the main pair; a sample that is no number is silence. The computer's own sound on its direct path is not
+  in it, which would echo; a Performance that routes the USB input sends what it makes of it.
+- The engine's clock is the master. Each block goes into a lock-free ring without allocating; the output's own thread, at the
+  engine's priority, takes it resampled to the output's clock, the speed following how many frames wait (at most 0.2%), as the
+  input does. A computer that takes nothing (none connected, or not recording) leaves the ring full: whole blocks are dropped,
+  and what stood in it is skipped when it starts taking again, so it hears only what comes after.
+- It is opened again when the system's devices change, a few times after each change; a device without it plays on.
+
+No profile names either yet, and no image sets the USB gadget up (#434).
 
 `--audio null`, on the desktop or `oscairn-engine`, opens the null device instead of any real one
 (`null_backend.rs`): a thread of its own plays the engine's callback at the pace of its rate and

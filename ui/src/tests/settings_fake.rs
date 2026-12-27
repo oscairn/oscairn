@@ -194,6 +194,8 @@ pub struct Settings {
     pub backup_fails: String,
     backup_jobs: Vec<(String, Value, u32, bool)>,
     pub keep_tempo: bool,
+    /// settings.usbOutput (#435): the first channel sent, the graph's output channels, whether this device sends any.
+    pub usb_output: (u64, u64, bool),
     next_key: u32,
     /// `graph.get` and `performance.info`, for the support file.
     pub graph: Value,
@@ -269,6 +271,7 @@ impl Settings {
             backup_fails: String::new(),
             backup_jobs: vec![],
             keep_tempo: false,
+            usb_output: (0, 2, false),
             next_key: 1,
             graph: json!({"nodes": []}),
             performance: json!({"id": "", "name": "", "unsaved": false}),
@@ -864,6 +867,17 @@ impl Settings {
                     Some(to) => {
                         self.keep_tempo = to.as_bool().ok_or_else(|| refused(-32602, "Expected a boolean"))?;
                         Ok(json!({"accepted": true, "keep": self.keep_tempo}))
+                    }
+                }
+            }
+            "settings.usbOutput" => {
+                self.fields(p, &["channel"])?;
+                let (channel, channels, available) = &mut self.usb_output;
+                match p.get("channel") {
+                    None => Ok(json!({"channel": channel, "channels": channels, "available": available})),
+                    Some(to) => {
+                        *channel = to.as_u64().filter(|c| c < channels).ok_or_else(|| refused(-32602, "the outputs are fewer"))?;
+                        Ok(json!({"accepted": true, "channel": channel}))
                     }
                 }
             }

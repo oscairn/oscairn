@@ -300,19 +300,19 @@ fn a_page_asks_when_shown_and_nothing_at_rest() {
     let mut r = Rig::desktop("rest");
     assert!(r.e.calls.is_empty(), "Appearance reads files, not the engine: {:?}", r.e.methods());
     r.page(Id::Audio);
-    assert_eq!(r.e.methods(), ["audio.devices", "capture.buffer"]);
+    assert_eq!(r.e.methods(), ["audio.devices", "capture.buffer", "settings.usbOutput"]);
     r.page(Id::Controllers);
     r.page(Id::Repositories);
     r.page(Id::Keys);
     r.page(Id::About);
-    assert_eq!(r.e.methods(), ["audio.devices", "capture.buffer", "controllers.inputs", "transport.get", "settings.keepTempo", "packages.repositories", "keys.list", "packages.preinstalled", "system.reset"]);
+    assert_eq!(r.e.methods(), ["audio.devices", "capture.buffer", "settings.usbOutput", "controllers.inputs", "transport.get", "settings.keepTempo", "packages.repositories", "keys.list", "packages.preinstalled", "system.reset"]);
     assert!(r.delayed.is_empty(), "nothing is asked again: {:?}", r.delayed);
     r.e.calls.clear();
     r.page(Id::Audio);
     // A status that says nothing changed asks nothing.
     r.status();
     r.status();
-    assert_eq!(r.e.methods(), ["audio.devices", "capture.buffer"], "only the page's own opening");
+    assert_eq!(r.e.methods(), ["audio.devices", "capture.buffer", "settings.usbOutput"], "only the page's own opening");
 }
 
 // An engine that is busy with a long request refuses what is asked; the screen asks again in a moment, and answers the
@@ -821,7 +821,7 @@ fn a_clock_out_switch_turns_an_output_in_the_clocks_set() {
 fn the_audio_devices_are_listed() {
     let mut r = Rig::desktop("audio");
     r.page(Id::Audio);
-    assert_eq!(r.e.methods(), ["audio.devices", "capture.buffer"]);
+    assert_eq!(r.e.methods(), ["audio.devices", "capture.buffer", "settings.usbOutput"]);
     assert_eq!(labels(r.ui()), ["Output", "Input", "Sample rate", "Buffer size", "Capture buffer"]);
     assert_eq!(value_of(r.ui(), "Output"), "Built-in Output ›");
     assert_eq!(value_of(r.ui(), "Input"), "Built-in Microphone ›");
@@ -889,6 +889,31 @@ fn the_capture_buffer_is_chosen_from_the_engines_choices() {
     r.press_row("Capture buffer");
     assert_eq!(r.menu_labels().1, ["Off", "10 s (4 MB)", "15 s (5 MB)", "30 s (11 MB)", "60 s (22 MB)"]);
     assert!(!r.menu_labels().1.iter().any(|l| l == "120 s (44 MB)"), "above the device's maximum is not offered");
+}
+
+// A device that sends its sound to a computer over USB (#435) shows which pair of outputs goes, the main one by default; a
+// pair chosen is one `settings.usbOutput {channel}`, read back. A device that sends none shows no row.
+#[test]
+fn the_pair_sent_to_a_computer_is_chosen_where_the_device_sends_one() {
+    let mut r = Rig::desktop("usb-output");
+    r.page(Id::Audio);
+    assert!(!labels(r.ui()).contains(&"USB to computer".to_string()), "none sent, no row");
+    r.e.usb_output = (0, 6, true);
+    r.page(Id::Appearance);
+    r.page(Id::Audio);
+    assert_eq!(value_of(r.ui(), "USB to computer"), "Outputs 1–2 (main) ›");
+    r.e.calls.clear();
+    r.press_row("USB to computer");
+    assert_eq!(r.menu_labels().1, ["Outputs 1–2 (main)", "Outputs 3–4", "Outputs 5–6"]);
+    assert_eq!(r.ticked(), ["Outputs 1–2 (main)"]);
+    r.choose("Outputs 3–4");
+    assert_eq!(r.e.called("settings.usbOutput"), [json!({"channel": 2}), json!({})], "one request, read back");
+    assert_eq!(value_of(r.ui(), "USB to computer"), "Outputs 3–4 ›");
+    r.e.usb_output = (0, 5, true);
+    r.page(Id::Appearance);
+    r.page(Id::Audio);
+    r.press_row("USB to computer");
+    assert_eq!(r.menu_labels().1, ["Outputs 1–2 (main)", "Outputs 3–4", "Output 5"], "a last output by itself");
 }
 
 // A choice is one `audio.set` of that choice alone: the output, the input, the rate (an integer) and the buffer size;

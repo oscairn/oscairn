@@ -9204,6 +9204,38 @@
               "$ref": "#/$defs/Id"
             },
             "method": {
+              "const": "settings.usbOutput",
+              "description": "What goes to a computer over USB: the first of two graph output channels (0, the main pair); with `channel` it saves it, without one it answers it, the graph's output channels and whether this device sends any"
+            },
+            "params": {
+              "type": "object",
+              "properties": {
+                "channel": {
+                  "type": "integer",
+                  "minimum": 0
+                }
+              },
+              "required": [],
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "jsonrpc",
+            "method",
+            "params"
+          ],
+          "additionalProperties": true
+        },
+        {
+          "type": "object",
+          "properties": {
+            "jsonrpc": {
+              "const": "2.0"
+            },
+            "id": {
+              "$ref": "#/$defs/Id"
+            },
+            "method": {
               "const": "controls.add"
             },
             "params": {

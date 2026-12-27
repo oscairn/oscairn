@@ -201,3 +201,83 @@ fn the_direct_paths_level_moves_without_a_step() {
     let whole = play(7.0);
     assert!(whole[0][241..].iter().all(|&x| x == 0.75) && roughest(&whole[0]) < 0.003, "held to 1, over 5 ms from silence");
 }
+
+/// The engine's end of the line to the computer (#435): its outputs, `channels` of them, each its number plus a tenth of a frame's.
+fn sent(line: &Line, channels: usize, first: usize, frames: usize) -> Vec<f32> {
+    let mut outs: Vec<Vec<f32>> = (0..channels).map(|c| (0..frames).map(|i| c as f32 + i as f32 / 10000.0).collect()).collect();
+    line.send(&outs.iter_mut().map(|o| &mut o[..]).collect::<Vec<_>>(), first, frames, RATE, frames as u32);
+    let mut got = vec![0.0; line.ring.available()];
+    line.ring.read(&mut got);
+    got
+}
+
+#[test]
+fn the_pair_chosen_goes_to_the_computer_and_the_main_one_where_it_is_not_there() {
+    let line = Line::new();
+    let side = |got: &[f32], s: usize| got.iter().skip(s).step_by(2).map(|x| x.trunc() as usize).collect::<Vec<_>>();
+    for (channels, first, left, right) in [(2, 0, 0, 1), (6, 2, 2, 3), (6, 1, 1, 2), (5, 4, 4, 4), (2, 2, 0, 1), (2, usize::MAX, 0, 1), (1, 0, 0, 0)] {
+        let got = sent(&line, channels, first, 64);
+        assert_eq!(got.len(), 128, "{channels} {first}: interleaved, whole");
+        assert!(side(&got, 0).iter().all(|&c| c == left) && side(&got, 1).iter().all(|&c| c == right), "{channels} {first}");
+        assert!((got[2] - got[0] - 1e-4).abs() < 1e-6, "{channels} {first}: in order");
+    }
+    assert!(sent(&line, 0, 0, 64).is_empty(), "no outputs, nothing sent");
+    let mut outs = vec![vec![f32::NAN, f32::INFINITY, 0.25]; 2];
+    line.send(&outs.iter_mut().map(|o| &mut o[..]).collect::<Vec<_>>(), 0, 3, RATE, 3);
+    let mut got = [9.0; 6];
+    line.ring.read(&mut got);
+    assert_eq!(got, [0.0, 0.0, 0.0, 0.0, 0.25, 0.25], "no number is silence");
+    assert_eq!((line.rate.get(), line.frames.load(Relaxed)), (RATE, 3), "the engine says its rate and its callback");
+}
+
+#[test]
+fn a_line_no_computer_takes_drops_whole_blocks_and_never_plays_what_stood_in_it() {
+    let line = Arc::new(Line::new());
+    // No computer: the engine's sound fills the line, a steady 0.9, and the rest is dropped whole.
+    let mut outs = vec![vec![0.9f32; 512]; 2];
+    for _ in 0..(MOST_AHEAD * 4) / 1024 + 10 {
+        line.send(&outs.iter_mut().map(|o| &mut o[..]).collect::<Vec<_>>(), 0, 512, RATE, 512);
+    }
+    assert_eq!(line.ring.available(), MOST_AHEAD * 4, "full, and only whole blocks");
+    // The computer comes, taking 1 ms at a time: what it plays is the sine sent after, never the 0.9 of before.
+    let mut usb = UsbAudio::reading(line.clone());
+    let (mut left, mut right, mut heard) = (vec![0.0; 48], vec![0.0; 48], Vec::new());
+    for block in 0..20 * 1000u64 {
+        let mut outs: Vec<Vec<f32>> = (0..2).map(|_| (0..48).map(|i| 0.5 * (TAU * 440.0 * (block * 48 + i) as f64 / RATE).sin() as f32).collect()).collect();
+        line.send(&outs.iter_mut().map(|o| &mut o[..]).collect::<Vec<_>>(), 0, 48, RATE, 48);
+        usb.play_out(&mut left, &mut right, RATE);
+        heard.extend_from_slice(&left);
+    }
+    assert!(heard.iter().all(|x| x.abs() < 0.51), "nothing of what stood in the line: {}", heard.iter().fold(0.0f32, |a, x| a.max(x.abs())));
+    assert!(off_a_sine(&heard[heard.len() - 4800..], 440.0) < -60.0, "and the sine after it, whole once its speed settled");
+}
+
+#[test]
+fn the_output_to_a_computer_follows_its_clock_in_blocks_of_any_length() {
+    // The engine's clock against the computer's, as far as USB allows either way; the output's block longer than the engine's.
+    for (off, engine, output) in [(500.0, 128, 4096), (-500.0, 128, 4096), (300.0, 64, 48), (0.0, 512, 1300)] {
+        let line = Arc::new(Line::new());
+        let mut usb = UsbAudio::reading(line.clone());
+        let (rate, mut sent, mut due) = (RATE * (1.0 + off / 1e6), 0u64, 0.0);
+        let (mut left, mut right) = (vec![0.0; output], vec![0.0; output]);
+        let mut most = 0.0f32;
+        for round in 0..(if off == 0.0 { 10 } else { 40 }) * 48000 / output {
+            due += output as f64 * rate / RATE;
+            while due >= engine as f64 {
+                due -= engine as f64;
+                let mut outs: Vec<Vec<f32>> = (0..2)
+                    .map(|c| (sent..sent + engine as u64).map(|i| [0.5, -0.25][c] * (TAU * 440.0 * i as f64 / rate).sin() as f32).collect())
+                    .collect();
+                line.send(&outs.iter_mut().map(|o| &mut o[..]).collect::<Vec<_>>(), 0, engine, rate, engine as u32);
+                sent += engine as u64;
+            }
+            usb.play_out(&mut left, &mut right, RATE);
+            if round > 48000 / output {
+                assert!(usb.playing, "{off} {engine} {output}: ran dry");
+                most = most.max(roughest(&left));
+                assert!(left.iter().zip(&right).all(|(l, r)| (r + 0.5 * l).abs() < 1e-6), "the sides stay apart and in step");
+            }
+        }
+        assert!(most < 0.0292, "{off} {engine} {output}: a step of {most}");
+    }
+}

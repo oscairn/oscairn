@@ -117,6 +117,24 @@ fn a_computers_usb_audio_is_the_engines_unless_an_option_names_another() {
     }
 }
 
+#[test]
+fn the_output_to_a_computer_is_the_profiles_unless_an_option_names_another() {
+    let with = |output: &str| Profile::parse(&changed("\"audio\": {", &format!("\"audio\": {{ \"usbOutput\": {output},")));
+    let mut profile = with("\"hw:3,0\"").unwrap();
+    profile.platform.runtime.clear();
+    let applied = |options: &[(&str, &str)]| {
+        let mut audio = AudioConfiguration::default();
+        options.iter().for_each(|(name, value)| audio.set_option(name, value).unwrap());
+        apply_device_profile(&mut audio, &profile, std::path::Path::new("/none/oscairn-engine")).unwrap();
+        (audio.usb_audio_out, audio.usb_audio)
+    };
+    assert_eq!(applied(&[]), ("hw:3,0".into(), String::new()), "the output only, not an input");
+    assert_eq!(applied(&[("--usb-audio-out", "mine")]).0, "mine");
+    for bad in ["\"\"", "3", "null", "\"a\\u0000b\""] {
+        assert!(with(bad).is_err(), "{bad} is read");
+    }
+}
+
 /// #883: the A/D input is main in, opened on the link its outputs play through and offered as the engine's two inputs.
 #[test]
 fn the_fantoms_a_d_input_is_taken_from_its_audio_link() {

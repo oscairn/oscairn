@@ -94,6 +94,8 @@ pub trait AudioSink: Send + Sync + 'static {
 pub type MidiReceive = Arc<dyn Fn(&[u8]) + Send + Sync + 'static>;
 /// Takes a stereo input's interleaved samples on its thread.
 pub type AudioReceive = Arc<dyn Fn(&[f32]) + Send + Sync + 'static>;
+/// Fills a stereo output's two sides on its thread, at its rate.
+pub type AudioSend = Box<dyn FnMut(&mut [f32], &mut [f32], f64) + Send + 'static>;
 pub type Refuse = Arc<dyn Fn(&str) -> String + Send + Sync + 'static>;
 
 /// A sent MIDI message (`NullBackend::Sent`). The timestamp is the receipt time, not a wire timestamp.
@@ -127,6 +129,7 @@ struct BackendState {
     midi_outputs: Vec<MidiPortInfo>,
     receivers: HashMap<String, MidiReceive>,
     captures: HashMap<String, AudioReceive>,
+    playbacks: HashMap<String, (f64, AudioSend)>,
     senders: HashSet<String>, // the outputs connected
     opened: Vec<String>,
     sent: Vec<Sent>,
@@ -166,6 +169,7 @@ impl NullBackend {
                     midi_outputs: Vec::new(),
                     receivers: HashMap::new(),
                     captures: HashMap::new(),
+                    playbacks: HashMap::new(),
                     senders: HashSet::new(),
                     opened: Vec::new(),
                     sent: Vec::new(),
@@ -225,6 +229,27 @@ impl NullBackend {
     pub fn capture(&self, name: &str, samples: &[f32]) -> bool {
         let receive = lock_unpoison(&self.inner.state).captures.get(name).cloned();
         receive.map(|receive| receive(samples)).is_some()
+    }
+
+    /// Opens a stereo output by itself, at `rate` where the device has it, else its first. `playback` is its clock.
+    pub fn open_output(&self, name: &str, rate: f64, send: AudioSend) -> Result<NullOutput, String> {
+        let mut state = lock_unpoison(&self.inner.state);
+        let device = state.outputs.iter().find(|d| d.name == name).cloned().ok_or_else(|| format!("no audio output device is named {name}"))?;
+        if device.channels != 2 {
+            return Err("it has no 2-channel output".into());
+        }
+        let rate = if device.rates.contains(&rate) { rate } else { device.rates.first().copied().unwrap_or(0.0) };
+        state.playbacks.insert(name.to_string(), (rate, send));
+        Ok(NullOutput { backend: self.clone(), name: name.to_string(), rate, frames: device.sizes.first().copied().unwrap_or(0) })
+    }
+
+    /// Tests: `frames` of the two sides an output `open_output` opened plays. None: none is open.
+    pub fn playback(&self, name: &str, frames: usize) -> Option<[Vec<f32>; 2]> {
+        let mut state = lock_unpoison(&self.inner.state);
+        let (rate, send) = state.playbacks.get_mut(name)?;
+        let (mut left, mut right) = (vec![0.0; frames], vec![0.0; frames]);
+        send(&mut left, &mut right, *rate);
+        Some([left, right])
     }
 
     /// Replaces MIDI ports and advances the MIDI generation.
@@ -388,6 +413,27 @@ impl NullInput {
 impl Drop for NullInput {
     fn drop(&mut self) {
         lock_unpoison(&self.backend.inner.state).captures.remove(&self.name);
+    }
+}
+
+/// An output opened by itself (`NullBackend::open_output`); dropping it closes it.
+pub struct NullOutput {
+    backend: NullBackend,
+    name: String,
+    pub rate: f64,
+    pub frames: u32,
+}
+
+impl NullOutput {
+    /// The device is no longer listed.
+    pub fn lost(&self) -> bool {
+        !self.backend.list(false).contains(&self.name)
+    }
+}
+
+impl Drop for NullOutput {
+    fn drop(&mut self) {
+        lock_unpoison(&self.backend.inner.state).playbacks.remove(&self.name);
     }
 }
 

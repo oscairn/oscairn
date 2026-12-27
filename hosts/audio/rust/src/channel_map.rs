@@ -64,6 +64,8 @@ pub struct AudioConfiguration {
     pub null_device: bool,
     /// The input the computer's USB audio arrives on; empty: none.
     pub usb_audio: String,
+    /// The output a computer's USB audio input is sent to (#435); empty: none.
+    pub usb_audio_out: String,
 }
 
 impl Default for AudioConfiguration {
@@ -87,6 +89,7 @@ impl Default for AudioConfiguration {
             controllers: Vec::new(),
             null_device: false,
             usb_audio: String::new(),
+            usb_audio_out: String::new(),
         }
     }
 }
@@ -113,6 +116,7 @@ impl AudioConfiguration {
                 | "--controller"
                 | "--audio"
                 | "--usb-audio"
+                | "--usb-audio-out"
         )
     }
 
@@ -130,6 +134,7 @@ impl AudioConfiguration {
             "--input-device" => self.input_device = value.to_string(),
             "--output-device" => self.output_device = value.to_string(),
             "--usb-audio" => self.usb_audio = value.to_string(),
+            "--usb-audio-out" => self.usb_audio_out = value.to_string(),
             "--panel-device" => self.panel_device = value.to_string(),
             "--panel-map" => self.panel_map = value.to_string(),
             "--keyboard-device" => self.keyboard_device = value.to_string(),
@@ -193,7 +198,7 @@ impl AudioConfiguration {
         if !self.usb_audio.is_empty() && self.inputs.len() + 2 > MAX_AUDIO_CHANNELS as usize {
             return Err(ConfigError::Invalid("--usb-audio takes two of the 256 input channels"));
         }
-        if self.usb_audio.as_bytes().contains(&0) || self.input_device.as_bytes().contains(&0) || self.output_device.as_bytes().contains(&0) {
+        if self.usb_audio.as_bytes().contains(&0) || self.usb_audio_out.as_bytes().contains(&0) || self.input_device.as_bytes().contains(&0) || self.output_device.as_bytes().contains(&0) {
             return Err(ConfigError::Invalid("Invalid audio device name"));
         }
         if self.panel_device.is_empty() != self.panel_map.is_empty() {
@@ -232,6 +237,9 @@ impl AudioConfiguration {
         }
         if !self.usb_audio.is_empty() {
             args.extend([OsString::from("--usb-audio"), OsString::from(self.usb_audio.clone())]);
+        }
+        if !self.usb_audio_out.is_empty() {
+            args.extend([OsString::from("--usb-audio-out"), OsString::from(self.usb_audio_out.clone())]);
         }
         if !self.inputs.is_empty() {
             args.extend([OsString::from("--audio-inputs"), OsString::from(channels(&self.inputs))]);

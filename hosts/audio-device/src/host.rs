@@ -415,7 +415,7 @@ pub fn open(r: &Request, process: Process, join: Join) -> Result<(Stream, Info),
     };
     let in_channels = in_side.as_ref().map_or(0, |s| usize::from(s.1.channels));
     let stats = Arc::new(Stats::default());
-    stats.reports_xruns.store(i64::from(cfg!(target_os = "linux")), Relaxed);
+    stats.reports_xruns.store(i64::from(reports_xruns(std::env::consts::OS)), Relaxed);
     let error = Arc::new(Mutex::new(None));
     let max_frames = block_frames(frames);
     let ring = (in_channels > 0).then(|| {
@@ -488,6 +488,11 @@ pub fn open_input(name: &str, rate: u32, frames: u32, ring: Arc<Ring>, join: Joi
     Ok(Input { frames: input.buffer_size().unwrap_or(asked), _input: input, stats, rate: config.sample_rate })
 }
 
+/// Whether cpal tells of xruns on `os`: ALSA's, and AAudio's (Android) count; CoreAudio and WASAPI do not.
+fn reports_xruns(os: &str) -> bool {
+    matches!(os, "linux" | "android")
+}
+
 static GENERATION: AtomicU64 = AtomicU64::new(0);
 
 /// What the devices are, cheaply: ALSA's cards and PCMs where there is /proc/asound, else the names.
@@ -523,10 +528,15 @@ pub fn generation() -> u64 {
 
 #[cfg(test)]
 mod tests {
-    use super::{address_of, canon, check_channels, on_error, pick};
+    use super::{address_of, canon, check_channels, on_error, pick, reports_xruns};
     use crate::core::Stats;
     use cpal::{Error, ErrorKind};
     use std::sync::{atomic::Ordering::Relaxed, Mutex};
+
+    #[test]
+    fn alsa_and_aaudio_count_xruns() {
+        assert!(reports_xruns("linux") && reports_xruns("android") && !reports_xruns("macos") && !reports_xruns("windows"));
+    }
 
     // The callback neither waits for a reader of the last error nor loses count of the one it could not keep.
     #[test]

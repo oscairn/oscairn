@@ -1,0 +1,15 @@
+{
+  "format": "oscairn.profile",
+  "version": 2,
+  "id": "android",
+  "name": "Android phone or tablet",
+  "platform": { "os": "android", "cpu": "arm64" },
+  "compute": { "cores": 8, "memory": 4096 },
+  "audio": { "inputs": 2, "outputs": 2, "rates": [48000], "block": 192 },
+  "screens": [ { "width": 1280, "height": 800, "touch": true, "surface": "panel", "layout": "kick-screen", "textEntry": "onScreen" } ],
+  "midi": { "usbHost": true },
+  "reliability": "instrument",
+  "apps": ["oscairn.performance", "oscairn.library", "oscairn.setlist", "oscairn.recordings", "oscairn.settings"],
+  "onScreenKeyboard": true,
+  "estimated": ["compute", "audio", "screens", "midi"]
+}

@@ -172,6 +172,13 @@ mod tests {
     }
 
     #[test]
+    fn the_android_profile_is_built_in_and_touch_first() {
+        let p = Profile::load(Some("android")).unwrap();
+        assert_eq!((p.id.as_str(), p.touch_primary, p.text_on_screen, p.on_screen_keyboard), ("android", true, true, true));
+        assert_eq!((p.apps.len(), p.on_device, p.audio_fixed, p.updates), (5, false, false, false), "an app: the store updates it, the system picks the audio");
+    }
+
+    #[test]
     fn the_clock_is_what_the_profile_says_and_none_when_it_does_not() {
         let clock = |t: &str| Profile::parse(&format!(r#"{{"format":"oscairn.profile"{t}}}"#)).unwrap().clock;
         assert_eq!([r#","clock":"rtc""#, r#","clock":"network""#, r#","clock":"none""#, r#","clock":1"#, ""].map(clock), [Clock::Rtc, Clock::Network, Clock::None, Clock::None, Clock::None]);

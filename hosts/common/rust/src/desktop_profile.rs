@@ -9,6 +9,8 @@ pub fn desktop_profile() -> Profile {
         "macos"
     } else if cfg!(windows) {
         "windows"
+    } else if cfg!(target_os = "android") {
+        "android"
     } else {
         "linux"
     };

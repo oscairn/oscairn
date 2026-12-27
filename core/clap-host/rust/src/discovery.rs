@@ -79,26 +79,41 @@ fn has_extension(path: &Path, extension: &str) -> bool {
 
 /// Where CLAP plugins are installed: CLAP_PATH's folders, then the user's and the system's.
 pub fn default_search_paths() -> Vec<PathBuf> {
-    let mut paths: Vec<PathBuf> =
-        std::env::var_os("CLAP_PATH").map(|v| std::env::split_paths(&v).filter(|p| !p.as_os_str().is_empty()).collect()).unwrap_or_default();
-    if cfg!(windows) {
-        let folder = |variable: &str, rest: &str| std::env::var_os(variable).filter(|v| !v.is_empty()).map(|v| PathBuf::from(v).join(rest));
+    search_paths(std::env::consts::OS, |variable| std::env::var_os(variable))
+}
+
+/// `default_search_paths` on the system `os` (`std::env::consts::OS`), with `var` for the environment.
+fn search_paths(os: &str, var: impl Fn(&str) -> Option<std::ffi::OsString>) -> Vec<PathBuf> {
+    let list = |variable: &str| var(variable).map(|v| std::env::split_paths(&v).filter(|p| !p.as_os_str().is_empty()).collect::<Vec<_>>()).unwrap_or_default();
+    let mut paths = list("CLAP_PATH");
+    if os == "windows" {
+        let folder = |variable: &str, rest: &str| var(variable).filter(|v| !v.is_empty()).map(|v| PathBuf::from(v).join(rest));
         paths.extend(folder("LOCALAPPDATA", "Programs/Common/CLAP"));
         paths.extend(folder("COMMONPROGRAMFILES", "CLAP"));
         return paths;
     }
-    if let Some(home) = std::env::var_os("HOME").map(PathBuf::from) {
-        paths.push(home.join(".clap"));
-        if cfg!(target_os = "macos") {
+    if let Some(home) = var("HOME").map(PathBuf::from) {
+        paths.push(home.join(".clap")); // on Android the app's private files (hosts/android sets HOME), for direct builds
+        if os == "macos" {
             paths.push(home.join("Library/Audio/Plug-Ins/CLAP"));
         }
     }
-    if cfg!(target_os = "macos") {
+    if os == "android" {
+        // The native-library folders of the app and its companion plugin apps (hosts/android), loadable under W^X.
+        paths.extend(list("OSCAIRN_NATIVE_LIB_DIR"));
+    } else if os == "macos" {
         paths.push("/Library/Audio/Plug-Ins/CLAP".into());
     } else {
         paths.extend(["/usr/lib/clap", "/usr/local/lib/clap", "/opt/kick/plugins/clap"].map(PathBuf::from));
     }
     paths
+}
+
+/// Whether `path` is a binary with `extension`; on Android also one packaged as `lib<name><extension>.so`, as an app's
+/// native libraries must be named to be installed.
+fn is_binary(path: &Path, extension: &str, android: bool) -> bool {
+    has_extension(path, extension)
+        || android && path.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.starts_with("lib") && n.ends_with(&format!("{extension}.so")))
 }
 
 /// The files (or bundles) with `extension` (".clap") under `roots`, at most eight folders down and 8,192 of them,
@@ -109,7 +124,7 @@ pub fn find_binaries(roots: &[PathBuf], extension: &str) -> Vec<PathBuf> {
         if !root.exists() {
             continue;
         }
-        if has_extension(root, extension) {
+        if is_binary(root, extension, cfg!(target_os = "android")) {
             found.extend(std::fs::canonicalize(root));
             continue;
         }
@@ -119,7 +134,7 @@ pub fn find_binaries(roots: &[PathBuf], extension: &str) -> Vec<PathBuf> {
             if depth > 8 {
                 continue;
             }
-            if has_extension(&path, extension) {
+            if is_binary(&path, extension, cfg!(target_os = "android")) {
                 found.extend(std::fs::canonicalize(&path)); // a matching folder (a bundle) is not entered
                 if found.len() >= 8192 {
                     break;
@@ -753,6 +768,25 @@ mod tests {
     fn a_missing_binary_is_a_failure() {
         let scan = inspect(Path::new("/nonexistent/x.clap"), true, None);
         assert!(scan.plugins.is_empty() && scan.failures.len() == 1 && scan.failures[0].path == "/nonexistent/x.clap");
+    }
+
+    #[test]
+    fn android_looks_in_the_private_folder_and_the_native_library_folders_not_the_systems() {
+        let env = |variable: &str| match variable {
+            "HOME" => Some("/data/user/0/org.oscairn/files".into()),
+            "OSCAIRN_NATIVE_LIB_DIR" => Some("/data/app/org.oscairn/lib/arm64::/data/app/org.oscairn.surge/lib/arm64".into()),
+            _ => None,
+        };
+        let paths: Vec<PathBuf> = ["/data/user/0/org.oscairn/files/.clap", "/data/app/org.oscairn/lib/arm64", "/data/app/org.oscairn.surge/lib/arm64"].map(PathBuf::from).into();
+        assert_eq!(search_paths("android", env), paths);
+        assert!(search_paths("linux", env).contains(&PathBuf::from("/usr/lib/clap")) && !search_paths("linux", env).contains(&paths[1]));
+    }
+
+    #[test]
+    fn android_takes_a_plugin_packaged_as_a_native_library() {
+        for (name, android, found) in [("libsurge.clap.so", true, true), ("libsurge.clap.so", false, false), ("liboscairn_ui.so", true, false), ("surge.clap.so", true, false), ("surge.clap", false, true)] {
+            assert_eq!(is_binary(Path::new(name), ".clap", android), found, "{name} on android {android}");
+        }
     }
 
     // A preset provider of this test's own, in the modes the index's limits are checked in (RFC 0005, Presets).

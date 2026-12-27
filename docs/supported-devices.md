@@ -11,6 +11,7 @@ a profile alone is not support.
 | Roland FANTOM-07 | Runs, installed by hand; the only hardware tried |
 | Roland FANTOM-06, FANTOM-08 | Not tried; each needs a profile and panel map of its own |
 | QEMU, generic ARM64 | The [Linux image](../os/README.md) boots into Oscairn, for development |
+| Android phone or tablet (arm64) | Groundwork only: the audio, MIDI and CLAP crates build for it, no app runs yet ([Android](devices/android.md)) |
 
 To build and start it: [getting started](getting-started.md). The other profiles in
 [`hosts/common/profiles`](../hosts/common/profiles) describe external MIDI controllers, test boards and

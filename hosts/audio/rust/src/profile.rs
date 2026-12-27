@@ -246,6 +246,7 @@ pub const BUILT_INS: &[(&str, &str)] = &[
     ("ignite", include_str!("../../../common/profiles/ignite.json")),
     ("smk37-elite", include_str!("../../../common/profiles/smk37-elite.json")),
     ("modx-m-usb", include_str!("../../../common/profiles/modx-m-usb.json")),
+    ("android", include_str!("../../../common/profiles/android.json")),
 ];
 
 pub fn read_profile(name_or_file: &str) -> Result<Profile, String> {

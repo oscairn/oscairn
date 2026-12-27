@@ -335,6 +335,13 @@ def main(tool):
         served = (temp / "site-revoked-app" / "blobs.txt").read_text().split() if out.returncode == 0 else []
         check(out.returncode == 0 and served and app_part["listing"]["sha256"] not in served and app_part["listing"]["sha256"] in (temp / "site-revoked-app" / "removed.txt").read_text().split(),
               "a revoked app part is not served: " + out.stderr.strip())
+        revoked_exports = sorted(p.name for p in (temp / "site-revoked-app-exports").iterdir())
+        check("com.example.organ-2.1.2-linux-arm64.olib" not in revoked_exports,
+              "a revoked app part's platform is not exported: " + json.dumps(revoked_exports))
+        if "com.example.organ-2.1.2-macos-arm64.olib" in revoked_exports:
+            with zipfile.ZipFile(temp / "site-revoked-app-exports" / "com.example.organ-2.1.2-macos-arm64.olib") as z:
+                check(all(app_part["listing"]["sha256"] not in n for n in z.namelist()),
+                      "another platform's export does not carry a revoked app part's blobs")
 
         # The one-kind forms write version 4 with version 3's arguments.
         short = temp / "short"

@@ -683,12 +683,14 @@ def check4(packages, problems, excused=lambda r, where, what: False):
                     problems.add(where, what)
 
 
-def assemble4(path, r, platform, cache):
+def assemble4(path, r, platform, cache, revoked_builds=()):
     """A ready-made version 4 archive (RFC 0050) from the blobs: the manifest and its signature,
-    every part but other platforms' builds, each blob stored once, in hash order."""
+    every non-revoked part but other platforms' builds and apps, each blob stored once, in hash order."""
     wanted = set()
     for p, named, _ in r["_parts"]:
-        if p["kind"] != "build" or p["platform"] == platform:
+        if code_digests(p) & revoked_builds:
+            continue
+        if p["kind"] not in ("build", "app") or p["platform"] == platform:
             wanted.update(named)
     with zipfile.ZipFile(path, "w", zipfile.ZIP_STORED) as out:
         for name, data in (("library.json", r["_manifest_bytes"]), ("library.sig", r["_signature_bytes"])):
@@ -1079,20 +1081,26 @@ def publish4(pid, r, v, withdrawn, revoked_builds, export_download, args, export
         v["noExport"] = True
         return
     digests = {}
+    any_revoked = False
     for p, _, _ in r["_parts"]:
         if p.get("platform"):
             digests.setdefault(p["platform"], set()).update(code_digests(p))
+        if code_digests(p) & revoked_builds:
+            any_revoked = True
+    if targets == [None] and any_revoked:
+        v["noExport"] = True
+        return
     missing = [t for t in targets if t and digests.get(t, set()) & revoked_builds]  # a revoked build's platform alone (decided 2026-11-12)
     for t in targets:
         if t in missing:
             continue
         name = f"{pid}-{r['release']}-{t}.olib" if t else f"{pid}-{r['release']}.olib"
-        assemble4(exports_dir / name, r, t, args.cache)
+        assemble4(exports_dir / name, r, t, args.cache, revoked_builds)
         where = f"packages/{pid}/{r['release']}.json: its ready-made archive {name}"
         report = verify(args.oscairn_sign, exports_dir / name, where, problems, t)
         have = sum(len(p["builds"]) for p, _, _ in r["_parts"] if p["kind"] == "build" and p["platform"] == t)
         if report and (report["archive"] != (pid, r["_signer"]) or any(b[3] != t for b in report["builds"]) or len(report["builds"]) != have
-                       or any(a[0] != "build" for a in report["absent-parts"])):
+                       or any(a[0] not in ("build", "app") for a in report["absent-parts"])):
             problems.add(where, "is not the release's archive for that platform: " + json.dumps(report))
         exported.append((pid, r["release"], name))
     if missing:

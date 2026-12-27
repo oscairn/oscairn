@@ -95,7 +95,7 @@ namespace
             if(!v || !std::isfinite(v->value)) break;
             if(v->param_id < s.info.size())
             {
-                const double x = std::clamp(v->value, s.info[v->param_id].minValue, s.info[v->param_id].maxValue);
+                const double x = std::clamp<double>(v->value, s.info[v->param_id].minValue, s.info[v->param_id].maxValue);
                 s.values[v->param_id].store(x); e.setParam(int(v->param_id), float(x));
             }
             else if(v->param_id == presetParam)

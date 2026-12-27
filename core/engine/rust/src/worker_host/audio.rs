@@ -461,7 +461,12 @@ impl Node {
     /// While down, a panic would reach the restarted worker and drop its first block's events. With the extra block the
     /// worker may still be rendering the last block, which a panic now must not reach: it waits for the next one.
     pub fn panic(&self) {
-        if self.process().failed.load(SeqCst) {
+        let was = self.busy.swap(true, SeqCst);
+        let failed = self.process().failed.load(SeqCst);
+        if !was {
+            self.busy.store(false, SeqCst);
+        }
+        if failed {
             return;
         }
         if self.missed.load(Relaxed) {
@@ -492,10 +497,12 @@ impl Node {
     pub fn rest(&self, frames: u32) -> bool {
         let a = self.audio();
         let s = self.shared();
-        if !*WORKER_REST
-            || a.extra
-            || self.process().failed.load(SeqCst)
-            || self.busy.load(SeqCst)
+        if !*WORKER_REST || a.extra || self.busy.swap(true, SeqCst) {
+            return false;
+        }
+        let failed = self.process().failed.load(SeqCst);
+        self.busy.store(false, SeqCst);
+        if failed
             || self.panic_later.load(Relaxed)
             || a.carried_count != 0
             || a.replay
@@ -595,7 +602,11 @@ impl Node {
         let mut input = [std::ptr::null::<f32>(); 64];
         let mut output = [std::ptr::null_mut::<f32>(); 64];
         let mut ok = true;
+        let was = self.busy.swap(true, SeqCst);
         let rate = self.process().rate();
+        if !was {
+            self.busy.store(false, SeqCst);
+        }
         let mut done = 0u32;
         while done < frames {
             let n = self.capacity.min(frames - done);

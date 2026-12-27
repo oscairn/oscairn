@@ -317,7 +317,11 @@ unsafe extern "C" fn library_root(owner: *const c_void, library: *const c_char, 
         return false;
     }
     // SAFETY: the owner is the indexer the provider was given (oscairn.assets draft 2), its Indexing alive.
-    let d = unsafe { &*(*i).indexer_data.cast::<Indexing>() };
+    let data = unsafe { (*i).indexer_data };
+    if data.is_null() {
+        return false;
+    }
+    let d = unsafe { &*data.cast::<Indexing>() };
     // SAFETY: the resolver's table answers within the plugin's buffer.
     d.assets.is_some_and(|a| a.library_root.is_some_and(|f| unsafe { f(a.context, library, min, path, capacity) }))
 }

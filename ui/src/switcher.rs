@@ -108,7 +108,9 @@ impl Switcher {
 
     pub fn close(&self) {
         if let Some(ui) = self.ui.upgrade() {
-            ui.global::<SwitcherState>().set_open(false);
+            let state = ui.global::<SwitcherState>();
+            state.set_open(false);
+            state.set_clear_cursor(false);
         }
     }
 
@@ -124,6 +126,9 @@ impl Switcher {
         };
         if kept.is_none() || !self.stops().contains(&self.stop) {
             self.stop = Stop::Row;
+        }
+        if !self.can_clear() {
+            self.on_clear = false;
         }
         self.read = true;
         self.show();
@@ -200,6 +205,9 @@ impl Switcher {
         let fitted = Cursor { at: at.filter(|_| self.follow), ..self.cursor }.fitted(self.count(), view / crate::nav::UNIT, view);
         self.cursor = Cursor { at: at.filter(|_| self.count() > 0).map(|a| a.min(self.count() - 1)), ..fitted };
         crate::setlist::update_held(&self.rows, self.cursor.range().map(|i| self.row(i)).collect(), state.get_held() && self.cursor.limit() > 0);
+        if !self.can_clear() {
+            self.on_clear = false;
+        }
         state.set_empty(self.read && self.entries.is_empty());
         state.set_clear_cursor(self.on_clear);
         state.set_total(self.count() as i32);
@@ -217,7 +225,7 @@ impl Switcher {
     fn rows_by(&mut self, by: i64) {
         // Up past the first row is Clear all; down from it the first row again.
         if self.on_clear || (by < 0 && self.cursor.at.is_none_or(|at| at as i64 + by < 0)) {
-            self.on_clear = by < 0 && !self.entries.is_empty();
+            self.on_clear = by < 0 && self.can_clear();
             self.cursor = self.cursor.moved(i64::MIN); // the first row, where down from it goes
             self.stop = Stop::Row;
             self.follow = true;

@@ -718,6 +718,7 @@ impl WorkerPlugin {
         let n = &*self.node;
         let s = n.shared();
         let f = |a: &std::sync::atomic::AtomicU64| f64::from_bits(a.load(Relaxed));
+        let p = n.owner();
         let late = n.late.load(Relaxed);
         let silent = n.silent.load(Relaxed);
         oscairn_clap_statistics {
@@ -729,10 +730,10 @@ impl WorkerPlugin {
             deadlineMisses: n.deadline_misses(),
             controlSilences: s.controlSilences.load(SeqCst),
             idleBlocks: s.idleBlocks.load(SeqCst),
-            restarts: n.process().restarted.load(Relaxed),
+            restarts: p.restarted.load(Relaxed),
             lateBlocks: late,
             silentBlocks: silent,
-            allowanceMicroseconds: n.process().budget() as f64 / 1e3,
+            allowanceMicroseconds: p.budget() as f64 / 1e3,
             busyBlocks: n.busy_blocks.load(Relaxed),
             missPanics: n.miss_panics.load(Relaxed),
             minorFaults: s.minorFaults.load(Relaxed),

@@ -409,7 +409,7 @@ impl Node {
     }
     /// The worker this node is in, kept alive for the caller: one off the audio thread and without its control may meet a
     /// move_to that lets the old worker go.
-    fn owner(&self) -> Arc<Process> {
+    pub(super) fn owner(&self) -> Arc<Process> {
         lock(&self.owner).clone()
     }
     #[allow(clippy::mut_from_ref)]
@@ -475,12 +475,14 @@ impl Node {
         }
     }
     pub(super) fn control_for(&self) -> R<Locked> {
-        if self.process().failed.load(SeqCst) {
-            return Err(self.process().failure().into());
+        let p = self.owner();
+        if p.failed.load(SeqCst) {
+            return Err(p.failure().into());
         }
         let guard = self.locked();
-        if self.process().failed.load(SeqCst) {
-            return Err(self.process().failure().into());
+        let p = self.owner();
+        if p.failed.load(SeqCst) {
+            return Err(p.failure().into());
         }
         Ok(guard)
     }
@@ -1157,7 +1159,7 @@ impl Node {
         c.beside_record = true;
     }
     pub fn set_assets(&self, assets: Option<oscairn_clap_host::oscairn_clap_assets>) {
-        self.process().set_assets(assets);
+        self.owner().set_assets(assets);
     }
     /// The plugin's asset references: library, path, sha256 and whether optional, each.
     pub fn asset_dependencies(&self) -> R<Vec<AssetReference>> {
@@ -1241,13 +1243,13 @@ impl Node {
     }
     /// Every node of the worker is reconfigured by its own call, each setting the worker's rate.
     pub fn reconfigure(&self, rate: f64, frames: u32) -> R<()> {
-        if frames != self.process().frames {
+        if frames != self.owner().frames {
             return Err(Error::Invalid("A plugin worker keeps its block size".into()));
             // its shared block's
         }
         {
             let _lock = self.locked();
-            self.process().set_rate(rate); // first, so a worker restarting meanwhile loads at it
+            self.owner().set_rate(rate); // first, so a worker restarting meanwhile loads at it
         }
         // SAFETY: our shared block; the worker reads the rate only as it reconfigures.
         unsafe { (*self.shared).sampleRate = rate };
@@ -1261,7 +1263,7 @@ impl Node {
     /// (clap.render). Its worker's other nodes keep theirs. Between blocks.
     pub fn set_offline(&self, offline: bool) -> R<()> {
         self.offline.store(offline, SeqCst);
-        let rate = self.process().rate();
+        let rate = self.owner().rate();
         self.request(wire::RECONFIGURE, &Writer(Vec::new()).f64(rate).u8(u8::from(offline)).0).map(|_| ())
     }
     pub fn offline(&self) -> bool {

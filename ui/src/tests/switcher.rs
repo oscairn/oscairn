@@ -307,6 +307,10 @@ fn clear_all_is_a_stop_of_the_cursor() {
     press();
     let closed: Vec<_> = serve(&mut f, &json!({"recent": []})).into_iter().map(|(m, p)| (m, p["app"].as_str().unwrap_or_default().to_string())).collect();
     assert_eq!(closed, ["oscairn.library", "com.example.notes", "oscairn.performance"].map(|a| ("memory.letGo".to_string(), a.to_string())));
+    serve(&mut f, &json!({"recent": []}));
+    assert!(!f.screen.ui.global::<SwitcherState>().get_clear_cursor(), "Clear all cursor clears once nothing can be cleared");
+    turn(-1);
+    assert!(!f.screen.ui.global::<SwitcherState>().get_clear_cursor(), "Clear all is not reachable when nothing can be cleared");
     drop(f);
 
     let mut f = on("switch-clear-bar", S::Play);

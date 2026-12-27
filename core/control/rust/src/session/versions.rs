@@ -630,7 +630,7 @@ fn check_item(item: &LibraryItem, t: &Target, copy: &Path, watch: &Watch) -> Res
         let mut choices_dropped = false;
         for node in &using {
             let key = fv::text(node.member("key"));
-            if key.is_empty() || key.contains('/') || key.starts_with('.') {
+            if key.is_empty() || key.contains(['/', '\\', ':', '\0']) || key.starts_with('.') {
                 return Err("a node's key is not a plain name".into());
             }
             let sound = node.member("sound");

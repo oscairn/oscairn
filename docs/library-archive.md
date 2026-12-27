@@ -548,7 +548,8 @@ nothing behind:
 - an item type under `Types/` that is not `Types/<package ID>/<file>.json` (at most 64 KiB), whose
   manifest does not read, whose ID is not under that package ID, that takes the folder or ID of
   Oscairn's own types or of another package's type on the device, or that two manifests declare;
-  and one in a plugin or asset package;
+  and one in a plugin or asset package. A type under another package's ID (an exported item's) is
+  installed only where no type of that ID is: it never replaces the one its owner installed;
 - a setlist that does not read as its [format](setlist-format.md) says, or one of whose slots names a
   Performance the archive does not list as an item of kind `performance` (a placeholder, with no
   ID, names none);

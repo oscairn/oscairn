@@ -224,9 +224,51 @@ fn the_review_says_what_is_in_it() {
     assert_eq!(d["packages"], json!([{"id": "org.example.piano", "name": "Piano", "version": "1.2", "repository": "https://example.org/r", "here": false}]));
     assert_eq!(
         (&d["secrets"], &d["trusted"], &d["repositories"], &d["otherModel"]),
-        (&json!(false), &json!(["Friend"]), &json!(["https://example.org/r"]), &json!(["audio.json"]))
+        (
+            &json!(false),
+            &json!([format!("Friend ({}: plugins)", crate::signing::key_id(&"11".repeat(32)))]),
+            &json!([format!("https://example.org/r ({})", crate::signing::key_id(&"22".repeat(32)))]),
+            &json!(["audio.json"])
+        )
     );
     assert_eq!(describe(&w.at("a"), &folder, "desktop", None).unwrap()["packages"][0]["here"], true);
+}
+
+/// The review says every key and repository a restore adds, so a backup with more than it can say is refused, not cut short.
+#[test]
+fn a_backup_trusting_more_than_its_review_says_is_refused() {
+    for (file, body) in [
+        (
+            "trust.json",
+            json!({"format": "oscairn.trust", "version": 1, "keys": (0..101).map(|i| json!({"key": format!("{i:064x}"), "name": "k", "scope": ["plugins"]})).collect::<Vec<_>>()}),
+        ),
+        (
+            "repositories.json",
+            json!({"format": "oscairn.repositories", "version": 2, "added": (0..101).map(|i| json!({"address": format!("https://example.org/{i}"), "name": "r", "key": "22".repeat(32)})).collect::<Vec<_>>()}),
+        ),
+    ] {
+        let w = World::new();
+        put(&w.at("a"), file, body.to_string());
+        let folder = w.made(None);
+        assert!(describe(&w.at("b"), &folder, "desktop", None).is_err(), "{file}");
+        assert!(w.stage(&folder, "desktop", false, None).is_err(), "{file}");
+        assert!(fs::symlink_metadata(w.at("b/trust.json")).is_err() && fs::symlink_metadata(w.at("b/repositories.json")).is_err());
+    }
+}
+
+/// A repository's address is taken from a backup only as the device's own checks take one: a web address or a full path.
+#[test]
+fn a_backups_repository_address_is_checked() {
+    let key = "22".repeat(32);
+    let added: Vec<Value> =
+        ["https://", "http:///", "relative/folder", "https://a\u{1}b", "ftp://example.org", "https://example.org/ok", "/Volumes/Drive/repo"]
+            .iter()
+            .map(|a| json!({"address": a, "name": "r", "key": key}))
+            .collect();
+    let mut ours = json!({});
+    apply::repositories(&mut ours, &json!({"added": added}), false);
+    let kept: Vec<&str> = ours["added"].as_array().unwrap().iter().map(|r| r["address"].as_str().unwrap()).collect();
+    assert_eq!(kept, ["https://example.org/ok", "/Volumes/Drive/repo"]);
 }
 
 #[test]

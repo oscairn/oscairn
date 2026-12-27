@@ -960,7 +960,7 @@ pub(crate) mod store {
         create_opened_at(&assets_root()?, file, name)
     }
     pub(super) fn create_opened_at(root: &Path, mut file: &std::fs::File, name: &str) -> Result<ImportedAsset, String> {
-        if name.is_empty() || !plain(name) || name.len() > 255 || name.contains('/') {
+        if name.is_empty() || !plain(name) || name.len() > 255 || name.contains(['/', '\\', ':', '\0']) {
             return Err(format!("unsupported file name: {name}"));
         }
         let length = || file.metadata().ok().filter(std::fs::Metadata::is_file).map(|m| m.len());
@@ -1232,6 +1232,9 @@ mod tests {
             assert!(synced(folder) && synced(folder.parent().unwrap()), "{file}");
         }
         assert!(store::create_opened_at(&root, &opened, "../made.wav").is_err());
+        for windows in ["..\\made.wav", "C:made.wav", "made\0.wav"] {
+            assert!(store::create_opened_at(&root, &std::fs::File::open(&made).unwrap(), windows).is_err(), "{windows}");
+        }
         // Windows does not open a folder as a file at all.
         assert!(std::fs::File::open(&home).map_or(cfg!(windows), |folder| store::create_opened_at(&root, &folder, "folder").is_err()));
 

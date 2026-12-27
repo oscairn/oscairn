@@ -19,7 +19,6 @@ packages, a revoked build) is not copied, and is deleted from DIR: a mirror foll
 running this. The pages under exports/ are not copied; those links stay on the repository's address.
 """
 import argparse
-import gzip
 import hashlib
 import importlib.util
 import json
@@ -91,7 +90,7 @@ def main():
         path = f'{sha[:2]}/{sha}'
         return have(f'blobs/{path}', sha, size, ([root['blobBase'] + path] if root.get('blobBase') else []) + [f'{repository}/blobs/{path}'])
 
-    index, revoked = json.loads(gzip.decompress(named(root['index']))), json.loads(named(root['revocations']))
+    index, revoked = json.loads(base.gunzip(named(root['index']))), json.loads(named(root['revocations']))
     if index.get('repository') != root['repository'] or index.get('serial') != root['serial']:
         fail("the index is not the root's")
     for entry in root.get('deltas', []):
@@ -106,7 +105,7 @@ def main():
             manifest = json.loads(blob(v['manifest']['sha256'], v['manifest']['size']))
             blob(v['signature']['sha256'], v['signature']['size'])
             for part in manifest['parts']:
-                if any(b['sha256'] in builds for b in part.get('builds', [])):
+                if any(b['sha256'] in builds for b in part.get('builds', [])) or part.get('sha256') in builds:
                     continue
                 listing = json.loads(blob(part['listing']['sha256'], part['listing']['size']))
                 for pack in listing.get('packs', []):

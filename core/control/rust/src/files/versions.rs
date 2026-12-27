@@ -546,7 +546,7 @@ pub(crate) fn place(relative: &str) -> Result<PathBuf, String> {
 
 pub fn read_journal(move_id: &str) -> Result<Journal, String> {
     let no = || format!("no move {move_id}");
-    if move_id.is_empty() || move_id.contains('/') || move_id.starts_with('.') {
+    if move_id.is_empty() || move_id.contains(['/', '\\', ':', '\0']) || move_id.starts_with('.') {
         return Err(no());
     }
     let bytes = slurp(&journal_of(move_id)?).map_err(|_| no())?;
@@ -577,7 +577,7 @@ pub fn read_journal(move_id: &str) -> Result<Journal, String> {
     for i in &j.items {
         let path = Path::new(&i.path);
         if i.id.is_empty()
-            || i.id.contains('/')
+            || i.id.contains(['/', '\\', ':', '\0'])
             || i.id.starts_with('.')
             || i.path.is_empty()
             || rooted(path)

@@ -201,7 +201,8 @@ already installed (its version withdrawn, signed by a revoked key, or holding a 
 reported to its user with the reason, with Update when a newer version exists and how to remove
 it; it is never deleted or disabled, and nothing interrupts. An archive installed from a file
 (a ready-made archive, say) is checked against the list each repository a device has on gave it
-last, with no network. A withdrawn version's files and ready-made archives, and a revoked build's
+last, with no network. A revoked build is named by its digest: a plugin build's or an app part's.
+A withdrawn version's files and ready-made archives, and a revoked build's
 platform's, are removed from the releases at the next publish, but for files another version uses.
 
 **Adding an entry.** Open a pull request that adds the entry to `revoked.json` with its reason
@@ -232,8 +233,9 @@ a publisher appeals, and the steps to carry one out.
 `.github/workflows/check.yml` builds `oscairn-sign` at a pinned commit of Oscairn and runs
 `scripts/build-index.py --check` from the base branch: every record's schema, each archive's
 hash, archive safety and every signature through `oscairn-sign verify`, the archive and every
-build signed by the publisher's key, each claimed platform's build, that no build loads a
-library from outside the system and its bundle (a Homebrew library, say), that the record's
+build and app part signed by the publisher's key, each claimed platform's build, that no build loads a
+library from outside the system and its bundle (a Homebrew library, say), that each item type a
+package declares is under its own ID, that the record's
 `license`, `source` and `dependencies` are the archive's, that each asset library a release
 needs is in its package or here at that version or later, that a package keeps the
 publisher of its other releases and that publisher IDs do not nest, and no published version or

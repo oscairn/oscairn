@@ -5,8 +5,9 @@
 //! is checked on Linux too. Every byte is untrusted: each read is bounds-checked, counts are
 //! capped, and a file that does not parse is said to, never trusted. A sanitizer build of the tests
 //! (feature `sanitized`, set by CMake with -fsanitize) accepts the sanitizer's runtime, as the C++.
+use std::cell::RefCell;
 use std::fs;
-use std::io::Read;
+use std::io::{Read, Seek, SeekFrom};
 use std::path::Path;
 
 /// A sanitizer build (tests, never a release) links its runtime into every binary it makes, so a
@@ -24,30 +25,49 @@ fn sanitizer_rpath(rpath: &str) -> bool {
 /// An archive's largest entry, as the C++.
 const MAX_BINARY: u64 = 2 << 30;
 
+/// The longest library name or rpath read: a longer one is refused, so no name is scanned for its end through the whole file.
+const MAX_NAME: u64 = 4096;
+/// The most dynamic entries, symbol versions needed (Vernaux, all Verneeds together) and $ORIGIN or @loader_path rpaths
+/// read from one file, so a crafted one cannot keep the check busy.
+const MAX_ENTRIES: usize = 65536;
+const MAX_VERSIONS: u64 = 16384;
+const MAX_RPATHS: usize = 64;
+/// The most libraries and rpaths of one Mach-O slice, as ELF's 4096 dynamic needs and paths.
+const MAX_LOADS: usize = 4096;
+
 type Parse<T> = std::result::Result<T, String>;
 
-struct Bytes(Vec<u8>);
+/// The file, read where asked: a binary of up to 2 GiB is never held whole.
+struct Bytes {
+    file: RefCell<fs::File>,
+    len: u64,
+}
 
 impl Bytes {
     fn has(&self, at: u64, n: u64) -> bool {
-        let len = self.0.len() as u64;
-        at <= len && n <= len - at
+        at <= self.len && n <= self.len - at
     }
-    fn get(&self, at: u64, n: u64, big: bool) -> Parse<u64> {
+    fn read(&self, at: u64, n: u64) -> Parse<Vec<u8>> {
         if !self.has(at, n) {
             return Err("truncated".into());
         }
-        let bytes = self.0.get(at as usize..(at + n) as usize).unwrap_or_default();
+        let mut out = vec![0u8; usize::try_from(n).map_err(|_| "truncated")?];
+        let mut f = self.file.borrow_mut();
+        f.seek(SeekFrom::Start(at)).and_then(|_| f.read_exact(&mut out)).map_err(|_| "cannot be read".to_owned())?;
+        Ok(out)
+    }
+    fn get(&self, at: u64, n: u64, big: bool) -> Parse<u64> {
+        let bytes = self.read(at, n)?;
         Ok(if big { bytes.iter().fold(0, |v, &b| v << 8 | u64::from(b)) } else { bytes.iter().rev().fold(0, |v, &b| v << 8 | u64::from(b)) })
     }
-    /// A NUL-terminated string starting at `at`, ending before `end`.
+    /// A NUL-terminated string starting at `at`, ending before `end`, of at most MAX_NAME bytes.
     fn text(&self, at: u64, end: u64) -> Parse<String> {
-        let end = end.min(self.0.len() as u64);
+        let end = end.min(self.len).min(at.saturating_add(MAX_NAME + 1));
         if at >= end {
             return Err("a name outside its command".into());
         }
-        let span = self.0.get(at as usize..end as usize).unwrap_or_default();
-        let stop = span.iter().position(|&b| b == 0).ok_or("a name without its end")?;
+        let span = self.read(at, end - at)?;
+        let stop = span.iter().position(|&b| b == 0).ok_or("a name without its end, or too long")?;
         Ok(String::from_utf8_lossy(span.get(..stop).unwrap_or_default()).into_owned())
     }
 }
@@ -87,8 +107,9 @@ fn under(r: &str, rest: &str) -> String {
     }
 }
 
+/// A macOS system library or folder, named plainly: `/usr/lib/../../Users/x` is not one.
 fn system_darwin(p: &str) -> bool {
-    p.starts_with("/usr/lib/") || p.starts_with("/System/")
+    (p.starts_with("/usr/lib/") || p.starts_with("/System/")) && !p.split('/').any(|c| c == ".." || c == ".")
 }
 
 /// A glibc or libstdc++ symbol version newer than every Oscairn image has, or a private one: what
@@ -176,6 +197,9 @@ impl Checker<'_> {
                     return Err("a load command's name outside it".into());
                 }
                 let text = b.text(at + name, at + length)?;
+                if libraries.len() + rpaths.len() >= MAX_LOADS {
+                    return Err("too many libraries and rpaths".into());
+                }
                 if dylib {
                     libraries.push(text)
                 } else {
@@ -193,6 +217,9 @@ impl Checker<'_> {
             } else if sanitizer_rpath(r) {
                 continue;
             } else if let Some(rest) = r.strip_prefix("@loader_path") {
+                if own.len() == MAX_RPATHS {
+                    return Err("too many rpaths".into());
+                }
                 own.push(rest.to_owned());
             } else {
                 self.problem(file, &format!("rpath {r} (outside the bundle and the system)"));
@@ -248,7 +275,7 @@ impl Checker<'_> {
         if phnum > 0 && phsize < if wide { 56 } else { 32 } {
             return Err("program headers too small".into());
         }
-        let len = b.0.len() as u64;
+        let len = b.len;
         // type, offset, address, size
         let mut segments: Vec<(u64, u64, u64, u64)> = Vec::new();
         for i in 0..phnum {
@@ -269,7 +296,12 @@ impl Checker<'_> {
         let (mut needed, mut paths) = (Vec::new(), Vec::new());
         let (mut table, mut table_size, mut versions, mut version_count) = (None, 0, None, 0);
         let mut at = dyn_offset;
+        let mut entries = 0;
         while at + 2 * word <= dyn_offset + dyn_size {
+            entries += 1;
+            if entries > MAX_ENTRIES {
+                return Err("too many dynamic entries".into());
+            }
             let (tag, value) = (b.get(at, word, big)?, b.get(at + word, word, big)?);
             match tag {
                 0 => break,
@@ -309,9 +341,14 @@ impl Checker<'_> {
         // The symbol versions it needs (Verneed, each with its Vernaux list): none newer than every image's.
         if let Some(versions) = versions {
             let mut entry = placed(versions, "the version needs")?;
+            let mut read = 0u64;
             for _ in 0..version_count.min(4096) {
                 let mut aux = entry + b.get(entry + 8, 4, big)?;
                 for _ in 0..b.get(entry + 2, 2, big)? {
+                    read += 1;
+                    if read > MAX_VERSIONS {
+                        return Err("too many symbol versions".into());
+                    }
                     if let Some(newer) = too_new(&name(b.get(aux + 8, 4, big)?)?) {
                         self.problem(file, &newer);
                     }
@@ -330,6 +367,9 @@ impl Checker<'_> {
         for &offset in &paths {
             for entry in name(offset)?.split(':').filter(|e| !e.is_empty()) {
                 if let Some(rest) = entry.strip_prefix("$ORIGIN").or_else(|| entry.strip_prefix("${ORIGIN}")) {
+                    if own.len() == MAX_RPATHS {
+                        return Err("too many rpaths".into());
+                    }
                     own.push(rest.to_owned());
                 } else {
                     self.problem(file, &format!("rpath {entry} (outside the bundle and the system)"));
@@ -372,11 +412,11 @@ impl Checker<'_> {
             self.problem(&file, "too large to check");
             return;
         }
-        let Ok(data) = fs::read(path) else {
+        let Ok(opened) = fs::File::open(path) else {
             self.problem(&file, "cannot be read");
             return;
         };
-        let b = Bytes(data);
+        let b = Bytes { file: RefCell::new(opened), len: size };
         // 0xcafebabe is a Java class file's magic too: a fat header holds a few slices.
         if is_fat && b.get(4, 4, true).unwrap_or(0) > 64 {
             return;
@@ -386,7 +426,7 @@ impl Checker<'_> {
         } else if is_fat {
             self.fat(&b, &file, &from)
         } else {
-            self.mach_o(&b, 0, b.0.len() as u64, &file, &from)
+            self.mach_o(&b, 0, b.len, &file, &from)
         };
         if let Err(why) = parsed {
             self.problem(&file, &format!("cannot be read as a library: {why}"));
@@ -655,5 +695,23 @@ mod tests {
             }
         }
         assert!(reported > 0, "truncated files are reported, not trusted");
+    }
+
+    /// A crafted file is refused before it keeps the check busy, and a system path that climbs out is not the system's (#967).
+    #[test]
+    fn crafted_counts_and_paths_are_refused() {
+        let root = Root(std::env::temp_dir().join(format!("oscairn-libraries-crafted-{}", std::process::id())));
+        let r = &root.0;
+        let refused = |name: &str, bytes: &[u8], why: &str| {
+            write(&r.join(name), bytes);
+            let found = outside(&r.join(name));
+            assert!(found.len() == 1 && found[0].contains(why), "{name}: {found:?}");
+        };
+        refused("climb.clap", &mach_o(&[(LOAD, "/usr/lib/../../opt/homebrew/lib/libx.dylib")]), "outside the bundle and the system");
+        refused("dot.clap", &mach_o(&[(LOAD, "/System/./../Users/me/libx.dylib")]), "outside the bundle and the system");
+        refused("loads.clap", &mach_o(&vec![(LOAD, "/usr/lib/libSystem.B.dylib"); MAX_LOADS + 1]), "too many libraries and rpaths");
+        refused("versions.so.clap", &elf(&["libc.so.6"], "", &vec!["GLIBC_2.17"; MAX_VERSIONS as usize + 1]), "too many symbol versions");
+        refused("long.so.clap", &elf(&[&"l".repeat(MAX_NAME as usize + 1)], "", &[]), "too long");
+        refused("rpaths.so.clap", &elf(&["libc.so.6"], &vec!["$ORIGIN/x"; MAX_RPATHS + 1].join(":"), &[]), "too many rpaths");
     }
 }

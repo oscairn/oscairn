@@ -176,7 +176,7 @@ pub fn read_item_type(manifest: &[u8]) -> Result<ItemType, String> {
         if t.suffix.len() < 2 || t.suffix.len() > 16 || !t.suffix.starts_with('.') || !lower_word(t.suffix.get(1..).unwrap_or("")) {
             return Err(bad("its folder suffix is not a dot and a lowercase word"));
         }
-        if t.document.len() > 64 || !t.document.ends_with(".json") || t.document.starts_with('.') || t.document.contains('/') {
+        if t.document.len() > 64 || !t.document.ends_with(".json") || t.document.starts_with('.') || t.document.contains(['/', '\\', ':', '\0']) {
             return Err(bad("its document is not a .json file name"));
         }
         if t.format.is_empty() || t.format.len() > 128 {
@@ -347,6 +347,9 @@ mod tests {
             ("the name a library's owner is kept under", folder("signer")),
             ("a folder suffix without its dot", with(r#""folder":".opattern""#, r#""folder":"opattern""#)),
             ("a document path", with(r#""document":"pattern.json""#, r#""document":"../pattern.json""#)),
+            ("a document path on Windows", with(r#""document":"pattern.json""#, r#""document":"a\\pattern.json""#)),
+            ("a document on a drive", with(r#""document":"pattern.json""#, r#""document":"C:pattern.json""#)),
+            ("a document with a NUL", with(r#""document":"pattern.json""#, r#""document":"pattern\u0000.json""#)),
             ("an unknown storage", with(r#""storage":"managed""#, r#""storage":"cloud""#)),
             ("a managed type identified by its path", with(r#""identity":"id""#, r#""identity":"path""#)),
             ("an unknown identity", with(r#""identity":"id""#, r#""identity":"name""#)),

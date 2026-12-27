@@ -139,8 +139,8 @@ pub fn read_known() -> Result<Known, String> {
     }
     for a in elements(doc.member("added")) {
         let r = Repository { address: str(a.member("address")), name: str(a.member("name")), key: str(a.member("key")), origin: "user".into(), enabled: true };
-        // As addRepository takes them: a name of at most 256 bytes, and at most MAX_ADDED (listed's work stays bounded).
-        if !r.address.is_empty() && !key_id(&r.key).is_empty() && r.name.len() <= 256 {
+        // As addRepository takes them (`checked`: an address, a root key, a name of at most 256 bytes), and at most MAX_ADDED (listed's work stays bounded).
+        if checked(&r, "user").is_ok() {
             out.added.push(r);
         }
         if out.added.len() == MAX_ADDED {

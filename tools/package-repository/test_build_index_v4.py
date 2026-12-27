@@ -8,16 +8,20 @@ Makes throwaway keys and a signed package of two platforms' builds, an asset lib
 library and an optional example library; builds the index (version 2) and checks its parts, sizes,
 blobs and ready-made archives; checks that a content-only update that leaves out the blobs the
 repository holds is accepted and fetches only the changed part; and that each version 4 rule
-refuses its release. Keys live only in a temporary folder.
+refuses its release, an app part or a type of another package's among them; and that the builder and
+the snapshot tools bound what they unpack, follow and copy. Keys live only in a temporary folder.
 """
 import gzip
 import hashlib
+import importlib.util
 import json
 import shutil
 import struct
 import subprocess
 import sys
 import tempfile
+import urllib.error
+import urllib.request
 import zipfile
 from pathlib import Path
 
@@ -42,9 +46,59 @@ def put(path, data):
     path.write_bytes(data if isinstance(data, bytes) else data.encode())
 
 
+def module(name, path):
+    spec = importlib.util.spec_from_file_location(name, path)
+    loaded = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(loaded)
+    return loaded
+
+
+def tool_limits(temp):
+    """The builder's and the snapshot tools' own bounds on what they unpack, follow and copy (#967)."""
+    b = module("build_index", BUILDER)
+    bomb = gzip.compress(b"\0" * (1 << 20), mtime=0)
+    try:
+        b.gunzip(bomb, 1 << 19)
+        check(False, "a gzip file unpacking past its bound is refused by the builder")
+    except ValueError:
+        check(b.gunzip(bomb, 1 << 20) == b"\0" * (1 << 20), "a gzip file unpacking past its bound is refused by the builder, one within it read")
+    try:
+        b.HttpsRedirects().redirect_request(urllib.request.Request("https://example.com/a.olib"), None, 302, "Found", {}, "http://example.com/a.olib")
+        check(False, "a download is never redirected away from https://")
+    except urllib.error.URLError:
+        check(True, "a download is never redirected away from https://")
+    with zipfile.ZipFile(temp / "lying.zip", "w", zipfile.ZIP_DEFLATED) as z:
+        z.writestr("library.json", b"{" + b" " * (1 << 20) + b"}")
+    with zipfile.ZipFile(temp / "lying.zip") as z:
+        try:
+            b.read_capped(z, "library.json", 1 << 16)
+            check(False, "a zip entry is read only to its bound")
+        except ValueError:
+            check(True, "a zip entry is read only to its bound")
+    record = temp / "linked" / "1.json"
+    put(temp / "elsewhere.olib", b"archive")
+    record.parent.mkdir(parents=True)
+    (record.parent / "1.olib").symlink_to(temp / "elsewhere.olib")
+    data = (temp / "elsewhere.olib").read_bytes()
+    problems = b.Problems()
+    (temp / "linked-cache").mkdir()
+    fetched = b.fetch({"archive": {"path": "1.olib", "sha256": hashlib.sha256(data).hexdigest(), "size": len(data)}}, record, temp / "linked-cache", problems)
+    check(fetched is None and any("must name a file beside the record" in p for p in problems), "an archive.path that is a link is refused: " + json.dumps(problems))
+    pre = module("preinstall_fetch", HERE.parent / "preinstall-fetch.py")
+    try:
+        pre.gunzip(bomb, 1 << 19)
+        check(False, "a gzip file unpacking past its bound is refused by preinstall-fetch and mirror")
+    except SystemExit:
+        check(True, "a gzip file unpacking past its bound is refused by preinstall-fetch and mirror")
+    check(not pre.NAMED.fullmatch("index/../../etc/passwd") and pre.NAMED.fullmatch("index/" + "a" * 64 + ".json.gz")
+          and not pre.HEX64.fullmatch("../" + "a" * 61) and not pre.ID.fullmatch("../x") and pre.ID.fullmatch("com.example.organ"),
+          "preinstall-fetch takes only the paths, digests and package IDs a repository may name")
+
+
 def main(tool):
     temp = Path(tempfile.mkdtemp(prefix="oscairn-repo4-test-"))
     try:
+        tool_limits(temp)
         keys, made = temp / "keys", {}
         keys.mkdir()
         for name in ("publisher", "other", "root", "index"):
@@ -247,6 +301,40 @@ def main(tool):
                         to.writestr(info, z.read(info))
             submit(tree, temp / "left-out-stripped.olib", "2.1.2")
         refused("a submission without blobs the repository lacks", "does not have the assets part com.example.organ.voicings 1.0.3", tree_edit=leave_out)
+
+        # A package declares only its own item types: one under another package's ID would take that package's type (#967).
+        foreign_src = src / "foreign"
+        put(foreign_src / "Types/com.example.test.lib/model.json", (model_src / "Types/com.example.test.lib/model.json").read_bytes())
+        foreign = temp / "foreign.olib"
+        out = run(tool, "library-package", "--key", keys / "publisher.key", "--license", "MIT", foreign, "com.example.organ.foreign", "Foreign", foreign_src)
+        assert out.returncode == 0, out.stderr
+        refused("a type under another package's ID", "its declared type Types/com.example.test.lib/model.json is not under its own ID com.example.organ.foreign",
+                tree_edit=lambda t: submit(t, foreign, "1", package_id="com.example.organ.foreign", license="MIT", platforms=[], source=None, tags=[]))
+
+        # An app part is code: signed by the publisher, and taken down whole when its digest is revoked (#967).
+        app = temp / "app"
+        put(app / "app.json", json.dumps({"format": "oscairn.app", "id": "com.example.organ.app", "appVersion": "1.0", "name": "Organ App", "builds": {"linux-arm64": "app.bin"}}))
+        put(app / "app.bin", b"app code")
+        refused("an app part its publisher did not sign", "the linux-arm64 app com.example.organ.app 1.0 is not signed by its publisher's key",
+                {"release": "2.1.2", "voicings_version": "1.0.2", "extra": ("--app", f"linux-arm64={app}")})
+        out = run(tool, "app", keys / "publisher.key", "linux-arm64", app)
+        check(out.returncode == 0, "the publisher signs the app: " + out.stderr.strip())
+        signed_app = temp / "signed-app.olib"
+        out = package(signed_app, release="2.1.2", voicings_version="1.0.2", extra=("--app", f"linux-arm64={app}"))
+        check(out.returncode == 0, "a package with a signed app part packs: " + out.stderr.strip())
+        app_tree = temp / "case-signed-app"
+        shutil.copytree(repo, app_tree)
+        submit(app_tree, signed_app, "2.1.2")
+        out = build(app_tree, temp / "site-signed-app", cache)
+        check(out.returncode == 0, "a signed app part is accepted: " + out.stderr.strip())
+        with zipfile.ZipFile(signed_app) as z:
+            app_part = next(p for p in json.loads(z.read("library.json"))["parts"] if p["kind"] == "app")
+        put(app_tree / "revoked.json", json.dumps({"format": "oscairn.repository-revocations", "version": 1, "keys": [], "versions": [],
+                                                   "builds": [{"sha256": app_part["sha256"], "reason": "Malware found by a scanner", "date": "2026-12-27"}]}))
+        out = build(app_tree, temp / "site-revoked-app", cache)
+        served = (temp / "site-revoked-app" / "blobs.txt").read_text().split() if out.returncode == 0 else []
+        check(out.returncode == 0 and served and app_part["listing"]["sha256"] not in served and app_part["listing"]["sha256"] in (temp / "site-revoked-app" / "removed.txt").read_text().split(),
+              "a revoked app part is not served: " + out.stderr.strip())
 
         # The one-kind forms write version 4 with version 3's arguments.
         short = temp / "short"

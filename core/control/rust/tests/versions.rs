@@ -447,6 +447,17 @@ fn hostile_journals_and_recovery_and_unknown_items() {
         assert_eq!(c, -32602, "hostile={hostile}");
         assert_eq!(m, format!("no move {hostile}"));
     }
+    // And those that reach outside the moves folder on Windows: a backslash or a drive (#967). Elsewhere they are plain
+    // names, so a settled move is put under each and the ID alone refuses it.
+    for (sent, hostile) in [(r"a\\b", r"a\b"), (r"..\\bad-move", r"..\bad-move"), ("C:bad-move", "C:bad-move")] {
+        if cfg!(unix) {
+            let planted = home.path.join("Moves").join(hostile);
+            std::fs::create_dir_all(&planted).unwrap();
+            std::fs::write(planted.join("move.json"), r#"{"plugin":{"format":"clap","id":"x","version":"1"},"to":"2","date":"2026-01-01T00:00:00Z","state":"done","items":[],"undoing":[]}"#).unwrap();
+        }
+        let (c, m) = error(&call(&mut session, &mut rpc, "versions.forget", &format!(r#"{{"move":"{sent}"}}"#)));
+        assert_eq!((c, m), (-32602, format!("no move {hostile}")), "hostile={hostile}");
+    }
 
     // Missing worker returns -32005.
     session.set_version_worker("");

@@ -326,7 +326,7 @@ pub(super) fn trust(ours: &mut Value, theirs: &Value) {
     }
     for k in list(theirs, "keys") {
         let (key, name) = (text(k, "key"), text(k, "name"));
-        if crate::signing::key_id(&key).is_empty() || name.is_empty() || name.len() > 256 || name.chars().any(crate::rules::is_hidden_or_format) {
+        if !trusted_entry(k) {
             continue;
         }
         let revoked = k["revoked"] == true;
@@ -337,10 +337,30 @@ pub(super) fn trust(ours: &mut Value, theirs: &Value) {
             continue;
         }
         at.insert(key.clone(), keys.len());
-        let scope: Vec<&str> = list(k, "scope").filter_map(Value::as_str).filter(|s| ["apps", "content", "plugins", "repositories"].contains(s)).collect();
-        keys.push(json!({"key": key, "name": name, "scope": scope, "revoked": revoked}));
+        keys.push(json!({"key": key, "name": name, "scope": scope(k), "revoked": revoked}));
     }
     *ours = json!({"format": "oscairn.trust", "version": 1, "keys": keys});
+}
+
+/// A trusted key of a backup's trust.json that `trust` takes.
+pub(super) fn trusted_entry(k: &Value) -> bool {
+    let name = text(k, "name");
+    !crate::signing::key_id(&text(k, "key")).is_empty() && !name.is_empty() && name.len() <= 256 && !name.chars().any(crate::rules::is_hidden_or_format)
+}
+
+/// The scopes `trust` keeps of a key: only those a device knows.
+pub(super) fn scope(k: &Value) -> Vec<&str> {
+    list(k, "scope").filter_map(Value::as_str).filter(|s| ["apps", "content", "plugins", "repositories"].contains(s)).collect()
+}
+
+/// A repository of a backup's repositories.json that `repositories` takes: an address as a device's own checks take it
+/// (oscairn-control's `files::packages::checked`), a name of at most 256 bytes and a root key.
+pub(super) fn added_entry(r: &Value) -> bool {
+    let a = text(r, "address");
+    let host = a.strip_prefix("https://").or_else(|| a.strip_prefix("http://"));
+    let place = host.map_or_else(|| Path::new(&a).is_absolute(), |h| !h.trim_end_matches('/').is_empty());
+    let a = if host.is_some() { a.trim_end_matches('/') } else { a.as_str() };
+    place && a.len() <= 4096 && !a.bytes().any(|c| c < 0x20) && text(r, "name").len() <= 256 && !crate::signing::key_id(&text(r, "key")).is_empty()
 }
 
 /// The repositories the user added and which are on. Not `seen`: a serial taken from a file could stop every later update.
@@ -349,7 +369,7 @@ pub(super) fn repositories(ours: &mut Value, theirs: &Value, replace: bool) {
     let mut had: HashSet<String> = added.iter().map(|a| text(a, "address")).collect();
     for r in list(theirs, "added") {
         let (address, name, key) = (text(r, "address"), text(r, "name"), text(r, "key"));
-        if !address.is_empty() && name.len() <= 256 && !crate::signing::key_id(&key).is_empty() && had.insert(address.clone()) {
+        if added_entry(r) && had.insert(address.clone()) {
             added.push(json!({"address": address, "name": name, "key": key}));
         }
     }

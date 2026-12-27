@@ -660,7 +660,7 @@ pub(super) fn asset_library_version(assets: &Path, id: &str) -> String {
 }
 
 pub(super) fn asset_library_root(assets: &Path, id: &str) -> Option<PathBuf> {
-    if id.is_empty() || id.contains('/') || id.starts_with('.') {
+    if id.is_empty() || id.contains(['/', '\\', ':', '\0']) || id.starts_with('.') {
         return None;
     }
     let version = asset_library_version(assets, id);
@@ -1391,5 +1391,27 @@ impl Session {
         out.warnings = super::library::removal_warnings(&l, &assets, &removed);
 
         Ok(out)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used)]
+
+    /// An asset library's ID is one plain name: a `\` or a drive in it reaches outside its folder on Windows. Here they are
+    /// plain names, so a folder of that name is made and the check alone refuses it (#967).
+    #[cfg(unix)]
+    #[test]
+    fn an_asset_library_id_is_one_plain_name() {
+        let home = std::env::temp_dir().join(format!("oscairn-asset-root-{}", std::process::id()));
+        let assets = home.join("assets");
+        for id in ["org.example.ok", "a\\b", "C:x"] {
+            std::fs::create_dir_all(home.join("AssetLibraries").join(id).join("1.0")).unwrap();
+        }
+        assert!(super::asset_library_root(&assets, "org.example.ok").is_some());
+        for id in ["a\\b", "C:x"] {
+            assert!(super::asset_library_root(&assets, id).is_none(), "{id}");
+        }
+        let _ = std::fs::remove_dir_all(&home);
     }
 }

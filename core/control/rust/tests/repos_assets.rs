@@ -93,6 +93,23 @@ const KEY_B: &str = "fedcba9876543210fedcba9876543210fedcba9876543210fedcba98765
 const KEY_C: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const OFFICIAL_URL: &str = "https://packages.oscairn.org";
 
+/// repositories.json is read as packages.addRepository takes an address: a relative path, a bare scheme or a control
+/// character is no repository's (#967).
+#[test]
+fn a_kept_repository_address_is_checked_as_one_added() {
+    let home = TempHome::new("repo-kept-checked");
+    let added: Vec<String> = ["relative/folder", "https://", "https://a\\u0001b", "https://kept.example/r"]
+        .iter()
+        .map(|a| format!(r#"{{"address":"{a}","name":"R","key":"{KEY_A}"}}"#))
+        .collect();
+    std::fs::write(home.path.join("repositories.json"), format!(r#"{{"format":"oscairn.repositories","version":2,"seen":{{}},"added":[{}]}}"#, added.join(","))).unwrap();
+    let mut session = Session::new(48000.0, 512).unwrap();
+    let mut rpc = JsonRpc::new();
+    let r = call(&mut session, &mut rpc, "packages.repositories", "{}");
+    let listed: Vec<&str> = as_array(result(&r).member("repositories")).iter().map(|r| as_str(r.member("address"))).collect();
+    assert_eq!(listed, [OFFICIAL_URL, "https://kept.example/r"]);
+}
+
 #[test]
 fn repository_round_trip_persistence_and_trust() {
     let home = TempHome::new("repo-rt");

@@ -2781,3 +2781,71 @@ fn a_files_package_is_replaced_by_a_file_from_anyone() -> Result<(), String> {
     }
     Ok(())
 }
+
+/// A type carried under another package's ID never replaces the one its owner installed (#967).
+#[test]
+fn a_package_never_replaces_another_packages_item_type() -> Result<(), String> {
+    let _guard = ENV_LOCK.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let mut s = Shelf::new("foreign-type")?;
+    let key = Key::from_seed(&[32u8; 32]);
+    let sample = fs::read(Path::new(env!("CARGO_MANIFEST_DIR")).join("../types/org.oscairn.sample-types/sample.json")).map_err(|e| e.to_string())?;
+    let owner = library_file(&s, "org.oscairn.sample-types", "1.0.0", &[], &[("Types/org.oscairn.sample-types/sample.json", &sample)], "", &key)?;
+    let install = |s: &mut Shelf, file: &Path| s.call("library.install", &format!(r#"{{"file":{},"asLibrary":true}}"#, json::quote(&file.to_string_lossy())));
+    let r = install(&mut s, &owner)?;
+    assert!(r.member("result").is_some(), "{r:?}");
+    let before = everything(&s.home.path.join("Types"))?;
+    let changed = String::from_utf8_lossy(&sample).replacen("\"Sample\"", "\"Taken\"", 1);
+    assert_ne!(changed.as_bytes(), sample.as_slice());
+    let thief = library_file(&s, "org.example.thief", "1.0.0", &[], &[("Types/org.oscairn.sample-types/sample.json", changed.as_bytes())], "", &key)?;
+    let _ = install(&mut s, &thief)?;
+    assert_eq!(everything(&s.home.path.join("Types"))?, before, "the owner's type is as it installed it");
+    Ok(())
+}
+
+/// A repository install judges every package's code before any goes in, and its yes to unknown code covers only the
+/// package asked for, never one it needs (#967).
+#[test]
+fn a_repository_installs_yes_does_not_cover_the_code_of_the_packages_it_needs() -> Result<(), String> {
+    let _guard = ENV_LOCK.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let mut s = Shelf::new("repo-need-code")?;
+    let (key, stranger) = (Key::from_seed(&[32u8; 32]), Key::from_seed(&[33u8; 32]));
+    trust_plugins(&mut s, &key)?;
+    let top = sound_file(&s, "org.example.top", "1.0.0", &[("org.example.odd", "1.0.0")], &key)?;
+    let pkgs = [one_plugin(&s, "org.example.odd", "org.example.odd", "1.0.0", b"a stranger's", &stranger)?.0, publish_olib_to_repo(&s.repo, &top, &key)?];
+    s.publish(1, &pkgs)?;
+    let at = json::quote(&s.repo.to_string_lossy());
+    let done = s.job("packages.install", &format!(r#"{{"source":{at},"id":"org.example.top","acceptUnsignedCode":true}}"#))?;
+    assert_eq!(as_str(done.member("state"))?, "failed", "{done:?}");
+    assert!(s.installed()?.is_empty(), "nothing goes in before every package's code is judged");
+    Ok(())
+}
+
+/// An app part is code: a revoked app digest or app signer withdraws the release from a repository install and from a
+/// file's install alike, as a revoked build does (#967).
+#[test]
+fn a_revoked_app_part_is_refused() -> Result<(), String> {
+    let _guard = ENV_LOCK.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let mut s = Shelf::new("revoked-app")?;
+    let (key, app_key) = (Key::from_seed(&[32u8; 32]), Key::from_seed(&[34u8; 32]));
+    trust_plugins(&mut s, &key)?;
+    let (olib, _) = make_signed_pack(&s.home.path, &key, &app_key, &key)?;
+    let app_digest = bundle_digest(&s.home.path.join("src-app")).map_err(|e| e.to_string())?;
+    let pkgs = [publish_olib_to_repo(&s.repo, &olib, &key)?];
+    let at = json::quote(&s.repo.to_string_lossy());
+    for (n, revoked) in [
+        revocation_list("", &format!(r#"{{"sha256":"{app_digest}","reason":"bad app","date":"2026-12-27"}}"#)),
+        revocation_list(&format!(r#"{{"key":"{}","reason":"bad app","date":"2026-12-27"}}"#, app_key.public_key()), ""),
+    ]
+    .iter()
+    .enumerate()
+    {
+        write_repo(&s.repo, &s.root, &s.index, 2 + n as u64, &pkgs, "", revoked)?;
+        let done = s.job("packages.install", &format!(r#"{{"source":{at},"id":"org.example.pack","acceptUnsignedCode":true}}"#))?;
+        assert_eq!(as_str(done.member("state"))?, "failed", "{done:?}");
+        assert!(as_str(done.member("error"))?.contains("bad app"), "{done:?}");
+        let r = s.call("library.install", &format!(r#"{{"file":{},"asLibrary":true,"acceptUnsignedCode":true}}"#, json::quote(&olib.to_string_lossy())))?;
+        assert!(err_msg(&r)?.contains("bad app"), "{r:?}");
+        assert!(s.installed()?.is_empty());
+    }
+    Ok(())
+}

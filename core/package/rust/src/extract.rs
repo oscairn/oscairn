@@ -5,8 +5,7 @@
 //! Ported statement by statement from the C++ it replaced, whose answers tests/extract.rs keeps (tests/extract-answers.txt).
 //!
 //! Untrusted input: every read is bounded by the file's size, every length is checked before it is
-//! used, and nothing here panics or writes. It slices and indexes as the C++ did, each behind its check.
-#![allow(clippy::indexing_slicing, clippy::unwrap_used)]
+//! used, and nothing here panics or writes. Every slice and index goes through `byte` and `span`, which never panic.
 
 use std::fs::File;
 use std::io::{Read, Seek, SeekFrom};
@@ -43,7 +42,7 @@ fn le(s: &[u8], at: usize, n: usize) -> Result<u32, String> {
     }
     let mut v = 0u32;
     for i in (0..n).rev() {
-        v = v << 8 | u32::from(s[at + i]);
+        v = v << 8 | u32::from(byte(s, at + i));
     }
     Ok(v)
 }
@@ -54,9 +53,24 @@ fn be(s: &[u8], at: usize, n: usize) -> Result<u32, String> {
     }
     let mut v = 0u32;
     for i in 0..n {
-        v = v << 8 | u32::from(s[at + i]);
+        v = v << 8 | u32::from(byte(s, at + i));
     }
     Ok(v)
+}
+
+/// The byte at `i`, or 0 past the end: every read below is behind its length check, so 0 is never seen.
+fn byte(s: &[u8], i: usize) -> u8 {
+    s.get(i).copied().unwrap_or(0)
+}
+
+/// `s[from..to]`, or nothing where it would run out of `s`.
+fn span(s: &[u8], from: usize, to: usize) -> &[u8] {
+    s.get(from..to).unwrap_or_default()
+}
+
+/// `s` up to its first NUL.
+fn until_nul(s: &[u8]) -> &[u8] {
+    span(s, 0, s.iter().position(|&c| c == 0).unwrap_or(s.len()))
 }
 
 fn syncsafe(s: &[u8], at: usize) -> Result<u32, String> {
@@ -83,39 +97,7 @@ fn utf8(out: &mut Vec<u8>, c: u32) {
 }
 
 fn valid_utf8(s: &[u8]) -> bool {
-    let mut i = 0usize;
-    while i < s.len() {
-        let c = s[i];
-        let n = if c < 0x80 {
-            0
-        } else if (0xc2..=0xdf).contains(&c) {
-            1
-        } else if (0xe0..=0xef).contains(&c) {
-            2
-        } else if (0xf0..=0xf4).contains(&c) {
-            3
-        } else {
-            return false;
-        };
-        if i + n >= s.len() + usize::from(n != 0) {
-            return false;
-        }
-        let mut code = if n != 0 { u32::from(c) & (0x3f >> n) } else { u32::from(c) };
-        for k in 1..=n {
-            if s[i + k] & 0xc0 != 0x80 {
-                return false;
-            }
-            code = code << 6 | u32::from(s[i + k] & 63);
-        }
-        if (n == 2 && code < 0x800)
-            || (n == 3 && !(0x10000..=0x10ffff).contains(&code))
-            || (0xd800..=0xdfff).contains(&code)
-        {
-            return false;
-        }
-        i += n + 1;
-    }
-    true
+    std::str::from_utf8(s).is_ok()
 }
 
 fn latin1(s: &[u8]) -> Vec<u8> {
@@ -151,7 +133,7 @@ fn utf16(s: &[u8], big_endian: bool) -> Vec<u8> {
 
 // Tag text as the library takes it.
 fn text(s: &[u8]) -> Vec<u8> {
-    let s = &s[..s.iter().position(|&c| c == 0).unwrap_or(s.len())];
+    let s = until_nul(s);
     let s = if valid_utf8(s) { s.to_vec() } else { latin1(s) };
     let mut s: Vec<u8> = s.into_iter().filter(|&c| c >= 32 && c != 127).collect();
     while s.last() == Some(&b' ') {
@@ -205,7 +187,7 @@ fn wav(f: &mut File_) -> Result<Audio, String> {
     let mut n = 0;
     while at + 8 <= f.size && n < 4096 {
         let c = f.read(at, 8)?;
-        let id = &c[0..4];
+        let id = span(&c, 0, 4);
         let mut size = u64::from(le(&c, 4, 4)?);
         let body = at + 8;
         if id == b"data" {
@@ -224,25 +206,25 @@ fn wav(f: &mut File_) -> Result<Audio, String> {
             format = true;
         } else if id == b"LIST" && size >= 4 && size <= u64::from(1u32 << 20) && size <= f.size - body {
             let b = f.read(body, size)?;
-            if &b[0..4] == b"INFO" {
+            if span(&b, 0, 4) == b"INFO" {
                 let mut p = 4usize;
                 while p + 8 <= b.len() {
-                    let key = &b[p..p + 4];
+                    let key = span(&b, p, p + 4);
                     let len = le(&b, p + 4, 4)? as usize;
                     if len > b.len() - p - 8 {
                         break;
                     }
                     if key == b"INAM" {
-                        a.title = text(&b[p + 8..p + 8 + len]);
+                        a.title = text(span(&b, p + 8, p + 8 + len));
                     }
                     if key == b"IART" {
-                        a.artist = text(&b[p + 8..p + 8 + len]);
+                        a.artist = text(span(&b, p + 8, p + 8 + len));
                     }
                     p += 8 + len + (len & 1);
                 }
             }
         }
-        at = body + size + (size & 1);
+        at = body.checked_add(size + (size & 1)).ok_or("the file ends early")?;
         n += 1;
     }
     let Some((start, length)) = data else { return Err("not a WAV file it can read".to_owned()) };
@@ -266,7 +248,7 @@ fn aiff(f: &mut File_) -> Result<Audio, String> {
     let mut n = 0;
     while at + 8 <= f.size && n < 4096 {
         let c = f.read(at, 8)?;
-        let id = &c[0..4];
+        let id = span(&c, 0, 4);
         let size = u64::from(be(&c, 4, 4)?);
         let body = at + 8;
         let held = std::cmp::min(size, f.size - body);
@@ -295,17 +277,16 @@ fn aiff(f: &mut File_) -> Result<Audio, String> {
                 a.artist = value;
             }
         }
-        at = body + size + (size & 1);
+        at = body.checked_add(size + (size & 1)).ok_or("the file ends early")?;
         n += 1;
     }
-    if !common || data.is_none() {
+    let (Some((start, length)), true) = (data, common) else {
         return Err("not an AIFF file it can read".to_owned());
-    }
+    };
     if (1.0..=10000000.0).contains(&rate) {
         a.rate = rate.round() as u32;
         a.duration = Some(f64::from(frames) / rate);
     }
-    let (start, length) = data.unwrap();
     a.identity = sha256_file(f, start, length)?;
     Ok(a)
 }
@@ -316,11 +297,11 @@ fn id3(f: &mut File_, a: &mut Audio) -> Result<u64, String> {
     let mut n = 0;
     while n < 4 && at + 10 <= f.size {
         let h = f.read(at, 10)?;
-        if &h[0..3] != b"ID3" {
+        if span(&h, 0, 3) != b"ID3" {
             break;
         }
-        let version = h[3];
-        let flags = h[5];
+        let version = byte(&h, 3);
+        let flags = byte(&h, 5);
         let size = u64::from(syncsafe(&h, 6)?);
         let end = at + 10 + size + if flags & 0x10 != 0 { 10 } else { 0 };
         if end > f.size {
@@ -336,8 +317,8 @@ fn id3(f: &mut File_, a: &mut Audio) -> Result<u64, String> {
                     syncsafe(&tag, 0)? as usize
                 };
             }
-            while p + 10 <= tag.len() && tag[p] != 0 {
-                let id = &tag[p..p + 4];
+            while p + 10 <= tag.len() && byte(&tag, p) != 0 {
+                let id = span(&tag, p, p + 4);
                 let len = if version == 4 {
                     syncsafe(&tag, p + 4)? as usize
                 } else {
@@ -347,12 +328,12 @@ fn id3(f: &mut File_, a: &mut Audio) -> Result<u64, String> {
                     break;
                 }
                 if (id == b"TIT2" || id == b"TPE1") && len >= 1 {
-                    let body = &tag[p + 11..p + 11 + len - 1];
-                    let encoding = tag[p + 10];
+                    let body = span(&tag, p + 11, p + 10 + len);
+                    let encoding = byte(&tag, p + 10);
                     let value = if encoding == 0 {
-                        latin1(&body[..body.iter().position(|&c| c == 0).unwrap_or(body.len())])
+                        latin1(until_nul(body))
                     } else if encoding == 1 && body.len() >= 2 {
-                        utf16(&body[2..], body[0] == 0xfe)
+                        utf16(span(body, 2, body.len()), byte(body, 0) == 0xfe)
                     } else if encoding == 2 {
                         utf16(body, true)
                     } else {
@@ -380,12 +361,10 @@ fn trailing_tags(f: &mut File_, from: u64, a: &mut Audio) -> Result<u64, String>
     if end - from >= 128 && f.read(end - 128, 3)? == b"TAG" {
         let t = f.read(end - 128, 128)?;
         if a.title.is_empty() {
-            let field = &t[3..33];
-            a.title = text(&latin1(&field[..field.iter().position(|&c| c == 0).unwrap_or(field.len())]));
+            a.title = text(&latin1(until_nul(span(&t, 3, 33))));
         }
         if a.artist.is_empty() {
-            let field = &t[33..63];
-            a.artist = text(&latin1(&field[..field.iter().position(|&c| c == 0).unwrap_or(field.len())]));
+            a.artist = text(&latin1(until_nul(span(&t, 33, 63))));
         }
         end -= 128;
     }
@@ -409,14 +388,14 @@ fn flac(f: &mut File_, at: u64) -> Result<Audio, String> {
     let mut info = false;
     for _ in 0..1024 {
         let h = f.read(at, 4)?;
-        let last = h[0] & 0x80 != 0;
-        let kind = h[0] & 0x7f;
+        let last = byte(&h, 0) & 0x80 != 0;
+        let kind = byte(&h, 0) & 0x7f;
         let len = u64::from(be(&h, 1, 3)?);
         if kind == 0 && len >= 34 {
             let b = f.read(at + 4, 34)?;
             a.rate = be(&b, 10, 3)? >> 4;
-            a.channels = u32::from((b[12] >> 1) & 7) + 1;
-            let samples = (u64::from(b[13] & 0x0f) << 32) | u64::from(be(&b, 14, 4)?);
+            a.channels = u32::from((byte(&b, 12) >> 1) & 7) + 1;
+            let samples = (u64::from(byte(&b, 13) & 0x0f) << 32) | u64::from(be(&b, 14, 4)?);
             if a.rate != 0 && samples != 0 {
                 a.duration = Some(samples as f64 / f64::from(a.rate));
             }
@@ -434,15 +413,15 @@ fn flac(f: &mut File_, at: u64) -> Result<Audio, String> {
                 if n > b.len() - p - 4 {
                     break;
                 }
-                let entry = &b[p + 4..p + 4 + n];
+                let entry = span(&b, p + 4, p + 4 + n);
                 let eq = entry.iter().position(|&c| c == b'=');
-                let key = entry[..eq.unwrap_or(entry.len())].to_ascii_uppercase();
+                let key = span(entry, 0, eq.unwrap_or(entry.len())).to_ascii_uppercase();
                 if let Some(eq) = eq {
                     if key == b"TITLE" {
-                        a.title = text(&entry[eq + 1..]);
+                        a.title = text(span(entry, eq + 1, entry.len()));
                     }
                     if key == b"ARTIST" {
-                        a.artist = text(&entry[eq + 1..]);
+                        a.artist = text(span(entry, eq + 1, entry.len()));
                     }
                 }
                 p += 4 + n;
@@ -468,7 +447,7 @@ fn mp3(f: &mut File_, start: u64, mut a: Audio) -> Result<Audio, String> {
         return Err("not an MP3 file".to_owned());
     }
     let sync = f.read(start, 2)?;
-    if sync[0] != 0xff || sync[1] & 0xe0 != 0xe0 {
+    if byte(&sync, 0) != 0xff || byte(&sync, 1) & 0xe0 != 0xe0 {
         return Err("not an MP3 file".to_owned());
     }
     a.identity = sha256_file(f, start, end - start)?;
@@ -482,9 +461,9 @@ fn audio(path: &Path) -> Result<Vec<u8>, String> {
     }
     let head = f.read(0, 12)?;
     let a;
-    if (&head[0..4] == b"RIFF" || &head[0..4] == b"RF64") && &head[8..12] == b"WAVE" {
+    if (span(&head, 0, 4) == b"RIFF" || span(&head, 0, 4) == b"RF64") && span(&head, 8, 12) == b"WAVE" {
         a = wav(&mut f)?;
-    } else if &head[0..4] == b"FORM" && (&head[8..12] == b"AIFF" || &head[8..12] == b"AIFC") {
+    } else if span(&head, 0, 4) == b"FORM" && (span(&head, 8, 12) == b"AIFF" || span(&head, 8, 12) == b"AIFC") {
         a = aiff(&mut f)?;
     } else {
         let mut tags = Audio::default();
@@ -553,8 +532,9 @@ fn sha256_file(f: &mut File_, offset: u64, length: u64) -> Result<String, String
     let mut buf = vec![0u8; length.min(1 << 20) as usize];
     while left > 0 {
         let n = left.min(buf.len() as u64) as usize;
-        f.file.read_exact(&mut buf[..n]).map_err(|_| "cannot read the file".to_owned())?;
-        hash.update(&buf[..n]);
+        let chunk = buf.get_mut(..n).unwrap_or_default();
+        f.file.read_exact(chunk).map_err(|_| "cannot read the file".to_owned())?;
+        hash.update(&*chunk);
         left -= n as u64;
     }
     Ok(crate::hex(&hash.finalize()))
@@ -574,5 +554,14 @@ mod tests {
         }
         assert_eq!(utf16(&bytes("Hi\0rest", false), false), b"Hi");
         assert_eq!(utf16(&[b'a', 0, 0x3c, 0xd8, b'b', 0, b'c'], false), b"ab", "a lone surrogate and an odd byte are skipped");
+    }
+
+    /// A tag cut inside a UTF-8 sequence is Latin-1 text, never a read past its end (#967).
+    #[test]
+    fn a_tag_cut_inside_a_character_is_latin1() {
+        assert_eq!(super::text(b"caf\xc3"), "caf\u{c3}".as_bytes());
+        assert_eq!(super::text(b"x\xe2\x82"), "x\u{e2}\u{82}".as_bytes());
+        assert_eq!(super::text(b"\xf0\x9f\x8e"), "\u{f0}\u{9f}\u{8e}".as_bytes());
+        assert_eq!(super::text("café 音".as_bytes()), "café 音".as_bytes());
     }
 }

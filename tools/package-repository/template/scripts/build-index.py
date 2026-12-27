@@ -42,10 +42,12 @@ import sys
 import tempfile
 import urllib.request
 import zipfile
+import zlib
 from pathlib import Path
 
 MAX_ARCHIVE = 1900 * 2**20  # GitHub release assets must be under 2 GiB; headroom below it
 MAX_RECORD = 1 << 20
+MAX_INDEX = 256 << 20  # a device's bound on an index, unpacked (core/control/rust/src/files/repository.rs)
 PLATFORMS = {"linux-arm64", "linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"}
 ID = re.compile(r"^[A-Za-z0-9_-]+(\.[A-Za-z0-9_-]+)+$")  # reverse-DNS
 VERSION = re.compile(r"^[A-Za-z0-9][A-Za-z0-9.+_-]{0,63}$")
@@ -61,6 +63,47 @@ REVOCATIONS = {"keys": {"key": HEX64}, "versions": {"id": ID, "version": VERSION
 class Problems(list):
     def add(self, where, what):
         self.append(f"{where}: {what}")
+
+
+def gunzip(data, limit):
+    """A gzip file's content, refused past `limit` bytes as it is unpacked, never all at once."""
+    out = zlib.decompressobj(16 + zlib.MAX_WBITS)
+    try:
+        data = out.decompress(data, limit + 1)
+    except zlib.error as e:
+        raise ValueError(f"a damaged gzip file: {e}") from e
+    if len(data) > limit or out.unconsumed_tail:
+        raise ValueError(f"unpacks to more than {limit} bytes")
+    if not out.eof:
+        raise ValueError("a gzip file cut short")
+    return data
+
+
+def copy_capped(source, to, limit):
+    """At most `limit` bytes from `source` into `to`: an entry's own word for its size is not trusted."""
+    copied = 0
+    while block := source.read(min(1 << 20, limit + 1 - copied)):
+        copied += len(block)
+        if copied > limit:
+            raise ValueError(f"an entry is larger than {limit} bytes")
+        to.write(block)
+
+
+def read_capped(z, name, limit):
+    """A zip entry's bytes, read to at most `limit` whatever its header says."""
+    with z.open(name) as source:
+        data = source.read(limit + 1)
+    if len(data) > limit:
+        raise ValueError(f"{name} is larger than {limit} bytes")
+    return data
+
+
+class HttpsRedirects(urllib.request.HTTPRedirectHandler):
+    """A download follows a redirect only to another https:// address: never down to http://, or to anything else."""
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        if not newurl.startswith("https://"):
+            raise urllib.error.URLError(f"a redirect away from https://: {newurl}")
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
 
 
 def sha256(data):
@@ -150,12 +193,12 @@ def fetch(record, record_path, cache, problems):
     try:
         if "path" in archive:
             name = archive["path"]
-            if not isinstance(name, str) or "/" in name or "\\" in name or name.startswith("."):
+            if not isinstance(name, str) or "/" in name or "\\" in name or name.startswith(".") or (record_path.parent / name).is_symlink():
                 problems.add(record_path, "`archive.path` must name a file beside the record")
                 return None
-            shutil.copyfile(record_path.parent / name, partial)
+            shutil.copyfile(record_path.parent / name, partial, follow_symlinks=False)
         elif isinstance(archive.get("url"), str) and archive["url"].startswith("https://"):
-            with urllib.request.urlopen(archive["url"], timeout=60) as response, open(partial, "wb") as out:
+            with urllib.request.build_opener(HttpsRedirects).open(archive["url"], timeout=60) as response, open(partial, "wb") as out:
                 received = 0
                 for chunk in iter(lambda: response.read(1 << 20), b""):
                     received += len(chunk)
@@ -189,13 +232,15 @@ def verify(tool, archive, where, problems, platform=None, blobs=None):
     if run.returncode != 0:
         problems.add(where, f"the archive is refused: {run.stderr.strip()}")
         return None
-    report = {"archive": None, "builds": [], "outside": [], "absent": [], "parts": [], "absent-parts": []}
+    report = {"archive": None, "builds": [], "apps": [], "outside": [], "absent": [], "parts": [], "absent-parts": []}
     for line in run.stdout.splitlines():
         words = line.split()
         if words[:1] == ["archive"] and len(words) == 3:
             report["archive"] = (words[1], words[2])
         elif words[:1] == ["build"] and len(words) == 6:
             report["builds"].append((words[1], words[2], words[3], words[4], words[5].split(",")))
+        elif words[:1] == ["app"] and len(words) == 5:
+            report["apps"].append((words[1], words[2], words[3], words[4].split(",")))  # ID, version, platform, signers
         elif words[:1] == ["absent"] and len(words) == 5:
             report["absent"].append(words[1:])  # format, ID, version, platform
         elif words[:1] == ["outside"] and len(words) >= 6:
@@ -272,9 +317,7 @@ def manifest4(archive):
     trusted but its format until oscairn-sign verify has read the package whole."""
     try:
         with zipfile.ZipFile(archive) as z:
-            if z.getinfo("library.json").file_size > 16 << 20:
-                return None
-            manifest = json.loads(z.read("library.json"))
+            manifest = json.loads(read_capped(z, "library.json", 16 << 20))
     except (OSError, KeyError, ValueError, zipfile.BadZipFile):
         return None
     return manifest if isinstance(manifest, dict) and manifest.get("format") == "oscairn.package" else None
@@ -332,7 +375,11 @@ def part_file_stream(listing, file, cache):
     if "pack" in file:
         digest = listing["packs"][file["pack"]]["sha256"]
         with zipfile.ZipFile(cache / digest) as pack, pack.open(path) as source:
+            read = 0
             while block := source.read(1 << 20):
+                read += len(block)
+                if read > file["size"]:
+                    raise ValueError(f"{path} is larger than its listed size")
                 yield block
     elif "chunks" in file:
         for digest in file["chunks"]:
@@ -399,6 +446,9 @@ def typed4(packages, cache, problems):
             for file in listing["files"]:
                 path = file["path"]
                 if not path.startswith("Types/") or path.count("/") != 2 or not path.endswith(".json"):
+                    continue
+                if path.split("/")[1] != r["id"]:  # a package declares only its own types, as a device holds it to
+                    problems.add(where, f"its declared type {path} is not under its own ID {r['id']}")
                     continue
                 try:
                     declared = declared_type(listing, path, cache)
@@ -494,6 +544,11 @@ def read_release4(r, path, publishers, tool, archive, cache, claimed, problems, 
     for fmt, plugin, version, platform, signers in report["builds"]:
         if signer not in signers:
             problems.add(path, f"the {platform} build of {fmt} {plugin} {version} is not signed by its publisher's key {signer}")
+    if sorted(a[:3] for a in report["apps"]) != sorted(q[1:4] for q in report["parts"] if q[0] == "app"):
+        problems.add(path, "oscairn-sign verify does not report each app part the manifest lists")
+    for app, version, platform, signers in report["apps"]:
+        if signer not in signers:
+            problems.add(path, f"the {platform} app {app} {version} is not signed by its publisher's key {signer}")
     for fmt, plugin, version, platform, what in report["outside"]:
         problems.add(path, f"the {platform} build of {fmt} {plugin} {version} loads a library from outside the system and its bundle, which a device does not have: {what}")
     held = {(b[0], b[1], b[2]) for b in report["builds"]}
@@ -522,7 +577,7 @@ def read_release4(r, path, publishers, tool, archive, cache, claimed, problems, 
     # Its blobs into --cache by hash, and the index's facts: each part's download and installed sizes.
     blobs, sizes, listings = set(), [], []
     with zipfile.ZipFile(archive) as z:
-        def keep(digest, data=None):
+        def keep(digest, data=None, size=0):
             blobs.add(digest)
             if (cache / digest).is_file():
                 return
@@ -531,21 +586,21 @@ def read_release4(r, path, publishers, tool, archive, cache, claimed, problems, 
                 partial.write_bytes(data)
             else:
                 with z.open(f"blobs/{digest[:2]}/{digest}") as source, open(partial, "wb") as to:
-                    shutil.copyfileobj(source, to, 1 << 20)
+                    copy_capped(source, to, size)
             partial.replace(cache / digest)
 
-        def read_blob(digest):
-            return (cache / digest).read_bytes() if (cache / digest).is_file() else z.read(f"blobs/{digest[:2]}/{digest}")
+        def read_blob(digest, size):
+            return (cache / digest).read_bytes() if (cache / digest).is_file() else read_capped(z, f"blobs/{digest[:2]}/{digest}", size)
 
-        manifest_bytes, signature_bytes = z.read("library.json"), z.read("library.sig")
+        manifest_bytes, signature_bytes = read_capped(z, "library.json", 16 << 20), read_capped(z, "library.sig", 64 << 10)
         keep(sha256(manifest_bytes), manifest_bytes)
         keep(sha256(signature_bytes), signature_bytes)
         for p in parts:
-            listing_bytes = read_blob(p["listing"]["sha256"])
+            listing_bytes = read_blob(p["listing"]["sha256"], p["listing"]["size"])
             listing = json.loads(listing_bytes)
             named = {p["listing"]["sha256"]: len(listing_bytes), **part_blobs(listing)}
-            for digest in named:
-                keep(digest)
+            for digest, size in named.items():
+                keep(digest, size=size)
             listings.append(sorted(named))
             sizes.append({"size": sum(named.values()), "installed": p["installed"]})
     types, platforms, common, index_parts = {}, {}, {"size": 0, "installed": 0}, []
@@ -817,7 +872,7 @@ def delta(previous, index, config, tool, out):
         gz = (previous / root["index"]["path"]).read_bytes()
         if sha256(gz) != root["index"]["sha256"]:
             raise ValueError("the previous index is not the one its root names")
-        before = json.loads(gzip.decompress(gz))
+        before = json.loads(gunzip(gz, MAX_INDEX))
     except (OSError, ValueError, KeyError, TypeError) as e:
         print(f"no delta: {e}", file=sys.stderr)
         return []
@@ -1005,12 +1060,17 @@ def publish(packages, publishers, revoked, export_download, args, exports_dir, p
     return index_packages, blobs, removed - blobs, exported
 
 
+def code_digests(p):
+    """The digests a revocation list's `builds` may name in a part: each build's, and an app part's own."""
+    return {b["sha256"] for b in p.get("builds", [])} | ({p["sha256"]} if p.get("kind") == "app" and p.get("sha256") else set())
+
+
 def publish4(pid, r, v, withdrawn, revoked_builds, export_download, args, exports_dir, problems, blobs, removed, exported):
     """A version 4 release's blobs (stored when it was read) and its ready-made archives, one per
     platform with builds or one for a package with none, each checked with `oscairn-sign verify`."""
     # What nothing may install is not served: all of a withdrawn release, and a revoked build's part.
     kept = set() if withdrawn else {sha256(r["_manifest_bytes"]), sha256(r["_signature_bytes"])}.union(
-        *(named for p, named, _ in r["_parts"] if not any(b["sha256"] in revoked_builds for b in p.get("builds", []))))
+        *(named for p, named, _ in r["_parts"] if not code_digests(p) & revoked_builds))
     blobs.update(kept)
     removed.update(set(r["_blobs"]) - kept)
     targets = sorted(v["platforms"]) or [None]
@@ -1020,8 +1080,8 @@ def publish4(pid, r, v, withdrawn, revoked_builds, export_download, args, export
         return
     digests = {}
     for p, _, _ in r["_parts"]:
-        for b in p.get("builds", []):
-            digests.setdefault(p["platform"], set()).add(b["sha256"])
+        if p.get("platform"):
+            digests.setdefault(p["platform"], set()).update(code_digests(p))
     missing = [t for t in targets if t and digests.get(t, set()) & revoked_builds]  # a revoked build's platform alone (decided 2026-11-12)
     for t in targets:
         if t in missing:

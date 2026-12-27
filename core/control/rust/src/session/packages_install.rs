@@ -874,6 +874,11 @@ fn validate_library_part(p4: &Package4, part: &Part, root: &Path, listing_files:
                 return Err(pkg_bad(format!("the item type {} is another package's here, or takes another type's folder ({})", t.id, known.id)));
             }
         }
+        // A type under another package's ID (an export carries its items' types) is taken only where it is not here:
+        // it never replaces the one its owner installed, which the items then use.
+        if owner != p4.manifest.id && known_types.iter().any(|k| k.id == t.id) {
+            continue;
+        }
         let id = t.id.clone();
         declared.push(t);
         declared_manifests.insert(id, bytes);
@@ -1487,6 +1492,13 @@ fn restore4(
             }
             signers.extend(b.signatures.iter().map(|s| key_id(&s.key)));
         }
+        // An app part is code too: its own signers and digest are held to the lists like a build's.
+        if q.kind == Kind::App {
+            if q.platform == this_platform {
+                builds.push(q.sha256.clone());
+            }
+            signers.extend(q.signatures.iter().map(|s| key_id(&s.key)));
+        }
     }
     let w = packages::withdrawal(lists, &package.id, &pick.version, &signers, &builds);
     if !w.reason.is_empty() {
@@ -1996,6 +2008,12 @@ impl Session {
                 }
                 if part.platform == this_platform {
                     builds.push(b.sha256.clone());
+                }
+            }
+            if part.kind == Kind::App {
+                signers.extend(part.signatures.iter().map(|s| key_id(&s.key)));
+                if part.platform == this_platform {
+                    builds.push(part.sha256.clone());
                 }
             }
         }
@@ -3955,25 +3973,31 @@ impl Session {
                     }
                     Err(err) => record_err(&mut done, err),
                 }
-            } else if let Some(top) = parts.last() {
-                // Packages with parts (RFC 0050): the package's code judged before anything goes in,
-                // then each package it needs, then the package.
-                if let Err(err) = self.install_staged_parts(
-                    &top.package,
-                    &top.staged,
-                    true,
-                    &[],
-                    &top.optional,
-                    accept_unsigned,
-                    true,
-                    replace,
-                    None,
-                    &consent,
-                    false,
-                ) {
-                    record_err(&mut done, err);
-                }
+            } else if !parts.is_empty() {
+                // Packages with parts (RFC 0050): every package's code judged before anything goes in,
+                // then each package it needs, then the package. The yes to unknown code was given for the
+                // package shown, so it never covers a package it needs (as an archive's needs, #967).
                 let total = parts.len();
+                for (idx, x) in parts.iter().enumerate() {
+                    let dependency = idx + 1 != total;
+                    if done.state != "failed" {
+                        if let Err(err) = self.install_staged_parts(
+                            &x.package,
+                            &x.staged,
+                            true,
+                            &[],
+                            &x.optional,
+                            accept_unsigned && !dependency,
+                            true,
+                            replace && !dependency,
+                            None,
+                            &consent,
+                            false,
+                        ) {
+                            record_err(&mut done, err);
+                        }
+                    }
+                }
                 for (idx, x) in parts.into_iter().enumerate() {
                     let dependency = idx + 1 != total;
                     if done.state != "failed" {
@@ -3983,7 +4007,7 @@ impl Session {
                             true,
                             &[],
                             &x.optional,
-                            accept_unsigned,
+                            accept_unsigned && !dependency,
                             false,
                             replace && !dependency,
                             Some(&x.source),

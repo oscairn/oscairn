@@ -150,8 +150,7 @@ pub fn describe(home: &Path, folder: &Path, profile: &str, passphrase: Option<&s
     let said = |p: &Value, key: &str| clipped(&text(p, key));
     // shortcut: a reply is at most 1 MiB, so the first 300 packages are said; page them if anyone installs more.
     let packages: Vec<Value> = list(&b.manifest, "packages").take(300).map(|p| json!({"id": said(p, "id"), "name": said(p, "name"), "version": said(p, "version"), "repository": said(p, "repository"), "here": here.contains(&text(p, "id"))})).collect();
-    let trust = b.setting("trust.json")?;
-    let repositories = b.setting("repositories.json")?;
+    let (trusted, repositories) = reviewed(&b)?;
     let skipped: Vec<&str> =
         if b.other_model(profile) { b.files.iter().filter(|f| model_setting(f)).filter_map(|f| f.path.strip_prefix("Settings/")).collect() } else { vec![] };
     Ok(json!({
@@ -162,10 +161,24 @@ pub fn describe(home: &Path, folder: &Path, profile: &str, passphrase: Option<&s
         "apps": units(Kind::AppData).len(), "settings": b.files.iter().filter(|f| f.kind == Kind::Setting).count(),
         "bytes": b.files.iter().fold(0u64, |sum, f| sum.saturating_add(f.size)),
         "packages": packages, "secrets": b.manifest.get("secrets").is_some(), "otherModel": skipped,
-        "trusted": list(&trust, "keys").filter(|k| k["revoked"] != true).take(100).map(|k| said(k, "name")).collect::<Vec<_>>(),
-        "repositories": list(&repositories, "added").take(100).map(|r| said(r, "address")).collect::<Vec<_>>(),
+        "trusted": trusted.iter().map(|k| format!("{} ({}: {})", said(k, "name"), crate::signing::key_id(&text(k, "key")), apply::scope(k).join(", "))).collect::<Vec<_>>(),
+        "repositories": repositories.iter().map(|r| format!("{} ({})", said(r, "address"), crate::signing::key_id(&text(r, "key")))).collect::<Vec<_>>(),
         "leftOut": list(&b.manifest, "leftOut").filter_map(Value::as_str).take(100).map(clipped).collect::<Vec<_>>(),
     }))
+}
+
+/// The most trusted keys or repositories a backup may add: its review says every one, and a reply is limited.
+const MOST_REVIEWED: usize = 100;
+
+/// The trusted keys and repositories a restore would add, all of them, as its review says them: a backup with more is refused.
+fn reviewed(b: &Backup) -> Result<(Vec<Value>, Vec<Value>)> {
+    let (trust, repositories) = (b.setting("trust.json")?, b.setting("repositories.json")?);
+    let trusted: Vec<Value> = list(&trust, "keys").filter(|k| k["revoked"] != true && apply::trusted_entry(k)).cloned().collect();
+    let added: Vec<Value> = list(&repositories, "added").filter(|r| apply::added_entry(r)).cloned().collect();
+    if trusted.len() > MOST_REVIEWED || added.len() > MOST_REVIEWED {
+        return Err(Error::refused(&format!("it trusts more than {MOST_REVIEWED} keys or repositories")));
+    }
+    Ok((trusted, added))
 }
 
 pub struct Restore<'a> {
@@ -184,6 +197,7 @@ pub struct Restore<'a> {
 /// nothing is left there on a failure.
 pub fn stage(r: &Restore, progress: &Progress) -> Result<Value> {
     let b = open(r.folder, r.passphrase)?;
+    reviewed(&b)?; // what its review would refuse to say in full is not restored
     let keys = match r.passphrase.filter(|_| r.keys) {
         Some(passphrase) => keys_of(&secrets::open(passphrase, &b.named("secrets", secrets::MAX)?)?)?,
         None => Vec::new(),

@@ -22,19 +22,24 @@ license texts, license and source there, one folder per package. --repository an
 another repository (a file:// address for a folder), for testing.
 """
 import argparse
-import gzip
 import hashlib
 import json
+import re
 import subprocess
 import sys
 import tempfile
 import urllib.request
 import zipfile
+import zlib
 from pathlib import Path, PurePosixPath
 
 OFFICIAL = 'https://packages.oscairn.org'
 OFFICIAL_KEY = '6a7eceba0a34104fea44e99e8c904fc53f410b4ad7ee615bbb51bf6876630841'  # official in core/package/rust/src/signing.rs
 REPOSITORY, ROOT_KEY = OFFICIAL, OFFICIAL_KEY
+MAX_INDEX = 256 << 20  # a device's bound on an index, unpacked (core/control/rust/src/files/repository.rs)
+NAMED = re.compile(r'(index|revocations)/[0-9a-f]{64}(\.json|\.json\.gz|\.delta\.gz)')  # what a root may name
+HEX64 = re.compile(r'[0-9a-f]{64}')
+ID = re.compile(r'[A-Za-z0-9_-]+(\.[A-Za-z0-9_-]+)+')  # a package ID, reverse-DNS
 
 
 def fail(why):
@@ -47,6 +52,27 @@ def fetch(url, limit):
         data = response.read(limit + 1)
     if len(data) > limit:
         fail(f'{url} is larger than {limit} bytes')
+    return data
+
+
+def gunzip(data, limit=MAX_INDEX):
+    """A gzip file's content, refused past `limit` bytes as it is unpacked, never all at once."""
+    out = zlib.decompressobj(16 + zlib.MAX_WBITS)
+    try:
+        data = out.decompress(data, limit + 1)
+    except zlib.error as e:
+        fail(f'a gzip file is damaged: {e}')
+    if len(data) > limit or out.unconsumed_tail or not out.eof:
+        fail(f'a gzip file is cut short or unpacks to more than {limit} bytes')
+    return data
+
+
+def read_capped(z, name, limit):
+    """A zip entry's bytes, read to at most `limit` whatever its header says."""
+    with z.open(name) as source:
+        data = source.read(limit + 1)
+    if len(data) > limit:
+        fail(f'{name} is larger than {limit} bytes')
     return data
 
 
@@ -121,12 +147,14 @@ def main():
 
     # Every file the root names, by its hash and size: the index, revocations and deltas.
     def named(entry):
+        if not isinstance(entry.get('path'), str) or not NAMED.fullmatch(entry['path']):
+            fail(f'the root names an unexpected path: {entry.get("path")!r}')
         data = fetch(REPOSITORY + '/' + entry['path'], entry['size'])
         if len(data) != entry['size'] or hashlib.sha256(data).hexdigest() != entry['sha256']:
             fail(f'{entry["path"]} is not the one the root names')
         keep(entry['path'], data)
         return data
-    index = json.loads(gzip.decompress(named(root['index'])))
+    index = json.loads(gunzip(named(root['index'])))
     for entry in [root[k] for k in ('revocations',) if root.get(k)] + root.get('deltas', []):
         named(entry)
     if index.get('repository') != root['repository'] or index.get('serial') != root['serial']:
@@ -145,6 +173,8 @@ def main():
         package = packages.get(package_id)
         if not package:
             fail(f'no package {package_id} in the repository')
+        if not ID.fullmatch(package_id):
+            fail(f'{package_id!r} is not a package ID')
         release = next((v for v in package['versions'] if v['version'] == version), None)
         if not release:
             fail(f'no version {version} of {package_id} in the repository')
@@ -161,6 +191,8 @@ def main():
 
         # Its blobs, each from the blob base, else the repository's own blobs/, by the size and SHA-256 named.
         def blob(sha, size):
+            if not isinstance(sha, str) or not HEX64.fullmatch(sha):
+                fail(f'a blob of {what} is named {sha!r}, not by a SHA-256')
             path = f'blobs/{sha[:2]}/{sha}'
             data = None
             for url in ([root['blobBase'] + f'{sha[:2]}/{sha}'] if root.get('blobBase') else []) + [REPOSITORY + '/' + path]:
@@ -227,13 +259,16 @@ def fetch4(a, root, package, release, what, blob, keep):
                 sha = part['listing']['sha256']
                 listing = json.loads((a.out / 'blobs' / sha[:2] / sha).read_bytes())
                 for f in listing['files']:
+                    name = PurePosixPath(f['path']).name
+                    if name in ('', '.', '..') or '\\' in name or ':' in name:
+                        fail(f'{what} has a license file named {f["path"]!r}')
                     if 'pack' in f:
                         pack = listing['packs'][f['pack']]['sha256']
                         with zipfile.ZipFile(a.out / 'blobs' / pack[:2] / pack) as z:
-                            data = z.read(f['path'])
+                            data = read_capped(z, f['path'], f['size'])
                     else:
                         data = (a.out / 'blobs' / f['sha256'][:2] / f['sha256']).read_bytes()
-                    (out / PurePosixPath(f['path']).name).write_bytes(data)
+                    (out / name).write_bytes(data)
             source = manifest.get('source') or {}
             (out / 'PACKAGE.txt').write_text(
                 f'{package["name"]} ({package["id"]}) {release["version"]}, published by {package["publisher"]["name"]} at {REPOSITORY}\n'

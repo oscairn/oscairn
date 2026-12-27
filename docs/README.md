@@ -38,6 +38,7 @@ an implemented capability.
 | Cut a release (the macOS dmg) | [Releasing](releasing.md) |
 | Install Oscairn and choose its DAW plugin formats, or change the installers | [Desktop installers](desktop-installer.md) |
 | Try Oscairn on a KICK or a KICK emulator | [Running on a KICK](kick.md) |
+| Build toward the iPhone and iPad app: linked-in engines, AUv3 plugins | [Oscairn on iPhone and iPad](ios.md) (foundation only) |
 | Install Oscairn on a Roland FANTOM-07 from a USB drive | [USB installer](devices/roland-fantom-0/usb-install.md) (not yet run on a keyboard) |
 | Prepare a Roland FANTOM-0, or map its panel | [Running on a FANTOM-0](fantom-0.md), [panel map schema](panel-map.schema.json) |
 | Describe a device, or check whether a Performance fits its CPU and memory | [Device profiles](rfcs/0024-device-profiles.md), [profile schema](profile.schema.json), [resource budgets](rfcs/0025-resource-budgets.md) (both in progress) |

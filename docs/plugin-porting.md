@@ -69,6 +69,9 @@ older RFC's text differs (RFC 0052's table of type folders predates `Items/`), t
 
   [Oscairn Effects](https://github.com/oscairn/effects) is built on the SDK;
   [Oscairn FM](https://github.com/oscairn/fm) is written on `oscairn-clap-sys` directly.
+- **Linkable as well as loadable.** Keep the plugin crate's `crate-type = ["cdylib", "rlib"]`: the iPhone and iPad
+  app may not load binaries, so it links first-party engines in and registers their `clap_entry` with the host
+  ([iOS](ios.md#linked-in-engines)).
 - **Two crates per plugin.** The signal path is a `no_std` crate with no CLAP, no files and no allocation: it says how
   much memory it needs at a rate and is handed it. A thin plugin crate holds everything else: parameters, state,
   extensions, reading models, and allocating on the main thread. Build the DSP crate for a target with no standard

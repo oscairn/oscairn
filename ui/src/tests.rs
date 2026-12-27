@@ -1997,6 +1997,7 @@ mod knobbar;
 mod windows;
 mod popup;
 mod switcher;
+mod web_shots;
 
 // `apply` puts every property of a theme in the window's `Theme` global: the nine colors and the
 // optional two, the metrics, the eight style choices, the wires, the splash's colors, and what is

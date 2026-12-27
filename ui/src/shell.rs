@@ -2656,7 +2656,9 @@ impl App {
     /// The top bar: its title, Back, the actions for the screen shown and the cursor on them, each set only when it changed.
     fn show_bar(&mut self) {
         let learn = (self.screen == Screen::Play && self.play.can_learn()).then(|| self.play.learning());
-        let mut list: Vec<topbar::Act> = self.screen_tools().into_iter().enumerate().map(|(i, t)| topbar::Act { what: topbar::Do::Tool(i), label: t.label, enabled: t.enabled, on: t.on, menu_only: false }).collect();
+        let tools = self.screen_tools();
+        let mut tool_icons: Vec<i32> = tools.iter().map(|t| t.icon).collect();
+        let mut list: Vec<topbar::Act> = tools.into_iter().enumerate().map(|(i, t)| topbar::Act { what: topbar::Do::Tool(i), label: t.label, enabled: t.enabled, on: t.on, menu_only: false }).collect();
         if has_actions(self.screen) {
             let then = topbar::then(self.screen == Screen::Play, matches!(self.screen, Screen::Parts | Screen::Mixer | Screen::Controls | Screen::Routing | Screen::Panel), learn);
             // The scene's setup needs a scene playing: none is (the engine says 0) after an undone `scenes.add` left none selected.
@@ -2687,6 +2689,7 @@ impl App {
         let switcher = self.switcher.as_ref().filter(|_| self.sub_shown.is_some()).map(|s| (s.can_clear(), s.on_clear()));
         if let Some((enabled, _)) = switcher {
             list = vec![topbar::Act { what: topbar::Do::Tool(0), label: "Clear all".into(), enabled, on: false, menu_only: false }];
+            tool_icons.clear();
         }
         self.bar_list = list;
         let path = topbar::path_options(&self.path());
@@ -2710,10 +2713,12 @@ impl App {
                 cursor: !more && (self.bar_at == Some(i + lead) || switcher.is_some_and(|(_, on)| on)),
                 on: a.on,
                 icon: match a.what {
-                    topbar::Do::Undo => 1,
-                    topbar::Do::Redo => 2,
-                    topbar::Do::Record => 3,
-                    topbar::Do::Capture => 4,
+                    topbar::Do::Undo => topbar::icon::UNDO,
+                    topbar::Do::Redo => topbar::icon::REDO,
+                    topbar::Do::Save => topbar::icon::SAVE,
+                    topbar::Do::Record => topbar::icon::RECORD,
+                    topbar::Do::Capture => topbar::icon::CAPTURE,
+                    topbar::Do::Tool(t) => tool_icons.get(t).copied().unwrap_or(0),
                     _ => 0,
                 },
             })

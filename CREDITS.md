@@ -84,7 +84,16 @@ authoritative.
   `layers.svg` `ac5db701628c809cb3176bfaff319e7ceac602be902c3e3d0a7693e3e9bf417b`,
   `lock.svg` `b0001b252d0bd91163b15bb3c87815622d93a7c245b93eaacdca1ce780d82650`,
   `arrow-left.svg` `36e308511d88b74cf4f32714a12a7259b60c0db0b62bfb0c93fb58e8cc326161`,
-  `octagon-x.svg` `0c4e88560562eae840120c3ec2465faa568a4b69dad62aadedd50927bb48edba`.
+  `octagon-x.svg` `0c4e88560562eae840120c3ec2465faa568a4b69dad62aadedd50927bb48edba`,
+  `x.svg` `8ff3a4200c8dd2f2fdbdb0a490607c50aaab8913158809c250d19ec7ee808b48`,
+  `trash-2.svg` `24d21d148a2755b1745465a694662765c50ddefb3b3624c23cfc20878fc85522`,
+  `pencil.svg` `5e0740d90047e03088c2c1130122b51c68c7134a66ac219f6aba46a492ce91f2`,
+  `save.svg` `90cdb9c01f747c9d80380cde096bc122675448e0c2dc0671b597330509a40bf2`,
+  `play.svg` `a82c6cedb32c2ef84f6a8f3608714f1a712455e6b3afb796a587ccd204da43be`,
+  `square.svg` `4645687b40de37b41c497e6b7f48e42a7d4bd7d6a8d5364c6101d46aedd9c400`,
+  `copy.svg` `86b3f682398f7c4a523c1285fdb62478b3c9e72fe6cf856f3cc88984cec2d2cc`,
+  `star.svg` `ebc8483f1006df4cc16551ccbefc511e3cca2e17c7f3a727842e422fdac7a9b0`,
+  `plus.svg` `bf6084d1cb578acf5b8fa48831ecba8ae8f860957b9289ba81ab562f22604df6`.
   [ui/slint/icons](ui/slint/icons) carries one more, unmodified from the same package:
   `flame.svg` `bf6ad66347ac9072436062b9722eaf801ee10f9c205fb95aa341982bc2621a04`.
 

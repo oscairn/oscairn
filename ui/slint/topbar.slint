@@ -178,16 +178,27 @@ export struct BarAction {
     label: string,
     enabled: bool,
     cursor: bool,
-    icon: int, // 0 none, 1 undo, 2 redo, 3 record, 4 capture, 5 more: what a narrow bar draws in place of the words
+    icon: int, // drawn in place of the words: 0 none, 1 undo, 2 redo, 3 record, 4 capture, 5 more, 6 save, 7 play, 8 stop, 9 rename, 10 delete
     on: bool, // a toggle of the screen that is on (lit)
 }
 
 component ActionButton inherits Rectangle {
     in property <BarAction> data;
     in property <length> cap: Columns.action-max; // the widest it gets, a long edit's name elided
-    in property <bool> compact; // an icon in place of the words where it has one
-    // Record (3) and Capture (4) are icons always; Undo and Redo only in a narrow bar.
-    property <bool> icon-only: (root.compact && root.data.icon > 0) || root.data.icon >= 3;
+    in property <bool> compact; // a narrow bar's: every action with an icon is drawn as one already (#962)
+    property <bool> icon-only: root.data.icon > 0;
+    property <[image]> icons: [
+        @image-url("../../hosts/standalone/icons/undo-2.svg"),
+        @image-url("../../hosts/standalone/icons/redo-2.svg"),
+        @image-url("../../hosts/standalone/icons/history.svg"), // record is drawn as a ring, not this
+        @image-url("../../hosts/standalone/icons/history.svg"),
+        @image-url("../../hosts/standalone/icons/ellipsis-vertical.svg"),
+        @image-url("../../hosts/standalone/icons/save.svg"),
+        @image-url("../../hosts/standalone/icons/play.svg"),
+        @image-url("../../hosts/standalone/icons/square.svg"),
+        @image-url("../../hosts/standalone/icons/pencil.svg"),
+        @image-url("../../hosts/standalone/icons/trash-2.svg"),
+    ];
     callback clicked();
     accessible-role: button;
     accessible-label: root.data.label;
@@ -228,8 +239,8 @@ component ActionButton inherits Rectangle {
         y: (parent.height - self.height) / 2;
         width: Columns.icon * 0.85;
         height: Columns.icon * 0.85;
-        source: root.data.icon == 1 ? @image-url("../../hosts/standalone/icons/undo-2.svg") : root.data.icon == 2 ? @image-url("../../hosts/standalone/icons/redo-2.svg") : root.data.icon == 5 ? @image-url("../../hosts/standalone/icons/ellipsis-vertical.svg") : @image-url("../../hosts/standalone/icons/history.svg");
-        colorize: Theme.text;
+        source: root.icons[root.data.icon - 1];
+        colorize: root.data.on ? Theme.accent : Theme.text;
         opacity: root.data.enabled ? 1 : Theme.disabled;
     }
     Cursor {

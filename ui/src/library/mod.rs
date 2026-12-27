@@ -1202,9 +1202,9 @@ impl Screen {
         self.acts()
             .into_iter()
             .map(|a| match a {
-                Act::Audition => Tool { label: if self.auditioning.id.is_empty() { "Audition" } else { "Stop" }.into(), enabled: !self.auditioning.id.is_empty() || self.can_audition(), on: !self.auditioning.id.is_empty() },
+                Act::Audition => Tool { label: if self.auditioning.id.is_empty() { "Audition" } else { "Stop" }.into(), enabled: !self.auditioning.id.is_empty() || self.can_audition(), on: !self.auditioning.id.is_empty(), icon: if self.auditioning.id.is_empty() { crate::topbar::icon::PLAY } else { crate::topbar::icon::STOP } },
                 Act::Keep => Tool::new("Keep"),
-                Act::Options => Tool { label: "Options".into(), enabled: target, on: false },
+                Act::Options => Tool { label: "Options".into(), enabled: target, on: false, icon: 0 },
                 Act::Install => Tool::new("Install..."),
                 Act::Libraries => Tool::new("Libraries..."),
                 Act::Cancel => Tool::new("Cancel install"),

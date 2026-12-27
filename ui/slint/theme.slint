@@ -383,9 +383,12 @@ export component Cursor inherits Rectangle {
 }
 
 // A button (drawButtonBackground): the theme's corners (pill or the radius), edge and shadow;
-// raised, or the tint when on; brighter under a finger.
+// raised, or the tint when on; brighter under a finger. With an `icon` it draws the icon in place of its words, and the
+// words stay its accessible name (#962).
 export component Button inherits Rectangle {
     in property <string> text;
+    in property <image> icon;
+    property <bool> iconic: root.icon.width > 0;
     in property <bool> enabled: true;
     in property <bool> on;
     in property <color> tint: Theme.accent;
@@ -405,7 +408,7 @@ export component Button inherits Rectangle {
         border-width: Theme.edge-width;
         border-color: Theme.edge-color;
     }
-    Text {
+    if !root.iconic: Text {
         width: parent.width;
         height: parent.height;
         text: root.text;
@@ -415,6 +418,16 @@ export component Button inherits Rectangle {
         horizontal-alignment: center;
         vertical-alignment: center;
         overflow: elide;
+    }
+    if root.iconic: Image {
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        width: min(parent.width, parent.height, Theme.icon) * 0.85;
+        height: self.width;
+        source: root.icon;
+        colorize: !root.enabled ? Theme.muted : root.on ? Theme.on-accent : root.ink;
+        accessible-role: button;
+        accessible-label: root.text;
     }
     touch := TouchArea {
         enabled: root.enabled;

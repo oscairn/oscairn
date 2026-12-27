@@ -43,6 +43,8 @@ fn edit_mode_is_entered_and_left_and_a_tap_selects() {
     edit_on(&mut f);
     assert!(state(&f).get_editing());
     assert_eq!(editor(&f).iter().map(|e| e.0.as_str()).collect::<Vec<_>>(), ["Add slot", "Delete", "Move", "Copy", "Color", "Title", "Done"]);
+    // Add, Delete and Copy are icons, the words their accessible names; Move, the reordering, stays words (#962).
+    assert_eq!(state(&f).get_editor().iter().map(|e| e.icon).collect::<Vec<_>>(), [1, 2, 0, 3, 0, 0, 0]);
     tap(&f, 1);
     asks_nothing(&mut f, "a tap in editor mode");
     assert!(slots(&f)[1].cursor, "the slot is selected");

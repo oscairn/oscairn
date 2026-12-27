@@ -330,7 +330,7 @@ impl Page for Appearance {
     }
 
     fn tools(&self, _at: Option<usize>) -> Vec<Tool> {
-        vec![Tool { label: "Install...".into(), enabled: self.chooser.is_none(), on: false }]
+        vec![Tool { label: "Install...".into(), enabled: self.chooser.is_none(), on: false, icon: 0 }]
     }
 
     fn tool(&mut self, _i: usize, _at: Option<usize>, _c: &mut Ctx) {

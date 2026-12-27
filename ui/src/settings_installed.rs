@@ -361,7 +361,7 @@ impl Page for Installed {
     }
 
     fn tools(&self, at: Option<usize>) -> Vec<Tool> {
-        vec![Tool { label: "Remove...".into(), enabled: at.is_some_and(|a| a < self.list().len()) && !self.busy, on: false }]
+        vec![Tool { label: "Remove...".into(), enabled: at.is_some_and(|a| a < self.list().len()) && !self.busy, on: false, icon: 0 }]
     }
 
     fn tool(&mut self, i: usize, at: Option<usize>, c: &mut Ctx) {

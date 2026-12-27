@@ -488,6 +488,11 @@ fn a_take_being_recorded_is_not_played_renamed_deleted_or_exported() {
     for tool in ["Play", "Rename", "Delete", "Export"] {
         assert!(!r.enabled(tool), "{tool} on a take being written");
     }
+    // Play, Rename and Delete are icons on the bar (#962); Export and Record... keep their words.
+    let icons: Vec<(String, i32)> = ui.global::<Bar>().get_actions().iter().map(|a| (a.label.to_string(), a.icon)).collect();
+    let of = |l: &str| icons.iter().find(|a| a.0 == l).map(|a| a.1);
+    use crate::topbar::icon;
+    assert_eq!([of("Play"), of("Rename"), of("Delete"), of("Export"), of("Record...")], [Some(icon::PLAY), Some(icon::RENAME), Some(icon::DELETE), Some(0), Some(0)], "{icons:?}");
     r.confirm();
     assert!(r.e.calls("record.play").is_empty(), "a press on it plays nothing");
 }

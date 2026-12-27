@@ -182,8 +182,10 @@ the FANTOM-07's is 16, so a finger hits the icon it means, #961): Back where the
 shortcuts (#942): an icon for each app the person chose in Settings' Top bar page, Performance (a musical note) and
 Library unless they chose otherwise (`top-bar.json`'s `shortcuts`, a list of app ids in order; an empty list, none),
 each opening its app as the switcher does, the Performance app where it was left, and drawn in the accent color while
-its app is shown. Every icon of the bar (these, More, Record, Capture, Undo and Redo when folded) is drawn bare, with
-no button around it. Then where the musician is, the open Performance and its
+its app is shown. Every icon of the bar (these, More, Record, Capture, Undo, Redo and Save) is drawn bare, with
+no button around it. Undo, Redo and Save (a floppy disk) are icons at every width (#962), as are the screens' own Play,
+Stop, Rename (a pencil) and Delete (a trash can): the Recorder's, and the Library's Audition (Play, Stop while it plays);
+each keeps its whole label, Undo's edit included, as its accessible name and in More. Then where the musician is, the open Performance and its
 scene (`performance.info`, `graph.get`, asked again on each `graph.changed`), Panic (#960: an octagon with a cross,
 `octagon-x.svg`, after the actions and the recording mark, on every screen and never folded into More; a tap or a press
 where the bar's cursor has it asks `notes.panic`, as quick settings' All notes off does, and the touch lock does not stop
@@ -193,8 +195,8 @@ and the resource section. Everything right of the Performance has a fixed
 width, so a changing figure never moves anything.
 
 A narrow bar gives up, in this order, only as much as it must (`slint/topbar.slint`: the widths of the items are
-measured, the stage is chosen by what the Performance's name would be left with): the actions' words (Undo and Redo
-become icons, then all the actions fold into one "More", a menu of them: the cursor's one stop, a press or a tap
+measured, the stage is chosen by what the Performance's name would be left with): the actions' words (those with an
+icon are icons already; then all the actions fold into one "More", a menu of them: the cursor's one stop, a press or a tap
 opens it, a disabled action cannot be chosen; the icon button is `Columns.action` wide, at the bar's right end before the meters)
 while the name keeps 16 small-type heights of room; then the name's
 room goes down to 9 (its text shrinks to 70%, then is cut); then the meters lose their names (CPU, RAM), then half

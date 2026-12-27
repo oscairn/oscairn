@@ -270,14 +270,15 @@ export component Library inherits Rectangle {
             TouchArea {
                 clicked => { LibraryState.search-cleared(); }
             }
-            Text {
-                width: parent.width;
-                height: parent.height;
-                horizontal-alignment: center;
-                vertical-alignment: center;
-                font-size: Theme.body;
-                color: Theme.text;
-                text: "×";
+            Image {
+                x: (parent.width - self.width) / 2;
+                y: (parent.height - self.height) / 2;
+                width: Theme.body;
+                height: Theme.body;
+                source: @image-url("../../hosts/standalone/icons/x.svg");
+                colorize: Theme.text;
+                accessible-role: button;
+                accessible-label: "Clear search";
             }
             Cursor {
                 x: Theme.hair * 2;

@@ -213,15 +213,15 @@ export component Row inherits Section {
         bold: true;
         align: TextHorizontalAlignment.right;
     }
-    if data.star: Text {
+    if data.star: Image {
         x: parent.width - Theme.pad - root.status-room - root.mark-w;
+        y: (parent.height - self.height) / 2;
         width: root.mark-w;
-        height: parent.height;
-        horizontal-alignment: center;
-        vertical-alignment: center;
-        font-size: Theme.body;
-        color: Theme.text;
-        text: "★";
+        height: root.mark-w;
+        source: @image-url("../../hosts/standalone/icons/star.svg");
+        colorize: Theme.text;
+        accessible-role: image;
+        accessible-label: "Favorite";
     }
     if data.warn: Image {
         x: parent.width - Theme.pad - root.status-room - root.mark-w - (data.star ? root.mark-w + Theme.pad-tight : 0px);

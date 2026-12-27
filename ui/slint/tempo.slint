@@ -104,6 +104,7 @@ export component TempoPopup inherits SubWindow {
         width: 2 * Theme.touch;
         height: root.head - Theme.pad-tight;
         text: "Close";
+        icon: @image-url("../../hosts/standalone/icons/x.svg"); // an x, as the app switcher's (#962)
         clicked => { TempoState.close(); }
     }
     if !root.full: Text {

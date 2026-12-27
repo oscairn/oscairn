@@ -18,7 +18,7 @@ use crate::client::{Error, BUSY};
 use crate::library::files::{self, After, Files, Pressed, Want};
 use crate::menu;
 use crate::nav::Action;
-use crate::topbar::Tool;
+use crate::topbar::{icon, Tool};
 use crate::{InfoLine, SettingData, Shell};
 use serde_json::{json, Value};
 use std::time::Duration;
@@ -341,11 +341,12 @@ impl Screen {
         }
         let t = self.selected();
         let closed = t.is_some_and(|t| !t.live());
-        let tool = |label: &str, enabled: bool| Tool { label: label.into(), enabled, on: false };
+        let tool = |label: &str, enabled: bool| Tool { label: label.into(), enabled, on: false, icon: 0 };
+        let playing = t.is_some_and(|t| t.playing);
         vec![
-            tool(if t.is_some_and(|t| t.playing) { "Stop" } else { "Play" }, t.is_some_and(Take::playable)),
-            tool("Rename", closed),
-            tool("Delete", closed),
+            Tool { icon: if playing { icon::STOP } else { icon::PLAY }, ..tool(if playing { "Stop" } else { "Play" }, t.is_some_and(Take::playable)) },
+            Tool { icon: icon::RENAME, ..tool("Rename", closed) },
+            Tool { icon: icon::DELETE, ..tool("Delete", closed) },
             if self.exporting.is_some() { tool("Cancel export", true) } else { tool("Export", t.is_some_and(|t| closed && !t.files.is_empty())) },
             tool("Record...", true),
         ]

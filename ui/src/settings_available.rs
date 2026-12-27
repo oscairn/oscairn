@@ -527,12 +527,12 @@ impl Page for Available {
         let busy = self.reading || self.active || self.active_install;
         let list = self.list();
         let action = at.and_then(|a| list.get(a)).and_then(Available::install_label);
-        let mut v = vec![Tool { label: "Refresh".into(), enabled: !busy, on: false }];
+        let mut v = vec![Tool { label: "Refresh".into(), enabled: !busy, on: false, icon: 0 }];
         if let Some(label) = action {
-            v.push(Tool { label: label.into(), enabled: !busy, on: false });
+            v.push(Tool { label: label.into(), enabled: !busy, on: false, icon: 0 });
         }
         if !self.wanted.is_empty() {
-            v.push(Tool { label: RESTORE.into(), enabled: !busy, on: false });
+            v.push(Tool { label: RESTORE.into(), enabled: !busy, on: false, icon: 0 });
         }
         if self.job.is_some() {
             v.push(Tool::new("Cancel install"));

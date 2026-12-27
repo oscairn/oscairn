@@ -335,7 +335,7 @@ impl Page for Repositories {
 
     fn tools(&self, at: Option<usize>) -> Vec<Tool> {
         let removable = self.target(at).is_some_and(|r| r.origin == "user") && !self.busy;
-        vec![Tool { label: "Add...".into(), enabled: !self.busy, on: false }, Tool { label: "Remove...".into(), enabled: removable, on: false }]
+        vec![Tool { label: "Add...".into(), enabled: !self.busy, on: false, icon: 0 }, Tool { label: "Remove...".into(), enabled: removable, on: false, icon: 0 }]
     }
 
     fn tool(&mut self, i: usize, at: Option<usize>, c: &mut Ctx) {

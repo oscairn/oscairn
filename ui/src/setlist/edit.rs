@@ -60,13 +60,15 @@ impl Screen {
         let target = self.target_index().and_then(|i| self.setlist.as_ref()?.slot(i));
         let filled = target.is_some_and(|t| !t.empty);
         let count = self.setlist.as_ref().map_or(0, |s| s.count());
-        let stop = |i: usize, text: &str, enabled: bool| BarStop { text: text.into(), drop: false, enabled, cursor: self.ed.at == Some(i) };
+        let stop = |i: usize, text: &str, enabled: bool| BarStop { text: text.into(), drop: false, enabled, cursor: self.ed.at == Some(i), icon: 0 };
+        // Add, Delete and Copy are icons (#962); a Copy under way says so in words.
+        let icon = |icon: i32, s: BarStop| BarStop { icon, ..s };
         let stops = if self.editing {
             vec![
-                stop(0, "Add slot", count < MAX_SLOTS),
-                stop(1, "Delete", target.is_some()),
+                icon(1, stop(0, "Add slot", count < MAX_SLOTS)),
+                icon(2, stop(1, "Delete", target.is_some())),
                 stop(2, if self.moving.is_some() { "Moving..." } else { "Move" }, filled || self.moving.is_some()),
-                stop(3, if self.copying.is_some() { "Copying..." } else { "Copy" }, filled || self.copying.is_some()),
+                icon(if self.copying.is_some() { 0 } else { 3 }, stop(3, if self.copying.is_some() { "Copying..." } else { "Copy" }, filled || self.copying.is_some())),
                 stop(4, "Color", filled),
                 stop(5, "Title", filled),
                 stop(6, "Done", true),

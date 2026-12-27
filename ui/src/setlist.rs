@@ -754,7 +754,7 @@ impl Screen {
         let pages = self.setlist.as_ref().map_or(0, |s| s.pages.len());
         let open = self.setlist.as_ref().map(|s| titled(&s.name));
         let bank = self.setlist.as_ref().map_or(String::new(), |s| format!("{}  {}/{pages}", bank_name(s, self.page), self.page + 1));
-        let stop = |i: usize, text: &str, drop: bool, enabled: bool| BarStop { text: text.into(), drop, enabled, cursor: self.bar.at == Some(i) };
+        let stop = |i: usize, text: &str, drop: bool, enabled: bool| BarStop { text: text.into(), drop, enabled, cursor: self.bar.at == Some(i), icon: 0 };
         let mut stops = vec![
             stop(0, open.unwrap_or("No setlist"), true, true),
             stop(1, &bank, true, pages > 1),

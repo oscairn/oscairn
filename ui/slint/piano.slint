@@ -42,6 +42,8 @@ export global PianoState {
 }
 
 export component Piano inherits Rectangle {
+    property <image> close-icon: @image-url("../../hosts/standalone/icons/x.svg");
+    property <image> no-icon;
     property <length> white: (self.width - 2 * Theme.margin) / PianoState.whites;
     // The bands above the keys: each row 4 high, 6 apart (a band per part the input plays).
     property <length> band: 4px;
@@ -82,6 +84,7 @@ export component Piano inherits Rectangle {
         width: i < 2 ? Theme.touch : Theme.touch * 2;
         height: Theme.touch;
         text: c.label;
+        icon: i == 4 ? root.close-icon : root.no-icon; // Close is an x, as every sheet's (#962)
         on: c.on;
         bold: false;
         clicked => { PianoState.control(i); }

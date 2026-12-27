@@ -194,11 +194,26 @@ pub struct Tool {
     pub enabled: bool,
     /// A toggle that is on now.
     pub on: bool,
+    /// What the bar draws in place of the label (`BarAction.icon`, an `icon` const), 0 for the label itself.
+    pub icon: i32,
+}
+
+/// The bar's icons for actions (`BarAction.icon` in topbar.slint); the label stays the accessible name (#962).
+pub mod icon {
+    pub const UNDO: i32 = 1;
+    pub const REDO: i32 = 2;
+    pub const RECORD: i32 = 3;
+    pub const CAPTURE: i32 = 4;
+    pub const SAVE: i32 = 6;
+    pub const PLAY: i32 = 7;
+    pub const STOP: i32 = 8;
+    pub const RENAME: i32 = 9;
+    pub const DELETE: i32 = 10;
 }
 
 impl Tool {
     pub fn new(label: impl Into<String>) -> Tool {
-        Tool { label: label.into(), enabled: true, on: false }
+        Tool { label: label.into(), enabled: true, on: false, icon: 0 }
     }
 }
 

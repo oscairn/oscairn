@@ -63,6 +63,11 @@ fn check_kinds(f: &mut Fixture, name: &str, whole: bool) {
         f.screen.frame();
         shot(&f.screen, &format!("sub-{name}-{kind}"));
         assert_eq!(ui.get_screen(), 3, "{what}: Play is still the screen behind");
+        // A panel's header closes it by an x, still a button named Close (#962).
+        if !whole && matches!(kind, "menu" | "tempo") {
+            let buttons = super::bar::accessible_buttons(&ui);
+            assert!(buttons.iter().any(|b| b == "Close"), "{what}: no Close in {buttons:?}");
+        }
         if whole {
             assert_eq!(title(&ui), name_of, "{what}: the bar says what is open");
             // The switcher has no header there: its Clear all is the bar's one action (#969).

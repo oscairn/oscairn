@@ -69,6 +69,25 @@ fn an_empty_controls_screen_leaves_for_the_top_bar() {
     assert!(on_the_bar(&ui));
 }
 
+/// The labels of every accessible button in the window, its tree walked from the root.
+pub fn accessible_buttons(ui: &crate::Shell) -> Vec<String> {
+    use slint::private_unstable_api::re_exports::{AccessibleRole, AccessibleStringProperty, ItemRc, WindowInner};
+    fn walk(item: ItemRc, out: &mut Vec<String>) {
+        if item.is_accessible() && item.accessible_role() == AccessibleRole::Button {
+            out.push(item.accessible_string_property(AccessibleStringProperty::Label).unwrap_or_default().to_string());
+        }
+        let mut child = item.first_child();
+        while let Some(c) = child {
+            let next = c.next_sibling();
+            walk(c, out);
+            child = next;
+        }
+    }
+    let mut out = Vec::new();
+    walk(ItemRc::new_root(WindowInner::from_pub(ui.window()).try_component().expect("the window's component")), &mut out);
+    out
+}
+
 fn labels(f: &Fixture) -> Vec<(String, bool, bool)> {
     f.screen.ui.global::<Bar>().get_actions().iter().map(|a| (a.label.to_string(), a.enabled, a.cursor)).collect()
 }
@@ -85,6 +104,14 @@ fn undo_redo_and_save_on_the_top_bar() {
     f.screen.frame();
     f.screen.save("bar-actions");
     png(&f.screen, "bar-actions");
+    // Undo, Redo and Save are icons at every width, Record and Capture too; Play's own keep their words (#962). Each
+    // icon is still a button named by its whole label, Undo's edit included.
+    use crate::topbar::icon;
+    assert_eq!(ui.global::<Bar>().get_actions().iter().map(|a| a.icon).collect::<Vec<_>>(), [icon::UNDO, icon::REDO, icon::SAVE, 0, 0, 0, icon::RECORD, icon::CAPTURE]);
+    let buttons = accessible_buttons(&ui);
+    for name in ["Undo Volume of Keys", "Redo", "Save", "Record", "Capture", "Panic"] {
+        assert!(buttons.iter().any(|b| b == name), "no button named {name} in {buttons:?}");
+    }
     // Touch: Undo, whose answer says what undo and redo are now.
     ui.global::<Bar>().invoke_action(0);
     let r = request(&mut f, "edit.undo", &none);
@@ -227,7 +254,7 @@ fn only_the_performance_apps_screens_have_actions() {
     assert_eq!(labels(&f).iter().map(|l| l.0.as_str()).collect::<Vec<_>>(), ["Record", "Capture"]);
 }
 
-// A narrow bar gives up, in order: the actions' words (undo and redo to icons, then all the actions into one "More")
+// A narrow bar gives up, in order: the actions' words (those with an icon are icons at every width, #962; then all the actions into one "More")
 // while the name keeps its comfortable room, the name's room down to its least (its text shrinks to 70%, then is cut),
 // the meters' names, then their bars' length. The recording mark and the tempo stay, and nothing runs off the bar:
 // at the keyboard's 826 across, 800 and 640, with a take recording (slow, or not), the longest actions and a long name.
@@ -281,8 +308,8 @@ fn a_narrow_bar_folds_its_actions_before_it_cuts_anything() {
             // In the dark theme: what the width gives.
             let (actions, meters) = modes[0];
             match logical {
-                // Back takes its place on the bar: with a slow disk's words up as well, Undo and Redo are icons at 1280.
-                x if x >= 1200. => assert!(meters == 0 && actions <= if behind { 1 } else { 0 }, "{w}x{h}@{scale}: room for everything, or icons for Undo and Redo with a slow disk's words up: {actions} {meters}"),
+                // Back takes its place on the bar: room for everything at 1280, a slow disk's words up as well.
+                x if x >= 1200. => assert!(meters == 0 && actions <= if behind { 1 } else { 0 }, "{w}x{h}@{scale}: room for everything, a slow disk's words up as well: {actions} {meters}"),
                 x if x < 700. => assert_eq!(actions, 2, "{w}x{h}@{scale}: folded into More"),
                 _ => assert!(actions >= 1, "{w}x{h}@{scale}: icons or More"),
             }

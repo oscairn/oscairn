@@ -292,7 +292,7 @@ fi
 # OSCAIRN_AUDIO_THREAD_CORES; with chain or pool, each worker process one of the workers' cores, round-robin),
 # and so is every OSCAIRN_VA_*, OSCAIRN_SAMPLER_*, OSCAIRN_ANALOG_*, OSCAIRN_FM_*,
 # OSCAIRN_ARPEGGIATOR_* and OSCAIRN_EFFECTS_* (the first-party plugins' device settings, which
-# they read when an instance is created): refused, with a failure, when a value holds anything
+# they read when an instance is created): these and all of the above refused, with a failure, when a value holds anything
 # but letters, digits and . , : / = @ % + _ - (no quoting is attempted). start-chroot.sh passes
 # no environment on, so they are handed over here.
 rotation=${OSCAIRN_UI_ROTATION:-} compositor=${OSCAIRN_COMPOSITOR:-}
@@ -317,6 +317,10 @@ rust=""
 [ -z "$alone" ] && [ "${OSCAIRN_HEADLESS:-1}" = 0 ] && [ -n "${OSCAIRN_PROFILE:-}" ] && rust=1
 budget=${budget:-${OSCAIRN_WORKER_BUDGET_US:-}} extra=${extra:-${OSCAIRN_WORKER_EXTRA_BLOCK:-}} thp=${thp:-${OSCAIRN_THP:-}} latency=${latency:-${OSCAIRN_CPU_LATENCY:-}} spin=${spin:-${OSCAIRN_WORKER_SPIN_US:-}} deadline=${deadline:-${OSCAIRN_WORKER_DEADLINE:-}} sharing=${sharing:-${OSCAIRN_SHARING:-}} hosts=${hosts:-${OSCAIRN_PLUGIN_HOSTS:-}} own=${own:-${OSCAIRN_OWN_HOST:-}} slack=${slack:-${OSCAIRN_DEADLINE_SLACK_US:-}} rest=${rest:-${OSCAIRN_WORKER_REST:-}} workers=${workers:-${OSCAIRN_WORKERS:-}} ecores=${ecores:-${OSCAIRN_ENGINE_AUDIO_CORES:-}} wcores=${wcores:-${OSCAIRN_WORKER_AUDIO_CORES:-}}
 tuning="${budget:+OSCAIRN_WORKER_BUDGET_US=$budget }${extra:+OSCAIRN_WORKER_EXTRA_BLOCK=$extra }${thp:+OSCAIRN_THP=$thp }${latency:+OSCAIRN_CPU_LATENCY=$latency }${spin:+OSCAIRN_WORKER_SPIN_US=$spin }${deadline:+OSCAIRN_WORKER_DEADLINE=$deadline }${sharing:+OSCAIRN_SHARING=$sharing }${hosts:+OSCAIRN_PLUGIN_HOSTS=$hosts }${own:+OSCAIRN_OWN_HOST=$own }${slack:+OSCAIRN_DEADLINE_SLACK_US=$slack }${rest:+OSCAIRN_WORKER_REST=$rest }${workers:+OSCAIRN_WORKERS=$workers }${ecores:+OSCAIRN_ENGINE_AUDIO_CORES=$ecores }${wcores:+OSCAIRN_WORKER_AUDIO_CORES=$wcores }" # unquoted below: no spaces in a value
+# Held to what the plugin settings are held to: unquoted on the engine's line.
+for pair in "OSCAIRN_WORKER_BUDGET_US=$budget" "OSCAIRN_WORKER_EXTRA_BLOCK=$extra" "OSCAIRN_THP=$thp" "OSCAIRN_CPU_LATENCY=$latency" "OSCAIRN_WORKER_SPIN_US=$spin" "OSCAIRN_WORKER_DEADLINE=$deadline" "OSCAIRN_SHARING=$sharing" "OSCAIRN_PLUGIN_HOSTS=$hosts" "OSCAIRN_OWN_HOST=$own" "OSCAIRN_DEADLINE_SLACK_US=$slack" "OSCAIRN_WORKER_REST=$rest" "OSCAIRN_WORKERS=$workers" "OSCAIRN_ENGINE_AUDIO_CORES=$ecores" "OSCAIRN_WORKER_AUDIO_CORES=$wcores"; do
+	case "${pair#*=}" in *[!A-Za-z0-9_.,:/=@%+-]*) fail "${pair%%=*}: the value must hold only letters, digits and . , : / = @ % + _ - (nothing is quoted for it)" ;; esac
+done
 # A cold start: the engine tells the sound engine the Linux side is up (BmcLink.h's bmcLinuxUp,
 # then selector 3), without which the outputs stay silent. Selector 2's value as Roland's
 # application takes it: the 32-bit word at offset 16 of its 256-byte KY019.ADJ (a per-unit file),

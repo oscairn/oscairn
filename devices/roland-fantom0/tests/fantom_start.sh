@@ -197,6 +197,11 @@ for bad in 'a b' 'a;b' "a'b" 'a"b' 'a$b' 'a`b`' 'a|b' 'a&b' 'a>b' 'a*b'; do
 	out=$(OSCAIRN_EFFECTS_MODE="$bad" "$bundle/oscairn-fantom-start" --dry-run --engine-only 2>&1); status=$?
 	check "the value '$bad' is refused" "[ $status = 1 ] && echo \"\$out\" | grep -q 'OSCAIRN_EFFECTS_MODE: the value must hold only' && ! echo \"\$out\" | grep -q 'would run: $bundle/start-chroot.sh setsid'"
 done
+# The engine's tuning variables are held to the same characters.
+for bad in 'a b' 'a;b' 'a$b' 'a*b'; do
+	out=$(OSCAIRN_WORKER_REST="$bad" "$bundle/oscairn-fantom-start" --dry-run --engine-only 2>&1); status=$?
+	check "the tuning value '$bad' is refused" "[ $status = 1 ] && echo \"\$out\" | grep -q 'OSCAIRN_WORKER_REST: the value must hold only' && ! echo \"\$out\" | grep -q 'would run: $bundle/start-chroot.sh setsid'"
+done
 echo "OSCAIRN_ENGINE_ARGS='--output-device hw:1,0 --device-channels 6 --keyboard-device /dev/ttyGS0'" > "$bundle/etc/default/oscairn-engine"
 printf "OSCAIRN_FM_POLYPHONY='a b'\n" >> "$bundle/etc/default/oscairn-engine"
 out=$("$bundle/oscairn-fantom-start" --dry-run --engine-only 2>&1); status=$?

@@ -34,10 +34,13 @@ fn measured(home: &Home, plugins: &[(&str, &str)], cpu: f64, memory: u64) -> Res
     {
         let mut s = session(FRAMES)?;
         s.set_budget(Budget { cpu: 64.0, ..Budget::default() })?;
-        for (plugin, id) in plugins {
-            s.add("", plugin, id)?;
+        for (i, (plugin, id)) in plugins.iter().enumerate() {
+            let n = s.add(&format!("m{i}"), plugin, id)?;
+            let p = s.add_part(&format!("m{i}"), PartInput::default(), None)?;
+            s.insert_into_part(p, 0, n, ChainPlace::default())?;
         }
         s.commit()?;
+        s.note(true, 60, 0.8, 0)?;
         blocks(&mut s, FRAMES, 1000)?;
     } // saves what it measured
     let doc = std::fs::read(&file).ok().and_then(|text| json::parse(&text)).ok_or("no measurements saved")?;
@@ -137,7 +140,7 @@ fn a_plugin_in_the_engine_is_measured_by_what_it_loaded() -> Res {
     place("", 0);
     let mut s = session(FRAMES)?;
     s.set_budget(Budget { cpu: 4.0, ..Budget::default() })?;
-    fixture_env("KICK_FIXTURE_MEMORY_EXTRA_MB", Some("96")); // beside the few MiB it declares
+    fixture_env("KICK_FIXTURE_MEMORY_EXTRA_MB", Some("128")); // beside the few MiB it declares (margin for allocator heap reuse)
     s.add("memory", &fixture, "org.kick.test.memory")?;
     fixture_env("KICK_FIXTURE_MEMORY_EXTRA_MB", None);
     s.commit()?;

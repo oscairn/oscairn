@@ -1033,11 +1033,22 @@ pub fn drop_apps_host() {
     with_app(0, |a| a.apps_host = None);
 }
 
-/// Ends window `id`'s app and its connection, for a UI that ends before its program.
+/// Ends window `id`'s app and its connection, for a UI that ends before its program; for the main window also what else
+/// of Slint's this thread keeps (the widget tick, the widgets' runtime, the way to the thread), here and not as its storage
+/// goes. Never panics: none of it may be there any more, or be in use.
 #[cfg(feature = "embed")]
 pub fn stop(id: usize) {
-    if let Some(app) = APPS.with(|a| a[id].take()) {
+    let app = APPS.try_with(|a| a.get(id).and_then(|a| a.try_borrow_mut().ok()?.take())).ok().flatten();
+    if let Some(app) = app {
         app.client.stop();
+    }
+    if id == 0 {
+        #[cfg(feature = "widgets")]
+        {
+            let _ = WIDGET_TICK.try_with(slint::Timer::stop);
+            crate::widgets::reset();
+        }
+        let _ = OWN_THREAD.try_with(|o| o.try_borrow_mut().map(|mut o| o.take()));
     }
 }
 
@@ -4253,6 +4264,25 @@ pub fn set_plugin_dir(dir: Option<String>) {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    /// `stop` never panics, an app in use or gone, and lets the widget tick and the app go.
+    #[test]
+    #[cfg(all(unix, feature = "embed"))]
+    fn stop_ends_what_the_thread_keeps_and_never_panics() {
+        let screen = crate::tests::Screen::new();
+        let profile = crate::profile::Profile::load(Some("fantom-07")).unwrap();
+        start(0, &screen.ui, "/nonexistent/engine.sock".into(), &profile, |_| {}).unwrap();
+        APPS.with(|a| {
+            let _in_use = a[0].borrow();
+            stop(0);
+        });
+        assert!(screen_in(0).is_some(), "an app in use is left");
+        stop(0);
+        assert!(screen_in(0).is_none());
+        #[cfg(feature = "widgets")]
+        assert!(!WIDGET_TICK.with(slint::Timer::running));
+        stop(0);
+    }
 
     #[test]
     fn the_status_key_is_what_the_bar_and_screens_read_of_it() {

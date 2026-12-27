@@ -482,7 +482,7 @@ fn for_values_counts_by_bound_parameters() {
             }}\n\
         }}\n"
     );
-    std::fs::write(w.join("eight.slint"), slint).unwrap();
+    std::fs::write(w.join("eight.slint"), &slint).unwrap();
     let make_layout = |name: &str, count: usize| {
         let params: Vec<_> = (1..=count).map(|id| json!({"id": id})).collect();
         let text = json!({
@@ -503,6 +503,10 @@ fn for_values_counts_by_bound_parameters() {
     assert!(ok_small, "4 bound params * 8 elements passes: {lines_small:#?}");
     let (ok_big, lines_big) = widgets::check_layout(&make_layout("big.json", 128));
     assert!(!ok_big && lines_big.iter().any(|l| l.contains("more than 1000")), "128 bound params * 8 elements refused: {lines_big:#?}");
+    // The same through the parameters' names, refused before one is made.
+    std::fs::write(w.join("eight.slint"), slint.replace("<[float]> values", "<[string]> names").replace("root.values", "root.names")).unwrap();
+    let (ok_names, lines_names) = widgets::check_layout(&make_layout("names.json", 128));
+    assert!(!ok_names && lines_names.iter().any(|l| l.contains("it can make about")), "128 names * 8 elements refused: {lines_names:#?}");
     std::fs::remove_dir_all(dir).unwrap();
 }
 
@@ -602,6 +606,11 @@ fn a_widget_builds_no_text_past_the_limit() {
     let grows = [
         body(&format!("{} Text {{ text: t29; }}", doubled("\"x\""))),
         body(&format!("{} Text {{ text: values[0] == 0.123 ? t29 : \"\"; }}", doubled("texts[0]"))),
+        // From the parameters' names, as from their value texts.
+        format!(
+            "export component W inherits OscairnWidget {{ in property <[float]> values; in property <[string]> names; {} Text {{ text: values[0] == 0.123 ? t29 : \"\"; }} }}",
+            doubled("names[0]")
+        ),
         // Built only to be measured.
         body(&format!("{} Rectangle {{ width: t29.character-count * 1px; }}", doubled("\"x\""))),
         body("property <string> s: \"x\"; TouchArea { clicked => { s = s + s; } }"),

@@ -533,7 +533,7 @@ fn repeats(model: &i_slint_compiler::expression_tree::Expression, longest: usize
                 Expression::Array { values, .. } => most = most.max(values.len()),
                 Expression::PropertyReference(r) => {
                     most = most.max(match r.name().as_str() {
-                        "values" | "texts" | "steps" | "waiting" => params,
+                        "values" | "texts" | "names" | "steps" | "waiting" => params,
                         "data" => MOST_NUMBERS,
                         _ => longest,
                     })
@@ -1802,7 +1802,8 @@ impl Live {
     }
 }
 
-#[cfg(test)]
+/// The widgets' runtime and timers let go, for a UI thread that ends (`shell::stop`) and for the tests.
+#[cfg(any(test, feature = "embed"))]
 pub fn reset() {
     RUNTIME.with(|r| *r.borrow_mut() = Runtime::default());
     TIMER.with(|t| t.stop());
@@ -2152,12 +2153,19 @@ pub fn check_installed(data: &Path, program: &Path) -> (Vec<String>, Vec<Passed>
     }
     if changed {
         let text = verdicts(|v| serde_json::to_vec_pretty(v).unwrap_or_default());
-        let (file, part) = (data.join(VERDICTS_FILE), data.join(format!(".{VERDICTS_FILE}.part")));
+        let (file, part) = (data.join(VERDICTS_FILE), part_file(data));
         if std::fs::write(&part, text).and_then(|_| std::fs::rename(&part, &file)).is_err() {
             let _ = std::fs::remove_file(&part);
         }
     }
     (refused, passes)
+}
+
+/// A temporary file for the verdicts of its own: checks on two UI threads, or in two programs, never write the same one.
+fn part_file(data: &Path) -> PathBuf {
+    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    data.join(format!(".{VERDICTS_FILE}.{}.{n}.part", std::process::id()))
 }
 
 /// One layout file's widgets checked, unless each has its verdict: what was refused, whether a verdict was added, and
@@ -2500,6 +2508,15 @@ fn folder_limits(folder: &Path) -> Vec<String> {
 mod tests {
     use super::*;
     use crate::tests::Screen;
+
+    /// Two checks at once (two editors' UI threads, two programs) write temporary files of their own.
+    #[test]
+    fn each_verdicts_write_has_its_own_part_file() {
+        let data = Path::new("/data");
+        let (a, b) = (part_file(data), part_file(data));
+        assert_ne!(a, b);
+        assert!(a.starts_with(data) && a.to_string_lossy().contains(&std::process::id().to_string()), "{a:?}");
+    }
 
     /// The embedding works at this Slint version: a widget compiled here is drawn inside the shell's compiled tree.
     /// It fails when a Slint upgrade changes ComponentContainer, ComponentFactory or create_embedded.

@@ -196,11 +196,11 @@ fn sources(elements: &[(ElementRc, String)]) -> Vec<Source<'_>> {
 }
 
 /// Refuses a widget (`root` and all its `elements`) that can build a text of more than `MOST_TEXT` bytes, given value
-/// texts of at most `MOST_VALUE_TEXT`. Each element comes with its place, which starts the refusal.
+/// texts and parameter names of at most `MOST_VALUE_TEXT`. Each element comes with its place, which starts the refusal.
 pub fn bounded(root: &ElementRc, elements: &[(ElementRc, String)]) -> Result<(), String> {
     let refused = |at: &str| Err(format!("{at}it can build a text of more than {MOST_TEXT} bytes"));
     let sources = sources(elements);
-    let mut most = HashMap::from([(property(declared(root, "texts")), MOST_VALUE_TEXT as f64)]);
+    let mut most = HashMap::from([(property(declared(root, "texts")), MOST_VALUE_TEXT as f64), (property(declared(root, "names")), MOST_VALUE_TEXT as f64)]);
     // Where a name last grew: none once all have settled.
     let mut grew = None;
     for _ in 0..ROUNDS {

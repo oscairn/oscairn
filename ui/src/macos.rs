@@ -81,11 +81,14 @@ unsafe fn add_edit_menu(delegate: *mut AnyObject, main: *mut AnyObject) -> bool 
         let _: () = msg_send![item, setTarget: delegate];
         let _: () = msg_send![item, setTag: tag];
         let _: () = msg_send![menu, addItem: item];
+        release(item);
     }
     let holder: *mut AnyObject = msg_send![class!(NSMenuItem), alloc];
     let holder: *mut AnyObject = msg_send![holder, initWithTitle: ns_string(c"Edit"), action: None::<Sel>, keyEquivalent: ns_string(c"")];
     let _: () = msg_send![holder, setSubmenu: menu];
     let _: () = msg_send![main, insertItem: holder, atIndex: 1isize];
+    release(holder);
+    release(menu);
     true
 }
 
@@ -98,6 +101,11 @@ unsafe fn add_action(delegate: *mut AnyObject, sel: Sel, imp: extern "C" fn(&Any
     let class = (*delegate).class();
     let imp: unsafe extern "C" fn() = std::mem::transmute(imp);
     objc2::ffi::class_addMethod(class as *const _ as *mut _, sel.as_ptr(), Some(imp), c"v@:@".as_ptr()) || class.responds_to(sel)
+}
+
+/// Gives up what `alloc` made ours, once what it was added to holds it.
+unsafe fn release(object: *mut AnyObject) {
+    let _: () = msg_send![object, release];
 }
 
 unsafe fn ns_string(text: &std::ffi::CStr) -> *mut AnyObject {
@@ -115,9 +123,11 @@ unsafe fn add_window_menu(app: *mut AnyObject, delegate: *mut AnyObject, main: *
     let close: *mut AnyObject = msg_send![class!(NSMenuItem), alloc];
     let close: *mut AnyObject = msg_send![close, initWithTitle: ns_string(c"Close"), action: sel!(performClose:), keyEquivalent: ns_string(c"w")];
     let _: () = msg_send![menu, addItem: close];
+    release(close);
     let minimize: *mut AnyObject = msg_send![class!(NSMenuItem), alloc];
     let minimize: *mut AnyObject = msg_send![minimize, initWithTitle: ns_string(c"Minimize"), action: sel!(performMiniaturize:), keyEquivalent: ns_string(c"m")];
     let _: () = msg_send![menu, addItem: minimize];
+    release(minimize);
     let separator: *mut AnyObject = msg_send![class!(NSMenuItem), separatorItem];
     let _: () = msg_send![menu, addItem: separator];
     for (i, (title, _)) in WINDOW_MENU.iter().enumerate() {
@@ -126,12 +136,15 @@ unsafe fn add_window_menu(app: *mut AnyObject, delegate: *mut AnyObject, main: *
         let _: () = msg_send![item, setTarget: delegate];
         let _: () = msg_send![item, setTag: i as isize];
         let _: () = msg_send![menu, addItem: item];
+        release(item);
     }
     let holder: *mut AnyObject = msg_send![class!(NSMenuItem), alloc];
     let holder: *mut AnyObject = msg_send![holder, initWithTitle: ns_string(c"Window"), action: None::<Sel>, keyEquivalent: ns_string(c"")];
     let _: () = msg_send![holder, setSubmenu: menu];
     let _: () = msg_send![main, addItem: holder];
     let _: () = msg_send![app, setWindowsMenu: menu];
+    release(holder);
+    release(menu);
     true
 }
 
@@ -178,6 +191,7 @@ pub fn install_menu() -> bool {
         // Command is the key equivalent's default modifier.
         let _: () = msg_send![app_menu, insertItem: item, atIndex: 2isize];
         let _: () = msg_send![app_menu, insertItem: separator, atIndex: 3isize];
+        release(item);
         add_edit_menu(delegate, menu);
         if crate::windows::multi() {
             add_window_menu(app, delegate, menu);

@@ -199,11 +199,11 @@ pub fn run() -> Result<(), slint::PlatformError> {
     // macOS: the app's Quit (Command-Q, the Dock's) asks the quit question too, once the event loop has made its delegate (macos.rs).
     #[cfg(target_os = "macos")]
     let quit_hook = {
-        let timer = slint::Timer::default();
-        timer.start(slint::TimerMode::Repeated, std::time::Duration::from_millis(100), || {
-            static DONE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-            if !DONE.load(std::sync::atomic::Ordering::Relaxed) && macos::install() && macos::install_menu() {
-                DONE.store(true, std::sync::atomic::Ordering::Relaxed);
+        let timer = std::rc::Rc::new(slint::Timer::default());
+        let this = std::rc::Rc::downgrade(&timer);
+        timer.start(slint::TimerMode::Repeated, std::time::Duration::from_millis(100), move || {
+            if let Some(timer) = this.upgrade().filter(|_| macos::install() && macos::install_menu()) {
+                timer.stop(); // installed: nothing more to do
             }
         });
         timer

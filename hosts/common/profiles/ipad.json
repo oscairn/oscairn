@@ -1,0 +1,16 @@
+{
+  "format": "oscairn.profile",
+  "version": 2,
+  "id": "ipad",
+  "name": "iPad",
+  "platform": { "os": "ios", "cpu": "arm64", "board": "ipad" },
+  "compute": { "cores": 6, "realtimeCores": 1, "memory": 4096 },
+  "audio": { "inputs": 2, "outputs": 2, "rates": [48000], "block": 256, "headphones": true },
+  "screens": [ { "width": 2360, "height": 1640, "touch": true, "diagonal": 277, "surface": "panel", "layout": "kick-screen", "frameRate": 60 } ],
+  "midi": { "usbHost": true },
+  "network": { "wifi": true },
+  "reliability": "desktop",
+  "apps": ["oscairn.performance", "oscairn.library", "oscairn.setlist", "oscairn.recordings", "oscairn.settings"],
+  "onScreenKeyboard": true,
+  "estimated": ["compute", "audio", "screens"]
+}

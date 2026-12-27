@@ -1,0 +1,16 @@
+{
+  "format": "oscairn.profile",
+  "version": 2,
+  "id": "ios",
+  "name": "iPhone",
+  "platform": { "os": "ios", "cpu": "arm64", "board": "iphone" },
+  "compute": { "cores": 6, "realtimeCores": 1, "memory": 3072 },
+  "audio": { "inputs": 2, "outputs": 2, "rates": [48000], "block": 256, "headphones": true },
+  "screens": [ { "width": 2556, "height": 1179, "touch": true, "diagonal": 155, "surface": "panel", "layout": "kick-screen", "frameRate": 60, "topBar": { "iconSpacing": 16 } } ],
+  "midi": { "usbHost": true },
+  "network": { "wifi": true },
+  "reliability": "desktop",
+  "apps": ["oscairn.performance", "oscairn.library", "oscairn.setlist", "oscairn.recordings", "oscairn.settings"],
+  "onScreenKeyboard": true,
+  "estimated": ["compute", "audio", "screens"]
+}

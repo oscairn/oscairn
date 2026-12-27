@@ -179,6 +179,17 @@ mod tests {
     }
 
     #[test]
+    fn the_ios_and_ipad_profiles_are_touch_first_apps_at_60_frames() {
+        for (id, spacing) in [("ios", 16.), ("ipad", 0.)] {
+            let p = Profile::load(Some(id)).unwrap();
+            assert!(p.touch_primary && p.on_screen_keyboard && !p.text_on_screen, "{id}: touch, the playing keyboard, the system's typing keyboard");
+            assert!(!p.on_device && !p.updates && !p.audio_fixed, "{id}: an app, updated by the App Store, on the system's audio");
+            assert_eq!((p.frame_rate(), p.bar_spacing, p.apps.len()), (60, spacing, 5), "{id}");
+            assert!(p.scale > 1., "{id}");
+        }
+    }
+
+    #[test]
     fn the_clock_is_what_the_profile_says_and_none_when_it_does_not() {
         let clock = |t: &str| Profile::parse(&format!(r#"{{"format":"oscairn.profile"{t}}}"#)).unwrap().clock;
         assert_eq!([r#","clock":"rtc""#, r#","clock":"network""#, r#","clock":"none""#, r#","clock":1"#, ""].map(clock), [Clock::Rtc, Clock::Network, Clock::None, Clock::None, Clock::None]);

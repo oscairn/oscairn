@@ -1280,8 +1280,15 @@ unsafe extern "C" fn feed_read<P: Plugin>(p: *const clap_plugin, id: u32, out: *
         return 0;
     }
     let n = capacity.min(feed.max_length).min(sys::OSCAIRN_WIDGET_DATA_MAX_LENGTH) as usize;
-    // SAFETY: as init; the host's buffer holds `capacity` floats, and n is at most that.
-    let (s, out) = unsafe { (Instance::<P>::of(p), std::slice::from_raw_parts_mut(out, n)) };
+    if n == 0 {
+        return 0;
+    }
+    // SAFETY: as init; the host's out buffer holds at least `n` floats (possibly uninitialized in C),
+    // so zero-initialize before forming `&mut [f32]`.
+    let (s, out) = unsafe {
+        out.write_bytes(0, n);
+        (Instance::<P>::of(p), std::slice::from_raw_parts_mut(out, n))
+    };
     s.guarded(0, || s.main_object().map_or(0, |m| m.feed_read(id, out).min(n))) as u32
 }
 

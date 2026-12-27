@@ -3,7 +3,7 @@
 //! byte noise over a valid layout: the reader answers each at once and never panics.
 #![allow(clippy::unwrap_used, clippy::indexing_slicing)]
 
-use oscairn_layout::{check, read, Param, MAX_ITEMS};
+use oscairn_layout::{check, key_twice, read, Param, MAX_ITEMS};
 use std::time::{Duration, Instant};
 
 fn params() -> Vec<Param> {
@@ -119,4 +119,31 @@ fn byte_noise_never_panics() {
         let _ = check(&text, "n.json", &params());
         let _ = read(&text, "n.json", &params());
     }
+}
+
+/// An object of many keys is checked for a key given twice in about the time it takes to read.
+#[test]
+fn many_keys_at_once() {
+    let keys: String = (0..50_000).map(|i| format!(r#","k{i}":0"#)).collect();
+    let text = layout(TABLE).replacen('{', &format!("{{\"z\":0{keys},"), 1);
+    let start = Instant::now();
+    assert_eq!(key_twice(text.as_bytes()), None);
+    assert!(start.elapsed() < Duration::from_secs(1), "{:?}", start.elapsed());
+}
+
+/// Only text the check would read is looked through for a key given twice: deeper than it reads is not.
+#[test]
+fn key_twice_reads_no_deeper_than_the_check() {
+    let deep = format!(r#"{{"a":1,"a":2,"b":{}{}}}"#, "[".repeat(41), "]".repeat(41));
+    assert_eq!(key_twice(deep.as_bytes()), None);
+    assert_eq!(key_twice(br#"{"a":1,"a":2}"#).as_deref(), Some(r#" has "a" twice"#));
+}
+
+/// A palette names a bounded number of colors.
+#[test]
+fn a_palette_of_many_colors_is_refused() {
+    let colors = |n: usize| (0..n).map(|i| format!(r##""c{i}":"#102030""##)).collect::<Vec<_>>().join(",");
+    let with = |n| layout(TABLE).replacen('{', &format!(r#"{{"palette":{{{}}},"#, colors(n)), 1);
+    assert_eq!(check(with(64).as_bytes(), "h.json", &params()), Ok(()));
+    assert_eq!(check(with(65).as_bytes(), "h.json", &params()), Err("h.json/palette has more than 64 colors".into()));
 }

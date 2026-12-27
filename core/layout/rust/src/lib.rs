@@ -204,6 +204,8 @@ const PLACES: [(&str, i32); 5] = [("top", 0), ("bottom", 2), ("left", 1), ("righ
 
 /// The most pages in one list of them, and the most levels.
 const MOST_PAGES: usize = 16;
+/// The most colors a layout's `palette` names.
+const PALETTE: usize = 64;
 const LEVELS: usize = 3;
 
 /// The rich views a `view` may name.
@@ -1060,7 +1062,8 @@ pub fn check_with_pickers(text: &[u8], file: &str, ps: &[Param], pickers: &mut H
 fn twice(v: &Value, path: String) -> Option<(String, String)> {
     match v {
         Value::Object(members) => {
-            if let Some((k, _)) = members.iter().enumerate().find(|(i, (k, _))| members.get(..*i).is_some_and(|prev| prev.iter().any(|(e, _)| e == k))).map(|(_, m)| m) {
+            let mut seen = HashSet::with_capacity(members.len());
+            if let Some((k, _)) = members.iter().find(|(k, _)| !seen.insert(k.as_str())) {
                 return Some((path, k.clone()));
             }
             members.iter().find_map(|(k, x)| twice(x, format!("{path}/{k}")))
@@ -1073,6 +1076,9 @@ fn twice(v: &Value, path: String) -> Option<(String, String)> {
 /// Whether a JSON text gives a key twice in any object, and where (`<path> has "<key>" twice`): the widget check reads
 /// layouts with another JSON reader, and refuses such a file as the check does.
 pub fn key_twice(text: &[u8]) -> Option<String> {
+    if json::preflight(text, 40).is_some() {
+        return None; // not JSON the check reads: it refuses the file for that
+    }
     json::parse(text).and_then(|v| twice(&v, String::new())).map(|(path, key)| format!("{path} has \"{key}\" twice"))
 }
 
@@ -1092,6 +1098,11 @@ fn checked(text: &[u8], file: &str, ps: &[Param], pickers: &mut HashSet<String>)
         return Err(fail(&path, &format!("has \"{key}\" twice")));
     }
     only_keys(&root, &["format", "version", "screen", "name", "logo", "palette", "tabs", "pages"], file, "")?;
+    if let Some(Value::Object(colors)) = root.member("palette") {
+        if colors.len() > PALETTE {
+            return Err(fail("/palette", &format!("has more than {PALETTE} colors")));
+        }
+    }
     if string_member(&root, "format", file, "")? != "oscairn.layout" {
         return Err(fail("", "is not an oscairn.layout file (its \"format\" is not \"oscairn.layout\")"));
     }

@@ -310,6 +310,19 @@ struct Table {
     player: Option<Arc<Player>>,
 }
 
+/// A published table, owned by raw pointer: a `Box` would assert unique access while the audio thread reads it.
+struct Owned(*mut Table);
+
+// SAFETY: the table is freed only on the control thread, once neither `table` nor `in_use` points to it.
+unsafe impl Send for Owned {}
+
+impl Drop for Owned {
+    fn drop(&mut self) {
+        // SAFETY: made by `Box::into_raw` in `publish`, freed only here.
+        drop(unsafe { Box::from_raw(self.0) });
+    }
+}
+
 struct Active {
     id: u32,
     folder: PathBuf,
@@ -345,8 +358,7 @@ struct Shared {
     in_use: AtomicPtr<Table>,
     /// Owned tables kept alive until neither `table` nor `in_use` points to them.
     /// **Control thread only** (and `Drop for Shared`); the audio thread never locks this.
-    #[allow(clippy::vec_box)] // Box keeps each Table's heap address stable across Vec reallocation.
-    tables: Mutex<Vec<Box<Table>>>,
+    tables: Mutex<Vec<Owned>>,
     hold: AtomicBool,
     // Sequence lock for the last block's timeline and transport.
     clock_sequence: AtomicU32,
@@ -1631,12 +1643,9 @@ impl Recorder {
                 add(&lt.own);
             }
         }
-        let ptr = (&mut *t) as *mut Table;
+        let ptr = Box::into_raw(t);
+        lock_unpoisoned(&self.shared.tables).push(Owned(ptr));
         self.shared.table.store(ptr, Ordering::SeqCst);
-        {
-            let mut tables = lock_unpoisoned(&self.shared.tables);
-            tables.push(t);
-        }
         self.reclaim_tables();
     }
 
@@ -1644,10 +1653,7 @@ impl Recorder {
         let now = self.shared.table.load(Ordering::SeqCst).cast_const();
         let used = self.shared.in_use.load(Ordering::SeqCst).cast_const();
         let mut tables = lock_unpoisoned(&self.shared.tables);
-        tables.retain(|x| {
-            let p = (&**x) as *const Table;
-            p == now || p == used
-        });
+        tables.retain(|x| x.0.cast_const() == now || x.0.cast_const() == used);
     }
 }
 

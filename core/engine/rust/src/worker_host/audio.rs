@@ -987,7 +987,7 @@ impl Node {
         if s.setLimits != 0 {
             a.limits_waiting = false;
         }
-        s.ringOut = u32::from(s.ringOutChannels != 0 && no >= self.out_channels);
+        s.ringOut = u32::from(self.ring_out && no >= self.out_channels);
         if !transport.is_null() {
             // SAFETY: the engine's transport, copied whole.
             unsafe { std::ptr::copy_nonoverlapping(transport, &mut s.transport, 1) };

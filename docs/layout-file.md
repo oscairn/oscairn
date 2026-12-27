@@ -101,7 +101,7 @@ cells an element's `place` counts in (1 to 64 each way).
 The format is **strict**: a field this document does not define, at any level, is refused (a
 typo is an error, never silently ignored). `palette` (for the layout's
 [widgets](layout-widgets.md#theme); the host's own controls keep the theme's colors) maps a name to a color the theme
-already allows; the host shows a color it does not know in the theme default. `logo` and an `image`
+already allows (64 colors at most); the host shows a color it does not know in the theme default. `logo` and an `image`
 element's `source` are paths within the plugin's package.
 
 ### Pages

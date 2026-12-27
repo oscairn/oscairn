@@ -291,3 +291,22 @@ fn a_peer_cannot_have_another_machine_pinged() {
     link.discovered(here, from, &wire::state(false, 5, &[99; 8], &state(SocketAddrV4::new(*from.ip(), 53))), 0);
     assert_eq!(link.out.iter().map(|p| (p.socket, *p.to.ip())).collect::<Vec<_>>(), [(Socket::Ping, *from.ip())]);
 }
+
+#[test]
+fn pongs_without_times_end_their_measurement() {
+    let here = Ipv4Addr::new(10, 0, 0, 1);
+    let mut link = Link::new(120.0, 0, next_id);
+    link.open(here, SocketAddrV4::new(here, 2000), 0);
+    let from = SocketAddrV4::new(Ipv4Addr::new(10, 0, 0, 2), 1000);
+    let state = State { session: [99; 8], timeline: Timeline { bpm: 90.0, beats: 1, time: 0 }, start_stop: StartStop::default(), endpoint: SocketAddrV4::new(*from.ip(), 53) };
+    link.discovered(here, from, &wire::state(false, 5, &[99; 8], &state), 0);
+    assert_eq!(link.measurements.len(), 1);
+    let to = link.measurements[0].to;
+    let pong = wire::pong(&wire::ping(0, None), &[99; 8], 0).unwrap();
+    for now in 1..=i64::from(PONGS) {
+        link.pinged(here, to, &pong, now);
+    }
+    assert_eq!(link.measurements.len(), 1, "a measurement takes this many pongs");
+    link.pinged(here, to, &pong, 1000);
+    assert!(link.measurements.is_empty(), "and no more");
+}

@@ -23,6 +23,8 @@ const MAX_MEASUREMENTS: usize = 16; // at once: a flood of made-up sessions sets
 const POINTS: usize = 100;
 const PING_WAIT: i64 = 50_000;
 const PINGS: u8 = 5;
+/// The most pongs a measurement takes: a real peer's give it its points in about half as many (two each but the first).
+const PONGS: u16 = 2 * POINTS as u16;
 const REMEASURE: i64 = 30 * SECOND;
 /// Sessions this close in age: the lower ID holds.
 const SAME_AGE: i64 = 500_000;
@@ -71,6 +73,7 @@ struct Measurement {
     to: SocketAddrV4,
     points: Vec<f64>,
     pings: u8,
+    pongs: u16,
     deadline: i64,
 }
 
@@ -265,6 +268,10 @@ impl Link {
         if pong.session != m.session {
             return self.measured(at, None, now); // it went to another session meanwhile
         }
+        m.pongs += 1;
+        if m.pongs > PONGS {
+            return self.measured(at, None, now); // pongs without times: it holds a measurement's place, never measured
+        }
         // The peer's clock less ours, taken half way through a round trip: ours to it and back, then its to us and back.
         if pong.ghost != 0 && pong.host != 0 {
             m.points.push(pong.ghost as f64 - (now as f64 + pong.host as f64) * 0.5);
@@ -287,7 +294,7 @@ impl Link {
     fn measure(&mut self, session: Id, now: i64) {
         let mut there = self.peers.iter().filter(|p| p.state.session == session);
         let Some(p) = there.clone().find(|p| p.id == session).or_else(|| there.next()) else { return };
-        let m = Measurement { peer: p.id, session, interface: p.interface, to: p.state.endpoint, points: Vec::with_capacity(POINTS + 2), pings: 0, deadline: now + PING_WAIT };
+        let m = Measurement { peer: p.id, session, interface: p.interface, to: p.state.endpoint, points: Vec::with_capacity(POINTS + 2), pings: 0, pongs: 0, deadline: now + PING_WAIT };
         self.out.push(Packet { interface: m.interface, socket: Socket::Ping, to: m.to, bytes: wire::ping(now, None) });
         self.measurements.retain(|other| other.peer != m.peer);
         self.measurements.push(m);

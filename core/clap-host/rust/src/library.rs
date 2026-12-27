@@ -168,17 +168,44 @@ pub fn open(source: &str) -> Result<Arc<Library>, String> {
 
 /// What std::filesystem::canonical's filesystem_error says: libc++'s words on macOS, libstdc++'s elsewhere (Linux).
 fn canonical_error(path: &str, e: &std::io::Error) -> String {
-    let what = e.raw_os_error().map(|n| {
-        // SAFETY: strerror's string, copied at once.
-        unsafe { std::ffi::CStr::from_ptr(strerror(n)) }.to_string_lossy().into_owned()
-    });
-    let what = what.unwrap_or_else(|| e.to_string());
+    let what = e.raw_os_error().map_or_else(|| e.to_string(), errno_text);
     if cfg!(target_os = "macos") {
         format!("filesystem error: in canonical: {what} [\"{path}\"] [\"\"]")
     } else {
         format!("filesystem error: cannot make canonical path: {what} [{path}]") // libstdc++'s, as clap-host-rust sees it on Linux
     }
 }
-extern "C" {
-    fn strerror(n: c_int) -> *const c_char;
+/// strerror's words for `n`, taken from std's strerror_r: strerror itself may share one buffer between threads.
+#[cfg(unix)]
+pub(crate) fn errno_text(n: c_int) -> String {
+    let text = std::io::Error::from_raw_os_error(n).to_string();
+    text.strip_suffix(&format!(" (os error {n})")).map_or_else(|| text.clone(), str::to_owned)
+}
+
+/// strerror's words for `n`: the C runtime's, whose strerror keeps a buffer per thread (std's would be FormatMessage's).
+#[cfg(windows)]
+pub(crate) fn errno_text(n: c_int) -> String {
+    extern "C" {
+        fn strerror(n: c_int) -> *const c_char;
+    }
+    // SAFETY: strerror's string, copied at once.
+    unsafe { std::ffi::CStr::from_ptr(strerror(n)) }.to_string_lossy().into_owned()
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use std::ffi::{c_char, c_int};
+    extern "C" {
+        fn strerror(n: c_int) -> *const c_char;
+    }
+
+    // std's strerror_r gives strerror's own words, unknown numbers included.
+    #[test]
+    fn errno_text_is_strerror() {
+        for n in 0..200 {
+            // SAFETY: strerror's string, copied at once; this test alone calls it.
+            let c = unsafe { std::ffi::CStr::from_ptr(strerror(n)) }.to_string_lossy().into_owned();
+            assert_eq!(super::errno_text(n), c, "errno {n}");
+        }
+    }
 }

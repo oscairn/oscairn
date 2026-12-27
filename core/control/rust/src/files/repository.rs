@@ -1088,8 +1088,8 @@ fn read_packages(index: &mut Index, doc: &Value) -> Result<(), String> {
                 version.models_for = Some((mid, mver));
             }
             let sizes = |version: &mut Version, s: &Value| -> Result<(), String> {
-                version.size = version.size.wrapping_add(number(s.member("size"), "size")?);
-                version.installed = version.installed.wrapping_add(number(s.member("installed"), "installed")?);
+                version.size = version.size.saturating_add(number(s.member("size"), "size")?);
+                version.installed = version.installed.saturating_add(number(s.member("installed"), "installed")?);
                 Ok(())
             };
             for (name, s) in members(member(v, "platforms")) {

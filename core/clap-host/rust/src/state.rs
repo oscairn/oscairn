@@ -4,14 +4,14 @@
 use crate::host::{Failure, Parameter, MAX_EVENTS};
 use crate::instance::precise;
 use clap_sys::ext::params::{CLAP_PARAM_IS_READONLY, CLAP_PARAM_IS_STEPPED};
-use std::ffi::{c_char, c_int};
+#[cfg(unix)]
+use std::ffi::c_char;
 use std::io::Write;
 use std::path::{Component, Path, PathBuf};
 
 extern "C" {
     #[cfg(unix)]
     fn mkdtemp(template: *mut c_char) -> *mut c_char;
-    fn strerror(n: c_int) -> *const c_char;
 }
 
 /// A new folder in `parent` named `.oscairn-state-` and six characters, made private (mkdtemp).
@@ -47,8 +47,7 @@ pub fn temporary_folder(parent: &Path) -> Option<PathBuf> {
 pub fn fs_error(call: &str, e: &std::io::Error, paths: &[&Path]) -> Failure {
     let what = match e.raw_os_error() {
         // Windows' own numbers are not errno's: a missing folder is its 3. ENOENT is 2 everywhere.
-        // SAFETY: strerror's string, copied at once.
-        Some(n) => unsafe { std::ffi::CStr::from_ptr(strerror(if e.kind() == std::io::ErrorKind::NotFound { 2 } else { n })) }.to_string_lossy().into_owned(),
+        Some(n) => crate::library::errno_text(if e.kind() == std::io::ErrorKind::NotFound { 2 } else { n }),
         None => e.to_string(),
     };
     let message = if cfg!(target_os = "macos") {
@@ -270,6 +269,7 @@ pub fn load_snapshot(
 /// in `read`'s words.
 #[cfg(target_os = "linux")]
 pub fn copy_bundle(from: &Path, to: &Path, owner: Option<u32>) -> Result<(), Failure> {
+    use std::ffi::c_int;
     use std::os::fd::AsRawFd;
     use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
     const O_NONBLOCK: c_int = 0o4000; // a FIFO opens at once, then is refused

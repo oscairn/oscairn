@@ -679,6 +679,25 @@ fn directory_bundle_falls_back_to_parent_layouts() {
     std::fs::remove_dir_all(&root).unwrap();
 }
 
+/// A hostile bundle (#969): a layout file past `MOST_LAYOUT_BYTES` is not read, and no more than `MOST_LAYOUTS` are.
+#[test]
+fn layout_files_are_read_within_limits() {
+    use crate::plugin_layout::{files, MOST_LAYOUTS, MOST_LAYOUT_BYTES};
+    let root = std::env::temp_dir().join(format!("oscairn-ui-plugin-layout-limits-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let bundle = root.join("fm.clap");
+    std::fs::create_dir_all(bundle.join("Layouts")).unwrap();
+    let at = bundle.to_str().unwrap();
+    std::fs::write(bundle.join("Layouts/big.json"), " ".repeat(MOST_LAYOUT_BYTES as usize + 1)).unwrap();
+    assert!(files(at, "org.example.fm").is_empty(), "the large one is not read");
+    std::fs::remove_file(bundle.join("Layouts/big.json")).unwrap();
+    for k in 0..MOST_LAYOUTS + 3 {
+        std::fs::write(bundle.join(format!("Layouts/{k:03}.json")), full()).unwrap();
+    }
+    assert_eq!(files(at, "org.example.fm").len(), MOST_LAYOUTS);
+    std::fs::remove_dir_all(&root).unwrap();
+}
+
 // #825: Part Edit on the FANTOM-07 (1280x720 at 1.55, the screen knobs' bar shown) has 347 units of height for a layout of
 // several pages, and the message line takes 44 of them. A layout for 640 by 340 is used there: neither the line that says the
 // parameters are being read nor the one that says no layout fits counts against it. One for 360 is not.

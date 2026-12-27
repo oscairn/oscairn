@@ -292,6 +292,36 @@ fn clear_all_leaves_the_locked_and_busy_apps() {
     assert_eq!(f.engine.fronts, ["oscairn.library"]);
 }
 
+// Without touch (#969): up from the first row is Clear all, its own stop; a press there clears as the header's button does.
+// Where the switcher takes the screen it has no header, and the bar's one action is Clear all, with the same cursor.
+#[test]
+fn clear_all_is_a_stop_of_the_cursor() {
+    let mut f = opened("switch-clear-stop", S::Library, &full());
+    let state = f.screen.ui.global::<SwitcherState>();
+    turn(-5);
+    assert!(state.get_clear_cursor() && cursor(&f).is_none(), "on Clear all, no row");
+    across(1);
+    turn(1);
+    assert!(!state.get_clear_cursor() && cursor(&f) == Some(("Library".into(), 0)), "down from it the first row: {:?}", cursor(&f));
+    turn(-1);
+    press();
+    let closed: Vec<_> = serve(&mut f, &json!({"recent": []})).into_iter().map(|(m, p)| (m, p["app"].as_str().unwrap_or_default().to_string())).collect();
+    assert_eq!(closed, ["oscairn.library", "com.example.notes", "oscairn.performance"].map(|a| ("memory.letGo".to_string(), a.to_string())));
+    drop(f);
+
+    let mut f = on("switch-clear-bar", S::Play);
+    f.screen.ui.global::<crate::SubWindows>().set_screen(1); // a small screen: the switcher takes it
+    serve(&mut f, &full());
+    f.screen.ui.global::<Bar>().invoke_apps_tapped();
+    serve(&mut f, &full());
+    f.screen.frame();
+    shell::knobs_again();
+    let bar = || f.screen.ui.global::<Bar>().get_actions().iter().map(|a| (a.label.to_string(), a.cursor)).collect::<Vec<_>>();
+    assert_eq!(bar(), [("Clear all".to_string(), false)], "the bar's one action");
+    turn(-5);
+    assert_eq!(bar(), [("Clear all".to_string(), true)], "the cursor on it");
+}
+
 // A finger: a tap on a row's Close is that alone, a tap on the row opens the app, and one outside puts the switcher away.
 #[test]
 fn a_finger_reaches_the_rows_and_their_buttons() {

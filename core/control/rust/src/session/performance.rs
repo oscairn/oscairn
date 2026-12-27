@@ -842,6 +842,12 @@ impl Session {
         Ok(())
     }
 
+    /// The open Performance written into a new folder, `directory`, as save_performance writes it, but kept nowhere: what
+    /// is open, whether it is unsaved, last.json and the asset roots stay as they were (a DAW's project state).
+    pub fn snapshot_performance(&mut self, directory: &str) -> Result<(), String> {
+        self.write_document(directory, self.performance.info.clone()).map(drop)
+    }
+
     /// Session::remember: records this Performance in `last.json` once `reopenPerformance` has named it.
     pub(in crate::session) fn remember(&mut self, folder: &Path) {
         self.performance.opened = true;

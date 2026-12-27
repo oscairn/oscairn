@@ -605,6 +605,38 @@ fn the_last_performance_comes_back() -> Res {
     Ok(())
 }
 
+/// A snapshot (a DAW's project state) is written as a save writes it, but kept nowhere: the open Performance, whether it is
+/// unsaved, last.json and the asset roots stay, and Reload fresh still opens what was saved, the snapshot deleted.
+#[test]
+#[cfg(unix)] // as the test above
+fn a_snapshot_changes_nothing_of_what_is_open() -> Res {
+    let Some([synth]) = fixtures(["OSCAIRN_TEST_PLUGIN"]) else { return Ok(()) };
+    let home = Home::new("session-snapshot")?;
+    let [synth] = bundle(&home, [synth])?;
+    place("", 0);
+    let data = home.0.join("home").canonicalize().map_err(|e| e.to_string())?;
+    let (saved, snapshot) = (data.join("Saved"), data.join("Snapshot"));
+    let mut s = session(BLOCK)?;
+    s.reopen_performance()?; // so that what opens and saves is remembered
+    instrument(&mut s, &synth)?;
+    s.save_performance(&saved.to_string_lossy())?;
+    let mut info = s.performance_info();
+    info.name = "Edited".into();
+    s.set_performance_info(&info)?;
+    let read = |f: &str| std::fs::read_to_string(data.join(f)).unwrap_or_default();
+    let (last, roots) = (read("library/last.json"), read("assets/roots.tsv"));
+    assert!(last.contains("Saved") && roots.contains("Saved") && s.performance_info().unsaved, "{last} {roots}");
+    s.snapshot_performance(&snapshot.to_string_lossy())?;
+    assert!(text(&snapshot.join("performance.json"))?.contains("Edited"), "the snapshot holds what is open");
+    assert!(s.performance_info().unsaved, "what is open is still unsaved");
+    assert_eq!((read("library/last.json"), read("assets/roots.tsv")), (last, roots), "nothing is remembered of the snapshot");
+    std::fs::remove_dir_all(&snapshot).map_err(|e| e.to_string())?;
+    s.reload_performance()?;
+    let info = s.performance_info();
+    assert!(info.name == "Saved" && !info.unsaved, "Reload fresh opens what was saved: {}", info.name);
+    Ok(())
+}
+
 /// Where a saved path points tells nothing of what is there: one outside the installed builds reads the same whether or not
 /// anything is, and so does the store's own folder, which holds builds but is none.
 #[test]

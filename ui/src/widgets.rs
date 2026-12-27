@@ -76,6 +76,10 @@ pub const MOST_PIXELS: u64 = 2048 * 2048;
 pub const MOST_TEXT: usize = 64 * 1024;
 /// The longest value text a widget is given, in bytes: a plugin's longer one is cut.
 pub const MOST_VALUE_TEXT: usize = 256;
+/// The widest or tallest a widget is drawn alone, in physical pixels (a hostile layout's place or a window's size cannot
+/// make its buffer larger), and the most pixels that buffer holds (32 MiB as RGB565).
+pub const MOST_SIDE: u32 = 8192;
+pub const MOST_AREA: u64 = 4096 * 4096;
 /// How often the idle queue compiles its next widget.
 const IDLE: Duration = Duration::from_millis(100);
 /// How often the drawn widgets are watched: one whose inputs changed has its elements counted and a frame timed (one
@@ -686,6 +690,14 @@ thread_local! {
 thread_local! {
     /// The shadow frames the watch has drawn, and the shadows it holds now (the tests' look at its cost).
     pub static SHADOW_FRAMES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    /// The frames timed against the limits, every one (the tests' look at what the idle step costs).
+    pub static CHECKED_FRAMES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+#[cfg(test)]
+/// The install check's verdict on a widget: passed (`true`) or none.
+pub fn set_passed(key: &Key, passed: bool) {
+    verdicts(|v| if passed { v.insert(verdict_key(key), String::new()) } else { v.remove(&verdict_key(key)) });
 }
 
 /// The watch's tick: drawn widgets whose inputs have been quiet let their shadows go; the next one in turn whose inputs
@@ -845,11 +857,17 @@ pub fn look(plugin: &str, version: &str, layouts: Option<&Path>, widget: &crate:
     })
 }
 
+/// A logical size in physical pixels, each side 1 to `MOST_SIDE` (NaN: 1).
+fn physical(size: (f32, f32), scale: f32) -> (u32, u32) {
+    let side = |n: f32| ((n * scale).round() as u32).clamp(1, MOST_SIDE);
+    (side(size.0), side(size.1))
+}
+
 /// Queues a waiting widget for the idle compile, at the size it will be drawn (logical pixels; the window's scale
 /// makes them physical) with `params` bound parameters and `feeds` feeds, sharing a selection of `choices` entries (0: none).
 pub fn want(ui: &Shell, key: Key, folder: PathBuf, size: (f32, f32), params: usize, feeds: usize, choices: usize) {
     let scale = ui.window().scale_factor();
-    let size = (((size.0 * scale).round() as u32).max(1), ((size.1 * scale).round() as u32).max(1));
+    let size = physical(size, scale);
     RUNTIME.with(|r| {
         let mut r = r.borrow_mut();
         let page = ui.as_weak();
@@ -917,7 +935,10 @@ pub fn idle() -> bool {
     }) || !passed(&job.key);
     if !done {
         let outcome = compile_widget_for(&job.folder, &job.key.file, &job.key.component, job.params).and_then(|(definition, _)| {
-            let stops = guard("trial", || trial(&definition, &job))?;
+            // The install check's child process already tried one it passed whole: here its stops alone, a frame or two, so
+            // the UI thread never stalls on the sweep (#969). Its frames are timed again as it draws (`watch`).
+            let whole = !verdicts(|v| v.get(&verdict_key(&job.key)).is_some_and(String::is_empty));
+            let stops = guard("trial", || trial(&definition, &job, whole))?;
             Ok(Rc::new(Ready { key: job.key.clone(), definition, stops }))
         });
         RUNTIME.with(|r| {
@@ -991,6 +1012,7 @@ impl Alone {
     fn new(definition: &ComponentDefinition, params: usize, feeds: usize, size: (u32, u32), scale: f32) -> Result<Alone, String> {
         use slint::platform::software_renderer::{MinimalSoftwareWindow, RepaintBufferType, Rgb565Pixel};
         use slint::platform::WindowAdapter;
+        let area = size.0.checked_mul(size.1).filter(|&n| u64::from(n) <= MOST_AREA).ok_or_else(|| format!("{}x{} pixels, more than {MOST_AREA}", size.0, size.1))?;
         // Repainting only what changed, as the shell's own window does: a frame costs what the shell's would.
         let window = MinimalSoftwareWindow::new(RepaintBufferType::ReusedBuffer);
         window.window().dispatch_event(slint::platform::WindowEvent::ScaleFactorChanged { scale_factor: scale });
@@ -999,7 +1021,7 @@ impl Alone {
         let contract = Contract::new(definition, params, feeds);
         contract.bind(&instance, None);
         instance.show().map_err(|e| format!("not shown: {e}"))?;
-        Ok(Alone { window, instance, contract, size, buffer: vec![Rgb565Pixel::default(); size.0 as usize * size.1 as usize], painted: 0 })
+        Ok(Alone { window, instance, contract, size, buffer: vec![Rgb565Pixel::default(); area as usize], painted: 0 })
     }
 
     /// A frame of what changed, and how long it took.
@@ -1013,6 +1035,8 @@ impl Alone {
 
     /// A frame within the limits, or why not.
     fn checked_frame(&mut self) -> Result<(), String> {
+        #[cfg(test)]
+        CHECKED_FRAMES.with(|n| n.set(n.get() + 1));
         let took = self.frame();
         #[cfg(test)]
         let cap = FRAME_CAP.with(std::cell::Cell::get);
@@ -1032,8 +1056,9 @@ impl Alone {
 /// The widget tried in a window of its own at its size, with every input the host gives it: each value changing, the
 /// longest value texts, the step counts and a waiting control, each feed as long as one may be and all of it changing,
 /// the cursor on no stop and then on each, each entry of the selection it shares chosen. Its elements counted, its frames
-/// timed and its stops checked after each change. Its stops at the first, or why it shows its fallback.
-fn trial(definition: &ComponentDefinition, job: &Job) -> Result<Vec<Stop>, String> {
+/// timed and its stops checked after each change. Its stops at the first, or why it shows its fallback. Not `whole`: the
+/// first change alone, for its stops.
+fn trial(definition: &ComponentDefinition, job: &Job, whole: bool) -> Result<Vec<Stop>, String> {
     let mut alone = Alone::new(definition, job.params, job.feeds, job.size, job.scale)?;
     let instance_items = |a: &Alone| i_slint_core::window::WindowInner::from_pub(slint::platform::WindowAdapter::window(&*a.window)).try_component().map(i_slint_core::item_tree::ItemRc::new_root);
     if instance_items(&alone).is_some_and(foreign_item) {
@@ -1046,12 +1071,16 @@ fn trial(definition: &ComponentDefinition, job: &Job) -> Result<Vec<Stop>, Strin
     let waiting = vec![0.25; job.params];
     let values = |f: usize| -> Vec<f64> { (0..job.params).map(|i| 0.5 + 0.45 * ((f * 7 + i) as f64).sin()).collect() };
     let data = |f: usize| -> Vec<Numbers> { (0..job.feeds.min(MOST_FEEDS)).map(|k| (0..MOST_NUMBERS).map(|i| ((f * 7 + k + i) as f64 * 0.1).sin()).collect()).collect() };
-    for f in 0..4 {
+    for f in 0..if whole { 4 } else { 1 } {
         alone.contract.update(Some(&alone.instance), &values(f), &texts, &steps, &waiting, &data(f), -1, -1);
         alone.checked_frame()?;
         stops(&alone.instance, job.params)?;
     }
     let stops = stops(&alone.instance, job.params)?;
+    if !whole {
+        let _ = alone.instance.hide();
+        return Ok(stops);
+    }
     // The cursor on each stop and each entry chosen, together where both have one: a frame for the more of them.
     let choices = job.choices.min(oscairn_layout::SELECTIONS);
     for k in 0..stops.len().max(choices) {
@@ -1564,8 +1593,7 @@ impl Inner {
             if self.shadow.borrow().is_none() {
                 let size = tree.geometry().size;
                 let scale = self.ui.upgrade().map_or(1., |ui| ui.window().scale_factor());
-                let physical = (((size.width * scale).round() as u32).max(1), ((size.height * scale).round() as u32).max(1));
-                *self.shadow.borrow_mut() = Some(Alone::new(&self.ready.definition, self.params, self.feeds, physical, scale)?);
+                *self.shadow.borrow_mut() = Some(Alone::new(&self.ready.definition, self.params, self.feeds, physical((size.width, size.height), scale), scale)?);
             }
             if let Some(shadow) = self.shadow.borrow_mut().as_mut() {
                 let (v, t, s, w, d, f, c) = self.inputs.borrow().clone();
@@ -2111,7 +2139,7 @@ pub fn check_installed(data: &Path, program: &Path) -> (Vec<String>, Vec<Passed>
                     if folders.contains(&folder) {
                         continue;
                     }
-                    for layout in oscairn_layout::files(&build, id) {
+                    for layout in oscairn_layout::files(&build, id).into_iter().take(crate::plugin_layout::MOST_LAYOUTS) {
                         let (more, now, passed) = check_layout_installed(id, version, &folder, &layout, program);
                         changed |= now;
                         refused.extend(more);
@@ -2136,7 +2164,7 @@ pub fn check_installed(data: &Path, program: &Path) -> (Vec<String>, Vec<Passed>
 /// the widgets that have passed.
 fn check_layout_installed(id: &str, version: &str, folder: &Path, layout: &Path, program: &Path) -> (Vec<String>, bool, Vec<Passed>) {
     // A file with a key twice is refused by the layout check, so the shell never draws it: nothing to check.
-    let Some(doc) = std::fs::read(layout).ok().filter(|b| oscairn_layout::key_twice(b).is_none()).and_then(|b| serde_json::from_slice::<serde_json::Value>(&b).ok()) else { return (vec![], false, vec![]) };
+    let Some(doc) = crate::plugin_layout::read(layout).filter(|b| oscairn_layout::key_twice(b).is_none()).and_then(|b| serde_json::from_slice::<serde_json::Value>(&b).ok()) else { return (vec![], false, vec![]) };
     let mut found = vec![];
     find_widgets(&doc, String::new(), &mut found);
     let widgets: Vec<(String, String, String, Option<Key>)> = found
@@ -2307,7 +2335,7 @@ pub fn check_layout(layout: &Path) -> (bool, Vec<String>) {
     let mut lines = vec![];
     let name = layout.file_name().map_or_else(String::new, |n| n.to_string_lossy().into_owned());
     // A key given twice is refused, as the layout check refuses it: serde_json takes the last, the shell the first.
-    let read = std::fs::read(layout).map_err(|e| e.to_string()).and_then(|b| match oscairn_layout::key_twice(&b) {
+    let read = crate::plugin_layout::read(layout).ok_or_else(|| format!("unreadable, or more than {} bytes", crate::plugin_layout::MOST_LAYOUT_BYTES)).and_then(|b| match oscairn_layout::key_twice(&b) {
         Some(twice) => Err(twice),
         None => Ok(b),
     });
@@ -2363,7 +2391,7 @@ pub fn check_layout(layout: &Path) -> (bool, Vec<String>) {
                 let root = d.root_component().root_element.clone();
                 let listed = root.borrow().binding("stops").and_then(|b| place(&*b, &served));
                 let own = element_place(&root, &served).unwrap_or_default();
-                let stops = guard("trial", || trial(&d, &job)).map_err(|why| format!("{}{why}", listed.filter(|_| why.starts_with("stop ")).unwrap_or(own)))?;
+                let stops = guard("trial", || trial(&d, &job, true)).map_err(|why| format!("{}{why}", listed.filter(|_| why.starts_with("stop ")).unwrap_or(own)))?;
                 let whole = guard("trial", || repaints_whole(&d, &job, &mut left))?;
                 Ok((stops, whole, fixed_colors(&served)))
             })
@@ -2421,7 +2449,7 @@ fn choices_of(doc: &serde_json::Value, w: &serde_json::Value) -> usize {
 fn check_size(doc: &serde_json::Value, w: &serde_json::Value) -> (u32, u32) {
     let grid = |k: &str, default: f64| doc.pointer(&format!("/screen/grid/{k}")).and_then(serde_json::Value::as_f64).filter(|n| *n >= 1.).unwrap_or(default);
     let (columns, rows) = (grid("columns", 12.), grid("rows", 8.));
-    let place = |k: &str, whole: f64| w.pointer(&format!("/place/{k}")).and_then(serde_json::Value::as_f64).unwrap_or(whole);
+    let place = |k: &str, whole: f64| w.pointer(&format!("/place/{k}")).and_then(serde_json::Value::as_f64).unwrap_or(whole).clamp(1., whole);
     (((CHECK_SCREEN.0 * place("w", columns) / columns).round() as u32).max(1), ((CHECK_SCREEN.1 * place("h", rows) / rows).round() as u32).max(1))
 }
 
@@ -2610,5 +2638,26 @@ mod tests {
             s.ui.global::<WidgetProbe>().set_place(0);
             s.frame();
         }
+    }
+}
+
+#[cfg(test)]
+mod limits {
+    use super::*;
+
+    /// A hostile layout's place or a huge window cannot size a widget's pixel buffer past the limits (#969).
+    #[test]
+    fn a_widget_is_drawn_alone_within_its_pixel_limits() {
+        assert_eq!(physical((f32::INFINITY, 1e12), 2.), (MOST_SIDE, MOST_SIDE));
+        assert_eq!(physical((f32::NAN, -5.), 1.), (1, 1));
+        let doc = serde_json::json!({"screen": {"grid": {"columns": 12, "rows": 8}}});
+        let w = serde_json::json!({"place": {"w": 1e300, "h": 1e300}});
+        assert_eq!(check_size(&doc, &w), (CHECK_SCREEN.0 as u32, CHECK_SCREEN.1 as u32));
+        let _s = crate::tests::Screen::new();
+        let source = "export component W inherits Window { }";
+        let d = definition(block_on(compiler(None, Default::default()).build_from_source(source.into(), PathBuf::from("w.slint"))), None).unwrap();
+        assert!(Alone::new(&d, 0, 0, (MOST_SIDE, MOST_SIDE), 1.).is_err(), "a buffer past MOST_AREA is refused");
+        assert!(Alone::new(&d, 0, 0, (u32::MAX, u32::MAX), 1.).is_err(), "and one whose area overflows");
+        assert!(Alone::new(&d, 0, 0, (64, 32), 1.).is_ok());
     }
 }

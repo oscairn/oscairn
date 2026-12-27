@@ -26,6 +26,7 @@ export global SwitcherState {
     in property <bool> open;
     in property <[AppRow]> rows; // those near the view, from `first`
     in property <bool> empty; // the engine answered that no app is open
+    in property <bool> clear-cursor; // the cursor is on Clear all
     in property <int> total;
     in property <int> first;
     in property <int> shift; // thousandths of a row the view is past `first`
@@ -260,6 +261,11 @@ export component Switcher inherits SubWindow {
                 colorize: Theme.muted;
             }
             TouchArea { clicked => { SwitcherState.clear(); } }
+            Cursor {
+                shown: SwitcherState.clear-cursor;
+                always: true;
+                corner: Theme.button-radius(parent.height);
+            }
         }
     }
     if SwitcherState.empty: Text {

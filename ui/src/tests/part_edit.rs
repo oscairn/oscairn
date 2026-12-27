@@ -104,6 +104,48 @@ fn part_edit_by_buttons_and_the_dial() {
     assert_eq!(ui.get_screen(), 3);
 }
 
+/// The page's tiles that have the cursor.
+fn page_cursor(ui: &Shell) -> usize {
+    ui.global::<crate::GridState>().get_tiles().iter().filter(|t| t.cursor).count()
+}
+
+// Without touch (#969): up the chain column goes up its tiles, whatever the page's cursor, and leaves for the bar only from
+// its first; a tap on a tile takes the cursor off the page, so there is one.
+#[test]
+fn part_edit_column_leaves_for_the_bar_from_its_first_tile() {
+    let graph = super::part::part_graph();
+    let mut f = super::bar::play_on_the_shell("part-edit-top", json!({"id": "p1", "name": "Grand", "unsaved": false}), graph.clone());
+    quiet(&mut f, &graph);
+    let ui = f.screen.ui.clone_strong();
+    shell::act(Action::Move { pane: Some(1), by: 1 });
+    shell::act(Action::Confirm(Some(1)));
+    quiet(&mut f, &graph);
+    shell::act(Action::Cancel(None));
+    shell::act(Action::Move { pane: None, by: 2 });
+    quiet(&mut f, &graph);
+    shell::act(Action::Confirm(None)); // into Rhodes's page, its cursor on its first tile
+    shell::act(Action::Move { pane: None, by: 1 });
+    shell::act(Action::Cancel(None));
+    assert_eq!(at(&ui), s(7, "Part 1 · Keys › Rhodes", "Rhodes", true));
+    let bar = || ui.global::<crate::Theme>().get_bar_cursor();
+    shell::act(Action::Move { pane: None, by: -1 });
+    quiet(&mut f, &graph);
+    assert_eq!((at(&ui), bar()), (s(7, "Part 1 · Keys › Chorus", "Chorus", true), false), "up the column, not to the bar");
+    // Into a page, its cursor on a tile; a tap on the column takes it off.
+    shell::act(Action::Confirm(None));
+    quiet(&mut f, &graph);
+    shell::act(Action::Move { pane: None, by: 1 });
+    f.screen.frame();
+    assert_eq!(page_cursor(&ui), 1, "the page has the cursor");
+    ui.global::<EditState>().invoke_tapped(1); // Chorus, the tile shown
+    quiet(&mut f, &graph);
+    f.screen.frame();
+    assert_eq!((at(&ui).3, page_cursor(&ui)), (true, 0), "the column has it alone");
+    shell::act(Action::Move { pane: None, by: -1 });
+    shell::act(Action::Move { pane: None, by: -1 });
+    assert!(bar(), "from PART, the first tile: the bar");
+}
+
 #[test]
 fn part_edit_by_touch_from_the_chain_and_to_routing() {
     let graph = super::part::part_graph();

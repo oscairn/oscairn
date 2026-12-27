@@ -665,7 +665,8 @@ impl Server {
     }
 
     /// Draws the whole frame on the GPU: the UI where no app covers it, the app in front, the pointer. A client's buffer
-    /// the GPU cannot take ends that client, as memory cut short does. An error: the GPU is lost.
+    /// the GPU cannot take ends that client with a protocol error, and its window lets go of it (#969): else every frame
+    /// would try it again. An error: the GPU is lost.
     #[cfg(feature = "gpu")]
     fn draw_gpu(&mut self) -> std::io::Result<()> {
         use smithay::backend::renderer::buffer_dimensions;
@@ -676,18 +677,21 @@ impl Server {
             shown.push((self.front, self.place(self.front), self.place(self.front)));
         }
         let buffers: Vec<Option<WlBuffer>> = shown.iter().map(|&(id, ..)| self.window(id).and_then(|w| w.buffer.clone())).collect();
-        let (pointer, mut ended) = (self.pointer, None);
+        let (pointer, mut ended, mut refused) = (self.pointer, None, vec![]);
         let Some((gpu, target)) = self.screen.gpu() else { return Ok(()) };
         // shortcut: shared memory is uploaded whole each frame; by the surface's damage if a board shows it slow.
         let textures: Vec<_> = buffers
             .iter()
-            .map(|b| {
+            .zip(&shown)
+            .map(|(b, &(id, ..))| {
                 let b = b.as_ref()?;
                 let whole = [Rectangle::from_size(buffer_dimensions(b).unwrap_or_default())];
                 match gpu.renderer.import_buffer(b, None, &whole) {
                     Some(Ok(texture)) => Some(texture),
                     _ => {
                         ended = b.client().map(|c| c.id());
+                        b.post_error(0u32, "the buffer cannot be drawn"); // disconnects its client
+                        refused.push(id);
                         None
                     }
                 }
@@ -700,6 +704,9 @@ impl Server {
             crate::screen::Target::Memory(memory) => gpu.draw(memory, &layers, pointer),
         };
         self.ended = self.ended.take().or(ended);
+        for w in self.windows.iter_mut().filter(|w| refused.contains(&w.id)) {
+            w.buffer = None;
+        }
         drawn.map_err(|e| std::io::Error::other(format!("the GPU: {e}")))
     }
 

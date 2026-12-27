@@ -174,3 +174,47 @@ fn a_rails_tabs_are_flush_left_and_one_width() {
     }
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
+
+/// A rail tab's cursor (#966) is the tab's own outline in every theme: in the middle row of the tab it has, the ring's
+/// pixels run from the tab's left edge to its right one, never onto the rule or past the tab (a folder tab's box, or the
+/// segmented piece of the selected tab).
+#[test]
+fn a_rail_tabs_cursor_is_its_outline() {
+    fit_to_window();
+    let mut wrong = Vec::new();
+    for t in &all_themes() {
+        let (mut s, mut p) = placed(&five_pages(), (1280, 720), 1.55, t, t.data.style.tabs, TabPlacement::Side);
+        let th = s.ui.global::<Theme>();
+        let segmented = th.get_tabs() == TabStyle::Segmented;
+        let (pages, _) = rails(&s, 1.55);
+        let n = s.ui.global::<GridState>().get_pages().row_count();
+        let tab = usize::from(!segmented); // the segmented piece is the selected tab's
+        let row = pages.1 + (2 * tab + 1) * (s.h - pages.1) / (2 * n);
+        let line = |s: &Screen| s.pixels[row * s.w..row * s.w + pages.2 + 8].to_vec();
+        let before = line(&s);
+        let on = th.get_tab_on();
+        let span: Vec<usize> = if segmented {
+            (0..before.len()).filter(|&x| (before[x].r, before[x].g, before[x].b) == (on.red(), on.green(), on.blue())).collect()
+        } else {
+            // The folder box: from the screen's edge to the rail's rule, a hair at the rail's end (#958).
+            let hair = (th.get_hair() * 1.55).round().max(1.) as usize;
+            (0..pages.2 - hair).collect()
+        };
+        p.act(crate::nav::Action::Move { pane: None, by: 1 });
+        p.act(crate::nav::Action::Arrow { dx: -1, dy: 0 });
+        p.act(crate::nav::Action::Arrow { dx: -1, dy: 0 });
+        if tab == 1 {
+            p.act(crate::nav::Action::Arrow { dx: 0, dy: 1 });
+        }
+        s.frame();
+        let after = line(&s);
+        let ring: Vec<usize> = (0..after.len()).filter(|&x| after[x] != before[x]).collect();
+        let ends = |v: &[usize]| (v.first().copied(), v.last().copied());
+        // The rail's width is rounded to pixels: a folder ring may end a pixel either side of the box's computed end, never on the rule.
+        let near = |(a, b): (Option<usize>, Option<usize>), (c, d): (Option<usize>, Option<usize>)| a == c && b.zip(d).is_some_and(|(b, d)| if segmented { b == d } else { b.abs_diff(d) <= 1 });
+        if ring.is_empty() || !near(ends(&ring), ends(&span)) {
+            wrong.push(format!("{}: the ring {:?}, the tab {:?}", t.id, ends(&ring), ends(&span)));
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}

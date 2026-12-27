@@ -20,8 +20,21 @@ pub const MOST_NUMBERS: usize = 4096;
 /// The layout files beside a plugin's build: `*.json` in `Layouts/<id>/` when the bundle has a folder for the plugin's
 /// id, else in `Layouts/`, in the build folder or in the folder holding a build file (docs/layout-file.md "Where the
 /// files live"; oscairn_layout::files, which follows no link), by name. None readable: none.
+/// At most `MOST_LAYOUTS` of them, each at most `MOST_LAYOUT_BYTES`: a hostile bundle cannot fill the memory.
 pub fn files(build: &str, id: &str) -> Vec<String> {
-    oscairn_layout::files(std::path::Path::new(build), id).iter().filter_map(|p| std::fs::read_to_string(p).ok()).collect()
+    oscairn_layout::files(std::path::Path::new(build), id).iter().take(MOST_LAYOUTS).filter_map(|p| read(p)).filter_map(|b| String::from_utf8(b).ok()).collect()
+}
+
+/// The most layout files read for a plugin, and the largest one.
+pub const MOST_LAYOUTS: usize = 32;
+pub const MOST_LAYOUT_BYTES: u64 = 1024 * 1024;
+
+/// A layout file's bytes, if it is at most `MOST_LAYOUT_BYTES`.
+pub fn read(path: &std::path::Path) -> Option<Vec<u8>> {
+    use std::io::Read;
+    let mut bytes = Vec::new();
+    std::fs::File::open(path).ok()?.take(MOST_LAYOUT_BYTES + 1).read_to_end(&mut bytes).ok()?;
+    (bytes.len() as u64 <= MOST_LAYOUT_BYTES).then_some(bytes)
 }
 
 /// The folder a plugin's layouts (and their `widgets/`) are read from: `Layouts/<id>/` or `Layouts/`

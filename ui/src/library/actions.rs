@@ -90,7 +90,9 @@ impl Screen {
         match item.kind.as_str() {
             "performance" => {
                 items.push(menu::Item::choice("Open", entry::OPEN));
-                items.push(menu::Item::choice("Add to setlist", entry::SETLIST));
+                if !self.embedded {
+                    items.push(menu::Item::choice("Add to setlist", entry::SETLIST));
+                }
             }
             "sound" => {
                 items.push(menu::Item::choice("New part", entry::NEW_PART));

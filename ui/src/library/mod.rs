@@ -294,6 +294,8 @@ pub struct Screen {
     /// The chain's "Import block...": a press on an item names it as the source, and nothing else is done to it (#17).
     sourcing: bool,
     items: Vec<Item>,
+    /// A DAW's editor (#954): there is no Setlist to add to.
+    pub embedded: bool,
     #[cfg(test)]
     pub row_builds: std::cell::Cell<usize>,
     total: u64,
@@ -410,6 +412,7 @@ impl Screen {
             for_slot: None,
             sourcing: false,
             items: vec![],
+            embedded: false,
             #[cfg(test)]
             row_builds: Default::default(),
             total: 0,

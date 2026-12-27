@@ -587,6 +587,32 @@ fn scratch(name: &str) -> PathBuf {
     dir
 }
 
+/// A widget the install check passed is not tried whole again on the UI thread (#969): its stops alone, a frame or two;
+/// one without the check's pass is.
+#[test]
+#[cfg(feature = "widgets")]
+fn a_passed_widget_is_not_tried_whole_on_the_ui_thread() {
+    let version = format!("passed-{}", std::process::id()); // a key of its own: the verdicts are the process's
+    let frames = |s: &mut Screen| {
+        let before = widgets::CHECKED_FRAMES.with(std::cell::Cell::get);
+        while widgets::idle() {}
+        s.frame();
+        widgets::CHECKED_FRAMES.with(std::cell::Cell::get) - before
+    };
+    let mut s = Screen::sized(1440, 900);
+    let p = open(&mut s, &layouts(), &version, layout("adsr.slint", "Adsr", 1), true);
+    let whole = frames(&mut s);
+    let key = widgets::cached().pop().expect("the widget compiled");
+    drop(p);
+    widgets::set_passed(&key, true);
+    let p = open(&mut s, &layouts(), &version, layout("adsr.slint", "Adsr", 1), true);
+    let passed = frames(&mut s);
+    widgets::set_passed(&key, false);
+    assert_eq!(widgets::cached(), vec![key], "it is drawn");
+    assert!(whole > 4 && passed <= 2, "{whole} frames tried whole, {passed} once passed");
+    drop(p);
+}
+
 /// More widgets on a page than the cache holds: the page draws `CACHED` of them, each compiled once, and the shell
 /// stops compiling (it never compiles the same widgets again and again while the page is shown).
 #[test]

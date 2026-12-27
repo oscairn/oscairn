@@ -3147,6 +3147,15 @@ impl Screen {
         if open { Outcome::Stay } else { Outcome::Back }
     }
 
+    /// The cursor goes elsewhere (Part Edit's chain column was tapped): none on the page, and a value being changed let go.
+    pub fn drop_cursor(&mut self) {
+        self.end_gestures();
+        self.edit = Edit::None;
+        self.cursor = None;
+        self.strip = None;
+        self.show();
+    }
+
     /// A tap on the search button of the bar: the keyboard for its text.
     pub fn search_tap(&mut self) -> Outcome {
         self.end_gestures();

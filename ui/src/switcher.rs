@@ -4,7 +4,7 @@
 //! `reason`: the app reserved itself) and whether the player locked it. Without touch: the dial, a knob and the up and
 //! down keys move over the rows; the second knob, DEC and INC and the left and right keys move to a row's lock and close
 //! icon buttons; a press does what the cursor is on. The header's Clear all button closes every app that is neither locked
-//! nor busy. The cursor stays on its app when the list changes, and starts on the first app that is not the one shown, so
+//! nor busy; it is the cursor's stop above the first row (the top bar's Clear all where the switcher takes the screen). The cursor stays on its app when the list changes, and starts on the first app that is not the one shown, so
 //! opening and pressing goes back to the app used before.
 
 use crate::nav::{Action, Cursor};
@@ -90,6 +90,8 @@ pub struct Switcher {
     stop: Stop,
     /// Whether the view follows the cursor: a move does, a touch's scroll does not.
     follow: bool,
+    /// The cursor is on Clear all, above the rows.
+    on_clear: bool,
     rows: Rc<VecModel<AppRow>>,
 }
 
@@ -98,7 +100,7 @@ impl Switcher {
         let rows = Rc::new(VecModel::default());
         let state = ui.global::<SwitcherState>();
         state.set_rows(ModelRc::from(rows.clone()));
-        let mut s = Switcher { ui: ui.as_weak(), entries: vec![], front, read: false, cursor: Cursor::default(), stop: Stop::Row, follow: true, rows };
+        let mut s = Switcher { ui: ui.as_weak(), entries: vec![], front, read: false, cursor: Cursor::default(), stop: Stop::Row, follow: true, on_clear: false, rows };
         s.show();
         state.set_open(true);
         s
@@ -140,6 +142,16 @@ impl Switcher {
         }
     }
 
+    /// Whether the cursor is on Clear all (the top bar shows it there where the switcher takes the screen).
+    pub fn on_clear(&self) -> bool {
+        self.on_clear
+    }
+
+    /// Whether Clear all would close any app.
+    pub fn can_clear(&self) -> bool {
+        !self.clearable().is_empty()
+    }
+
     fn clearable(&self) -> Vec<String> {
         self.entries.iter().filter(|e| !e.locked && e.reason.is_empty()).map(|e| e.app.clone()).collect()
     }
@@ -169,7 +181,7 @@ impl Switcher {
             close: true,
             can_close: !e.locked,
             enabled: true,
-            cursor: if at { self.stop as i32 } else { -1 },
+            cursor: if at && !self.on_clear { self.stop as i32 } else { -1 },
         }
     }
 
@@ -189,6 +201,7 @@ impl Switcher {
         self.cursor = Cursor { at: at.filter(|_| self.count() > 0).map(|a| a.min(self.count() - 1)), ..fitted };
         crate::setlist::update_held(&self.rows, self.cursor.range().map(|i| self.row(i)).collect(), state.get_held() && self.cursor.limit() > 0);
         state.set_empty(self.read && self.entries.is_empty());
+        state.set_clear_cursor(self.on_clear);
         state.set_total(self.count() as i32);
         state.set_first(self.cursor.first as i32);
         state.set_shift(self.cursor.shift as i32);
@@ -202,6 +215,14 @@ impl Switcher {
     }
 
     fn rows_by(&mut self, by: i64) {
+        // Up past the first row is Clear all; down from it the first row again.
+        if self.on_clear || (by < 0 && self.cursor.at.is_none_or(|at| at as i64 + by < 0)) {
+            self.on_clear = by < 0 && !self.entries.is_empty();
+            self.cursor = self.cursor.moved(i64::MIN); // the first row, where down from it goes
+            self.stop = Stop::Row;
+            self.follow = true;
+            return;
+        }
         self.cursor = self.cursor.moved(by);
         self.stop = Stop::Row;
         self.follow = true;
@@ -209,6 +230,9 @@ impl Switcher {
 
     /// Along the row's stops: the second knob, DEC and INC, the left and right keys.
     pub fn sideways(&mut self, by: i32) {
+        if self.on_clear {
+            return;
+        }
         let stops = self.stops();
         let at = stops.iter().position(|s| *s == self.stop).unwrap_or(0) as i64;
         self.stop = stops[(at + i64::from(by)).clamp(0, stops.len() as i64 - 1) as usize];
@@ -233,6 +257,7 @@ impl Switcher {
             Action::Move { by, .. } | Action::Arrow { dy: by, .. } => self.rows_by(by.into()),
             Action::Page(by) => self.rows_by(i64::from(by) * self.cursor.per_page.max(1) as i64),
             Action::End(by) => self.rows_by(i64::from(by) * self.count() as i64),
+            Action::Confirm(_) if self.on_clear => return self.clear(),
             Action::Confirm(_) => return self.cursor.at.map_or(Outcome::Stay, |at| self.press(at, self.stop)),
             Action::Cancel(_) => return Outcome::Dismiss,
             Action::Reset => {}
@@ -248,6 +273,7 @@ impl Switcher {
             return Outcome::Stay;
         }
         self.cursor.at = Some(at);
+        self.on_clear = false;
         self.stop = [Stop::Row, Stop::Lock, Stop::Close][stop.clamp(0, 2) as usize];
         self.show();
         self.press(at, self.stop)

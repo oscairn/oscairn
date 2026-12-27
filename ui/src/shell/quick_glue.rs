@@ -49,11 +49,19 @@ impl App {
             rows.push(item(format!("{}: open the Parts list", self.failed_text()), Quick::Failed));
         }
         rows.push(item("All notes off".into(), Quick::NotesOff));
-        rows.push(Item { enabled: self.playing, ..item("Stop".into(), Quick::Stop) });
+        if !self.embedded {
+            rows.push(Item { enabled: self.playing, ..item("Stop".into(), Quick::Stop) });
+        }
         let level = self.last_graph["master"]["level"].as_f64().unwrap_or(1.);
         let gains = LEVELS.iter().map(|d| 10f64.powf(d / 20.)).chain([0.]);
         let levels = gains.map(|g| Item { tick: Some((g - level).abs() < 0.005), ..item(db(g), Quick::Level(g)) }).collect();
         rows.push(Item::sub(format!("Output level: {}", db(level)), levels));
+        if self.embedded {
+            // In a DAW: the DAW has the transport, the tempo, its clock and the settings; these alone are the plugin's own.
+            self.open_menu(self.screen, "Quick settings", rows);
+            self.quick = does;
+            return;
+        }
         rows.push(Item { enabled: !self.midi_clock, ..item(format!("Tempo: {}", self.shown.tempo), Quick::Tempo) });
         let clocks = [("Internal", "internal", false), ("MIDI", "midi", true)].map(|(name, source, midi)| Item { tick: Some(self.midi_clock == midi), ..item(name.into(), Quick::Clock(source)) });
         rows.push(Item::sub(format!("Clock: {}", if self.midi_clock { "MIDI" } else { "Internal" }), clocks.into()));

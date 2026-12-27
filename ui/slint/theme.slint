@@ -601,13 +601,24 @@ component TabShape inherits Rectangle {
         height: Theme.hair;
         background: Theme.rule;
     }
+    // On a rail the ring is the tab's own outline (#966): the folder box, flush left and square at the rule, or the
+    // segmented piece, inset; it is never wider than the tab nor rounder at a corner. On the selected tab, whose fill is
+    // the cursor's color in every theme, it is the tab's ink.
+    property <bool> rail-box: root.vertical && !root.segmented && !root.docked;
+    property <bool> rail-piece: root.vertical && root.segmented && !root.docked;
+    property <length> outer: Theme.inner(root.inset);
     Cursor {
-        x: root.mirror ? root.reach : 0px;
-        y: 0px;
-        width: parent.width - root.reach;
-        height: parent.height;
+        x: root.rail-box ? (root.mirror ? root.reach + Theme.hair : 0px) : root.rail-piece ? root.inset : root.mirror ? root.reach : 0px;
+        y: root.rail-piece ? root.inset : 0px;
+        width: root.rail-box ? (root.mirror ? parent.width : parent.width - root.reach - Theme.hair) - self.x : root.rail-piece ? parent.width - 2 * root.inset : parent.width - root.reach;
+        height: root.rail-piece ? parent.height - 2 * root.inset : parent.height;
         shown: root.cursor;
-        corner: Theme.corner;
+        border-color: (root.rail-box || root.rail-piece) && root.selected ? Theme.tab-on-ink : Theme.focus;
+        corner: root.rail-piece ? root.outer : Theme.corner;
+        border-top-left-radius: root.rail-box ? (root.mirror ? 0px : root.outer) : self.corner;
+        border-bottom-left-radius: root.rail-box ? (root.mirror ? 0px : root.outer) : self.corner;
+        border-top-right-radius: root.rail-box ? (root.mirror ? root.outer : 0px) : self.corner;
+        border-bottom-right-radius: root.rail-box ? (root.mirror ? root.outer : 0px) : self.corner;
     }
 }
 

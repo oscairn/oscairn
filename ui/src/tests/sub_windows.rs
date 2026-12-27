@@ -65,7 +65,9 @@ fn check_kinds(f: &mut Fixture, name: &str, whole: bool) {
         assert_eq!(ui.get_screen(), 3, "{what}: Play is still the screen behind");
         if whole {
             assert_eq!(title(&ui), name_of, "{what}: the bar says what is open");
-            assert_eq!(actions(&ui), (0, false), "{what}: the actions of the screen behind are away");
+            // The switcher has no header there: its Clear all is the bar's one action (#969).
+            let own = usize::from(kind == "switcher");
+            assert_eq!(actions(&ui), (own, false), "{what}: the actions of the screen behind are away");
         } else {
             assert_eq!((title(&ui), actions(&ui)), (title_before.clone(), actions_before), "{what}: the bar is the screen's own");
         }

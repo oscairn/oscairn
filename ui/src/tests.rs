@@ -1890,6 +1890,7 @@ mod home_apps;
 #[cfg(unix)]
 mod launcher;
 mod quick;
+mod embedded;
 mod play_controls;
 mod bar;
 mod play;

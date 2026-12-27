@@ -175,6 +175,7 @@ impl App {
         }
         self.edit.go(i);
         self.edit.pane = false;
+        self.on_params(params::Screen::drop_cursor); // one cursor: the column's
         self.edit_enter_or_show(false);
     }
 

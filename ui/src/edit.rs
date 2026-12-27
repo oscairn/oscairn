@@ -355,6 +355,11 @@ impl Column {
         !self.pane && !self.tiles.is_empty()
     }
 
+    /// The chosen tile is the column's first stop: moving up leaves for the bar.
+    pub fn at_top(&self) -> bool {
+        self.tiles.iter().position(|t| t.kind != Kind::Zone).is_none_or(|first| self.at <= first)
+    }
+
     pub fn chosen(&self) -> Option<&Tile> {
         self.tiles.get(self.at)
     }

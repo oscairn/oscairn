@@ -8,7 +8,6 @@
 
 use super::{Learned, Performance, SLOTS, UNIVERSAL};
 use std::collections::BTreeMap;
-use std::ffi::OsStr;
 use std::fs;
 use std::path::Path;
 
@@ -30,6 +29,14 @@ fn put(out: &mut Vec<u8>, s: &[u8]) -> Result<(), String> {
     out.extend(n.to_le_bytes());
     out.extend(s);
     Ok(())
+}
+
+/// A file's path in its folder as text, when it stays inside: UTF-8, `/` between parts, none empty, `.` or `..`, and no
+/// `\\`, `:` or NUL, which Windows reads as separators, drives or streams.
+fn inside(path: &[u8]) -> Option<&str> {
+    let path = std::str::from_utf8(path).ok()?;
+    let fine = !path.contains(['\\', ':', '\0']) && !path.split('/').any(|part| matches!(part, "" | "." | ".."));
+    fine.then_some(path)
 }
 
 fn bad(why: &str) -> String {
@@ -107,7 +114,7 @@ impl State {
         }
         for _ in 0..count {
             let path = r.string()?;
-            if path.split(|&b| b == b'/').any(|part| matches!(part, b"" | b"." | b"..")) {
+            if inside(path).is_none() {
                 return Err(bad("a file outside its folder"));
             }
             state.files.push((path.to_vec(), r.string()?.to_vec()));
@@ -143,7 +150,9 @@ impl State {
         fn walk(folder: &Path, prefix: &[u8], out: &mut Vec<(Vec<u8>, Vec<u8>)>) -> std::io::Result<()> {
             for entry in fs::read_dir(folder)? {
                 let entry = entry?;
-                let path = [prefix, entry.file_name().as_encoded_bytes()].concat();
+                let name = entry.file_name();
+                let name = name.to_str().ok_or_else(|| std::io::Error::other(format!("{} is not a UTF-8 name", entry.path().display())))?;
+                let path = [prefix, name.as_bytes()].concat();
                 if entry.file_type()?.is_dir() {
                     walk(&entry.path(), &[&path, &b"/"[..]].concat(), out)?;
                 } else if entry.path().is_file() {
@@ -160,11 +169,33 @@ impl State {
     /// The files written into `folder`, a new one.
     pub fn write_files(&self, folder: &Path) -> Result<(), String> {
         for (path, contents) in &self.files {
-            // SAFETY: the bytes came from as_encoded_bytes on the same platform, or from a portable (UTF-8) path in a saved state.
-            let file = folder.join(unsafe { OsStr::from_encoded_bytes_unchecked(path) });
+            let file = folder.join(inside(path).ok_or_else(|| bad("a file outside its folder"))?);
             let parent = file.parent().unwrap_or(folder);
             fs::create_dir_all(parent).and_then(|()| fs::write(&file, contents)).map_err(|e| format!("could not write {}: {e}", file.display()))?;
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn with(path: &[u8]) -> Result<State, String> {
+        let state = State { files: vec![(path.to_vec(), b"x".to_vec())], ..State::default() };
+        State::unpack(&state.pack()?)
+    }
+
+    #[test]
+    fn a_path_must_stay_inside_its_folder() -> Result<(), String> {
+        for bad in [&b"../x"[..], b"/x", b"a//x", b"a/./x", b"a/..", b"a\\..\\x", b"C:x", b"a\0x", b"\xff"] {
+            assert!(with(bad).is_err(), "{}", String::from_utf8_lossy(bad));
+        }
+        let folder = std::env::temp_dir().join(format!("oscairn-state-test-{}", std::process::id()));
+        with(b"nodes/node-1/state")?.write_files(&folder)?;
+        assert_eq!(fs::read(folder.join("nodes/node-1/state")).map_err(|e| e.to_string())?, b"x");
+        let bad = State { files: vec![(b"../escaped".to_vec(), b"x".to_vec())], ..State::default() };
+        assert!(bad.write_files(&folder).is_err() && !folder.join("../escaped").exists(), "write_files checks too");
+        fs::remove_dir_all(&folder).map_err(|e| e.to_string())
     }
 }

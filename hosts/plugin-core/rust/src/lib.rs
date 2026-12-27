@@ -645,12 +645,14 @@ impl Control {
             state.learned.insert(state.performance.id.clone(), slots);
         }
         let folder = scratch();
-        let at = folder.to_string_lossy();
+        let saving = folder.join("performance"); // the save makes it: in the private folder
+        let at = saving.to_string_lossy();
         let saved = quietly(|| {
-            self.session.save_performance(&at)?;
+            make_private_directory(&folder).map_err(|e| format!("cannot create {}: {e}", folder.display()))?;
+            self.session.snapshot_performance(&at)?;
             self.libraries.extend(self.session.library_versions(&at)?); // one that is not here keeps the version it had
             state.libraries.clone_from(&self.libraries);
-            state.read_files(&folder)
+            state.read_files(&saving)
         });
         let _ = std::fs::remove_dir_all(&folder);
         saved.and_then(|()| state.pack())

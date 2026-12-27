@@ -55,7 +55,7 @@ pub fn plugin_dir(given: Option<&str>) -> PathBuf {
     if let Some(d) = given.filter(|d| !d.is_empty()) {
         return d.into();
     }
-    let exe = std::env::current_exe().ok().and_then(|e| e.parent().map(Path::to_path_buf)).unwrap_or_default();
+    let exe = base();
     let bundled = exe.join("plugins");
     let installed = exe.join("../lib/clap");
     if bundled.is_dir() {
@@ -67,7 +67,19 @@ pub fn plugin_dir(given: Option<&str>) -> PathBuf {
 
 /// The scanner beside the program.
 pub fn scanner() -> PathBuf {
-    std::env::current_exe().ok().and_then(|e| e.parent().map(|p| p.join(format!("oscairn-plugin-scan{}", std::env::consts::EXE_SUFFIX)))).unwrap_or_default()
+    base().join(format!("oscairn-plugin-scan{}", std::env::consts::EXE_SUFFIX))
+}
+
+/// The folder the program's plugins and scanner are beside: `set_base`'s, else the program's (in a DAW the program is
+/// the DAW, so the editor names its plugin binary's folder, embed.rs).
+static BASE: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+
+pub fn set_base(folder: PathBuf) {
+    let _ = BASE.set(folder);
+}
+
+fn base() -> PathBuf {
+    BASE.get().cloned().or_else(|| std::env::current_exe().ok().and_then(|e| e.parent().map(Path::to_path_buf))).unwrap_or_default()
 }
 
 /// Files with `extension` under `root`, as `kick::clap::findBinaries`: at most eight levels down,

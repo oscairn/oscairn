@@ -195,6 +195,10 @@ impl Editor {
         stay_loaded();
         #[cfg(feature = "widgets")]
         crate::widgets::set_checker(checker_beside(module_file()));
+        // + Add and + Plugin scan beside the plugin's binary, not the DAW's.
+        if let Some(folder) = module_file().and_then(|f| std::fs::canonicalize(f).ok()).and_then(|f| f.parent().map(std::path::Path::to_path_buf)) {
+            crate::scan::set_base(folder);
+        }
         let shared = Arc::new(Shared::default());
         let (ui, tasks) = channel::<Task>();
         let (theirs, to_ui) = (shared.clone(), ui.clone());
@@ -328,8 +332,7 @@ fn checker_beside(module: Option<PathBuf>) -> Option<PathBuf> {
     Some(std::fs::canonicalize(module?).ok()?.parent()?.join(CHECKER)).filter(|c| c.is_file())
 }
 
-/// This module's file, for `checker_beside`.
-#[cfg(feature = "widgets")]
+/// This module's file, for `checker_beside` and the plugin scan.
 fn module_file() -> Option<PathBuf> {
     #[cfg(unix)]
     return module().map(|f| PathBuf::from(<std::ffi::OsStr as std::os::unix::ffi::OsStrExt>::from_bytes(f.as_bytes())));

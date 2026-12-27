@@ -10,7 +10,7 @@ macOS
     Oscairn.component    ~/Library/Audio/Plug-Ins/Components/    (Audio Unit)
 
 Linux
-    Oscairn.clap         ~/.clap/    (with oscairn-plugin-worker and oscairn-widget-check beside it)
+    Oscairn.clap         ~/.clap/    (with oscairn-plugin-worker, oscairn-widget-check and oscairn-plugin-scan beside it)
     Oscairn.vst3         ~/.vst3/
 
 To remove a format, delete it from its folder.

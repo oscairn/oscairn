@@ -62,6 +62,8 @@ worker=$build/core/oscairn-plugin-worker
 checker=$build/hosts/plugin-clap/oscairn-widget-check # beside Oscairn.clap's binary (hosts/plugin-clap/CMakeLists.txt)
 [ "$system" = Darwin ] && checker=$build/hosts/plugin-clap/Oscairn.clap/Contents/MacOS/oscairn-widget-check
 [ -x "$checker" ] || fail "the build left no $checker"
+scanner=$build/core/oscairn-plugin-scan
+[ -x "$scanner" ] || fail "the build left no $scanner"
 [ ! -e "$out" ] || fail "$out is already there"
 mkdir -p "$out"
 case $system in
@@ -84,6 +86,9 @@ for format in $formats; do
 		# The editor's widget checker, beside the binary too (ui/src/embed.rs); it loads no plugin.
 		cp "$checker" "$plugin/Contents/MacOS/"
 		sign "$plugin/Contents/MacOS/oscairn-widget-check"
+		# The plugin scanner, for the editor's + Add (ui/src/scan.rs); it loads other developers' plugins, as the worker.
+		cp "$scanner" "$plugin/Contents/MacOS/"
+		sign --entitlements "$here/release-macos.entitlements" "$plugin/Contents/MacOS/oscairn-plugin-scan"
 		sign "$plugin"
 		codesign --verify --strict "$plugin"
 	else
@@ -99,6 +104,11 @@ for format in $formats; do
 		[ -z "$missing" ] || fail "$beside needs a library that is not there: $missing"
 		beside=$(dirname "$binary")/oscairn-widget-check
 		cp "$checker" "$beside"
+		strip "$beside"
+		missing=$(ldd "$beside" | grep 'not found' || true)
+		[ -z "$missing" ] || fail "$beside needs a library that is not there: $missing"
+		beside=$(dirname "$binary")/oscairn-plugin-scan
+		cp "$scanner" "$beside"
 		strip "$beside"
 		missing=$(ldd "$beside" | grep 'not found' || true)
 		[ -z "$missing" ] || fail "$beside needs a library that is not there: $missing"

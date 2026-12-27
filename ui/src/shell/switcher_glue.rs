@@ -72,11 +72,15 @@ impl App {
         // The apps found are read from the disk, and only for a name the shell does not know.
         let found = std::cell::OnceCell::new();
         s.read(state, |app| found.get_or_init(crate::apps::Registry::found).app(app).map(|m| m.name.clone()));
+        self.show_bar(); // whether Clear all closes anything
     }
 
     pub(super) fn switcher_act(&mut self, action: Action) {
         let outcome = self.switcher.as_mut().map(|s| s.act(action));
         self.switcher_outcome(outcome);
+        if self.sub_shown.is_some() {
+            self.show_bar(); // the bar's Clear all has the cursor there
+        }
     }
 
     pub(super) fn switcher_tap(&mut self, row: i32, stop: i32) {

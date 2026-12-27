@@ -27,6 +27,9 @@ impl App {
     }
 
     pub(super) fn open_tempo(&mut self) {
+        if self.embedded {
+            return; // the DAW's transport sets the tempo
+        }
         // Under an app's surface on the device's compositor nobody would see it: this UI comes back first, as for the open apps.
         #[cfg(unix)]
         if self.app_in_front() {

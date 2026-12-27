@@ -37,6 +37,9 @@ elseif(NOT MSVC)
 endif()
 # The editor's widget checker beside the binary, where the editor looks for it (ui/src/embed.rs) and the release has it.
 add_custom_command(TARGET oscairn_clap POST_BUILD COMMAND ${CMAKE_COMMAND} -E copy "${plugin_widget_check}" $<TARGET_FILE_DIR:oscairn_clap> VERBATIM)
+# And the plugin scanner, for the editor's + Add and + Plugin (ui/src/scan.rs, #969).
+add_dependencies(oscairn_clap oscairn-plugin-scan_build)
+add_custom_command(TARGET oscairn_clap POST_BUILD COMMAND ${CMAKE_COMMAND} -E copy $<TARGET_FILE:oscairn-plugin-scan> $<TARGET_FILE_DIR:oscairn_clap> VERBATIM)
 # It checks in a DAW's process (RFC 0051 step 7, #627): with Slint's variables in its environment and the DAW's files in its
 # working folder, the guide's example passes, and widgets naming the working folder's files are refused.
 set(widget_check_dir "${CMAKE_CURRENT_BINARY_DIR}/widget-check")

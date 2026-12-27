@@ -43,7 +43,7 @@ impl Sample for i32 {
 
 /// A single-producer single-consumer ring of floats between a duplex stream's input callback and its output callback.
 pub struct Ring {
-    data: UnsafeCell<Box<[f32]>>,
+    data: Box<[UnsafeCell<f32>]>, // each slot its own cell: the two threads never make a reference to the whole buffer
     mask: usize,
     written: AtomicUsize,
     read: AtomicUsize,
@@ -57,7 +57,7 @@ unsafe impl Send for Ring {}
 impl Ring {
     pub fn new(capacity: usize) -> Self {
         let capacity = capacity.next_power_of_two();
-        Ring { data: UnsafeCell::new(vec![0.0; capacity].into_boxed_slice()), mask: capacity - 1, written: AtomicUsize::new(0), read: AtomicUsize::new(0) }
+        Ring { data: (0..capacity).map(|_| UnsafeCell::new(0.0)).collect(), mask: capacity - 1, written: AtomicUsize::new(0), read: AtomicUsize::new(0) }
     }
     pub fn available(&self) -> usize {
         self.written.load(Acquire).wrapping_sub(self.read.load(Acquire))
@@ -69,10 +69,9 @@ impl Ring {
         if n > self.mask + 1 - w.wrapping_sub(self.read.load(Acquire)) {
             return false;
         }
-        // SAFETY: only this producer writes the slots between `written` and `read` + capacity.
-        let data = unsafe { &mut *self.data.get() };
         for (i, s) in samples.enumerate() {
-            data[w.wrapping_add(i) & self.mask] = s;
+            // SAFETY: only this producer writes the slots between `written` and `read` + capacity.
+            unsafe { *self.data[w.wrapping_add(i) & self.mask].get() = s };
         }
         self.written.store(w.wrapping_add(n), Release);
         true
@@ -88,10 +87,9 @@ impl Ring {
         let r = self.read.load(Relaxed);
         let have = self.written.load(Acquire).wrapping_sub(r);
         let n = out.len().min(have);
-        // SAFETY: only this consumer reads the slots between `read` and `written`.
-        let data = unsafe { &*self.data.get() };
         for (i, o) in out[..n].iter_mut().enumerate() {
-            *o = data[r.wrapping_add(i) & self.mask];
+            // SAFETY: only this consumer reads the slots between `read` and `written`.
+            *o = unsafe { *self.data[r.wrapping_add(i) & self.mask].get() };
         }
         out[n..].fill(0.0);
         self.read.store(r.wrapping_add(n), Release);
@@ -204,5 +202,40 @@ impl Core {
 pub fn input_block<T: Sample>(ring: &Ring, stats: &Stats, data: &[T]) {
     if !ring.write(data.iter().map(|s| s.to_f32())) {
         stats.input_short.fetch_add(1, Relaxed);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A producer and a consumer at once, as a duplex stream's two callbacks: every sample arrives, in order (run under Miri,
+    /// it also checks neither thread makes a reference that aliases the other's).
+    #[test]
+    fn ring_hands_samples_across_threads_in_order() {
+        let ring = Arc::new(Ring::new(8));
+        let total = if cfg!(miri) { 200 } else { 20_000 };
+        let producer = {
+            let ring = ring.clone();
+            std::thread::spawn(move || {
+                let mut next = 0;
+                while next < total {
+                    if ring.write((next..next + 3).map(|x| x as f32)) {
+                        next += 3;
+                    }
+                    std::thread::yield_now();
+                }
+            })
+        };
+        let (mut seen, mut out) = (0, [0f32; 3]);
+        while seen < total {
+            if ring.available() >= 3 {
+                assert!(ring.read(&mut out));
+                assert_eq!(out, [seen as f32, (seen + 1) as f32, (seen + 2) as f32]);
+                seen += 3;
+            }
+            std::thread::yield_now();
+        }
+        producer.join().unwrap();
     }
 }

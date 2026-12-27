@@ -487,10 +487,13 @@ pub unsafe extern "C" fn save(
             }
         }
         mapped.push(std::ptr::null());
-        let result = match bridge.interface.as_ref().and_then(|interface| interface.save) {
-            Some(save) => save(bridge.handle, store, context, flags, mapped.as_ptr()),
+        let (save, handle) = (bridge.interface.as_ref().and_then(|interface| interface.save), bridge.handle);
+        // The plugin's save calls back into the bridge (asset_path), which borrows it again: none held across the call.
+        let result = match save {
+            Some(save) => save(handle, store, context, flags, mapped.as_ptr()),
             None => LV2_STATE_ERR_UNKNOWN,
         };
+        let bridge = &mut *h.cast::<StateBridge>();
         bridge.status = if bridge.status != LV2_STATE_SUCCESS { bridge.status } else { result };
         bridge.status
     }));
@@ -540,10 +543,13 @@ pub unsafe extern "C" fn restore(
             }
         }
         checked.push(std::ptr::null());
-        let result = match bridge.interface.as_ref().and_then(|interface| interface.restore) {
-            Some(restore) => restore(bridge.handle, retrieve, context, flags, checked.as_ptr()),
+        let (restore, handle) = (bridge.interface.as_ref().and_then(|interface| interface.restore), bridge.handle);
+        // As save's: the plugin's restore calls back into the bridge (abstract_path, absolute_path).
+        let result = match restore {
+            Some(restore) => restore(handle, retrieve, context, flags, checked.as_ptr()),
             None => LV2_STATE_ERR_UNKNOWN,
         };
+        let bridge = &mut *h.cast::<StateBridge>();
         if result != LV2_STATE_SUCCESS {
             bridge.status = result;
         }
@@ -556,5 +562,43 @@ pub unsafe extern "C" fn restore(
             bridge.status = LV2_STATE_ERR_UNKNOWN;
             LV2_STATE_ERR_UNKNOWN
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    unsafe extern "C" fn original(_: *mut c_void, _: *const c_char) -> *mut c_char {
+        std::ptr::null_mut()
+    }
+    /// A plugin's restore that maps a path through the bridge, as one with files does: a call back into it.
+    unsafe extern "C" fn plugin_restore(
+        _: LV2_Handle,
+        _: LV2_State_Retrieve_Function,
+        _: LV2_State_Handle,
+        _: u32,
+        features: *const *const LV2_Feature,
+    ) -> LV2_State_Status {
+        let map = &*(**features).data.cast::<LV2_State_Map_Path>();
+        (map.abstract_path.unwrap())(map.handle, c"x".as_ptr());
+        LV2_STATE_ERR_NO_PROPERTY
+    }
+    unsafe extern "C" fn retrieve(_: LV2_State_Handle, _: u32, _: *mut usize, _: *mut u32, _: *mut u32) -> *const c_void {
+        std::ptr::null()
+    }
+
+    /// The plugin's restore re-enters the bridge, which holds no borrow of itself across the call (Miri checks it).
+    #[test]
+    fn restore_lets_the_plugin_call_back() {
+        let interface = LV2_State_Interface { save: None, restore: Some(plugin_restore) };
+        // SAFETY: no instance; the interface outlives the bridge.
+        let mut bridge = unsafe { StateBridge::new(std::ptr::null(), &interface) };
+        let host = LV2_State_Map_Path { handle: std::ptr::null_mut(), abstract_path: Some(original), absolute_path: Some(original) };
+        let feature = LV2_Feature { URI: LV2_STATE_MAP_PATH.as_ptr(), data: std::ptr::from_ref(&host).cast_mut().cast() };
+        let features = [std::ptr::from_ref(&feature), std::ptr::null()];
+        // SAFETY: the bridge is live; the features null-terminated.
+        let status = unsafe { restore(std::ptr::from_mut(&mut bridge).cast(), retrieve, std::ptr::null_mut(), 0, features.as_ptr()) };
+        assert_eq!((status, bridge.status), (LV2_STATE_ERR_NO_PROPERTY, LV2_STATE_ERR_NO_PROPERTY));
     }
 }

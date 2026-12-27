@@ -27,6 +27,15 @@ struct Stream {
     failed: bool,
 }
 unsafe extern "C" fn stream_write(s: *const clap_ostream, data: *const c_void, size: u64) -> i64 {
+    if s.is_null() {
+        return -1;
+    }
+    if size == 0 {
+        return 0; // data may be null
+    }
+    if data.is_null() {
+        return -1;
+    }
     // SAFETY: the host's own stream; data readable for size (the plugin's).
     unsafe {
         let me = &mut *(*s).ctx.cast::<Stream>();
@@ -39,6 +48,15 @@ unsafe extern "C" fn stream_write(s: *const clap_ostream, data: *const c_void, s
     }
 }
 unsafe extern "C" fn stream_read(s: *const clap_istream, data: *mut c_void, size: u64) -> i64 {
+    if s.is_null() {
+        return -1;
+    }
+    if size == 0 {
+        return 0; // data may be null
+    }
+    if data.is_null() {
+        return -1;
+    }
     // SAFETY: as stream_write; data writable for size.
     unsafe {
         let me = &mut *(*s).ctx.cast::<Stream>();
@@ -643,4 +661,28 @@ fn flush_commands(s: H) {
         }
     }
     flush_with(s, &chunk[..n]);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    /// A plugin's null stream or buffer is refused; nothing read or written through it.
+    #[test]
+    fn streams_refuse_null_pointers() {
+        let mut byte = 0u8;
+        // SAFETY: each takes null for its stream and its buffer.
+        unsafe {
+            assert_eq!(stream_write(std::ptr::null(), std::ptr::from_ref(&byte).cast(), 1), -1);
+            assert_eq!(stream_read(std::ptr::null(), std::ptr::from_mut(&mut byte).cast(), 1), -1);
+        }
+        let saved = saved(|o| {
+            // SAFETY: the stream saved gives, a null buffer.
+            unsafe { stream_write(o, std::ptr::null(), 4) == -1 && stream_write(o, std::ptr::null(), 0) == 0 }
+        });
+        assert_eq!(saved, Some(Vec::new()));
+        assert!(loaded(vec![1, 2], |i| {
+            // SAFETY: as above.
+            unsafe { stream_read(i, std::ptr::null_mut(), 2) == -1 && stream_read(i, std::ptr::null_mut(), 0) == 0 }
+        }));
+    }
 }

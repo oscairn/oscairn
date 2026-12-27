@@ -1294,7 +1294,10 @@ impl Process {
             self.gave_up.store(true, SeqCst);
             // A restart that failed because the plugin refused the state it was given back is why it is silent now, not
             // the crash that began it (oscairn#331).
-            let refusal = self.ctl().restart_refusal.clone(); // the supervisor's own restarts write it
+            let refusal = {
+                let _control = self.lock_control(); // ctl is the control's; the supervisor's own restarts write it
+                self.ctl().restart_refusal.clone()
+            };
             report(&if refusal.is_empty() {
                 format!("not restarted: {MAX_RESTARTS} restarts within a minute")
             } else {

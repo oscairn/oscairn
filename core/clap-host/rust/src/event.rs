@@ -116,8 +116,8 @@ impl Event {
 /// Host.cpp's validEvent, check for check.
 ///
 /// # Safety
-/// h is null or points at a header followed by at least the bytes the type it names needs (a SysEx event's buffer
-/// readable for its size).
+/// h is null or points at a header followed by at least the bytes its size says (a SysEx event's buffer readable for
+/// its size).
 pub unsafe fn valid(h: *const clap_event_header) -> bool {
     if h.is_null() {
         return false;
@@ -125,24 +125,28 @@ pub unsafe fn valid(h: *const clap_event_header) -> bool {
     // SAFETY: the caller's.
     let hd = unsafe { &*h };
     if hd.space_id == PARAM_TARGET_SPACE {
-        // SAFETY: the caller's: the bytes are there (read before the size is checked, as Host.cpp does).
+        if hd.type_ != OSCAIRN_EVENT_PARAM_TARGET as u16 || hd.size as usize != size_of::<oscairn_event_param_target_t>() {
+            return false; // checked before the read: a header alone may be all there is
+        }
+        // SAFETY: the header's size is its type's, so the struct is all there.
         let t = unsafe { h.cast::<oscairn_event_param_target_t>().read_unaligned() };
-        return hd.type_ == OSCAIRN_EVENT_PARAM_TARGET as u16
-            && hd.size as usize == size_of::<oscairn_event_param_target_t>()
-            && (t.mode == OSCAIRN_PARAM_TARGET_SET as _ || t.mode == OSCAIRN_PARAM_TARGET_MODULATE as _)
-            && t.value.is_finite();
+        return (t.mode == OSCAIRN_PARAM_TARGET_SET as _ || t.mode == OSCAIRN_PARAM_TARGET_MODULATE as _) && t.value.is_finite();
     }
     if hd.space_id == BEAT_SPACE {
+        if hd.type_ != OSCAIRN_EVENT_BEAT as u16 || hd.size as usize != size_of::<oscairn_event_beat_t>() {
+            return false;
+        }
         // SAFETY: as above.
         let b = unsafe { h.cast::<oscairn_event_beat_t>().read_unaligned() };
-        return hd.type_ == OSCAIRN_EVENT_BEAT as u16 && hd.size as usize == size_of::<oscairn_event_beat_t>() && b.tempo.is_finite() && b.tempo > 0.0;
+        return b.tempo.is_finite() && b.tempo > 0.0;
     }
     if hd.space_id == HARMONY_SPACE {
+        if hd.type_ != OSCAIRN_EVENT_HARMONY as u16 || hd.size as usize != size_of::<oscairn_event_harmony_t>() {
+            return false;
+        }
         // SAFETY: as above.
         let x = unsafe { h.cast::<oscairn_event_harmony_t>().read_unaligned() }.harmony;
-        return hd.type_ == OSCAIRN_EVENT_HARMONY as u16
-            && hd.size as usize == size_of::<oscairn_event_harmony_t>()
-            && x.key_root < 12
+        return x.key_root < 12
             && x.chord_root < 12
             && x.chord_bass < 12
             && x.chord_type as u32 <= OSCAIRN_CHORD_MINOR9
@@ -268,6 +272,15 @@ impl SysexPool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    /// A header alone in one of Oscairn's spaces, its size its own: refused, and nothing read past it (Miri sees a read).
+    #[test]
+    fn a_bare_header_is_refused_unread() {
+        for space_id in [PARAM_TARGET_SPACE, BEAT_SPACE, HARMONY_SPACE] {
+            let h = Box::new(clap_event_header { size: size_of::<clap_event_header>() as u32, time: 0, space_id, type_: 0, flags: 0 });
+            // SAFETY: a header, all its size says.
+            assert!(!unsafe { valid(&*h) }, "space {space_id}");
+        }
+    }
     #[test]
     fn sysex_pool_refuses_a_count_past_its_bytes() {
         // A pool in shared memory: the other process may write any count into it.

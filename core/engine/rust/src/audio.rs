@@ -14,7 +14,7 @@ use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
 
 /// A node's meter (Graph::meterChannels floats, as atomics).
 pub type Peaks = [AtomicU32; 16];
-const OUTPUT_BOUND: f32 = 1e6; // Graph::outputBound: +120 dBFS
+pub(crate) const OUTPUT_BOUND: f32 = 1e6; // Graph::outputBound: +120 dBFS
 
 /// oscairn_bus, as it is kept.
 #[repr(C)]
@@ -287,15 +287,16 @@ impl Audio {
     pub fn finish(&mut self, step: usize, frames: usize, processed: bool, asleep: bool, fade: u32) {
         let s = &mut self.steps[step];
         let outs = s.output as usize..(s.output + s.outputs) as usize;
-        // Each channel's peak, read once for the guard, the meters and the quiet: one pass over the block.
-        if processed {
-            let mut most = 0;
-            for b in outs.clone() {
-                let m = magnitude(self.buffers.get(b, frames));
-                self.peaks[b] = f32::from_bits(m); // a bad block's, measured again once faded
-                most = most.max(m);
-            }
-            let bad = most > OUTPUT_BOUND.to_bits();
+        // Each channel's peak, read once for the guard, the meters and the quiet: one pass over the block. Also a block not
+        // processed, whose outputs its host may have written (a fade out): the guard sees every block.
+        let mut most = 0;
+        for b in outs.clone() {
+            let m = magnitude(self.buffers.get(b, frames));
+            self.peaks[b] = f32::from_bits(m); // a bad block's, measured again once faded
+            most = most.max(m);
+        }
+        let bad = most > OUTPUT_BOUND.to_bits();
+        if processed || bad {
             let count = |a: &Activity| {
                 if bad {
                     a.bad_output.fetch_add(1, Relaxed);
@@ -458,5 +459,30 @@ mod tests {
         live[3] = 1.0;
         audio.reach(&live, &mut out);
         assert_eq!(out[0], 0.5, "moved: worked out again");
+    }
+
+    /// A block its host did not process but wrote (a fade out) passes the output guard too.
+    #[test]
+    fn a_block_not_processed_is_guarded() {
+        let step = StepIn {
+            host: std::ptr::null(),
+            inputs: 0,
+            outputs: 1,
+            metered: 1,
+            peaks: std::ptr::null_mut(),
+            activity: std::ptr::null_mut(),
+            routes: std::ptr::null(),
+            route_count: 0,
+            buses: std::ptr::null(),
+            bus_count: 0,
+        };
+        let mut audio = Audio::new(&[step], &[], 0, 1, 16);
+        let b = audio.steps[0].output as usize;
+        audio.buffers.get_mut(b, 16).copy_from_slice(&[f32::NAN, f32::INFINITY, 1e9, 0.5].repeat(4));
+        audio.finish(0, 16, false, false, 4);
+        assert!(audio.buffers.get(b, 16).iter().all(|x| x.abs() <= OUTPUT_BOUND), "{:?}", audio.buffers.get(b, 16));
+        audio.buffers.get_mut(b, 16).fill(0.25);
+        audio.finish(0, 16, false, false, 4);
+        assert_eq!(audio.buffers.get(b, 16), &[0.25; 16], "a good block not processed is left as it is");
     }
 }

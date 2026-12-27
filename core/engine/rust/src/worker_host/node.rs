@@ -15,7 +15,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::ffi::c_void;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicI64, AtomicPtr, AtomicU32, AtomicU64, Ordering::*};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 const CLAP_INVALID_ID: u32 = u32::MAX;
 const CLAP_PARAM_IS_READONLY: u32 = clap_sys::ext::params::CLAP_PARAM_IS_READONLY;
@@ -79,10 +79,17 @@ struct Main {
     serviced: i64, // steady ns of the last service asked of the worker
 }
 
+/// A node's worker's control lock, and that worker kept alive while it is held (fields drop in order).
+pub(super) struct Locked {
+    _guard: Held<'static, ()>,
+    _p: Arc<Process>,
+}
+
 pub(crate) struct Node {
-    // The worker this node is in: owner keeps it, proc is what the audio thread and the others read. Both change only when
-    // the node moves to a worker of its own, under both workers' control, while it is not busy (restart).
-    owner: UnsafeCell<Arc<Process>>,
+    // The worker this node is in: owner keeps it (and lends it to threads without its control), proc is what the audio
+    // thread and holders of the control read. Both change only when the node moves to a worker of its own, under both
+    // workers' control, while it is not busy (restart).
+    owner: Mutex<Arc<Process>>,
     proc_: AtomicPtr<Process>,
     engine: Arc<Engine>,
     root: bool,
@@ -313,7 +320,7 @@ impl Node {
         let offline = AtomicBool::new(worker.offline);
         Ok(Box::new(Node {
             proc_: AtomicPtr::new(Arc::as_ptr(&worker).cast_mut()),
-            owner: UnsafeCell::new(worker),
+            owner: Mutex::new(worker),
             engine,
             root,
             member,
@@ -400,9 +407,10 @@ impl Node {
         // SAFETY: the owner keeps it alive; moved only while the node is idle under both controls.
         unsafe { &*self.proc_.load(Acquire) }
     }
-    fn owner(&self) -> &Arc<Process> {
-        // SAFETY: written only under both workers' control while the node is idle (move_to).
-        unsafe { &*self.owner.get() }
+    /// The worker this node is in, kept alive for the caller: one off the audio thread and without its control may meet a
+    /// move_to that lets the old worker go.
+    fn owner(&self) -> Arc<Process> {
+        lock(&self.owner).clone()
     }
     #[allow(clippy::mut_from_ref)]
     pub(super) fn ctl(&self) -> &mut NodeCtl {
@@ -455,17 +463,18 @@ impl Node {
 
     /// The control lock of the worker this node is in. A node may move to a worker of its own while its worker restarts
     /// (RFC 0045), so the worker is looked up again once the lock is held.
-    pub(super) fn locked(&self) -> Held<'_, ()> {
+    pub(super) fn locked(&self) -> Locked {
         loop {
-            let p = self.proc_.load(Acquire);
-            // SAFETY: as process(); the guard outlives no move, which needs this lock.
-            let guard = lock(unsafe { &(*p).control });
-            if p == self.proc_.load(Acquire) {
-                return guard;
+            let p = self.owner();
+            // SAFETY: Locked drops the guard before p, which keeps the mutex alive.
+            let control: &'static Mutex<()> = unsafe { &*std::ptr::addr_of!(p.control) };
+            let guard = lock(control);
+            if Arc::ptr_eq(&p, &self.owner()) {
+                return Locked { _guard: guard, _p: p };
             }
         }
     }
-    pub(super) fn control_for(&self) -> R<Held<'_, ()>> {
+    pub(super) fn control_for(&self) -> R<Locked> {
         if self.process().failed.load(SeqCst) {
             return Err(self.process().failure().into());
         }
@@ -682,9 +691,10 @@ impl Node {
     /// the node is not busy (restart).
     pub(super) fn move_to(&self, to: &Arc<Process>) {
         self.process().disown(self);
-        // SAFETY: as owner(): under both controls, the node idle.
-        unsafe { *self.owner.get() = to.clone() };
+        let mut owner = lock(&self.owner);
+        let _old = std::mem::replace(&mut *owner, to.clone()); // let go after proc_ points away
         self.proc_.store(Arc::as_ptr(to).cast_mut(), Release);
+        drop(owner);
         to.adopt(self);
     }
     /// When it was last handed a block (steady ns; 0 none yet), each one handed only once the one before it was done.
@@ -712,10 +722,10 @@ impl Node {
     }
 
     pub fn failure(&self) -> String {
-        self.process().failure()
+        self.owner().failure()
     }
     pub fn failures(&self) -> (u64, String) {
-        self.process().failures()
+        self.owner().failures()
     }
 
     /// Like the in-engine host's, never fails: a worker that fails here is the supervisor's to handle, and failing would stop
@@ -860,7 +870,7 @@ impl Node {
         p.ctl().making = Arc::as_ptr(&self.engine);
         let made = (|| {
             let r = self.ask(&self.header(wire::CREATE_EFFECT_CONTEXT))?;
-            let context = Node::attach(self.owner().clone(), r, self.engine.clone(), false, self.member.clone())?;
+            let context = Node::attach(self.owner(), r, self.engine.clone(), false, self.member.clone())?;
             Ok((p.fit_limit(false), context))
         })();
         p.ctl().making = std::ptr::null();
@@ -1259,22 +1269,22 @@ impl Node {
     }
     /// Its share of the CPU time of this worker and those it replaced, as the supervisor last read it.
     pub fn cpu_seconds(&self) -> f64 {
-        let p = self.process();
-        (f64::from_bits(p.cpu_before.load(SeqCst)) + f64::from_bits(p.cpu.load(SeqCst))) / sharing(p) as f64
+        let p = self.owner();
+        (f64::from_bits(p.cpu_before.load(SeqCst)) + f64::from_bits(p.cpu.load(SeqCst))) / sharing(&p) as f64
     }
     /// Its share of the worker's memory as the supervisor last read it, the measure its limit applies to.
     pub fn resident_bytes(&self) -> u64 {
-        let p = self.process();
+        let p = self.owner();
         let bytes = p.memory.load(SeqCst);
         if bytes == 0 {
             return self.resident.load(SeqCst); // restarting: the last reading stands
         }
-        let share = bytes / sharing(p) as u64;
+        let share = bytes / sharing(&p) as u64;
         self.resident.store(share, SeqCst);
         share
     }
     pub fn worker_pid(&self) -> i64 {
-        let p = self.process();
+        let p = self.owner();
         let _control = p.lock_control();
         if p.reaped.load(SeqCst) {
             0

@@ -260,6 +260,9 @@ impl IndexState {
 /// The indexing behind a plugin's indexer or receiver (their data, the Indexing below), its state lent to f; `none`
 /// when it is in use already (the plugin called back into a callback).
 fn indexing<R>(data: *mut c_void, none: R, f: impl FnOnce(&Indexing, &mut IndexState) -> R) -> R {
+    if data.is_null() {
+        return none; // the plugin passed back a null indexer or receiver
+    }
     // SAFETY: index_presets' Indexing, alive while the provider runs.
     let d = unsafe { &*data.cast::<Indexing>() };
     match d.state.try_borrow_mut() {
@@ -268,8 +271,8 @@ fn indexing<R>(data: *mut c_void, none: R, f: impl FnOnce(&Indexing, &mut IndexS
     }
 }
 unsafe extern "C" fn declare_filetype(i: *const clap_preset_discovery_indexer, t: *const clap_preset_discovery_filetype) -> bool {
-    // SAFETY: the indexer we made; the plugin's filetype, or null.
-    let (data, t) = unsafe { ((*i).indexer_data, t.as_ref()) };
+    // SAFETY: the indexer we made, or null; the plugin's filetype, or null.
+    let (data, t) = unsafe { (i.as_ref().map_or(std::ptr::null_mut(), |i| i.indexer_data), t.as_ref()) };
     indexing(data, false, |_, s| {
         let Some(t) = t.filter(|_| s.extensions.len() < 64) else { return false };
         s.extensions.push(string(t.file_extension));
@@ -278,7 +281,7 @@ unsafe extern "C" fn declare_filetype(i: *const clap_preset_discovery_indexer, t
 }
 unsafe extern "C" fn declare_location(i: *const clap_preset_discovery_indexer, l: *const clap_preset_discovery_location) -> bool {
     // SAFETY: as declare_filetype.
-    let (data, l) = unsafe { ((*i).indexer_data, l.as_ref()) };
+    let (data, l) = unsafe { (i.as_ref().map_or(std::ptr::null_mut(), |i| i.indexer_data), l.as_ref()) };
     indexing(data, false, |_, s| {
         let Some(l) = l else { return false };
         let file = l.kind == CLAP_PRESET_DISCOVERY_LOCATION_FILE;
@@ -294,8 +297,10 @@ unsafe extern "C" fn declare_soundpack(_: *const clap_preset_discovery_indexer, 
     true
 }
 unsafe extern "C" fn indexer_extension(i: *const clap_preset_discovery_indexer, id: *const c_char) -> *const c_void {
-    // SAFETY: the indexer we made, its Indexing; the plugin's ID, or null.
-    let (d, id) = unsafe { (&*(*i).indexer_data.cast::<Indexing>(), (!id.is_null()).then(|| CStr::from_ptr(id))) };
+    // SAFETY: the indexer we made, its Indexing, or null; the plugin's ID, or null.
+    let Some(d) = (unsafe { i.as_ref().and_then(|i| i.indexer_data.cast::<Indexing>().as_ref()) }) else { return std::ptr::null() };
+    // SAFETY: as above.
+    let id = unsafe { (!id.is_null()).then(|| CStr::from_ptr(id)) };
     // oscairn.assets for library_root only (resolve and create need a plugin instance's host); not draft 1, whose resolve this has not.
     let asked = id.is_some_and(|id| [OSCAIRN_EXT_ASSETS, OSCAIRN_EXT_ASSETS_DRAFT_4, OSCAIRN_EXT_ASSETS_DRAFT_3, OSCAIRN_EXT_ASSETS_DRAFT_2].contains(&id));
     if asked && d.assets.is_some() {
@@ -317,8 +322,8 @@ unsafe extern "C" fn library_root(owner: *const c_void, library: *const c_char, 
     d.assets.is_some_and(|a| a.library_root.is_some_and(|f| unsafe { f(a.context, library, min, path, capacity) }))
 }
 unsafe extern "C" fn begin_preset(r: *const clap_preset_discovery_metadata_receiver, name: *const c_char, key: *const c_char) -> bool {
-    // SAFETY: the receiver we made.
-    let data = unsafe { (*r).receiver_data };
+    // SAFETY: the receiver we made, or null.
+    let data = unsafe { r.as_ref().map_or(std::ptr::null_mut(), |r| r.receiver_data) };
     indexing(data, false, |d, s| {
         s.finish(&d.plugins);
         if s.stopped {
@@ -345,8 +350,8 @@ unsafe extern "C" fn begin_preset(r: *const clap_preset_discovery_metadata_recei
     })
 }
 unsafe extern "C" fn add_plugin_id(r: *const clap_preset_discovery_metadata_receiver, id: *const clap_universal_plugin_id) {
-    // SAFETY: the receiver we made; the plugin's ID, or null.
-    let (data, id) = unsafe { ((*r).receiver_data, id.as_ref()) };
+    // SAFETY: the receiver we made, or null; the plugin's ID, or null.
+    let (data, id) = unsafe { (r.as_ref().map_or(std::ptr::null_mut(), |r| r.receiver_data), id.as_ref()) };
     indexing(data, (), |_, s| {
         let Some(id) = id.filter(|_| s.named.len() < 256) else { return };
         // Another format's plugin is not ours, yet the preset is named: it is not listed for all.
@@ -676,6 +681,28 @@ pub fn scan(roots: &[PathBuf], helper: &Path, timeout: Duration, canceled: Optio
 mod tests {
     use super::*;
     use crate::host::Table;
+    /// A plugin that passes the indexer, the receiver or their data back as null is refused, not followed.
+    #[test]
+    fn callbacks_refuse_null_pointers() {
+        // SAFETY: each takes null for every pointer.
+        unsafe {
+            assert!(!declare_filetype(std::ptr::null(), std::ptr::null()));
+            assert!(!declare_location(std::ptr::null(), std::ptr::null()));
+            assert!(indexer_extension(std::ptr::null(), std::ptr::null()).is_null());
+            assert!(!begin_preset(std::ptr::null(), std::ptr::null(), std::ptr::null()));
+            add_plugin_id(std::ptr::null(), std::ptr::null());
+        }
+        // SAFETY: zeros are a valid indexer and receiver, their data null.
+        let (i, r): (clap_preset_discovery_indexer, clap_preset_discovery_metadata_receiver) = unsafe { std::mem::zeroed() };
+        // SAFETY: as above.
+        unsafe {
+            assert!(!declare_filetype(&i, std::ptr::null()));
+            assert!(!declare_location(&i, std::ptr::null()));
+            assert!(indexer_extension(&i, std::ptr::null()).is_null());
+            assert!(!begin_preset(&r, std::ptr::null(), std::ptr::null()));
+            add_plugin_id(&r, std::ptr::null());
+        }
+    }
     fn sample() -> Scan {
         let preset = Preset { name: "Quiet".into(), kind: CLAP_PRESET_DISCOVERY_LOCATION_PLUGIN, location: String::new(), load_key: "quiet".into() };
         let plugin = Plugin {

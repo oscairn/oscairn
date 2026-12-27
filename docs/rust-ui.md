@@ -42,7 +42,7 @@ How (a) works:
   Rust and draw without X. While a JUCE screen is open it has the X cost as today.
 - **No setting switches it:** the Rust UI is the only one on a device (the default since 2026-11-25, the
   owner: "make rust the default now"; the profile's screen `"ui"` option and `OSCAIRN_UI` in the start
-  script's environment are gone, #285). Screens not yet ported still hand over to JUCE.
+  script's environment are gone, #285). Every screen is Rust now: the JUCE app, and the handover to it, went in #285.
 
 ### 2. Where it lives and how it builds
 
@@ -247,8 +247,8 @@ The resource section shows two meters, CPU over RAM:
   or `none`. The default is both on every device (the profile's `screens[].topBar` is no longer read for it), and the user
   chooses in Settings' Top bar page (Bar and percent, Bar, Percent, Hidden), which keeps it in the configuration folder's `top-bar.json`
   (beside `appearance.txt`; `OSCAIRN_CONFIG_HOME`, else `~/.config/Oscairn` or
-  `~/Library/Application Support/Oscairn`). While Settings is a JUCE screen, the Rust UI reads it
-  when it starts, which it does after every JUCE screen.
+  `~/Library/Application Support/Oscairn`). The page (`settings_look.rs` `TopBarPage`) writes the file
+  and the bar shows the choice at once.
 - **Fixed width:** the names' column, a bar column when either meter has a bar, a percent column
   when either has a percent; the percent is three fixed digit cells and the sign, so "1%" and
   "100%" take the same room whatever the font. The tests render all sixteen settings with 1%
@@ -1172,8 +1172,8 @@ the todo list, including window structure"); none of this is built:
 2. **Plugin editor windows**: a plugin's own GUI. The Rust UI opens it through `window.show` (#408); the
    JUCE Parts view that opened it (`showPluginWindow`) is deleted (#285).
 3. **The app with a window, tried**: not yet checked with a window: that the Rust window takes keyboard focus and shows
-   one Dock icon, that Cmd-Q reaches the quit question (the window system's own Quit may end the Rust UI without it, leaving
-   its engine running for the next launch), and the banner after an engine is given up.
+   one Dock icon, that Cmd-Q reaches the quit question (`macos.rs` hooks the app delegate's `applicationShouldTerminate:`
+   to ask it), and the banner after an engine is given up.
 4. **Native scaling verified** on a Retina and a non-Retina display, and a window moved between
    them (lib.rs sets `SLINT_SCALE_FACTOR` only from a profile's screen); not yet checked.
 5. **Resizable and responsive**: every Rust screen at small and large window sizes, and its least
@@ -1195,9 +1195,10 @@ the todo list, including window structure"); none of this is built:
     tried on a computer with the Rust UI as the interface.
 11. **Multiple monitors**: each window's place and size are kept in `windows.json` in the configuration folder
     (`places.rs`), and a window no display shows is brought back when it takes the focus. Not yet tried with two displays.
-12. **Screens still JUCE**: Recordings and the Plugins window (above), handed over. (The JUCE Groovebox was removed, #358.)
-13. **Quitting**: the Rust UI has no question about unsaved changes of its own; the JUCE window
-    asks it when the Rust window closes.
+12. **Screens still JUCE**: none; the JUCE app is deleted (#285). Recordings is the Rust Recorder app (`recorder.rs`,
+    #284); the Plugins window's folders to scan (above) have no Rust page yet. (The JUCE Groovebox was removed, #358.)
+13. **Quitting**: the Rust UI asks "Save changes before quitting?" itself, over Home's window (`shell.rs` `quit_requested`):
+    from Home's close box, and on macOS from the app's Quit.
 
 ## In a DAW
 
@@ -1212,8 +1213,9 @@ gives a DAW's main thread an `Editor` to make, put in a window, size, show, hide
   (`embed/win.rs`) and an X11 window on a connection of its own (`embed/x11.rs`).
 - **The end is waited for**: dropping the editor ends its thread and its connection (`Client::stop`) and takes the view out of the
   window. A plugin scan it began may run on, so the module stays loaded.
-- **Not there**: the clipboard, other pointer shapes, plugins' own `.slint` widgets (their check runs this program, which in a DAW
-  is the DAW; their fallbacks show), and Undo by a key, which is the DAW's.
+- **Not there**: the clipboard, other pointer shapes, and Undo by a key, which is the DAW's. Plugins' own `.slint` widgets are
+  checked by `oscairn-widget-check`, which ships beside the plugin's binary (the DAW is not this program, `embed.rs` `CHECKER`);
+  on Windows there is no checker yet, so their fallbacks show.
 - **Thin wrapper** (#954): the editor is `embedded` (profile flag), a single-Performance wrapper with no Home, App Switcher,
   Setlist, Recorder or device settings. The top bar has Back (when inside a sub-screen), Performance and Library shortcut icons,
   the title, and the More menu (Performance actions only, no Record/Capture). Escape on Library goes to Play; Escape on Play

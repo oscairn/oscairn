@@ -547,8 +547,8 @@ So Oscairn brings its own userland and leaves Roland's kernel, boot chain and ro
 they are: no flashing and no boot change. The bundle is a root filesystem tree, with no kernel,
 bootloader or device tree, unpacked in a directory on the unit (for example
 `/home/root/oscairn`) and entered with `chroot`. It holds glibc, libstdc++, ALSA's library,
-BusyBox and Oscairn: `oscairn-engine`, the app
-(`Oscairn`), the CLAP plugins in `/usr/lib/clap`, `oscairn-panel-holder`, `oscairn-panel-dump`
+BusyBox and Oscairn: `oscairn-engine`, the Rust UI
+(`oscairn-ui`) and the device's compositor (`oscairn-compositor`), the CLAP plugins in `/usr/lib/clap`, `oscairn-panel-holder`, `oscairn-panel-dump`
 and the panel map in `/usr/share/oscairn/panels`, `oscairn-engine-timing` and `cyclictest`, with the `fantom-07` profile built in; and, in
 its top folder beside `start-chroot.sh`, `oscairn-fantom-start` and `oscairn-fantom-stop`
 ([Starting Oscairn on the unit](#starting-oscairn-on-the-unit)).
@@ -666,31 +666,25 @@ its `/tmp`, which `stop-chroot.sh` unmounts):
    logged and the start goes on.
 5. It sets every CPU's `scaling_governor` to `performance`, recording what each had in
    `var/oscairn/run/governors` ([the engine's load](#with-rolands-app-stopped)).
-6. It starts **the app** on the display, as the instrument's normal start. The display is
-   Oscairn's own first ([The display](#the-display)): it stops Roland's Weston (`systemctl stop
-   weston.service`, when it is active) and starts the bundle's X server on `:0`, which a keeper
-   in the background starts again, with the app, if it ends; if it does not come up within 10
-   seconds, Weston is started again and the app goes on its Xwayland as before. Then
-   `/usr/bin/Oscairn --profile fantom-07 --plugins /usr/lib/clap` in the chroot, with
-   `DISPLAY=:0` and the locked-memory limit raised, its output in
-   `var/oscairn/log/oscairn-app.log`. The app starts its own engine with the profile's audio
-   device, keys, panel and input keys, and sends it the profile's control groups. It does so for
-   a profile with a screen (`OSCAIRN_HEADLESS=0` and `OSCAIRN_PROFILE` in
-   `etc/default/oscairn-engine`, written from the profile when the bundle is built). With
-   `--engine-only`, or for a profile without a screen, it starts **the engine alone** through
-   `oscairn-engine-run` with the profile's options from the same file (`hw:1,0`, six channels,
-   48 kHz, main on 0 and 1, 128 frames, the keys on `/dev/ttyGS0`, the panel and its map, the
-   profile's id for its control groups, WRITE, MENU and TEMPO on `gpio-keys`), its output in
-   `var/oscairn/log/oscairn-engine.log`: the startup Performance (`--startup-performance`) with
-   nothing on the screen, played by the keys and the panel, for measuring the engine alone and for
-   tests. Started for the Rust UI, the engine opens the Performance last open itself as it starts
+6. It starts **the engine alone** through `oscairn-engine-run`, with the profile's options from
+   `etc/default/oscairn-engine` (written from the profile when the bundle is built: `hw:1,0`, six
+   channels, 48 kHz, main on 0 and 1, 128 frames, the keys on `/dev/ttyGS0`, the panel and its map,
+   the profile's id for its control groups, WRITE, MENU and TEMPO on `gpio-keys`), its output in
+   `var/oscairn/log/oscairn-engine.log`, after clearing `var/oscairn/run/stopped` (below). Its
+   startup Performance (`--startup-performance`) is played by the keys and the panel. For a
+   profile with a screen (`OSCAIRN_HEADLESS=0` and `OSCAIRN_PROFILE` in the same file), and not
+   with `--engine-only`, it then starts **the Rust UI** on the display without X
+   ([The Rust UI](rust-ui.md)): it stops Roland's Weston (`systemctl stop weston.service`, when it
+   is active) and runs `/usr/bin/oscairn-ui --profile fantom-07 --socket /run/oscairn/engine.sock`
+   in the chroot, straight on the display (Slint's KMS backend) or, with `OSCAIRN_COMPOSITOR=1`, in
+   the device's compositor, its output in `var/oscairn/log/oscairn-ui.log`. A keeper in the
+   background starts the UI again when it ends, and gives up after a fourth end within a minute;
+   the engine plays on. The engine opens the Performance last open itself as it starts
    (`performance.reopen`, [control protocol](control-protocol.md)), its startup Performance playing
-   until then and staying when that one does not open. Either way it
-   clears `var/oscairn/run/stopped` first (below).
-7. It waits for the engine's control socket (the app's engine's is `engine-*.sock` in the
-   bundle's `/tmp/oscairn-0`; the engine alone's `run/oscairn/engine.sock`) and asks it for
-   `session.status` (`oscairn-control-request`), within 20 seconds for the engine alone and 40
-   for the app, and prints the answer, or the end of the log and an error.
+   until then and staying when that one does not open.
+7. It waits for the engine's control socket (`run/oscairn/engine.sock`) and asks it for
+   `session.status` (`oscairn-control-request`), within 20 seconds, and prints the answer, or the
+   end of the log and an error.
 
 Between Roland's app stopping and the engine opening `/dev/ttyGS0` nothing reads the keys' link,
 and Roland's sound engine queues what is not read; after a long gap on the unit it was left with

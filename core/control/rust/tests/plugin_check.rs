@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! oscairn-plugin-check, the tool, run on packages and on content, ported from core/control/tests/plugin_check_package.cpp
 //! and plugin_check_content.cpp. Package: an item-picker naming an undeclared type, a plugin without
-//! oscairn.item-choice/draft-1, and one that refuses set_item(NULL) are each refused, with the reason. Content: the sample
-//! fixture is silent until it has content; --state and --asset, --library and --sound, and --state-from (RFC 0043) pass or fail
-//! with the tool's own words.
+//! oscairn.item-choice/draft-1, one that refuses set_item(NULL), and an led naming a feed the plugin lacks are each refused,
+//! with the reason. Content: the sample fixture is silent until it has content; --state and --asset, --library and --sound, and
+//! --state-from (RFC 0043) pass or fail with the tool's own words.
 #![allow(clippy::unwrap_used, clippy::indexing_slicing, dead_code)] // the sample files are shared with other tests
 
 mod common;
@@ -49,6 +49,8 @@ struct Case {
     kind: &'static str,
     needle: &'static str,
     declare: bool,
+    /// The feed an led on a second page names; empty: no led.
+    feed: &'static str,
 }
 
 /// A format 4 package of the fixture whose layout has one item-picker; the type is declared by a library part if `declare`.
@@ -56,10 +58,14 @@ fn package(root: &Path, fixture: &Path, c: &Case) -> PathBuf {
     let (build, library) = (root.join(format!("{}-build", c.name)), root.join(format!("{}-library", c.name)));
     let file = fixture.file_name().unwrap().to_str().unwrap();
     put(&build.join(file), fs::read(fixture).unwrap());
+    let lights = match c.feed {
+        "" => String::new(),
+        feed => format!(r#",{{"id":"lights","title":"Lights","elements":[{{"element":"led","feed":"{feed}","place":{{"x":0,"y":0,"w":1,"h":1}}}}]}}"#),
+    };
     put(
         &build.join("Layouts/picker.json"),
         format!(
-            r#"{{"format":"oscairn.layout","version":1,"screen":{{"mode":"full","min":{{"width":1,"height":1}}}},"pages":[{{"id":"main","title":"Main","elements":[{{"element":"item-picker","id":"{}","type":"{}","label":"Model"}}]}}]}}"#,
+            r#"{{"format":"oscairn.layout","version":1,"screen":{{"mode":"full","min":{{"width":1,"height":1}}}},"pages":[{{"id":"main","title":"Main","elements":[{{"element":"item-picker","id":"{}","type":"{}","label":"Model"}}]}}{lights}]}}"#,
             c.picker, c.kind
         ),
     );
@@ -97,15 +103,21 @@ fn a_package_whose_item_picker_breaks_a_rule_is_refused() {
     let Some(fixture) = std::env::var_os("OSCAIRN_TEST_MEMORY").filter(|p| !p.is_empty()) else { return eprintln!("OSCAIRN_TEST_MEMORY not set: skipped") };
     let home = Home::new("check-package").unwrap();
     let cases = [
-        Case { name: "type", plugin: "org.kick.test.stepped", picker: "primary", kind: "org.example.undeclared.model", needle: "not declared by the package or its dependencies", declare: false },
-        Case { name: "extension", plugin: "org.kick.test.synth", picker: "primary", kind: "org.kick.test.model", needle: "does not answer oscairn.item-choice/draft-1", declare: true },
-        Case { name: "set-item", plugin: "org.kick.test.stepped", picker: "unknown", kind: "org.kick.test.model", needle: "set_item(NULL) for picker \"unknown\" was refused", declare: true },
+        Case { name: "type", plugin: "org.kick.test.stepped", picker: "primary", kind: "org.example.undeclared.model", needle: "not declared by the package or its dependencies", declare: false, feed: "" },
+        Case { name: "extension", plugin: "org.kick.test.synth", picker: "primary", kind: "org.kick.test.model", needle: "does not answer oscairn.item-choice/draft-1", declare: true, feed: "" },
+        Case { name: "set-item", plugin: "org.kick.test.stepped", picker: "unknown", kind: "org.kick.test.model", needle: "set_item(NULL) for picker \"unknown\" was refused", declare: true, feed: "" },
+        // RFC 0051: an led (or a widget's data) naming a feed the plugin does not declare.
+        Case { name: "feed", plugin: "org.kick.test.stepped", picker: "primary", kind: "org.kick.test.model", needle: "feed \"nowhere\" is not one of the plugin's oscairn.widget-data feeds", declare: true, feed: "nowhere" },
     ];
     for c in &cases {
         let archive = package(&home.0, Path::new(&fixture), c);
         let (ok, out) = run(&["--install", archive.to_str().unwrap(), "synth"]);
         assert!(!ok && out.contains("is valid") && out.contains(c.needle), "{} package is refused for {}\n{out}", c.name, c.needle);
     }
+    // A feed the stepped fixture declares passes.
+    let c = Case { name: "real-feed", plugin: "org.kick.test.stepped", picker: "primary", kind: "org.kick.test.model", needle: "", declare: true, feed: "curve" };
+    let (_, out) = run(&["--install", package(&home.0, Path::new(&fixture), &c).to_str().unwrap(), "synth"]);
+    assert!(out.contains("is valid") && !out.contains("widget-data feeds"), "a declared feed is taken\n{out}");
 }
 
 /// A sample pack of the one four-frame sample, named as the library names it.

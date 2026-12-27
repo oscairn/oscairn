@@ -385,6 +385,21 @@ pub struct Lane {
     pub name: &'static str,
 }
 
+/// A feed of `oscairn.widget-data` (RFC 0051): numbers the plugin derives from its parameters or state (an envelope's
+/// curve, a filter's response) that a layout widget names in its `data`. [`MainThread::feed_read`] answers it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Feed {
+    /// Its id, for [`MainThread::feed_read`] and [`Host::feed_changed`]; unique among the plugin's feeds.
+    pub id: u32,
+    /// The name a layout's `data` gives: at most 63 bytes, unique among the plugin's feeds.
+    pub name: &'static str,
+    /// The most numbers it has, 1 to 4,096; the plugin's feeds hold at most 16,384 together.
+    pub max_length: u32,
+    /// The numbers change with the plugin's own state, not only its parameters: the host reads them again only after
+    /// [`Host::feed_changed`].
+    pub follows_state: bool,
+}
+
 /// What a [`Block::param_target`] does to its target.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TargetMode {
@@ -791,6 +806,15 @@ impl Host {
                 .collect()
         }
     }
+    /// [thread-safe] Tells the host that feed `id`'s numbers changed ([`Feed::follows_state`]), so a widget showing it
+    /// reads it again. A flag in the host: allocates nothing and waits for nothing, so the audio thread may call it.
+    pub fn feed_changed(&self, id: u32) {
+        let changed = self.extension::<sys::oscairn_host_widget_data>(sys::OSCAIRN_EXT_WIDGET_DATA).and_then(|e| e.feed_changed);
+        if let Some(f) = changed {
+            // SAFETY: the host's table; feed_changed is for any thread (widget-data.h).
+            unsafe { f(self.0, id) }
+        }
+    }
     /// The host's own table, for an extension this has no method for (`sys` and `clap_sys` have their types).
     pub fn as_ptr(&self) -> *const clap_sys::host::clap_host {
         self.0
@@ -924,6 +948,13 @@ pub trait MainThread: Send + Sync {
     fn item(&self, _picker: &str) -> Option<(String, String)> {
         None
     }
+    /// Writes feed `id`'s current numbers ([`Plugin::FEEDS`]) to the start of `out` and returns how many; `out` is
+    /// never longer than the feed's `max_length`, and what is past the returned count is ignored. Quick and
+    /// allocation-free: it may run beside a block, so numbers the audio thread makes come by atomics or a buffer it
+    /// never waits on. 0 for an id that is not a feed.
+    fn feed_read(&self, _id: u32, _out: &mut [f32]) -> usize {
+        0
+    }
 }
 
 /// A sound context's parameter value, as the host prepares one and reads it back.
@@ -1007,6 +1038,9 @@ pub trait Plugin: Sized + Send + 'static {
     const HARMONY_EVENTS: bool = false;
     /// The output lanes of `oscairn.param-target`, sent on with [`Block::param_target`].
     const LANES: &'static [Lane] = &[];
+    /// The feeds of `oscairn.widget-data` (RFC 0051), at most 16, answered by [`Plugin::main_thread`]'s
+    /// [`MainThread::feed_read`]. Empty: the extension is not offered.
+    const FEEDS: &'static [Feed] = &[];
     /// The editor's pages and tabs in order (`oscairn.ui`): at most 16 pages of 16 tabs. [`Param::tab`] puts a
     /// parameter on one. Empty: they come from the module paths.
     const TABS: &'static [Tab] = &[];

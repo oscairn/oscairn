@@ -592,6 +592,38 @@ fn collect_pickers(value: &Value, out: &mut Vec<Picker>) {
         _ => {}
     }
 }
+/// The feeds a valid layout names: each widget's `data` and each led's `feed`.
+fn collect_feeds(value: &Value, out: &mut Vec<String>) {
+    match value {
+        Value::Object(members) => {
+            match value.member("element") {
+                Some(Value::String(e)) if e == "widget" => {
+                    if let Some(Value::Array(data)) = value.member("data") {
+                        out.extend(data.iter().filter_map(|d| if let Value::String(d) = d { Some(d.clone()) } else { None }));
+                    }
+                }
+                Some(Value::String(e)) if e == "led" => {
+                    if let Some(Value::String(feed)) = value.member("feed") {
+                        out.push(feed.clone());
+                    }
+                }
+                _ => {}
+            }
+            members.iter().for_each(|(_, v)| collect_feeds(v, out));
+        }
+        Value::Array(items) => items.iter().for_each(|v| collect_feeds(v, out)),
+        _ => {}
+    }
+}
+fn feeds_in(text: &[u8]) -> Vec<String> {
+    let mut out = Vec::new();
+    if json::preflight(text, 40).is_none() {
+        if let Some(doc) = json::parse(text) {
+            collect_feeds(&doc, &mut out);
+        }
+    }
+    out
+}
 fn pickers_in(text: &[u8]) -> Vec<Picker> {
     let mut out = Vec::new();
     if json::preflight(text, 40).is_none() {
@@ -696,6 +728,7 @@ fn layout_check(parameters: &[oscairn_layout::Param], build: &Path, id: &str, de
     files.sort();
     let mut seen: BTreeMap<String, String> = BTreeMap::new();
     let mut pickers = Vec::new();
+    let mut named_feeds: Vec<(String, String)> = Vec::new(); // (file, feed)
     for file in &files {
         let body = read(Path::new(file));
         // Each layout file is an alternative screen-size layout for this plugin (e.g. organ.json and organ-compact.json), so
@@ -705,6 +738,7 @@ fn layout_check(parameters: &[oscairn_layout::Param], build: &Path, id: &str, de
         if !problem.is_empty() {
             continue;
         }
+        named_feeds.extend(feeds_in(&body).into_iter().map(|f| (file.clone(), f)));
         let found = pickers_in(&body);
         for picker in &found {
             match seen.get(&picker.id) {
@@ -729,10 +763,9 @@ fn layout_check(parameters: &[oscairn_layout::Param], build: &Path, id: &str, de
             widget_check(Path::new(file));
         }
     }
-    if pickers.is_empty() {
+    if pickers.is_empty() && named_feeds.is_empty() {
         return Ok(());
     }
-    // RFC 0052: a picker needs draft 1, and NULL must select its built-in without a refusal.
     let loaded;
     let choice = match host {
         Some(h) => h,
@@ -741,6 +774,16 @@ fn layout_check(parameters: &[oscairn_layout::Param], build: &Path, id: &str, de
             &loaded
         }
     };
+    // RFC 0051: a widget's `data` and an led's `feed` name feeds the plugin declares in oscairn.widget-data/draft-1.
+    for (file, feed) in &named_feeds {
+        if choice.widget_feed(feed, None).is_none() {
+            check(false, &format!("layout {file}: feed \"{feed}\" is not one of the plugin's oscairn.widget-data feeds"));
+        }
+    }
+    if pickers.is_empty() {
+        return Ok(());
+    }
+    // RFC 0052: a picker needs draft 1, and NULL must select its built-in without a refusal.
     let item_choice = choice.has_item_choice();
     let b = build.display();
     check(item_choice, &format!("layout {b}{}", if item_choice { " answers oscairn.item-choice/draft-1" } else { " has an item-picker but does not answer oscairn.item-choice/draft-1" }));

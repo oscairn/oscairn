@@ -127,6 +127,9 @@ bindings vendored in `core/clap-host/rust/vendor` (clap-sys 0.5.0 and oscairn-cl
     `Report`;
   - `ITEM_CHOICE`: `oscairn.item-choice`, answered by the object `main_thread()` returns; `Host::items` lists the
     installed library items;
+  - `FEEDS`: `oscairn.widget-data`'s feeds for layout widgets, read by the object `main_thread()` returns
+    (`MainThread::feed_read`); `Host::feed_changed` tells the host a feed that follows the state changed, from any
+    thread;
   - `SOUND_CONTEXTS`: `oscairn.sound-contexts`, with `PRESET_CONTEXTS` for sounds prepared from presets, and with
     `SOUND_SNAPSHOTS` `oscairn.sound-snapshots` (`RING_OUT` and `SAVES_SOUNDS` for its optional parts). The
     `contexts` module has the slots, the queue of selections and the pins that keep a sound while a voice of it

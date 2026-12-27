@@ -238,6 +238,8 @@ struct Asked {
     callback: std::sync::atomic::AtomicBool,
     rescan: std::sync::atomic::AtomicU32,
     dirty: std::sync::atomic::AtomicBool,
+    /// The last feed id the plugin said changed, plus one (0: none).
+    feed: std::sync::atomic::AtomicU64,
 }
 
 fn asked<'a>(h: *const clap_host) -> &'a Asked {
@@ -256,6 +258,11 @@ unsafe extern "C" fn host_dirty(h: *const clap_host) {
     asked(h).dirty.store(true, std::sync::atomic::Ordering::Relaxed);
 }
 static HOST_STATE: clap_host_state = clap_host_state { mark_dirty: Some(host_dirty) };
+
+unsafe extern "C" fn host_feed_changed(h: *const clap_host, id: u32) {
+    asked(h).feed.store(u64::from(id) + 1, std::sync::atomic::Ordering::Relaxed);
+}
+static HOST_WIDGET_DATA: crate::sys::oscairn_host_widget_data = crate::sys::oscairn_host_widget_data { feed_changed: Some(host_feed_changed) };
 
 unsafe extern "C" fn host_query(_: *const clap_host, name: *const c_char, id: *mut u16) -> bool {
     use crate::sys::ids::*;
@@ -277,6 +284,7 @@ unsafe extern "C" fn host_extension(_: *const clap_host, id: *const c_char) -> *
         id if id == CLAP_EXT_PARAMS => std::ptr::from_ref(&HOST_PARAMS).cast(),
         id if id == CLAP_EXT_STATE => std::ptr::from_ref(&HOST_STATE).cast(),
         id if id == CLAP_EXT_EVENT_REGISTRY => std::ptr::from_ref(&HOST_REGISTRY).cast(),
+        id if id.to_bytes_with_nul() == crate::sys::OSCAIRN_EXT_WIDGET_DATA => std::ptr::from_ref(&HOST_WIDGET_DATA).cast(),
         _ => null(),
     }
 }
@@ -359,6 +367,12 @@ impl Harness {
     /// Whether the plugin marked its state changed since the last call.
     pub fn marked_dirty(&mut self) -> bool {
         self.asked.dirty.swap(false, std::sync::atomic::Ordering::Relaxed)
+    }
+
+    /// The last feed the plugin said changed ([`crate::Host::feed_changed`]) since the last call.
+    pub fn feed_changed(&mut self) -> Option<u32> {
+        let last = self.asked.feed.swap(0, std::sync::atomic::Ordering::Relaxed);
+        (last != 0).then(|| (last - 1) as u32)
     }
 
     /// What the last block sent out, in order, its NOTE_ENDs aside ([`Harness::process`] returns those).

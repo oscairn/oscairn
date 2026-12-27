@@ -523,6 +523,10 @@ the JSON path and the problem, when:
 - a `place` is not whole cells, has a `w` or `h` below one, or does not fit `screen.grid`;
 - a `visible` rule names a table (or selection) the page lacks, or a row the table does not have.
 
+A valid file is refused, too, when a `widget`'s `data` or an `led`'s `feed` names a feed the plugin does not declare in
+`oscairn.widget-data/draft-1` (`feed "<name>" is not one of the plugin's oscairn.widget-data feeds`): the check loads the
+plugin and asks for each name.
+
 Each `widget` of a valid file is then compiled and tried by the widget check, the UI's own runtime run as
 `oscairn-ui --check-widgets <layout file>` in a child process (5 s for each widget file, 256 MiB of memory,
 its stderr kept). It refuses, with a `FAIL:` naming the layout file, the element's JSON path, the widget file and the

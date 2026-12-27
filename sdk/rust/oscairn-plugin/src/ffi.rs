@@ -786,6 +786,8 @@ impl<P: Plugin> Tables<P> {
     };
     const ITEM_CHOICE: sys::oscairn_plugin_item_choice =
         sys::oscairn_plugin_item_choice { set_item: Some(item_choice_set::<P>), get_item: Some(item_choice_get::<P>) };
+    const WIDGET_DATA: sys::oscairn_plugin_widget_data =
+        sys::oscairn_plugin_widget_data { feed_count: Some(feed_count::<P>), feed: Some(feed_info::<P>), feed_read: Some(feed_read::<P>) };
     const PRESET_LOAD: clap_plugin_preset_load = clap_plugin_preset_load { from_location: Some(preset_load::<P>) };
     const PORT_ACTIVATION: clap_plugin_audio_ports_activation =
         clap_plugin_audio_ports_activation { can_activate_while_processing: Some(ports_while_processing), set_active: Some(ports_set_active::<P>) };
@@ -850,6 +852,7 @@ unsafe extern "C" fn get_extension<P: Plugin>(_: *const clap_plugin, id: *const 
         _ if P::PRESET_LOAD && (is(CLAP_EXT_PRESET_LOAD) || is(CLAP_EXT_PRESET_LOAD_COMPAT)) => ptr(&Tables::<P>::PRESET_LOAD),
         _ if P::PORT_ACTIVATION && (is(CLAP_EXT_AUDIO_PORTS_ACTIVATION) || is(CLAP_EXT_AUDIO_PORTS_ACTIVATION_COMPAT)) => ptr(&Tables::<P>::PORT_ACTIVATION),
         x if P::ITEM_CHOICE && x == sys::OSCAIRN_EXT_ITEM_CHOICE => ptr(&Tables::<P>::ITEM_CHOICE),
+        x if !P::FEEDS.is_empty() && x == sys::OSCAIRN_EXT_WIDGET_DATA => ptr(&Tables::<P>::WIDGET_DATA),
         x if !P::LANES.is_empty() && x == sys::OSCAIRN_EXT_PARAM_TARGET_LANES => ptr(&Tables::<P>::LANES),
         x if P::SOUND_CONTEXTS && x == sys::OSCAIRN_EXT_SOUND_CONTEXTS => ptr(&Tables::<P>::SOUND_CONTEXTS),
         x if P::SOUND_CONTEXTS && P::SOUND_SNAPSHOTS && x == sys::OSCAIRN_EXT_SOUND_SNAPSHOTS => ptr(&Tables::<P>::SOUND_SNAPSHOTS),
@@ -1253,6 +1256,33 @@ unsafe extern "C" fn item_choice_get<P: Plugin>(p: *const clap_plugin, picker: *
     // SAFETY: the host's two buffers of 65 chars (assets.h).
     let (id, sha256) = unsafe { (std::slice::from_raw_parts_mut(id, 65), std::slice::from_raw_parts_mut(sha256, 65)) };
     copy(&item, id) && copy(&hash, sha256)
+}
+
+unsafe extern "C" fn feed_count<P: Plugin>(_: *const clap_plugin) -> u32 {
+    (P::FEEDS.len() as u32).min(sys::OSCAIRN_WIDGET_DATA_MAX_FEEDS)
+}
+
+unsafe extern "C" fn feed_info<P: Plugin>(_: *const clap_plugin, index: u32, out: *mut sys::oscairn_feed_info) -> bool {
+    let feeds = &P::FEEDS[..P::FEEDS.len().min(sys::OSCAIRN_WIDGET_DATA_MAX_FEEDS as usize)];
+    let info = feeds.get(index as usize).and_then(|f| {
+        let follows =
+            if f.follows_state { sys::oscairn_feed_follows::OSCAIRN_FEED_FOLLOWS_STATE } else { sys::oscairn_feed_follows::OSCAIRN_FEED_FOLLOWS_PARAMETERS };
+        let mut raw = sys::oscairn_feed_info { id: f.id, name: [0; 64], max_length: f.max_length, follows };
+        copy(f.name, &mut raw.name).then_some(raw) // a name cut short would name another feed
+    });
+    // SAFETY: the host's out structure, when given.
+    unsafe { put(out, info) }
+}
+
+unsafe extern "C" fn feed_read<P: Plugin>(p: *const clap_plugin, id: u32, out: *mut f32, capacity: u32) -> u32 {
+    let Some(feed) = P::FEEDS.iter().take(sys::OSCAIRN_WIDGET_DATA_MAX_FEEDS as usize).find(|f| f.id == id) else { return 0 };
+    if out.is_null() || p.is_null() {
+        return 0;
+    }
+    let n = capacity.min(feed.max_length).min(sys::OSCAIRN_WIDGET_DATA_MAX_LENGTH) as usize;
+    // SAFETY: as init; the host's buffer holds `capacity` floats, and n is at most that.
+    let (s, out) = unsafe { (Instance::<P>::of(p), std::slice::from_raw_parts_mut(out, n)) };
+    s.guarded(0, || s.main_object().map_or(0, |m| m.feed_read(id, out).min(n))) as u32
 }
 
 // Told on the main thread while inactive, or on the audio thread between blocks.

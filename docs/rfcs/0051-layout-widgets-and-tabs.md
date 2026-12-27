@@ -35,8 +35,8 @@ Checked when built and tested; the sections below say how.
       runs it on Windows too, where the check limits its own memory by a Job Object
 - [ ] 6. Plugin-computed data for widgets: the `oscairn.widget-data` extension (draft) and its plumbing through
       workers; live positions through RFC 0048's UI channel (#626). Built: the extension, read in process and from a
-      worker, `widgets.data` in both control layers, and the widgets' `data`
-      ([As built](#data-from-the-plugin)). Left: live positions, which wait for the UI channel (#394)
+      worker, `widgets.data` in both control layers, the widgets' `data`, the Rust SDK's `FEEDS`, and the plugin
+      check refusing a `data` that names no feed ([As built](#data-from-the-plugin)). Left: live positions, which wait for the UI channel (#394)
 - [ ] 7. The same widgets in the DAW plugin and in a plugin's own desktop window (#627). Built: the runtime for several
       windows in one process and the loader for a process that is not Oscairn's
       ([The DAW plugin and desktop windows](#the-daw-plugin-and-desktop-windows)), tested headless
@@ -505,6 +505,9 @@ the plugin's and the widget's agreement; the host does not interpret them.
   page asks for what its drawn widgets name, one request at a time, 34 ms after an answer that brought new numbers and
   up to 250 ms after ones that did not; a value that moves makes it 34 ms again. It asks nothing when its page is not
   shown.
+- The Rust SDK offers the extension for a plugin with `FEEDS`, answers reads with `MainThread::feed_read` (a slice no
+  longer than the host's buffer and the feed's length) and has `Host::feed_changed`. `oscairn-plugin-check` refuses a
+  layout whose widget `data` or `led` `feed` names a feed the plugin does not declare.
 
 ### Input without touch
 

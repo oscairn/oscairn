@@ -99,6 +99,7 @@ for i in 64: Rectangle {
 - A feed holds up to 4,096 numbers and a widget at most about 1,000 elements, so a repeater over the feed itself
   (`for v in root.data[0]`) is refused by the check. Count to what you draw (`for i in 64`) and index the feed.
 - The check gives every feed 4,096 changing numbers, so a widget too slow with its feeds full is refused.
+- `oscairn-plugin-check` refuses a layout whose `data` names a feed the plugin does not declare.
 
 Positions that move with the sound (a voice's place on its envelope, a playhead) are not feeds; the channel for them
 ([RFC 0048](rfcs/0048-plugin-sdk.md#2-the-ui-to-dsp-channel)) is not built yet (#394). `waiting` above is the

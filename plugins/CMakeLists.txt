@@ -89,6 +89,33 @@ if(NOT CMAKE_CROSSCOMPILING)
     set_tests_properties(basic-synth-cargo PROPERTIES TIMEOUT 300)
 endif()
 
+# Modular, in Rust (modular/rust, #451): built and tested against the C++ it replaces, not installed, as the C++ was
+# not (it moves to a repository of its own, #441).
+set(modular_dir "${CMAKE_BINARY_DIR}/modular-cargo")
+set(modular_cmds)
+set(modular_libs)
+foreach(triple IN LISTS _sp_triples)
+    list(APPEND modular_cmds COMMAND ${builtin_cargo} build --release --locked --offline
+        --target ${triple} --target-dir "${modular_dir}")
+    list(APPEND modular_libs "${modular_dir}/${triple}/release/${CMAKE_SHARED_LIBRARY_PREFIX}oscairn_modular${CMAKE_SHARED_LIBRARY_SUFFIX}")
+endforeach()
+set(modular_clap "${CMAKE_CURRENT_BINARY_DIR}/oscairn-modular.clap")
+list(LENGTH modular_libs modular_architectures)
+if(modular_architectures GREATER 1)
+    list(APPEND modular_cmds COMMAND lipo -create ${modular_libs} -output "${modular_clap}")
+else()
+    list(APPEND modular_cmds COMMAND ${CMAKE_COMMAND} -E copy_if_different ${modular_libs} "${modular_clap}")
+endif()
+add_custom_target(oscairn_modular_build ALL ${modular_cmds} BYPRODUCTS "${modular_clap}"
+    WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/modular/rust" COMMENT "cargo build Modular (${_sp_triples})" VERBATIM)
+if(NOT CMAKE_CROSSCOMPILING)
+    list(GET _sp_triples 0 modular_triple)
+    add_test(NAME modular-cargo COMMAND ${builtin_cargo} test --release --locked --offline
+        --target ${modular_triple} --target-dir "${modular_dir}"
+        WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/modular/rust")
+    set_tests_properties(modular-cargo PROPERTIES TIMEOUT 300)
+endif()
+
 # The LFO: a modulator that sends on a param-target lane (RFC 0002), in Rust (lfo/rust, #452).
 set(lfo_dir "${CMAKE_BINARY_DIR}/lfo-cargo")
 set(lfo_cmds)

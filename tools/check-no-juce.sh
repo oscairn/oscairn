@@ -1,7 +1,8 @@
 #!/bin/sh
 # Fails, printing each file:line, when anything the build uses has JUCE: an #include naming juce
 # or juce:: in a source file, or juce outside a comment in a CMake file.
-# plugins/modular is only kept until it is in its own repository (#441); no build adds it.
+# plugins/modular is only kept until it is in its own repository (#441); no build adds its C++, which is kept as the
+# reference the Rust port's tests are recorded from (modular/rust/tests/record.sh, #451).
 set -eu
 
 cd "$(dirname "$0")/.."

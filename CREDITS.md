@@ -44,7 +44,7 @@ authoritative.
   AGPL-3.0-or-later. The engine, module library and patch code of Oscairn Modular are imported
   unchanged with their history from his KICK firmware fork. The plugin is moving to a repository
   of its own ([#441](https://github.com/oscairn/oscairn/issues/441)); until then its source is in
-  [plugins/modular](plugins/modular/README.md), and Oscairn does not build it.
+  [plugins/modular](plugins/modular/README.md). Oscairn builds and tests its Rust port there but does not install it.
 - **Pad layouts:** the C++ control layer's in-key pad fills (rows continuing, up a fourth or up a third), gone with it,
   followed chillbeast's `PadLayout` in the same fork (`kick_pad_layout.h`, AGPL-3.0-or-later); the scales
   (`PAD_SCALES`, [core/control/rust/src/session/parts.rs](core/control/rust/src/session/parts.rs)) come from that file. The per-pad note, channel, velocity and pressure settings

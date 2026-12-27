@@ -1,0 +1,214 @@
+descriptor "org.oscairn.modular"
+descriptor "Oscairn Modular"
+descriptor "Oscairn"
+descriptor "https://github.com/oscairn/oscairn"
+descriptor ""
+descriptor ""
+descriptor "A patchable modular synth by chillbeast"
+feature "instrument"
+feature "synthesizer"
+feature "stereo"
+audio ports input=true 0
+audio ports input=false 1
+  id=0 "Output" flags=1 channels=2 "stereo"
+note ports input=true 1
+  id=0 3/1 "Notes"
+note ports input=false 0
+params 10
+  0 0 flags=20 "" "Macro 1" 0.0..1.0 0.0 now 0.0
+  1 1 flags=20 "" "Macro 2" 0.0..1.0 0.0 now 0.0
+  2 2 flags=20 "" "Macro 3" 0.0..1.0 0.0 now 0.0
+  3 3 flags=20 "" "Macro 4" 0.0..1.0 0.0 now 0.0
+  4 4 flags=20 "" "Macro 5" 0.0..1.0 0.0 now 0.0
+  5 5 flags=20 "" "Macro 6" 0.0..1.0 0.0 now 0.0
+  6 6 flags=20 "" "Macro 7" 0.0..1.0 0.0 now 0.0
+  7 7 flags=20 "" "Macro 8" 0.0..1.0 0.0 now 0.0
+  8 8 flags=20 "" "Level" 0.0..1.0 0.699999988079071 now 0.699999988079071
+  9 100 flags=1 "" "Preset" 0.0..21.0 0.0 now 0.0
+  10 none
+text 0 0.00 -0.00 0.00 0.01 0.12 0.50 0.70 1.00 1.50 2.50 14.00 21.00 21.60 -1.00 1000000000.00 refused refused
+value 0 refused refused refused refused refused 0.0 1.0 0.5 0.25 refused refused refused 0.1 0.5 refused refused refused
+text 1 0.00 -0.00 0.00 0.01 0.12 0.50 0.70 1.00 1.50 2.50 14.00 21.00 21.60 -1.00 1000000000.00 refused refused
+value 1 refused refused refused refused refused 0.0 1.0 0.5 0.25 refused refused refused 0.1 0.5 refused refused refused
+text 2 0.00 -0.00 0.00 0.01 0.12 0.50 0.70 1.00 1.50 2.50 14.00 21.00 21.60 -1.00 1000000000.00 refused refused
+value 2 refused refused refused refused refused 0.0 1.0 0.5 0.25 refused refused refused 0.1 0.5 refused refused refused
+text 3 0.00 -0.00 0.00 0.01 0.12 0.50 0.70 1.00 1.50 2.50 14.00 21.00 21.60 -1.00 1000000000.00 refused refused
+value 3 refused refused refused refused refused 0.0 1.0 0.5 0.25 refused refused refused 0.1 0.5 refused refused refused
+text 4 0.00 -0.00 0.00 0.01 0.12 0.50 0.70 1.00 1.50 2.50 14.00 21.00 21.60 -1.00 1000000000.00 refused refused
+value 4 refused refused refused refused refused 0.0 1.0 0.5 0.25 refused refused refused 0.1 0.5 refused refused refused
+text 5 0.00 -0.00 0.00 0.01 0.12 0.50 0.70 1.00 1.50 2.50 14.00 21.00 21.60 -1.00 1000000000.00 refused refused
+value 5 refused refused refused refused refused 0.0 1.0 0.5 0.25 refused refused refused 0.1 0.5 refused refused refused
+text 6 0.00 -0.00 0.00 0.01 0.12 0.50 0.70 1.00 1.50 2.50 14.00 21.00 21.60 -1.00 1000000000.00 refused refused
+value 6 refused refused refused refused refused 0.0 1.0 0.5 0.25 refused refused refused 0.1 0.5 refused refused refused
+text 7 0.00 -0.00 0.00 0.01 0.12 0.50 0.70 1.00 1.50 2.50 14.00 21.00 21.60 -1.00 1000000000.00 refused refused
+value 7 refused refused refused refused refused 0.0 1.0 0.5 0.25 refused refused refused 0.1 0.5 refused refused refused
+text 8 0.00 -0.00 0.00 0.01 0.12 0.50 0.70 1.00 1.50 2.50 14.00 21.00 21.60 -1.00 1000000000.00 refused refused
+value 8 refused refused refused refused refused 0.0 1.0 0.5 0.25 refused refused refused 0.1 0.5 refused refused refused
+text 100 Init Init Init Init Init Basic Poly Basic Poly Basic Poly Pluck String FM Bell Metal Bell Drone Drone Init Drone refused refused
+value 100 0.0 21.0 refused 20.0 refused refused refused refused refused refused refused refused refused refused refused refused refused
+text 9 refused refused refused refused refused refused refused refused refused refused refused refused refused refused refused refused refused
+value 9 refused refused refused refused refused refused refused refused refused refused refused refused refused refused refused refused refused
+text 99 refused refused refused refused refused refused refused refused refused refused refused refused refused refused refused refused refused
+value 99 refused refused refused refused refused refused refused refused refused refused refused refused refused refused refused refused refused
+text 101 refused refused refused refused refused refused refused refused refused refused refused refused refused refused refused refused refused
+value 101 refused refused refused refused refused refused refused refused refused refused refused refused refused refused refused refused refused
+text 4294967295 refused refused refused refused refused refused refused refused refused refused refused refused refused refused refused refused refused
+value 4294967295 refused refused refused refused refused refused refused refused refused refused refused refused refused refused refused refused refused
+state "empty" false 0.25 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.699999988079071 5.0 c5cccf5e6e834857
+state "header only" false 0.25 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.699999988079071 5.0 c5cccf5e6e834857
+state "its own" true 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.699999988079071 0.0 61f5b2ab8efd1ea6
+state "cut short" false 0.25 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.699999988079071 5.0 c5cccf5e6e834857
+state "crlf" true 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.699999988079071 0.0 61f5b2ab8efd1ea6
+state "nan value" false 0.25 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.699999988079071 5.0 c5cccf5e6e834857
+state "value past 1" false 0.25 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.699999988079071 5.0 c5cccf5e6e834857
+state "preset past end" true 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.5 21.0 0c53bf3cac77248c
+state "eleven numbers" false 0.25 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.699999988079071 5.0 c5cccf5e6e834857
+state "not a patch" false 0.25 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.699999988079071 5.0 c5cccf5e6e834857
+state "bad xml" false 0.25 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.699999988079071 5.0 c5cccf5e6e834857
+state "deep" true 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.5 3.0 c3e3f83de2627590
+state "binary" false 0.25 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.699999988079071 5.0 c5cccf5e6e834857
+state "too large" false 0.25 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.699999988079071 5.0 c5cccf5e6e834857
+run 0 dec17aef150d4f05 loaded=- state 1865 5c206add36d387a9
+run 1 601229eb7ff60192 loaded=- state 1412 895534861aa2af3c
+run 2 9d5c4d67ca4fc40e loaded=- state 1136 ee5ef42e010bcb1d
+run 3 643179f435b5f331 loaded=- state 1019 a61bb0143386bd46
+run 4 6ec6bb6c292c9829 loaded=- state 1686 de5b3c7d5e3a1fbb
+run 5 c000783d3fa5c82c loaded=- state 1389 cf468cea61df83c6
+run 6 64f336a6099a0ff6 loaded=- state 1365 9565c1cdb54c0f9b
+run 7 9c8743a893a2e927 loaded=- state 1478 2928ac05a25dd671
+run 8 5ffdebbf61d437b5 loaded=- state 1226 4efd0a6509197035
+run 9 0b9a7d0124f8c26e loaded=- state 1226 5ee0b95310816804
+run 10 bf156b4587dda9c2 loaded=- state 1127 a58618735a0d2ce9
+run 11 65c79172c3cacdae loaded=- state 1487 84437b30bf0eaaf5
+run 12 308cfee34838b506 loaded=- state 968 e0071963a2859448
+run 13 343228a1f7270b68 loaded=- state 1136 28c10a8e301a18a8
+run 14 113d0bd7f292dbc4 loaded=- state 1365 6f67bbefbc1dc228
+run 15 78a5d267652f483d loaded=- state 1405 f7601f64fad847fd
+run 16 a918cd7f4bb62ef9 loaded=- state 1360 3b592cc2b0b2a4f6
+run 17 2d293f66dea6d63d loaded=- state 1226 8273ef602c4b79bd
+run 18 079fadaebf79e828 loaded=- state 784 d3fc61749d879343
+run 19 d22ed8c55147944a loaded=- state 1136 2fb95c304b783d4a
+run 20 f971a35c308a40cc loaded=- state 1127 05cd2534b8928ece
+run 21 57793e2bef7e04de loaded=- state 1136 92a13c3d3ff3bf38
+run 22 b14c839b01ee5595 loaded=- state 1719 ba171b666a9a6393
+run 23 48f23b811dc8b2e7 loaded=- state 1719 efbe0a6294b6ebfd
+run 24 cce01c05955a4596 loaded=- state 1389 44ebf829f49ac8e5
+run 25 10ed03b0668fa50f loaded=- state 1360 6d1e3d15ea11481a
+run 26 d87671c9a451a397 loaded=- state 1686 92d51dd5b9bdd72e
+run 27 8091bc49edaf3e23 loaded=- state 1226 f0e5566c6c15ad96
+run 28 ff1fae016466e907 loaded=- state 1865 472ea43acf2f77c0
+run 29 42be99b3a336098a loaded=- state 1365 816e51fab24a8244
+run 30 72399bbaa9ab70e0 loaded=- state 1447 a7cc2179c888ce2a
+run 31 2d0af3475fff6dbf loaded=- state 1183 cf0006cfb00fdf75
+run 32 9c9e127a8c97e076 loaded=- state 1226 829172821a6d8baa
+run 33 dee39dbabda653bf loaded=- state 1865 26e766485612b90b
+run 34 eb636ffe5e5b8ae4 loaded=- state 1019 91621c5754153b53
+run 35 91b9ea4ccd31668c loaded=- state 1447 bf8a867815d9c864
+run 36 8ae3eacf0f816c8c loaded=- state 1487 21e1dcd4ec912b5c
+run 37 8682b37c17eccb87 loaded=- state 1365 9f35fc6bcb4f27f2
+run 38 102c7936b4010a4e loaded=- state 1412 8ae3ecc10b0def08
+run 39 2fb0d936db273584 loaded=- state 1360 3e5d69186393207f
+run 40 fed2c017a3bf042d loaded=- state 1447 b6180fc3d57b5957
+run 41 e25f11076cf45b4c loaded=- state 784 f3bca1db3a32f0f0
+run 42 fb9342cff0c7943f loaded=- state 1019 a3c22ea42605b8a7
+run 43 9861419e50d67b2e loaded=- state 1686 f104270c541c2d6a
+run 44 2278c315516378f9 loaded=true state 1478 361d6d8147b58c8c
+run 45 9809e00f4f20ad74 loaded=true state 1686 7ccdc84c5866daf1
+run 46 8519ac48527cd09d loaded=false state 1226 1d0afb8c15a542fe
+run 47 9fdc04bbf30a4b40 loaded=false state 1348 048da0eb2b3f5c3c
+run 48 769a949ef91c02d6 loaded=true state 1348 893dce719efe7d54
+run 49 3ed8e7974795850c loaded=true state 1418 7a70e490629e610d
+run 50 79d528bee0ee45b6 loaded=true state 1487 9b3ea139891bce23
+run 51 2a363b117a51d3e3 loaded=true state 1019 d8c5a3d6075236e9
+run 52 0ca7e2ea2db4d822 loaded=true state 1865 e99e231430f2d28f
+run 53 1917783c296e15a2 loaded=true state 1418 b7cfa5502cf0573c
+run 54 0373d767648bf3b2 loaded=true state 1127 1389393282069152
+run 55 ec4bb5a78299f878 loaded=true state 1418 e6a6ae828bd48f39
+run 56 ae71470c0fd39b93 loaded=false state 1360 3781b7b8f25f23da
+run 57 7d8325ec6a92ae66 loaded=false state 1226 926974d7d0d9a363
+run 58 6aa0863449a9a814 loaded=true state 1293 86269284d3fc2e09
+run 59 c0f7c421df7efa54 loaded=true state 1686 df407750def607e2
+run 60 35d2e83d390eddae loaded=true state 1293 4f4978d2312b12e9
+run 61 400a41924f404bf4 loaded=true state 1136 5c74bbc3d76c84ee
+run 62 8c09208b3b203fae loaded=true state 1412 89061220134922f7
+run 63 910c6ab631c1494a loaded=false state 1405 1b18034c8724fc36
+run 64 1446b95ba6773c74 loaded=true state 1487 5b6eac6a3a341337
+run 65 634a95f896b7373a loaded=false state 1226 7846feb44245ea9d
+run 66 f66c31552fe8cfc4 loaded=true state 1323 9cce47bcf1d91d55
+run 67 dea1f07d754e057a loaded=true state 1183 1f3ffa7e22932ab3
+run 68 2b16ddbbb7b6b8ad loaded=true state 784 3f3b042ceb9d04bd
+run 69 0d4608aae8fec8d7 loaded=true state 1226 33694e2f8832ce83
+run 70 500806e255cc24ba loaded=true state 1412 d4c7b46b76dff94f
+run 71 8da22e0124625d60 loaded=false state 968 0ffd4f55007e5adb
+run 72 b2ee07ee5a137a6a loaded=false state 1136 dc90823aef644a18
+run 73 be001c310dd76b1f loaded=true state 784 0d1b8b6e42831608
+run 74 9119fecab25e64bc loaded=true state 1487 c892484cc51fcf58
+run 75 8b0de8f6eef97a73 loaded=true state 1183 3a4d9ee6505a9b99
+run 76 d611b88b37a85539 loaded=true state 1293 f6688978d14925cc
+run 77 bf8ba95f34fa43f5 loaded=true state 1405 78941e0274f6145d
+run 78 d94290b34b3cd161 loaded=true state 1447 e8c2b750f51c1625
+run 79 a091758dd2c1c3de loaded=true state 1226 fd92cb3a56c306b1
+run 80 475ab31d3a9116a8 loaded=true state 1412 bb13a693be123540
+run 81 6db3a3aeba2f337a loaded=true state 1136 e4abde7fe1155df3
+run 82 95ee4d9dc775a63a loaded=false state 1293 3266ae3e2b7ca0dc
+run 83 2db673ca80055294 loaded=true state 1293 2dacced1e2c2b9a3
+run 84 12465b2d68bc5740 loaded=true state 1226 4efc4342e2952a14
+run 85 eff923233c378b81 loaded=false state 1686 b33ffca7ee1ea349
+run 86 1ed0cbd7b0e96d6d loaded=true state 1412 7f9a1b96b3e57acb
+run 87 2d72c8f5f78811ba loaded=true state 1183 29178a212effdaad
+run 88 e08cb594752287fe loaded=true state 1323 1d4331724073f397
+run 89 977f9c9b21ef0343 loaded=true state 1487 89faa9a2907d37d8
+run 90 b27b87f79f80be87 loaded=true state 1323 80d741efaa6e4fd1
+run 91 371c3a18a2ab6f0a loaded=true state 1686 538a19e2c6941756
+run 92 1edcf8d3ae4b2ab7 loaded=true state 1226 96bd931199d36e26
+run 93 bfd4f2d4d202eda2 loaded=true state 1365 4bbc8a5ce027c74b
+run 94 cb1814ab8f474594 loaded=true state 1719 aa209f26bbb7179c
+run 95 d445f07e6177f2e7 loaded=false state 1127 ec9a8328ac5105ec
+run 96 16a47182bb907a90 loaded=true state 1418 3e9a04693c72ad55
+run 97 996b1b2415b425d0 loaded=true state 1360 e3dab2b3c5da9527
+run 98 882e998b0f614691 loaded=false state 1365 64c913d67006771f
+run 99 bea42298287b94a6 loaded=true state 1183 4a1d168241e84ab8
+run 100 f0950b1472d15383 loaded=true state 1686 701d6021bbf59b49
+run 101 5b43a408c4189c95 loaded=true state 1405 045416984f0721fd
+run 102 1475277636e123ba loaded=true state 1183 948903a5d65d2c84
+run 103 842d25446b4c3c46 loaded=true state 968 7be5730ecce072e9
+run 104 0f70f67ac94e0a9a loaded=true state 1719 583b52400f334f2e
+run 105 9dd535eba5cf4b94 loaded=false state 1226 d27e1e626970eb7a
+run 106 093bfa647cdb41d0 loaded=true state 1418 f18f6e8e3b2fdf8a
+run 107 3b08482a9f74fa3a loaded=true state 1226 9405ecd61c4eebdb
+run 108 cb348aa6ebec4e7e loaded=true state 1365 f93153416492c266
+run 109 2bd9c940a84c77ee loaded=false state 968 541a9fb1eda9f45c
+run 110 4e3544efcfdb0e4c loaded=true state 1348 0a07839043dda229
+run 111 1b0abebf7a52a693 loaded=true state 1136 0d41336bb1894f0f
+run 112 6a93ad3c89781d7b loaded=true state 1865 e03b122ab51a9988
+run 113 1d5a6244bdee2973 loaded=true state 1719 4f64f223e6c73060
+run 114 1afc6ee8e0dcc6f8 loaded=true state 1019 83cc762f6213c046
+run 115 56d8e7a0e0438b41 loaded=true state 1360 0b2f06f965265d12
+run 116 2359b3d4b96d5a47 loaded=true state 1447 92937336f7c66188
+run 117 08513112e71b1c5e loaded=true state 1019 da7253349a594757
+run 118 5d4d233700ae1068 loaded=false state 1127 e67848ff874a1dc3
+run 119 2cfbadb074cd9099 loaded=true state 1418 072efb3c81c6ad75
+run 120 aea6f20a9c0c9e06 loaded=false state 1360 2fd23eb68a7d4f3d
+run 121 cf8cc67f7162599f loaded=false state 784 6880efbdd3520dac
+run 122 9c1adf797f0239b4 loaded=true state 784 bd71dee2c195d222
+run 123 5cdded561735dcaa loaded=true state 1719 8b0c273bbb865b61
+run 124 80df7975d526541c loaded=true state 1360 d821a95be0c186d4
+run 125 e093f562eae68630 loaded=true state 1127 1d3962a0cada7d25
+run 126 ea338582cb848efb loaded=true state 1418 fc024b233cd8dfde
+run 127 9894e26d60249f7a loaded=true state 1293 917c13042b01ed94
+run 128 7dfa7af443d3f719 loaded=true state 1405 2547118bd4dcd130
+run 129 eedc5f0acf57724e loaded=false state 1348 f6ef57324cc70d74
+run 130 99a68fce71bc6e12 loaded=true state 1412 3278ec64400cff68
+run 131 eeeffbd3933e1dd0 loaded=true state 1136 ff7e19b5cebe0c08
+run 132 52187d59f110487a loaded=true state 1865 f5703e63d54e326d
+run 133 f4a169afe3ff9202 loaded=true state 1865 348aec44f77477f8
+run 134 32ec441dda499e75 loaded=true state 1136 397d71354da22102
+run 135 428075509929e564 loaded=true state 1019 7eaca37a18e2ad45
+run 136 af3381a41898016f loaded=true state 1719 cf25db28af369d48
+run 137 84f728157f696105 loaded=false state 1365 425dd288e9186279
+run 138 6085194adefee630 loaded=true state 1412 213ab27edc9c7207
+run 139 34b568caa1c79543 loaded=true state 1226 b385071807ec28fd
+run 140 32a3d6c87c94f96b loaded=true state 1405 ed3963b9a03e5676
+run 141 e18f6774a43f0a9e loaded=true state 968 c39d74028139948c
+run 142 eac7ac6e0ecd070f loaded=false state 1389 8aca15ce2030512e
+run 143 ad6f7eb3647be245 loaded=true state 1348 9d6de7d7e5fe4654

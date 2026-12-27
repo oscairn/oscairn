@@ -27,24 +27,63 @@ git subtree pull --prefix=plugins/modular/upstream /tmp/modular desktop-build
 
 ## Oscairn plugin
 
-`org.oscairn.modular` ([src/modular.cpp](src/modular.cpp)). Oscairn no longer builds it: it is moving
-to a repository of its own (#441). It links JUCE 9 (`juce_core`,
-`juce_audio_basics`, `juce_data_structures`); [src/prefix.h](src/prefix.h) supplies what
-KICK's build included for the upstream files, and [src/compat.cpp](src/compat.cpp) puts
-user presets under Oscairn's data directory.
+`org.oscairn.modular`, in Rust: [rust/](rust/), on the plugin SDK (`sdk/rust/oscairn-plugin`). It is a
+port of the C++ CLAP wrapper ([src/modular.cpp](src/modular.cpp)) and the upstream engine (#451): the
+same plugin id, parameters, factory patches and saved state, sample for sample. Oscairn builds and tests
+it but does not install it yet: Modular is moving to a repository of its own (#441). The C++, which no
+build adds, stays until then as the reference the Rust is tested against. It links JUCE 9 (`juce_core`,
+`juce_audio_basics`, `juce_data_structures`); [src/prefix.h](src/prefix.h) supplies what KICK's build
+included for the upstream files, and [src/compat.cpp](src/compat.cpp) puts user presets under Oscairn's
+data directory.
 
 - **Notes:** CLAP notes or MIDI, with velocity, pitch bend (±2 semitones), mod wheel,
-  polyphonic and channel pressure, sustain pedal, all-notes-off. Each event reaches the
+  polyphonic and channel pressure, sustain pedal, all-notes-off. Each note reaches the
   engine at its sample: the block is rendered in pieces between events.
-- **Parameters:** the engine's Macro 1–8 and Level, plus a stepped Preset that loads one of
-  the factory patches on the main thread.
-- **State:** parameter values, the preset index and the patch as XML.
+- **State:** the parameter values, the preset index and the patch as XML, in the C++ plugin's
+  text format; states it saved load unchanged.
 - **Not yet:** the patch editor (RFC 0011 structured editors), user presets from Oscairn,
   native sound contexts, and NOTE_END reporting (the engine does not say when a voice ends).
 
-The engine's 16-sample modulation grid restarts at every render call, so output changes
-slightly with block size and event positions until that is fixed upstream.
+### Parameters
 
-`modular` test: notes make sound; the same input renders the same output; a second preset
-sounds different; saved state restores the same, non-default patch; rendering never
-allocates. `worker-host` was also run on it by hand: identical in a worker process.
+| Id | Name | Range | Default | |
+|----|------|-------|---------|---|
+| 0–7 | Macro 1 … Macro 8 | 0–1 | 0 | The patch's macros; a patch names them and routes them to its knobs. |
+| 8 | Level | 0–1 | 0.7 | Output level. |
+| 100 | Preset | 0–21, stepped | 0 | A factory patch, loaded on the main thread (below). |
+
+Factory patches, by Preset value from 0: Init, Basic Poly, Pluck String, FM Bell, Wobble Bass, Fold Lead,
+Noise Hat, Random Pad, Cross FM, Supersaw Lead, Pressure Pad, Acid Bass, Arp Sparkle, Vowel Lead, Metal Bell,
+Sub Bass, Strings, Kick Drum, Snare, Organ, Lo-Fi Keys, Drone.
+
+### Where the Rust differs from the C++
+
+Most are guards the C++ lacked; everything else is tested to be the same (below).
+
+- A parameter value, velocity or pressure that is not a number, or infinite, is ignored; the C++
+  passed it on. A parameter value out of range is clamped; the C++ kept it, and then refused the
+  state it saved.
+- A state is checked whole before anything in it is applied; the C++ applied the values before a
+  bad one. Patch XML deeper than 64 levels is refused (the C++ parser recursed without a limit); a
+  patch value that is infinite or not a number becomes the knob's default.
+- Each instance draws its modules' random seeds from a counter of its own; in the C++ one counter
+  served every instance in the process, so a second instance's noise and random modules differed from
+  the first's.
+- The plugin sleeps (`CLAP_PROCESS_SLEEP`) when no voice sounds and no effect tail is left.
+- Events in a non-core event space do not split the block.
+- Patch XML: entities a DTD declares are not expanded, and `base64:` attribute values stay text
+  (no patch uses either).
+
+The engine's 16-sample modulation grid restarts at every render call, so output changes
+slightly with block size and event positions, in both.
+
+### Tests
+
+`modular-cargo` (ctest; `cargo test` in `rust/`). `tests/vectors.rs` holds the Rust to the C++:
+`tests/vectors/<os>-<arch>.txt` is what the C++ answered — its descriptor, ports, parameters, value
+texts and state handling, and hashes of every output sample's bits, the parameter values after every
+block and the saved state over 144 seeded runs (every factory patch, generated patches of every module
+type, random blocks, notes, MIDI, pressure, presets, tempo, resets, state saved and loaded, new sample
+rates). Its other tests check the guards above, sleep and voice limits; no process call may allocate.
+`tests/record.sh` records the vectors again (on macOS itself, or Linux x86_64 in Docker); a system without a
+recording only checks that runs repeat. `src/lib.rs` checks the parameter table and the patch names here against the plugin.

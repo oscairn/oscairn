@@ -520,3 +520,53 @@ fn exports_carry_named_models_and_installs_list_missing_items() -> Result<(), St
     let _ = fs::remove_dir_all(&out);
     Ok(())
 }
+
+// RFC 0048 "Export this Sound" (#406): the part straight to a one-Sound archive, not saved first; a part from a library
+// Sound goes as that Sound, so importing it back replaces it rather than adding a copy.
+#[test]
+fn part_exports_as_one_sound_and_imports_back_as_the_same_sound() -> Result<(), String> {
+    let _guard = ENV_LOCK.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let home = TempHome::new("part-sound")?;
+    let mut session = Session::new(48000.0, 256)?;
+    let mut rpc = JsonRpc::new();
+    let made = call(&mut rpc, &mut session, "parts.add", r#"{"name":"Keys"}"#)?;
+    let part = as_i64(made.member("result").and_then(|r| r.member("part")))?;
+    let _ = call(&mut rpc, &mut session, "graph.commit", "{}")?;
+    let sounds = |session: &mut Session, rpc: &mut JsonRpc| -> Result<Vec<String>, String> {
+        let _ = call(rpc, session, "library.rescan", "{}")?;
+        let q = call(rpc, session, "library.query", r#"{"kind":"sound"}"#)?;
+        let items = as_array(q.member("result").and_then(|r| r.member("items")))?;
+        items.iter().map(|i| as_str(i.member("id")).map(str::to_owned)).collect()
+    };
+
+    // Not saved first: the library stays empty, and the archive holds one Sound named after the part.
+    let fresh = home.path.join("keys.olib");
+    let res = call(&mut rpc, &mut session, "parts.exportSound", &format!(r#"{{"part":{part},"file":{}}}"#, quote(&fresh.to_string_lossy())))?;
+    assert!(as_bool(res.member("result").and_then(|r| r.member("exported")))?, "{res:?}");
+    assert!(sounds(&mut session, &mut rpc)?.is_empty(), "exporting saves nothing to the library");
+    let manifest = Manifest::parse(Container::open(&fresh).map_err(|e| e.to_string())?.manifest()).map_err(|e| e.to_string())?;
+    let lib_part = manifest.parts.iter().find(|p| p.kind == oscairn_package::manifest::Kind::Library).ok_or("missing library part")?;
+    assert_eq!(lib_part.items.iter().map(|i| (i.kind.as_str(), i.name.as_str())).collect::<Vec<_>>(), [("sound", "Keys")]);
+
+    // From a library Sound: the same ID, and installing it back leaves one Sound, not two.
+    let saved = call(&mut rpc, &mut session, "parts.saveSound", &format!(r#"{{"part":{part},"name":"Warm Keys","new":true}}"#))?;
+    let id = as_str(saved.member("result").and_then(|r| r.member("id")))?.to_owned();
+    let out = home.path.join("warm.olib");
+    let res = call(&mut rpc, &mut session, "parts.exportSound", &format!(r#"{{"part":{part},"file":{},"samples":false}}"#, quote(&out.to_string_lossy())))?;
+    assert!(res.member("result").is_some(), "{res:?}");
+    let manifest = Manifest::parse(Container::open(&out).map_err(|e| e.to_string())?.manifest()).map_err(|e| e.to_string())?;
+    assert_eq!(manifest.id, id, "the exported Sound keeps the library Sound's ID");
+    let installed = call(&mut rpc, &mut session, "library.install", &format!(r#"{{"file":{}}}"#, quote(&out.to_string_lossy())))?;
+    assert!(installed.member("result").is_some(), "{installed:?}");
+    assert_eq!(sounds(&mut session, &mut rpc)?, [id], "one Sound after importing it back");
+
+    // Hostile or wrong input: refused, nothing written.
+    let dup = call(&mut rpc, &mut session, "parts.exportSound", &format!(r#"{{"part":{part},"file":{}}}"#, quote(&out.to_string_lossy())))?;
+    assert_eq!(err_code_msg(&dup)?.0, -32005, "an existing file is refused");
+    let nope = home.path.join("nope.olib");
+    for bad in [format!(r#"{{"part":999999,"file":{}}}"#, quote(&nope.to_string_lossy())), format!(r#"{{"part":{part},"file":{},"extra":1}}"#, quote(&nope.to_string_lossy())), format!(r#"{{"part":-1,"file":{}}}"#, quote(&nope.to_string_lossy()))] {
+        assert!(call(&mut rpc, &mut session, "parts.exportSound", &bad)?.member("error").is_some(), "{bad}");
+    }
+    assert!(!nope.exists());
+    Ok(())
+}

@@ -1627,6 +1627,13 @@ fader or name in the Performance, nor wires to or from the rest of the graph.
   `sign`, `{key,items,archive}`, signs with the signing key named (`keys.list`): each item
   with `items`, the whole archive with `archive` ([signatures](library-archive.md#signatures)).
   Nothing is signed unless asked.
+- `parts.exportSound` takes `{part,file}`, optional `samples` (default true) and `sign`, and returns
+  `{"exported":true,"notes":[...]}`: the part as it plays now, one Sound in an archive, as
+  `performance.export` packs a Performance and without saving it to the library ([RFC 0048](rfcs/0048-plugin-sdk.md#moving-a-plugins-sound-between-a-performance-a-standalone-plugin-and-a-daw)).
+  A part from a library Sound keeps that Sound's ID, name and tags, so importing it where it came from replaces that
+  Sound rather than adding a copy. With `samples` false, the samples stay out and each installed asset library they come
+  from is named in the manifest's `dependencies`, for the import to fetch; a sample in no installed package is said in
+  `notes`. It refuses a file that exists.
 - `audition.start` takes `{id}` and, for a Sound, the `part` to try it in; `audition.stop` takes
   an optional `keep`; both return `{"accepted":true}`. `audition.get` (`{}`) returns `{id,kind,part}`
   (`id` empty when none). A Sound plays in the part's place, its chain set aside; a Performance

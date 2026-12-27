@@ -71,13 +71,13 @@ fn a_sounds_row_is_the_library_panes() {
     let ui = &s.ui;
     let mut c = open(&s);
     c.reply(Request::Query, Ok(sounds()));
-    assert_eq!(labels(ui), ["Search", "Filters", "Warm Rhodes", "Untitled", "Huge Pad", "Fat Bass"]);
+    assert_eq!(labels(ui), ["Search", "Filters", "Warm Rhodes", "Untitled", "Huge Pad", "Fat Bass", "Export this Sound", "Export without samples"]);
     assert_eq!(value_of(ui, "Warm Rhodes"), "keys  ·  warm   Soft  ★");
     assert_eq!(value_of(ui, "Untitled"), "Locked");
     assert_eq!(value_of(ui, "Huge Pad"), "Does not fit this device  ·  pad");
     assert_eq!(value_of(ui, "Fat Bass"), "bass  ·  keys");
     let r = rows(ui);
-    assert_eq!(r.iter().map(|r| r.tinted).collect::<Vec<_>>(), [false, false, true, false, false, false], "only the Sound with a color is tinted");
+    assert_eq!(r.iter().map(|r| r.tinted).collect::<Vec<_>>(), [false, false, true, false, false, false, false, false], "only the Sound with a color is tinted");
     // Trying a Sound: it says so first; stopping takes it back.
     press_row(&mut c, ui, "Fat Bass");
     press_row(&mut c, ui, "Audition in this part");
@@ -228,7 +228,7 @@ fn an_empty_library_offers_the_first_sound() {
     let ui = &s.ui;
     let mut c = open(&s);
     c.reply(Request::Query, Ok(json!({"items": [], "total": 0, "tags": []})));
-    assert_eq!(labels(ui), ["Search", "Filters", "Save this part as the first Sound"]);
+    assert_eq!(labels(ui), ["Search", "Filters", "Save this part as the first Sound", "Export this Sound", "Export without samples"]);
     let out = press_row(&mut c, ui, "Save this part as the first Sound");
     assert!(matches!(out, Outcome::Prompt(..)), "the name is asked on the keyboard");
     c.entered("Lead");
@@ -237,7 +237,7 @@ fn an_empty_library_offers_the_first_sound() {
     press_row(&mut c, ui, "Search");
     c.entered("zzz");
     c.reply(Request::Query, Ok(json!({"items": [], "total": 0, "tags": []})));
-    assert_eq!(labels(ui), ["Search", "Filters"]);
+    assert_eq!(labels(ui), ["Search", "Filters", "Export this Sound", "Export without samples"]);
 }
 
 // Tags: a color shows on the tag's row, a tag is hidden (and stops filtering) or shown again, and the Sounds go to
@@ -723,9 +723,10 @@ fn sounds_reachable_from_home_by_panel_moves() {
     assert_eq!(title(&ui), "Sound", "EXIT out of the filters is the list");
     offered_vs_pressed(&filters_offered, &filters_pressed, "filters");
 
-    // Each Sound's actions, counted from the screen's own rows (Search and Filters, then the fixtures).
+    // Each Sound's actions, counted from the screen's own rows (Search and Filters, then the fixtures, then the two exports).
     let list_offered = labels(&ui);
-    let sound_names: Vec<String> = list_offered[2..].to_vec();
+    assert_eq!(list_offered[list_offered.len() - 2..], ["Export this Sound", "Export without samples"]);
+    let sound_names: Vec<String> = list_offered[2..list_offered.len() - 2].to_vec();
     let mut sound_pressed: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
     let mut visited_names: Vec<String> = Vec::new();
     for name in sound_names.iter() {

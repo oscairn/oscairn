@@ -974,7 +974,7 @@ impl Session {
         Ok((info, assets))
     }
 
-    fn write_document_inner(&mut self, directory: &str, mut info: PerformanceInfo, sound: Option<&Part>) -> Result<(PerformanceInfo, Vec<AssetRef>, Vec<String>), String> {
+    pub(in crate::session) fn write_document_inner(&mut self, directory: &str, mut info: PerformanceInfo, sound: Option<&Part>) -> Result<(PerformanceInfo, Vec<AssetRef>, Vec<String>), String> {
         let mut left = Vec::new();
         if self.staged {
             return Err(bad("commit staged graph edits before saving"));

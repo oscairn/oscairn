@@ -718,7 +718,7 @@ struct StagedBuild {
 impl Session {
     /// `Session::exportPerformance`: exports the currently open Performance (without modifying its in-memory info) as a format 4 `.olib`.
     pub fn export_performance(&mut self, file: &str, edited_sounds: bool, sign: &ExportSigning) -> Result<Vec<String>, String> {
-        self.export_archive(file, edited_sounds, sign, |session, stage, package| {
+        self.export_archive(file, edited_sounds, true, sign, |session, stage, package| {
             let name = if session.performance.info.name.is_empty() {
                 Path::new(file).file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default()
             } else {
@@ -747,11 +747,42 @@ impl Session {
         })
     }
 
+    /// `parts.exportSound` (RFC 0048, "Export this Sound"): the part as a one-Sound `.olib`, its state as it plays now,
+    /// without saving it to the library. A part from a library Sound goes as that Sound (its ID, name and tags), so an
+    /// import where it came from is the same item, not a copy. `samples` false leaves the samples out and names their
+    /// packages as dependencies instead.
+    pub fn export_part_as_sound(&mut self, part_id: u32, file: &str, samples: bool, sign: &ExportSigning) -> Result<Vec<String>, String> {
+        let part = self.find_part(part_id)?.clone();
+        let from = if part.from.sound.is_empty() { None } else { self.library()?.find(&part.from.sound).filter(|i| i.kind == "sound").cloned() };
+        self.export_archive(file, false, samples, sign, |session, stage, package| {
+            let mut info = match &from {
+                Some(item) => {
+                    let types = session.library()?.types.clone();
+                    let mut info = super::performance::sounds::sound_info(Path::new(&item.path), &types)?;
+                    info.revision = part.from.revision.clone();
+                    info
+                }
+                None => super::PerformanceInfo::default(),
+            };
+            if info.name.is_empty() {
+                info.name = if part.name.is_empty() { "Sound".to_owned() } else { part.name.clone() };
+            }
+            let leaf = session.library()?.new_folder(&info.name, "sound")?.file_name().ok_or_else(|| bad("invalid Sound folder name"))?.to_os_string();
+            let folder = PathBuf::from("Sounds").join(leaf);
+            fs::create_dir_all(stage.join("Sounds")).map_err(|e| format!("{}: {e}", stage.display()))?;
+            let (saved, _, _) = session.write_document_inner(&stage.join(&folder).to_string_lossy(), info, Some(&part))?;
+            package.id.clone_from(&saved.id);
+            package.name.clone_from(&saved.name);
+            package.items.push(PackageItem { kind: "sound".to_owned(), id: saved.id, name: saved.name, path: generic_string(&folder), signatures: Vec::new() });
+            Ok(Vec::new())
+        })
+    }
+
     /// `Session::exportLibraryItem`: exports one library item (with its Sounds, assets, and plugin builds) as a format 4 `.olib`.
     pub fn export_library_item(&mut self, id: &str, file: &str, edited_sounds: bool, sign: &ExportSigning) -> Result<Vec<String>, String> {
         let item = self.library()?.find(id).cloned().ok_or_else(|| bad("no such library item"))?;
         let mut staged = Vec::new();
-        let mut notes = self.export_archive(file, edited_sounds, sign, |session, stage, package| {
+        let mut notes = self.export_archive(file, edited_sounds, true, sign, |session, stage, package| {
             package.id = item.id.clone();
             package.name = item.name.clone();
             let mut from = Vec::new();
@@ -781,7 +812,7 @@ impl Session {
         };
         let id = library_id_from_title(&title);
         let mut staged = Vec::new();
-        let mut notes = self.export_archive(file, false, sign, |session, stage, package| {
+        let mut notes = self.export_archive(file, false, true, sign, |session, stage, package| {
             package.id = id.clone();
             package.name = title.clone();
             let mut from = Vec::new();
@@ -891,7 +922,7 @@ impl Session {
         Ok(())
     }
 
-    fn export_archive<F>(&mut self, file: &str, edited_sounds: bool, sign: &ExportSigning, mut write: F) -> Result<Vec<String>, String>
+    fn export_archive<F>(&mut self, file: &str, edited_sounds: bool, samples: bool, sign: &ExportSigning, mut write: F) -> Result<Vec<String>, String>
     where
         F: FnMut(&mut Self, &Path, &mut Package) -> Result<Vec<PartSource>, String>,
     {
@@ -938,14 +969,33 @@ impl Session {
         let data = data_home()?;
         let mut copied = BTreeSet::new();
         let mut licensed = BTreeSet::new();
+        let (mut sample_packages, mut said_samples) = (BTreeMap::new(), BTreeSet::new());
         for m in &manifests {
             for mut r in assets_of(m)? {
+                if r.library.is_empty() && r.path.split_once(':').is_some_and(|(t, _)| t.contains('.')) {
+                    continue; // a model item reference (RFC 0052): the items it names go below
+                }
+                if !samples {
+                    // Export without samples (RFC 0048): a size choice only. The asset library goes as a dependency to fetch on import.
+                    let mut holder = r.library.clone();
+                    if asset_library_version(&assets, &holder).is_empty() && content_ref(&r.path).is_none() {
+                        if let Some(h) = resolve_asset(&assets, &mut r).ok().as_deref().and_then(Path::parent).and_then(|p| locate_asset_library(&assets, p)) {
+                            holder = h;
+                        }
+                    }
+                    let version = asset_library_version(&assets, &holder);
+                    if version.is_empty() {
+                        if said_samples.insert(r.path.clone()) {
+                            notes.push(format!("{} is in no installed package: without samples, it is not carried", r.path));
+                        }
+                    } else {
+                        sample_packages.insert(holder, version);
+                    }
+                    continue;
+                }
                 if let Some((handler, id)) = content_ref(&r.path) {
                     stage_content(&assets, stage, &types, handler, id, &mut copied)?;
                     continue;
-                }
-                if r.library.is_empty() && r.path.split_once(':').is_some_and(|(t, _)| t.contains('.')) {
-                    continue; // a model item reference (RFC 0052): the items it names go below
                 }
                 let source = resolve_asset(&assets, &mut r)?;
                 if asset_library_version(&assets, &r.library).is_empty() {
@@ -1187,6 +1237,10 @@ impl Session {
         }
         let mut dependencies = Vec::new();
         let mut seen_sources = BTreeSet::new();
+        for (id, version) in &sample_packages {
+            seen_sources.insert(id.clone());
+            dependencies.push(format!(r#"{{"id":{},"version":{}}}"#, quote(id)?, quote(version)?));
+        }
         let mut carried = BTreeSet::new();
         for (format, id, version, _) in &plugins {
             for source in packages_holding(format, id, version, &installed_libraries, &assets, &data) {

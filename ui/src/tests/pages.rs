@@ -202,6 +202,47 @@ fn chain_inserts_a_plugin() {
     assert_eq!(e.act(Action::Cancel(None)), crate::chain::Outcome::Back);
 }
 
+// Export this Sound (RFC 0048, #406): by the dial and buttons alone, the file chooser picks a folder and a name, then
+// `parts.exportSound` writes the part there; without samples says so; Cancel leaves the chooser with nothing sent.
+#[test]
+fn sound_export_by_buttons() {
+    let s = Screen::new();
+    let ui = &s.ui;
+    let dir = std::env::temp_dir().join(format!("oscairn-ui-sound-export-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let mut c = sounds_screen(&s);
+    c.files_dir = Some(dir.clone());
+    c.reply(crate::sounds::Request::Query, Ok(json!({"items": [], "total": 0})));
+    let _ = sent(&mut c.out);
+    let at = |ui: &Shell, label: &str| labels(ui).iter().position(|l| l == label).unwrap() as i32;
+    // The cursor moved by the dial onto the row, a press opens the chooser named after the part.
+    c.act(Action::Move { pane: None, by: 1 });
+    c.act(Action::Move { pane: None, by: at(ui, "Export without samples") });
+    c.act(Action::Confirm(None));
+    assert_eq!(labels(ui)[..3], ["‹ Up", "Name", "Save here"]);
+    assert_eq!(rows(ui)[1].1, "Warm Rhodes ›", "named after the Sound the part plays");
+    assert!(info(ui).iter().any(|l| l.1.starts_with("Without samples")), "{:?}", info(ui));
+    assert_eq!(c.act(Action::Cancel(None)), crate::sounds::Outcome::Stay);
+    assert_eq!(labels(ui)[0], "Search", "Cancel leaves the chooser");
+    assert!(sent(&mut c.out).is_empty());
+    // With samples, renamed on the keyboard, saved here.
+    c.act(Action::Move { pane: None, by: 1 });
+    c.act(Action::Move { pane: None, by: at(ui, "Export this Sound") });
+    c.act(Action::Confirm(None));
+    c.act(Action::Move { pane: None, by: 1 });
+    c.act(Action::Move { pane: None, by: 1 });
+    assert_eq!(c.act(Action::Confirm(None)), crate::sounds::Outcome::Prompt("The file's name".into(), "Warm Rhodes".into()));
+    c.entered("Bright Keys");
+    c.act(Action::Move { pane: None, by: 1 });
+    c.act(Action::Confirm(None));
+    assert_eq!(sent(&mut c.out), [("parts.exportSound", json!({"part": 10, "file": dir.join("Bright Keys.olib").display().to_string(), "samples": true}))]);
+    assert_eq!(labels(ui)[0], "Search", "back to the list");
+    c.reply(crate::sounds::Request::Do("exportSound"), Ok(json!({"exported": true, "notes": []})));
+    assert_eq!(ui.global::<crate::PartState>().get_message().as_str(), "Exported");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 pub fn param_list() -> serde_json::Value {
     json!({"parameters": [
         {"id": 0, "name": "Cutoff", "module": "Filter", "minimum": 0.0, "maximum": 1.0, "stepped": false, "flags": 0, "priority": 2},
@@ -234,7 +275,7 @@ fn sound_chooser() {
         crate::sounds::Request::Query,
         Ok(json!({"items": [{"id": "s1", "name": "Warm Rhodes", "tags": ["keys"], "description": "Soft"}, {"id": "s2", "name": "Fat Bass", "tags": []}], "total": 2})),
     );
-    assert_eq!(labels(ui), ["Search", "Filters", "Warm Rhodes", "Fat Bass"]);
+    assert_eq!(labels(ui), ["Search", "Filters", "Warm Rhodes", "Fat Bass", "Export this Sound", "Export without samples"]);
     assert_eq!((rows(ui)[0].1.as_str(), rows(ui)[1].1.as_str()), ("all ›", "none ›"));
     assert_eq!(rows(ui)[2].1, "keys   Soft", "tags, then the description");
     assert!(info(ui).contains(&(false, "From “Warm Rhodes”".into())));
@@ -245,7 +286,7 @@ fn sound_chooser() {
     assert_eq!(sent(&mut c.out), [("library.query", json!({"kind": "sound", "limit": 1000, "text": "bass"}))]);
     assert_eq!(rows(ui)[0].1, "bass ›");
     c.reply(crate::sounds::Request::Query, Ok(json!({"items": [{"id": "s2", "name": "Fat Bass", "tags": []}], "total": 2})));
-    assert_eq!((labels(ui), info(ui)[3].1.clone()), (vec!["Search".to_string(), "Filters".to_string(), "Fat Bass".to_string()], "1 of 2 Sounds".to_string()));
+    assert_eq!((labels(ui), info(ui)[3].1.clone()), (vec!["Search".to_string(), "Filters".to_string(), "Fat Bass".to_string(), "Export this Sound".to_string(), "Export without samples".to_string()], "1 of 2 Sounds".to_string()));
     // Fat Bass: its actions, each a request.
     c.act(Action::Move { pane: None, by: 1 });
     c.act(Action::Move { pane: None, by: 2 });

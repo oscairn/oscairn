@@ -12,10 +12,13 @@
 //! (`audition.start` for this part, `audition.stop`), add it to the favorites or take it out (`library.favorite`).
 //! Saving the part as a Sound (`parts.saveSound`) is here too: as the JUCE page saves, over the Sound it came
 //! from, or as a new one named on the keyboard. Each of these takes long and is refused while graph edits are
-//! staged; the refusal is said. Without touch: the left knob or the dial moves the cursor, a press chooses (or
+//! staged; the refusal is said. Export this Sound (`parts.exportSound`, RFC 0048) writes the part as it plays to a
+//! one-Sound `.olib` in a folder the file chooser (library/files.rs) picks, with its samples or, as a size choice only,
+//! without them. Without touch: the left knob or the dial moves the cursor, a press chooses (or
 //! turns a filter on or off), Cancel goes back one layer.
 
 use crate::browser::{Browser, Nav};
+use crate::library::files::{self, Files, Pressed, Want};
 use crate::nav::Action;
 use crate::setlist::color;
 use crate::{InfoLine, SettingData, Shell};
@@ -68,6 +71,10 @@ enum Row {
     Favorite,
     Save,
     SaveNew,
+    /// Export this Sound, with its samples (true) or without.
+    Export(bool),
+    /// A row of the file chooser.
+    File(usize),
     Nothing,
 }
 
@@ -85,12 +92,15 @@ enum Mode {
     TagMenu,
     TagColors,
     Hidden,
+    /// Where the exported Sound goes.
+    Files,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Asking {
     Search,
     SaveNew,
+    FileName,
 }
 
 /// The colors offered for tags and Performances (the reference's performanceColors).
@@ -139,6 +149,10 @@ pub struct Screen {
     /// The Sound being tried, while it is.
     auditioning: String,
     asking: Option<Asking>,
+    /// The file chooser while an export is placed, and whether the samples go.
+    files: Option<(Files, bool)>,
+    /// The folder the chooser starts in (the last one used; tests set it).
+    pub files_dir: Option<std::path::PathBuf>,
     pub out: Vec<Out>,
 }
 
@@ -165,6 +179,8 @@ impl Screen {
             chosen: vec![],
             auditioning: String::new(),
             asking: None,
+            files: None,
+            files_dir: None,
             out: vec![],
         }
     }
@@ -176,6 +192,7 @@ impl Screen {
     pub fn open(&mut self, id: u32) {
         self.id = id as u64;
         self.mode = Mode::List;
+        self.files = None;
         self.search.clear();
         self.favorites = false;
         self.recent = false;
@@ -309,6 +326,8 @@ impl Screen {
                     // No Sound yet: the part can be the first (the actions of a Sound, which carry the save, need one to open).
                     rows.push((Row::SaveNew, row("Save this part as the first Sound".into(), "name ›".into(), 2)));
                 }
+                rows.push((Row::Export(true), row("Export this Sound".into(), "file ›".into(), 2)));
+                rows.push((Row::Export(false), row("Export without samples".into(), "file ›".into(), 2)));
                 rows
             }
             Mode::Filters => vec![
@@ -372,6 +391,7 @@ impl Screen {
                 rows
             }
             Mode::Hidden => self.hidden.iter().enumerate().map(|(i, t)| (Row::Hidden(i), row(t.clone(), "Show".into(), 2))).collect(),
+            Mode::Files => self.files.iter().flat_map(|(f, _)| f.rows()).enumerate().map(|(i, r)| (Row::File(i), r)).collect(),
             Mode::Actions(i) => {
                 let from = self.part().is_some_and(|p| p["from"].is_object());
                 let favorite = self.items.get(i).is_some_and(|s| s["favorite"] == true);
@@ -391,6 +411,11 @@ impl Screen {
     fn info(&self) -> Vec<InfoLine> {
         let head = |t: &str| InfoLine { head: true, text: t.into(), ..Default::default() };
         let line = |t: String| InfoLine { head: false, text: t.into(), ..Default::default() };
+        if let (Mode::Files, Some((f, samples))) = (self.mode, &self.files) {
+            let mut lines = f.info();
+            lines.push(line(if *samples { "Its samples go with it" } else { "Without samples: the packages they come from are named, to fetch" }.into()));
+            return lines;
+        }
         let mut lines = vec![head("Sound of this part")];
         match self.part().and_then(|p| p["from"]["name"].as_str()) {
             Some(n) => lines.push(line(format!("From “{n}”{}", if self.part().is_some_and(|p| p["from"]["modified"] == true) { ", edited" } else { "" }))),
@@ -428,6 +453,7 @@ impl Screen {
             Mode::TagMenu => format!("Sound: tag {}", self.picked),
             Mode::TagColors => format!("Sound: color of {}", self.picked),
             Mode::Hidden => "Sound: hidden tags".into(),
+            Mode::Files => "Export this Sound".into(),
         };
         let rows = self.rows().into_iter().map(|r| r.1).collect();
         let info = self.info();
@@ -440,6 +466,7 @@ impl Screen {
             Mode::TagPick | Mode::Hidden => "Tags",
             Mode::TagMenu => "Actions",
             Mode::TagColors => "Colors",
+            Mode::Files => "Files",
         };
         self.b.show(&name, &title, noun, rows, info);
     }
@@ -483,6 +510,10 @@ impl Screen {
                     ("load", n) => format!("Loaded; {n} wires or targets were removed"),
                     ("fromSound", _) => "A new part was made".into(),
                     ("saveSound", _) => "Saved".into(),
+                    ("exportSound", _) => match r["notes"].as_array().and_then(|n| n.first()).and_then(Value::as_str) {
+                        Some(note) => format!("Exported; {note}"),
+                        None => "Exported".into(),
+                    },
                     _ => String::new(),
                 });
             }
@@ -630,6 +661,33 @@ impl Screen {
                 self.asking = Some(Asking::SaveNew);
                 return Outcome::Prompt("Name of the new Sound".into(), self.part().and_then(|p| p["name"].as_str()).unwrap_or_default().into());
             }
+            (Row::Export(samples), _) => {
+                let name = self.part().and_then(|p| p["from"]["name"].as_str().or(p["name"].as_str())).filter(|n| !n.is_empty()).unwrap_or("Sound").to_string();
+                let dir = self.files_dir.clone().unwrap_or_else(|| files::start_dir(false));
+                // The chooser's purpose is the Library's; this screen takes its answer itself.
+                self.files = Some((Files::new(dir, Want::Save, "olib", &name, files::After::Install, "Export this Sound"), samples));
+                self.mode = Mode::Files;
+                self.b.reset_cursor();
+            }
+            (Row::File(i), _) => {
+                let Some((f, samples)) = self.files.as_mut() else { return Outcome::Stay };
+                match f.press(i) {
+                    Pressed::AskName => {
+                        self.asking = Some(Asking::FileName);
+                        return Outcome::Prompt("The file's name".into(), f.name.clone());
+                    }
+                    Pressed::Chosen(path) => {
+                        let samples = *samples;
+                        self.files_dir = path.parent().map(std::path::Path::to_path_buf);
+                        self.files = None;
+                        self.mode = Mode::List;
+                        self.b.reset_cursor();
+                        self.out.push((Request::Do("exportSound"), "parts.exportSound", json!({"part": self.id, "file": path.display().to_string(), "samples": samples})));
+                    }
+                    Pressed::Moved => self.b.reset_cursor(),
+                    Pressed::Named | Pressed::Nothing => {}
+                }
+            }
             _ => {}
         }
         Outcome::Stay
@@ -645,6 +703,11 @@ impl Screen {
             }
             Some(Asking::SaveNew) if !text.trim().is_empty() => {
                 self.out.push((Request::Do("saveSound"), "parts.saveSound", json!({"part": self.id, "name": text.trim(), "new": true})));
+            }
+            Some(Asking::FileName) if !text.trim().is_empty() => {
+                if let Some((f, _)) = self.files.as_mut() {
+                    f.name = text.trim().to_string();
+                }
             }
             _ => {}
         }
@@ -677,6 +740,7 @@ impl Screen {
                         Mode::TagColors => Mode::TagMenu,
                         _ => Mode::List,
                     };
+                    self.files = None;
                     self.b.reset_cursor();
                     Outcome::Stay
                 }
@@ -752,6 +816,8 @@ mod tests {
             chosen: vec![],
             auditioning: String::new(),
             asking: None,
+            files: None,
+            files_dir: None,
             out: vec![],
         }
     }

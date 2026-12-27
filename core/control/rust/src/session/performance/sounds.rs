@@ -59,7 +59,7 @@ fn sound_info_from_bytes(bytes: &[u8], types: &[crate::files::item_types::ItemTy
     })
 }
 
-fn sound_info(root: &Path, types: &[crate::files::item_types::ItemType]) -> Result<super::PerformanceInfo, String> {
+pub(in crate::session) fn sound_info(root: &Path, types: &[crate::files::item_types::ItemType]) -> Result<super::PerformanceInfo, String> {
     let file = root.join("sound.json");
     let bytes = oscairn_clap_host::state::read(&file, 4 * 1024 * 1024).map_err(|f| f.message)?;
     sound_info_from_bytes(&bytes, types)

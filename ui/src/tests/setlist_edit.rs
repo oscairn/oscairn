@@ -759,11 +759,12 @@ fn a_slot_is_reordered_by_its_grip_and_its_arrows() {
     touch(&f, x, y); // Down
     let sent = saved(&mut f, "edit-reorder-1");
     assert_eq!(names_of(&sent, 0)[..2], [song(1), song(2)], "Down: one place later");
-    // Up on the first and Down on the last go nowhere; neither does a dragged slot dropped where it was.
+    // Up on the first and Down on the last go nowhere; neither does a dragged slot dropped where it was or outside the list.
     state(&f).invoke_reordered(0, -1);
     state(&f).invoke_reordered(3, 4);
     drag(&f, tool_at(&f, 1, 0, 3).0, tool_at(&f, 1, 0, 3).1, tool_at(&f, 1, 0, 3).1);
-    asks_nothing(&mut f, "a move off the bank's ends");
+    drag(&f, tool_at(&f, 1, 0, 3).0, tool_at(&f, 1, 0, 3).1, 2.);
+    asks_nothing(&mut f, "a move off the bank's ends or outside the slots area");
     // Arrows only: the first control of the row is Up.
     f.screen.ui.global::<crate::Theme>().set_reorder(crate::ReorderControl::Arrows);
     f.screen.frame();

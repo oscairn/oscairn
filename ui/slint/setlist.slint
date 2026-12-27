@@ -122,7 +122,8 @@ export component Setlist inherits Rectangle {
     property <length> number-side: Theme.small * 0.04;
     // Editor mode's reorder controls on a filled slot (#962): the grip and Up and Down, each a touch target (half a tile's height
     // at most), at a list row's right end or a tile's upper left. A grip dragged from `drag-from` is over `drag-to`.
-    property <length> tool: SetlistState.grid ? min(Theme.touch, root.cell-height / 2) : Theme.touch;
+    property <int> tool-count: max(1, (Theme.reorder-drag ? 1 : 0) + (Theme.reorder-arrows ? 2 : 0));
+    property <length> tool: SetlistState.grid ? min(Theme.touch, root.cell-height / 2, root.cell-width / root.tool-count) : Theme.touch;
     property <length> tools: root.tool * ((Theme.reorder-drag ? 1 : 0) + (Theme.reorder-arrows ? 2 : 0));
     property <int> drag-from: -1;
     property <int> drag-to: -1;
@@ -420,17 +421,26 @@ export component Setlist inherits Rectangle {
                             root.drag-to = i;
                             SetlistState.held = true;
                         } else if (e.kind == PointerEventKind.up || e.kind == PointerEventKind.cancel) {
-                            if (e.kind == PointerEventKind.up && root.drag-from >= 0 && root.drag-to != root.drag-from) {
-                                SetlistState.reordered(root.drag-from, root.drag-to);
-                            }
+                            let from = root.drag-from;
+                            let to = root.drag-to;
                             root.drag-from = -1;
                             root.drag-to = -1;
                             SetlistState.held = false;
+                            if (e.kind == PointerEventKind.up && from >= 0 && to >= 0 && to < SetlistState.slots.length && to != from) {
+                                SetlistState.reordered(from, to);
+                            }
                         }
                     }
                     moved => {
                         if (root.drag-from >= 0) {
-                            root.drag-to = root.slot-at(self.absolute-position.x + self.mouse-x - slots-area.absolute-position.x, self.absolute-position.y + self.mouse-y - slots-area.absolute-position.y);
+                            let px = self.absolute-position.x + self.mouse-x - slots-area.absolute-position.x;
+                            let py = self.absolute-position.y + self.mouse-y - slots-area.absolute-position.y;
+                            if (px < 0px || px >= slots-area.width || py < 0px || py >= slots-area.height) {
+                                root.drag-to = -1;
+                            } else {
+                                let at = root.slot-at(px, py);
+                                root.drag-to = at >= 0 && at < SetlistState.slots.length ? at : -1;
+                            }
                         }
                     }
                     Image {

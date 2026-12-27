@@ -87,7 +87,7 @@ component Entry inherits Section {
     }
     PressOverlay {
         border-radius: Theme.section-radius;
-        pressed: root.armed && !root.dragging;
+        pressed: data.enabled && root.armed && !root.dragging;
     }
     Text {
         x: Theme.pad;

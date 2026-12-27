@@ -1,5 +1,5 @@
 #!/bin/sh
-# The FANTOM-07's USB installer off the unit (#847; Linux): build.py packs a stand-in system signed with a real key, and
+# The FANTOM-07's USB installer off the unit (#847; Linux or macOS): build.py packs a stand-in system signed with a real key, and
 # the installer it makes runs against a stand-in for the keyboard's system partition. Roland's app and start script are
 # stand-ins too, their SHA-256 put in the place of the real ones, which are looked for in the script first.
 #   fantom_usb_install.sh INSTALLER_DIR BUNDLE_SCRIPTS_DIR OSCAIRN_SIGN PYTHON
@@ -10,6 +10,8 @@ t=$(cd -P "$(mktemp -d)" && pwd -P)
 [ -n "$t" ] && [ "$t" != / ] || exit 1
 trap 'rm -rf "${t:?}"' EXIT
 hash() { s=$(sha256sum "$1"); echo "${s%% *}"; }
+# GNU stat or the BSD one (macOS): name, inode, mtime, size, mode.
+if stat -c %a / >/dev/null 2>&1; then st=-c all='%n %i %Y %s %a' mode=%a; else st=-f all='%N %i %m %z %Lp' mode=%Lp; fi
 hook='[ -x /home/root/oscairn-current/oscairn-fantom-boot ] && /home/root/oscairn-current/oscairn-fantom-boot && [ -e /run/oscairn-boot-started ] && exit 0'
 inside=root/.local/share/oscairn
 
@@ -80,7 +82,7 @@ content() { # folder
 	mkdir -p "$1/Performances/Gig" "$1/Setlists" "$1/Libraries/l" "$1/recordings"
 	echo performance > "$1/Performances/Gig/performance.json"; echo list > "$1/Setlists/s.json"; echo item > "$1/Libraries/l/item"; echo take > "$1/recordings/take.wav"
 }
-snap() { ( cd "$1" && find . -mindepth 1 -exec stat -c '%n %i %Y %s %a' {} + | sort && find . -type f -exec cksum {} + | sort ); }
+snap() { ( cd "$1" && find . -mindepth 1 -exec stat $st "$all" {} + | sort && find . -type f -exec cksum {} + | sort ); }
 # One that has Oscairn: put there by hand (its content inside the system), or with its content outside.
 used() { # system's name, content's folder
 	stock app108
@@ -111,7 +113,7 @@ for v in 108 150; do
 	stock app$v; install
 	check "fresh, System Program $v: installed" "installed && log | grep -q '^Roland System Program 1.${v#1}$'"
 	check "fresh, $v: Roland's files are as they were but for the hook line in go.sh, just before Roland's app" \
-		"rolands app$v && [ \"\$(diff '$t/go.sh' '$h/go.sh')\" = \"\$(printf '5a6\n> \t%s' \"\$hook\")\" ] && [ \"\$(stat -c %a '$h/go.sh')\" = 755 ]"
+		"rolands app$v && [ \"\$(diff '$t/go.sh' '$h/go.sh')\" = \"\$(printf '5a6\n> \t%s' \"\$hook\")\" ] && [ \"\$(stat $st $mode '$h/go.sh')\" = 755 ]"
 	check "fresh, $v: a data folder outside the system, which an update asks for" "[ \"\$(cat '$h/oscairn-boot/userdata')\" = /home/root/oscairn-data ] && [ -d '$h/oscairn-data' ]"
 done
 

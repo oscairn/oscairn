@@ -92,6 +92,7 @@ impl AudioEngine {
         if !player.set_session(Some(audio)) {
             return Err("the audio device plays before it was started".into());
         }
+        player.shared.usb_level.set(session.usb_level());
         if let Some(profile) = profile {
             session.set_controllers(profile::control_groups(profile).into_iter().map(group).collect(), Vec::new())?;
             eprintln!("oscairn: control groups from the profile {}, until an app sends its own", config.profile);

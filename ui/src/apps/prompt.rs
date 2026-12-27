@@ -411,7 +411,7 @@ mod tests {
             "parts.share", "parts.solo", "parts.ungroup", "parts.useVersion", "play.get", "play.set", "presets.list", "properties.get",
             "properties.list", "properties.request", "properties.set", "scenes.add",
             "scenes.name", "scenes.remove", "scenes.scope", "scenes.store",
-            "scenes.tempo", "scenes.transition", "scenes.untouched", "settings.keepTempo",
+            "scenes.tempo", "scenes.transition", "scenes.untouched", "settings.keepTempo", "settings.usbLevel",
             "sounds.discard", "sounds.get", "sounds.prepare", "sounds.select",
             "state.info", "state.save", "transport", "transport.get", "widgets.data",
             "window.info", "window.show", "wires.connect", "wires.disconnect",

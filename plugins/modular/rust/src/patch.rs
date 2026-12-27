@@ -410,6 +410,19 @@ fn clamp_int(lo: i32, hi: i32, v: i32) -> i32 {
     }
 }
 
+/// The most a loaded state may hold; more is refused, as a host's state is not trusted.
+pub const MAX_MODULES: usize = 64;
+pub const MAX_EFFECTS: usize = 16;
+pub const MAX_MODS: usize = 256;
+pub const MAX_CABLES: usize = 256;
+
+/// Whether a patch tree is within the limits above.
+pub fn within_limits(patch: &Tree) -> bool {
+    let count = |kind: &str| patch.children.iter().filter(|m| m.kind == kind).count();
+    let inner = |kind: &str| patch.children.iter().flat_map(|m| &m.children).filter(|r| r.kind == kind).count();
+    count("MODULE") <= MAX_MODULES && count("FX") <= MAX_EFFECTS && inner("MOD") <= MAX_MODS && inner("CABLE") <= MAX_CABLES
+}
+
 impl Desc {
     pub fn from_tree(patch: &Tree) -> Desc {
         let mut d = Desc {

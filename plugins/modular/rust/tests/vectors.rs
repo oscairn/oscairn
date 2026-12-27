@@ -264,6 +264,13 @@ impl Instance {
 
     /// One block; the host's main-thread callback after it, when asked for.
     fn process(&mut self, frames: u32, events: &Vec<In>, tempo: Option<f64>) -> i32 {
+        let status = self.process_only(frames, events, tempo);
+        self.main_thread();
+        status
+    }
+
+    /// One block, its main-thread callback left for later.
+    fn process_only(&mut self, frames: u32, events: &Vec<In>, tempo: Option<f64>) -> i32 {
         let transport = tempo.map(|tempo| clap_event_transport {
             header: header::<clap_event_transport>(CLAP_EVENT_TRANSPORT, 0),
             flags: CLAP_TRANSPORT_HAS_TEMPO,
@@ -303,7 +310,6 @@ impl Instance {
         COUNTING.with(|c| c.set(false));
         assert_ne!(status, CLAP_PROCESS_ERROR);
         assert_eq!(ALLOCATIONS.with(Cell::get), 0, "a process call allocated");
-        self.main_thread();
         status
     }
 
@@ -823,6 +829,24 @@ fn values_that_are_not_finite_change_nothing() {
     assert!(loud.is_finite() && loud > 0.01, "{loud}");
     let state = i.save();
     assert!(i.load(&state));
+    // Arp Sparkle, Vowel Lead and Drone: an arpeggiator, a delay and LFOs that follow the tempo. A tempo that is
+    // not a number is ignored; a huge one is held to 1000 bpm.
+    let play = |preset: u32, tempo: f64| {
+        let mut i = Instance::new(48000.0);
+        i.process(64, &vec![param(oscairn_modular::PRESET, f64::from(preset), 0), note(CLAP_EVENT_NOTE_ON, 60, 0.9, 1)], Some(120.0));
+        let mut out = Vec::new();
+        for _ in 0..200 {
+            i.process(256, &vec![], Some(tempo));
+            out.extend(i.l[..256].iter().chain(&i.r[..256]).map(|x| x.to_bits()));
+        }
+        out
+    };
+    for preset in [12, 13, 21] {
+        let (steady, fastest) = (play(preset, 120.0), play(preset, 1000.0));
+        for (bad, same) in [(f64::INFINITY, &steady), (f64::NAN, &steady), (f64::NEG_INFINITY, &steady), (1e300, &fastest)] {
+            assert!(play(preset, bad) == *same, "preset {preset}: tempo {bad:e} played differently");
+        }
+    }
 }
 
 #[test]
@@ -863,8 +887,8 @@ fn sleeps_when_silent_and_not_while_a_tail_rings() {
     for preset in 0..PRESETS {
         let mut i = Instance::new(48000.0);
         i.process(64, &vec![param(oscairn_modular::PRESET, f64::from(preset), 0)], None);
-        // The new patch fades in over 20 ms; then, with no notes, it sleeps.
-        assert_eq!((0..8).map(|_| i.process(256, &vec![], None)).last(), Some(CLAP_PROCESS_SLEEP), "preset {preset} idle");
+        // The new patch fades in over 20 ms, its effects' delay lines empty out; then, with no notes, it sleeps.
+        assert_eq!((0..48000 * 3 / 256).map(|_| i.process(256, &vec![], None)).last(), Some(CLAP_PROCESS_SLEEP), "preset {preset} idle");
         i.process(64, &vec![note(CLAP_EVENT_NOTE_ON, 60, 0.9, 0)], None);
         for _ in 0..20 {
             assert_eq!(i.process(256, &vec![], None), CLAP_PROCESS_CONTINUE, "preset {preset} playing");
@@ -877,6 +901,56 @@ fn sleeps_when_silent_and_not_while_a_tail_rings() {
             assert!(blocks < 48000 * 60 / 256, "preset {preset} never sleeps");
         }
         assert!(peak(&i, 256) <= 1e-6, "preset {preset} slept at {}", peak(&i, 256));
+    }
+}
+
+#[test]
+fn stays_awake_for_an_echo_after_a_silence() {
+    // Acid Bass: a short note, then a dotted eighth (375 ms) echo after a silence.
+    let mut i = Instance::new(48000.0);
+    i.process(64, &vec![param(oscairn_modular::PRESET, 11.0, 0)], None);
+    (0..8).for_each(|_| _ = i.process(256, &vec![], None));
+    i.process(64, &vec![note(CLAP_EVENT_NOTE_ON, 48, 0.9, 0), note(CLAP_EVENT_NOTE_OFF, 48, 0.0, 32)], None);
+    let (mut gap, mut last_sound, mut slept) = (false, 0, None);
+    for block in 0..48000 * 10 / 256 {
+        let status = i.process(256, &vec![], None);
+        let loud = peak(&i, 256) > 1e-6;
+        if loud {
+            gap |= last_sound + 1 < block && block > 4; // sound again after quiet blocks
+            last_sound = block;
+            assert!(slept.is_none(), "sound in block {block}, after sleeping in block {slept:?}");
+        }
+        if status == CLAP_PROCESS_SLEEP && slept.is_none() {
+            slept = Some(block);
+        }
+    }
+    assert!(gap, "no silence before an echo: the test proves nothing");
+    assert!(slept.is_some(), "never slept");
+}
+
+#[test]
+fn a_state_loaded_after_a_preset_change_wins() {
+    let mut other = Instance::new(48000.0);
+    other.process(64, &vec![param(oscairn_modular::PRESET, 5.0, 0)], None);
+    let state = other.save();
+    let mut i = Instance::new(48000.0);
+    // The preset is built on the main thread, after the host has loaded a state.
+    (0..8).for_each(|_| _ = i.process(256, &vec![], None));
+    let waiting = i.process_only(64, &vec![param(oscairn_modular::PRESET, 12.0, 0)], None);
+    assert_eq!(waiting, CLAP_PROCESS_CONTINUE, "asleep with a preset still to build");
+    assert!(i.load(&state));
+    i.main_thread();
+    assert!(i.save() == state, "the preset replaced the loaded state");
+}
+
+#[test]
+fn a_state_with_too_many_modules_is_refused_fast() {
+    for item in [r#"<MODULE type="delay"/>"#, r#"<FX type="fxdelay"/>"#] {
+        let state = format!("oscairn-modular-1\n0 0 0 0 0 0 0 0 0.5 3\n<MODULAR_PATCH>{}</MODULAR_PATCH>", item.repeat(20_000));
+        let mut i = Instance::new(48000.0);
+        let start = std::time::Instant::now();
+        assert!(!i.load(state.as_bytes()), "{item} loaded");
+        assert!(start.elapsed().as_secs_f64() < 2.0, "{item}: {:?}", start.elapsed());
     }
 }
 

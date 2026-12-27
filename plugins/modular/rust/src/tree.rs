@@ -745,6 +745,11 @@ impl Parser {
                     if c == '&' {
                         // Text is dropped; only an entity defined by a DTD could expand to markup, and none is.
                         self.entity(&mut String::new());
+                        if self.out_of_data {
+                            self.fail();
+                            self.depth -= 1;
+                            return;
+                        }
                     } else {
                         while !matches!(self.cur(), '<' | '&' | '\0') {
                             self.i += 1;
@@ -766,6 +771,15 @@ impl Parser {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn unclosed_entities_fail_fast() {
+        // Each `&` without a `;` used to search the rest of the text for one: quadratic.
+        let text = format!("<A>{}", "&".repeat(200_000));
+        let start = std::time::Instant::now();
+        assert!(from_xml(&text).is_none());
+        assert!(start.elapsed().as_secs_f64() < 1.0, "{:?}", start.elapsed());
+    }
 
     #[test]
     fn juce_serialise_double() {

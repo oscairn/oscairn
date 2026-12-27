@@ -245,6 +245,17 @@ impl Module {
         }
     }
 
+    /// How long a silence an effect's delay lines can hold before what they carry comes out, in frames.
+    pub fn tail_frames(&self) -> usize {
+        match self {
+            Module::FxDelay(d) => d.left.len(),
+            Module::Chorus(c) => c.left.len(),
+            // The combs run side by side, then the all-passes in series; side 1's lines are the longer.
+            Module::Reverb(r) => r.combs[1].iter().map(|l| l.buffer.len()).max().unwrap_or(0) + r.all_passes[1].iter().map(|l| l.buffer.len()).sum::<usize>(),
+            _ => 0,
+        }
+    }
+
     /// [main thread] Sizes buffers for `rate`; may allocate.
     pub fn prepare(&mut self, rate: f64) {
         match self {

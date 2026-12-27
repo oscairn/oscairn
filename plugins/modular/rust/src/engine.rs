@@ -953,8 +953,8 @@ impl Engine {
         self.wheel = jlimit(0.0, 1.0, amount);
     }
     pub fn set_tempo(&mut self, bpm: f64) {
-        if bpm > 0.0 {
-            self.tempo = bpm;
+        if bpm.is_finite() && bpm > 0.0 {
+            self.tempo = bpm.clamp(1.0, 1000.0); // a huge tempo overflows f32 in the synced rates
         }
     }
     /// Macros 0 to 7, then the level.
@@ -973,6 +973,11 @@ impl Engine {
 
     pub fn has_effects(&self) -> bool {
         !self.graph.effects.is_empty()
+    }
+
+    /// The silence the effects can hold, in series, before their last sound comes out, in frames.
+    pub fn effect_tail(&self) -> usize {
+        self.graph.effects.iter().map(|e| e.module.tail_frames()).sum()
     }
 
     /// Writes `l` and `r` (as long as each other).

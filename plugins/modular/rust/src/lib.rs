@@ -70,8 +70,8 @@ pub struct Modular {
     pending: Option<i32>,
     sustained: [bool; 128],
     sustain: bool,
-    /// The loudest sample of this block.
-    peak: f32,
+    /// Frames of quiet left before the effects' delay lines are empty.
+    tail_left: usize,
 }
 
 fn preset_index(value: f64) -> i32 {
@@ -148,7 +148,7 @@ impl Modular {
         if numbers.len() != NUM_ENGINE_PARAMS as usize + 1 {
             return Err("a Modular state's values are damaged".into());
         }
-        let patch = tree::from_xml(&lines[2..].join("\n")).filter(|t| t.kind == "MODULAR_PATCH").ok_or("a Modular state's patch is damaged")?;
+        let patch = tree::from_xml(&lines[2..].join("\n")).filter(|t| t.kind == "MODULAR_PATCH" && patch::within_limits(t)).ok_or("a Modular state's patch is damaged")?;
         let mut values = [0.0; NUM_ENGINE_PARAMS as usize];
         for (i, v) in values.iter_mut().enumerate() {
             *v = tree::double_value(numbers[i]);
@@ -163,6 +163,7 @@ impl Modular {
         params.set_exact(PRESET, f64::from(tree::int_value(numbers[NUM_ENGINE_PARAMS as usize]).clamp(0, patch::PRESETS.len() as i32 - 1)));
         self.engine.set_patch(&patch);
         self.patch = patch;
+        self.pending = None; // a preset chosen before this state must not replace it
         Ok(())
     }
 }
@@ -212,7 +213,7 @@ impl Plugin for Modular {
 
     fn new(host: Host) -> Self {
         let patch = patch::create_preset(0);
-        Modular { host, engine: Engine::new(&patch), patch, pending: None, sustained: [false; 128], sustain: false, peak: 0.0 }
+        Modular { host, engine: Engine::new(&patch), patch, pending: None, sustained: [false; 128], sustain: false, tail_left: 0 }
     }
 
     fn accepts_rate(rate: f64) -> bool {
@@ -230,7 +231,6 @@ impl Plugin for Modular {
     }
 
     fn begin_block(&mut self, block: &mut Block) {
-        self.peak = 0.0;
         if let Some(t) = block.transport() {
             if t.flags & CLAP_TRANSPORT_HAS_TEMPO != 0 {
                 self.engine.set_tempo(t.tempo);
@@ -286,11 +286,17 @@ impl Plugin for Modular {
     fn render(&mut self, block: &mut Block) {
         let Some([l, r]) = block.outputs::<2>(0) else { return };
         self.engine.process(l, r);
-        self.peak = l.iter().chain(r.iter()).fold(self.peak, |m, x| m.max(x.abs()));
+        let peak = l.iter().chain(r.iter()).fold(0f32, |m, x| m.max(x.abs()));
+        // An echo can follow a silence as long as a delay line; wait that long after the last sound.
+        if self.engine.busy() || peak > QUIET {
+            self.tail_left = self.engine.effect_tail();
+        } else {
+            self.tail_left = self.tail_left.saturating_sub(l.len());
+        }
     }
 
     fn status(&self, _input_silent: bool) -> Status {
-        if self.engine.busy() || (self.engine.has_effects() && self.peak > QUIET) {
+        if self.pending.is_some() || self.engine.busy() || self.tail_left > 0 {
             Status::Continue
         } else {
             Status::Sleep

@@ -76,6 +76,8 @@ pub struct Server {
     windows: Vec<Window>,
     /// The app shown below the bar, else UI.
     front: u32,
+    /// The Super key's press brought the UI back: its release is the compositor's too.
+    meta_taken: bool,
     last_id: u32,
     /// The height of the UI's top bar, in pixels, as the UI says.
     bar: i32,
@@ -311,6 +313,7 @@ impl Server {
             screen,
             windows: vec![],
             front: UI,
+            meta_taken: false,
             last_id: UI,
             bar: 0,
             damage: Damage::default(),
@@ -548,7 +551,8 @@ impl Server {
 
     /// A key by its evdev code, for the window in front.
     pub fn key(&mut self, code: u32, down: bool) {
-        if code == KEY_LEFTMETA && self.front != UI {
+        if code == KEY_LEFTMETA && (self.front != UI || (!down && self.meta_taken)) {
+            self.meta_taken = down;
             if down {
                 self.show(UI);
             }
@@ -636,7 +640,7 @@ impl Server {
             with_buffer_contents(b, |memory, len, d| {
                 // Only the two formats of 32 bits that every client may use are offered, both with the color in the same place.
                 let (w, h, stride, offset) = (d.width.max(0) as usize, d.height.max(0) as usize, d.stride.max(0) as usize, d.offset.max(0) as usize);
-                let fits = w > 0 && h > 0 && w * 4 <= stride && stride.checked_mul(h).and_then(|n| n.checked_add(offset)).is_some_and(|n| n <= len);
+                let fits = w > 0 && h > 0 && w.checked_mul(4).is_some_and(|n| n <= stride) && stride.checked_mul(h).and_then(|n| n.checked_add(offset)).is_some_and(|n| n <= len);
                 let picture = if fits { Rect::new(place.x, place.y, d.width, d.height) } else { Rect::new(0, 0, 0, 0) };
                 let (left, top) = (place.x as usize, place.y as usize);
                 for r in &rects {

@@ -6,7 +6,7 @@
 
 use crate::nav::Action;
 use serde_json::{json, Value};
-use std::os::fd::{FromRawFd, OwnedFd, RawFd};
+use std::os::fd::{AsRawFd, FromRawFd, OwnedFd, RawFd};
 use std::os::unix::net::UnixDatagram;
 
 /// The socket the compositor handed this program, taken once, before any thread or child starts: no child gets it.
@@ -56,10 +56,14 @@ impl Compositor {
         self.socket.is_some()
     }
 
+    /// Never waits: a compositor that reads nothing more drops what is said, the UI thread goes on. (The reader thread's
+    /// copy of the socket shares its blocking mode, so this send alone is told not to wait.)
     fn say(&self, message: Value) {
         if let Some(s) = &self.socket {
-            if let Err(e) = s.send(message.to_string().as_bytes()) {
-                eprintln!("oscairn-ui: the compositor does not answer: {e}");
+            let text = message.to_string();
+            // SAFETY: the socket's open descriptor, and `text`'s bytes alive for the call.
+            if unsafe { libc::send(s.as_raw_fd(), text.as_ptr().cast(), text.len(), libc::MSG_DONTWAIT) } < 0 {
+                eprintln!("oscairn-ui: the compositor does not answer: {}", std::io::Error::last_os_error());
             }
         }
     }
@@ -121,4 +125,24 @@ pub fn windows(message: &Value) -> Vec<(u32, i32)> {
 pub fn apps(message: &Value) -> Vec<(u32, String)> {
     let list = message["apps"].as_array().into_iter().flatten();
     list.filter_map(|a| Some((u32::try_from(a["id"].as_u64()?).ok().filter(|&id| id != 0)?, a["title"].as_str()?.to_string()))).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A compositor that reads nothing more never holds the UI thread up.
+    #[test]
+    fn saying_never_waits_for_the_compositor() {
+        let (ours, _theirs) = UnixDatagram::pair().unwrap();
+        let c = Compositor::attach(ours, |_| {}).unwrap();
+        let (done, said) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            for _ in 0..100_000 {
+                c.frame_rate(60);
+            }
+            let _ = done.send(());
+        });
+        assert!(said.recv_timeout(std::time::Duration::from_secs(10)).is_ok(), "the sends waited for a full queue");
+    }
 }

@@ -422,6 +422,7 @@ fn the_panels_keys_reach_the_app_in_front_only() {
     assert_eq!(app.seen.events, ["key 28 down", "key 28 up"]);
     c.on(|s| s.server.key(125, true)); // the Super key of a computer keyboard: back to the UI
     c.shows(&[(5, 20, RED)]);
+    c.on(|s| s.server.key(125, false)); // its release too, never the UI's without its press
     c.on(|s| s.server.key(108, true));
     ui.until(|s| s.events.iter().any(|e| e == "key 108 down"));
     assert_eq!(ui.seen.events, ["key 30 down", "key 108 down"]);

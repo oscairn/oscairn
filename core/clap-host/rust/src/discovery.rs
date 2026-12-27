@@ -772,9 +772,10 @@ mod tests {
 
     #[test]
     fn android_looks_in_the_private_folder_and_the_native_library_folders_not_the_systems() {
+        let native = std::env::join_paths(["/data/app/org.oscairn/lib/arm64", "", "/data/app/org.oscairn.surge/lib/arm64"]).unwrap();
         let env = |variable: &str| match variable {
             "HOME" => Some("/data/user/0/org.oscairn/files".into()),
-            "OSCAIRN_NATIVE_LIB_DIR" => Some("/data/app/org.oscairn/lib/arm64::/data/app/org.oscairn.surge/lib/arm64".into()),
+            "OSCAIRN_NATIVE_LIB_DIR" => Some(native.clone()),
             _ => None,
         };
         let paths: Vec<PathBuf> = ["/data/user/0/org.oscairn/files/.clap", "/data/app/org.oscairn/lib/arm64", "/data/app/org.oscairn.surge/lib/arm64"].map(PathBuf::from).into();

@@ -13,9 +13,14 @@ import java.io.File;
 public class MainActivity extends NativeActivity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
-        StringBuilder plugins = new StringBuilder(getApplicationInfo().nativeLibraryDir);
+        String own = getApplicationInfo() != null ? getApplicationInfo().nativeLibraryDir : null;
+        StringBuilder plugins = new StringBuilder(own != null ? own : "");
         for (ResolveInfo companion : getPackageManager().queryBroadcastReceivers(new Intent("org.oscairn.action.CLAP_PLUGINS"), 0)) {
-            plugins.append(File.pathSeparator).append(companion.activityInfo.applicationInfo.nativeLibraryDir);
+            if (companion.activityInfo == null || companion.activityInfo.applicationInfo == null) continue;
+            String dir = companion.activityInfo.applicationInfo.nativeLibraryDir;
+            if (dir == null || dir.isEmpty()) continue;
+            if (plugins.length() > 0) plugins.append(File.pathSeparator);
+            plugins.append(dir);
         }
         try {
             Os.setenv("HOME", getFilesDir().getAbsolutePath(), true);

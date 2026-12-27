@@ -164,6 +164,8 @@ pub(super) struct State {
     digests: RefCell<BTreeMap<String, Digest>>,
     /// Keep the tempo playing when switching Performances (keepTempo_, issue #471).
     pub(in crate::session) keep_tempo: bool,
+    /// The level of the computer's USB audio on its direct path to the main outputs (#436), 0 to 1.
+    pub(in crate::session) usb_level: f64,
 }
 
 /// The keep-tempo setting the last engine saved (issue #471), beside the other persistent settings: an integer read as
@@ -173,6 +175,12 @@ pub(super) fn saved_keep_tempo() -> bool {
     let t = text.trim_start();
     let digits = t.strip_prefix(['+', '-']).unwrap_or(t);
     digits.bytes().take_while(u8::is_ascii_digit).any(|c| c != b'0')
+}
+
+/// The USB audio level the last engine saved (#436); whole when none was, or what was is not one.
+pub(super) fn saved_usb_level() -> f64 {
+    let text = crate::files::data_home().and_then(|h| std::fs::read_to_string(h.join("usb-level")).map_err(|e| e.to_string())).unwrap_or_default();
+    text.trim().parse::<f64>().ok().filter(|level| (0.0..=1.0).contains(level)).unwrap_or(1.0)
 }
 
 pub(in crate::session) fn weakly_canonical(path: &Path) -> Option<PathBuf> {
@@ -817,6 +825,20 @@ impl Session {
     }
     pub fn keep_tempo(&self) -> bool {
         self.performance.keep_tempo
+    }
+
+    /// The level of the computer's USB audio on its direct path (#436), 0 to 1: a Settings-level option, kept in the engine's
+    /// data folder like keep-tempo. The host plays it; a device without USB audio keeps it and plays nothing.
+    pub fn set_usb_level(&mut self, level: f64) -> Result<(), String> {
+        if !(0.0..=1.0).contains(&level) {
+            return Err("the USB audio level is from 0 to 1".to_owned());
+        }
+        crate::files::write_atomically(&crate::files::data_home()?.join("usb-level"), &format!("{level}\n"))?;
+        self.performance.usb_level = level;
+        Ok(())
+    }
+    pub fn usb_level(&self) -> f64 {
+        self.performance.usb_level
     }
 
     pub fn set_performance_info(&mut self, info: &PerformanceInfo) -> Result<(), String> {

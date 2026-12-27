@@ -171,7 +171,7 @@ fn the_direct_path_leaves_and_returns_over_5_ms() {
     let mut play = |heard: bool, channels: usize| {
         rig.usb.out.iter_mut().for_each(|out| out.fill(0.5));
         let mut outs = vec![vec![0.25f32; 512]; channels];
-        rig.usb.play_direct(&mut outs.iter_mut().map(|o| &mut o[..]).collect::<Vec<_>>(), heard, RATE);
+        rig.usb.play_direct(&mut outs.iter_mut().map(|o| &mut o[..]).collect::<Vec<_>>(), heard, 1.0, RATE);
         outs
     };
     let outs = play(false, 4);
@@ -181,4 +181,23 @@ fn the_direct_path_leaves_and_returns_over_5_ms() {
     assert!(play(true, 2).iter().flatten().all(|&x| x == 0.25));
     let back = play(false, 1);
     assert!((back[0][119] - 0.5).abs() < 0.01 && back[0][241..].iter().all(|&x| x == 0.75) && roughest(&back[0]) < 0.003, "a mono output has both");
+}
+
+#[test]
+fn the_direct_paths_level_moves_without_a_step() {
+    let mut rig = Rig::new(RATE, 128, 440.0);
+    let mut play = |level: f32| {
+        rig.usb.out.iter_mut().for_each(|out| out.fill(0.5));
+        let mut outs = vec![vec![0.25f32; 512]; 2];
+        rig.usb.play_direct(&mut outs.iter_mut().map(|o| &mut o[..]).collect::<Vec<_>>(), false, level, RATE);
+        outs
+    };
+    let half = play(0.5);
+    assert!((half[0][59] - 0.625).abs() < 0.01 && half[1][121..].iter().all(|&x| x == 0.5) && roughest(&half[0]) < 0.003, "halved over 2.5 ms");
+    assert!(play(f32::NAN).iter().flatten().all(|&x| x == 0.5), "a level that is no number changes nothing");
+    let silent = play(-1.0);
+    assert!(silent[0][121..].iter().all(|&x| x == 0.25) && roughest(&silent[0]) < 0.003, "held to 0");
+    assert!(play(0.0).iter().flatten().all(|&x| x == 0.25));
+    let whole = play(7.0);
+    assert!(whole[0][241..].iter().all(|&x| x == 0.75) && roughest(&whole[0]) < 0.003, "held to 1, over 5 ms from silence");
 }

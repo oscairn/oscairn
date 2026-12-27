@@ -197,6 +197,7 @@ impl AudioEngine {
         let mut status = lock(&self.devices).status();
         status.port_list = changes;
         self.session.set_host_audio(status);
+        self.player.shared.usb_level.set(self.session.usb_level()); // #436, played where the device takes USB audio
         // The inputs or a choice changed: the controllers they make are played.
         if self.controller_changes != Some(changes) {
             self.controller_changes = Some(changes);

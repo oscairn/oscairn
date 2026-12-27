@@ -9171,6 +9171,39 @@
               "$ref": "#/$defs/Id"
             },
             "method": {
+              "const": "settings.usbLevel",
+              "description": "The level of a computer's USB audio on its direct path to the main outputs, 0 to 1; with `level` it saves it, without one it answers it"
+            },
+            "params": {
+              "type": "object",
+              "properties": {
+                "level": {
+                  "type": "number",
+                  "minimum": 0,
+                  "maximum": 1
+                }
+              },
+              "required": [],
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "jsonrpc",
+            "method",
+            "params"
+          ],
+          "additionalProperties": true
+        },
+        {
+          "type": "object",
+          "properties": {
+            "jsonrpc": {
+              "const": "2.0"
+            },
+            "id": {
+              "$ref": "#/$defs/Id"
+            },
+            "method": {
               "const": "controls.add"
             },
             "params": {

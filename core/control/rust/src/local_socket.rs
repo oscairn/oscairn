@@ -53,7 +53,7 @@ const CHEAP_METHODS: &[&str] = &[
     "graph.get", "params.list", "params.get", "params.text", "widgets.data", "params.set", "params.gesture", "pads.get", "pads.set", "input.get", "input.set", "play.get", "play.set",
     "assignments.get", "assignments.controls", "assignments.set", "assignments.link", "assignments.latch", "assignments.reset", "assignments.takeUp",
     "harmony.get", "harmony.set", "parts.meters", "wires.meters", "sounds.get", "sounds.discard", "effects.resources", "state.info", "window.info",
-    "properties.list", "properties.get", "properties.request", "edit.history", "settings.keepTempo",
+    "properties.list", "properties.get", "properties.request", "edit.history", "settings.keepTempo", "settings.usbLevel",
     "graph.remove", "graph.connect", "graph.disconnect", "graph.map", "graph.unmap", "graph.enable", "graph.role", "master.set",
     "parts.input", "parts.output", "parts.send", "parts.level", "parts.name", "parts.solo", "parts.pan", "parts.midiOut", "parts.lane",
     "wires.enable", "wires.mix", "wires.zones",

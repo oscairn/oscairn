@@ -39,7 +39,8 @@ pub struct UsbAudio {
     ahead: f64,            // how far the frames waiting are from the ones wanted, smoothed
     playing: bool,         // else it waits for enough of them
     heard: bool,           // the Performance played it in the last block, not the direct path
-    direct: f32,           // the direct path's gain
+    direct: f32,           // the direct path's gain: 1 while the Performance does not hear it
+    level: f32,            // its level (#436), on its way to the one set
     last: [f32; 2],        // the main outputs' last samples
     step: [f32; 2],        // what they jumped by at the last change between the two
     ease: f32,             // how much of that is still taken back
@@ -87,6 +88,7 @@ impl UsbAudio {
             playing: false,
             heard: false,
             direct: 1.0,
+            level: 1.0,
             last: [0.0; 2],
             step: [0.0; 2],
             ease: 0.0,
@@ -165,23 +167,25 @@ impl UsbAudio {
         }
     }
 
-    /// The direct path: the block `read` gave added to the main outputs, unless the Performance `hears` it itself. Between the
-    /// two it fades over 5 ms, and so does the step an input's route makes where a Performance switch begins or cuts it.
-    // shortcut: at the computer's own level; a level control on the panel and in the mixer is #436's.
-    pub fn play_direct(&mut self, outputs: &mut [&mut [f32]], heard: bool, rate: f64) {
+    /// The direct path: the block `read` gave added to the main outputs at `level` (0 to 1, #436), unless the Performance
+    /// `hears` it itself. Between the two it fades over 5 ms, and so does the step an input's route makes where a Performance
+    /// switch begins or cuts it; a change of level takes as long from silence to whole, less for less.
+    pub fn play_direct(&mut self, outputs: &mut [&mut [f32]], heard: bool, level: f32, rate: f64) {
         let by = (0.005 * rate).recip() as f32;
+        let (was, set) = (self.level, if level.is_finite() { level.clamp(0.0, 1.0) } else { self.level });
+        let level = |i: usize| if set > was { (was + by * i as f32).min(set) } else { (was - by * i as f32).max(set) };
         let handed = std::mem::replace(&mut self.heard, heard) != heard;
         let (from, ease) = (self.direct, if handed { 1.0 } else { self.ease });
         let gain = |i: usize| (from + if heard { -by } else { by } * i as f32).clamp(0.0, 1.0);
         let easing = |i: usize| (ease - by * i as f32).max(0.0);
         let frames = outputs.first().map_or(0, |out| out.len());
-        (self.direct, self.ease) = (gain(frames), easing(frames));
+        (self.direct, self.ease, self.level) = (gain(frames), easing(frames), level(frames));
         let mono = outputs.len() == 1;
         let [left, right] = &self.out;
         for (c, out) in outputs.iter_mut().take(2).enumerate() {
-            if from > 0.0 || self.direct > 0.0 {
+            if (from > 0.0 || self.direct > 0.0) && (was > 0.0 || set > 0.0) {
                 for (i, (to, (l, r))) in out.iter_mut().zip(left.iter().zip(right)).enumerate() {
-                    *to += gain(i + 1) * if mono { 0.5 * (l + r) } else { [*l, *r][c] };
+                    *to += gain(i + 1) * level(i + 1) * if mono { 0.5 * (l + r) } else { [*l, *r][c] };
                 }
             }
             let Some(&first) = out.first() else { return };

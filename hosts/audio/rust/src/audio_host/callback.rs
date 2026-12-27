@@ -127,6 +127,8 @@ pub(super) struct Shared {
     pub load: Real,
     /// From a block's start to its sound: when a MIDI message made in it is due.
     pub latency_ms: Real,
+    /// The level of the computer's USB audio on its direct path (#436), 0 to 1.
+    pub usb_level: Real,
     /// Why the device's thread is not real-time (an errno), once per stream.
     pub not_realtime: AtomicI32,
     incoming: Ring<2>,       // steady nanoseconds; the message and its source
@@ -147,6 +149,7 @@ impl Default for Shared {
             late: AtomicU64::default(),
             load: Real::default(),
             latency_ms: Real::default(),
+            usb_level: Real(AtomicU64::new(1f64.to_bits())),
             not_realtime: AtomicI32::default(),
             incoming: Ring::new(1024),
             pushing: Mutex::default(),
@@ -359,6 +362,7 @@ impl Player {
         let (ni, no) = (inputs.len().min(CHANNELS), outputs.len().min(CHANNELS));
         outs.iter_mut().zip(outputs).for_each(|(slot, channel)| *slot = Some(channel.as_mut_slice()));
         let latency = shared.latency_ms.get() * 1e6;
+        let usb_level = shared.usb_level.get() as f32;
         state.map.set_captures(shared.captures.load(Acquire));
         let (usb, own) = (&mut state.usb, state.map.configuration().inputs.len());
         let callback = frames;
@@ -390,7 +394,7 @@ impl Player {
                 false
             });
             if let Some(usb) = usb.as_mut() {
-                usb.play_direct(outs, session.hears_input(USB_PORT), rate);
+                usb.play_direct(outs, session.hears_input(USB_PORT), usb_level, rate);
             }
             // The last check before the device: a device input or a played recording passes no plugin's output guard.
             for channel in outs.iter_mut() {

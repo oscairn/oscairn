@@ -19,7 +19,7 @@ impl UsbAudio {
     pub fn read(&mut self, _: usize, _: u32, _: f64) -> [&[f32]; 2] {
         match *self {}
     }
-    pub fn play_direct(&mut self, _: &mut [&mut [f32]], _: bool, _: f64) {
+    pub fn play_direct(&mut self, _: &mut [&mut [f32]], _: bool, _: f32, _: f64) {
         match *self {}
     }
 }

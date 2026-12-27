@@ -340,8 +340,8 @@ takes none and plays on.
 - It is the graph's audio input port 1, "USB audio", beside the device's own inputs (port 0), so a part, a wire or an effect's
   sidechain takes it as it takes any device input. A Performance that uses it opens where there is none, and is silent there.
 - It also goes straight to the main outputs, past the Performance, unless the Performance playing routes port 1 anywhere: then
-  that routing applies instead, muted or not. Between the two it fades over 5 ms. The direct path has no level of its own yet
-  (#436).
+  that routing applies instead, muted or not. Between the two it fades over 5 ms. The direct path has a level of its own,
+  `settings.usbLevel` (0 to 1, saved; #436), which moves over at most 5 ms.
 - Its clock is the computer's. It is resampled to the engine's, with the speed following how many frames wait (at most 0.2%), about
   three callbacks and two of its own blocks behind.
 - `session.status` lists its two channels after the device's inputs, unavailable while no computer is there. It is looked for

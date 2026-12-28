@@ -535,8 +535,11 @@ impl Screen {
                 [a] => (*a, 0.),
                 [a, rest @ ..] => (*a, rest.iter().copied().fold(0., f64::max)),
             };
-            self.master_channels = channels.len().clamp(1, 2) as i32;
+            self.master_channels = if channels.is_empty() { 0 } else { channels.len().clamp(1, 2) as i32 };
             self.master_peaks = (meter(a), meter(b));
+        } else {
+            self.master_channels = 0;
+            self.master_peaks = (0., 0.);
         }
         self.show();
     }
@@ -1274,6 +1277,29 @@ mod tests {
         assert_eq!(parts.iter().map(|p| (p.silenced, p.mute)).collect::<Vec<_>>(), [(true, false), (false, false), (false, true), (false, false)]);
         assert_eq!(note_name(60), "C4");
         assert_eq!(note_name(61), "C♯4");
+    }
+
+    #[test]
+    fn master_meter_parses_into_play_state_and_clears() {
+        let s = crate::tests::Screen::new();
+        let mut play = Screen::new(&s.ui);
+        // Set up a graph with parts so the master strip is shown.
+        play.graph(&graph());
+        let state = s.ui.global::<PlayState>();
+        assert_eq!(state.get_master().channels, 0, "no meters yet");
+        // A stereo master meter.
+        play.meters(&json!({"meters": [], "master": {"peak": 0.7, "channels": [0.5, 0.3]}}));
+        assert_eq!(state.get_master().channels, 2);
+        assert_eq!(state.get_master().peak_a, meter(0.5));
+        assert_eq!(state.get_master().peak_b, meter(0.3));
+        // Empty channels: 0 bars.
+        play.meters(&json!({"meters": [], "master": {"peak": 0.0, "channels": []}}));
+        assert_eq!(state.get_master().channels, 0);
+        // Master omitted: cleared.
+        play.meters(&json!({"meters": [], "master": {"peak": 0.5, "channels": [0.5]}}));
+        assert_eq!(state.get_master().channels, 1, "mono");
+        play.meters(&json!({"meters": []}));
+        assert_eq!((state.get_master().channels, state.get_master().peak_a, state.get_master().peak_b), (0, 0., 0.), "cleared when master omitted");
     }
 
     #[test]

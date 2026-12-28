@@ -185,3 +185,29 @@ impl Session {
         Some(MasterMeter { peak: meter_peak(&channels), channels: channels.clone() })
     }
 }
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn master_meter_reports_channels_peak_and_decays() {
+        let mut session = Session::new(48000.0, 128).unwrap();
+        // No output peaks yet: master_meter is None.
+        assert!(session.master_meter().is_none());
+        // Populate the shared state as if a meter tick had run with signal.
+        *session.shared.meter_state.master.lock().unwrap() = vec![0.5, 0.3];
+        let m = session.master_meter().unwrap();
+        assert_eq!(m.channels, vec![0.5, 0.3]);
+        assert_eq!(m.peak, 0.5);
+        // A meter tick with no new graph peaks decays the held values (0.99×).
+        session.meter();
+        let m = session.master_meter().unwrap();
+        assert!((m.channels[0] - 0.495).abs() < 1e-9, "decayed: {}", m.channels[0]);
+        assert!((m.channels[1] - 0.297).abs() < 1e-9, "decayed: {}", m.channels[1]);
+        // Cleared shared state: None again.
+        *session.shared.meter_state.master.lock().unwrap() = vec![];
+        assert!(session.master_meter().is_none());
+    }
+}

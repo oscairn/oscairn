@@ -2644,14 +2644,18 @@ impl GraphAudio {
         };
         // SAFETY: the plan playing, this thread's; the block's arrays and the calls' context alive for the call.
         let ok = unsafe { crate::rust_core_run_block((*self.current).run, &block, &plugins) };
-        // Output peaks: each channel's largest magnitude this block, for the master meter.
+        // Output peaks: each channel's largest finite magnitude this block, for the master meter.
         for (i, &o) in outputs.iter().enumerate().take(self.output_channels as usize) {
             if let Some(p) = self.exchange.output_peaks.get(i) {
-                // SAFETY: the caller's output channel, `frames` long.
-                let m = unsafe { std::slice::from_raw_parts(o, frames as usize) }
-                    .iter()
-                    .fold(0u32, |m, x| m.max(x.to_bits() & 0x7fff_ffff));
-                p.store(m, Relaxed);
+                if !o.is_null() && frames > 0 {
+                    let m = unsafe { std::slice::from_raw_parts(o, frames as usize) }
+                        .iter()
+                        .fold(0u32, |m, x| {
+                            let b = x.to_bits() & 0x7fff_ffff;
+                            if b < 0x7f80_0000 { m.max(b) } else { m }
+                        });
+                    p.fetch_max(m, Relaxed);
+                }
             }
         }
         // Each gain a lane moves, where it left it: the next block starts there, and a route edit freezes it.
@@ -2871,22 +2875,40 @@ mod tests {
     }
 
     #[test]
-    fn output_peaks_are_zero_on_a_silent_block() -> Result<(), String> {
+    fn output_peaks_retain_the_loudest_across_blocks_and_reset() -> Result<(), String> {
         let mut r = Rig::new()?;
+        // A committed plan is needed: without one, process clears outputs and skips the fold.
+        r.graph.commit(false).map_err(|e| e.0.to_string())?;
+        r.audio.begin_block();
+        // A silent block: peaks are zero.
+        r.run();
+        assert_eq!(r.graph.take_output_peaks()[0], 0.0);
+        // Simulate a loud block by storing a peak directly (the audio thread's fetch_max path).
+        let loud = 0.5f32.to_bits() & 0x7fff_ffff;
+        r.graph.exchange.output_peaks[0].fetch_max(loud, Relaxed);
+        // A silent block's fetch_max(0) does not overwrite the louder peak.
         r.run();
         let peaks = r.graph.take_output_peaks();
-        assert_eq!(peaks[0], 0.0);
-        assert_eq!(peaks[1], 0.0);
+        assert_eq!(peaks[0], 0.5, "the louder peak survives a quieter block");
+        // take_output_peaks resets to zero.
+        assert_eq!(r.graph.take_output_peaks()[0], 0.0, "swap clears");
         Ok(())
     }
 
     #[test]
-    fn output_peaks_reset_after_read() -> Result<(), String> {
-        let mut r = Rig::new()?;
-        r.run();
-        let _ = r.graph.take_output_peaks();
-        let peaks = r.graph.take_output_peaks();
-        assert_eq!(peaks[0], 0.0, "peaks reset after read");
-        Ok(())
+    fn output_peak_fold_ignores_nan_and_inf() {
+        let samples = [1.0f32, f32::NAN, f32::INFINITY, f32::NEG_INFINITY, 0.5, -0.75];
+        let m = samples.iter().fold(0u32, |m, x| {
+            let b = x.to_bits() & 0x7fff_ffff;
+            if b < 0x7f80_0000 { m.max(b) } else { m }
+        });
+        assert_eq!(f32::from_bits(m), 1.0, "NaN and Inf are ignored; 1.0 is the peak");
+        // All non-finite: the fold stays at zero.
+        let bad = [f32::NAN, f32::INFINITY];
+        let m = bad.iter().fold(0u32, |m, x| {
+            let b = x.to_bits() & 0x7fff_ffff;
+            if b < 0x7f80_0000 { m.max(b) } else { m }
+        });
+        assert_eq!(m, 0, "all non-finite yields zero");
     }
 }

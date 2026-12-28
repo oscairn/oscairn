@@ -243,7 +243,7 @@ impl Focus {
             (Input::Turn(d), Some(i)) if d != 0 && matches!(map.0[i].kind, Kind::Value { .. } | Kind::Choice) => {
                 return Out::Adjust(map.0[i].id.clone(), d.clamp(-MAX_ADJUST, MAX_ADJUST));
             }
-            (Input::Turn(_), _) | (Input::Move(0), _) | (Input::Section(0), _) => return Out::Nothing,
+            (Input::Turn(_), _) | (Input::Move(0), _) | (Input::Section(0), _) | (Input::End(0), _) | (Input::Arrow { dx: 0, dy: 0 }, _) => return Out::Nothing,
             // With no cursor, the first move or OK puts it on the first target (the last when going back).
             (Input::Confirm, None) => 0,
             (Input::Move(by) | Input::Section(by) | Input::End(by) | Input::Arrow { dx: by, dy: 0 } | Input::Arrow { dy: by, .. }, None) => {
@@ -511,6 +511,14 @@ mod tests {
             (0..MAX_TARGETS).map(|k| format!(r#"{{"id": "t{k}", "kind": "button", "at": [16384, 16384]}}"#)).collect::<Vec<_>>().join(",")
         );
         assert_eq!(FocusMap::parse(most.as_bytes()).map(|m| m.0.len()), Ok(MAX_TARGETS));
+    }
+
+    #[test]
+    fn zero_arrow_and_zero_end_do_not_focus_from_none() {
+        let mut f = synth();
+        assert_eq!(f.input(Input::Arrow { dx: 0, dy: 0 }), Out::Nothing);
+        assert_eq!(f.input(Input::End(0)), Out::Nothing);
+        assert!(f.focused().is_none());
     }
 
     #[test]

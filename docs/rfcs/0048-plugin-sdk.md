@@ -30,6 +30,11 @@ Checked when built and tested; the sections below say how. The device shell's Wa
 - [ ] 6. Input contract: focus targets, encoder, dial and button events, the way out to the generated editor (#396)
 - [ ] 7. The device-side host: the shell's small Wayland compositor, sandbox, supervision, budgets (#397)
 - [ ] 7a. Performance input for the UI: notes, pedals, wheels, assigned controls and transport, read-only on the message channel (#398)
+  Built so far: the engine's side, `ui.performance` in the control protocol (play or edit). The audio thread writes each
+  note into a ring of 256 single words and each wheel and pedal into a word a channel, with no allocation, lock or wait;
+  a reader keeps a cursor, takes what it has not seen and is told how many it lost. The gate is
+  `core/control/rust/tests/ui_performance.rs`. Left: the UI host passing the manifest's `inputs` for a plugin's own UI
+  (#397, #405), and the part's zones followed through transposition and from another part's plugins.
 - [ ] 8. Packaging, signing and checks for a UI module (#399)
 - [ ] 9. The same UI inside the exported plugin (CLAP GUI) (#400)
 - [ ] 10. VST3 and AU through clap-wrapper in the template, CI for each format (#401)

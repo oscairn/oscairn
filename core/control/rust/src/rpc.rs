@@ -135,6 +135,7 @@ const GRANTS: &[(&str, u32)] = &[
     ("ui.channels", PLAY | EDIT),
     ("ui.read", PLAY | EDIT),
     ("ui.send", PLAY | EDIT),
+    ("ui.performance", PLAY | EDIT),
     ("pads.get", PLAY | EDIT),
     ("assignments.get", PLAY | EDIT),
     ("assignments.link", EDIT),
@@ -1117,6 +1118,50 @@ fn invoke(session: &mut Session, client: &mut JsonRpc, relay: Option<&mut (dyn A
             };
             session.ui_send(n, name, &data).map_err(|e| Failure::new(-32005, e))?;
             Ok(r#"{"accepted":true}"#.to_owned())
+        }
+        // RFC 0048 step 7a: oscairn.performance, what the node's part is played, read-only (it has no way back).
+        "ui.performance" => {
+            fields(p, &["node", "inputs", "since"])?;
+            let n = node(session, p.member("node"))?;
+            let mut asked: Vec<&str> = Vec::new();
+            for i in array(p.member("inputs"), oscairn_package::ui::INPUTS.len(), 1)? {
+                let name = string(Some(i))?;
+                if !oscairn_package::ui::INPUTS.contains(&name) || asked.contains(&name) {
+                    return Err(invalid("Expected each of notes, pedals, wheels, controls, transport at most once"));
+                }
+                asked.push(name);
+            }
+            let since = p.member("since").map(|v| whole(Some(v)).and_then(|c| u64::try_from(c).map_err(|_| invalid("Integer outside permitted range")))).transpose()?;
+            let live = session.ui_performance(n, since);
+            let values = |range: std::ops::Range<usize>| {
+                let moved: Vec<String> = range.filter_map(|i| Some(format!(r#"{}:{}"#, json::quote(crate::session::LIVE_VALUES.get(i)?), live.values.get(i).copied().flatten()?))).collect();
+                format!("{{{}}}", moved.join(","))
+            };
+            let mut out = Vec::new();
+            for kind in asked {
+                out.push(match kind {
+                    "notes" => {
+                        let notes: Vec<String> = live
+                            .notes
+                            .iter()
+                            .map(|n| {
+                                let channel = n.channel.map_or("null".to_owned(), |c| c.to_string());
+                                format!(r#"{{"key":{},"on":{},"velocity":{},"channel":{channel},"source":{}}}"#, n.key, n.on, n.velocity, n.source)
+                            })
+                            .collect();
+                        let held: Vec<String> = live.held.iter().map(u8::to_string).collect();
+                        format!(r#""cursor":{},"notes":{},"dropped":{},"held":{}"#, live.cursor, join(&notes), live.dropped, join(&held))
+                    }
+                    "wheels" => format!(r#""wheels":{}"#, values(0..2)),
+                    "pedals" => format!(r#""pedals":{}"#, values(2..7)),
+                    "controls" => {
+                        let controls: Vec<String> = live.controls.iter().map(|(id, v)| format!(r#"{{"control":{id},"value":{}}}"#, encode(*v))).collect();
+                        format!(r#""controls":{}"#, join(&controls))
+                    }
+                    _ => format!(r#""transport":{}"#, transport(session)),
+                });
+            }
+            Ok(format!("{{{}}}", out.join(",")))
         }
         "performance.save" => {
             fields(p, &["directory"])?;

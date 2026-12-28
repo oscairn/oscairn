@@ -16,6 +16,7 @@ pub use oscairn_clap_sys as sys;
 pub mod contexts;
 mod ffi;
 pub mod gui;
+pub mod notes;
 mod presets;
 mod state;
 pub mod testing;
@@ -319,6 +320,9 @@ pub enum Event {
     NoteOff {
         note: Note,
         velocity: f64,
+        /// A MIDI note off, which has no note id: an instrument releases the oldest held voice of its key and channel
+        /// alone ([`notes::Notes`] does), where a CLAP note off releases every one it names.
+        midi: bool,
     },
     /// End the note now: a 2 to 5 ms fade, never a cut (docs/plugin-porting.md, "Behaving well").
     Choke(Note),
@@ -606,7 +610,7 @@ impl<'a> Block<'a> {
     pub fn send(&mut self, event: &Event, at: u32) -> bool {
         match *event {
             Event::NoteOn { note, velocity } => self.push(&self.note(CLAP_EVENT_NOTE_ON, note, velocity, at)),
-            Event::NoteOff { note, velocity } => self.push(&self.note(CLAP_EVENT_NOTE_OFF, note, velocity, at)),
+            Event::NoteOff { note, velocity, .. } => self.push(&self.note(CLAP_EVENT_NOTE_OFF, note, velocity, at)),
             Event::Choke(note) => self.push(&self.note(CLAP_EVENT_NOTE_CHOKE, note, 0.0, at)),
             Event::Expression { note, kind, value } => self.push(&clap_event_note_expression {
                 header: self.header::<clap_event_note_expression>(CLAP_EVENT_NOTE_EXPRESSION, at),

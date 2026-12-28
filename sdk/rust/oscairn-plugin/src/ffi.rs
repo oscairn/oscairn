@@ -587,7 +587,7 @@ pub(crate) unsafe fn decode(h: &clap_event_header, params: &Params, clamp_first:
             match h.type_ {
                 CLAP_EVENT_NOTE_ON if !e.velocity.is_finite() => return None,
                 CLAP_EVENT_NOTE_ON => Event::NoteOn { note: n, velocity: e.velocity.clamp(0.0, 1.0) },
-                CLAP_EVENT_NOTE_OFF => Event::NoteOff { note: n, velocity: if e.velocity.is_finite() { e.velocity.clamp(0.0, 1.0) } else { 0.0 } },
+                CLAP_EVENT_NOTE_OFF => Event::NoteOff { note: n, velocity: if e.velocity.is_finite() { e.velocity.clamp(0.0, 1.0) } else { 0.0 }, midi: false },
                 _ => Event::Choke(n),
             }
         }
@@ -615,7 +615,7 @@ pub(crate) unsafe fn decode(h: &clap_event_header, params: &Params, clamp_first:
             let n = note(-1, e.port_index as i16, i16::from(status & 0x0f), i16::from(key & 0x7f));
             match status & 0xf0 {
                 0x90 if velocity > 0 => Event::NoteOn { note: n, velocity: f64::from(velocity) / 127.0 },
-                0x80 | 0x90 => Event::NoteOff { note: n, velocity: f64::from(velocity) / 127.0 },
+                0x80 | 0x90 => Event::NoteOff { note: n, velocity: f64::from(velocity) / 127.0, midi: true },
                 _ => Event::Midi { port: e.port_index, data: e.data },
             }
         }

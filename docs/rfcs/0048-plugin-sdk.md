@@ -92,6 +92,7 @@ Checked when built and tested; the sections below say how. The device shell's Wa
     window not drawn by a test yet, and the packaged app with its license and source offer in the template.
 - [ ] 11a. clap-wrapper standalone, the permissive one, later (#407)
 - [ ] 12. Rust SDK crate (#403)
+  - Built: `sdk/rust/oscairn-plugin` on clap-sys with the const parameter table, every extension the C++ SDK offers, the voice-budget order, sound contexts, and the C++ Engine's note handling (`notes`: the sustain pedal, MIDI's oldest-first note off, chokes faded over 3 ms); the gain and sine examples pass `oscairn-plugin-check`. Left: the derive macro and the template repository with CI and signing.
 - [ ] 13. JUCE adapter (#404)
   - Built: `sdk/juce` (MIT), a header and a CLAP entry for a plugin built with clap-juce-extensions. `oscairn_juce_clap(<target>)`
     (`sdk/juce/oscairn-juce.cmake`) renames the wrapper's `clap_entry` and wraps it, so every plugin it makes answers
@@ -416,7 +417,7 @@ Layers, each usable alone:
    extension support are read at step 12 before it is chosen. Step 12's first slice (`sdk/rust`, issue 403)
    is on clap-sys 0.5.0 directly, the binding the Rust host already vendors, so an offline build gains no
    dependency; its parameter table is a `const` array rather than a derive macro, for the same reason. clack was
-   not evaluated.
+   not evaluated. The crate's `notes` module is the note side of the C++ Engine (`sound-contexts-plugin.hpp`).
 4. **Elements and runner (Rust, Slint implementation):** components bound to parameters. A UI
    module is `fn main() { oscairn_ui::run(App) }`. Elements built with it get responsive layout
    helpers, the focus map, theming and the desktop window for free. A C++ plugin with a Rust UI

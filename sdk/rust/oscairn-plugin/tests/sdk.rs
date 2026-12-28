@@ -395,7 +395,7 @@ fn events_reach_the_plugin_decoded() {
         *SEEN.lock().unwrap(),
         [
             (1, Event::NoteOn { note: midi, velocity: 1.0 }),
-            (2, Event::NoteOff { note: midi, velocity: 0.0 }),
+            (2, Event::NoteOff { note: midi, velocity: 0.0, midi: true }),
             (3, Event::Midi { port: 0, data: [0xb0, 1, 5] }),
             (4, Event::Choke(clap)),
             (5, Event::Expression { note: clap, kind: 0, value: 0.25 }),

@@ -17,7 +17,7 @@ use oscairn_engine_core::graph::{self, Connection, Graph, GraphAudio, MidiMessag
 pub use oscairn_engine_core::graph::{GRAPH_INPUT, GRAPH_OUTPUT};
 use oscairn_engine_core::Event;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
-use std::sync::atomic::{fence, AtomicBool, AtomicU32, AtomicU64, AtomicU8, Ordering::*};
+use std::sync::atomic::{fence, AtomicBool, AtomicI8, AtomicU32, AtomicU64, AtomicU8, Ordering::*};
 use std::sync::Arc;
 mod assets;
 mod samples;
@@ -401,6 +401,8 @@ struct Shared {
     clock_ports: AtomicU64,
     ignored_sources: AtomicU64,
     gone_sources: AtomicU64, // inputs that went away, which the next block takes: their wheels go back to rest
+    // Keyboard octave/transpose (#982): the combined shift in semitones, written by the control thread.
+    note_shift: AtomicI8,
     // The keys held on each source (Session::heldKeys_), two words a source: the audio thread's holdKeys writes them.
     held_keys: [AtomicU64; MAX_SOURCES * 2],
     /// Each source's pedals down (CC 64, 66, 67), a bit a channel: what a source that goes away is made to let go.
@@ -839,6 +841,9 @@ pub struct SessionAudio {
     // fold_pressure's: each channel's keys' pressure, and the channel pressure last sent.
     key_pressure: [[u8; 128]; 16],
     pressure_sent: [u8; 16],
+    // Octave/transpose (#982): the shift applied to each held key, so the note-off uses the same pitch.
+    // i8::MIN means not held.
+    held_shift: [i8; 128],
     // MIDI for hardware outputs (midi_output): the block's taps' and clock's, in time order.
     midi_out: Box<[MidiMessage]>, // MAX_MIDI_OUT, made with the Session: off the stack of whoever builds or moves it
     midi_out_count: usize,
@@ -996,6 +1001,7 @@ impl Session {
             clock_ports: AtomicU64::new(0),
             ignored_sources: AtomicU64::new(0),
             gone_sources: AtomicU64::new(0),
+            note_shift: AtomicI8::new(0),
             held_keys: std::array::from_fn(|_| AtomicU64::new(0)),
             held_pedals: std::array::from_fn(|_| AtomicU64::new(0)),
             live_input: live_input::LiveInput::new(),
@@ -1021,6 +1027,7 @@ impl Session {
             merged_sources: vec![0; capacity].into_boxed_slice(),
             key_pressure: [[0; 128]; 16],
             pressure_sent: [0; 16],
+            held_shift: [i8::MIN; 128],
             midi_out: vec![MidiMessage { time: 0, ports: 0, size: 0, bytes: [0; 3] }; MAX_MIDI_OUT].into_boxed_slice(),
             midi_out_count: 0,
             last_clock_ports: 0,
@@ -2751,6 +2758,86 @@ impl SessionAudio {
         true
     }
 
+    /// Octave/transpose (#982, audio thread): shift note-on/off events in `merged[..count]`.
+    /// A note-on records its shift in `held_shift[key]`; a note-off looks it up so the released
+    /// pitch matches. Notes that land outside 0..=127 after the shift are dropped.
+    fn apply_note_shift_in(merged: &mut [Event], merged_sources: &mut [u8], held_shift: &mut [i8; 128], count: &mut usize, shift: i16) {
+        use clap_sys::events::{CLAP_CORE_EVENT_SPACE_ID, CLAP_EVENT_MIDI, CLAP_EVENT_NOTE_ON, CLAP_EVENT_NOTE_OFF, CLAP_EVENT_NOTE_CHOKE};
+        const NOTE_SIZE: u32 = std::mem::size_of::<clap_sys::events::clap_event_note>() as u32;
+        const MIDI_SIZE: u32 = std::mem::size_of::<clap_sys::events::clap_event_midi>() as u32;
+        const NOTE_KEY: usize = 24; // key field offset in clap_event_note (after note_id, port, channel)
+        let mut kept = 0;
+        for i in 0..*count {
+            let Some(&event) = merged.get(i) else { break };
+            let Some(&source) = merged_sources.get(i) else { break };
+            if event.space() != CLAP_CORE_EVENT_SPACE_ID {
+                if let (Some(to), Some(ts)) = (merged.get_mut(kept), merged_sources.get_mut(kept)) { (*to, *ts) = (event, source); }
+                kept += 1;
+                continue;
+            }
+            let kind = event.kind();
+            if (kind == CLAP_EVENT_NOTE_ON || kind == CLAP_EVENT_NOTE_OFF || kind == CLAP_EVENT_NOTE_CHOKE) && event.size() == NOTE_SIZE {
+                let key = event.i16_at(NOTE_KEY);
+                let orig = (key as usize).min(127);
+                if kind == CLAP_EVENT_NOTE_ON {
+                    let shifted = i16::from(key) + shift;
+                    if !(0..=127).contains(&shifted) { continue; }
+                    held_shift[orig] = shift as i8;
+                    let mut e = event;
+                    e.set_i16(NOTE_KEY, shifted);
+                    if let (Some(to), Some(ts)) = (merged.get_mut(kept), merged_sources.get_mut(kept)) { (*to, *ts) = (e, source); }
+                } else {
+                    let applied = held_shift[orig];
+                    let s = if applied == i8::MIN { shift } else { i16::from(applied) };
+                    let shifted = i16::from(key) + s;
+                    held_shift[orig] = i8::MIN;
+                    if !(0..=127).contains(&shifted) { continue; }
+                    let mut e = event;
+                    e.set_i16(NOTE_KEY, shifted);
+                    if let (Some(to), Some(ts)) = (merged.get_mut(kept), merged_sources.get_mut(kept)) { (*to, *ts) = (e, source); }
+                }
+                kept += 1;
+                continue;
+            }
+            if kind == CLAP_EVENT_MIDI && event.size() == MIDI_SIZE {
+                let (port, [status, a, b]) = event.midi_bytes();
+                let midi_kind = status & 0xf0;
+                let orig = (a as usize).min(127);
+                if midi_kind == 0x90 && b > 0 {
+                    let shifted = i16::from(a) + shift;
+                    if !(0..=127).contains(&shifted) { continue; }
+                    held_shift[orig] = shift as i8;
+                    if let (Some(to), Some(ts)) = (merged.get_mut(kept), merged_sources.get_mut(kept)) { (*to, *ts) = (Event::midi_at(status, shifted as u8, b, event.time(), port), source); }
+                    kept += 1;
+                    continue;
+                }
+                if midi_kind == 0x80 || (midi_kind == 0x90 && b == 0) {
+                    let applied = held_shift[orig];
+                    let s = if applied == i8::MIN { shift } else { i16::from(applied) };
+                    let shifted = i16::from(a) + s;
+                    held_shift[orig] = i8::MIN;
+                    if !(0..=127).contains(&shifted) { continue; }
+                    if let (Some(to), Some(ts)) = (merged.get_mut(kept), merged_sources.get_mut(kept)) { (*to, *ts) = (Event::midi_at(status, shifted as u8, b, event.time(), port), source); }
+                    kept += 1;
+                    continue;
+                }
+                if midi_kind == 0xa0 {
+                    let applied = held_shift[orig];
+                    let s = if applied == i8::MIN { shift } else { i16::from(applied) };
+                    let shifted = i16::from(a) + s;
+                    if (0..=127).contains(&shifted) {
+                        if let (Some(to), Some(ts)) = (merged.get_mut(kept), merged_sources.get_mut(kept)) { (*to, *ts) = (Event::midi_at(status, shifted as u8, b, event.time(), port), source); }
+                        kept += 1;
+                    }
+                    continue;
+                }
+            }
+            if let (Some(to), Some(ts)) = (merged.get_mut(kept), merged_sources.get_mut(kept)) { (*to, *ts) = (event, source); }
+            kept += 1;
+        }
+        *count = kept;
+    }
+
     /// The DAW's transport at the next block's first frame, over the clock source; none: it has none (Transport::follow_host).
     /// Its stop ends what note effects hold, as the panel's does; playing again before the control tick took the stop
     /// takes it back, so that it does not end the new notes. Allocates nothing, takes no lock.
@@ -2907,6 +2994,16 @@ impl SessionAudio {
             if let (Some(to), Some(to_source)) = (self.merged.get_mut(count), self.merged_sources.get_mut(count)) {
                 (*to, *to_source) = (*event, source);
                 count += 1;
+            }
+        }
+        // Octave/transpose (#982): shift note events by the combined semitone shift. Each key's
+        // shift is recorded so the note-off releases the exact pitch that was struck.
+        {
+            let shift = i16::from(s.note_shift.load(Acquire));
+            if shift != 0 || self.held_shift.iter().any(|&h| h != i8::MIN) {
+                // apply_note_shift touches only merged/merged_sources/held_shift, not shared.
+                let (merged, merged_sources, held_shift) = (&mut *self.merged, &mut *self.merged_sources, &mut self.held_shift);
+                Self::apply_note_shift_in(merged, merged_sources, held_shift, &mut count, shift);
             }
         }
         if !s.poly_aftertouch.load(Relaxed) {
@@ -3443,5 +3540,150 @@ mod tests {
         assert!(session.shared.panic.load(Relaxed) && session.shared.all_off.load(Relaxed), "the next block releases every note");
         assert!(audio.process(&outs, 256), "and plays on");
         assert!(!session.shared.panic.load(Relaxed), "once");
+    }
+
+    // --- Octave/transpose note shift (#982) ---
+
+    fn midi_note_on(key: u8, vel: u8, time: u32) -> Event {
+        Event::midi_at(0x90, key, vel, time, 0)
+    }
+    fn midi_note_off(key: u8, time: u32) -> Event {
+        Event::midi_at(0x80, key, 0, time, 0)
+    }
+    fn midi_key(e: &Event) -> u8 {
+        e.midi_bytes().1[1]
+    }
+
+    #[test]
+    fn note_shift_transposes_midi_note_on() {
+        let mut merged = [Event::default(); 4];
+        let mut sources = [0u8; 4];
+        let mut held = [i8::MIN; 128];
+        merged[0] = midi_note_on(60, 100, 0);
+        sources[0] = 1;
+        let mut count = 1;
+        SessionAudio::apply_note_shift_in(&mut merged, &mut sources, &mut held, &mut count, 12);
+        assert_eq!(count, 1);
+        assert_eq!(midi_key(&merged[0]), 72, "C4 shifted up one octave to C5");
+        assert_eq!(held[60], 12, "shift recorded for the held key");
+    }
+
+    #[test]
+    fn note_off_uses_recorded_shift() {
+        let mut merged = [Event::default(); 4];
+        let mut sources = [0u8; 4];
+        let mut held = [i8::MIN; 128];
+        held[60] = 12;
+        merged[0] = midi_note_off(60, 10);
+        sources[0] = 1;
+        let mut count = 1;
+        SessionAudio::apply_note_shift_in(&mut merged, &mut sources, &mut held, &mut count, -5);
+        assert_eq!(count, 1);
+        assert_eq!(midi_key(&merged[0]), 72, "note-off uses the shift from note-on, not the current shift");
+        assert_eq!(held[60], i8::MIN, "slot cleared");
+    }
+
+    #[test]
+    fn out_of_range_note_on_is_dropped() {
+        let mut merged = [Event::default(); 4];
+        let mut sources = [0u8; 4];
+        let mut held = [i8::MIN; 128];
+        merged[0] = midi_note_on(120, 100, 0);
+        sources[0] = 1;
+        let mut count = 1;
+        SessionAudio::apply_note_shift_in(&mut merged, &mut sources, &mut held, &mut count, 12);
+        assert_eq!(count, 0, "note landing above 127 is dropped");
+    }
+
+    #[test]
+    fn out_of_range_below_zero_is_dropped() {
+        let mut merged = [Event::default(); 4];
+        let mut sources = [0u8; 4];
+        let mut held = [i8::MIN; 128];
+        merged[0] = midi_note_on(5, 100, 0);
+        sources[0] = 1;
+        let mut count = 1;
+        SessionAudio::apply_note_shift_in(&mut merged, &mut sources, &mut held, &mut count, -12);
+        assert_eq!(count, 0, "note landing below 0 is dropped");
+    }
+
+    #[test]
+    fn zero_shift_passes_through() {
+        let mut merged = [Event::default(); 4];
+        let mut sources = [0u8; 4];
+        let mut held = [i8::MIN; 128];
+        merged[0] = midi_note_on(60, 100, 0);
+        sources[0] = 1;
+        let mut count = 1;
+        SessionAudio::apply_note_shift_in(&mut merged, &mut sources, &mut held, &mut count, 0);
+        assert_eq!(count, 1);
+        assert_eq!(midi_key(&merged[0]), 60);
+    }
+
+    #[test]
+    fn shift_changes_between_on_and_off() {
+        let mut merged = [Event::default(); 4];
+        let mut sources = [0u8; 4];
+        let mut held = [i8::MIN; 128];
+        // Note on at shift +12
+        merged[0] = midi_note_on(60, 100, 0);
+        sources[0] = 1;
+        let mut count = 1;
+        SessionAudio::apply_note_shift_in(&mut merged, &mut sources, &mut held, &mut count, 12);
+        assert_eq!(midi_key(&merged[0]), 72);
+        // Shift changes to -12 before note off
+        merged[0] = midi_note_off(60, 5);
+        sources[0] = 1;
+        count = 1;
+        SessionAudio::apply_note_shift_in(&mut merged, &mut sources, &mut held, &mut count, -12);
+        assert_eq!(count, 1);
+        assert_eq!(midi_key(&merged[0]), 72, "note-off still at the pitch where the note-on landed");
+    }
+
+    #[test]
+    fn clap_note_on_shifted() {
+        let mut merged = [Event::default(); 4];
+        let mut sources = [0u8; 4];
+        let mut held = [i8::MIN; 128];
+        merged[0] = Event::note(true, 60, 0.8, 0, 0, 0);
+        sources[0] = 1;
+        let mut count = 1;
+        SessionAudio::apply_note_shift_in(&mut merged, &mut sources, &mut held, &mut count, -12);
+        assert_eq!(count, 1);
+        assert_eq!(merged[0].i16_at(24), 48, "CLAP note key shifted down one octave");
+    }
+
+    #[test]
+    fn poly_aftertouch_follows_held_shift() {
+        let mut merged = [Event::default(); 4];
+        let mut sources = [0u8; 4];
+        let mut held = [i8::MIN; 128];
+        held[60] = 7;
+        merged[0] = Event::midi_at(0xA0, 60, 100, 0, 0);
+        sources[0] = 1;
+        let mut count = 1;
+        SessionAudio::apply_note_shift_in(&mut merged, &mut sources, &mut held, &mut count, 7);
+        assert_eq!(count, 1);
+        assert_eq!(midi_key(&merged[0]), 67, "poly aftertouch key shifted to match held note");
+    }
+
+    #[test]
+    fn multiple_events_mixed() {
+        let mut merged = [Event::default(); 8];
+        let mut sources = [0u8; 8];
+        let mut held = [i8::MIN; 128];
+        merged[0] = midi_note_on(60, 100, 0);
+        merged[1] = midi_note_on(64, 100, 1);
+        merged[2] = Event::midi_at(0xB0, 1, 64, 2, 0); // CC: passes through
+        merged[3] = midi_note_off(60, 3);
+        for i in 0..4 { sources[i] = 1; }
+        let mut count = 4;
+        SessionAudio::apply_note_shift_in(&mut merged, &mut sources, &mut held, &mut count, 12);
+        assert_eq!(count, 4, "all four events kept");
+        assert_eq!(midi_key(&merged[0]), 72, "first note shifted");
+        assert_eq!(midi_key(&merged[1]), 76, "second note shifted");
+        let (_, [status, cc, val]) = merged[2].midi_bytes();
+        assert_eq!((status & 0xf0, cc, val), (0xB0, 1, 64), "CC unchanged");
+        assert_eq!(midi_key(&merged[3]), 72, "note-off matches its note-on");
     }
 }

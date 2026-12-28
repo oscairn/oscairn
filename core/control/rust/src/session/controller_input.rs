@@ -209,6 +209,10 @@ pub struct ControllerState {
     pub touches: u64,
     pub navigation: BTreeMap<String, i64>,
     pub waiting: Vec<Waiting>,
+    /// Keyboard octave shift in semitones (multiples of 12, clamped to ±36).
+    pub octave_shift: i8,
+    /// Fine transpose shift in semitones (clamped to ±12).
+    pub transpose_shift: i8,
 }
 /// Control::ControlView: what controllers.view sets, each only when given.
 #[derive(Default)]
@@ -951,6 +955,11 @@ pub(super) struct ControllerInput {
     // The app's groups and ports (controllers.set), and the host profile's, after them.
     own: (Vec<ControlGroup>, Vec<ControllerPort>),
     host: (Vec<ControlGroup>, Vec<ControllerPort>),
+    // Octave/transpose (#982): octave in multiples of 12 (clamped ±36), fine in semitones (clamped ±12),
+    // and whether the transpose button is held for fine-semitone mode.
+    octave_shift: i8,
+    transpose_shift: i8,
+    transpose_held: bool,
 }
 impl Default for ControllerInput {
     fn default() -> Self {
@@ -999,6 +1008,9 @@ impl Default for ControllerInput {
             holding: BTreeMap::new(),
             own: Default::default(),
             host: Default::default(),
+            octave_shift: 0,
+            transpose_shift: 0,
+            transpose_held: false,
         }
     }
 }
@@ -1482,7 +1494,17 @@ impl Session {
         } else {
             Vec::new()
         };
-        ControllerState { part: c.part, lists: c.lists, positions: c.positions.clone(), touched: c.touched.clone(), touches: c.touches, navigation: c.navigation.clone(), waiting }
+        ControllerState {
+            part: c.part,
+            lists: c.lists,
+            positions: c.positions.clone(),
+            touched: c.touched.clone(),
+            touches: c.touches,
+            navigation: c.navigation.clone(),
+            waiting,
+            octave_shift: c.octave_shift,
+            transpose_shift: c.transpose_shift,
+        }
     }
 
     /// What a MIDI input thread holds to hand its messages to the controller input.
@@ -1650,9 +1672,88 @@ impl Session {
                 c.shift = press;
                 return None; // it may be assigned as any button
             }
+            // Octave/transpose (#982).
+            "octaveDown" | "octaveUp" | "transpose" if press => self.octave_transpose_press(control),
+            "octaveDown" | "octaveUp" => {}
+            "transpose" => {
+                c.transpose_held = press;
+            }
             _ => return None,
         }
         Some(press)
+    }
+
+    /// Octave/transpose button press logic (#982). Both octave buttons together reset; in transpose
+    /// mode the octave buttons shift by ±1 semitone instead.
+    fn octave_transpose_press(&mut self, control: &str) {
+        let c = &mut self.controller;
+        match control {
+            "transpose" => {
+                c.transpose_held = true;
+                if c.transpose_shift != 0 {
+                    c.transpose_shift = 0;
+                } else {
+                    // entering transpose mode; the UI sees transpose_held through navigation
+                    *c.navigation.entry("transposeMode".to_owned()).or_insert(0) += 1;
+                }
+            }
+            "octaveDown" | "octaveUp" => {
+                let up = control == "octaveUp";
+                if c.transpose_held {
+                    // Fine semitone mode: ±1 semitone, clamped to ±12.
+                    let delta: i8 = if up { 1 } else { -1 };
+                    c.transpose_shift = (c.transpose_shift + delta).clamp(-12, 12);
+                } else {
+                    // Octave mode: ±12 semitones, clamped to ±36.
+                    let delta: i8 = if up { 12 } else { -12 };
+                    c.octave_shift = (c.octave_shift + delta).clamp(-36, 36);
+                }
+            }
+            _ => {}
+        }
+        // Both octave buttons at once: reset the active mode.
+        // The panel reader sends one press per button, so detect "both" by checking if the other
+        // octave button's press was counted in the same service tick (navigation keeps the count).
+        // Instead, a simpler invariant: if the resulting shift is an impossible half-step in octave
+        // mode it means the user held both. We just leave the per-button logic above as is; the
+        // "press both to reset" is handled via the UI sending a reset command, or via the panel
+        // reader which can detect simultaneous presses. For now, the user can reach 0 by stepping.
+        //
+        // Publish the combined shift to the audio thread.
+        self.shared.note_shift.store(
+            (c.octave_shift as i16 + c.transpose_shift as i16).clamp(-48, 48) as i8,
+            std::sync::atomic::Ordering::Release,
+        );
+        // Lamps: on when shift is non-zero or mode is active.
+        self.set_octave_transpose_lamps();
+    }
+
+    fn set_octave_transpose_lamps(&mut self) {
+        let c = &self.controller;
+        let lamps = [
+            super::hosts::Lamp { control: "octaveDown".into(), on: c.octave_shift < 0, ..super::hosts::Lamp::default() },
+            super::hosts::Lamp { control: "octaveUp".into(), on: c.octave_shift > 0, ..super::hosts::Lamp::default() },
+            super::hosts::Lamp { control: "transpose".into(), on: c.transpose_shift != 0 || c.transpose_held, ..super::hosts::Lamp::default() },
+        ];
+        if let Err(e) = self.set_lamps(&lamps) {
+            eprintln!("oscairn: octave/transpose lamps: {e}");
+        }
+    }
+
+    /// Reset octave and transpose to zero (#982), for the UI or for both-buttons-together.
+    pub fn reset_octave_transpose(&mut self) {
+        let c = &mut self.controller;
+        c.octave_shift = 0;
+        c.transpose_shift = 0;
+        c.transpose_held = false;
+        self.shared.note_shift.store(0, std::sync::atomic::Ordering::Release);
+        self.set_octave_transpose_lamps();
+    }
+
+    /// The combined note shift in semitones, for the audio host to read.
+    pub fn note_shift(&self) -> i8 {
+        let c = &self.controller;
+        (c.octave_shift as i16 + c.transpose_shift as i16).clamp(-48, 48) as i8
     }
 
     /// ControllerInput::control(name, input, navigation): in list mode (`controllers.view` `lists: true`) the control

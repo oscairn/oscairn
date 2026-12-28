@@ -725,18 +725,22 @@ fn a_plugins_own_ui_is_kept_at_install_and_read_back_for_its_node() {
     assert_eq!(p.plugin_ui(node).unwrap(), None);
     let reply = info(&mut p);
     assert!(reply.contains(r#""ui":null,"uiModule":false"#), "{reply}");
-    // Replacing the same version's build on the same device with one that omits `ui` removes the old `ui.json`.
+    // Keeping an existing build preserves its `ui.json`; storing a new build lacking `ui` removes the old `ui.json`.
     let mut q = t.device("q");
     q.set_trusted_key(trusted(&author, false)).unwrap();
-    let unsigned_build = t.build("build/Unsigned.clap", "");
+    let unsigned_build = t.build("build/Unsigned.clap", "old-ui");
     put(&t.at("build/Unsigned.clap.sig"), "[]");
     plugin_package(&t.at("UnsignedUi.olib"), &unsigned_build, &[(SYNTH, "1")], &ui, None);
     install(&mut q, &t.file("UnsignedUi.olib"), true, true);
-    let q_ui = t.at("q/Plugins/clap").join(plugin_folder_name(SYNTH, "1")).join("ui.json");
+    let q_folder = t.at("q/Plugins/clap").join(plugin_folder_name(SYNTH, "1"));
+    let q_ui = q_folder.join("ui.json");
     assert!(q_ui.exists(), "initial install wrote ui.json");
     plugin_package(&t.at("Plain.olib"), &build, &[(SYNTH, "1")], "", Some(&author));
     install(&mut q, &t.file("Plain.olib"), true, false);
-    assert!(!q_ui.exists(), "replacing the build with one lacking ui removes ui.json");
+    assert!(q_ui.exists(), "kept build preserves its ui.json");
+    fs::remove_dir_all(q_folder.join(platform())).unwrap();
+    install(&mut q, &t.file("Plain.olib"), true, false);
+    assert!(!q_ui.exists(), "storing a build lacking ui removes stale ui.json");
 }
 
 #[test]

@@ -121,9 +121,19 @@ pub fn manifest_json(m: &Manifest) -> String {
     if !m.source_url.is_empty() {
         top.push(("source", Json::Obj(vec![("url", s(&m.source_url)), ("revision", s(&m.source_revision))])));
     }
+    if let Some(r) = &m.requires_oscairn {
+        let mut o = vec![("min", s(&r.min))];
+        if !r.max.is_empty() {
+            o.push(("max", s(&r.max)));
+        }
+        top.push(("requiresOscairn", Json::Obj(o)));
+    }
     if !m.dependencies.is_empty() {
         let list = m.dependencies.iter().map(|d| {
             let mut o = vec![("id", s(&d.id)), ("version", s(&d.version))];
+            if !d.max_version.is_empty() {
+                o.push(("maxVersion", s(&d.max_version)));
+            }
             if !d.repository.is_empty() {
                 o.push(("repository", s(&d.repository)));
             }

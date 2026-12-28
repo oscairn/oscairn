@@ -4,7 +4,7 @@
 //! format's own commands (key, build, archive, file, verify-file). It reads and writes format 4 only.
 use oscairn_package::container::Container;
 use oscairn_package::libraries::outside_libraries;
-use oscairn_package::manifest::{AssetNeed, Build, Dependency, Item, Kind, Manifest, ModelsFor, Part, Plugin};
+use oscairn_package::manifest::{AssetNeed, Build, Dependency, Item, Kind, Manifest, ModelsFor, OscairnRange, Part, Plugin};
 use oscairn_package::read::{read, PartState, Selection};
 use oscairn_package::rules::{known_platform, safe_path, PLATFORMS};
 use oscairn_package::signing::{app_message, build_message, key_id, random, verify, write_private_file, Key, Signature};
@@ -35,7 +35,7 @@ const USAGE: &str = "usage:
       check a repository file's signatures and say who signed it
   oscairn-sign package [--key <key-file>] --id <id> --name <name> --release <version>
                        [--license <spdx>] [--license-file <file>]... [--source <url> <commit-or-tag>]
-                       [--package-dependency <package-id> <least-version>]...
+                       [--package-dependency <package-id> <least-version>[..<max-version>]]... [--requires-oscairn <min>[..<max>]]
                        [--plugin <id>[@<version>] <name>]... [--build <platform>=<bundle>]... [--layouts <folder>] [--allow-outside-libraries]
                        [--asset-dependency <library-id> <least-version>]... [--estimate <platform> <cpu> <memory-bytes>]...
                        [--opens-state-from <id> <version>]... [--sound-changes <id> <text>]...
@@ -51,17 +51,19 @@ const USAGE: &str = "usage:
       part (its Performances/, Sounds/ and Setlists/ items listed from their info), optional when
       followed by --optional. Each --app is an app part: the folder its app.json is in, for a
       platform its app.json names a build for, signed by the signatures in <folder>.sig beside it.
-      --license-file texts make the licenses part. The claim and estimate
+      --license-file texts make the licenses part. --requires-oscairn names the Oscairn versions it
+      installs on, and a dependency's ..<max-version> the newest it works with (each x.y.z); every
+      package command takes both. The claim and estimate
       flags are oscairn-sign plugin-package's. The package is read back whole before it is kept
   oscairn-sign plugin-package [--key <key-file>] [--plugin <id> <name>]... [--layouts <folder>] [--allow-outside-libraries]
                               --license <spdx> [--license-file <file>]... [--source <url> <commit-or-tag>]
-                              [--asset-dependency <library-id> <least-version>]... [--package-dependency <package-id> <least-version>]...
+                              [--asset-dependency <library-id> <least-version>]... [--package-dependency <package-id> <least-version>[..<max-version>]]...
                               [--estimate <platform> <cpu> <memory-bytes>]... [--opens-state-from <id> <version>]... [--sound-changes <id> <text>]...
                               <package.olib> <format> <id> <version> <name> <platform>=<build>...
   oscairn-sign asset-package [--key <key-file>] --license <spdx> [--license-file <file>]... [--source <url> <commit-or-tag>]
-                             [--package-dependency <package-id> <least-version>]... <package.olib> <library-id> <version> <name> <folder>
+                             [--package-dependency <package-id> <least-version>[..<max-version>]]... <package.olib> <library-id> <version> <name> <folder>
   oscairn-sign library-package [--key <key-file>] [--release <version>] [--license <spdx>] [--license-file <file>]...
-                               [--source <url> <commit-or-tag>] [--package-dependency <package-id> <least-version>]... <package.olib> <id> <name> <folder>
+                               [--source <url> <commit-or-tag>] [--package-dependency <package-id> <least-version>[..<max-version>]]... <package.olib> <id> <name> <folder>
       the one-kind forms of package, with version 3's arguments, writing version 4: a plugin
       package's release is its version, an asset package's its library's version, and a library
       package's --release (default 1) is its library's version too
@@ -229,6 +231,7 @@ struct Spec {
     license: String,
     source: (String, String),
     license_files: Vec<PathBuf>,
+    requires_oscairn: Option<OscairnRange>,
     dependencies: Vec<Dependency>,
     models_for: Option<ModelsFor>,
     plugins: Vec<(String, String)>, // <id>[@<version>], name
@@ -258,6 +261,11 @@ fn selector(p: &Part) -> String {
     }
 }
 
+/// `<least>[..<newest>]`, the newest empty when not given.
+fn range(text: &str) -> (String, String) {
+    text.split_once("..").map_or((text.to_owned(), String::new()), |(a, b)| (a.to_owned(), b.to_owned()))
+}
+
 /// Reads the options every package command shares; returns the arguments left, or None for a usage error.
 fn options(args: &[String], spec: &mut Spec, extra: &[&str]) -> Result<Option<Vec<String>>> {
     let mut rest: &[String] = args;
@@ -267,7 +275,7 @@ fn options(args: &[String], spec: &mut Spec, extra: &[&str]) -> Result<Option<Ve
         Some(got)
     };
     while let Some(flag) = rest.first().filter(|a| a.starts_with("--")).cloned() {
-        let shared = ["--key", "--license", "--license-file", "--source", "--package-dependency", "--models-for"];
+        let shared = ["--key", "--license", "--license-file", "--source", "--package-dependency", "--models-for", "--requires-oscairn"];
         if !shared.contains(&flag.as_str()) && !extra.contains(&flag.as_str()) {
             return Ok(None);
         }
@@ -287,7 +295,14 @@ fn options(args: &[String], spec: &mut Spec, extra: &[&str]) -> Result<Option<Ve
             "--license" => spec.license = at(0),
             "--license-file" => spec.license_files.push(at(0).into()),
             "--source" => spec.source = (at(0), at(1)),
-            "--package-dependency" => spec.dependencies.push(Dependency { id: at(0), version: at(1), repository: String::new() }),
+            "--package-dependency" => {
+                let (version, max_version) = range(&at(1));
+                spec.dependencies.push(Dependency { id: at(0), version, max_version, repository: String::new() });
+            }
+            "--requires-oscairn" => {
+                let (min, max) = range(&at(0));
+                spec.requires_oscairn = Some(OscairnRange { min, max });
+            }
             "--models-for" => {
                 let raw = at(0);
                 let (id, version) = raw.split_once('@').map_or((raw.clone(), String::new()), |(i, v)| (i.to_owned(), v.to_owned()));
@@ -462,6 +477,7 @@ fn pack(out: &Path, spec: Spec) -> Result<()> {
         license: spec.license.clone(),
         source_url: spec.source.0.clone(),
         source_revision: spec.source.1.clone(),
+        requires_oscairn: spec.requires_oscairn.clone(),
         dependencies: spec.dependencies.clone(),
         models_for: spec.models_for.clone(),
         plugins: Vec::new(),

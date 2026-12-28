@@ -953,7 +953,7 @@ fn validate_library_part(p4: &Package4, part: &Part, root: &Path, listing_files:
                 .and_then(|rest| rest.split_once('/'))
                 .and_then(|(k, r)| r.split_once('/').map(|(b, _)| format!("Items/{k}/{b}")));
             let Some(prefix) = item_prefix.filter(|p| dormant_paths.contains(p)) else {
-                let needs: Vec<String> = p4.manifest.dependencies.iter().map(|d| format!("{} {} or later", d.id, d.version)).collect();
+                let needs: Vec<String> = p4.manifest.dependencies.iter().map(|d| format!("{} {}", d.id, wanted_versions(&d.version, &d.max_version))).collect();
                 let tail = if needs.is_empty() {
                     String::new()
                 } else {
@@ -1370,7 +1370,29 @@ fn add_installed(out: &mut Installed, i: Installed) {
     out.missing_items.extend(i.missing_items);
 }
 
-fn package_installed(id: &str, min_version: &str) -> Result<bool, String> {
+/// A dependency's wanted versions in words: `1.0.0 or later`, or `1.0.0 to 1.9.0` with a newest.
+fn wanted_versions(least: &str, newest: &str) -> String {
+    if newest.is_empty() {
+        format!("{least} or later")
+    } else {
+        format!("{least} to {newest}")
+    }
+}
+
+/// Refused when this Oscairn is outside the package's `requiresOscairn` (#976), before anything is staged or written.
+fn check_host(m: &Manifest) -> Result<(), String> {
+    match m.requires_oscairn.as_ref().and_then(|r| r.refusal(OSCAIRN_VERSION)) {
+        Some(why) => Err(refuse(format!("{} {}: {why}", m.id, m.release))),
+        None => Ok(()),
+    }
+}
+
+/// Whether `version` is at `least` or later and, with a `newest`, not past it; empty `least` or `version` counts as any.
+fn in_range(version: &str, least: &str, newest: &str) -> bool {
+    version.is_empty() || ((least.is_empty() || !repository::older(version, least)) && (newest.is_empty() || !repository::older(newest, version)))
+}
+
+fn package_installed(id: &str, min_version: &str, max_version: &str) -> Result<bool, String> {
     let records = {
         let _lock = RECORDED_MUTEX.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         read_recorded()?.0
@@ -1379,7 +1401,7 @@ fn package_installed(id: &str, min_version: &str) -> Result<bool, String> {
     let libs = lib.installed();
     let assets = data_home()?.join("assets");
     for r in &records {
-        if r.package.id == id && present(r, &libs, &assets)? && (min_version.is_empty() || !repository::older(&r.package.version, min_version)) {
+        if r.package.id == id && present(r, &libs, &assets)? && in_range(&r.package.version, min_version, max_version) {
             return Ok(true);
         }
     }
@@ -1620,6 +1642,7 @@ fn offered(package: &repository::Package, v: &repository::Version, lists: &Lists
 fn newest_version<'a>(
     package: &'a repository::Package,
     least: &str,
+    newest: &str,
     lists: &Lists,
     this_platform: &str,
 ) -> Option<&'a repository::Version> {
@@ -1627,6 +1650,7 @@ fn newest_version<'a>(
     for v in &package.versions {
         if offered(package, v, lists, this_platform)
             && (least.is_empty() || !repository::older(&v.version, least))
+            && (newest.is_empty() || !repository::older(newest, &v.version))
             && pick.is_none_or(|cur| repository::older(&cur.version, &v.version))
         {
             pick = Some(v);
@@ -1660,9 +1684,9 @@ fn check_locked(manifest: &Manifest, locked: &[super::WantedPlugin], this_platfo
     }
 }
 
-/// Whether an installed package is `id` at `least` or later; one recorded without a version counts as any.
-fn satisfies(h: &InstalledPackage, id: &str, least: &str) -> bool {
-    h.id == id && (h.version.is_empty() || !repository::older(&h.version, least))
+/// Whether an installed package is `id` at `least` or later and not past `newest`; one recorded without a version counts as any.
+fn satisfies(h: &InstalledPackage, id: &str, least: &str, newest: &str) -> bool {
+    h.id == id && in_range(&h.version, least, newest)
 }
 
 struct ResolveCtx<'a> {
@@ -1711,14 +1735,14 @@ impl ResolveCtx<'_> {
     }
 
     fn visit(&mut self, at: usize) -> Result<(), String> {
-        let needs: Vec<(String, String, bool)> = {
+        let needs: Vec<(String, String, String, bool)> = {
             let Some(Some(entry)) = self.fetched.get(at) else {
                 return Err("internal error: missing staged dependency".to_owned());
             };
             let got = &entry.package;
             let mut list = Vec::new();
             for d in &got.manifest.dependencies {
-                list.push((d.id.clone(), d.version.clone(), false));
+                list.push((d.id.clone(), d.version.clone(), d.max_version.clone(), false));
             }
             for q in &got.manifest.plugins {
                 for d in &q.assets {
@@ -1728,7 +1752,7 @@ impl ResolveCtx<'_> {
                         .iter()
                         .any(|part| part.kind == Kind::Assets && part.id == d.id && !repository::older(&part.version, &d.version));
                     if !carried {
-                        list.push((d.id.clone(), d.version.clone(), true));
+                        list.push((d.id.clone(), d.version.clone(), String::new(), true));
                     }
                 }
             }
@@ -1739,15 +1763,15 @@ impl ResolveCtx<'_> {
         Ok(())
     }
 
-    /// Fetches each `(ID, least version, whether an asset library)` that is not here, after what it needs in turn.
-    fn resolve(&mut self, needs: Vec<(String, String, bool)>) -> Result<(), String> {
+    /// Fetches each `(ID, least version, newest version, whether an asset library)` that is not here, after what it needs in turn.
+    fn resolve(&mut self, needs: Vec<(String, String, String, bool)>) -> Result<(), String> {
         const DEEPEST: usize = 16;
-        for (d_id, d_ver, asset) in needs {
+        for (d_id, d_ver, d_max, asset) in needs {
             if asset {
                 if self.asset_versions.get(&d_id).is_some_and(|a| !repository::older(a, &d_ver)) {
                     continue;
                 }
-            } else if self.have.iter().any(|h| satisfies(h, &d_id, &d_ver)) {
+            } else if self.have.iter().any(|h| satisfies(h, &d_id, &d_ver, &d_max)) {
                 continue;
             }
             if self.chain.iter().any(|c| c == &d_id) {
@@ -1756,7 +1780,7 @@ impl ResolveCtx<'_> {
                 return Err(format!("refused: a cycle of package dependencies: {}", cycle.join(" -> ")));
             }
             // One planned older than this needs is looked for again, so a repository with none new enough is named.
-            if self.planned.get(&d_id).is_some_and(|v| asset || !repository::older(v, &d_ver)) {
+            if self.planned.get(&d_id).is_some_and(|v| asset || in_range(v, &d_ver, &d_max)) {
                 continue;
             }
             if self.chain.len() >= DEEPEST {
@@ -1783,7 +1807,7 @@ impl ResolveCtx<'_> {
                     }
                     best
                 } else if p.id == d_id {
-                    newest_version(p, &d_ver, self.lists, self.this_platform)
+                    newest_version(p, &d_ver, &d_max, self.lists, self.this_platform)
                 } else {
                     continue;
                 };
@@ -1795,8 +1819,9 @@ impl ResolveCtx<'_> {
             let Some((dependency, release)) = found else {
                 let kind = if asset { "asset library " } else { "package " };
                 return Err(format!(
-                    "{} needs the {kind}{d_id} {d_ver} or later, which {} does not have",
+                    "{} needs the {kind}{d_id} {}, which {} does not have",
                     self.chain.join(" -> "),
+                    wanted_versions(&d_ver, &d_max),
                     self.called
                 ));
             };
@@ -1920,7 +1945,7 @@ fn fetch_needs(n: &Needs, download: &Download) -> Result<(Vec<Staged4>, Vec<Stri
                 return true;
             }
             let (before, mut declared) = (ctx.planned.clone(), types.clone());
-            match ctx.resolve(vec![(d.id.clone(), d.version.clone(), false)]).and_then(|()| ctx.stage(&mut declared, &r.address)) {
+            match ctx.resolve(vec![(d.id.clone(), d.version.clone(), d.max_version.clone(), false)]).and_then(|()| ctx.stage(&mut declared, &r.address)) {
                 Ok(staged) => {
                     types = declared;
                     out.extend(staged);
@@ -2759,6 +2784,7 @@ impl Session {
         consent: &BTreeMap<String, AppConsent>,
         partial: bool,
     ) -> Result<Installed, InstallError> {
+        check_host(&p.manifest)?;
         settle_apps()?;
         let mut out = Installed::default();
         let records = {
@@ -3209,8 +3235,8 @@ impl Session {
             }
         }
         for d in &p.manifest.dependencies {
-            if !package_installed(&d.id, &d.version)? {
-                out.notes.push(format!("{} needs the package {} {} or later, which is not installed", p.manifest.name, d.id, d.version));
+            if !package_installed(&d.id, &d.version, &d.max_version)? {
+                out.notes.push(format!("{} needs the package {} {}, which is not installed", p.manifest.name, d.id, wanted_versions(&d.version, &d.max_version)));
             }
         }
         if let Some(mf_spec) = &p.manifest.models_for {
@@ -3304,6 +3330,7 @@ impl Session {
         remove_stale_staging(&home);
         let path = Path::new(file);
         if let Some(OpenedPackage4 { manifest, here, .. }) = open_package4(path)? {
+            check_host(&manifest)?;
             // A choice unpacks every optional part the file holds: what is chosen may need one.
             let picked: Vec<String> = match optional {
                 Some(list) if !partial => list.to_vec(),
@@ -3683,7 +3710,7 @@ impl Session {
             return Ok(None);
         }
         let have = self.installed_packages().map_err(PackageJobError::Failed)?;
-        let wanted: Vec<Dependency> = manifest.dependencies.iter().filter(|d| !have.iter().any(|h| satisfies(h, &d.id, &d.version))).cloned().collect();
+        let wanted: Vec<Dependency> = manifest.dependencies.iter().filter(|d| !have.iter().any(|h| satisfies(h, &d.id, &d.version, &d.max_version))).cloned().collect();
         if wanted.is_empty() || !self.repositories().map_err(|e| PackageJobError::Failed(e.to_string()))?.iter().any(|r| r.enabled) {
             return Ok(None);
         }
@@ -3836,7 +3863,7 @@ impl Session {
                     return Err(format!("no package {id_owned} in {called}"));
                 };
                 let mut pick = if version_owned.is_empty() {
-                    newest_version(package, "", &lists, &this_platform)
+                    newest_version(package, "", "", &lists, &this_platform)
                 } else {
                     package.versions.iter().find(|v| v.version == version_owned)
                 };
@@ -3897,7 +3924,7 @@ impl Session {
                             .packages
                             .iter()
                             .find(|p| p.id == mf.id)
-                            .is_some_and(|p| newest_version(p, &mf.version, &lists, &this_platform).is_some());
+                            .is_some_and(|p| newest_version(p, &mf.version, "", &lists, &this_platform).is_some());
                     }
                     Ok(ordered)
                 })();
@@ -4124,7 +4151,7 @@ impl Session {
         repo_name: &str,
         repo_has_it: bool,
     ) -> Result<ModelsFor, String> {
-        let installed = package_installed(id, version)?;
+        let installed = package_installed(id, version, "")?;
         if installed {
             return Ok(ModelsFor { id: id.to_owned(), version: version.to_owned(), installed: true, ..ModelsFor::default() });
         }
@@ -4245,7 +4272,7 @@ mod tests {
             chain: vec!["org.example.synth".into()],
             planned: BTreeMap::new(),
         };
-        let refused = ctx.resolve(vec![("org.example.wave".into(), "1".into(), true)]).unwrap_err();
+        let refused = ctx.resolve(vec![("org.example.wave".into(), "1".into(), String::new(), true)]).unwrap_err();
         assert_eq!(refused, "org.example.synth needs the asset library org.example.wave 1 or later, which Shelf does not have");
         for d in ctx.staging_dirs {
             let _ = fs::remove_dir_all(d);

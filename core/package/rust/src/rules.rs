@@ -106,10 +106,19 @@ pub fn dotted_version(version: &str) -> bool {
     parts.len() <= 4 && parts.iter().all(|p| !p.is_empty() && p.len() <= 9 && p.bytes().all(|c| c.is_ascii_digit()))
 }
 
-/// Whether dotted version `a` is older than `b`, missing parts being 0; both checked dotted.
+/// A version x.y.z: three numbers of at most 9 digits, none with a leading zero (SemVer's core, no pre-release or build).
+pub fn semver(version: &str) -> bool {
+    let parts: Vec<&str> = version.split('.').collect();
+    parts.len() == 3 && parts.iter().all(|p| !p.is_empty() && p.len() <= 9 && p.bytes().all(|c| c.is_ascii_digit()) && (p.len() == 1 || !p.starts_with('0')))
+}
+
+/// Whether dotted version `a` is older than `b`, missing parts being 0; any `-pre-release` or
+/// `+build` suffix is stripped before comparing the numeric core so host pre-release versions like
+/// `0.1.0-alpha.1` compare on their `x.y.z` core without zeroing or shifting components.
 pub fn older_dotted(a: &str, b: &str) -> bool {
     let numbers = |v: &str| -> Vec<u64> {
-        let mut out: Vec<u64> = v.split('.').map(|p| p.parse().unwrap_or(0)).collect();
+        let core = v.split(['-', '+']).next().unwrap_or(v);
+        let mut out: Vec<u64> = core.split('.').map(|p| p.parse().unwrap_or(0)).collect();
         out.resize(4, 0);
         out
     };

@@ -2634,7 +2634,7 @@ fn a_canceled_or_refused_archive_brings_nothing() -> Result<(), String> {
     let odd = s.home.path.join("org.example.odd-1.0.0.olib");
     let container = oscairn_package::container::Container::open(&odd).map_err(|e| e.to_string())?;
     let mut manifest = Manifest::parse(container.manifest()).map_err(|e| e.to_string())?;
-    manifest.dependencies.push(oscairn_package::manifest::Dependency { id: "org.example.arp".into(), version: "0.3.2".into(), repository: String::new() });
+    manifest.dependencies.push(oscairn_package::manifest::Dependency { id: "org.example.arp".into(), version: "0.3.2".into(), max_version: String::new(), repository: String::new() });
     let needy = s.home.path.join("odd-needy.olib");
     let _ = oscairn_package::write::write(&needy, &manifest, &[s.home.path.join("src-org.example.odd-1.0.0")], Some(&stranger)).map_err(|e| e.to_string())?;
     let refused = s.install_file(&needy, "")?;
@@ -2847,5 +2847,72 @@ fn a_revoked_app_part_is_refused() -> Result<(), String> {
         assert!(err_msg(&r)?.contains("bad app"), "{r:?}");
         assert!(s.installed()?.is_empty());
     }
+    Ok(())
+}
+
+/// `file`, a package from `sound_file`, written again as `out` after `edit`.
+fn rewritten(s: &Shelf, file: &Path, out: &str, key: &Key, edit: impl FnOnce(&mut Manifest)) -> Result<PathBuf, String> {
+    let container = oscairn_package::container::Container::open(file).map_err(|e| e.to_string())?;
+    let mut manifest = Manifest::parse(container.manifest()).map_err(|e| e.to_string())?;
+    let src = s.home.path.join(format!("src-{}-{}", manifest.id, manifest.release));
+    edit(&mut manifest);
+    let olib = s.home.path.join(out);
+    let _ = oscairn_package::write::write(&olib, &manifest, &[src], Some(key)).map_err(|e| e.to_string())?;
+    Ok(olib)
+}
+
+/// #976: a package made for newer or older Oscairn versions is refused before anything goes in, and one whose range
+/// holds this Oscairn installs.
+#[test]
+fn a_package_outside_its_oscairn_range_is_refused_up_front() -> Result<(), String> {
+    use oscairn_package::manifest::OscairnRange;
+    let _guard = ENV_LOCK.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let mut s = Shelf::new("host-range")?;
+    let key = Key::from_seed(&[32u8; 32]);
+    let plain = sound_file(&s, "org.example.ranged", "1.0.0", &[], &key)?;
+    let range = |min: &str, max: &str| Some(OscairnRange { min: min.into(), max: max.into() });
+    let newer = rewritten(&s, &plain, "newer.olib", &key, |m| m.requires_oscairn = range("999999999.0.0", ""))?;
+    let older = rewritten(&s, &plain, "older.olib", &key, |m| m.requires_oscairn = range("0.0.0", "0.0.0"))?;
+    let fits = rewritten(&s, &plain, "fits.olib", &key, |m| m.requires_oscairn = range("0.0.0", "999999999.0.0"))?;
+    let install = |s: &mut Shelf, f: &Path| s.call("library.install", &format!(r#"{{"file":{},"asLibrary":true}}"#, json::quote(&f.to_string_lossy())));
+
+    let r = install(&mut s, &newer)?;
+    assert!(err_msg(&r)?.contains("org.example.ranged 1.0.0: it requires Oscairn 999999999.0.0 or newer; update Oscairn first"), "{r:?}");
+    let r = install(&mut s, &older)?;
+    assert!(err_msg(&r)?.contains("org.example.ranged 1.0.0: it was made for Oscairn up to 0.0.0; this Oscairn is "), "{r:?}");
+    assert_eq!(s.installed()?, Vec::<String>::new());
+    let r = install(&mut s, &fits)?;
+    assert!(r.member("result").is_some(), "{r:?}");
+    assert_eq!(s.installed()?, ["org.example.ranged 1.0.0"]);
+    Ok(())
+}
+
+/// #976: a need with a newest version takes the newest the repository has within it, and one installed past it does not
+/// count, so the need is named as the repository not having it.
+#[test]
+fn a_need_with_a_newest_version_is_held_to_it() -> Result<(), String> {
+    let _guard = ENV_LOCK.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let mut s = Shelf::new("need-newest")?;
+    let key = Key::from_seed(&[32u8; 32]);
+    let (one, two) = (sound_file(&s, "org.example.base", "1.4.0", &[], &key)?, sound_file(&s, "org.example.base", "2.0.0", &[], &key)?);
+    s.publish(1, &[publish_olib_to_repo(&s.repo, &one, &key)?, publish_olib_to_repo(&s.repo, &two, &key)?])?;
+    let needing = sound_file(&s, "org.example.mine", "1.0.0", &[("org.example.base", "1.0.0")], &key)?;
+    let mine = rewritten(&s, &needing, "mine.olib", &key, |m| m.dependencies.iter_mut().for_each(|d| d.max_version = "1.5.0".into()))?;
+    let done = s.install_file(&mine, "")?;
+    assert_eq!(first_and_notes(&done)?, (vec!["org.example.base 1.4.0".to_owned()], String::new()), "{done:?}");
+
+    // Base 2.0.0 here and only it in the repository: past the newest, so not what this one needs.
+    let _ = s.call("packages.uninstall", r#"{"id":"org.example.mine","evenIfUsed":true}"#)?;
+    let _ = s.call("packages.uninstall", r#"{"id":"org.example.base","evenIfUsed":true}"#)?;
+    s.publish(2, &[publish_olib_to_repo(&s.repo, &two, &key)?])?;
+    let r = s.call("library.install", &format!(r#"{{"file":{},"asLibrary":true}}"#, json::quote(&two.to_string_lossy())))?;
+    assert!(r.member("result").is_some(), "{r:?}");
+    let done = s.install_file(&mine, "")?;
+    let (first, notes) = first_and_notes(&done)?;
+    assert!(first.is_empty(), "{done:?}");
+    assert!(
+        notes.contains("org.example.base 1.0.0 to 1.5.0, which Shelf does not have") && notes.contains("needs the package org.example.base 1.0.0 to 1.5.0, which is not installed"),
+        "{notes}"
+    );
     Ok(())
 }

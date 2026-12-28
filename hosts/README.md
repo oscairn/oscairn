@@ -341,6 +341,8 @@ takes none and plays on.
 
 - It is the graph's audio input port 1, "USB audio", beside the device's own inputs (port 0), so a part, a wire or an effect's
   sidechain takes it as it takes any device input. A Performance that uses it opens where there is none, and is silent there.
+  A file whose wire names an input port the layout lacks opens with that wire routing nothing, so the direct path plays; one
+  whose port is no port (negative, fractional, past 32 bits, not a number) is refused and the Performance playing plays on.
 - It also goes straight to the main outputs, past the Performance, unless the Performance playing routes port 1 anywhere: then
   that routing applies instead, muted or not. Between the two it fades over 5 ms. The direct path has a level of its own,
   `settings.usbLevel` (0 to 1, saved; #436), which moves over at most 5 ms.

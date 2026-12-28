@@ -479,6 +479,9 @@ fn plugin_package(file: &Path, build: &Path, plugins: &[(&str, &str)], claim: &s
     let folder = file.with_extension("parts");
     let leaf = build.file_name().unwrap().to_str().unwrap();
     put(&folder.join(leaf), fs::read(build).unwrap());
+    if claim.contains(r#""ui""#) {
+        put(&folder.join(format!("ui/{}/synth-ui", platform())), "ui");
+    }
     let digest = bundle_digest(build).unwrap();
     let signatures = signature_file(&fs::read(format!("{}.sig", build.display())).unwrap()).unwrap();
     let (mut listed, mut builds) = (Vec::new(), Vec::new());

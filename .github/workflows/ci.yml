@@ -529,8 +529,12 @@ jobs:
       - name: Configure
         run: cmake -S . -B build-formats -G Ninja -DCMAKE_BUILD_TYPE=Release -DOSCAIRN_DAW_FORMATS=ON
       - name: Build
-        # which builds every format; the SDK example's standalone app and its smoke test (RFC 0048 step 11a)
-        run: cmake --build build-formats --target oscairn_clap oscairn_vst3_validator oscairn-daw-formats-test oscairn_example_sine_standalone oscairn-sdk-standalone-smoke
+        # Builds every format + standalone smoke test (RFC 0048 step 11a). The macOS .app bundle compiles
+        # MainMenu.xib with ibtool, which aborts in headless runner sessions without a GUI bootstrap.
+        run: |
+          targets="oscairn_clap oscairn_vst3_validator oscairn-daw-formats-test oscairn-sdk-standalone-smoke"
+          if [ "${{ runner.os }}" != "macOS" ]; then targets="$targets oscairn_example_sine_standalone"; fi
+          cmake --build build-formats --target $targets
       - name: VST3 validator and test hosts
         run: ctest --test-dir build-formats -R "^((plugin|sdk)-(vst3|auv2)|sdk-standalone-smoke$)" --output-on-failure
       - name: auval

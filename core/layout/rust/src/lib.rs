@@ -1737,14 +1737,14 @@ impl Drawn<'_> {
                     // Resolve exactly [attack, decay, sustain, release] by field; if any is missing or ambiguous, plain items only.
                     if name == "adsr" {
                         if let Some(at) = at {
-                            let find = |field: &str| family.iter().filter(|&&i| ps[i].field == field).copied().collect::<Vec<_>>();
+                            let find = |field: &str| family.iter().filter(|&&i| ps.get(i).is_some_and(|p| p.field == field)).copied().collect::<Vec<_>>();
                             let (a, d, s, r) = (find("attack"), find("decay"), find("sustain"), find("release"));
-                            if a.len() == 1 && d.len() == 1 && s.len() == 1 && r.len() == 1 {
+                            if let ([a], [d], [s], [r]) = (a.as_slice(), d.as_slice(), s.as_slice(), r.as_slice()) {
                                 out.widgets.push(Widget {
                                     source: format!("{VOCABULARY_PREFIX}adsr"),
                                     component: "Adsr".to_owned(),
                                     api: 1,
-                                    params: vec![a[0], d[0], s[0], r[0]],
+                                    params: vec![*a, *d, *s, *r],
                                     knobs: vec![],
                                     selection: None,
                                     data: vec![],

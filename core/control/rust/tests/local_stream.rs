@@ -223,10 +223,14 @@ fn a_plugin_uis_connection_reaches_its_own_node_only() {
         ("graph.get", "{}"),
         ("notes.send", r#"{"note":60}"#),
         ("subscribe", r#"{"topics":["status"]}"#),
+        ("apps.request", r#"{"action":"open","argument":{}}"#),
+        ("apps.answer", r#"{"id":1,"result":{}}"#),
     ] {
         let reply = r.call(&mut ui, method, params);
         assert!(reply.contains(r#""error""#) && !reply.contains(r#""result""#), "{method} {params}: {reply}");
     }
+    assert!(r.call(&mut ui, "params.list", r#"{"node":"Bass"}"#).contains("-32008"));
+    assert!(r.call(&mut ui, "apps.request", r#"{"action":"open","argument":{}}"#).contains("-32008"));
     assert!(!own(&r.call(&mut ui, "graph.get", "{}")) && !own(&r.call(&mut ui, "subscribe", r#"{"topics":["status"]}"#)));
     let further = r.call(&mut ui, "apps.connect", "{}");
     assert!(further.contains(r#""error""#) && !further.contains(r#""result""#), "{further}");

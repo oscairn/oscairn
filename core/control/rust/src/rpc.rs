@@ -441,8 +441,9 @@ fn scoped(session: &Session, scope: u32, method: &str, p: &Value) -> Result<()> 
         named = array(p.member("values"), 128, 1)?.iter().map(|v| v.member("node")).collect();
     }
     for v in named {
-        // A number is compared as it is (a node not there is the method's to refuse); a name is looked up.
-        let id = if let Some(Value::String(_)) = v { node(session, v)? } else { integer(v, u32::MAX)? };
+        // A number is compared as it is (a node not there is the method's to refuse); a name is looked up,
+        // and any missing-name error is mapped to refused() so a plugin UI cannot probe other node names.
+        let id = if let Some(Value::String(_)) = v { node(session, v).map_err(|_| refused())? } else { integer(v, u32::MAX)? };
         if id != scope {
             return Err(refused());
         }
@@ -2749,7 +2750,9 @@ fn request_control_free(client: &mut JsonRpc, sequence: u64, relay: Option<&mut 
     let p = params.unwrap_or(&empty);
     let answer = match method.as_str() {
         "session.hello" => fields(p, &[]).map(|()| HELLO.to_owned()),
-        "subscribe" | "unsubscribe" if client.node.is_some() => Err(Failure::with_data(-32008, format!("{method} is not open to a plugin's UI: it reaches its own plugin only"), r#"{"permissions":[]}"#)),
+        m if client.node.is_some() && m != "apps.pong" => {
+            Err(Failure::with_data(-32008, format!("{method} is not open to a plugin's UI: it reaches its own plugin only"), r#"{"permissions":[]}"#))
+        }
         "subscribe" | "unsubscribe" => client.permissions.map_or(Ok(()), |granted| topics_permitted(granted, method, p)).and_then(|()| client.subscribe(sequence, method, p)),
         _ => match relay {
             Some(r) => apps::call_control_free(r, method, p),

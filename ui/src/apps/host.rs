@@ -738,6 +738,16 @@ impl Worker {
         // setpriority, prctl and Landlock's syscall on this process.
         unsafe {
             command.pre_exec(move || {
+                // RFC 0025's out-of-memory order, which what it starts inherits. Write before Landlock enters
+                // because the sandbox blocks writes outside /dev/shm and /dev/null. Raising it needs no privilege.
+                #[cfg(target_os = "linux")]
+                {
+                    let file = libc::open(c"/proc/self/oom_score_adj".as_ptr(), libc::O_WRONLY | libc::O_CLOEXEC);
+                    if file >= 0 {
+                        libc::write(file, OOM_SCORE.as_ptr().cast(), OOM_SCORE.len());
+                        libc::close(file);
+                    }
+                }
                 // Before the descriptors are closed: the ruleset is one.
                 #[cfg(target_os = "linux")]
                 if let Some(ruleset) = sandbox {
@@ -755,15 +765,6 @@ impl Worker {
                     return Err(std::io::Error::last_os_error());
                 }
                 keep_descriptors();
-                // RFC 0025's out-of-memory order, which what it starts inherits. Raising it needs no privilege.
-                #[cfg(target_os = "linux")]
-                {
-                    let file = libc::open(c"/proc/self/oom_score_adj".as_ptr(), libc::O_WRONLY | libc::O_CLOEXEC);
-                    if file >= 0 {
-                        libc::write(file, OOM_SCORE.as_ptr().cast(), OOM_SCORE.len());
-                        libc::close(file);
-                    }
-                }
                 if address_space != 0 {
                     let cap = libc::rlimit { rlim_cur: address_space as _, rlim_max: address_space as _ };
                     if libc::setrlimit(libc::RLIMIT_AS, &cap) != 0 {

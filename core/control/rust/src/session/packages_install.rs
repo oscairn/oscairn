@@ -511,6 +511,15 @@ struct PluginIdentity {
     kept: bool,
 }
 
+/// An installed plugin version's own UI, beside its `plugin.json` (RFC 0048 step 3).
+pub(super) const PLUGIN_UI: &str = "ui.json";
+
+/// The UI an installed plugin version declares: None without one, or when the file is not one (it is read as hostile).
+pub(super) fn read_plugin_ui(format: &str, id: &str, version: &str) -> Option<oscairn_package::ui::Ui> {
+    let bytes = read_bounded(&store_folder(format, id, version).ok()?.join(PLUGIN_UI), oscairn_package::ui::MAX_TEXT as u64).ok()?;
+    oscairn_package::ui::Ui::read(&bytes, id).ok()
+}
+
 fn read_plugin_identity(folder: &Path) -> PluginIdentity {
     let parse = || -> Result<PluginIdentity, String> {
         let bytes = read_bounded(&folder.join("plugin.json"), 64 * 1024)?;
@@ -830,6 +839,8 @@ struct StagedPlugin {
     name: String,
     opens_state_from: String,
     sound_changes: String,
+    /// Its own UI as the manifest declares it, kept beside `plugin.json` as `ui.json` (RFC 0048 step 3).
+    ui: Option<oscairn_package::ui::Ui>,
     builds: Vec<StagedBuildEntry>,
 }
 
@@ -1155,6 +1166,7 @@ fn stage_parts(p: &Package4, into: &Path, this_platform_only: bool, known_types:
                             name: m.name.clone(),
                             opens_state_from: m.opens_state_from.clone(),
                             sound_changes: m.sound_changes.clone(),
+                            ui: m.ui.clone(),
                             builds: Vec::new(),
                         });
                         plugins.plugins.last_mut()
@@ -2315,6 +2327,7 @@ impl Session {
                 out.notes.push(format!("{} {} has no build for this device in the archive", plugin.name, plugin.version));
             }
             let there = stored_builds(&plugin.format, &plugin.id, &plugin.version)?;
+            let mut stored = false;
             for build in &plugin.builds {
                 if let Some(existing) = there.get(&build.platform) {
                     if !replaced.contains(&(plugin.id.clone(), build.platform.clone())) {
@@ -2346,6 +2359,7 @@ impl Session {
                     cpu: build.cpu,
                     memory: build.memory,
                 })?;
+                stored = true;
                 let (src_url, src_rev) = if !build.source_url.is_empty() {
                     (&build.source_url, &build.source_revision)
                 } else {
@@ -2358,6 +2372,17 @@ impl Session {
                 }
             }
             let folder = store_folder(&plugin.format, &plugin.id, &plugin.version)?;
+            // Only with a build this install stored: a kept build keeps the UI it came with.
+            if stored {
+                let ui = folder.join(PLUGIN_UI);
+                match &plugin.ui {
+                    Some(u) => write_atomically(&ui, &format!("{}\n", u.text()))?,
+                    None => match fs::remove_file(&ui) {
+                        Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(InstallError::Failed(format!("{}: {e}", ui.display()))),
+                        _ => {}
+                    },
+                }
+            }
             let sig_key = p4.signature.as_ref().map(|s| s.key.as_str()).unwrap_or("");
             let claimed = !plugin.opens_state_from.is_empty()
                 && !sig_key.is_empty()

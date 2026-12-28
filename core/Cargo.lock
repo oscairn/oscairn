@@ -3510,6 +3510,7 @@ dependencies = [
  "oscairn-factory-reset",
  "oscairn-layout",
  "oscairn-log",
+ "oscairn-package",
  "regex",
  "serde_json",
  "slint",

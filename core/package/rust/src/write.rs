@@ -159,7 +159,7 @@ pub fn manifest_json(m: &Manifest) -> String {
     Json::Obj(top).text() + "\n"
 }
 
-fn ui_json(ui: &crate::ui::Ui) -> Json {
+pub(crate) fn ui_json(ui: &crate::ui::Ui) -> Json {
     let size = |(w, h): (u32, u32)| Json::Arr(vec![Json::Num(w.into()), Json::Num(h.into())]);
     let modules = ui.modules.iter().map(|m| {
         let mut o = vec![("platforms", Json::Arr(m.platforms.iter().map(|p| s(p)).collect())), ("path", s(&m.path))];

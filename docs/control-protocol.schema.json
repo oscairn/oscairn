@@ -2317,7 +2317,7 @@
             },
             "method": {
               "const": "window.info",
-              "description": "Whether the plugin has a window of its own the engine can show"
+              "description": "Whether the plugin has a window of its own the engine can show, and the UI of its own its package declares (RFC 0048)"
             },
             "params": {
               "type": "object",

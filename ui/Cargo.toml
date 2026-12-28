@@ -42,6 +42,8 @@ libc = "0.2"
 regex = "1.13.1"
 # The layout reader the plugin check shares (core/layout/rust, RFC 0049 step 2): what a layout file draws.
 oscairn-layout = { path = "../core/layout/rust" }
+# A plugin's own UI as its package declares it, and the pick between it and the generated editor (RFC 0048 step 3).
+oscairn-package = { path = "../core/package/rust" }
 # The logs: the reader of the engine's and this program's output, and what Diagnostics shows (RFC 0038).
 oscairn-log = { path = "../core/log/rust" }
 # Factory reset (RFC 0038): the settings of one asked for are gone before this program reads them (main.rs).

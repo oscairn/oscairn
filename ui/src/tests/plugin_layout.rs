@@ -964,3 +964,42 @@ fn switch_buttons_are_one_size_whatever_the_names() {
         assert!(ends.iter().all(|e| (e.0 - ends[0].0).abs() <= 1 && (e.1 - ends[0].1).abs() <= 1), "the three columns differ: {row:?}");
     }
 }
+
+// A plugin's own UI as window.info reports it (RFC 0048 step 3): the pick for the page's room, the calm line when its
+// screen is too large for the display, and the bar's toggle between it and the generated editor.
+#[test]
+fn the_plugins_own_screen_is_picked_for_the_room_and_toggled() {
+    let mut s = Screen::new();
+    let ui = &s.ui.clone_strong();
+    let mut p = open(&mut s, vec![]);
+    let message = || ui.global::<crate::GridState>().get_message().to_string();
+    let own = |tools: Vec<crate::topbar::Tool>| tools.into_iter().find(|t| t.label == "Plugin's screen").map(|t| t.on);
+    assert_eq!(own(p.bar_tools()), None, "no UI of its own, no toggle");
+    let block = json!({"modules": [{"platforms": [oscairn_package::rules::platform()], "path": "ui/{platform}/fm-ui"}], "modes": [{"id": "full", "min": [960, 560]}], "prefer": "custom"});
+    // An answer for another node is not this page's.
+    p.reply(Request::OwnUi(3), Ok(json!({"available": false, "ui": block, "uiModule": true})));
+    assert_eq!(own(p.bar_tools()), None);
+    p.reply(Request::OwnUi(2), Ok(json!({"available": false, "ui": block, "uiModule": true})));
+    let at = |s: &mut Screen, p: &mut crate::params::Screen, w, h| {
+        s.resize(w, h);
+        s.frame();
+        p.shown();
+        s.frame();
+    };
+    at(&mut s, &mut p, 1920, 1080);
+    assert!(matches!(p.own_pick(), oscairn_package::ui::Pick::Custom { mode: 0, module: 0 }), "{:?}", p.own_pick());
+    assert_eq!(own(p.bar_tools()), Some(true));
+    // Smaller than its only mode: the generated editor, and the calm line in its header.
+    at(&mut s, &mut p, 640, 360);
+    assert_eq!(p.own_pick(), oscairn_package::ui::Pick::Generated(oscairn_package::ui::Why::TooSmall));
+    assert_eq!(message(), "This plugin's own screen needs a larger display.");
+    // The bar's toggle: the generated editor by choice, no line; and back.
+    let i = p.bar_tools().iter().position(|t| t.label == "Plugin's screen").unwrap();
+    p.tool(i);
+    assert_eq!((own(p.bar_tools()), message()), (Some(false), String::new()));
+    p.tool(i);
+    assert_eq!(message(), "This plugin's own screen needs a larger display.");
+    // A block that breaks the rules is read as no UI of its own.
+    p.reply(Request::OwnUi(2), Ok(json!({"ui": {"modules": block["modules"], "modes": [{"id": "full", "min": [0, 0]}]}})));
+    assert_eq!((own(p.bar_tools()), message()), (None, String::new()));
+}

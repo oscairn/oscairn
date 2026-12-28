@@ -1264,7 +1264,11 @@ fn invoke(session: &mut Session, client: &mut JsonRpc, relay: Option<&mut (dyn A
             fields(p, &["node"])?;
             let n = node(session, p.member("node"))?;
             let available = session.has_window(n).map_err(|e| invalid(&e))?;
-            Ok(format!(r#"{{"available":{available}}}"#))
+            // Its own UI (RFC 0048 step 3), as read back and checked again, never the file's text.
+            let ui = session.plugin_ui(n).map_err(|e| invalid(&e))?;
+            let module = ui.as_ref().is_some_and(|u| u.module(&oscairn_package::rules::platform()).is_some());
+            let ui = ui.map_or_else(|| "null".to_owned(), |u| u.text());
+            Ok(format!(r#"{{"available":{available},"ui":{ui},"uiModule":{module}}}"#))
         }
         "window.show" => {
             fields(p, &["node", "show", "title"])?;

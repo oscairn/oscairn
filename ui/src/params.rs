@@ -167,6 +167,8 @@ pub enum Request {
     Data(u64),
     /// assets.choose for one picker, scoped to the page and layout generation that asked for it.
     Choose(ChooseRequest),
+    /// window.info of this node: the UI of its own its package declares (RFC 0048 step 3).
+    OwnUi(u64),
 }
 
 /// The identity of one assets.chosen request. `pick` is the open Library picker when there is one; a page-wide read has none.
@@ -214,6 +216,7 @@ enum BarTool {
     Search,
     Morph,
     View,
+    OwnUi,
     TakeUp,
     Assign,
 }
@@ -392,6 +395,10 @@ pub struct Screen {
     picked: Option<usize>,
     /// The view toggle: the generated editor though a layout fits (RFC 0048 "The pick").
     generated: bool,
+    /// The UI of its own the plugin's package declares (`window.info`), and the toggle that turns its preference around.
+    /// shortcut: the toggle lasts while the page is open; keep it per plugin and part in the shell's settings (RFC 0048).
+    own_ui: Option<oscairn_package::ui::Ui>,
+    own_toggled: bool,
     /// The selected row of each table or selection on each page of the layout drawn, by `(page, id)` (1 where none was chosen).
     selected: HashMap<(usize, String), u64>,
     /// A layout `range`'s pair: the low parameter's id to its high end's.
@@ -599,6 +606,8 @@ impl Screen {
             layouts: vec![],
             picked: None,
             generated: false,
+            own_ui: None,
+            own_toggled: false,
             selected: HashMap::new(),
             ranges: HashMap::new(),
             declared: None,
@@ -965,6 +974,22 @@ impl Screen {
             self.relayout();
             // The tiles after the table changed: the cursor stays on its parameter.
             self.cursor = self.laid.tiles.iter().position(|t| t.param == param);
+        }
+    }
+
+    /// The host's pick between the plugin's own UI and the generated editor, for the room the page has below the top bar.
+    pub fn own_pick(&self) -> oscairn_package::ui::Pick {
+        let platform = oscairn_package::rules::platform();
+        oscairn_package::ui::pick(self.own_ui.as_ref(), &platform, self.width as u32, self.room as u32, self.own_toggled)
+    }
+
+    /// The calm line the pick puts in the editor's header, where it says one.
+    fn own_line(&self) -> Option<&'static str> {
+        use oscairn_package::ui::Pick;
+        match self.own_pick() {
+            Pick::Generated(why) => why.line(),
+            // shortcut: the shell cannot run a UI module yet (RFC 0048 steps 5 and 7); the generated editor stands in.
+            Pick::Custom { .. } => Some("This plugin's own screen cannot be shown here yet."),
         }
     }
 
@@ -1694,6 +1719,12 @@ impl Screen {
         }
         match (request, result) {
             (Request::List, Ok(r)) => self.listed(&r),
+            // Read again as hostile: a block that breaks the rules is no UI of its own.
+            (Request::OwnUi(node), Ok(r)) if node == self.node => {
+                let text = serde_json::to_vec(&r["ui"]).unwrap_or_default();
+                self.own_ui = oscairn_package::ui::Ui::read(&text, &self.plugin.0).ok().filter(|_| r["ui"].is_object());
+                self.show();
+            }
             (Request::Assignments, Ok(r)) => {
                 self.assignments = Override::parse(&r);
                 self.modulate();
@@ -2324,6 +2355,8 @@ impl Screen {
             "Reading the parameters...".to_string()
         } else if self.message.is_empty() && !self.widget_note.is_empty() {
             self.widget_note.clone()
+        } else if let Some(line) = self.own_line().filter(|_| self.message.is_empty()) {
+            line.to_string()
         } else if self.message.is_empty() && self.picked.is_none() && !self.generated && !self.layouts.is_empty() {
             // The plugin has a layout, for a larger display than this: the generated editor is no fault.
             "This plugin's own layout needs a larger display.".to_string()
@@ -3087,6 +3120,11 @@ impl Screen {
         if !self.layouts.is_empty() && !self.local {
             tools.push((BarTool::View, Tool { on: self.generated, ..Tool::new("Generated editor") }));
         }
+        // The plugin's own screen, where it has one for this platform: on while the person's choice is it.
+        if self.own_pick() != oscairn_package::ui::Pick::Generated(oscairn_package::ui::Why::NoUi) && !self.local {
+            let on = self.own_ui.as_ref().is_some_and(|u| u.prefer_custom != self.own_toggled);
+            tools.push((BarTool::OwnUi, Tool { on, ..Tool::new("Plugin's screen") }));
+        }
         // The panel's mapping of this plugin, kept for the Performance with the page closed (#287).
         if self.part != 0 && !self.local {
             tools.push((BarTool::TakeUp, Tool::new("Take up")));
@@ -3109,6 +3147,10 @@ impl Screen {
                 None => self.out.push((Request::Morph(self.node), "controls.addMorph", json!({"part": self.part}))),
             },
             Some(BarTool::View) => self.toggle_view(),
+            Some(BarTool::OwnUi) => {
+                self.own_toggled = !self.own_toggled;
+                self.show();
+            }
             Some(BarTool::TakeUp) => self.out.push((Request::TakeUp(self.node), "assignments.takeUp", json!({"part": self.part, "node": self.node}))),
             Some(BarTool::Assign) => self.ask_assignable(),
             None => {}

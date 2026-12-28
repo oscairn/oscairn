@@ -1285,6 +1285,14 @@ impl Session {
         Ok(n.host.has_window())
     }
 
+    /// The UI a node's plugin declares, as its install kept it beside the plugin (RFC 0048 step 3): None for a plugin
+    /// with none, or not installed from a package.
+    pub fn plugin_ui(&self, node: u32) -> Result<Option<oscairn_package::ui::Ui>, String> {
+        let n = self.graph.node(node).ok_or_else(|| format!("no node {node}"))?;
+        let (id, version) = n.host.descriptor(|d| (d.id.to_string_lossy().into_owned(), d.version.to_string_lossy().into_owned()));
+        Ok(packages_install::read_plugin_ui("clap", &id, &version))
+    }
+
     /// Session::showPluginWindow: show or hide a node's native plugin window.
     pub fn show_window(&self, node: u32, show: bool, title: &str) -> Result<(), oscairn_clap_host::Failure> {
         let n = self.graph.node(node).ok_or_else(|| oscairn_clap_host::Failure::invalid(format!("no node {node}")))?;

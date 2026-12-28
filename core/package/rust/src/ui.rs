@@ -12,6 +12,8 @@ pub const MAX_MODES: usize = 8;
 pub const MAX_SIDE: u64 = 16_384;
 /// A UI module's declared memory: at most 4 GiB.
 pub const MAX_MODULE_MEMORY: u64 = 4 << 30;
+/// The most a `ui` block read on its own takes (`Ui::read`).
+pub const MAX_TEXT: usize = 64 * 1024;
 /// The performance input a UI may ask for (RFC 0048 "Performance input for the UI").
 pub const INPUTS: [&str; 5] = ["notes", "pedals", "wheels", "controls", "transport"];
 
@@ -93,6 +95,20 @@ impl Why {
 }
 
 impl Ui {
+    /// Reads a `ui` block kept apart from its manifest (an installed plugin's `ui.json`, `window.info`'s `ui`): under the
+    /// same rules, at most `MAX_TEXT` bytes and nested as deep as the manifest's.
+    pub fn read(text: &[u8], id: &str) -> Result<Ui> {
+        if text.len() > MAX_TEXT {
+            return Err(refused(format!("the UI of {id} is over 64 KiB")));
+        }
+        parse(&crate::json::parse(text, 16).map_err(|e| refused(format!("the UI of {id}: {e}")))?, id)
+    }
+
+    /// The block as the manifest writes it, which `read` reads back.
+    pub fn text(&self) -> String {
+        crate::write::ui_json(self).text()
+    }
+
     /// The module built for `platform`.
     pub fn module(&self, platform: &str) -> Option<usize> {
         self.modules.iter().position(|m| m.platforms.iter().any(|p| p == platform))
@@ -298,6 +314,16 @@ mod tests {
             let e = read(&text).expect_err(&text);
             assert!(format!("{e:?}").contains(why), "{text}: {e:?} does not say {why}");
         }
+    }
+
+    #[test]
+    fn a_block_kept_apart_reads_back_the_same() {
+        let ui = read(VOCAL).unwrap();
+        assert_eq!(Ui::read(ui.text().as_bytes(), "org.example.vocal").unwrap(), ui);
+        // Hostile text kept apart is refused, not trusted for having been written by an install.
+        assert!(Ui::read(b"{\"modes\":", "x").is_err());
+        assert!(Ui::read(r#"{"prefer":"own"}"#.as_bytes(), "x").is_err());
+        assert!(Ui::read(&vec![b' '; MAX_TEXT + 1], "x").is_err());
     }
 
     #[test]

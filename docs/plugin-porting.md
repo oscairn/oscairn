@@ -340,8 +340,9 @@ version; [Packages and signing](#packages-and-signing) has the promise word by w
     whose `min` fits the surface (the screen below the top bar, or the desktop window) opens; list the larger mode
     first. Where none fits, the generated editor opens with one line in its header, "This plugin's own screen needs a
     larger display." It is never scaled or cropped. The view toggle turns your preference around, per device.
-  - Built so far: the manifest's rules and the pick (`oscairn_package::ui`). Starting UI modules and the shell's view
-    toggle for them come with RFC 0048's later steps (#397, #399).
+  - Built so far: the manifest's rules and the pick (`oscairn_package::ui`); the install keeps your block, `window.info`
+    reports it, and your plugin's page picks with it and has the top bar's "Plugin's screen" toggle. Starting UI modules
+    comes with RFC 0048's later steps (#397, #399); until then the generated editor stands in for a picked mode.
 - **Choose models with an `item-picker`** ([its fields](layout-file.md#item-pickers)):
 
   ```json

@@ -3616,6 +3616,8 @@ impl App {
         // Its widgets' files are under that folder's widgets/, compiled once per plugin version (RFC 0051).
         let text = |k: &str| plugin.and_then(|p| p[k].as_str()).unwrap_or_default().to_string();
         self.params.set_plugin(id, &text("version"), plugin.and_then(|p| p["path"].as_str()).map(|b| crate::plugin_layout::folder(b, id)));
+        // Its own UI, if its package declares one: the page picks between it and the generated editor (RFC 0048 step 3).
+        self.send(Request::Params(params::Request::OwnUi(node)), "window.info", json!({"node": node}));
     }
 
     fn chain_act(&mut self, f: impl FnOnce(&mut chain::Screen) -> chain::Outcome) {

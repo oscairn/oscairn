@@ -29,6 +29,15 @@ Checked when built and tested; the sections below say how. The device shell's Wa
 - [ ] 5. Oscairn elements: the toolkit-neutral spec, the Slint implementation, theme tokens, a plugin UI as its own process on the desktop (#395)
 - [ ] 6. Input contract: focus targets, encoder, dial and button events, the way out to the generated editor (#396)
 - [ ] 7. The device-side host: the shell's small Wayland compositor, sandbox, supervision, budgets (#397)
+  - Built: a UI module runs as a restricted app bound to its plugin's node (`ui/src/apps/plugin_ui.rs`, `apps.connect`'s
+    `node`, which limits the connection to that node's parameters and UI channels), supervised by the apps' host (crash,
+    hang, memory over its declared budget, too many processes), with no data folder, a Landlock ruleset on Linux that
+    leaves only shared memory writable, nice 10 and, in its cgroup, `cpu.max` half a core and `cpu.weight` 50; closed
+    by the shell it is no crash. The compositor (#390) already shows its surface below the top bar with Cancel back to
+    the shell. Gates: `ui/src/tests/apps_host.rs` (`a_plugin_ui_*`), `ui/src/apps/plugin_ui.rs`'s tests and
+    `core/control/rust/tests/local_stream.rs`'s `a_plugin_uis_connection_reaches_its_own_node_only`. Left: the shell
+    starting it from the view toggle (with #393's shell side), the reference UI on the FANTOM-0 with the module killed
+    mid-play, and the compositor's cost measured there.
 - [ ] 7a. Performance input for the UI: notes, pedals, wheels, assigned controls and transport, read-only on the message channel (#398)
 - [ ] 8. Packaging, signing and checks for a UI module (#399)
 - [ ] 9. The same UI inside the exported plugin (CLAP GUI) (#400)

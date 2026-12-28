@@ -426,6 +426,30 @@ fn topics_permitted(granted: u32, method: &str, p: &Value) -> Result<()> {
     Ok(())
 }
 
+/// What a plugin UI's connection may call (RFC 0048, "How a plugin's UI runs on a device"): its own plugin's parameters
+/// and UI channels. Its permissions still apply on top (`permitted`).
+const NODE_METHODS: [&str; 9] = ["params.list", "params.get", "params.set", "params.text", "params.gesture", "widgets.data", "ui.channels", "ui.read", "ui.send"];
+
+/// A call on a connection bound to `scope`: one of NODE_METHODS, every node it names that one.
+fn scoped(session: &Session, scope: u32, method: &str, p: &Value) -> Result<()> {
+    let refused = || Failure::with_data(-32008, format!("{method} is not open to a plugin's UI: it reaches its own plugin only"), r#"{"permissions":[]}"#);
+    if !NODE_METHODS.contains(&method) {
+        return Err(refused());
+    }
+    let mut named = vec![p.member("node")];
+    if matches!(method, "params.get" | "params.set") {
+        named = array(p.member("values"), 128, 1)?.iter().map(|v| v.member("node")).collect();
+    }
+    for v in named {
+        // A number is compared as it is (a node not there is the method's to refuse); a name is looked up.
+        let id = if let Some(Value::String(_)) = v { node(session, v)? } else { integer(v, u32::MAX)? };
+        if id != scope {
+            return Err(refused());
+        }
+    }
+    Ok(())
+}
+
 /// An app's call checked against its grants before it runs (`permitted`). A path on the engine's
 /// filesystem is refused too (RFC 0022), but a folder in the library's own to those reading a
 /// Performance, and a repository's web address.
@@ -501,6 +525,9 @@ fn backup(method: &str, params: String) -> Result<String> {
 fn invoke(session: &mut Session, client: &mut JsonRpc, relay: Option<&mut (dyn AppRelay + '_)>, method: &str, p: &Value) -> Result<String> {
     if let Some(granted) = client.permissions {
         permitted(session, granted, method, p)?;
+    }
+    if let Some(scope) = client.node {
+        scoped(session, scope, method, p)?;
     }
     match method {
         "session.hello" => {
@@ -2722,6 +2749,7 @@ fn request_control_free(client: &mut JsonRpc, sequence: u64, relay: Option<&mut 
     let p = params.unwrap_or(&empty);
     let answer = match method.as_str() {
         "session.hello" => fields(p, &[]).map(|()| HELLO.to_owned()),
+        "subscribe" | "unsubscribe" if client.node.is_some() => Err(Failure::with_data(-32008, format!("{method} is not open to a plugin's UI: it reaches its own plugin only"), r#"{"permissions":[]}"#)),
         "subscribe" | "unsubscribe" => client.permissions.map_or(Ok(()), |granted| topics_permitted(granted, method, p)).and_then(|()| client.subscribe(sequence, method, p)),
         _ => match relay {
             Some(r) => apps::call_control_free(r, method, p),
@@ -2739,6 +2767,8 @@ fn request_control_free(client: &mut JsonRpc, sequence: u64, relay: Option<&mut 
 #[derive(Debug, Default)]
 pub struct JsonRpc {
     permissions: Option<u32>,
+    /// A plugin UI's connection (RFC 0048): the one node it reaches.
+    node: Option<u32>,
     app: String,
     attached: bool,
     released: bool,
@@ -2881,6 +2911,15 @@ impl JsonRpc {
     /// An app's connection (RFC 0022): only the methods and topics its permissions give.
     pub fn restrict(&mut self, permissions: u32) {
         self.permissions = Some(permissions);
+    }
+
+    /// A plugin UI's connection (RFC 0048): only `NODE_METHODS`, each about `node` alone.
+    pub fn scope(&mut self, node: u32) {
+        self.node = Some(node);
+    }
+
+    pub fn node(&self) -> Option<u32> {
+        self.node
     }
 
     /// Whether the client follows the `status` topic.

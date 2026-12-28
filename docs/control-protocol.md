@@ -851,7 +851,7 @@ transport (other transports answer "Method not found"), and are not in `session.
 capabilities. `apps.started` and `apps.failed`, how an updated app's first start went, and `apps.removeData` are on every
 transport ([Apps in packages](#libraries), below).
 
-- `apps.connect {app, permissions?}` makes a connection for the app named (its ID, by the
+- `apps.connect {app, permissions?, node?}` makes a connection for the app named (its ID, by the
   package rule: 1 to 64 letters, digits, `.`, `-` and `_`, beginning with a letter or digit and
   not ending in `.`) and answers `{app, connection}` with the other end of it as a descriptor riding
   on the reply (`SCM_RIGHTS`); `LocalClient::takeDescriptor()` gives it, close-on-exec. The
@@ -859,7 +859,11 @@ transport ([Apps in packages](#libraries), below).
   `permissions` (below; none when left out), which the shell takes from the app's manifest. On
   an app's own connection, `app` may be left out and may only name itself, and `permissions` is
   refused: the connection made then is the app's too (for its jobs), with its permissions, but
-  not its main one. Up to 16 app connections, counted apart from
+  not its main one. With `node` (a plugin node's number; from the host only) the connection is a plugin UI's
+  ([RFC 0048](rfcs/0048-plugin-sdk.md#1-how-a-plugins-ui-runs-on-a-device)): on top of its permissions it may call only
+  `params.list`, `params.get`, `params.set`, `params.text`, `params.gesture`, `widgets.data`, `ui.channels`, `ui.read`
+  and `ui.send`, each naming that node alone (every value of `params.get` and `params.set` too), and neither
+  subscribes nor asks for further connections (refused with -32008, or by the relay). Up to 16 app connections, counted apart from
   the 8 other clients, and 4 of them for any one app. The server holds a copy of the end it hands over until the connection
   sends its first request, or for 5 seconds: one that never speaks is seen closed only then.
 - `apps.request {app?, action, argument?}` answers `{request}`. From an app it goes to its host

@@ -559,6 +559,7 @@ impl StandIn {
                 let Ok(doc) = serde_json::from_str::<serde_json::Value>(&line.unwrap_or_default()) else { break };
                 match doc["method"].as_str() {
                     Some("apps.connect") => {
+                        calls.lock().unwrap().push(("apps.connect".into(), doc["params"].clone()));
                         let n = connects.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
                         let (theirs, ours) = std::os::unix::net::UnixStream::pair().unwrap();
                         send_with_fd(&s, &format!("{}\n", json!({"jsonrpc": "2.0", "id": doc["id"], "result": {"app": doc["params"]["app"], "connection": n}})), theirs.as_raw_fd());
@@ -720,7 +721,7 @@ fn an_app_starts_only_when_the_engine_admits_its_reservation() {
     assert_eq!(engine.called("memory.closed"), Some(json!({"app": "com.example.gig"})), "let go when it ended");
     assert_eq!(engine.connects(), 1);
     let calls: Vec<String> = engine.calls.lock().unwrap().iter().map(|c| c.0.clone()).collect();
-    assert_eq!(calls, ["memory.launch", "memory.launch", "memory.closed"], "refused holds nothing to let go");
+    assert_eq!(calls, ["memory.launch", "memory.launch", "apps.connect", "memory.closed"], "refused holds nothing to let go");
     assert_eq!(engine.called("memory.launch"), Some(json!({"app": "com.example.gig", "reserve": 60 << 20})));
     drop(host);
     let _ = std::fs::remove_dir_all(&root);
@@ -1339,4 +1340,112 @@ fn the_shell_killed() {
     let (host, _engine, _answers, _reports) = supervising(&root);
     host.ask(gig, SEND_PERFORMANCE, "p", 1);
     std::thread::sleep(std::time::Duration::from_secs(60));
+}
+
+/// A plugin's package with its UI module, `script`, at `ui/<platform>/screen`, and its manifest for node 4 (RFC 0048
+/// step 7), declaring `memory` bytes.
+fn plugin_ui(name: &str, script: &str, memory: u64) -> (std::path::PathBuf, crate::apps::Manifest) {
+    use std::os::unix::fs::PermissionsExt;
+    let root = std::env::temp_dir().join(format!("oscairn-ui-plugin-ui-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let module = root.join("package/ui").join(platform()).join("screen");
+    std::fs::create_dir_all(module.parent().unwrap()).unwrap();
+    std::fs::write(&module, script).unwrap();
+    std::fs::set_permissions(&module, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let manifest = crate::apps::plugin_ui::manifest(4, "Juno", &root.join("package"), "ui/{platform}/screen", memory).unwrap();
+    (root, manifest)
+}
+
+/// The process group an OPEN was answered with.
+fn opened(answers: &Answers, token: u64) -> libc::pid_t {
+    let (t, group) = answer(answers, String::new);
+    assert_eq!(t, token);
+    group.expect("opened").parse().expect("its group")
+}
+
+/// A plugin UI starts bound to its node, with no data folder, at a lower priority and, on Linux with Landlock, unable to
+/// write its package; when it crashes it is reported as its screen (the shell's generated editor is what shows), started
+/// again when next asked, and after a fourth crash in a minute it stays closed.
+#[test]
+fn a_plugin_ui_starts_bound_to_its_node_and_a_crash_leaves_it_to_the_generated_editor() {
+    let script = "#!/bin/sh\necho \"node=$OSCAIRN_PLUGIN_NODE data=${OSCAIRN_APP_DATA-none} nice=$(ps -o nice= -p $$ 2>/dev/null | tr -d ' ')\" >&2\n(echo x > written) 2>/dev/null\nexit 3\n";
+    let (root, ui) = plugin_ui("crash", script, 30 << 20);
+    let (host, engine, answers, reports) = supervising(&root);
+    for i in 1..=4 {
+        host.ask(ui.clone(), OPEN, "", i);
+        opened(&answers, i);
+        let r = report(&reports);
+        assert!(crate::apps::plugin_ui::is(&r.app), "{}", r.app);
+        let expected = if i < 4 { "The Juno screen stopped (exit 3)." } else { "The Juno screen stopped (exit 3) again and stays closed." };
+        assert_eq!(r.text, expected, "crash {i}");
+        assert!(r.details.starts_with("node=4 data=none nice=") && !r.details.contains("nice=0"), "{}", r.details);
+    }
+    assert_eq!(engine.called("apps.connect"), Some(json!({"app": "plugin-ui.4", "permissions": ["play", "edit"], "node": 4})));
+    assert_eq!(engine.called("memory.launch"), Some(json!({"app": "plugin-ui.4", "reserve": 30 << 20})));
+    #[cfg(target_os = "linux")]
+    if crate::apps::plugin_ui::sandbox::ruleset().is_some() {
+        assert!(!root.join("package/written").exists(), "its package is read-only to it");
+    }
+    host.ask(ui, OPEN, "", 5);
+    assert!(answer(&answers, String::new).1.is_err_and(|e| e.contains("stays closed")));
+    assert_eq!(engine.connects(), 4);
+    assert!(!root.join("data/AppData/plugin-ui.4").exists(), "no data folder: its state is the plugin's");
+    drop(host);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// A plugin UI that stops answering its pings is killed and reported, as an app is.
+#[test]
+fn a_plugin_ui_that_hangs_is_stopped() {
+    let (root, ui) = plugin_ui("hang", "#!/bin/sh\nexec sleep 60\n", 0);
+    let (host, engine, answers, reports) = supervising(&root);
+    host.ask(ui, OPEN, "", 1);
+    let pid = opened(&answers, 1);
+    engine.send(json!({"jsonrpc": "2.0", "method": "apps.status", "params": {"apps": [{"app": "plugin-ui.4", "connection": 1, "silent": 10_000}]}}));
+    assert_eq!(report(&reports).text, "The Juno screen was not responding and was stopped.");
+    assert!(gone(pid, std::time::Duration::from_secs(5)));
+    drop(host);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// A plugin UI over the memory its manifest declares for 3 s is stopped and reported, and its use is not kept as an
+/// app's measurement (its node's number is another plugin's tomorrow).
+#[test]
+fn a_plugin_ui_over_its_declared_memory_is_stopped() {
+    if std::process::Command::new("python3").arg("-c").arg("pass").status().map_or(true, |s| !s.success()) {
+        eprintln!("a_plugin_ui_over_its_declared_memory_is_stopped: skipped, no python3");
+        return;
+    }
+    let (root, ui) = plugin_ui("memory", "#!/usr/bin/env python3\nimport time\nb = b'x' * (120 << 20)\ntime.sleep(60)\n", 50 << 20);
+    let (host, _engine, answers, reports) = supervising(&root);
+    host.ask(ui, OPEN, "", 1);
+    opened(&answers, 1);
+    assert_eq!(report(&reports).text, "The Juno screen used more than its 50 MB of memory and was stopped.");
+    drop(host);
+    assert!(!root.join("data/app-memory.json").exists());
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// Opened again while it runs, a plugin UI is answered with its group at once, for its window to be shown; closed by the
+/// shell it ends, its reservation goes, and that is no crash.
+#[test]
+fn a_plugin_ui_opened_again_is_shown_and_closed_it_is_no_crash() {
+    let (root, ui) = plugin_ui("close", "#!/bin/sh\nexec sleep 60\n", 0);
+    let (host, engine, answers, reports) = supervising(&root);
+    host.ask(ui.clone(), OPEN, "", 1);
+    let pid = opened(&answers, 1);
+    // Past a few of the host's looks: its package is there (no app.json in it), so it runs on.
+    std::thread::sleep(std::time::Duration::from_millis(500));
+    host.ask(ui.clone(), OPEN, "", 2);
+    assert_eq!(opened(&answers, 2), pid);
+    assert_eq!(engine.connects(), 1, "one process, one connection");
+    assert_eq!(engine.requests.load(std::sync::atomic::Ordering::SeqCst), 0, "a plugin UI is asked nothing: it answers no requests");
+    assert!(reports.try_recv().is_err(), "it ran on");
+    host.close(&ui.id);
+    // Waited for before `gone`, which reaps it here: the host's own wait sees it end (this test is its parent too).
+    assert_eq!(engine.called("memory.closed"), Some(json!({"app": "plugin-ui.4"})), "closed, its reservation let go");
+    assert!(gone(pid, std::time::Duration::from_secs(5)), "closed");
+    assert!(reports.recv_timeout(std::time::Duration::from_millis(500)).is_err(), "no crash");
+    drop(host);
+    let _ = std::fs::remove_dir_all(&root);
 }

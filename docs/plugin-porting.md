@@ -340,8 +340,18 @@ version; [Packages and signing](#packages-and-signing) has the promise word by w
     whose `min` fits the surface (the screen below the top bar, or the desktop window) opens; list the larger mode
     first. Where none fits, the generated editor opens with one line in its header, "This plugin's own screen needs a
     larger display." It is never scaled or cropped. The view toggle turns your preference around, per device.
-  - Built so far: the manifest's rules and the pick (`oscairn_package::ui`). Starting UI modules and the shell's view
-    toggle for them come with RFC 0048's later steps (#397, #399).
+  - **How your module runs on a device** (#397): the shell starts it for one plugin instance, as a Wayland client whose
+    window the device's compositor shows below the top bar (Cancel, or Super on a keyboard, always goes back to the
+    shell). It gets its connection to the engine as descriptor 3 (`OSCAIRN_CONTROL_FD`) and its plugin's node number in
+    `OSCAIRN_PLUGIN_NODE`; that connection reaches only that node's parameters and UI channels
+    ([control protocol](control-protocol.md#apps)), and must answer `apps.ping` (the client library does) or the module
+    is stopped after 10 s. It has no data folder: keep every state in the plugin. On Linux it can write nothing on disk
+    but shared memory (`/dev/shm`), runs at a lower priority with at most half a core, and is stopped when it stays over
+    its declared `memory` (512 MB when it declares none) for 3 s. When it crashes, hangs or is stopped, the shell's
+    generated editor is what shows, with a line in the bar; it is started again when next opened, at most 3 times a
+    minute.
+  - Built so far: the manifest's rules and the pick (`oscairn_package::ui`), and starting and supervising a module
+    (`ui/src/apps/plugin_ui.rs`). The shell's view toggle that opens it comes with RFC 0048 step 3 (#393).
 - **Choose models with an `item-picker`** ([its fields](layout-file.md#item-pickers)):
 
   ```json

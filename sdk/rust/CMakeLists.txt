@@ -14,12 +14,19 @@ foreach(example gain sine)
     list(APPEND sdk_outputs "${bundle}")
     set(sdk_example_${example} "${bundle}")
 endforeach()
+# reactive-sine: hyphens become underscores in Rust library names, so it is handled outside the loop.
+set(built "${sdk_target}/release/${CMAKE_SHARED_LIBRARY_PREFIX}oscairn_example_reactive_sine${CMAKE_SHARED_LIBRARY_SUFFIX}")
+set(bundle "${CMAKE_CURRENT_BINARY_DIR}/reactive-sine/oscairn-example-reactive-sine.clap")
+list(APPEND sdk_commands COMMAND ${CMAKE_COMMAND} -E copy "${built}" "${bundle}")
+list(APPEND sdk_outputs "${bundle}")
+set(sdk_example_reactive_sine "${bundle}")
 # A plugin's layout files go in Layouts/ beside its build (docs/layout-file.md); the check validates them.
 add_custom_target(oscairn_rust_sdk_examples ALL
-    ${sdk_env} ${SAMPLEPACK_CARGO} build --release --locked --offline -p oscairn-example-gain -p oscairn-example-sine --target-dir "${sdk_target}"
+    ${sdk_env} ${SAMPLEPACK_CARGO} build --release --locked --offline -p oscairn-example-gain -p oscairn-example-sine -p oscairn-example-reactive-sine --target-dir "${sdk_target}"
     ${sdk_commands}
     COMMAND ${CMAKE_COMMAND} -E copy_directory "${sdk_dir}/examples/gain/Layouts" "${CMAKE_CURRENT_BINARY_DIR}/gain/Layouts"
     COMMAND ${CMAKE_COMMAND} -E copy_directory "${sdk_dir}/examples/sine/Layouts" "${CMAKE_CURRENT_BINARY_DIR}/sine/Layouts"
+    COMMAND ${CMAKE_COMMAND} -E copy_directory "${sdk_dir}/examples/reactive-sine/Layouts" "${CMAKE_CURRENT_BINARY_DIR}/reactive-sine/Layouts"
     BYPRODUCTS ${sdk_outputs} WORKING_DIRECTORY "${sdk_dir}" COMMENT "cargo build the Rust SDK's examples" VERBATIM)
 
 add_test(NAME rust-sdk-cargo COMMAND ${sdk_env} ${SAMPLEPACK_CARGO} test --release --locked --offline --workspace --target-dir "${sdk_target}"
@@ -28,9 +35,10 @@ set_tests_properties(rust-sdk-cargo PROPERTIES TIMEOUT 300)
 # RFC 0048 step 12's gate: the Rust plugins pass the same checks as a C++ one (plugins/'s Delay, control-plugin-check-audio-effect).
 add_test(NAME control-plugin-check-rust-effect COMMAND "${OSCAIRN_PLUGIN_CHECK}" "${sdk_example_gain}" org.oscairn.example.gain effect --param 1=-12)
 add_test(NAME control-plugin-check-rust-instrument COMMAND "${OSCAIRN_PLUGIN_CHECK}" "${sdk_example_sine}" org.oscairn.example.sine synth --param 1=-24)
-set_tests_properties(control-plugin-check-rust-effect control-plugin-check-rust-instrument PROPERTIES TIMEOUT 60)
+add_test(NAME control-plugin-check-rust-reactive-instrument COMMAND "${OSCAIRN_PLUGIN_CHECK}" "${sdk_example_reactive_sine}" org.oscairn.example.reactive-sine synth --param 1=-24)
+set_tests_properties(control-plugin-check-rust-effect control-plugin-check-rust-instrument control-plugin-check-rust-reactive-instrument PROPERTIES TIMEOUT 60)
 set_tests_properties(control-plugin-check-rust-effect PROPERTIES PASS_REGULAR_EXPRESSION "ok: layout .*gain.json is valid")
-set_tests_properties(control-plugin-check-rust-effect control-plugin-check-rust-instrument PROPERTIES FAIL_REGULAR_EXPRESSION "FAIL")
+set_tests_properties(control-plugin-check-rust-effect control-plugin-check-rust-instrument control-plugin-check-rust-reactive-instrument PROPERTIES FAIL_REGULAR_EXPRESSION "FAIL")
 # Layouts per plugin id (#699), on bundles of the gain example (layout_bundle.cmake): its layout in
 # Layouts/org.oscairn.example.gain/ is checked against that file and not the plain Layouts/ one (which is not a layout),
 # the widgets/ folders are RFC 0051's and never a plugin id, and a folder for an id the bundle lacks is warned about; a
@@ -168,6 +176,41 @@ if(OSCAIRN_DAW_FORMATS)
             set_tests_properties(sdk-auv2-host-${example} PROPERTIES TIMEOUT 300)
         endif()
     endforeach()
+    # reactive-sine: hyphens become underscores in Rust library names, handled separately.
+    set(lib "${static_target}/release/${CMAKE_STATIC_LIBRARY_PREFIX}oscairn_example_reactive_sine${CMAKE_STATIC_LIBRARY_SUFFIX}")
+    add_custom_target(oscairn_example_reactive_sine_static
+        ${sdk_env} ${SAMPLEPACK_CARGO} rustc --release --locked --offline -p oscairn-example-reactive-sine --crate-type staticlib --target-dir "${static_target}"
+        BYPRODUCTS "${lib}" WORKING_DIRECTORY "${sdk_dir}" COMMENT "cargo build the reactive-sine example as a static library" VERBATIM)
+    add_library(oscairn_example_reactive_sine_code STATIC IMPORTED)
+    set_target_properties(oscairn_example_reactive_sine_code PROPERTIES IMPORTED_LOCATION "${lib}")
+    add_dependencies(oscairn_example_reactive_sine_code oscairn_example_reactive_sine_static)
+    set(formats vst3)
+    if(APPLE)
+        list(APPEND formats auv2)
+    endif()
+    foreach(format ${formats})
+        set(module oscairn_example_reactive_sine_${format})
+        add_library(${module} MODULE "${CMAKE_CURRENT_BINARY_DIR}/module.c")
+        target_link_libraries(${module} PRIVATE oscairn_example_reactive_sine_code Threads::Threads ${CMAKE_DL_LIBS})
+        target_link_options(${module} PRIVATE $<IF:$<PLATFORM_ID:Darwin>,-Wl$<COMMA>-u$<COMMA>_clap_entry,-Wl$<COMMA>-u$<COMMA>clap_entry>
+            $<IF:$<PLATFORM_ID:Darwin>,-Wl$<COMMA>-dead_strip,-Wl$<COMMA>--gc-sections>)
+        set_target_properties(${module} PROPERTIES LINKER_LANGUAGE CXX)
+    endforeach()
+    oscairn_add_vst3(oscairn_example_reactive_sine_vst3 OUTPUT_NAME oscairn-example-reactive-sine
+        BUNDLE_IDENTIFIER org.oscairn.example.reactive-sine.vst3 BUNDLE_VERSION 0.1.0 PATH_VAR reactive_sine_vst3_path)
+    add_dependencies(oscairn_vst3_validator oscairn_example_reactive_sine_vst3)
+    add_test(NAME sdk-vst3-reactive-sine COMMAND ${CMAKE_BINARY_DIR}/validator-build/bin/Debug/validator ${reactive_sine_vst3_path})
+    add_test(NAME sdk-vst3-host-reactive-sine COMMAND oscairn-daw-formats-test --plugin ${reactive_sine_vst3_path} "Example Reactive Sine" 1 0.5 --sounds)
+    set_tests_properties(sdk-vst3-reactive-sine sdk-vst3-host-reactive-sine PROPERTIES TIMEOUT 300)
+    if(APPLE)
+        oscairn_add_auv2(oscairn_example_reactive_sine_auv2 OUTPUT_NAME oscairn-example-reactive-sine
+            BUNDLE_IDENTIFIER org.oscairn.example.reactive-sine.component BUNDLE_VERSION 0.1.0
+            INSTRUMENT_TYPE aumu MANUFACTURER_NAME Oscairn MANUFACTURER_CODE Oscn SUBTYPE_CODE Exrs)
+        add_dependencies(oscairn_vst3_validator oscairn_example_reactive_sine_auv2_plist)
+        add_test(NAME sdk-auv2-host-reactive-sine COMMAND oscairn-daw-formats-test --plugin
+            $<TARGET_BUNDLE_DIR:oscairn_example_reactive_sine_auv2> "Example Reactive Sine" 1 -30 --sounds)
+        set_tests_properties(sdk-auv2-host-reactive-sine PROPERTIES TIMEOUT 300)
+    endif()
 endif()
 
 # The permissive standalone's license check (RFC 0048 step 11a, #407; sdk/cmake/standalone-licenses.cmake), on trees made
@@ -231,6 +274,20 @@ elseif(OSCAIRN_DAW_FORMATS)
     oscairn_add_standalone(oscairn_example_sine_standalone LIBRARY oscairn_example_sine_standalone_code
         PLUGIN_ID org.oscairn.example.sine OUTPUT_NAME "Example Sine" BUNDLE_IDENTIFIER org.oscairn.example.sine.standalone
         BUNDLE_VERSION 0.1.0 CARGO_DIR "${sdk_dir}" PACKAGE oscairn-example-sine)
+
+    # The reactive-sine standalone (same mechanism, its own static library).
+    set(lib_rs "${static_target}/release/${CMAKE_STATIC_LIBRARY_PREFIX}oscairn_example_reactive_sine${CMAKE_STATIC_LIBRARY_SUFFIX}")
+    if(NOT TARGET oscairn_example_reactive_sine_static)
+        add_custom_target(oscairn_example_reactive_sine_static
+            ${sdk_env} ${SAMPLEPACK_CARGO} rustc --release --locked --offline -p oscairn-example-reactive-sine --crate-type staticlib --target-dir "${static_target}"
+            BYPRODUCTS "${lib_rs}" WORKING_DIRECTORY "${sdk_dir}" COMMENT "cargo build the reactive-sine example as a static library" VERBATIM)
+    endif()
+    add_library(oscairn_example_reactive_sine_standalone_code STATIC IMPORTED)
+    set_target_properties(oscairn_example_reactive_sine_standalone_code PROPERTIES IMPORTED_LOCATION "${lib_rs}")
+    add_dependencies(oscairn_example_reactive_sine_standalone_code oscairn_example_reactive_sine_static)
+    oscairn_add_standalone(oscairn_example_reactive_sine_standalone LIBRARY oscairn_example_reactive_sine_standalone_code
+        PLUGIN_ID org.oscairn.example.reactive-sine OUTPUT_NAME "Example Reactive Sine" BUNDLE_IDENTIFIER org.oscairn.example.reactive-sine.standalone
+        BUNDLE_VERSION 0.1.0 CARGO_DIR "${sdk_dir}" PACKAGE oscairn-example-reactive-sine)
 
     add_executable(oscairn-sdk-standalone-smoke tests/standalone_smoke.cpp)
     target_link_libraries(oscairn-sdk-standalone-smoke PRIVATE oscairn_example_sine_standalone-clap-wrapper-standalone-lib)

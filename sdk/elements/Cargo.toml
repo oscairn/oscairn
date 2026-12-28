@@ -11,7 +11,7 @@ rust-version = "1.95"
 publish = false
 
 [workspace]
-members = ["examples/gain-ui"]
+members = ["examples/gain-ui", "examples/reactive-sine-ui"]
 
 [lib]
 doctest = false

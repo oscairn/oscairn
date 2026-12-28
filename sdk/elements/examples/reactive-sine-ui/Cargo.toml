@@ -1,0 +1,14 @@
+# A plugin UI with a reactive voice display: the SDK's reactive sine example (sdk/rust/examples/reactive-sine).
+[package]
+name = "oscairn-example-reactive-sine-ui"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+publish = false
+
+[dependencies]
+oscairn-elements = { path = "../.." }
+slint = { version = "=1.18.1", default-features = false, features = ["std", "compat-1-2"] }
+
+[build-dependencies]
+slint-build = "=1.18.1"

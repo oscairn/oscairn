@@ -1,0 +1,45 @@
+// SPDX-License-Identifier: MIT
+// The reactive sine example's custom UI: knobs for the envelope and level, a meter that follows the
+// output in real time (the plugin's "level" UI channel), showing the full custom-reactive-UI path.
+import { Knob, Meter, Section, Label, Tokens, Params } from "@oscairn/elements.slint";
+export { Tokens, Params }
+
+export component ReactiveSineUi inherits Window {
+    title: "Reactive Sine";
+    preferred-width: 480px;
+    preferred-height: 380px;
+    background: Tokens.background;
+
+    VerticalLayout {
+        padding: Tokens.pad;
+        spacing: Tokens.gap;
+
+        Section {
+            title: "Reactive Sine";
+            HorizontalLayout {
+                spacing: Tokens.gap * 2;
+                VerticalLayout {
+                    spacing: Tokens.gap;
+                    HorizontalLayout {
+                        spacing: Tokens.gap;
+                        Knob { param: 1; }
+                        Knob { param: 2; }
+                    }
+                }
+                VerticalLayout {
+                    spacing: Tokens.gap;
+                    HorizontalLayout {
+                        spacing: Tokens.gap;
+                        Knob { param: 0; }
+                        Meter { channel: 0; }
+                    }
+                }
+            }
+        }
+
+        Section {
+            Label { text: "A reference instrument with a custom reactive UI (RFC 0048 step 14)."; muted: true; }
+            Label { text: "The meter follows the output level in real time through oscairn.ui-channel."; muted: true; }
+        }
+    }
+}

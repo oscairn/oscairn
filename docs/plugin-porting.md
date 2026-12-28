@@ -1170,6 +1170,17 @@ In the Rust SDK: `const UI_CHANNELS: &[UiChannel]`, `Host::ui_write` (or `ui_wri
 `render`, and `MainThread::ui_receive` for messages back. To test one, read it with `ui.read`, or in the SDK's test host
 with `Harness::ui_written`.
 
+**`ui.performance` and voice data.** A plugin that declares `VOICE_BUDGET` already reports its active voices through
+`voice_notes()` (see [Voice budget](#voice-budget)). Oscairn's host exposes those in the control protocol as
+`ui.performance`: the notes that sound, their loudness, and how much budget remains. A UI channel is for DSP-computed
+data the voice list does not carry (output level, spectral peaks, waveform scope): do not duplicate what `voice_notes()`
+already gives.
+
+**In an exported CLAP.** A DAW host does not implement `oscairn.ui-channel/host`, so channels do not reach the UI there.
+A meter fed by a channel stays at zero, which is correct (it draws nothing) and stated in the UI module's runner
+(`sdk/elements`'s link: "shortcut: the SDK's wire has no UI channels yet"). When channels become available through the
+wire, nothing changes in the plugin or the UI module.
+
 ### Rich views for Oscairn's engines
 
 What the forks should declare, as worked examples of the views
@@ -1411,6 +1422,76 @@ and includes a runner, so a UI module is a program of its own on the desktop
 its UI channels, applies the theme file again whenever it changes, and exits when the engine does. A binary that links
 Slint is under Slint's terms (see `sdk/elements/README.md`); a closed-source UI can draw the elements from the spec in
 another toolkit.
+
+### A custom reactive UI (ui.json and gui::Module)
+
+A plugin that wants its own screen in Oscairn's host declares it in `ui.json` (the `ui` field of the package manifest),
+built by a UI module (a separate binary), and wired to the plugin through `gui::Module` for CLAP export. The reference
+implementation is `sdk/rust/examples/reactive-sine` (the plugin) and `sdk/elements/examples/reactive-sine-ui` (the UI
+module). The pattern:
+
+1. **The plugin declares `GUI` and returns `gui::Module` as its editor.** `const GUI: gui::Gui = gui::Gui { embedded:
+   false, floating: true }` tells the CLAP host that the plugin has a floating-only window. `main_thread()` returns an
+   `Arc<dyn MainThread>` whose `editor()` builds a `gui::Module`: the UI module's program path
+   (`oscairn_plugin::plugin_path()?.join("my-ui")`) and the `gui::Controls` the host gave it. In Oscairn's host
+   the UI module runs directly against the control protocol; in CLAP export the `gui::Module` runs it as a child process
+   on `--stdio` and speaks a line wire protocol (`sdk/rust/oscairn-plugin/src/gui.rs`).
+
+2. **The UI module binds to the plugin's parameters and channels.** `sdk/elements` provides the `bind!` macro, the
+   `run()` function, and a `Module` mapping: params as `&[u32]` (slot indices to CLAP parameter IDs) and channels as
+   `&[&str]` (channel names). The runner handles gestures, theme changes and shutdown. See
+   `sdk/elements/examples/reactive-sine-ui/src/main.rs`.
+
+3. **`ui.json` declares the UI for Oscairn's host.** The manifest tells the host what modules exist (per platform),
+   what modes (screen sizes) the UI supports, whether it prefers its own UI over the generated editor, what elements
+   it uses, and what performance input it wants. The host picks a mode from the manifest's order: the first whose
+   `min` fits the surface. `core/package/rust/src/ui.rs` parses the format.
+
+   ```json
+   {
+     "modules": [{"platforms": ["macos-arm64", "linux-x86_64"], "path": "{platform}/reactive-sine-ui"}],
+     "modes": [{"id": "desktop", "min": [800, 500], "preferred": [1024, 640], "focus_map": true}],
+     "prefer": "custom",
+     "elements": "oscairn",
+     "inputs": ["notes"]
+   }
+   ```
+
+4. **UI channels feed the reactive display.** The plugin writes DSP-computed data (output peak, scope, spectrum) on a
+   `UiChannel` from `render()`. The UI module reads it through its channel binding and updates a Meter or a custom
+   view. In CLAP export the channel does not reach the wire yet, so the meter stays at zero (graceful degradation).
+
+**What carries over in export.** Parameters, state and the CLAP GUI (the `gui::Module` running the UI module on
+`--stdio`) carry through clap-wrapper to VST3 and standalone. UI channels and `ui.performance` do not: those are
+Oscairn extensions.
+
+### Modes
+
+A mode in `ui.json` is a screen size the UI works at: `min` is the smallest surface (in the layout file's logical
+pixels), `preferred` is the size it draws best at (defaults to `min`), and `responsive` (default false) says it resizes
+between `min` and the surface. At most eight modes. When the host picks, it tries the manifest's first mode whose `min`
+fits the surface; when none fits, the generated editor shows with a calm line ("This plugin's own screen needs a larger
+display."). A device has a fixed surface; a desktop window starts at `preferred` and is resizable when `responsive` is
+true.
+
+A mode's `focus_map` (default false) declares that the UI can be driven without touch: a focus order among the
+controls, with arrow keys and the dial stepping through them. Without a focus map the mode is shown only on
+touch-capable surfaces (the desktop, since it has a pointer; not a hardware screen without touch that relies on
+encoders). The focus map is in the UI module, not in `ui.json`.
+
+### Input
+
+A plugin whose UI needs performance data beyond its parameters declares which kinds in `ui.json`'s `inputs`:
+
+- `"notes"` — active notes and their velocity, from the voice budget or the note input.
+- `"pedals"` — sustain, sostenuto and soft pedal state.
+- `"wheels"` — pitch bend and modulation wheel.
+- `"controls"` — the logical controls assigned to this part.
+- `"transport"` — play, stop, tempo, time signature, bar position.
+
+The host sends the declared inputs as `ui.performance` messages to the UI; a UI module that did not ask for a kind
+does not receive it. On hardware, the knobs under the screen and the dial are always available (they are the host's
+input, not the plugin's); the UI module only asks for performance input that it draws or responds to.
 
 ## The plugin's window
 
@@ -2288,6 +2369,11 @@ The bundled plugins are working references ([plugins](../plugins/README.md)):
 - **Example Gain and Example Sine** (`sdk/rust/examples/`): the [Rust SDK](#the-rust-sdk)'s effect (a
   parameter smoothed per sample, asleep on silent input, a layout file) and instrument (sixteen voices, NOTE_END,
   3 ms chokes, the volume expression, the voice budget's draft 1).
+- **Example Reactive Sine** (`sdk/rust/examples/reactive-sine/`): the Rust SDK's reference instrument with a fully
+  custom reactive UI ([step 14](rfcs/0048-plugin-sdk.md)). The same sixteen-voice sine DSP as Example Sine, plus a
+  `UiChannel` sending peak output level, `gui::Gui` and `gui::Module` for the CLAP editor, and a Slint UI module
+  (`sdk/elements/examples/reactive-sine-ui/`) built on the Oscairn elements (Knob, Meter). Exported to VST3, AU
+  and standalone. Tests cover DSP, the UI channel and instance reuse.
 - **Example Sine (C++)** (`sdk/cpp/examples/sine/sine.cpp`): the [C++ SDK](#the-c-sdk)'s instrument: sixteen voices
   in a `VoicePool`, NOTE_END, 3 ms chokes, an envelope view, a page with two tabs, and factory presets.
 - **LFO** (`plugins/lfo/lfo.cpp`): a modulator with no audio or note output, a MODULATE lane

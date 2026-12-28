@@ -1,0 +1,24 @@
+{
+  "format": "oscairn.layout",
+  "version": 2,
+  "screen": { "mode": "compact", "min": { "width": 320, "height": 240 }, "grid": { "columns": 4, "rows": 3 } },
+  "pages": [
+    {
+      "id": "main",
+      "title": "Reactive Sine",
+      "elements": [
+        {
+          "element": "view",
+          "name": "envelope",
+          "label": "Envelope",
+          "parameters": [
+            { "module": "Envelope", "field": "attack", "index": 0 },
+            { "module": "Envelope", "field": "release", "index": 0 }
+          ],
+          "place": { "x": 0, "y": 0, "w": 4, "h": 2 }
+        },
+        { "element": "knob", "label": "Level", "parameter": { "module": "Output", "field": "", "index": 0 }, "place": { "x": 0, "y": 2, "w": 1, "h": 1 } }
+      ]
+    }
+  ]
+}

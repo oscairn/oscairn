@@ -21,6 +21,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "oscairn-example-reactive-sine"
+version = "0.1.0"
+dependencies = [
+ "oscairn-plugin",
+]
+
+[[package]]
 name = "oscairn-example-sine"
 version = "0.2.0"
 dependencies = [

@@ -429,7 +429,7 @@ fn topics_permitted(granted: u32, method: &str, p: &Value) -> Result<()> {
 
 /// What a plugin UI's connection may call (RFC 0048, "How a plugin's UI runs on a device"): its own plugin's parameters
 /// and UI channels. Its permissions still apply on top (`permitted`).
-const NODE_METHODS: [&str; 9] = ["params.list", "params.get", "params.set", "params.text", "params.gesture", "widgets.data", "ui.channels", "ui.read", "ui.send"];
+const NODE_METHODS: [&str; 10] = ["params.list", "params.get", "params.set", "params.text", "params.gesture", "widgets.data", "ui.channels", "ui.read", "ui.send", "ui.performance"];
 
 /// A call on a connection bound to `scope`: one of NODE_METHODS, every node it names that one.
 fn scoped(session: &Session, scope: u32, method: &str, p: &Value) -> Result<()> {

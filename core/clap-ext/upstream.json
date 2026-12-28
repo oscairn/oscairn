@@ -1,5 +1,5 @@
 {
   "repository": "https://github.com/oscairn/oscairn-clap",
-  "commit": "6ab3a002d63d0dfc64aa66486cee94b37e20afb0",
+  "commit": "01bf7702b5a52195bc0a41fc1912c251486ea450",
   "note": "Vendored include/ and LICENSE only (MIT); the reference docs and examples stay upstream. tools/check-clap-ext.py checks this copy against the commit."
 }

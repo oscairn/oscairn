@@ -258,7 +258,7 @@ impl Param {
 /// #[derive(oscairn_plugin_derive::Params)]
 /// #[repr(u32)]
 /// enum P {
-///     #[param(min = 0.0, max = 1.0, default = 0.0, colour = 3)] // no such builder method
+///     #[param(min = 0.0, max = 1.0, default = 0.0, color = 3)] // no such builder method
 ///     Level = 1,
 /// }
 /// ```

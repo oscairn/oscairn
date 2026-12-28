@@ -1886,6 +1886,8 @@ fn play_draws_in_every_theme() {
 mod apps_host;
 #[cfg(unix)]
 mod compositor;
+#[cfg(unix)]
+mod plugin_screen;
 mod home_apps;
 #[cfg(unix)]
 mod launcher;

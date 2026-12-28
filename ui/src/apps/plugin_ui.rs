@@ -23,6 +23,7 @@ pub fn id(node: u32) -> String {
 }
 
 /// Whether `app` is a plugin UI's report (host.rs's `Report::app`).
+#[cfg(test)] // the host tests tell its reports apart
 pub fn is(app: &str) -> bool {
     app.strip_prefix("plugin-ui.").is_some_and(|n| n.parse::<u32>().is_ok())
 }

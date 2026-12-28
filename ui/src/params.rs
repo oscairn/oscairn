@@ -994,8 +994,24 @@ impl Screen {
         use oscairn_package::ui::Pick;
         match self.own_pick() {
             Pick::Generated(why) => why.line(),
-            // shortcut: the shell cannot run a UI module yet (RFC 0048 steps 5 and 7); the generated editor stands in.
-            Pick::Custom { .. } => Some("This plugin's own screen cannot be shown here yet."),
+            // The module's surface covers the editor while it shows (on a desktop, a window of its own).
+            Pick::Custom { .. } => None,
+        }
+    }
+
+    /// The UI module to run for the page's plugin, where the pick is its own screen (RFC 0048 step 7).
+    pub fn own_module(&self) -> Option<&oscairn_package::ui::Module> {
+        match self.own_pick() {
+            oscairn_package::ui::Pick::Custom { module, .. } if !self.local => self.own_ui.as_ref()?.modules.get(module),
+            _ => None,
+        }
+    }
+
+    /// Back held, the module stopped or hung: the generated editor, as the bar's toggle gives it (RFC 0048 "Input on devices").
+    pub fn own_generated(&mut self) {
+        if self.own_module().is_some() {
+            self.own_toggled = !self.own_toggled;
+            self.show();
         }
     }
 

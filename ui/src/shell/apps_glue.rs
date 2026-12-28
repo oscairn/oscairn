@@ -92,6 +92,7 @@ impl App {
             host.front(shown.and_then(|a| u32::try_from(a["pid"].as_u64()?).ok()).unwrap_or(0));
         }
         self.home.set_open(crate::compositor::apps(params));
+        self.own_surface();
         self.tell_bar();
         self.show_home();
     }
@@ -150,7 +151,7 @@ impl App {
             Some(e) => Err(e.to_string()),
             None => Ok(params["result"].as_str().unwrap_or_default().to_string()),
         };
-        if !self.installed_opened(token, &answer) {
+        if !self.own_answered(token, &answer) && !self.installed_opened(token, &answer) {
             self.on_library(|l| l.app_answered(token, answer));
         }
     }

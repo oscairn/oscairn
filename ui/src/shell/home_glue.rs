@@ -273,6 +273,7 @@ impl App {
     pub(super) fn app_stopped(&mut self, params: &Value) {
         let text = params["text"].as_str().unwrap_or_default();
         self.say(text);
+        self.own_stopped(params["app"].as_str().unwrap_or_default());
         if let Some(app) = params["app"].as_str().filter(|a| self.installed.apps.iter().any(|m| m.id == *a)) {
             self.installed.failed.insert(app.into(), text.into());
             self.show_home();

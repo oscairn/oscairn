@@ -177,7 +177,6 @@ enum Msg {
     /// The process whose surface is in front, 0: none.
     Front(u32),
     /// From the shell: stop this app (a plugin UI no longer shown); no crash.
-    #[cfg_attr(not(test), allow(dead_code))] // see plugin_ui's shortcut
     Close(String),
     Stop,
 }
@@ -266,7 +265,6 @@ impl Host {
     }
 
     /// Stops `app` (a plugin UI whose page closed): its group is killed, which is no crash and is not reported.
-    #[cfg_attr(not(test), allow(dead_code))] // see plugin_ui's shortcut
     pub fn close(&self, app: &str) {
         let _ = self.tx.send(Msg::Close(app.into()));
     }

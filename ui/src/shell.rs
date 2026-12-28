@@ -51,6 +51,7 @@ mod apps_glue;
 mod edit_glue;
 pub mod home_glue;
 mod launcher_glue;
+mod own_glue;
 mod library_glue;
 mod quick_glue;
 mod recorder_glue;
@@ -232,6 +233,9 @@ pub struct App {
     /// The host of apps that run as programs of their own, made when one is first asked for; dropped, it stops them.
     #[cfg(unix)]
     apps_host: Option<crate::apps::host::Host>,
+    /// The plugin page's own screen while it runs (own_glue.rs), and how many were asked for.
+    own: Option<own_glue::Own>,
+    own_asked: u64,
     device_memory: u64,
     shown: Shown,
     /// What the bar of the screen's knobs says now (issue #473), as last set: only a change is written.
@@ -462,6 +466,7 @@ pub(crate) fn with_app(id: usize, f: impl FnOnce(&mut App)) {
         if let Some(app) = a[id].borrow_mut().as_mut() {
             let before = CURRENT.replace(id);
             f(app);
+            app.own_sync();
             app.show_sub();
             app.show_view();
             app.show_knobs();
@@ -605,8 +610,10 @@ pub fn start(id: usize, ui: &Shell, socket: PathBuf, profile: &Profile, post: im
     ui.on_key_released(move |text| {
         with_app(id, |a| {
             let _ = a.on_piano(|p| p.typed(&text, false));
-            if matches!(nav::from_key(&text), Some(Action::Confirm(_))) {
-                a.notice_release();
+            match nav::from_key(&text) {
+                Some(Action::Confirm(_)) => a.notice_release(),
+                Some(Action::Cancel(_)) => a.own_back_up(false),
+                _ => {}
             }
         })
     });
@@ -816,6 +823,8 @@ pub fn start(id: usize, ui: &Shell, socket: PathBuf, profile: &Profile, post: im
             launcher: Default::default(),
             #[cfg(unix)]
             apps_host: None,
+            own: None,
+            own_asked: 0,
             device_memory: profile.memory,
             shown: Shown::default(),
             last_meters: None,
@@ -1153,6 +1162,30 @@ pub fn setlist_files_dir(dir: PathBuf) {
 }
 
 /// A navigation action from any source, on the UI thread.
+/// Tests: a plugin's page, opened as the chain opens it.
+#[cfg(test)]
+pub fn open_plugin(node: u64, name: &str) {
+    with_app(0, |a| a.open_params(node, name, Screen::Chain))
+}
+
+/// Tests: a focus map from the plugin page's own screen (own_glue.rs's shortcut).
+#[cfg(test)]
+pub fn own_map(message: &[u8]) {
+    with_app(0, |a| a.own_map(message))
+}
+
+/// Tests: what was asked of the apps' host for a plugin's own screen since the last call (its app and token; None: closed).
+#[cfg(test)]
+pub fn own_asked() -> Vec<(String, Option<u64>)> {
+    own_glue::ASKED.with(|a| a.take())
+}
+
+/// Tests: the calls sent to a plugin's own screen since the last call.
+#[cfg(test)]
+pub fn own_sent() -> Vec<String> {
+    own_glue::SENT.with(|s| s.take())
+}
+
 #[cfg(test)]
 pub fn act(action: Action) {
     with_app(0, |a| a.act(action))
@@ -1434,6 +1467,7 @@ impl App {
                                 s.sideways(by);
                             }
                         }
+                        by if self.own_in_front() => self.own_turn(by),
                         by if self.screen == Screen::Setlist && !self.covered() => {
                             self.on_setlist(|s| s.turn_bank(by))
                         }
@@ -2144,6 +2178,9 @@ impl App {
             self.on_setlist(|s| s.ask_number(text)); // a digit starts the number of the slot to open (#21)
             return true;
         }
+        if self.own_in_front() && matches!(nav::from_key(text), Some(Action::Cancel(_))) && self.own_back_down() {
+            return true;
+        }
         nav::from_key(text).map(|a| self.act(a)).is_some()
     }
 
@@ -2188,8 +2225,11 @@ impl App {
     fn act(&mut self, action: Action) {
         #[cfg(feature = "widgets")]
         crate::widgets::input(); // the dial, a knob, a key: a widget is compiled only once the person pauses
+        if self.own_in_front() {
+            return self.own_act(action);
+        }
         #[cfg(unix)]
-        if self.app_in_front() {
+        if self.app_in_front() && !self.own_shown() {
             return self.compositor.act(action);
         }
         if self.keyboard.is_some() {

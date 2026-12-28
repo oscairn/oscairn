@@ -8,8 +8,6 @@
 #[cfg(unix)]
 pub mod host;
 pub mod icon;
-// shortcut: called only by the tests until the Part page's view toggle opens a plugin's own UI (#393's shell side, #397).
-#[cfg_attr(not(test), allow(dead_code))]
 pub mod plugin_ui;
 pub mod prompt;
 

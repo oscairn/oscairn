@@ -28,7 +28,7 @@ Checked when built and tested; the sections below say how. The device shell's Wa
     its CI file, signing in the template, and loading the example in Oscairn to see its generated editor.
 - [ ] 2a. Layout files: a plugin's screen as versioned data, validated at install, rendered by the Rust UI, no code (#427)
 - [ ] 3. UI modes in the package manifest, and the host's choice between the plugin's UI and the generated one (#393)
-  - Built: the manifest's `ui` block with its rules (read and written by `core/package/rust/src/ui.rs`), and the host's pick (`Ui::pick`); the install keeps the block as `ui.json` beside the plugin's `plugin.json`, read back as hostile, and `window.info` reports it (`ui`, `uiModule`); the plugin's page picks for the room below the top bar, says the calm line when no mode fits, and has the top bar's "Plugin's screen" toggle (tests: `core/control/rust/tests/archives.rs` `a_plugins_own_ui_is_kept_at_install_and_read_back_for_its_node`, `ui/src/tests/plugin_layout.rs` `the_plugins_own_screen_is_picked_for_the_room_and_toggled`). Left: remembering the toggle per plugin and part in the shell's settings (it lasts while the page is open). Showing the picked mode needs a running UI module (steps 5 and 7); until then the generated editor stands in with a calm line.
+  - Built: the manifest's `ui` block with its rules (read and written by `core/package/rust/src/ui.rs`), and the host's pick (`Ui::pick`); the install keeps the block as `ui.json` beside the plugin's `plugin.json`, read back as hostile, and `window.info` reports it (`ui`, `uiModule`); the plugin's page picks for the room below the top bar, says the calm line when no mode fits, and has the top bar's "Plugin's screen" toggle (tests: `core/control/rust/tests/archives.rs` `a_plugins_own_ui_is_kept_at_install_and_read_back_for_its_node`, `ui/src/tests/plugin_layout.rs` `the_plugins_own_screen_is_picked_for_the_room_and_toggled`). Left: remembering the toggle per plugin and part in the shell's settings (it lasts while the page is open). The picked mode's module is started and shown by the shell (step 7).
 - [x] 4. The UI channel: parameter gestures and the message extension, never blocking audio (#394). `oscairn.ui-channel/draft-1`
   (`core/clap-ext/include/oscairn-clap/ui-channel.h`) in the CLAP host, the worker and the control protocol (`ui.channels`,
   `ui.read`, `ui.send`, `session.status`'s `uiChannels`) and the Rust SDK (`UI_CHANNELS`); gestures were already
@@ -46,8 +46,13 @@ Checked when built and tested; the sections below say how. The device shell's Wa
   - Built: the focus map's format and limits and the shell's focus handling (`ui/src/focus.rs`: `FocusMap::parse`,
     `Focus::input`, the calls' messages), tested by a script of dial, button and encoder events that operates every
     target with no pointer, and Back held reaching the generated editor from every state, touch-only and after a
-    refused map. Left: the elements' focus rings (needs step 5), and the shell's use of it for a running module with
-    the view toggle (step 7).
+    refused map. The shell uses it for a running module (`ui/src/shell/own_glue.rs`): while the module's surface is in
+    front, the panel's dial, arrows, page buttons, OK, Back, DEC and INC go to the focus handling and never to the
+    module as keys. The top bar's pane move gives the bar the cursor, and Back held on the computer keyboard (600 ms),
+    like the toggle, opens the generated editor (tests: `ui/src/tests/plugin_screen.rs`). Left: a transport for the map
+    and the calls between module and shell (the engine relays UI channels only between a plugin and its UIs, so every
+    module is touch-only until one is decided). Also left: Back held from the panel (the engine's totals say when a
+    confirming control is let go, not Back), and the elements' focus rings (needs step 5).
 - [ ] 7. The device-side host: the shell's small Wayland compositor, sandbox, supervision, budgets (#397)
   - Built: a UI module runs as a restricted app bound to its plugin's node (`ui/src/apps/plugin_ui.rs`, `apps.connect`'s
     `node`, which limits the connection to that node's parameters and UI channels), supervised by the apps' host (crash,
@@ -55,9 +60,15 @@ Checked when built and tested; the sections below say how. The device shell's Wa
     leaves only shared memory writable, nice 10 and, in its cgroup, `cpu.max` half a core and `cpu.weight` 50; closed
     by the shell it is no crash. The compositor (#390) already shows its surface below the top bar with Cancel back to
     the shell. Gates: `ui/src/tests/apps_host.rs` (`a_plugin_ui_*`), `ui/src/apps/plugin_ui.rs`'s tests and
-    `core/control/rust/tests/local_stream.rs`'s `a_plugin_uis_connection_reaches_its_own_node_only`. Left: the shell
-    starting it from the view toggle (with #393's shell side), the reference UI on the FANTOM-0 with the module killed
-    mid-play, and the compositor's cost measured there.
+    `core/control/rust/tests/local_stream.rs`'s `a_plugin_uis_connection_reaches_its_own_node_only`. The shell starts it
+    while the plugin's page shows and picks it (the top bar's "Plugin's screen"), from the package folder its build is
+    in, and stops it when the page goes or the pick changes. Under the compositor it puts the module's surface in front
+    once the surface is there. A module that cannot start, crashes, hangs or goes over its memory gives the generated
+    editor on the same page, with the host's report in the bar, and is started again when its page next opens or the
+    toggle asks (`ui/src/shell/own_glue.rs`; tests: `ui/src/tests/plugin_screen.rs`). Left: the install keeping the
+    module (`ui/<platform>/`) beside the bundle with its exec bit (until then the shell finds no program and the
+    generated editor shows, with why in the bar), the reference UI on the FANTOM-0 with the module killed mid-play, and
+    the compositor's cost measured there.
 - [ ] 7a. Performance input for the UI: notes, pedals, wheels, assigned controls and transport, read-only on the message channel (#398)
   Built so far: the engine's side, `ui.performance` in the control protocol (play or edit). The audio thread writes each
   note into a ring of 256 single words and each wheel and pedal into a word a channel, with no allocation, lock or wait;

@@ -390,7 +390,10 @@ version; [Packages and signing](#packages-and-signing) has the promise word by w
     signature (`oscairn-sign build`) is over the bundle alone so far.
   - Built so far: the manifest's rules and the pick (`oscairn_package::ui`), `window.info` reporting + the top bar's
     "Plugin's screen" toggle (#393), focus-map handling (`oscairn_ui::focus`, #396), starting/supervising a sandboxed
-    module (`ui/src/apps/plugin_ui.rs`, #397), and packing/checking UI modules (#399).
+    module (`ui/src/apps/plugin_ui.rs`, #397) from the plugin's page, with the panel's navigation going to the shell's
+    focus handling while its surface is in front (`ui/src/shell/own_glue.rs`), and packing/checking UI modules (#399).
+    Not yet: the transport that carries your focus map to the shell and its calls back (until it exists, every module is
+    touch-only), and the install keeping your module beside the bundle.
 - **Choose models with an `item-picker`** ([its fields](layout-file.md#item-pickers)):
 
   ```json

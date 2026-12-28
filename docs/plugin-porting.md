@@ -2141,6 +2141,33 @@ that a product which names "VST" or shows the VST Compatible logo shows that log
 web page, documentation, About box), never puts "VST" in a company name, and credits Steinberg where the logo does
 not fit; read it before you publish. Signing and notarization of each format are yours.
 
+### A standalone app of your own (permissive)
+
+[RFC 0048 step 11a](rfcs/0048-plugin-sdk.md#5-export-beyond-oscairn): `sdk/cmake/standalone.cmake` builds a plugin as
+[clap-wrapper](https://github.com/free-audio/clap-wrapper)'s standalone app (MIT): the plugin linked in, the
+platform's audio and MIDI (CoreAudio and CoreMIDI; WASAPI and WinMM; PipeWire or JACK and the ALSA sequencer), its
+Audio/MIDI settings, and a window that shows the plugin's CLAP GUI. No Oscairn code is in it beyond the MIT SDK and
+headers, so your license stands; for Sounds, the Library and import, the Oscairn-shell standalone (step 11, AGPL) is the
+other choice. Build the crate as a static library (`cargo rustc --release --crate-type staticlib`), import it as a CMake
+target, and:
+
+```cmake
+include(path/to/sdk/cmake/standalone.cmake) # fetches clap-wrapper 0.18.0
+oscairn_add_standalone(my_synth_app LIBRARY my_synth_code PLUGIN_ID com.example.synth OUTPUT_NAME "My Synth"
+    BUNDLE_IDENTIFIER com.example.synth.standalone BUNDLE_VERSION 1.0.0 CARGO_DIR ${CMAKE_SOURCE_DIR} PACKAGE my-synth)
+```
+
+Configuring runs the license check (`sdk/cmake/standalone-licenses.cmake`), and stops if anything the app carries is
+not permissive: the wrapper, the CLAP and Oscairn extension headers, RtAudio and RtMidi when the build takes them (each
+must be an MIT-style license, never the GPL), and every crate your package reaches in `cargo metadata` (MIT,
+Apache-2.0, BSD, ISC or Zlib). Linux needs the X11 headers, PipeWire's or JACK's for audio (without either the
+configure stops, unless `CLAP_WRAPPER_STANDALONE_RTAUDIO` and `RTAUDIO_SDK_ROOT` give RtAudio), and ALSA's for MIDI.
+The SDK's sine example is built so with `-DOSCAIRN_DAW_FORMATS=ON` (`oscairn_example_sine_standalone`; on Linux only
+with those audio headers). `sdk-standalone-smoke` plays it through the app's own host, with an audio device and a MIDI
+port of the test's own so nothing real is opened: the plugin opens by id, the MIDI input is opened by default, silence
+before a note, sound for a note-on and silence after its note-off. The `sdk-standalone-licenses-*` tests check the
+license check itself. The SDK has no CLAP GUI yet (step 9), so the window shows only the wrapper's own until it does.
+
 ## Testing
 
 Copy the reference plugins' tests in `core/engine/tests/` and `plugins/`: deterministic

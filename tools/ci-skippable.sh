@@ -106,6 +106,7 @@ if [ "${1:-}" = "--self-test" ]; then
   check_fn decide_daw 'daw=true' 'hosts/plugin-clap/rust/src/lib.rs'
   check_fn decide_daw 'daw=true' 'core/engine/rust/src/graph.rs'
   check_fn decide_daw 'daw=true' 'sdk/cmake/daw-formats.cmake'
+  check_fn decide_daw 'daw=true' 'sdk/cmake/standalone.cmake'
   check_fn decide_daw 'daw=false' 'ui/src/main.rs'
   check_fn decide_daw 'daw=false' 'os/fantom/go.sh'
   check_fn decide_standalone 'standalone=true' 'ui/src/main.rs'

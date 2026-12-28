@@ -504,8 +504,9 @@ jobs:
     # then checked without a DAW: Steinberg's validator on Oscairn.vst3 (the plugin-vst3 tests), auval on Oscairn.component,
     # and a test host of our own that plays a Performance through each (plugin-vst3-host, plugin-auv2-host), and one that
     # tells them a DAW's transport (plugin-vst3-transport, plugin-auv2-transport); the same for the Rust SDK's examples
-    # (RFC 0048 step 10: sdk-vst3-*, sdk-vst3-host-*, sdk-auv2-host-*, auval). Windows waits for the plugin
-    # core's port (RFC 0041): it is not built there yet. The bundles are kept as an artifact, unsigned, to try by hand.
+    # (RFC 0048 step 10: sdk-vst3-*, sdk-vst3-host-*, sdk-auv2-host-*, auval) and clap-wrapper's permissive standalone
+    # smoke test (RFC 0048 step 11a: sdk-standalone-smoke). Windows waits for the plugin core's port (RFC 0041): it is
+    # not built there yet. The bundles are kept as an artifact, unsigned, to try by hand.
     name: daw-formats (${{ matrix.os }})
     needs: [changes, choose-macos-runner]
     if: needs.changes.outputs.daw == 'true'
@@ -518,7 +519,8 @@ jobs:
       - uses: actions/checkout@v4
       - name: Install Ninja (Linux)
         if: runner.os == 'Linux'
-        run: sudo rm -f /etc/apt/sources.list.d/microsoft-prod.list && sudo apt-get update && sudo apt-get install -y ninja-build
+        # X11, ALSA and PipeWire headers: the SDK's standalone app (its window, MIDI and audio; PipeWire is loaded at run time)
+        run: sudo rm -f /etc/apt/sources.list.d/microsoft-prod.list && sudo apt-get update && sudo apt-get install -y ninja-build libx11-dev libasound2-dev libpipewire-0.3-dev
       - name: Install Ninja (macOS)
         if: runner.os == 'macOS'
         run: brew list ninja > /dev/null 2>&1 || brew install ninja
@@ -527,9 +529,10 @@ jobs:
       - name: Configure
         run: cmake -S . -B build-formats -G Ninja -DCMAKE_BUILD_TYPE=Release -DOSCAIRN_DAW_FORMATS=ON
       - name: Build
-        run: cmake --build build-formats --target oscairn_clap oscairn_vst3_validator oscairn-daw-formats-test # which builds every format
+        # which builds every format; the SDK example's standalone app and its smoke test (RFC 0048 step 11a)
+        run: cmake --build build-formats --target oscairn_clap oscairn_vst3_validator oscairn-daw-formats-test oscairn_example_sine_standalone oscairn-sdk-standalone-smoke
       - name: VST3 validator and test hosts
-        run: ctest --test-dir build-formats -R "^(plugin|sdk)-(vst3|auv2)" --output-on-failure
+        run: ctest --test-dir build-formats -R "^((plugin|sdk)-(vst3|auv2)|sdk-standalone-smoke$)" --output-on-failure
       - name: auval
         if: runner.os == 'macOS'
         # auval finds only installed units; the registrar is restarted so it sees the new folder at once. The home

@@ -96,6 +96,12 @@ Checked when built and tested; the sections below say how. The device shell's Wa
     one step and from a Performance's parts, the audio and MIDI settings (no Settings app in the embedded shell), the
     window not drawn by a test yet, and the packaged app with its license and source offer in the template.
 - [ ] 11a. clap-wrapper standalone, the permissive one, later (#407)
+  - Built: `sdk/cmake/standalone.cmake`'s `oscairn_add_standalone` (clap-wrapper 0.18.0's standalone with the plugin
+    linked in), the license check that stops a configure carrying anything not permissive
+    (`sdk/cmake/standalone-licenses.cmake`: wrapper, headers, RtAudio and RtMidi, the crate graph; tested by
+    `sdk-standalone-licenses-*`), and the SDK's sine example built so with `OSCAIRN_DAW_FORMATS`, played with audio and
+    MIDI by `sdk-standalone-smoke` through the app's host on a device and port of the test's own. Left: the plugin's UI
+    in its window, which waits for the SDK's CLAP GUI (step 9, #400); the template repository (#392).
 - [ ] 12. Rust SDK crate (#403)
   - Built: `sdk/rust/oscairn-plugin` on clap-sys with the const parameter table, every extension the C++ SDK offers, the voice-budget order, sound contexts, and the C++ Engine's note handling (`notes`: the sustain pedal, MIDI's oldest-first note off, chokes faded over 3 ms); the gain and sine examples pass `oscairn-plugin-check`. Left: the derive macro and the template repository with CI and signing.
 - [ ] 13. JUCE adapter (#404)

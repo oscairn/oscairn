@@ -171,6 +171,15 @@ bindings vendored in `core/clap-host/rust/vendor` (clap-sys 0.5.0 and oscairn-cl
   outputs silence and returns CLAP_PROCESS_ERROR. With `panic = "abort"` it ends the process (in Oscairn, the
   plugin's worker, which is restarted).
 
+## A standalone app
+
+`../cmake/standalone.cmake`'s `oscairn_add_standalone` builds the plugin, as a static library, into clap-wrapper's
+standalone app (MIT; RFC 0048 step 11a): its audio, MIDI and settings, and a window for the plugin's CLAP GUI, with no
+Oscairn code beyond this crate, so the plugin's license stands. A license check stops the configure if the app would
+carry anything not permissive. How to use it: [the porting guide](../../docs/plugin-porting.md#a-standalone-app-of-your-own-permissive).
+The sine example is built so with `-DOSCAIRN_DAW_FORMATS=ON` (`oscairn_example_sine_standalone`), and played by
+`sdk-standalone-smoke`.
+
 ## Testing
 
 `oscairn_plugin::testing::Harness` loads a plugin through its own `clap_entry` in-process, renders blocks with

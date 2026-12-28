@@ -14,7 +14,7 @@
 //!
 //! shortcut: no ignored inputs from a host profile yet.
 
-use super::assignments::{cc_name, resolve_controls, Assignment, AssignmentKind, AssignmentSource, ResolvedControl, ScreenPage};
+use super::assignments::{cc_name, flatten, resolve_controls, role_name, Assignment, AssignmentKind, AssignmentSource, ResolvedControl, ScreenPage};
 use super::controls::{drive, Destination, Drive, LiveValues, Macro, MacroTarget, TargetKind};
 use super::parts::MidiEndpoint;
 use super::scenes::{Launch, LaneState, Scene, SceneCurve, WireMix, WireRef, ENABLED, MAPPINGS, MIX, MUTES, PARAMETERS};
@@ -735,7 +735,7 @@ impl ControllerMapping {
         let mut kept = Vec::new();
         let mut seen: Vec<Assignment> = Vec::new();
         for a in actions.into_iter().rev() {
-            if matches!(a.target.kind, AssignmentKind::Parameter | AssignmentKind::Control | AssignmentKind::PartLevel | AssignmentKind::SendLevel) {
+            if matches!(a.target.kind, AssignmentKind::Parameter | AssignmentKind::Control | AssignmentKind::PartLevel | AssignmentKind::SendLevel | AssignmentKind::RoleOffset) {
                 if seen.contains(&a.target) {
                     continue;
                 }
@@ -910,6 +910,23 @@ struct Range {
     writable: bool,
 }
 
+/// All unmuted non-bus parts' parameters matching a role, as (node, param) pairs.
+fn role_offset_params(s: &AssignmentSource, role: u32) -> Vec<(u32, u32)> {
+    let name = role_name(role);
+    let mut out = Vec::new();
+    for part in &s.parts {
+        if part.mute || part.input.kind == super::parts::InputKind::Bus { continue; }
+        for node_id in flatten(part) {
+            if let Some(node) = s.nodes.get(&node_id) {
+                for param in &node.params {
+                    if param.role == name { out.push((node_id, param.id)); }
+                }
+            }
+        }
+    }
+    out
+}
+
 /// ControllerInput: the groups and ports as set, what the views sent, and the snapshot the controls play against.
 pub(super) struct ControllerInput {
     pub(super) groups: Vec<ControlGroup>,
@@ -1032,6 +1049,7 @@ fn value_of(values: &BTreeMap<Key, f64>, macros: &[Macro], scene: u32, playing: 
         }
         AssignmentKind::Transport => f64::from(u8::from(playing)),
         AssignmentKind::None | AssignmentKind::Panic => 0.0,
+        AssignmentKind::RoleOffset => values.get(&key(a)).copied().unwrap_or(0.5),
         _ => values.get(&key(a)).copied().unwrap_or(0.0),
     }
 }
@@ -1377,6 +1395,22 @@ impl ControllerInput {
                         self.scene = scene.id;
                         self.blend(reach, &scene, &scene, 1.0, scene.scope)?;
                     }
+                }
+            }
+            AssignmentKind::RoleOffset => {
+                let role_key = key(&target);
+                let was = self.values.get(&role_key).copied().unwrap_or(0.5);
+                let delta = v - was;
+                self.values.insert(role_key, v);
+                self.unapplied.insert(role_key);
+                let params = role_offset_params(&self.source, target.param);
+                for (node_id, param_id) in params {
+                    let pk = kind_key(AssignmentKind::Parameter, node_id, param_id, 0);
+                    let current = self.values.get(&pk).copied().unwrap_or(0.5);
+                    let new = (current + delta).clamp(0.0, 1.0);
+                    self.values.insert(pk, new);
+                    self.unapplied.insert(pk);
+                    self.send(reach.graph, pk, false);
                 }
             }
             AssignmentKind::None => {}
@@ -1948,6 +1982,20 @@ impl Session {
             AssignmentKind::SendLevel => self.play_send(t.id, t.param, value)?,
             AssignmentKind::Bypass => self.play_bypass(t.node, value >= 0.5)?,
             AssignmentKind::Transport => self.tell_link(value >= 0.5), // played at once, told here
+            AssignmentKind::RoleOffset => {
+                // Expanded to individual parameters by play(); the latest offset position is applied here.
+                let params = role_offset_params(&self.controller.source, t.param);
+                let delta = value - 0.5;
+                for (node, param) in params {
+                    if self.has_parameter(node, param) {
+                        let info = self.find_parameter(node, param)?;
+                        let pk = kind_key(AssignmentKind::Parameter, node, param, 0);
+                        let current_norm = self.controller.values.get(&pk).copied().unwrap_or(0.5);
+                        self.set_parameter(node, param, info.minimum + current_norm * (info.maximum - info.minimum))?;
+                    }
+                }
+                let _ = delta; // the offset itself is not applied again; play() already set the params
+            }
             AssignmentKind::None | AssignmentKind::Panic => {} // a panic was played at once
         }
         Ok(())

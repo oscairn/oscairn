@@ -21,6 +21,7 @@ fn assignment(a: control::Assignment) -> Assignment {
         control::AssignmentKind::Bypass => AssignmentKind::Bypass,
         control::AssignmentKind::Transport => AssignmentKind::Transport,
         control::AssignmentKind::PartPan => AssignmentKind::PartPan,
+        control::AssignmentKind::RoleOffset => AssignmentKind::RoleOffset,
     };
     Assignment { kind, node: a.node, param: a.param, id: a.id }
 }

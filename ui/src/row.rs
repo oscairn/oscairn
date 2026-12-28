@@ -544,6 +544,7 @@ impl Row {
             Target::PartPan(id) => parts.iter().find(|p| p.id == id).map_or(0.5, |p| (p.pan + 1.0) / 2.0),
             Target::Bypass(node) => f64::from(self.bypassed(node)),
             Target::Scene(id) => (u64::from(id) == scene) as u8 as f64,
+            Target::RoleOffset(_) => 0.5,
             Target::None | Target::Transport | Target::Panic => 0.,
         };
         self.described(t, value, parts, scene)
@@ -564,6 +565,7 @@ impl Row {
             Target::PartMute(_) => (v, if v >= 0.5 { "Muted" } else { "On" }.into()),
             Target::Scene(id) => (v, if u64::from(id) == scene { "Playing" } else { "Scene" }.into()),
             Target::Bypass(_) => (v, if v >= 0.5 { "Bypassed" } else { "On" }.into()),
+            Target::RoleOffset(_) => (v, percent(v)),
             Target::Transport => (0., "Transport".into()),
             Target::Panic => (0., "All notes off".into()),
             Target::None => (0., String::new()),
@@ -573,7 +575,7 @@ impl Row {
     /// The control a knob's tile has: a knob, a switch for a mute, the value alone where nothing can be turned.
     fn control_of(t: Target) -> Control {
         match t {
-            Target::Parameter { .. } | Target::Control(_) | Target::PartLevel(_) | Target::PartPan(_) | Target::SendLevel { .. } => Control::Knob,
+            Target::Parameter { .. } | Target::Control(_) | Target::PartLevel(_) | Target::PartPan(_) | Target::SendLevel { .. } | Target::RoleOffset(_) => Control::Knob,
             Target::PartMute(_) | Target::Bypass(_) => Control::Switch,
             Target::Scene(_) | Target::Transport | Target::Panic | Target::None => Control::Value,
         }
@@ -743,7 +745,7 @@ impl Row {
                 self.out.push((Request::Set, "parts.pan", json!({"part": id, "pan": pan})));
                 self.out.push((Request::Set, "graph.commit", json!({})));
             }
-            Target::Scene(_) | Target::Transport | Target::Panic | Target::None => {}
+            Target::RoleOffset(_) | Target::Scene(_) | Target::Transport | Target::Panic | Target::None => {}
         }
     }
 

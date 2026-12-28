@@ -1,0 +1,24 @@
+[package]
+name = "oscairn-ios"
+version = "0.1.0"
+edition = "2021"
+license = "AGPL-3.0-or-later"
+description = "The iOS app's Rust (docs/ios.md, #965): its linked-in engines and the Swift shell's Audio Units"
+publish = false
+# In the core's workspace: its lock, its profiles and the crates the build vendors for it.
+workspace = "../../../core"
+
+[dependencies]
+oscairn-clap-host = { path = "../../../core/clap-host/rust" }
+oscairn-control = { path = "../../../core/control/rust" }
+clap-sys = { path = "../../../core/clap-host/rust/vendor/clap-sys-0.5.0" }
+# The first-party engines, linked in (their crates are rlibs as well as cdylibs).
+oscairn-basic-synth = { path = "../../../plugins/basic-synth/rust" }
+oscairn-modular = { path = "../../../plugins/modular/rust" }
+# Without their shared `clap_entry` symbol, which would bind both to one engine.
+oscairn-plugin = { path = "../../../sdk/rust/oscairn-plugin", features = ["linked"] }
+
+[lints.clippy]
+unwrap_used = "deny"
+expect_used = "deny"
+undocumented_unsafe_blocks = "deny"

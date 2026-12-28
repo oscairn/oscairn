@@ -1536,6 +1536,7 @@ fn restore4(
         optional: optional.to_vec(),
         skip: skip.clone(),
         room: None,
+        no_builds: !oscairn_clap_host::dynamic_loading_allowed(),
     };
     let refused = |e: oscairn_package::Error| {
         if spoils_downloads(&e) {
@@ -1560,6 +1561,7 @@ fn restore4(
             }
             for q in &manifest.parts {
                 let wanted = match q.kind {
+                    Kind::Build if selection.no_builds => false,
                     Kind::Build | Kind::App => q.platform == this_platform,
                     _ => !q.optional || optional.iter().any(|o| o == &q.id),
                 };
@@ -2831,8 +2833,12 @@ impl Session {
             }
         }
 
-        // Skipped build parts (#745): verify manifest build claims against verified held builds.
+        // Skipped build parts (#745): verify manifest build claims against verified held builds. Where no binary may load
+        // (iOS, #965), build parts are never read and nothing is held.
         for (part, state) in p.manifest.parts.iter().zip(&p.parts) {
+            if !oscairn_clap_host::dynamic_loading_allowed() {
+                break;
+            }
             if part.kind != Kind::Build || part.platform != this_platform || !matches!(state, PartState::Absent) {
                 continue;
             }
@@ -3289,6 +3295,7 @@ impl Session {
                 optional: picked.clone(),
                 skip: Vec::new(),
                 room: None,
+                no_builds: !oscairn_clap_host::dynamic_loading_allowed(),
             };
             let mut pkg = pkg_read::read(&container, &into, &selection).map_err(format_package4_error)?;
             let keep = home.join("Parts");

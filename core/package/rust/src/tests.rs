@@ -1250,6 +1250,16 @@ fn an_apps_signature_is_over_exactly_these_bytes() {
 }
 
 #[test]
+fn no_builds_leaves_every_build_part_unread_and_reads_the_rest() {
+    let t = Temp::new();
+    let olib = valid(&t.0, false, true);
+    let p = try_read(&olib, &t.0, &Selection { no_builds: true, ..everything() }).unwrap();
+    for (part, state) in p.manifest.parts.iter().zip(&p.parts) {
+        assert_eq!(matches!(state, PartState::Absent), part.kind == Kind::Build, "{:?} {}", part.kind, part.id);
+    }
+}
+
+#[test]
 fn an_app_part_reads_with_its_digest_and_signature() {
     let t = Temp::new();
     let olib = app_package(&t.0);

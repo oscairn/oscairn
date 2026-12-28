@@ -64,6 +64,9 @@ pub struct Selection {
     /// The bytes free where they are staged; None: read from the file system (not checked where that cannot be read).
     /// Refused before anything is staged when the parts take more than this, their files' blocks and the margin included.
     pub room: Option<u64>,
+    /// No build part is read, staged or fetched, present or not: where no plugin binary may load (iOS, #965), a build
+    /// would only take space.
+    pub no_builds: bool,
 }
 
 #[derive(Debug)]
@@ -121,7 +124,7 @@ pub(crate) fn room(into: &Path, s: &Selection) -> Option<u64> {
 }
 
 fn skipped(part: &Part, s: &Selection) -> bool {
-    s.skip.iter().any(|x| x.matches(part))
+    (s.no_builds && part.kind == Kind::Build) || s.skip.iter().any(|x| x.matches(part))
 }
 
 fn needed(part: &Part, s: &Selection) -> bool {

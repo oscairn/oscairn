@@ -16,7 +16,8 @@ An App Store app may not download and run code. On iOS and iPadOS Oscairn theref
   Binaries inside the bundle still load, as RFC 0040's developer builds need for the plugins they sign in.
 - **Downloads data freely.** Libraries, Sounds, wave and model packages (`.olib`, `.osound`, `.owf`,
   `.opiano-model`) are data, not code, and install from repositories as on every other device, with no DRM and no
-  sharing limits.
+  sharing limits. A package's plugin build parts are never fetched, read or unpacked there (they could never load); its
+  data parts install as anywhere else.
 - **Plays third-party plugins as AUv3 Audio Units**, which the user installs from the App Store as apps of their own.
 
 ## Linked-in engines
@@ -32,6 +33,15 @@ scan's folders hold its bundle.
 Whether binaries load from any folder is `dynamic_loading_allowed()`: false from the start on iOS, true elsewhere
 until `forbid_dynamic_loading()`, which lets a test on any system run under iOS's rule; neither can be undone in a
 process. Where it is false, `binary_may_load(path)` lets only binaries inside the program's folder load.
+
+The app registers every first-party engine it links in with one call at startup, before the first scan:
+`oscairn_ios::register_built_in_engines(plugins)` (`hosts/ios/rust`), where `plugins` is the app's folder holding each
+engine's bundle folder (`oscairn-basic-synth.clap`, `oscairn-modular.clap`). The SDK crate is built there with its
+`linked` feature: the SDK's `entry!` otherwise exports each plugin's entry as the one symbol `clap_entry`, and with two
+plugins in one program the linker binds both crates' entries to one plugin (seen on macOS: both registered folders scanned
+as Modular). With `linked` the program reaches each entry through its crate's path; a plugin's own binary is unchanged.
+`hosts/ios/rust/tests/built_in_engines.rs` registers both engines once binaries are forbidden, scans them under their
+own IDs beside a refused downloaded binary, and loads and plays a block of each.
 
 `core/clap-host/rust/tests/static_entries.rs` links the SDK's Example Gain this way and proves the whole path: the
 scan finds it, it plays at its default and at a changed level, its state is loaded by a second instance, and once
@@ -62,6 +72,15 @@ code exactly four printable ASCII characters:
 
 Types: `aumu` an instrument, `aufx` an effect, `aumf` a music effect, `aumi` a MIDI processor.
 
+The same file has the lifecycle around the resolver, behind a trait, so it is tested on every system with a fake of the
+Swift shell: `AudioUnits` lists the installed Audio Units (`Listed`, laid out as `oscairn_ios_au_component`) and opens one;
+`AudioUnit` renders a stereo block and closes when dropped. `installed` reads at most 1024 listed and leaves out any whose
+codes are not printable ASCII; `open_node` lists, resolves and opens, or gives None when the node stands in (nothing
+plays it, or the Audio Unit does not open); `stereo_frames` checks a block's channels are one length, 1 to the frames
+the unit was opened for. On iOS `oscairn_ios::audio_units::System` (`hosts/ios/rust/src/audio_units.rs`) implements the
+trait over `oscairn_ios.h`'s `oscairn_ios_au_list`, `_open`, `_render` and `_close`, building the two `AudioBufferList`s
+of a block on the stack, so a render allocates nothing.
+
 ## The device profiles
 
 `ios` (iPhone) and `ipad` (`hosts/common/profiles/`) are built-in profiles. Both are touch-first: a touchscreen and no
@@ -91,6 +110,9 @@ Swift side:
 - `main.swift`: the session and MIDI started, then `oscairn_ios_main`, the Rust UI and engine, which keeps the main
   thread.
 
+`hosts/ios/rust` (`oscairn-ios`, a member of the core workspace) is the app's Rust: the engines linked in and the Swift
+side's Audio Units. Its tests run on every system with the control layer's (`control-rust`).
+
 The Swift is type-checked against the iOS SDK:
 
 ```sh
@@ -102,23 +124,31 @@ swiftc -typecheck -sdk "$(xcrun --sdk iphoneos --show-sdk-path)" -target arm64-a
 
 - The static entry registry and the iOS loading rule in the CLAP host, with their test.
 - The CLAP-to-AUv3 resolver and the alias file reader, with their tests.
+- The Audio Unit lifecycle (list, resolve, open, render, close) behind a trait, tested with a fake; its iOS
+  implementation over `oscairn_ios.h`, type-checked on macOS only (no iOS Rust target is built yet).
+- `register_built_in_engines` for Basic Synth and Modular, and the SDK's `linked` feature, with their test.
+- Package installs where binaries may not load: build parts unread (the package reader's `Selection::no_builds`), data
+  parts installed, with a test in each.
 - The `ios` and `ipad` profiles, read by the engine's and the UI's profile readers, with a UI test.
 - The Swift shell's sources, type-checked, never built into an app or run.
 
 ## Not built yet
 
-- **The Rust side of `oscairn_ios.h`.** `oscairn_ios_main` and `oscairn_ios_midi` do not exist, so the Swift does
-  not link. They need an iOS static library of the UI and engine, built for `aarch64-apple-ios`, and an Xcode project
-  that signs the app.
+- **The rest of the Rust side of `oscairn_ios.h`.** `oscairn_ios_main` and `oscairn_ios_midi` do not exist, so the
+  Swift does not link. They need `oscairn-ios` built as an iOS static library of the UI and engine for
+  `aarch64-apple-ios`, and an Xcode project that signs the app.
 - **Plugins in the engine's own process, always.** An iOS app may not start processes, so every plugin, linked-in or
   AUv3, runs in the engine's process (RFC 0040, One process; the engine can already host plugins itself, as
   `oscairn-graph-bench` does without `OSCAIRN_PLUGIN_WORKER`). No profile setting says so yet, and the AUv3 node is not yet a node kind of the graph.
-- **Registering the engines.** Nothing calls `register_static_entry` for the first-party engines yet. Their bundle
-  folders (with their `Layouts`) must ship inside the app.
+- **Shipping the engines' folders.** Nothing calls `register_built_in_engines` yet (`oscairn_ios_main` will). The
+  bundle folders (with their `Layouts`) must ship inside the app.
+- **One plugin path per program.** The SDK keeps the path the host gives `clap_entry.init` once for the whole
+  program, so with several plugins linked in `plugin_path()` is the first one's folder. Neither engine reads it today;
+  one that does needs the path kept per entry.
 - **Handing the CLAP state to a wrapper.** The resolver says when the saved state goes to the Audio Unit; how a
   clap-wrapper or SDK Audio Unit takes it (which key of its `fullState`) is not yet checked against clap-wrapper's
   sources, so the Swift does not set it.
 - **Reading a wrapper's CLAP ID.** `auv3::Installed::clap` is filled by the Swift only once it is known where a wrapper
   declares the CLAP plugin it wraps; until then every Audio Unit resolves through an alias.
-- **Package installs.** A package's plugin builds are still staged on iOS; they never load there (they are outside the
-  app's bundle), but take space for nothing.
+- **This platform's name.** `oscairn_package::rules::platform()` has no iOS name and says `linux-arm64` there; installs
+  skip build parts whatever their platform, but a repository's offer and an app part are still matched to that name.

@@ -34,7 +34,7 @@ if(NOT CMAKE_CROSSCOMPILING)
     endif()
     set(control_cargo ${CMAKE_COMMAND} -E env ${control_cargo_env}
         OSCAIRN_VERSIONS_WORKER=${control_versions_worker} ${SAMPLEPACK_CARGO} test --release --locked ${rust_sanitizer_build}
-        -p oscairn-control -p oscairn-layout -p oscairn-private-file ${control_lv2_features} ${control_sanitized} --target-dir "${control_cargo_dir}")
+        -p oscairn-control -p oscairn-layout -p oscairn-private-file -p oscairn-ios ${control_lv2_features} ${control_sanitized} --target-dir "${control_cargo_dir}")
     set(control_rust_compiled COMMAND ${control_cargo} ${core_cargo_source} --no-run)
     if(OSCAIRN_RUST_SANITIZER) # each test compiles its own programs, so that a CI shard compiles only its slice (oscairn_sanitizer_tests, below)
         set(control_rust_compiled)
@@ -103,7 +103,8 @@ if(NOT CMAKE_CROSSCOMPILING)
         set(control_rust_switch --test=switch_changes --test=switch_stress)
     endif()
     file(GLOB control_rust_programs CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/rust/src/bin/*.rs" "${CMAKE_CURRENT_SOURCE_DIR}/rust/tests/*.rs"
-        "${PROJECT_SOURCE_DIR}/core/layout/rust/tests/*.rs" "${PROJECT_SOURCE_DIR}/core/private-file/rust/tests/*.rs")
+        "${PROJECT_SOURCE_DIR}/core/layout/rust/tests/*.rs" "${PROJECT_SOURCE_DIR}/core/private-file/rust/tests/*.rs"
+        "${PROJECT_SOURCE_DIR}/hosts/ios/rust/tests/*.rs") # the iOS app's Rust, which links the control layer (#965)
     list(TRANSFORM control_rust_programs REPLACE "^.*/(bin|test)s?/(.*)\\.rs$" "--\\1=\\2")
     list(REMOVE_ITEM control_rust_programs --bin=oscairn-graph-bench) # the bench has no tests (Cargo.toml)
     list(PREPEND control_rust_programs --lib)

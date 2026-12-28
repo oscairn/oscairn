@@ -3288,6 +3288,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "oscairn-basic-synth"
+version = "0.3.3"
+dependencies = [
+ "oscairn-plugin",
+]
+
+[[package]]
 name = "oscairn-clap-host"
 version = "0.1.0"
 dependencies = [
@@ -3389,6 +3396,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "oscairn-ios"
+version = "0.1.0"
+dependencies = [
+ "clap-sys",
+ "oscairn-basic-synth",
+ "oscairn-clap-host",
+ "oscairn-control",
+ "oscairn-modular",
+ "oscairn-plugin",
+]
+
+[[package]]
 name = "oscairn-layout"
 version = "0.1.0"
 
@@ -3399,6 +3418,13 @@ version = "0.1.0"
 [[package]]
 name = "oscairn-lv2-host"
 version = "0.1.0"
+
+[[package]]
+name = "oscairn-modular"
+version = "0.1.1"
+dependencies = [
+ "oscairn-plugin",
+]
 
 [[package]]
 name = "oscairn-package"

@@ -847,7 +847,7 @@ fn check_package_layouts(archive: &Path) -> Res {
     let (manifest, _) = read_manifest(&container).map_err(io)?;
     let temp = Temp::new()?;
     let optional = manifest.parts.iter().filter(|p| p.optional && container.has(&p.listing)).map(|p| p.id.clone()).collect();
-    let package = oscairn_package::read(&container, &temp.path.join("parts"), &Selection { platform: Some(platform()), optional, skip: Vec::new(), room: None }).map_err(io)?;
+    let package = oscairn_package::read(&container, &temp.path.join("parts"), &Selection { platform: Some(platform()), optional, skip: Vec::new(), room: None, no_builds: false }).map_err(io)?;
     let mut declared = BTreeSet::new();
     let parts = || manifest.parts.iter().zip(&package.parts);
     for (part, state) in parts() {

@@ -1243,14 +1243,36 @@ macro_rules! entry {
             // SAFETY: the host's NUL-terminated id (CLAP).
             unsafe { OSCAIRN_PLUGIN_FACTORY.get(id) }
         }
-        /// The CLAP entry point.
+        $crate::__exported! {
+            /// The CLAP entry point.
+            #[allow(non_upper_case_globals)]
+            pub static clap_entry: $crate::clap_sys::entry::clap_plugin_entry = $crate::clap_sys::entry::clap_plugin_entry {
+                clap_version: $crate::CLAP_VERSION,
+                init: Some($crate::Factory::init),
+                deinit: Some($crate::Factory::deinit),
+                get_factory: Some(oscairn_plugin_get_factory),
+            };
+        }
+    };
+}
+
+/// `entry!`'s `clap_entry`, exported by that name for a host to find in the binary; not with the `linked` feature, where
+/// several plugins are linked into one program (the iOS app, #965): every one's would be one symbol, and the linker
+/// would bind them all to one plugin. The program reaches each through its crate's path instead.
+#[cfg(not(feature = "linked"))]
+#[doc(hidden)]
+#[macro_export]
+macro_rules! __exported {
+    ($item:item) => {
         #[no_mangle]
-        #[allow(non_upper_case_globals)]
-        pub static clap_entry: $crate::clap_sys::entry::clap_plugin_entry = $crate::clap_sys::entry::clap_plugin_entry {
-            clap_version: $crate::CLAP_VERSION,
-            init: Some($crate::Factory::init),
-            deinit: Some($crate::Factory::deinit),
-            get_factory: Some(oscairn_plugin_get_factory),
-        };
+        $item
+    };
+}
+#[cfg(feature = "linked")]
+#[doc(hidden)]
+#[macro_export]
+macro_rules! __exported {
+    ($item:item) => {
+        $item
     };
 }

@@ -104,6 +104,70 @@ pub fn resolve(id: &str, version: &str, installed: &[Installed], aliases: &Alias
     }
 }
 
+/// An installed Audio Unit as `oscairn_ios_au_component` (hosts/ios/include/oscairn_ios.h) carries it: its
+/// AudioComponentDescription's codes and the component's version.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Listed {
+    pub kind: u32,
+    pub subtype: u32,
+    pub manufacturer: u32,
+    pub version: u32,
+}
+
+/// The device's Audio Units as the Swift shell lists, opens and plays them (`oscairn_ios_au_*`); a fake stands in for it
+/// in tests, so the lifecycle runs on every system.
+pub trait AudioUnits {
+    type Unit: AudioUnit;
+    /// The installed Audio Units, at most `out.len()` written; how many there are.
+    fn list(&self, out: &mut [Listed]) -> usize;
+    /// One opened, its render resources allocated for stereo blocks of up to `frames` at `sample_rate`; None when it
+    /// cannot be. Blocks until the system has made it: never on the audio or main thread.
+    fn open(&self, component: Component, sample_rate: f64, frames: u32) -> Option<Self::Unit>;
+}
+
+/// An opened Audio Unit, closed when dropped.
+pub trait AudioUnit {
+    /// One stereo block, on the audio thread and allocating nothing: `input` (an effect's, else None) in, `output` out,
+    /// every channel `stereo_frames` long; the system's status when it fails.
+    fn render(&mut self, input: Option<[&[f32]; 2]>, output: [&mut [f32]; 2], sample_time: f64) -> Result<(), i32>;
+}
+
+/// The Audio Units listed at most: more than a device holds.
+pub const MAX_LISTED: usize = 1024;
+
+/// The installed Audio Units, at most [`MAX_LISTED`]; one whose codes are not printable ASCII is left out.
+pub fn installed(units: &impl AudioUnits) -> Vec<Installed> {
+    let mut listed = vec![Listed::default(); MAX_LISTED];
+    let count = units.list(&mut listed);
+    listed.truncate(count);
+    // shortcut: no wrapper declares its CLAP plugin yet (docs/ios.md), so `clap` stays None and every unit resolves by alias.
+    listed
+        .iter()
+        .filter_map(|l| Component::from_os_types(l.kind, l.subtype, l.manufacturer).ok())
+        .map(|component| Installed { component, clap: None })
+        .collect()
+}
+
+/// The CLAP node `id`, saved at `version`, resolved among the installed Audio Units and opened: how it is played and the
+/// Audio Unit playing it, or None when it stands in (nothing plays it, or that Audio Unit does not open).
+pub fn open_node<U: AudioUnits>(units: &U, id: &str, version: &str, aliases: &Aliases, sample_rate: f64, frames: u32) -> Option<(Resolution, U::Unit)> {
+    let found = resolve(id, version, &installed(units), aliases);
+    let component = match found {
+        Resolution::Wrapped { component, .. } | Resolution::Alias(component) => component,
+        Resolution::Missing => return None,
+    };
+    units.open(component, sample_rate, frames).map(|unit| (found, unit))
+}
+
+/// A block's frames: every channel of `output` and `input` the same length, 1 to `max` (what the unit was opened for).
+pub fn stereo_frames(input: Option<[&[f32]; 2]>, output: &[&mut [f32]; 2], max: u32) -> Option<u32> {
+    let [left, right] = output;
+    let frames = left.len();
+    let same = right.len() == frames && input.is_none_or(|[l, r]| l.len() == frames && r.len() == frames);
+    u32::try_from(frames).ok().filter(|f| same && (1..=max).contains(f))
+}
+
 /// The Audio Units the user chose in place of CLAP plugins.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Aliases(pub Vec<(String, Component)>);
@@ -192,6 +256,85 @@ mod tests {
         assert_eq!(resolve("com.u-he.diva", "1.4", &[], &aliases), Resolution::Missing, "not installed: it stands in");
         assert_eq!(resolve("com.example.none", "1", &[Installed { component: diva, clap: None }], &aliases), Resolution::Missing);
         assert_eq!(Resolution::Missing.handed_state(b"state"), None);
+    }
+
+    /// The Swift shell as a test has it: what it lists, which components open, and what is open.
+    struct Fake {
+        listed: Vec<Listed>,
+        opens: Vec<Component>,
+        open: std::rc::Rc<std::cell::Cell<usize>>,
+    }
+    struct FakeUnit(std::rc::Rc<std::cell::Cell<usize>>, u32);
+    impl AudioUnits for Fake {
+        type Unit = FakeUnit;
+        fn list(&self, out: &mut [Listed]) -> usize {
+            out.iter_mut().zip(&self.listed).for_each(|(o, l)| *o = *l);
+            self.listed.len()
+        }
+        fn open(&self, component: Component, _rate: f64, frames: u32) -> Option<FakeUnit> {
+            self.opens.contains(&component).then(|| {
+                self.open.set(self.open.get() + 1);
+                FakeUnit(self.open.clone(), frames)
+            })
+        }
+    }
+    impl AudioUnit for FakeUnit {
+        fn render(&mut self, input: Option<[&[f32]; 2]>, output: [&mut [f32]; 2], _time: f64) -> Result<(), i32> {
+            stereo_frames(input, &output, self.1).ok_or(-50)?;
+            let [left, right] = output;
+            left.fill(0.25);
+            right.fill(0.5);
+            Ok(())
+        }
+    }
+    impl Drop for FakeUnit {
+        fn drop(&mut self) {
+            self.0.set(self.0.get() - 1);
+        }
+    }
+    fn listed(c: Component) -> Listed {
+        let code = u32::from_be_bytes;
+        Listed { kind: code(c.kind), subtype: code(c.subtype), manufacturer: code(c.manufacturer), version: 1 }
+    }
+
+    #[test]
+    fn installed_units_are_bounded_and_their_codes_checked() {
+        let diva = au("aumu", "Diva", "UHfx");
+        let bad = Listed { subtype: 0x4261_7300, ..listed(diva) };
+        let fake = Fake { listed: vec![listed(diva), bad, listed(diva)], opens: vec![], open: Default::default() };
+        assert_eq!(installed(&fake), vec![Installed { component: diva, clap: None }; 2], "the NUL code left out");
+        let many = Fake { listed: vec![listed(diva); MAX_LISTED + 5], ..fake };
+        assert_eq!(installed(&many).len(), MAX_LISTED, "more than written is not read");
+    }
+
+    #[test]
+    fn a_node_is_listed_resolved_opened_played_and_closed() {
+        let diva = au("aumu", "Diva", "UHfx");
+        let broken = au("aumu", "Brkn", "UHfx");
+        let fake = Fake { listed: vec![listed(diva), listed(broken)], opens: vec![diva], open: Default::default() };
+        let aliases = Aliases(vec![("com.u-he.diva".into(), diva), ("com.example.broken".into(), broken)]);
+        let (found, mut unit) = open_node(&fake, "com.u-he.diva", "1.4", &aliases, 48000.0, 256).unwrap();
+        assert_eq!((found, fake.open.get()), (Resolution::Alias(diva), 1));
+        let (mut left, mut right) = ([0.0f32; 256], [0.0f32; 256]);
+        unit.render(None, [&mut left, &mut right], 0.0).unwrap();
+        assert_eq!((left[255], right[0]), (0.25, 0.5));
+        let (mut long_left, mut long_right) = ([0.0f32; 257], [0.0f32; 257]);
+        assert_eq!(unit.render(None, [&mut long_left, &mut long_right], 0.0), Err(-50), "past the opened frames");
+        drop(unit);
+        assert_eq!(fake.open.get(), 0, "closed");
+        assert!(open_node(&fake, "com.example.broken", "1", &aliases, 48000.0, 256).is_none(), "it does not open: it stands in");
+        assert!(open_node(&fake, "com.example.none", "1", &aliases, 48000.0, 256).is_none());
+        assert_eq!(fake.open.get(), 0);
+    }
+
+    #[test]
+    fn a_block_is_one_length_within_the_opened_frames() {
+        let (mut l, mut r, i) = (vec![0.0f32; 64], vec![0.0f32; 64], vec![0.0f32; 64]);
+        assert_eq!(stereo_frames(Some([&i, &i]), &[&mut l, &mut r], 64), Some(64));
+        assert_eq!(stereo_frames(None, &[&mut l, &mut r], 63), None);
+        assert_eq!(stereo_frames(Some([&i, &i[..63]]), &[&mut l, &mut r], 64), None);
+        assert_eq!(stereo_frames(None, &[&mut l, &mut r[..63]], 64), None);
+        assert_eq!(stereo_frames(None, &[&mut [], &mut []], 64), None, "no frames");
     }
 
     #[test]

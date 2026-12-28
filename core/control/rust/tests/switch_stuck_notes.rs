@@ -35,14 +35,29 @@ fn rings_out(s: &mut Rig, seconds: usize) -> Res<bool> {
     Ok(false)
 }
 
+fn copy_tree_or_file(src: &std::path::Path, dst: &std::path::Path) -> Res {
+    if src.is_dir() {
+        std::fs::create_dir_all(dst).map_err(|e| e.to_string())?;
+        for entry in std::fs::read_dir(src).map_err(|e| e.to_string())? {
+            let entry = entry.map_err(|e| e.to_string())?;
+            copy_tree_or_file(&entry.path(), &dst.join(entry.file_name()))?;
+        }
+    } else {
+        if let Some(parent) = dst.parent() {
+            std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+        }
+        std::fs::copy(src, dst).map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+
 #[test]
 fn a_pad_held_through_fast_switches_ends_its_note_when_let_go() -> Res {
     let Some([synth]) = fixtures(["OSCAIRN_TEST_PLUGIN"]) else { return Ok(()) };
     let home = Home::new("switch-stuck-pads")?;
     std::env::set_var("OSCAIRN_LOAD_GUARD", "off");
     let other = home.0.join("other-synth.clap");
-    let copied = std::process::Command::new("cp").arg("-R").arg(&synth).arg(&other).status().map_err(|e| e.to_string())?;
-    assert!(copied.success(), "the synth copied");
+    copy_tree_or_file(std::path::Path::new(&synth), &other)?;
     let other = other.to_string_lossy().into_owned();
     for (name, worker, hosts) in placements() {
         place(&worker, hosts);

@@ -116,7 +116,7 @@ fn the_runner_edits_follows_and_ends_with_the_engine() {
     let module = Module { params: &[1], channels: &["level"] };
 
     // No engine yet: the runner says so and opens nothing.
-    let options = Options { socket: socket.clone(), node: NODE, theme: Some(theme_file.clone()) };
+    let options = Options { socket: Some(socket.clone()), node: NODE, theme: Some(theme_file.clone()) };
     let refused = oscairn_elements::run_with(&options, Runner::new, module).unwrap_err();
     assert!(refused.contains("cannot reach the engine"), "{refused}");
 

@@ -1110,8 +1110,9 @@ pub trait MainThread: Send + Sync {
     /// lock the audio thread waits on.
     fn ui_receive(&self, _id: u32, _data: &[u8]) {}
     /// [main-thread] A new editor for the host's `clap.gui` create ([`Plugin::GUI`]): in the host's window, or in a
-    /// window of its own when `floating`. None refuses it.
-    fn editor(&self, _floating: bool) -> Option<Box<dyn gui::Editor>> {
+    /// window of its own when `floating`; it edits the parameters through `controls` ([`gui::Module`] runs a UI
+    /// module built from the Oscairn elements). None refuses it.
+    fn editor(&self, _floating: bool, _controls: gui::Controls) -> Option<Box<dyn gui::Editor>> {
         None
     }
 }
@@ -1318,7 +1319,8 @@ pub trait Plugin: Sized + Send + 'static {
     fn algorithm(_id: u32, _value: u32) -> Option<Algorithm> {
         None
     }
-    /// [main-thread] A value's text; the default is [`Param::text`]. Return Err(()) to refuse the value.
+    /// [main-thread, or a [`gui::Module`]'s thread] A value's text; the default is [`Param::text`]. Return Err(()) to
+    /// refuse the value.
     #[allow(clippy::result_unit_err)] // there is nothing to say: CLAP takes only false
     fn value_to_text(id: u32, value: f64) -> Result<String, ()> {
         Self::PARAMS.iter().find(|p| p.id == id).map(|p| p.text(value)).ok_or(())

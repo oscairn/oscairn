@@ -25,3 +25,8 @@ unsafe_op_in_unsafe_fn = "deny"
 
 [lints.clippy]
 undocumented_unsafe_blocks = "deny"
+
+# A UI module as the editor: the test runs itself as the module, so it has a main of its own.
+[[test]]
+name = "module"
+harness = false

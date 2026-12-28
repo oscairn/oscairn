@@ -1,6 +1,7 @@
 //! The UI's connection to the engine's control socket (docs/control-protocol.md): JSON-RPC, one document per line. A
 //! thread reads the engine's answers and notifications and hands what the elements need to `on_event`; it ends, with
-//! [`Event::Closed`], when the engine closes the socket or exits.
+//! [`Event::Closed`], when the engine closes the socket or exits. Or, inside a plugin exported to another host, the
+//! Rust SDK's line wire over standard input and output ([`Link::lines`]; the SDK's `gui::Module` documents it).
 
 use serde_json::{json, Value};
 use std::collections::HashMap;
@@ -56,7 +57,11 @@ enum Asked {
 
 pub struct Link {
     node: u32,
-    writer: Mutex<UnixStream>,
+    /// The SDK's line wire, not the engine's JSON-RPC.
+    lines: bool,
+    writer: Mutex<Box<dyn Write + Send>>,
+    /// The engine's socket, to close.
+    socket: Option<UnixStream>,
     state: Mutex<(u64, HashMap<u64, Asked>)>,
 }
 
@@ -68,8 +73,8 @@ impl Link {
     /// Connects, asks for the node's parameters and subscribes to their changes; `on_event` runs on the reading thread.
     pub fn open(socket: &Path, node: u32, on_event: impl Fn(Event) + Send + 'static) -> std::io::Result<Arc<Link>> {
         let stream = UnixStream::connect(socket)?;
-        let reader = stream.try_clone()?;
-        let link = Arc::new(Link { node, writer: Mutex::new(stream), state: Mutex::new((0, HashMap::new())) });
+        let (reader, closer) = (stream.try_clone()?, stream.try_clone()?);
+        let link = Arc::new(Link { node, lines: false, writer: Mutex::new(Box::new(stream)), socket: Some(closer), state: Mutex::new((0, HashMap::new())) });
         link.ask(Asked::List, "params.list", json!({"node": node}));
         link.ask(Asked::Other("subscribe"), "subscribe", json!({"topics": ["params.changed"]}));
         let reading = link.clone();
@@ -78,6 +83,34 @@ impl Link {
             on_event(Event::Closed);
         })?;
         Ok(link)
+    }
+
+    /// Over the SDK's line wire: asks for the plugin's parameters from `output` and reads `input` on a thread, which
+    /// ends with [`Event::Closed`] when `input` does. A plugin's editor runs the module with `--stdio`: [`Link::stdio`].
+    pub fn lines(
+        input: impl Read + Send + 'static,
+        output: impl Write + Send + 'static,
+        on_event: impl Fn(Event) + Send + 'static,
+    ) -> std::io::Result<Arc<Link>> {
+        let link = Arc::new(Link { node: 0, lines: true, writer: Mutex::new(Box::new(output)), socket: None, state: Mutex::new((0, HashMap::new())) });
+        link.say("list".into());
+        std::thread::Builder::new().name("oscairn-elements-link".into()).spawn(move || {
+            read_lines(input, &on_event);
+            on_event(Event::Closed);
+        })?;
+        Ok(link)
+    }
+
+    /// [`Link::lines`] over this program's standard input and output.
+    pub fn stdio(on_event: impl Fn(Event) + Send + 'static) -> std::io::Result<Arc<Link>> {
+        Link::lines(std::io::stdin(), std::io::stdout(), on_event)
+    }
+
+    /// Writes one line of the SDK's wire.
+    fn say(&self, line: String) {
+        // A plugin that is gone closes the input too, which ends the link.
+        let mut w = lock(&self.writer);
+        let _ = w.write_all((line + "\n").as_bytes()).and_then(|()| w.flush());
     }
 
     fn ask(&self, asked: Asked, method: &str, params: Value) {
@@ -99,41 +132,61 @@ impl Link {
 
     /// Reads the plain values of `ids`.
     pub fn get(&self, ids: &[u32]) {
-        if !ids.is_empty() {
+        if self.lines {
+            if !ids.is_empty() {
+                self.say(ids.iter().fold("get".to_string(), |line, id| format!("{line} {id}")));
+            }
+        } else if !ids.is_empty() {
             let values: Vec<Value> = ids.iter().map(|id| json!({"node": self.node, "param": id})).collect();
             self.ask(Asked::Values, "params.get", json!({"values": values}));
         }
     }
 
     pub fn set(&self, id: u32, value: f64) {
+        if self.lines {
+            return self.say(format!("set {id} {value}"));
+        }
         self.ask(Asked::Values, "params.set", json!({"values": [{"node": self.node, "param": id, "value": value}]}));
     }
 
     /// Begins or ends a gesture: the person holds the parameter between the two.
     pub fn gesture(&self, id: u32, begin: bool) {
+        if self.lines {
+            return self.say(format!("gesture {id} {}", u8::from(begin)));
+        }
         self.ask(Asked::Other("params.gesture"), "params.gesture", json!({"node": self.node, "param": id, "begin": begin}));
     }
 
     /// Asks the plugin's text for `value`.
     pub fn text(&self, id: u32, value: f64) {
+        if self.lines {
+            return self.say(format!("text {id} {value}"));
+        }
         self.ask(Asked::Text(id), "params.text", json!({"node": self.node, "param": id, "value": value}));
     }
 
     /// Reads the channels' messages to the UI.
     pub fn read_channels(&self, channels: &[&str]) {
-        if !channels.is_empty() {
+        // shortcut: the SDK's wire has no UI channels yet, so a module's meters rest at 0 in another host; upgrade when
+        // gui::Module carries Plugin::UI_CHANNELS.
+        if !channels.is_empty() && !self.lines {
             self.ask(Asked::Read, "ui.read", json!({"node": self.node, "channels": channels}));
         }
     }
 
     /// Sends a message of numbers to the plugin on `channel`.
     pub fn send(&self, channel: &str, floats: &[f32]) {
+        if self.lines {
+            return;
+        }
         self.ask(Asked::Other("ui.send"), "ui.send", json!({"node": self.node, "channel": channel, "floats": floats}));
     }
 
     /// Closes the socket: the reading thread ends, and the engine ends the gestures this connection began.
     pub fn close(&self) {
-        let _ = lock(&self.writer).shutdown(std::net::Shutdown::Both);
+        if let Some(socket) = &self.socket {
+            let _ = socket.shutdown(std::net::Shutdown::Both);
+        }
     }
 
     fn read(&self, stream: UnixStream, on_event: &impl Fn(Event)) {
@@ -199,10 +252,61 @@ fn value(v: &Value) -> Option<Event> {
 }
 
 fn info(v: &Value) -> Option<Info> {
-    let (minimum, maximum) = (v["minimum"].as_f64()?, v["maximum"].as_f64()?);
+    let id = u32::try_from(v["id"].as_u64()?).ok()?;
+    checked(id, v["name"].as_str().unwrap_or_default(), v["minimum"].as_f64()?, v["maximum"].as_f64()?, v["stepped"].as_bool().unwrap_or(false))
+}
+
+/// A parameter whose range is finite and in order, its name cut to 256 characters.
+fn checked(id: u32, name: &str, minimum: f64, maximum: f64, stepped: bool) -> Option<Info> {
     (minimum.is_finite() && maximum.is_finite() && minimum <= maximum).then_some(())?;
-    let name: String = v["name"].as_str().unwrap_or_default().chars().take(256).collect();
-    Some(Info { id: u32::try_from(v["id"].as_u64()?).ok()?, name, minimum, maximum, stepped: v["stepped"].as_bool().unwrap_or(false) })
+    Some(Info { id, name: name.chars().take(256).collect(), minimum, maximum, stepped })
+}
+
+/// Reads the SDK's lines until `input` ends or a line is longer than [`MAX_LINE`]: `param <id> <min> <max> <0|1>
+/// <name>` lines then `end` give the parameters, `value <id> <value>` a value and `text <id> <text>` its text; other
+/// lines are passed over.
+fn read_lines(input: impl Read, on_event: &impl Fn(Event)) {
+    let mut reader = BufReader::new(input);
+    let mut list = Vec::new();
+    loop {
+        let mut line = Vec::new();
+        match reader.by_ref().take(MAX_LINE).read_until(b'\n', &mut line) {
+            Ok(0) | Err(_) => return,
+            Ok(_) if line.last() != Some(&b'\n') => return,
+            Ok(_) => {}
+        }
+        let line = String::from_utf8_lossy(&line);
+        let line = line.trim_end_matches(['\r', '\n']);
+        let (word, rest) = line.split_once(' ').unwrap_or((line, ""));
+        let event = match word {
+            "param" => {
+                let mut w = rest.splitn(5, ' ');
+                let mut next = || w.next().unwrap_or_default();
+                let (id, min, max, stepped) = (next().parse::<u32>(), next().parse::<f64>(), next().parse::<f64>(), next());
+                let info = match (id, min, max, stepped) {
+                    (Ok(id), Ok(min), Ok(max), "0" | "1") => checked(id, next(), min, max, stepped == "1"),
+                    _ => None,
+                };
+                if let Some(info) = info.filter(|_| list.len() < MAX_PENDING) {
+                    list.push(info);
+                }
+                None
+            }
+            "end" => Some(Event::Params(std::mem::take(&mut list))),
+            "value" => rest.split_once(' ').and_then(|(id, v)| {
+                let value = v.parse::<f64>().ok().filter(|v| v.is_finite())?;
+                Some(Event::Value { id: id.parse().ok()?, value })
+            }),
+            "text" => {
+                let (id, text) = rest.split_once(' ').unwrap_or((rest, ""));
+                id.parse().ok().map(|id| Event::Text { id, text: text.into() })
+            }
+            _ => None,
+        };
+        if let Some(event) = event {
+            on_event(event);
+        }
+    }
 }
 
 /// A plain value as the elements read it: 0 at the minimum, 1 at the maximum.
@@ -263,5 +367,51 @@ mod tests {
         assert!(p(json!({"id": 1, "minimum": "0", "maximum": 1})).is_none());
         assert_eq!(p(json!({"id": 1, "name": "x".repeat(1000), "minimum": 0, "maximum": 1})).unwrap().name.len(), 256);
         assert!(value(&json!({"param": 1, "value": "1"})).is_none());
+    }
+
+    /// The SDK's line wire (`gui::Module` in sdk/rust/oscairn-plugin): what the link asks, and what it makes of the
+    /// plugin's lines, hostile ones passed over; its input's end closes it.
+    #[test]
+    fn the_sdks_lines_ask_and_answer() {
+        let (link_in, mut plugin_out) = std::io::pipe().unwrap();
+        let (plugin_in, link_out) = std::io::pipe().unwrap();
+        let (tx, events) = std::sync::mpsc::channel();
+        let link = Link::lines(link_in, link_out, move |e| drop(tx.send(e))).unwrap();
+        link.get(&[1, 2]);
+        link.set(1, -6.5);
+        link.gesture(1, true);
+        link.text(1, -6.5);
+        link.read_channels(&["level"]);
+        link.send("level", &[1.]);
+        link.gesture(1, false);
+        let asked: Vec<String> = BufReader::new(plugin_in).lines().take(6).map(Result::unwrap).collect();
+        assert_eq!(asked, ["list", "get 1 2", "set 1 -6.5", "gesture 1 1", "text 1 -6.5", "gesture 1 0"]);
+        let long = format!("value 1 {}\n", "1".repeat(MAX_LINE as usize));
+        let script = [
+            "param 1 -60 12 0 Gain dB\n",
+            "param 2 0 3 1 Mode\n",
+            "param 3 1 0 0 Backward\n",
+            "param 4 0 NaN 0 Not a number\n",
+            "param 5 0 1 2 Stepped twice\n",
+            "param 4294967296 0 1 0 Too big\n",
+            "param 6 0 1\n",
+            "end\n",
+            "value 1 -6\n",
+            "value 1 inf\n",
+            "value x 1\n",
+            "value 2\n",
+            "text 1 -6.00 dB\n",
+            "\u{1}junk\n",
+            "\n",
+            &long,
+            "value 2 1\n",
+        ];
+        for line in script {
+            let _ = plugin_out.write_all(line.as_bytes()); // after the long line, the link may have stopped reading
+        }
+        let got: Vec<Event> = events.iter().take(4).collect();
+        let mode = Info { id: 2, name: "Mode".into(), minimum: 0., maximum: 3., stepped: true };
+        let gain = Info { name: "Gain dB".into(), ..gain() };
+        assert_eq!(got, [Event::Params(vec![gain, mode]), Event::Value { id: 1, value: -6. }, Event::Text { id: 1, text: "-6.00 dB".into() }, Event::Closed]);
     }
 }

@@ -190,10 +190,11 @@ struct Beside {
 struct Instance<P: Plugin> {
     raw: clap_plugin,
     host: Host,
-    params: Params,
-    busy: AtomicBool,          // Inner is held (Guard)
-    failed: AtomicBool,        // the plugin panicked
-    reset_pending: AtomicBool, // a reset came while Inner was held: done at the next block
+    params: Arc<Params>,
+    edits: Arc<crate::gui::Edits>, // the editor's edits for the host
+    busy: AtomicBool,              // Inner is held (Guard)
+    failed: AtomicBool,            // the plugin panicked
+    reset_pending: AtomicBool,     // a reset came while Inner was held: done at the next block
     beside: OnceLock<Beside>,
     active: [AtomicU64; 2],        // the input and output ports the host activated, a bit each
     routed: AtomicU64,             // the output ports the host has set active and not since inactive
@@ -294,7 +295,8 @@ unsafe fn create_with<P: Plugin>(host: *const clap_host, desc: *const clap_plugi
             on_main_thread: Some(on_main_thread::<P>),
         },
         host: Host(host),
-        params: Params::new(P::PARAMS),
+        params: Arc::new(Params::new(P::PARAMS)),
+        edits: Arc::new(crate::gui::Edits::new(P::PARAMS.len())),
         busy: AtomicBool::new(false),
         failed: AtomicBool::new(false),
         reset_pending: AtomicBool::new(false),
@@ -382,6 +384,9 @@ unsafe extern "C" fn reset<P: Plugin>(p: *const clap_plugin) {
 unsafe extern "C" fn on_main_thread<P: Plugin>(p: *const clap_plugin) {
     // SAFETY: as init.
     let s = unsafe { Instance::<P>::of(p) };
+    if s.edits.closed() {
+        s.host.gui_closed(false);
+    }
     s.guarded((), || {
         if let Some(plugin) = s.lock().plugin.as_mut() {
             plugin.on_main_thread();
@@ -687,6 +692,7 @@ unsafe extern "C" fn process<P: Plugin>(p: *const clap_plugin, pr: *const clap_p
             routed: s.routed.load(Relaxed),
         };
         plugin.begin_block(&mut block);
+        s.edits.tell(&mut block);
         if P::EVENTS_BEFORE_RENDER {
             for i in 0..events.1 {
                 if let Some(h) = events.get(i) {
@@ -946,6 +952,11 @@ unsafe extern "C" fn params_value<P: Plugin>(p: *const clap_plugin, id: clap_id,
     }
 }
 
+/// A value's text as the host reads it: the main-thread object's, else the plugin's.
+fn text_of<P: Plugin>(main: Option<&dyn MainThread>, id: u32, value: f64) -> Option<String> {
+    main.and_then(|m| m.value_to_text(id, value)).map_or_else(|| P::value_to_text(id, value).ok(), Some)
+}
+
 unsafe extern "C" fn params_to_text<P: Plugin>(p: *const clap_plugin, id: clap_id, value: f64, out: *mut c_char, capacity: u32) -> bool {
     if !P::PARAMS.iter().any(|p| p.id == id) || out.is_null() || capacity == 0 {
         return false;
@@ -1013,6 +1024,7 @@ unsafe extern "C" fn params_flush<P: Plugin>(p: *const clap_plugin, input: *cons
                 None => drop(unsafe { decode(h, &s.params, P::CLAMP_BEFORE_ROUND) }),
             }
         }
+        s.edits.tell(&mut block);
     })
 }
 
@@ -1471,7 +1483,9 @@ unsafe extern "C" fn gui_create<P: Plugin>(p: *const clap_plugin, api: *const c_
     if slot.is_some() {
         return false; // one editor at a time: a second create without a destroy is refused
     }
-    let editor = s.main_object().and_then(|m| catch_unwind(AssertUnwindSafe(|| m.editor(floating))).ok().flatten());
+    let main = s.beside.get().and_then(|b| b.main.clone());
+    let controls = crate::gui::Controls { params: s.params.clone(), edits: s.edits.clone(), host: s.host, main: main.clone(), text: text_of::<P> };
+    let editor = main.and_then(|m| catch_unwind(AssertUnwindSafe(|| m.editor(floating, controls))).ok().flatten());
     *slot = editor.map(|editor| Shown { editor, floating, attached: false });
     slot.is_some()
 }

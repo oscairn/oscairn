@@ -246,6 +246,8 @@ struct Asked {
     ui_id: std::sync::atomic::AtomicU32,
     ui_len: std::sync::atomic::AtomicU32,
     ui_bytes: [std::sync::atomic::AtomicU32; 16],
+    /// How many times a floating editor's window was said to be closed (`clap.host-gui`).
+    gui_closed: std::sync::atomic::AtomicU32,
 }
 
 fn asked<'a>(h: *const clap_host) -> &'a Asked {
@@ -302,6 +304,24 @@ unsafe extern "C" fn host_ui_open(_: *const clap_host, _: u32) -> bool {
 }
 static HOST_UI_CHANNEL: crate::sys::oscairn_host_ui_channel = crate::sys::oscairn_host_ui_channel { write: Some(host_ui_write), is_open: Some(host_ui_open) };
 
+unsafe extern "C" fn host_gui_closed(h: *const clap_host, _: bool) {
+    asked(h).gui_closed.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+}
+unsafe extern "C" fn host_gui_hints(_: *const clap_host) {}
+unsafe extern "C" fn host_gui_request(_: *const clap_host) -> bool {
+    false
+}
+unsafe extern "C" fn host_gui_resize(_: *const clap_host, _: u32, _: u32) -> bool {
+    false
+}
+static HOST_GUI: clap_sys::ext::gui::clap_host_gui = clap_sys::ext::gui::clap_host_gui {
+    resize_hints_changed: Some(host_gui_hints),
+    request_resize: Some(host_gui_resize),
+    request_show: Some(host_gui_request),
+    request_hide: Some(host_gui_request),
+    closed: Some(host_gui_closed),
+};
+
 unsafe extern "C" fn host_extension(_: *const clap_host, id: *const c_char) -> *const c_void {
     if id.is_null() {
         return null();
@@ -310,6 +330,7 @@ unsafe extern "C" fn host_extension(_: *const clap_host, id: *const c_char) -> *
     match unsafe { CStr::from_ptr(id) } {
         id if id == CLAP_EXT_PARAMS => std::ptr::from_ref(&HOST_PARAMS).cast(),
         id if id == CLAP_EXT_STATE => std::ptr::from_ref(&HOST_STATE).cast(),
+        id if id == clap_sys::ext::gui::CLAP_EXT_GUI => std::ptr::from_ref(&HOST_GUI).cast(),
         id if id == CLAP_EXT_EVENT_REGISTRY => std::ptr::from_ref(&HOST_REGISTRY).cast(),
         id if id.to_bytes_with_nul() == crate::sys::OSCAIRN_EXT_WIDGET_DATA => std::ptr::from_ref(&HOST_WIDGET_DATA).cast(),
         id if id == crate::sys::ids::OSCAIRN_EXT_UI_CHANNEL => std::ptr::from_ref(&HOST_UI_CHANNEL).cast(),
@@ -390,6 +411,11 @@ impl Harness {
             }
         }
         self.asked.rescan.swap(0, Relaxed)
+    }
+
+    /// How many times the plugin said its floating editor's window was closed (`clap_host_gui.closed`).
+    pub fn gui_closed(&self) -> u32 {
+        self.asked.gui_closed.load(std::sync::atomic::Ordering::Relaxed)
     }
 
     /// How many messages the plugin wrote on its UI channels (`oscairn.ui-channel`), and the last one: its channel and its

@@ -72,7 +72,7 @@ impl Drop for Recorder {
 
 struct Side;
 impl MainThread for Side {
-    fn editor(&self, floating: bool) -> Option<Box<dyn Editor>> {
+    fn editor(&self, floating: bool, _: oscairn_plugin::gui::Controls) -> Option<Box<dyn Editor>> {
         MADE.fetch_add(1, SeqCst);
         // A floating editor reports a size out of bounds, as a buggy one might.
         Some(Box::new(Recorder { size: if floating { (0, u32::MAX) } else { (800, 600) }, floating }))

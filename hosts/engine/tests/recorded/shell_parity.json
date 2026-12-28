@@ -159,6 +159,11 @@
    },
    "sampleRate": 48000,
    "silentBlocks": 0,
+   "uiChannels": {
+    "delivered": 0,
+    "dropped": 0,
+    "written": 0
+   },
    "workers": [
     {
      "allowance": 1333.333,

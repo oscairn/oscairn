@@ -22,7 +22,7 @@ use oscairn_plugin::{
 };
 use std::cell::RefCell;
 use std::sync::Arc;
-use std::ffi::{c_char, c_int, c_uint, CStr};
+use std::ffi::{c_char, CStr};
 
 const CONTEXTS: usize = 8;
 const VOICES: usize = 128;
@@ -35,7 +35,6 @@ const PRESSURE_CUTOFF: f64 = 6000.0;
 
 extern "C" {
     fn strtod(nptr: *const c_char, endptr: *mut *mut c_char) -> f64;
-    fn sscanf(s: *const c_char, format: *const c_char, ...) -> c_int;
 }
 #[cfg(target_os = "macos")]
 extern "C" {
@@ -1983,13 +1982,25 @@ fn parse_text(param: &Param, text: &CStr) -> Option<f64> {
         // basic_synth.cpp paramsFromText: sscanf(text, "Bus %u%n", &bus, &used) with nothing
         // after the name and a bus in 1..=8; the format's space matches any run of whitespace
         // (including none) and %u takes leading whitespace and a sign.
-        let mut bus: c_uint = 0;
-        let mut used: c_int = 0;
-        // SAFETY: text is a live NUL-terminated C string, the format is a valid C string, and
-        // bus/used are valid out pointers for %u and %n.
-        let matched = unsafe { sscanf(text.as_ptr(), c"Bus %u%n".as_ptr(), &mut bus, &mut used) };
-        if matched == 1 && used >= 0 && used as usize == bytes.len() && (1..=8).contains(&bus) {
-            return Some(f64::from(bus));
+        if let Some(mut rest) = bytes.strip_prefix(b"Bus") {
+            while rest.first().is_some_and(|b| matches!(b, b' ' | b'\t' | b'\n' | b'\r' | 0x0b | 0x0c)) {
+                rest = &rest[1..];
+            }
+            let neg = match rest.first() {
+                Some(b'+') => { rest = &rest[1..]; false }
+                Some(b'-') => { rest = &rest[1..]; true }
+                _ => false,
+            };
+            if !rest.is_empty() && rest.iter().all(|b| b.is_ascii_digit()) {
+                let mut v: u32 = 0;
+                for &d in rest {
+                    v = v.wrapping_mul(10).wrapping_add(u32::from(d - b'0'));
+                }
+                let bus = if neg { v.wrapping_neg() } else { v };
+                if (1..=8).contains(&bus) {
+                    return Some(f64::from(bus));
+                }
+            }
         }
     }
     // basic_synth.cpp paramsFromText: strtod, then optional spaces before the exact unit (or the end).

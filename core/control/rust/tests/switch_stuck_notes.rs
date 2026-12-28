@@ -96,3 +96,54 @@ fn a_pad_held_through_fast_switches_ends_its_note_when_let_go() -> Res {
     }
     Ok(())
 }
+
+/// The same plugin in every Performance, so each switch prepares its sounds beside the playing ones (take_notes, ring_out and,
+/// from the second switch, choke_retiring): keys held through the switches, or let go and others pressed between them, end
+/// when let go.
+#[test]
+fn keys_held_through_fast_same_plugin_switches_end_when_let_go() -> Res {
+    let Some([synth]) = fixtures(["OSCAIRN_TEST_PLUGIN"]) else { return Ok(()) };
+    let home = Home::new("switch-stuck-beside")?;
+    std::env::set_var("OSCAIRN_LOAD_GUARD", "off");
+    for (name, worker, hosts) in placements() {
+        place(&worker, hosts);
+        let a = performance(&home, &format!("a-{name}"), &synth, 0)?;
+        let b = performance(&home, &format!("b-{name}"), &synth, 1)?;
+        let c = performance(&home, &format!("c-{name}"), &synth, 2)?;
+        for (route, files) in [("A -> B", vec![&b]), ("A -> B -> C", vec![&b, &c]), ("A -> B -> A", vec![&b, &a]), ("A -> B -> C -> A", vec![&b, &c, &a])] {
+            for (pedal, gapless, between) in [(false, false, false), (true, false, false), (false, true, false), (false, false, true), (true, false, true)] {
+                let what = format!("{name}, {route}, pedal {pedal}, no block between {gapless}, keys moved between {between}");
+                let mut s = session(FRAMES)?;
+                s.load_performance(&a, false)?;
+                blocks(&mut s, FRAMES, 10)?;
+                if pedal {
+                    s.controller(64, 127, 0)?;
+                }
+                s.note(true, 60, 0.8, 0)?;
+                s.note(true, 64, 0.8, 0)?;
+                blocks(&mut s, FRAMES, 4)?;
+                for (i, f) in files.iter().enumerate() {
+                    s.load_performance(f, false)?;
+                    if !gapless || i + 1 == files.len() {
+                        blocks(&mut s, FRAMES, 2)?;
+                    }
+                    if between {
+                        // a key let go and another pressed between the switches, as a player does
+                        s.note(false, 60 + 4 * i as i32, 0.0, 0)?;
+                        s.note(true, 67 + i as i32, 0.8, 0)?;
+                        blocks(&mut s, FRAMES, 2)?;
+                    }
+                }
+                for k in 55..80 {
+                    s.note(false, k, 0.0, 0)?;
+                }
+                if pedal {
+                    blocks(&mut s, FRAMES, 4)?;
+                    s.controller(64, 0, 0)?;
+                }
+                assert!(rings_out(&mut s, 20)?, "{what}: the keys' notes end when they are let go (still leaving: {:?})", s.leaving());
+            }
+        }
+    }
+    Ok(())
+}

@@ -669,8 +669,7 @@ impl Session {
         }
         self.patch_controls(&from.macros, &to.macros);
         if from.pads != to.pads {
-            self.pads = to.pads;
-            self.held_pads = [super::HeldPad::default(); super::PADS];
+            self.pads = to.pads; // held pads keep the notes they started (issue 959), as with set_pad_map
         }
         if from.master != to.master {
             (self.master_level, self.master_pan) = to.master;

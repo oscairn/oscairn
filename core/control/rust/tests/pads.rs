@@ -218,3 +218,32 @@ fn a_pad_map_round_trips_a_performance() -> Res {
     assert!(*t.pad_map() == map, "the pad map round-trips through a Performance");
     Ok(())
 }
+
+// Issue 959: an undo that puts back another pad map does not forget a held pad, so its release still ends its note.
+#[test]
+fn a_pad_held_through_an_undo_of_the_pad_map_ends_its_note() -> Res {
+    let Some([synth]) = fixtures(["OSCAIRN_TEST_PLUGIN"]) else { return Ok(()) };
+    let _home = Home::new("pads-undo")?;
+    place("", 0);
+    let mut s = session(FRAMES128)?;
+    let n = s.add("synth", &synth, "")?;
+    s.connect_notes(GRAPH_INPUT, n)?;
+    s.connect_audio(n, GRAPH_OUTPUT)?;
+    s.commit()?;
+    s.record_edits();
+    let mut map = PadMap::default();
+    map.banks[0][0].note = 60;
+    s.set_pad_map(map)?;
+    s.record_edits();
+    s.pad(0, true, 0.8, 0)?;
+    assert!(run(&mut s, &[])?.iter().chain(&run(&mut s, &[])?).any(|v| v.abs() > 1e-3), "the pad sounds");
+    assert!(s.undo()?, "the pad map's change undone");
+    assert!(*s.pad_map() != map, "the undo put the last pad map back");
+    s.pad(0, false, 0.0, 0)?;
+    let mut last = Vec::new();
+    for _ in 0..48000 / FRAMES128 {
+        last = run(&mut s, &[])?;
+    }
+    assert!(last.iter().all(|v| v.abs() < 1e-5), "the pad's release ended its note");
+    Ok(())
+}

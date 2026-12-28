@@ -320,6 +320,7 @@ struct Exchange {
     pause_inside: AtomicBool, // audio thread is currently inside GraphAudio::process
     voice_budget: AtomicU32,  // Graph::setVoiceBudget's microseconds (f32 bits): RFC 0018's budget, -1 RFC 0045's load guard
     drops: AtomicU64,         // Graph::eventDrops_: events lost past a plugin's block or the MIDI out, counted by the audio thread
+    output_peaks: [AtomicU32; 16], // the graph output channels' peaks, written by the audio thread, read by take_output_peaks
 }
 impl Exchange {
     fn pop(&self) -> Option<Box<Plan>> {
@@ -507,6 +508,7 @@ impl Graph {
             pause_inside: AtomicBool::new(false),
             voice_budget: AtomicU32::new(0f32.to_bits()),
             drops: AtomicU64::new(0),
+            output_peaks: std::array::from_fn(|_| AtomicU32::new(0)),
         });
         let worker_budget_us =
             env("OSCAIRN_WORKER_BUDGET_US").and_then(|us| us.parse::<i64>().ok()).filter(|&us| us > 0 && us <= 60_000_000).map_or(0.0, |us| us as f32); // workerAllowance at 1 frame and 1 MHz: 0.5 us unless overridden, which is under 1
@@ -641,7 +643,10 @@ impl Graph {
         let Some(hosted) = self.hosts.get(&id) else { return [0.0; 16] };
         hosted.peaks.each_ref().map(|peak| f32::from_bits(peak.swap(0, Relaxed)))
     }
-
+    /// The graph output channels' peaks since the last read, for the master meter.
+    pub fn take_output_peaks(&self) -> [f32; 16] {
+        std::array::from_fn(|i| self.exchange.output_peaks.get(i).map(|p| f32::from_bits(p.swap(0, Relaxed))).unwrap_or(0.0))
+    }
 
     pub fn nodes(&self) -> impl Iterator<Item = (u32, &Hosted)> {
         self.hosts.iter().map(|(id, h)| (*id, h))
@@ -2639,6 +2644,16 @@ impl GraphAudio {
         };
         // SAFETY: the plan playing, this thread's; the block's arrays and the calls' context alive for the call.
         let ok = unsafe { crate::rust_core_run_block((*self.current).run, &block, &plugins) };
+        // Output peaks: each channel's largest magnitude this block, for the master meter.
+        for (i, &o) in outputs.iter().enumerate().take(self.output_channels as usize) {
+            if let Some(p) = self.exchange.output_peaks.get(i) {
+                // SAFETY: the caller's output channel, `frames` long.
+                let m = unsafe { std::slice::from_raw_parts(o, frames as usize) }
+                    .iter()
+                    .fold(0u32, |m, x| m.max(x.to_bits() & 0x7fff_ffff));
+                p.store(m, Relaxed);
+            }
+        }
         // Each gain a lane moves, where it left it: the next block starts there, and a route edit freezes it.
         let (mut index, mut gain) = (0, 0f32);
         loop {
@@ -2852,6 +2867,26 @@ mod tests {
         }
         r.graph.ramp_live_gain(1, 1.0, 0.0, 512);
         assert_eq!(r.run().0, 1.0);
+        Ok(())
+    }
+
+    #[test]
+    fn output_peaks_are_zero_on_a_silent_block() -> Result<(), String> {
+        let mut r = Rig::new()?;
+        r.run();
+        let peaks = r.graph.take_output_peaks();
+        assert_eq!(peaks[0], 0.0);
+        assert_eq!(peaks[1], 0.0);
+        Ok(())
+    }
+
+    #[test]
+    fn output_peaks_reset_after_read() -> Result<(), String> {
+        let mut r = Rig::new()?;
+        r.run();
+        let _ = r.graph.take_output_peaks();
+        let peaks = r.graph.take_output_peaks();
+        assert_eq!(peaks[0], 0.0, "peaks reset after read");
         Ok(())
     }
 }

@@ -218,6 +218,8 @@ pub struct Screen {
     scene: u64,
     parts: Vec<Part>,
     master: Option<(f64, f64)>, // level, pan
+    master_peaks: (f32, f32),
+    master_channels: i32,
     scene_cursor: Cursor,       // pane 0
     part_cursor: Cursor,        // pane 1, a view of the parts at a time
     /// Pane 1's cursor is on the master, after the last part; once pressed the dial changes its level.
@@ -293,6 +295,8 @@ impl Screen {
             scene: 0,
             parts: vec![],
             master: None,
+            master_peaks: (0., 0.),
+            master_channels: 0,
             scene_cursor: Cursor::new(0, SCENES),
             part_cursor: Cursor::new(0, 1),
             master_cursor: false,
@@ -524,6 +528,16 @@ impl Screen {
             p.channels = channels.len().clamp(1, 2) as i32;
             p.peaks = (meter(a), meter(b));
         }
+        if let Some(master) = result.get("master") {
+            let channels: Vec<f64> = master["channels"].as_array().map(|c| c.iter().filter_map(Value::as_f64).collect()).unwrap_or_default();
+            let (a, b) = match channels.as_slice() {
+                [] => (0., 0.),
+                [a] => (*a, 0.),
+                [a, rest @ ..] => (*a, rest.iter().copied().fold(0., f64::max)),
+            };
+            self.master_channels = channels.len().clamp(1, 2) as i32;
+            self.master_peaks = (meter(a), meter(b));
+        }
         self.show();
     }
 
@@ -671,7 +685,7 @@ impl Screen {
         let master = self.master.filter(|_| !self.parts.is_empty());
         state.set_has_master(master.is_some());
         if let Some((level, _)) = master {
-            state.set_master(StripData { name: "Master".into(), detail: "Performance".into(), fraction: fraction(level, 2.), cursor: self.master_cursor, editing: self.master_editing, ..Default::default() });
+            state.set_master(StripData { name: "Master".into(), detail: "Performance".into(), fraction: fraction(level, 2.), cursor: self.master_cursor, editing: self.master_editing, channels: self.master_channels, peak_a: self.master_peaks.0, peak_b: self.master_peaks.1, ..Default::default() });
         }
         state.set_can_step(self.follow);
         // Said only when some parts are out of view: the strips already show how many there are.

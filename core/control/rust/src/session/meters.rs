@@ -9,6 +9,7 @@ use std::sync::{Mutex, PoisonError};
 pub struct MeterShared {
     pub meters: Mutex<BTreeMap<u32, Vec<f64>>>,
     pub wire_meters: Mutex<BTreeMap<u32, Vec<f64>>>,
+    pub master: Mutex<Vec<f64>>,
 }
 pub struct PartMeter {
     pub part: u32,
@@ -20,6 +21,11 @@ pub struct PartMeter {
 
 pub struct WireMeter {
     pub wire: u32,
+    pub peak: f64,
+    pub channels: Vec<f64>,
+}
+
+pub struct MasterMeter {
     pub peak: f64,
     pub channels: Vec<f64>,
 }
@@ -135,6 +141,14 @@ impl Session {
         }
         *meters = parts;
         *wire_meters = wires;
+        let raw = self.graph.take_output_peaks();
+        let n = self.graph.output_channels().min(16) as usize;
+        let mut master_channels: Vec<f64> = raw[..n].iter().map(|&p| f64::from(p)).collect();
+        let mut master_lock = self.shared.meter_state.master.lock().unwrap_or_else(PoisonError::into_inner);
+        for (bar, was) in master_channels.iter_mut().zip(master_lock.iter()) {
+            *bar = max(*bar, was * 0.99);
+        }
+        *master_lock = master_channels;
     }
 
     /// Session::partMeters: the held part peaks, with the note costs of all the part's plugins.
@@ -162,5 +176,12 @@ impl Session {
     pub fn wire_meters(&self) -> Vec<WireMeter> {
         let meters = self.shared.meter_state.wire_meters.lock().unwrap_or_else(PoisonError::into_inner);
         meters.iter().map(|(&wire, channels)| WireMeter { wire, peak: meter_peak(channels), channels: channels.clone() }).collect()
+    }
+
+    /// The master output's held peaks, if any output channels are configured.
+    pub fn master_meter(&self) -> Option<MasterMeter> {
+        let channels = self.shared.meter_state.master.lock().unwrap_or_else(PoisonError::into_inner);
+        if channels.is_empty() { return None; }
+        Some(MasterMeter { peak: meter_peak(&channels), channels: channels.clone() })
     }
 }

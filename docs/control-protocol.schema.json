@@ -13531,6 +13531,30 @@
             ],
             "additionalProperties": false
           }
+        },
+        "master": {
+          "type": "object",
+          "description": "The post-master output peak, after master level and pan",
+          "properties": {
+            "peak": {
+              "type": "number",
+              "minimum": 0
+            },
+            "channels": {
+              "type": "array",
+              "description": "One value per output channel, after master level and pan",
+              "maxItems": 16,
+              "items": {
+                "type": "number",
+                "minimum": 0
+              }
+            }
+          },
+          "required": [
+            "peak",
+            "channels"
+          ],
+          "additionalProperties": false
         }
       },
       "required": [

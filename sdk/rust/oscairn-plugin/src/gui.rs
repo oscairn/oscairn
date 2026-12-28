@@ -137,9 +137,16 @@ pub(crate) fn fit(hints: Hints, now: (u32, u32), want: (u32, u32)) -> (u32, u32)
     let mut w = if h.horizontal { want.0 } else { now.0 }.clamp(h.min.0, h.max.0);
     let mut ht = if h.vertical { want.1 } else { now.1 }.clamp(h.min.1, h.max.1);
     if let Some((aw, ah)) = h.aspect {
-        let scale = |v: u32, num: u32, den: u32| (u64::from(v) * u64::from(num) / u64::from(den)).min(u64::from(MAX_SIDE)) as u32;
-        ht = scale(w, ah, aw).clamp(h.min.1, h.max.1);
-        w = scale(ht, aw, ah).clamp(h.min.0, h.max.0); // the width again if the height hit a bound
+        let scale = |v: u32, num: u32, den: u32| {
+            ((u64::from(v) * u64::from(num) + u64::from(den) / 2) / u64::from(den)).min(u64::from(MAX_SIDE)) as u32
+        };
+        let raw_ht = scale(w, ah, aw);
+        ht = raw_ht.clamp(h.min.1, h.max.1);
+        if ht != raw_ht {
+            // Recompute width only when height hit a bound, then re-derive height so fit() is idempotent.
+            w = scale(ht, aw, ah).clamp(h.min.0, h.max.0);
+            ht = scale(w, ah, aw).clamp(h.min.1, h.max.1);
+        }
     }
     (w, ht)
 }
@@ -158,6 +165,12 @@ mod tests {
         assert_eq!(fit(Hints { aspect: Some((2, 1)), ..FREE }, (400, 200), (800, 900)), (800, 400));
         // The height reaches its max first: the width follows it back.
         assert_eq!(fit(Hints { aspect: Some((1, 1)), ..FREE }, (400, 400), (1500, 1500)), (1000, 1000));
+        // Non-exact aspect ratios (16:9) stay idempotent so gui_set_size accepts what gui_adjust_size returned.
+        let wide = Hints { aspect: Some((16, 9)), min: (400, 225), max: (1600, 500), ..FREE };
+        for want in [(1000, 562), (1200, 700), (640, 360), (401, 226)] {
+            let adjusted = fit(wide, (800, 450), want);
+            assert_eq!(fit(wide, (800, 450), adjusted), adjusted, "fit not idempotent for {want:?} -> {adjusted:?}");
+        }
     }
 
     #[test]

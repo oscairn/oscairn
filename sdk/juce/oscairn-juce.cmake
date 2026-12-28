@@ -1,0 +1,27 @@
+# oscairn-juce for a JUCE plugin's CLAP: include() this file, and after clap_juce_extensions_plugin(TARGET <target> ...)
+# call oscairn_juce_clap(<target>). The plugin's code stays as it is.
+set(OSCAIRN_JUCE_DIR "${CMAKE_CURRENT_LIST_DIR}")
+
+function(oscairn_juce_clap target)
+    string(REPLACE " " "_" clap "${target}_CLAP") # clap_juce_extensions_plugin's name for the CLAP target
+    if(NOT TARGET ${clap})
+        message(FATAL_ERROR "oscairn_juce_clap: no target ${clap}; call clap_juce_extensions_plugin(TARGET ${target} ...) first")
+    endif()
+    if(NOT OSCAIRN_CLAP_INCLUDE_DIR)
+        message(FATAL_ERROR "oscairn_juce_clap: set OSCAIRN_CLAP_INCLUDE_DIR to oscairn-clap's include folder (the one with oscairn-clap/ui.h)")
+    endif()
+    # The wrapper's entry becomes oscairn_juce_inner_entry, which entry.cpp's clap_entry wraps.
+    get_target_property(sources ${clap} SOURCES)
+    set(renamed FALSE)
+    foreach(source IN LISTS sources)
+        if(source MATCHES "clap-juce-wrapper\\.cpp$")
+            set_property(SOURCE "${source}" TARGET_DIRECTORY ${clap} APPEND PROPERTY COMPILE_DEFINITIONS clap_entry=oscairn_juce_inner_entry)
+            set(renamed TRUE)
+        endif()
+    endforeach()
+    if(NOT renamed)
+        message(FATAL_ERROR "oscairn_juce_clap: ${clap} has no clap-juce-wrapper.cpp")
+    endif()
+    target_sources(${clap} PRIVATE "${OSCAIRN_JUCE_DIR}/src/entry.cpp")
+    target_include_directories(${clap} PRIVATE "${OSCAIRN_JUCE_DIR}/include" "${OSCAIRN_CLAP_INCLUDE_DIR}")
+endfunction()

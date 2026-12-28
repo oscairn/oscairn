@@ -1985,6 +1985,40 @@ page:
 Not in the crate yet (issue 403): the parameter table as a derive macro, a template repository, and the C++ Engine's
 ready-made note handling. A host extension without a method is reached through `Host::as_ptr` and `oscairn_plugin::sys`.
 
+## JUCE plugins
+
+A JUCE plugin becomes a CLAP through [clap-juce-extensions](https://github.com/free-audio/clap-juce-extensions). It keeps
+its own window on the desktop, and on a device it gets the generated editor: the wrapper turns the
+`AudioProcessorParameterGroup` tree into module paths (so groups become pages and tabs), and value texts come from the
+parameters' `getText`. `sdk/juce` ([RFC 0048](rfcs/0048-plugin-sdk.md#4-the-sdk), MIT) adds `oscairn.ui` hints from the
+same parameters, without a change to the plugin's code. In the plugin's CMakeLists.txt, after
+`clap_juce_extensions_plugin(TARGET MySynth ...)`:
+
+```cmake
+set(OSCAIRN_CLAP_INCLUDE_DIR path/to/oscairn-clap/include) # the folder with oscairn-clap/ui.h
+include(path/to/oscairn/sdk/juce/oscairn-juce.cmake)
+oscairn_juce_clap(MySynth)
+```
+
+What it fills in:
+
+- an `AudioParameterBool` is a switch;
+- an `AudioParameterChoice` is a list, where the CLAP range is the choices' indexes: build with
+  `CLAP_USE_JUCE_PARAMETER_RANGES DISCRETE` (or `ALL`). With the wrapper's default (`OFF`) a choice is 0 to 1 in CLAP, and
+  gets no list;
+- parameters in one module whose names carry one envelope stage word each (`Delay`, `Attack` or `Atk`, `Hold`, `Decay` or
+  `Dec`, `Sustain` or `Sus`, `Release` or `Rel`), the rest of their names the same (`Amp Attack`, `Amp Release`), are one
+  envelope view and one group, when there is an attack and a release and no stage twice;
+- when every time of such an envelope has a label of `s` or `ms` (`getLabel`), the view's stages are drawn by time,
+  through the parameter's `NormalisableRange`.
+
+Roles, priorities and value icons are left to the host's guesses from names and value texts, as for any plugin without
+hints. A plugin that wants more (its own pages, roles, an FM view) implements `oscairn.ui` itself. The adapter reads the
+JUCE parameters through each param info's cookie, the wrapper's `JUCEParameterVariant`, and takes the plugin's
+`get_extension`, `activate` (hints are read again at each activation) and `destroy`; `get_extension` takes no lock and
+allocates nothing. Its tests (ctest's `oscairn-juce`) run on stand-ins for JUCE's classes, so Oscairn's CI downloads no
+JUCE; a build against real JUCE is not yet tested.
+
 ## Testing
 
 Copy the reference plugins' tests in `core/engine/tests/` and `plugins/`: deterministic

@@ -15,7 +15,11 @@ Bitwig. Oscairn is not affiliated with or endorsed by any of them.
 
 Checked when built and tested; the sections below say how. The device shell's Wayland compositor is #390, under #158.
 
-- [ ] 1. Rust UI: Open plugin window on the Part page and in Routing (desktop) (#391)
+- [x] 1. Rust UI: Open plugin window on the Part page and in Routing (desktop) (#391). A chain box's actions and its
+  Routing panel offer it when `window.info` says the plugin has a window, and send `window.show` (`ui/src/chain.rs`,
+  `ui/src/routing.rs`; tests in `ui/src/tests/chain.rs`, `pages.rs` and `routing.rs`); never on a device. Checked on
+  macOS (2026-12-28): Odin2 (JUCE) opened, closed and opened again by `window.show` on a running engine playing to the
+  built-in output, its worker not restarted and no underruns, deadline misses or late blocks.
 - [ ] 2. SDK template in C++: plugin class, parameters and hints declared once, state, generated editors, CI (#392)
 - [ ] 2a. Layout files: a plugin's screen as versioned data, validated at install, rendered by the Rust UI, no code (#427)
 - [ ] 3. UI modes in the package manifest, and the host's choice between the plugin's UI and the generated one (#393)
@@ -53,7 +57,7 @@ What exists:
 
 - **Desktop:** a plugin with CLAP GUI gets a window from its worker ([plugin
   windows](../plugin-porting.md#the-plugins-window)). It works, and it is the only place a
-  custom UI shows. The Rust UI has no **Open plugin window** button yet.
+  custom UI shows. The Rust UI opens it with **Open plugin window** (step 1).
 - **Devices never show plugin windows.** They draw editors from parameters and `oscairn.ui`
   hints and views ([`ui.h`](../../core/clap-ext/include/oscairn-clap/ui.h)). That is right for
   most plugins, and wrong for one whose identity is its screen.

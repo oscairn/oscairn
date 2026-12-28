@@ -1629,7 +1629,10 @@ impl Session {
                         .collect();
                     if let Some(&id) = order.get(index) {
                         if let Some(p) = self.parts.iter().find(|p| p.id == id) {
-                            let _ = self.play_part_level(id, p.level, !p.mute);
+                            let (level, mute) = (p.level, !p.mute);
+                            if self.play_part_level(id, level, mute).is_ok() {
+                                self.write_live_gains();
+                            }
                             return true;
                         }
                     }

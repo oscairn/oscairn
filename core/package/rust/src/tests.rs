@@ -130,6 +130,7 @@ fn valid(t: &Path, big: bool, signed: bool) -> PathBuf {
         license: "AGPL-3.0-or-later".into(),
         source_url: "https://example.com/test".into(),
         source_revision: "v1.2.0".into(),
+        requires_oscairn: None,
         dependencies: Vec::new(),
         models_for: None,
         plugins: vec![Plugin {
@@ -1202,6 +1203,7 @@ fn app_package_as(t: &Path, id: &str, says: (&str, &str)) -> PathBuf {
         license: "MIT".into(),
         source_url: String::new(),
         source_revision: String::new(),
+        requires_oscairn: None,
         dependencies: Vec::new(),
         models_for: None,
         plugins: Vec::new(),
@@ -1428,6 +1430,7 @@ fn models_for_manifest_rules_and_item_limits() {
         license: "CC0-1.0".into(),
         source_url: String::new(),
         source_revision: String::new(),
+        requires_oscairn: None,
         dependencies: Vec::new(),
         models_for: Some(ModelsFor { id: "org.oscairn.organ".into(), version: "1.2.0".into() }),
         plugins: Vec::new(),
@@ -1699,4 +1702,100 @@ fn changed_update_bytes_never_panic_and_never_change_what_is_accepted() {
             assert!(!p.files.is_empty() && p.files.iter().map(|f| f.size).sum::<u64>() <= update::MAX_SIZE);
         }
     }
+}
+
+/// #976: `requiresOscairn` and a dependency's `maxVersion` are written, read back, optional, and refused when not
+/// x.y.z, upside down or carrying a field the format does not have.
+#[test]
+fn version_bounds_round_trip_and_hostile_ones_are_refused() {
+    use crate::manifest::{Dependency, OscairnRange};
+    let t = Temp::new();
+    let src = t.0.join("src");
+    put(&src, "Sounds/Init/sound.json", b"{}");
+    let mut lib = part(Kind::Library);
+    (lib.id, lib.version, lib.name) = ("org.example.bounds".into(), "1.0.0".into(), "Bounds".into());
+    lib.items.push(item("sound", "init", "Sounds/Init"));
+    let range = OscairnRange { min: "0.2.0".into(), max: "1.4.10".into() };
+    let dep = Dependency { id: "org.example.dep".into(), version: "1.0.0".into(), max_version: "1.9.0".into(), repository: String::new() };
+    let m = Manifest {
+        id: "org.example.bounds".into(),
+        name: "Bounds".into(),
+        release: "1.0.0".into(),
+        license: String::new(),
+        source_url: String::new(),
+        source_revision: String::new(),
+        requires_oscairn: Some(range.clone()),
+        dependencies: vec![dep.clone()],
+        models_for: None,
+        plugins: Vec::new(),
+        parts: vec![lib],
+    };
+    let raw = write(&t.0.join("bounds.olib"), &m, &[src], None).unwrap();
+    let parsed = Manifest::parse(&raw).unwrap();
+    assert_eq!(parsed.requires_oscairn, Some(range));
+    assert_eq!(parsed.dependencies, vec![dep]);
+    let text = String::from_utf8(raw.clone()).unwrap();
+    assert!(text.contains(r#""requiresOscairn":{"min":"0.2.0","max":"1.4.10"}"#) && text.contains(r#""maxVersion":"1.9.0""#), "{text}");
+
+    let base: Value = serde_json::from_slice(&raw).unwrap();
+    let edited = |f: &dyn Fn(&mut Value)| {
+        let mut v = base.clone();
+        f(&mut v);
+        Manifest::parse(v.to_string().as_bytes())
+    };
+    // Backward compatible: neither field, or a dependency with a version that is not x.y.z and no max.
+    let old = edited(&|v| {
+        v.as_object_mut().unwrap().remove("requiresOscairn");
+        v["dependencies"]["packages"][0] = json!({"id": "org.example.dep", "version": "2-beta"});
+    })
+    .unwrap();
+    assert_eq!(old.requires_oscairn, None);
+    assert_eq!(old.dependencies[0].max_version, "");
+    let open = edited(&|v| v["requiresOscairn"] = json!({"min": "1.0.0"})).unwrap();
+    assert_eq!(open.requires_oscairn, Some(OscairnRange { min: "1.0.0".into(), max: String::new() }));
+    let same = edited(&|v| v["requiresOscairn"] = json!({"min": "1.0.0", "max": "1.0.0"})).unwrap();
+    assert!(same.requires_oscairn.is_some());
+
+    for (bad, needle) in [
+        (json!({"min": "2.0.0", "max": "1.9.9"}), "max is older than its min"),
+        (json!({"min": "1.0.10", "max": "1.0.9"}), "max is older than its min"),
+        (json!({"max": "1.0.0"}), "min"),
+        (json!({"min": "1.0"}), "are versions x.y.z"),
+        (json!({"min": "1.0.0.0"}), "are versions x.y.z"),
+        (json!({"min": "01.0.0"}), "are versions x.y.z"),
+        (json!({"min": "1.0.0-beta"}), "are versions x.y.z"),
+        (json!({"min": "1.0.0", "max": ""}), "are versions x.y.z"),
+        (json!({"min": "1.0.0\u{0}"}), "are versions x.y.z"),
+        (json!({"min": "1.0.\u{202e}0"}), "are versions x.y.z"),
+        (json!({"min": "1234567890.0.0"}), "are versions x.y.z"),
+        (json!({"min": "1.0.0", "other": 1}), "field the format does not have"),
+        (json!("1.0.0"), ""),
+        (json!({"min": 1}), ""),
+    ] {
+        let err = edited(&|v| v["requiresOscairn"] = bad.clone()).unwrap_err().to_string();
+        assert!(err.contains(needle), "{bad}: expected {needle:?} in {err:?}");
+    }
+    for (bad, needle) in [
+        (json!({"id": "org.example.dep", "version": "2.0.0", "maxVersion": "1.0.0"}), "the least first"),
+        (json!({"id": "org.example.dep", "version": "1.0", "maxVersion": "2.0.0"}), "not x.y.z"),
+        (json!({"id": "org.example.dep", "version": "1.0.0", "maxVersion": "2.0.x"}), "not x.y.z"),
+        (json!({"id": "org.example.dep", "version": "1.0.0", "maxVersion": ""}), "not x.y.z"),
+        (json!({"id": "org.example.dep", "version": "1.0.0", "maxVersion": 2}), ""),
+        (json!({"id": "org.example.dep", "version": "1.0.0", "minVersion": "1.0.0"}), "field the format does not have"),
+    ] {
+        let err = edited(&|v| v["dependencies"]["packages"][0] = bad.clone()).unwrap_err().to_string();
+        assert!(err.contains(needle), "{bad}: expected {needle:?} in {err:?}");
+    }
+}
+
+/// #976: the range's refusal names which end the running Oscairn is past.
+#[test]
+fn an_oscairn_range_refuses_a_host_outside_it() {
+    let r = crate::manifest::OscairnRange { min: "0.3.0".into(), max: "0.9.0".into() };
+    assert_eq!(r.refusal("0.2.9").as_deref(), Some("it requires Oscairn 0.3.0 or newer; update Oscairn first"));
+    assert_eq!(r.refusal("0.10.0").as_deref(), Some("it was made for Oscairn up to 0.9.0; this Oscairn is 0.10.0"));
+    assert_eq!(r.refusal("0.3.0"), None);
+    assert_eq!(r.refusal("0.9.0"), None);
+    let open = crate::manifest::OscairnRange { min: "0.3.0".into(), max: String::new() };
+    assert_eq!(open.refusal("99.0.0"), None);
 }

@@ -115,6 +115,7 @@ are `build`, `assets`, `library`, `licenses` and `app`; a plugin package uses th
 | Example Sounds and Performances | `library`, optional: the user may leave it out | `--library ... --optional` | `examples` |
 | Files the plugin reads that are not items | `assets`, required | `--assets <id> <version> <name> <folder>` | `assets` |
 | License texts and notices | `licenses` | `--license-file <file>` | `licenseFiles` |
+| The Oscairn versions it installs on (#976): older than `min` or newer than `max` is refused at install | the manifest's `requiresOscairn` | `--requires-oscairn <min>[..<max>]` | not yet |
 
 The last column is for Oscairn's own plugins: a GitHub release carries `oscairn-release.json`
 ([its schemas](https://github.com/oscairn/packages/tree/main/schemas)), and

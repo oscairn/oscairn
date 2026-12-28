@@ -106,6 +106,12 @@ pub fn dotted_version(version: &str) -> bool {
     parts.len() <= 4 && parts.iter().all(|p| !p.is_empty() && p.len() <= 9 && p.bytes().all(|c| c.is_ascii_digit()))
 }
 
+/// A version x.y.z: three numbers of at most 9 digits, none with a leading zero (SemVer's core, no pre-release or build).
+pub fn semver(version: &str) -> bool {
+    let parts: Vec<&str> = version.split('.').collect();
+    parts.len() == 3 && parts.iter().all(|p| !p.is_empty() && p.len() <= 9 && p.bytes().all(|c| c.is_ascii_digit()) && (p.len() == 1 || !p.starts_with('0')))
+}
+
 /// Whether dotted version `a` is older than `b`, missing parts being 0; both checked dotted.
 pub fn older_dotted(a: &str, b: &str) -> bool {
     let numbers = |v: &str| -> Vec<u64> {

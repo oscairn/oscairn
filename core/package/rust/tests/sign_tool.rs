@@ -293,6 +293,11 @@ fn package_library_scans_items_under_items_type_id() {
         "MIT",
         "--models-for",
         "org.oscairn.va@0.16.0",
+        "--requires-oscairn",
+        "0.2.0..0.9.0",
+        "--package-dependency",
+        "org.oscairn.va",
+        "0.16.0..0.19.3",
         "--library",
         "org.oscairn.va.yamaha",
         "0.1.0",
@@ -312,6 +317,14 @@ fn package_library_scans_items_under_items_type_id() {
     assert_eq!(part.items[0].id, "a1b2c3d4e5f60718");
     assert_eq!(part.items[0].name, "Yamaha AN-X");
     assert_eq!(part.items[0].path, "Items/org.oscairn.va.model/Yamaha AN-X.omodel");
+    // #976: the host range and a dependency's newest version, as given.
+    let range = p.manifest.requires_oscairn.as_ref().unwrap();
+    assert_eq!((range.min.as_str(), range.max.as_str()), ("0.2.0", "0.9.0"));
+    let dep = &p.manifest.dependencies[0];
+    assert_eq!((dep.id.as_str(), dep.version.as_str(), dep.max_version.as_str()), ("org.oscairn.va", "0.16.0", "0.19.3"));
+    let upside_down = dir.0.join("upside-down.olib");
+    let (code, _, err) = sign(&["library-package", "--requires-oscairn", "0.9.0..0.2.0", path(&upside_down), "org.oscairn.va.yamaha", "Yamaha VA Models", path(&lib)]);
+    assert!(code != 0 && err.contains("max is older than its min"), "{code} {err}");
 }
 
 /// A 64-bit little-endian Mach-O bundle (arm64, MH_BUNDLE) with one LC_LOAD_DYLIB of `name`.

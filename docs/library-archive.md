@@ -449,6 +449,7 @@ and types packages alike, each by package ID and the least version:
 | `packages` | Absent, or a list of at most 256 entries, one per `id`, not the package's own; any kind (a plugin package's asset libraries may stay in `assets`, which a device treats the same way) |
 | `id` | The package's ID in its repository, as plain as a library's ID |
 | `version` | The least version that works, as plain as an asset library's version. The items' own plugin versions stay in their documents; this says which package brings them |
+| `maxVersion` | Optional, version 4 (#976): the newest version that works. With it, both it and `version` are `x.y.z` (three numbers, no leading zeros, no pre-release), `version` not past it. An install takes the newest the repository has within the two, and one installed past it does not count as present |
 | `repository` | Optional: where the package is published, with the shape and rules of `pluginRepositories`' `repository` (an `https://` address and the root key). Absent: the repositories the device knows, in `packages.repositories`' order |
 
 A reader refuses the archive, as for any malformed field, when an entry is not this shape, an ID is
@@ -768,7 +769,7 @@ may leave out what the repository holds.
 
 **The manifest** names the package (`id`, `name`, `release`: its own version, apart from its
 plugins'), its `license` and `source` as in version 3, `dependencies.packages` (each `{id, version,
-repository?}`), its `plugins` (each `{format, id, version, name}`, the RFC 0043 claim
+maxVersion?, repository?}`), `requiresOscairn` (below), its `plugins` (each `{format, id, version, name}`, the RFC 0043 claim
 `opensStateFrom` and `soundChanges` under version 3's rules, and `assets`, the asset libraries it
 needs, each `{id, version}`), and its `parts`. Every part has `kind`, `role` (`required`, or
 `optional` for a library part), `listing` (`{sha256, size}`, at most 64 MiB) and `installed` (the
@@ -781,6 +782,14 @@ bytes its files take, which must be the sum of its listing's sizes):
 | `library` | `id`, `version`, `name`, `license?` (its own, or none) and `source?` (its own, else the manifest's), `items`: each `{kind, id, name, path, signatures?}`, `path` being `<type folder>/<folder>` holding at least one of the part's files |
 | `licenses` | none |
 | `app` | `platform` (one of the five), `id`, `version` (plain, as part versions are), `name`, `sha256`, `signatures?`, `license?` and `source?` (its own, else the manifest's). One platform's build of an app ([RFC 0022](rfcs/0022-apps-and-requests.md#packaging)): the part's files are the app's folder, `app.json` at its root. `sha256` is the digest of the whole part as one folder (a folder bundle's `bundleDigest`: each file's path and SHA-256, one per line, in path order), which the reader computes from the listing and compares; each signature is over `oscairn-app-1\0` and the app's ID, version, platform and digest, each NUL-terminated (the platform signed as a plugin build's is: the digest says what the files are, not which platform they are for) |
+
+**Oscairn versions** (#976): `requiresOscairn`, optional, is `{min, max?}`, each `x.y.z` (three
+numbers of at most nine digits, no leading zeros, no pre-release or build), `max` not older than
+`min`. Absent: any Oscairn. An install (`library.install`, `packages.install`, and each package
+fetched as a dependency) is refused before anything is staged when this Oscairn is older than `min`
+("requires Oscairn x.y.z or newer; update Oscairn first") or newer than `max` ("was made for Oscairn
+up to x.y.z; this Oscairn is a.b.c"). `oscairn-sign` writes it with `--requires-oscairn
+<min>[..<max>]`, and a dependency's `maxVersion` with `--package-dependency <id> <least>..<max>`.
 
 A kind this reader does not know refuses the whole package, naming it. A
 field the format does not define is refused, as is a missing one or one of the wrong type; numbers

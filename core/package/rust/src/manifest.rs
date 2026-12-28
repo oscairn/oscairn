@@ -2,7 +2,7 @@
 //! The manifest, `library.json`, format `oscairn.package` version 4 (RFC 0050, "The manifest"):
 //! its fields and every rule on them that needs nothing but the manifest.
 use crate::json::{Obj, Value};
-use crate::rules::{copyleft, dotted_version, is_hidden_or_format, known_platform, license_ref, older_dotted, plain_id, plain_token, safe_path};
+use crate::rules::{copyleft, dotted_version, is_hidden_or_format, known_platform, license_ref, older_dotted, plain_id, plain_token, safe_path, semver};
 use crate::signing::{self, Signature};
 use crate::{is_sha256, refused, Result};
 use std::collections::BTreeSet;
@@ -23,8 +23,30 @@ const DEPTH: usize = 16;
 pub struct Dependency {
     pub id: String,
     pub version: String,
+    /// The newest version it works with (`maxVersion`, x.y.z); empty for any newer.
+    pub max_version: String,
     /// The repository it comes from, an https:// address; empty for the one installing.
     pub repository: String,
+}
+
+/// The Oscairn versions a package installs on (`requiresOscairn`), each x.y.z: `max` empty for any newer.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OscairnRange {
+    pub min: String,
+    pub max: String,
+}
+
+impl OscairnRange {
+    /// Why Oscairn `running` may not install it, or None.
+    pub fn refusal(&self, running: &str) -> Option<String> {
+        if older_dotted(running, &self.min) {
+            return Some(format!("it requires Oscairn {} or newer; update Oscairn first", self.min));
+        }
+        if !self.max.is_empty() && older_dotted(&self.max, running) {
+            return Some(format!("it was made for Oscairn up to {}; this Oscairn is {running}", self.max));
+        }
+        None
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -145,6 +167,8 @@ pub struct Manifest {
     pub license: String,
     pub source_url: String,
     pub source_revision: String,
+    /// The Oscairn versions it installs on; None for any.
+    pub requires_oscairn: Option<OscairnRange>,
     pub dependencies: Vec<Dependency>,
     /// Soft relation to the plugin package whose models this package carries (RFC 0052).
     pub models_for: Option<ModelsFor>,
@@ -163,7 +187,7 @@ impl Manifest {
             return Err(refused("the manifest is over 16 MiB"));
         }
         let v = crate::json::parse(bytes, DEPTH).map_err(|e| refused(format!("the manifest is not valid JSON: {e}")))?;
-        let d = Obj::new(&v, "the manifest", &["format", "version", "id", "name", "release", "license", "source", "dependencies", "modelsFor", "plugins", "parts"])?;
+        let d = Obj::new(&v, "the manifest", &["format", "version", "id", "name", "release", "license", "source", "requiresOscairn", "dependencies", "modelsFor", "plugins", "parts"])?;
         // The format first, so that another format's manifest is named as such, not as a missing field.
         if d.get("format") != Some(&Value::String("oscairn.package".into())) {
             if d.get("format") == Some(&Value::String("oscairn.library".into())) {
@@ -181,6 +205,7 @@ impl Manifest {
             license: d.opt_str("license")?.unwrap_or_default().to_owned(),
             source_url: String::new(),
             source_revision: String::new(),
+            requires_oscairn: None,
             dependencies: Vec::new(),
             models_for: None,
             plugins: Vec::new(),
@@ -197,15 +222,31 @@ impl Manifest {
         if let Some(source) = d.get("source").filter(|s| **s != Value::Null) {
             (m.source_url, m.source_revision) = source_of(source)?;
         }
+        if let Some(r) = d.get("requiresOscairn") {
+            let o = Obj::new(r, "requiresOscairn", &["min", "max"])?;
+            let range = OscairnRange { min: o.str("min")?.to_owned(), max: o.opt_str("max")?.unwrap_or_default().to_owned() };
+            if !semver(&range.min) || o.get("max").is_some() && !semver(&range.max) {
+                return Err(refused("requiresOscairn's min and max are versions x.y.z"));
+            }
+            if !range.max.is_empty() && older_dotted(&range.max, &range.min) {
+                return Err(refused("requiresOscairn's max is older than its min"));
+            }
+            m.requires_oscairn = Some(range);
+        }
         if let Some(deps) = d.get("dependencies") {
             let deps = Obj::new(deps, "its dependencies", &["packages"])?;
             for e in deps.opt_array("packages")? {
-                let o = Obj::new(e, "a package dependency", &["id", "version", "repository"])?;
+                let o = Obj::new(e, "a package dependency", &["id", "version", "maxVersion", "repository"])?;
                 let dep = Dependency {
                     id: o.str("id")?.to_owned(),
                     version: o.str("version")?.to_owned(),
+                    max_version: o.opt_str("maxVersion")?.unwrap_or_default().to_owned(),
                     repository: o.opt_str("repository")?.unwrap_or_default().to_owned(),
                 };
+                // A bound above needs both ends comparable: x.y.z, the least not past the newest.
+                if o.get("maxVersion").is_some() && (!semver(&dep.version) || !semver(&dep.max_version) || older_dotted(&dep.max_version, &dep.version)) {
+                    return Err(refused(format!("a package dependency's version and maxVersion are not x.y.z, the least first: {}", dep.id)));
+                }
                 let repository_ok = dep.repository.is_empty()
                     || (dep.repository.starts_with("https://") && dep.repository.len() <= 2048 && !dep.repository.bytes().any(|c| c <= b' ' || c == 127));
                 if !plain_id(&dep.id) || !plain_id(&dep.version) || !repository_ok || dep.id == m.id || m.dependencies.iter().any(|x| x.id == dep.id) {

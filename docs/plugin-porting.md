@@ -1170,11 +1170,11 @@ In the Rust SDK: `const UI_CHANNELS: &[UiChannel]`, `Host::ui_write` (or `ui_wri
 `render`, and `MainThread::ui_receive` for messages back. To test one, read it with `ui.read`, or in the SDK's test host
 with `Harness::ui_written`.
 
-**`ui.performance` and voice data.** A plugin that declares `VOICE_BUDGET` already reports its active voices through
-`voice_notes()` (see [Voice budget](#voice-budget)). Oscairn's host exposes those in the control protocol as
-`ui.performance`: the notes that sound, their loudness, and how much budget remains. A UI channel is for DSP-computed
-data the voice list does not carry (output level, spectral peaks, waveform scope): do not duplicate what `voice_notes()`
-already gives.
+**`ui.performance` and voice data.** Oscairn's host sends `ui.performance` to a plugin's UI: the notes played (on/off,
+key, velocity, channel), which keys the sustain pedal holds, the wheels (pitch bend, mod wheel), the pedals (sustain,
+sostenuto, soft, expression, foot), the logical controls assigned to the part, and transport state. The plugin declares
+which kinds it wants in `ui.json`'s `inputs` (see [Input](#input)). A UI channel is for DSP-computed data `ui.performance`
+does not carry (output level, spectral peaks, waveform scope).
 
 **In an exported CLAP.** A DAW host does not implement `oscairn.ui-channel/host`, so channels do not reach the UI there.
 A meter fed by a channel stays at zero, which is correct (it draws nothing) and stated in the UI module's runner
@@ -1433,7 +1433,7 @@ module). The pattern:
 1. **The plugin declares `GUI` and returns `gui::Module` as its editor.** `const GUI: gui::Gui = gui::Gui { embedded:
    false, floating: true }` tells the CLAP host that the plugin has a floating-only window. `main_thread()` returns an
    `Arc<dyn MainThread>` whose `editor()` builds a `gui::Module`: the UI module's program path
-   (`oscairn_plugin::plugin_path()?.join("my-ui")`) and the `gui::Controls` the host gave it. In Oscairn's host
+   (`oscairn_plugin::plugin_path()?.parent()?.join("my-ui")`) and the `gui::Controls` the host gave it. In Oscairn's host
    the UI module runs directly against the control protocol; in CLAP export the `gui::Module` runs it as a child process
    on `--stdio` and speaks a line wire protocol (`sdk/rust/oscairn-plugin/src/gui.rs`).
 
@@ -1450,7 +1450,7 @@ module). The pattern:
    ```json
    {
      "modules": [{"platforms": ["macos-arm64", "linux-x86_64"], "path": "{platform}/reactive-sine-ui"}],
-     "modes": [{"id": "desktop", "min": [800, 500], "preferred": [1024, 640], "focus_map": true}],
+     "modes": [{"id": "desktop", "min": [800, 500], "preferred": [1024, 640], "focusMap": true}],
      "prefer": "custom",
      "elements": "oscairn",
      "inputs": ["notes"]
@@ -1474,17 +1474,17 @@ fits the surface; when none fits, the generated editor shows with a calm line ("
 display."). A device has a fixed surface; a desktop window starts at `preferred` and is resizable when `responsive` is
 true.
 
-A mode's `focus_map` (default false) declares that the UI can be driven without touch: a focus order among the
-controls, with arrow keys and the dial stepping through them. Without a focus map the mode is shown only on
-touch-capable surfaces (the desktop, since it has a pointer; not a hardware screen without touch that relies on
-encoders). The focus map is in the UI module, not in `ui.json`.
+A mode's `focusMap` (default false) declares that the UI can be driven without touch: a focus order among the
+controls, with arrow keys and the dial stepping through them. Without a focus map the mode is still shown on hardware,
+but the top bar notes that it is touch-only, and holding Back opens the generated editor for encoder access. The focus
+map is in the UI module (the shell keeps the cursor), not in `ui.json`.
 
 ### Input
 
 A plugin whose UI needs performance data beyond its parameters declares which kinds in `ui.json`'s `inputs`:
 
 - `"notes"` — active notes and their velocity, from the voice budget or the note input.
-- `"pedals"` — sustain, sostenuto and soft pedal state.
+- `"pedals"` — sustain, sostenuto, soft, expression and foot pedal state.
 - `"wheels"` — pitch bend and modulation wheel.
 - `"controls"` — the logical controls assigned to this part.
 - `"transport"` — play, stop, tempo, time signature, bar position.

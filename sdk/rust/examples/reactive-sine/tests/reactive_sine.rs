@@ -39,7 +39,9 @@ fn a_note_plays_releases_ends_and_sleeps() {
 fn the_ui_channel_reports_voice_state() {
     let mut h = Harness::new(&clap_entry, ID, 48000.0, 256).unwrap();
     let mut out = vec![vec![0.0; 256]; 2];
-    assert_eq!(h.ui_written().0, 0, "nothing written before a note");
+    h.process(&mut [], &mut out, &[]);
+    let (writes, last) = h.ui_written();
+    assert!(writes > 0 && f32::from_ne_bytes(last.unwrap().1[0..4].try_into().unwrap()) == 0.0, "a silent block reports zero peak");
     h.process(&mut [], &mut out, &[Send::NoteOn { time: 0, id: 1, key: 60, velocity: 0.8 }]);
     let (writes, last) = h.ui_written();
     assert!(writes > 0, "the channel was written to");

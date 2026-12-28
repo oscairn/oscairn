@@ -23,6 +23,8 @@ extern "C" {
     fn oscairn_ios_au_open(component: *const Listed, sample_rate: f64, frames: u32) -> *mut c_void;
     fn oscairn_ios_au_render(unit: *mut c_void, frames: u32, input: *const Stereo, output: *mut Stereo, sample_time: f64) -> i32;
     fn oscairn_ios_au_close(unit: *mut c_void);
+    fn oscairn_ios_au_set_clap_state(unit: *mut c_void, data: *const u8, size: u64) -> bool;
+    fn oscairn_ios_au_clap_state(unit: *mut c_void, out: *mut u8, capacity: u64) -> i64;
 }
 
 /// The device's Audio Units.
@@ -89,6 +91,14 @@ impl AudioUnit for Unit {
         } else {
             Err(status)
         }
+    }
+    fn set_clap_state(&mut self, state: &[u8]) -> bool {
+        // SAFETY: an open handle; `state` is read for the call only.
+        unsafe { oscairn_ios_au_set_clap_state(self.handle.as_ptr(), state.as_ptr(), state.len() as u64) }
+    }
+    fn clap_state(&mut self, out: &mut [u8]) -> Option<u64> {
+        // SAFETY: an open handle; Swift writes into `out` only when the whole state fits in its length.
+        u64::try_from(unsafe { oscairn_ios_au_clap_state(self.handle.as_ptr(), out.as_mut_ptr(), out.len() as u64) }).ok()
     }
 }
 

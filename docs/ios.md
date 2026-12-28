@@ -77,8 +77,22 @@ Swift shell: `AudioUnits` lists the installed Audio Units (`Listed`, laid out as
 `AudioUnit` renders a stereo block and closes when dropped. `installed` reads at most 1024 listed and leaves out any whose
 codes are not printable ASCII; `open_node` lists, resolves and opens, or gives None when the node stands in (nothing
 plays it, or the Audio Unit does not open); `stereo_frames` checks a block's channels are one length, 1 to the frames
-the unit was opened for. On iOS `oscairn_ios::audio_units::System` (`hosts/ios/rust/src/audio_units.rs`) implements the
-trait over `oscairn_ios.h`'s `oscairn_ios_au_list`, `_open`, `_render` and `_close`, building the two `AudioBufferList`s
+the unit was opened for.
+
+`open_node` also hands the opened unit the node's saved CLAP state when it is a wrapper of the same plugin
+(`hand_state`). clap-wrapper's AUv3 (`src/detail/auv3/auv3_audiounit.mm`, checked at commit `c3a2531`) keeps its CLAP
+plugin's state in its `fullState` as data under the key `clapState` (`auv3::CLAP_STATE_KEY`): its `fullState` saves the
+plugin's state there and its `setFullState` loads it, skipping a dictionary without it. The Swift side reads the
+unit's `fullState`, and replaces `clapState` only where the unit already keeps one as data, so an Audio Unit that is
+not a clap-wrapper never gets a key it does not know. A state larger than the CLAP host's limit (`MAX_STATE_BYTES`,
+64 MiB), or one the unit has no `clapState` for, is not handed over: the unit starts from its own defaults
+(`Handed::Refused`) and the node keeps its saved state. `saved_clap_state` reads a wrapper's state back for saving
+the node: its size first, refused past the same limit, then the bytes, refused if the size changed between the two
+reads. Not checked: whether the Oscairn SDK's own Audio Units use the same key (the SDK builds no AUv3 yet).
+
+On iOS `oscairn_ios::audio_units::System` (`hosts/ios/rust/src/audio_units.rs`) implements the
+trait over `oscairn_ios.h`'s `oscairn_ios_au_list`, `_open`, `_render`, `_close`, `_set_clap_state` and `_clap_state`,
+building the two `AudioBufferList`s
 of a block on the stack, so a render allocates nothing.
 
 ## The device profiles
@@ -107,48 +121,92 @@ Swift side:
   (`oscairn_ios_au_list`, read as `auv3::Installed` by `Component::from_os_types`), one instantiated with its render
   resources allocated off the audio thread (`oscairn_ios_au_open`), rendered on it (`oscairn_ios_au_render`, which
   allocates nothing: its input pull block is made once when the unit is opened) and closed.
-- `main.swift`: the session and MIDI started, then `oscairn_ios_main`, the Rust UI and engine, which keeps the main
-  thread.
+- `main.swift`: the session started, then the Rust (`oscairn_ios_start`, at the rate and block the session gave),
+  then MIDI. No UI is linked yet, so the main thread runs its run loop.
 
-`hosts/ios/rust` (`oscairn-ios`, a member of the core workspace) is the app's Rust: the engines linked in and the Swift
-side's Audio Units. Its tests run on every system with the control layer's (`control-rust`).
+`hosts/ios/rust` (`oscairn-ios`, a member of the core workspace) is the app's Rust: the engines linked in, the Swift
+side's Audio Units and the app's lifecycle (`src/app.rs`), the Rust side of `oscairn_ios.h`:
 
-The Swift is type-checked against the iOS SDK:
+- `oscairn_ios_start(rate, block)`: refuses a rate that is not a positive number or a block outside 1 to 8192 frames;
+  otherwise forbids binaries for the rest of the process and registers the engines from the program's folder (once a
+  process, so a start after a stop does not register them again), then takes MIDI and blocks.
+- `oscairn_ios_midi(words, count, time)`, on CoreMIDI's thread: at most 64 words read, split into universal packets by
+  their message type, a packet cut short at the end left out, and queued (at most 1024 packets, the whole call or none
+  of it) for the audio thread without a lock or an allocation. Dropped while stopped or when the queue is full.
+- `oscairn_ios_render(left, right, frames, time)`, on the audio thread: takes the queued MIDI and writes the block;
+  `kAudio_ParamError` for null channels or a block longer than the started one. No engine is linked yet, so the block
+  is silent and its MIDI goes nowhere.
+- `oscairn_ios_stop()`: MIDI and blocks no longer taken; packets still queued are let go by the next block.
+
+The C entry points are exported on every system (their names are the app's own, so nothing else defines them);
+`audio_units` (which calls into Swift) is built only for iOS. The tests run on every system with the control layer's
+(`control-rust`); `tests/lifecycle.rs` drives the lifecycle in its own process, since it forbids binaries.
+
+## Building for iOS
+
+Needs Xcode and the Rust target (`rustup target add aarch64-apple-ios`). From the repository's root:
+
+```sh
+hosts/ios/build-ios.sh
+```
+
+It builds `oscairn-ios` as a static library (`cargo rustc --release --target aarch64-apple-ios --crate-type
+staticlib`, into `core/target/aarch64-apple-ios/release/liboscairn_ios.a`), then the Swift package `hosts/ios/Package.swift`
+with `xcodebuild -scheme OscairnIOS -destination generic/platform=iOS`, unsigned, into `hosts/ios/.build/xcode`. The
+package has two targets: `COscairnIOS`, the header as a module (`include/module.modulemap`, which links
+`oscairn_ios`), and `OscairnIOS`, the Swift, linked against the static library. The result is an unsigned arm64 iOS
+executable, not an app bundle: it proves the Swift and the Rust link (every `oscairn_ios_*` symbol resolved). A bare
+`swift build` builds for macOS and fails, since the shell uses iOS-only APIs.
+
+The Swift alone is type-checked against the iOS SDK with:
 
 ```sh
 swiftc -typecheck -sdk "$(xcrun --sdk iphoneos --show-sdk-path)" -target arm64-apple-ios17.0 \
-  -import-objc-header hosts/ios/include/oscairn_ios.h hosts/ios/Sources/*.swift
+  -I hosts/ios/include hosts/ios/Sources/*.swift
 ```
+
+The Rust tests: `cargo test --release -p oscairn-ios -p oscairn-control` in `core/`.
 
 ## What is built
 
 - The static entry registry and the iOS loading rule in the CLAP host, with their test.
 - The CLAP-to-AUv3 resolver and the alias file reader, with their tests.
 - The Audio Unit lifecycle (list, resolve, open, render, close) behind a trait, tested with a fake; its iOS
-  implementation over `oscairn_ios.h`, type-checked on macOS only (no iOS Rust target is built yet).
+  implementation over `oscairn_ios.h`, built for `aarch64-apple-ios`.
+- The CLAP state handed to a clap-wrapper AUv3 through its `fullState`'s `clapState` and read back, bounded, with
+  tests of oversized, missing and changing states.
+- The Rust side of `oscairn_ios.h`: start, stop, MIDI and render, with their test.
+- `hosts/ios/build-ios.sh` and `Package.swift`: the Rust built as an iOS static library and the Swift linked against
+  it, unsigned. The engine core builds for iOS (its Darwin code is gated on every Apple system, not only macOS).
 - `register_built_in_engines` for Basic Synth and Modular, and the SDK's `linked` feature, with their test.
 - Package installs where binaries may not load: build parts unread (the package reader's `Selection::no_builds`), data
   parts installed, with a test in each.
 - The `ios` and `ipad` profiles, read by the engine's and the UI's profile readers, with a UI test.
-- The Swift shell's sources, type-checked, never built into an app or run.
+- The Swift shell's sources, built and linked as an iOS executable, never built into an app or run.
 
 ## Not built yet
 
-- **The rest of the Rust side of `oscairn_ios.h`.** `oscairn_ios_main` and `oscairn_ios_midi` do not exist, so the
-  Swift does not link. They need `oscairn-ios` built as an iOS static library of the UI and engine for
-  `aarch64-apple-ios`, and an Xcode project that signs the app.
+- **The UI and engine in the app.** `oscairn_ios_render` is silent and its MIDI goes nowhere until the engine's graph
+  plays there, and no UI runs on the main thread. The Swift calls nothing that renders the output yet (no output
+  node calls `oscairn_ios_render`), and no MIDI timestamp is turned into a frame of the block.
+- **An app that installs.** `build-ios.sh` makes an unsigned executable, not an app bundle: an Xcode app target (its
+  Info.plist, signing, and the engines' bundle folders copied next to the program) is still to do. Nothing has run on
+  a device or a simulator (no `aarch64-apple-ios-sim` build either).
 - **Plugins in the engine's own process, always.** An iOS app may not start processes, so every plugin, linked-in or
   AUv3, runs in the engine's process (RFC 0040, One process; the engine can already host plugins itself, as
   `oscairn-graph-bench` does without `OSCAIRN_PLUGIN_WORKER`). No profile setting says so yet, and the AUv3 node is not yet a node kind of the graph.
-- **Shipping the engines' folders.** Nothing calls `register_built_in_engines` yet (`oscairn_ios_main` will). The
-  bundle folders (with their `Layouts`) must ship inside the app.
+- **Shipping the engines' folders.** `oscairn_ios_start` registers the engines from the program's folder; the bundle
+  folders (with their `Layouts`) must ship there, inside the app.
 - **One plugin path per program.** The SDK keeps the path the host gives `clap_entry.init` once for the whole
   program, so with several plugins linked in `plugin_path()` is the first one's folder. Neither engine reads it today;
   one that does needs the path kept per entry.
-- **Handing the CLAP state to a wrapper.** The resolver says when the saved state goes to the Audio Unit; how a
-  clap-wrapper or SDK Audio Unit takes it (which key of its `fullState`) is not yet checked against clap-wrapper's
-  sources, so the Swift does not set it.
-- **Reading a wrapper's CLAP ID.** `auv3::Installed::clap` is filled by the Swift only once it is known where a wrapper
-  declares the CLAP plugin it wraps; until then every Audio Unit resolves through an alias.
+- **Reading a wrapper's CLAP ID.** clap-wrapper's AUv3 does not declare the CLAP plugin it wraps to a host: the ID and
+  name are compiled into its factory and its Info.plist's `AudioComponents` entry carries only the Audio Unit's own
+  type, subtype, manufacturer and version (checked at `c3a2531`). So `auv3::Installed::clap` stays None, every Audio
+  Unit resolves through an alias, and the state handoff (written and tested on its own) is not reached through
+  `open_node` yet. A way for wrappers to declare it (a key of their own in the `AudioComponents` entry, or a list
+  shipped with Oscairn) is still to choose.
+- **Platform gates beyond the engine core.** Other crates still gate on `target_os = "macos"` (36 places, the CLAP
+  host's bundle layout among them) and take another system's branch on iOS. They build, but are unchecked there.
 - **This platform's name.** `oscairn_package::rules::platform()` has no iOS name and says `linux-arm64` there; installs
   skip build parts whatever their platform, but a repository's offer and an app part are still matched to that name.

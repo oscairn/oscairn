@@ -131,6 +131,58 @@ pub trait AudioUnit {
     /// One stereo block, on the audio thread and allocating nothing: `input` (an effect's, else None) in, `output` out,
     /// every channel `stereo_frames` long; the system's status when it fails.
     fn render(&mut self, input: Option<[&[f32]; 2]>, output: [&mut [f32]; 2], sample_time: f64) -> Result<(), i32>;
+    /// A CLAP state handed to a wrapper, off the audio thread: false when the unit keeps none to replace (not a
+    /// clap-wrapper AUv3, whose `fullState` holds it under [`CLAP_STATE_KEY`]) or did not take it.
+    fn set_clap_state(&mut self, state: &[u8]) -> bool;
+    /// A wrapper's CLAP state as it saves it now, written into `out` when it fits: its whole length, or None when the
+    /// unit keeps none. Off the audio thread.
+    fn clap_state(&mut self, out: &mut [u8]) -> Option<u64>;
+}
+
+/// The key of `fullState` under which a clap-wrapper AUv3 keeps its CLAP plugin's state, as data: its `fullState`
+/// saves the plugin's state there and `setFullState` loads it, skipping a dictionary without it (clap-wrapper's
+/// src/detail/auv3/auv3_audiounit.mm at c3a2531). AUv3Host.swift reads and writes it.
+pub const CLAP_STATE_KEY: &str = "clapState";
+/// A CLAP state's size at most, handed over or read back: the CLAP host's own limit.
+pub const MAX_CLAP_STATE: u64 = oscairn_clap_host::MAX_STATE_BYTES;
+
+/// What an opened Audio Unit was given to start from.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Handed {
+    /// The node's saved CLAP state, taken by a wrapper of the same plugin.
+    State,
+    /// Its own defaults: an alias, or a node saved with no state.
+    Defaults,
+    /// Its own defaults, the saved state not taken: larger than [`MAX_CLAP_STATE`], or the unit keeps no CLAP state
+    /// (not a clap-wrapper) or refused it. The node keeps its saved state for when a wrapper plays it.
+    Refused,
+}
+
+/// Hands an opened unit the node's saved CLAP state when `found` says it is a wrapper of the same plugin.
+pub fn hand_state(unit: &mut impl AudioUnit, found: Resolution, clap_state: &[u8]) -> Handed {
+    match found.handed_state(clap_state) {
+        None | Some([]) => Handed::Defaults,
+        Some(state) if state.len() as u64 > MAX_CLAP_STATE => Handed::Refused,
+        Some(state) if unit.set_clap_state(state) => Handed::State,
+        Some(_) => Handed::Refused,
+    }
+}
+
+/// A wrapper's CLAP state read back, for saving the node, read as hostile: None when it keeps none; an error when it
+/// is larger than [`MAX_CLAP_STATE`] or changes length between the two reads.
+pub fn saved_clap_state(unit: &mut impl AudioUnit) -> Result<Option<Vec<u8>>, String> {
+    let Some(size) = unit.clap_state(&mut []) else { return Ok(None) };
+    if size > MAX_CLAP_STATE {
+        return Err(format!("an Audio Unit's CLAP state is larger than {} MiB", MAX_CLAP_STATE >> 20));
+    }
+    let mut state = Vec::new();
+    state.try_reserve_exact(size as usize).map_err(|_| "no memory for an Audio Unit's CLAP state")?;
+    state.resize(size as usize, 0);
+    match unit.clap_state(&mut state) {
+        Some(again) if again == size => Ok(Some(state)),
+        None => Ok(None),
+        Some(_) => Err("an Audio Unit's CLAP state changed while it was read".into()),
+    }
 }
 
 /// The Audio Units listed at most: more than a device holds.
@@ -149,15 +201,19 @@ pub fn installed(units: &impl AudioUnits) -> Vec<Installed> {
         .collect()
 }
 
-/// The CLAP node `id`, saved at `version`, resolved among the installed Audio Units and opened: how it is played and the
-/// Audio Unit playing it, or None when it stands in (nothing plays it, or that Audio Unit does not open).
-pub fn open_node<U: AudioUnits>(units: &U, id: &str, version: &str, aliases: &Aliases, sample_rate: f64, frames: u32) -> Option<(Resolution, U::Unit)> {
+/// The CLAP node `id`, saved at `version` with `clap_state`, resolved among the installed Audio Units, opened and handed
+/// its state: how it is played, what it started from and the Audio Unit playing it, or None when it stands in (nothing
+/// plays it, or that Audio Unit does not open).
+pub fn open_node<U: AudioUnits>(
+    units: &U, id: &str, version: &str, clap_state: &[u8], aliases: &Aliases, sample_rate: f64, frames: u32,
+) -> Option<(Resolution, Handed, U::Unit)> {
     let found = resolve(id, version, &installed(units), aliases);
     let component = match found {
         Resolution::Wrapped { component, .. } | Resolution::Alias(component) => component,
         Resolution::Missing => return None,
     };
-    units.open(component, sample_rate, frames).map(|unit| (found, unit))
+    let mut unit = units.open(component, sample_rate, frames)?;
+    Some((found, hand_state(&mut unit, found, clap_state), unit))
 }
 
 /// A block's frames: every channel of `output` and `input` the same length, 1 to `max` (what the unit was opened for).
@@ -264,7 +320,8 @@ mod tests {
         opens: Vec<Component>,
         open: std::rc::Rc<std::cell::Cell<usize>>,
     }
-    struct FakeUnit(std::rc::Rc<std::cell::Cell<usize>>, u32);
+    /// An opened unit: what is open, its frames, and its `fullState`'s CLAP state (None: not a clap-wrapper).
+    struct FakeUnit(std::rc::Rc<std::cell::Cell<usize>>, u32, Option<Vec<u8>>);
     impl AudioUnits for Fake {
         type Unit = FakeUnit;
         fn list(&self, out: &mut [Listed]) -> usize {
@@ -274,7 +331,7 @@ mod tests {
         fn open(&self, component: Component, _rate: f64, frames: u32) -> Option<FakeUnit> {
             self.opens.contains(&component).then(|| {
                 self.open.set(self.open.get() + 1);
-                FakeUnit(self.open.clone(), frames)
+                FakeUnit(self.open.clone(), frames, Some(b"defaults".to_vec()))
             })
         }
     }
@@ -285,6 +342,16 @@ mod tests {
             left.fill(0.25);
             right.fill(0.5);
             Ok(())
+        }
+        fn set_clap_state(&mut self, state: &[u8]) -> bool {
+            self.2.as_mut().map(|kept| *kept = state.to_vec()).is_some()
+        }
+        fn clap_state(&mut self, out: &mut [u8]) -> Option<u64> {
+            let kept = self.2.as_ref()?;
+            if let Some(out) = out.get_mut(..kept.len()) {
+                out.copy_from_slice(kept);
+            }
+            Some(kept.len() as u64)
         }
     }
     impl Drop for FakeUnit {
@@ -313,8 +380,9 @@ mod tests {
         let broken = au("aumu", "Brkn", "UHfx");
         let fake = Fake { listed: vec![listed(diva), listed(broken)], opens: vec![diva], open: Default::default() };
         let aliases = Aliases(vec![("com.u-he.diva".into(), diva), ("com.example.broken".into(), broken)]);
-        let (found, mut unit) = open_node(&fake, "com.u-he.diva", "1.4", &aliases, 48000.0, 256).unwrap();
-        assert_eq!((found, fake.open.get()), (Resolution::Alias(diva), 1));
+        let (found, handed, mut unit) = open_node(&fake, "com.u-he.diva", "1.4", b"another plugin's", &aliases, 48000.0, 256).unwrap();
+        assert_eq!((found, handed, fake.open.get()), (Resolution::Alias(diva), Handed::Defaults, 1));
+        assert_eq!(saved_clap_state(&mut unit), Ok(Some(b"defaults".to_vec())), "an alias keeps its own state");
         let (mut left, mut right) = ([0.0f32; 256], [0.0f32; 256]);
         unit.render(None, [&mut left, &mut right], 0.0).unwrap();
         assert_eq!((left[255], right[0]), (0.25, 0.5));
@@ -322,9 +390,60 @@ mod tests {
         assert_eq!(unit.render(None, [&mut long_left, &mut long_right], 0.0), Err(-50), "past the opened frames");
         drop(unit);
         assert_eq!(fake.open.get(), 0, "closed");
-        assert!(open_node(&fake, "com.example.broken", "1", &aliases, 48000.0, 256).is_none(), "it does not open: it stands in");
-        assert!(open_node(&fake, "com.example.none", "1", &aliases, 48000.0, 256).is_none());
+        assert!(open_node(&fake, "com.example.broken", "1", b"", &aliases, 48000.0, 256).is_none(), "it does not open: it stands in");
+        assert!(open_node(&fake, "com.example.none", "1", b"", &aliases, 48000.0, 256).is_none());
         assert_eq!(fake.open.get(), 0);
+    }
+
+    #[test]
+    fn a_wrapper_takes_the_saved_state_and_hostile_or_missing_state_falls_back_to_defaults() {
+        let synth = au("aumu", "Basc", "Oscn");
+        let wrapped = Resolution::Wrapped { component: synth, older: false };
+        let unit = |state: Option<&[u8]>| FakeUnit(Default::default(), 256, state.map(<[u8]>::to_vec));
+
+        let mut wrapper = unit(Some(b"defaults"));
+        assert_eq!(hand_state(&mut wrapper, wrapped, b"saved"), Handed::State);
+        assert_eq!(saved_clap_state(&mut wrapper), Ok(Some(b"saved".to_vec())));
+        assert_eq!(hand_state(&mut wrapper, wrapped, b""), Handed::Defaults, "saved without a state");
+        assert_eq!(hand_state(&mut wrapper, Resolution::Alias(synth), b"other"), Handed::Defaults);
+        assert_eq!(saved_clap_state(&mut wrapper), Ok(Some(b"saved".to_vec())), "neither replaced it");
+
+        let mut not_a_wrapper = unit(None);
+        assert_eq!(hand_state(&mut not_a_wrapper, wrapped, b"saved"), Handed::Refused, "no clapState to replace");
+        assert_eq!(saved_clap_state(&mut not_a_wrapper), Ok(None));
+
+        // Never copied: a slice past the limit over memory that is never read.
+        let huge = vec![0u8; usize::try_from(MAX_CLAP_STATE).unwrap() + 1];
+        assert_eq!(hand_state(&mut wrapper, wrapped, &huge), Handed::Refused, "larger than the CLAP host takes");
+        assert_eq!(saved_clap_state(&mut wrapper), Ok(Some(b"saved".to_vec())));
+    }
+
+    /// A unit that reports the CLAP state sizes it is given, one per read, writing nothing.
+    struct Lying(Vec<u64>);
+    impl AudioUnit for Lying {
+        fn render(&mut self, _: Option<[&[f32]; 2]>, _: [&mut [f32]; 2], _: f64) -> Result<(), i32> {
+            Ok(())
+        }
+        fn set_clap_state(&mut self, _: &[u8]) -> bool {
+            true
+        }
+        fn clap_state(&mut self, _: &mut [u8]) -> Option<u64> {
+            (!self.0.is_empty()).then(|| self.0.remove(0))
+        }
+    }
+
+    #[test]
+    fn a_read_back_state_is_bounded_and_one_length() {
+        let refused = |sizes: Vec<u64>, why: &str| {
+            let error = saved_clap_state(&mut Lying(sizes)).unwrap_err();
+            assert!(error.contains(why), "{error} lacks {why}");
+        };
+        refused(vec![MAX_CLAP_STATE + 1], "larger than 64 MiB");
+        refused(vec![u64::MAX], "larger than");
+        refused(vec![4, 5], "changed");
+        assert_eq!(saved_clap_state(&mut Lying(vec![3, 3])), Ok(Some(vec![0; 3])));
+        assert_eq!(saved_clap_state(&mut Lying(vec![3])), Ok(None), "gone between the reads");
+        assert_eq!(saved_clap_state(&mut Lying(vec![])), Ok(None));
     }
 
     #[test]

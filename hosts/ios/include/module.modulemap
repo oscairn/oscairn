@@ -1,0 +1,5 @@
+module COscairnIOS [system] {
+    header "oscairn_ios.h"
+    link "oscairn_ios"
+    export *
+}

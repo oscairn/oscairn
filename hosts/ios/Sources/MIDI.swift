@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // CoreMIDI: every source's MIDI 1.0 universal packets handed to the Rust side as they come.
+import COscairnIOS
 import CoreMIDI
 
 final class OscairnMIDI {

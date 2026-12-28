@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! The iOS app's Rust (docs/ios.md, #965): the first-party engines linked into it, registered with the CLAP host in one
-//! call, and (on iOS) the Swift shell's Audio Units as `oscairn_control::auv3::AudioUnits`.
+//! call, the app's lifecycle the Swift shell drives (`app`), and (on iOS) the Swift shell's Audio Units as
+//! `oscairn_control::auv3::AudioUnits`.
 use clap_sys::entry::clap_plugin_entry;
 use std::path::Path;
 
+pub mod app;
 #[cfg(target_os = "ios")]
 pub mod audio_units;
 

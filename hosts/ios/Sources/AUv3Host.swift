@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // The AUv3 host: the installed Audio Units listed, one instantiated and rendered for the Rust engine.
 import AVFoundation
+import COscairnIOS
 
 private let playable: Set<OSType> = [kAudioUnitType_MusicDevice, kAudioUnitType_Effect, kAudioUnitType_MusicEffect, kAudioUnitType_MIDIProcessor]
 
@@ -80,4 +81,28 @@ func oscairnAURender(_ handle: UnsafeMutableRawPointer, _ frames: UInt32, _ inpu
 @_cdecl("oscairn_ios_au_close")
 func oscairnAUClose(_ handle: UnsafeMutableRawPointer) {
     Unmanaged<OscairnAudioUnit>.fromOpaque(handle).release()
+}
+
+/// clap-wrapper's AUv3 keeps its CLAP plugin's state as data under this key of fullState, saving it there and loading it
+/// from there (auv3::CLAP_STATE_KEY in core/control/rust/src/auv3.rs).
+private let clapStateKey = "clapState"
+
+@_cdecl("oscairn_ios_au_set_clap_state")
+func oscairnAUSetClapState(_ handle: UnsafeMutableRawPointer, _ data: UnsafePointer<UInt8>?, _ size: UInt64) -> Bool {
+    let unit = Unmanaged<OscairnAudioUnit>.fromOpaque(handle).takeUnretainedValue().unit
+    // Only a unit that already keeps a CLAP state as data takes one: any other gets no key it does not know.
+    guard let data, size > 0, size <= UInt64(Int.max), var state = unit.fullState, state[clapStateKey] is Data else { return false }
+    state[clapStateKey] = Data(bytes: data, count: Int(size))
+    unit.fullState = state
+    return true
+}
+
+@_cdecl("oscairn_ios_au_clap_state")
+func oscairnAUClapState(_ handle: UnsafeMutableRawPointer, _ out: UnsafeMutablePointer<UInt8>?, _ capacity: UInt64) -> Int64 {
+    let unit = Unmanaged<OscairnAudioUnit>.fromOpaque(handle).takeUnretainedValue().unit
+    guard let state = unit.fullState?[clapStateKey] as? Data else { return -1 }
+    if let out, UInt64(state.count) <= capacity {
+        state.copyBytes(to: out, count: state.count)
+    }
+    return Int64(state.count)
 }

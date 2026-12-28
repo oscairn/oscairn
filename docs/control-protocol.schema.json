@@ -960,6 +960,61 @@
         {
           "type": "object",
           "properties": {
+            "jsonrpc": { "const": "2.0" },
+            "id": { "$ref": "#/$defs/Id" },
+            "method": { "const": "ui.channels" },
+            "params": {
+              "type": "object",
+              "properties": { "node": { "$ref": "#/$defs/Node" } },
+              "required": ["node"],
+              "additionalProperties": false
+            }
+          },
+          "required": ["jsonrpc", "id", "method", "params"],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "jsonrpc": { "const": "2.0" },
+            "id": { "$ref": "#/$defs/Id" },
+            "method": { "const": "ui.read" },
+            "params": {
+              "type": "object",
+              "properties": {
+                "node": { "$ref": "#/$defs/Node" },
+                "channel": { "type": "string" }
+              },
+              "required": ["node", "channel"],
+              "additionalProperties": false
+            }
+          },
+          "required": ["jsonrpc", "id", "method", "params"],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "jsonrpc": { "const": "2.0" },
+            "id": { "$ref": "#/$defs/Id" },
+            "method": { "const": "ui.send" },
+            "params": {
+              "type": "object",
+              "properties": {
+                "node": { "$ref": "#/$defs/Node" },
+                "channel": { "type": "string" },
+                "data": {}
+              },
+              "required": ["node", "channel", "data"],
+              "additionalProperties": false
+            }
+          },
+          "required": ["jsonrpc", "id", "method", "params"],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
             "jsonrpc": {
               "const": "2.0"
             },

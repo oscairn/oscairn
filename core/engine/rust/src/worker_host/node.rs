@@ -1269,9 +1269,12 @@ impl Node {
     }
     /// A UI's message to the plugin. Err(Some): the worker refused it, with why.
     pub fn ui_send(&self, name: &[u8], data: &[u8]) -> R<Result<(), String>> {
-        let mut w = Writer(Vec::new());
+        let _lock = self.control_for()?;
+        let mut w = self.header(wire::UI_SEND);
         w.str(name).str(data);
-        let mut r = self.request(wire::UI_SEND, &w.0)?;
+        let Some(mut r) = self.process().ask_briefly(&w.0, FEED_WAIT_MS)? else {
+            return Err("Worker timed out answering ui.send".into());
+        };
         Ok(if r.u8()? == 0 { Ok(()) } else { Err(r.str()?) })
     }
     pub fn show_window(&self, show: bool, title: &[u8]) -> R<()> {

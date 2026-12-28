@@ -189,6 +189,13 @@ impl Channels {
         self.by_id(id).is_some_and(|c| c.to_ui && c.open_until.load(Relaxed) > self.now())
     }
 
+    /// Count an oversized write on an open channel without reading from the plugin's pointer.
+    pub fn drop_oversized(&self, id: u32) {
+        if let Some(c) = self.by_id(id).filter(|c| c.to_ui && c.open_until.load(Relaxed) > self.now()) {
+            c.dropped.fetch_add(1, Relaxed);
+        }
+    }
+
     /// The audio thread's write (the one writer): copied into the channel's room, or refused. No wait, lock or allocation.
     pub fn write(&self, id: u32, data: &[u8]) -> bool {
         let Some(c) = self.by_id(id).filter(|c| c.to_ui) else { return false };

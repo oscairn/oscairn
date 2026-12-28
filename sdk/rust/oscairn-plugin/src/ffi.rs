@@ -1349,7 +1349,7 @@ unsafe extern "C" fn ui_channel_count<P: Plugin>(_: *const clap_plugin) -> u32 {
 }
 unsafe extern "C" fn ui_channel_get<P: Plugin>(_: *const clap_plugin, index: u32, out: *mut sys::oscairn_ui_channel_info) -> bool {
     use sys::{oscairn_ui_channel_direction::*, oscairn_ui_channel_kind::*, oscairn_ui_channel_type::*};
-    let info = P::UI_CHANNELS.get(index as usize).map(|c| {
+    let info = P::UI_CHANNELS.get(index as usize).and_then(|c| {
         let mut raw = sys::oscairn_ui_channel_info {
             id: c.id,
             name: [0; 64],
@@ -1359,14 +1359,13 @@ unsafe extern "C" fn ui_channel_get<P: Plugin>(_: *const clap_plugin, index: u32
             max_size: c.max_size,
             max_rate: c.max_rate,
         };
-        copy(c.name, &mut raw.name);
-        raw
+        copy(c.name, &mut raw.name).then_some(raw)
     });
     // SAFETY: the host's out structure, when given.
     unsafe { put(out, info) }
 }
 unsafe extern "C" fn ui_channel_receive<P: Plugin>(p: *const clap_plugin, id: u32, data: *const c_void, size: u32) {
-    if data.is_null() && size != 0 {
+    if p.is_null() || (data.is_null() && size != 0) || size > sys::OSCAIRN_UI_CHANNEL_MAX_SIZE {
         return;
     }
     // SAFETY: as init; the host's message, readable for size, for this call.

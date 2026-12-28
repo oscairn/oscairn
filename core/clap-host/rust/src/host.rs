@@ -806,7 +806,11 @@ unsafe extern "C" fn ui_write(h: *const clap_host, id: clap_id, data: *const c_v
     if (data.is_null() && size != 0) || !unsafe { is_audio(h) } {
         return false;
     }
-    // SAFETY: the plugin's message, readable for size.
+    if size > oscairn_clap_sys::OSCAIRN_UI_CHANNEL_MAX_SIZE {
+        channels.drop_oversized(id);
+        return false;
+    }
+    // SAFETY: the plugin's message, readable for size (bounded by OSCAIRN_UI_CHANNEL_MAX_SIZE).
     let bytes = if size == 0 { &[][..] } else { unsafe { std::slice::from_raw_parts(data.cast::<u8>(), size as usize) } };
     channels.write(id, bytes)
 }

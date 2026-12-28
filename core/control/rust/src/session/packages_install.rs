@@ -2359,7 +2359,9 @@ impl Session {
                     cpu: build.cpu,
                     memory: build.memory,
                 })?;
-                stored = true;
+                if build.platform == this_platform {
+                    stored = true;
+                }
                 let (src_url, src_rev) = if !build.source_url.is_empty() {
                     (&build.source_url, &build.source_revision)
                 } else {

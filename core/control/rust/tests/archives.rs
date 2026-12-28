@@ -725,12 +725,17 @@ fn a_plugins_own_ui_is_kept_at_install_and_read_back_for_its_node() {
     assert_eq!(p.plugin_ui(node).unwrap(), None);
     let reply = info(&mut p);
     assert!(reply.contains(r#""ui":null,"uiModule":false"#), "{reply}");
-    // A package of the same version without the block takes the UI away with its build.
-    plugin_package(&t.at("Plain.olib"), &build, &[(SYNTH, "1")], "", Some(&author));
+    // Replacing the same version's build on the same device with one that omits `ui` removes the old `ui.json`.
     let mut q = t.device("q");
     q.set_trusted_key(trusted(&author, false)).unwrap();
+    let unsigned_build = t.build("build/Unsigned.clap", "");
+    plugin_package(&t.at("UnsignedUi.olib"), &unsigned_build, &[(SYNTH, "1")], &ui, None);
+    install(&mut q, &t.file("UnsignedUi.olib"), true, false);
+    let q_ui = t.at("q/Plugins/clap").join(plugin_folder_name(SYNTH, "1")).join("ui.json");
+    assert!(q_ui.exists(), "initial install wrote ui.json");
+    plugin_package(&t.at("Plain.olib"), &build, &[(SYNTH, "1")], "", Some(&author));
     install(&mut q, &t.file("Plain.olib"), true, false);
-    assert!(!t.at("q/Plugins/clap").join(plugin_folder_name(SYNTH, "1")).join("ui.json").exists());
+    assert!(!q_ui.exists(), "replacing the build with one lacking ui removes ui.json");
 }
 
 #[test]

@@ -497,10 +497,13 @@ impl Screen {
         self.message.clear();
         self.feeds.clear();
         self.feed_timer.stop();
+        self.own_ui = None;
+        self.own_toggled = false;
         if let Some(pick) = self.pick_return.as_mut() {
             pick.node = node;
         }
         self.out.push((Request::List, "params.list", json!({"node": node})));
+        self.out.push((Request::OwnUi(node), "window.info", json!({"node": node})));
         self.values_again();
         self.show();
     }
@@ -1723,6 +1726,10 @@ impl Screen {
             (Request::OwnUi(node), Ok(r)) if node == self.node => {
                 let text = serde_json::to_vec(&r["ui"]).unwrap_or_default();
                 self.own_ui = oscairn_package::ui::Ui::read(&text, &self.plugin.0).ok().filter(|_| r["ui"].is_object());
+                self.show();
+            }
+            (Request::OwnUi(node), Err(_)) if node == self.node => {
+                self.own_ui = None;
                 self.show();
             }
             (Request::Assignments, Ok(r)) => {

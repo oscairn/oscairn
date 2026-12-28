@@ -75,7 +75,7 @@ pub struct Slot {
     pub(crate) address_key: i16,
     pub(crate) channel: i16,
     pub(crate) port: u8, // the note port its source sent it on
-    out: u8,             // the destination's port it plays on: `port`, or the first where zones pick ports
+    pub(crate) out: u8,  // the destination's port it plays on: `port`, or the first where zones pick ports
     zone: i8,
     source: u8,
     pub faded: u8,
@@ -629,16 +629,17 @@ impl NoteRoute {
             }
         }
     }
-    /// The connection leaves the plan: CLAP notes choked; MIDI cannot choke one pedal-held voice, so
-    /// its channel is silenced rather than strand it; each pedal set to `remaining`'s; then empty.
+    /// The connection leaves the plan: CLAP notes choked; MIDI notes released, and as MIDI cannot choke one
+    /// pedal-held voice, their channel silenced too rather than strand it; each pedal set to `remaining`'s; then empty.
     pub fn retire(&mut self, remaining: &Pedals, emit: &mut impl FnMut(&Event) -> bool) -> bool {
         let mut ok = true;
         let mut panic = [[false; 16]; 16];
         for i in self.used.iter() {
             let s = *self.slot(i);
-            if self.takes_clap(&s) {
-                ok = emit(&self.release(i, 0, true)) && ok;
-            } else {
+            let clap = self.takes_clap(&s);
+            // A note-off for each MIDI note as well: a plugin may ignore CC 120 (#959).
+            ok = emit(&self.release(i, 0, clap)) && ok;
+            if !clap {
                 panic[usize::from(s.out & 15)][(s.channel & 15) as usize] = true;
             }
         }
@@ -1350,6 +1351,26 @@ mod tests {
             true
         }));
         assert_eq!(out.last().map(|e| e.midi_bytes().1[2]), Some(91), "retirement restores remaining route pedal value");
+    }
+
+    // A MIDI connection retired: a note-off for each note, then All Sound Off, for a plugin that ignores CC 120 (#959).
+    #[test]
+    fn a_retired_midi_connection_releases_each_note() {
+        let mut r = Rig::new(1, 0, 0);
+        r.go(&Event::note(true, 60, 1.0, 0, 2, 0), None);
+        r.go(&Event::note(true, 64, 1.0, 0, 2, 0), None);
+        r.go(&Event::midi(0xb2, 64, 127, 0), None);
+        r.go(&Event::note(false, 64, 0.0, 0, 2, 0), None); // held by the pedal
+        let mark = r.out.len();
+        let mut out = std::mem::take(&mut r.out);
+        assert!(r.route.retire(&[[[0; 16]; 16]; 3], &mut |e| {
+            out.push(*e);
+            true
+        }));
+        r.out = out;
+        assert_eq!(r.kinds_from(mark, NOTE_OFF), [60, 64]);
+        assert!(r.out[mark..].iter().any(|e| e.kind() == MIDI && e.midi_bytes().1 == [0xb2, 120, 0]), "and the channel silenced");
+        assert_eq!(r.route.live(), 0);
     }
 
     // A note limit of two: a third note chokes the oldest released note before any held one, then the oldest held; a stolen note's release goes nowhere.

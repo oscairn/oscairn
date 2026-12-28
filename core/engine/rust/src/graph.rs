@@ -2648,13 +2648,9 @@ impl GraphAudio {
         for (i, &o) in outputs.iter().enumerate().take(self.output_channels as usize) {
             if let Some(p) = self.exchange.output_peaks.get(i) {
                 if !o.is_null() && frames > 0 {
-                    let m = unsafe { std::slice::from_raw_parts(o, frames as usize) }
-                        .iter()
-                        .fold(0u32, |m, x| {
-                            let b = x.to_bits() & 0x7fff_ffff;
-                            if b < 0x7f80_0000 { m.max(b) } else { m }
-                        });
-                    p.fetch_max(m, Relaxed);
+                    // SAFETY: the caller's non-null output channel, `frames` long.
+                    let samples = unsafe { std::slice::from_raw_parts(o, frames as usize) };
+                    p.fetch_max(peak_bits(samples), Relaxed);
                 }
             }
         }
@@ -2670,6 +2666,14 @@ impl GraphAudio {
         }
         ok
     }
+}
+
+/// Largest finite magnitude in `samples` as IEEE-754 non-negative f32 bits, ignoring NaN and Inf.
+fn peak_bits(samples: &[f32]) -> u32 {
+    samples.iter().fold(0u32, |m, x| {
+        let b = x.to_bits() & 0x7fff_ffff;
+        if b < 0x7f80_0000 { m.max(b) } else { m }
+    })
 }
 
 #[cfg(test)]
@@ -2898,17 +2902,8 @@ mod tests {
     #[test]
     fn output_peak_fold_ignores_nan_and_inf() {
         let samples = [1.0f32, f32::NAN, f32::INFINITY, f32::NEG_INFINITY, 0.5, -0.75];
-        let m = samples.iter().fold(0u32, |m, x| {
-            let b = x.to_bits() & 0x7fff_ffff;
-            if b < 0x7f80_0000 { m.max(b) } else { m }
-        });
-        assert_eq!(f32::from_bits(m), 1.0, "NaN and Inf are ignored; 1.0 is the peak");
-        // All non-finite: the fold stays at zero.
+        assert_eq!(f32::from_bits(peak_bits(&samples)), 1.0, "NaN and Inf are ignored; 1.0 is the peak");
         let bad = [f32::NAN, f32::INFINITY];
-        let m = bad.iter().fold(0u32, |m, x| {
-            let b = x.to_bits() & 0x7fff_ffff;
-            if b < 0x7f80_0000 { m.max(b) } else { m }
-        });
-        assert_eq!(m, 0, "all non-finite yields zero");
+        assert_eq!(peak_bits(&bad), 0, "all non-finite yields zero");
     }
 }

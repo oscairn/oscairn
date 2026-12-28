@@ -143,7 +143,7 @@ impl Session {
         *wire_meters = wires;
         let raw = self.graph.take_output_peaks();
         let n = self.graph.output_channels().min(16) as usize;
-        let mut master_channels: Vec<f64> = raw[..n].iter().map(|&p| f64::from(p)).collect();
+        let mut master_channels: Vec<f64> = raw.iter().take(n).map(|&p| f64::from(p)).collect();
         let mut master_lock = self.shared.meter_state.master.lock().unwrap_or_else(PoisonError::into_inner);
         for (bar, was) in master_channels.iter_mut().zip(master_lock.iter()) {
             *bar = max(*bar, was * 0.99);

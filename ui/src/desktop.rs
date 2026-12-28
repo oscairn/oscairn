@@ -28,9 +28,9 @@ use std::time::{Duration, Instant};
 
 /// The engine's options this program passes on from its own command line (hosts/engine/rust/src/options.rs's, and `--plugins`),
 /// each with a value; and the flags it takes.
-const VALUED: [&str; 18] = [
+const VALUED: [&str; 20] = [
     "--plugins", "--audio-inputs", "--audio-outputs", "--input-device", "--output-device", "--buffer-frames", "--device-channels", "--sample-rate",
-    "--panel-device", "--panel-map", "--keyboard-device", "--keyboard-local", "--input-keys", "--input-key-map", "--controller", "--audio", "--usb-audio", "--usb-audio-out",
+    "--panel-device", "--panel-map", "--keyboard-device", "--keyboard-local", "--input-keys", "--input-key-map", "--controller", "--audio", "--usb-audio", "--usb-audio-out", "--standalone", "--standalone-id",
 ];
 const FLAGS: [&str; 2] = ["--play", "--startup-performance"];
 
@@ -474,5 +474,7 @@ mod tests {
             strings(&["--device-profile", "desktop", "--audio", "null", "--play", "--controller", "a.json", "--controller", "b.json", "--usb-audio", "hw:3"]),
             "the UI's own options stay with it, a value-less option at the end is dropped"
         );
+        let standalone = strings(&["oscairn-ui", "--standalone", "/p/synth.clap", "--standalone-id", "org.x.synth"]);
+        assert_eq!(engine_arguments(&standalone, "desktop")[2..], strings(&["--standalone", "/p/synth.clap", "--standalone-id", "org.x.synth"]), "the standalone's plugin");
     }
 }

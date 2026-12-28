@@ -1135,7 +1135,9 @@ its place once it is chosen for it on Settings' Apps page. A launcher has no til
 `--socket`) it starts the engine itself (`desktop.rs`): `oscairn-engine` from beside itself (`Contents/MacOS` in the macOS
 bundle, the install folder on Linux), on `engine.sock` in a private folder (`OSCAIRN_RUNTIME_DIR`, else `XDG_RUNTIME_DIR/oscairn`
 on Linux, else `/tmp/oscairn-UID`), with `--device-profile desktop` (or the `--profile` given) and the engine's own options out
-of its command line (`--plugins`, `--play`, `--startup-performance` and the audio options of `oscairn-engine --help`), its output
+of its command line (`--plugins`, `--play`, `--startup-performance`, `--standalone` and `--standalone-id` (with them the window is the
+DAW editor's embedded shell around one plugin, [Running a plugin standalone](plugin-porting.md#running-a-plugin-standalone)) and the
+audio options of `oscairn-engine --help`), its output
 read into `log/engine.log` beside the socket by a log reader (`logs.rs`, `oscairn-ui --log engine`; [RFC 0038](rfcs/0038-diagnostics-backup-and-reset.md#built-logs-the-screen-and-the-support-file)), and this
 program's own stderr into `log/shell.log`. The engine does what the JUCE host did in process: `--device-profile desktop` is the computer's
 profile (cores, memory, desktop reliability, every app; no screen, which the UI sizes itself), so the engine applies the session's

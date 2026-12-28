@@ -73,6 +73,14 @@ Checked when built and tested; the sections below say how. The device shell's Wa
 - [ ] 10. VST3 and AU through clap-wrapper in the template, CI for each format (#401)
 - [ ] 10a. Sound export and import between homes: Save/Open Sound, Export this Sound, preset discovery, the MIT Sound-file library (#406)
 - [ ] 11. Oscairn-shell standalone: one plugin, its UI, Sounds and the Library (#402)
+  - Built: `oscairn-ui --standalone PLUGIN [--standalone-id ID]` (and `oscairn-engine --standalone`): the engine opens a
+    new Performance of one part, named after the plugin, playing it from its init Sound (`Session::new_standalone`), instead
+    of the last Performance; the window is the DAW editor's embedded shell (Performance and Library only). Save, Save as
+    new, Open (a library Sound) and Export this Sound are the part's Sound screen's. Tests: `new_performance.rs`
+    (`a_standalone_plays_its_one_plugin_and_saves_and_opens_its_sounds`) and `engine-shell-standalone`. Left: pinning (Add
+    Part and other plugins are still offered), opening on the plugin's own page rather than Play, Open Sound from a file in
+    one step and from a Performance's parts, the audio and MIDI settings (no Settings app in the embedded shell), the
+    window not drawn by a test yet, and the packaged app with its license and source offer in the template.
 - [ ] 11a. clap-wrapper standalone, the permissive one, later (#407)
 - [ ] 12. Rust SDK crate (#403)
 - [ ] 13. JUCE adapter (#404)

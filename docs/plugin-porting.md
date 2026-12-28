@@ -2044,6 +2044,19 @@ writing tests:
   ([how](../core/lv2-host/tests/production/README.md)). Its probe,
   `oscairn-lv2-production-probe`, is built only with `-DOSCAIRN_LV2=ON`, even for CLAP plugins.
 
+### Running a plugin standalone
+
+`oscairn-ui --standalone PLUGIN [--standalone-id ID]` (the desktop app's program, [RFC 0048](rfcs/0048-plugin-sdk.md)
+step 11) runs one plugin as an app of its own: the engine opens a new, unsaved Performance of one part, named after the
+plugin, playing a fresh instance of it (`--standalone-id` picks one plugin of a file holding several), started from its
+init Sound when its package ships one ([The init Sound](#the-init-sound)). It does not reopen the last Performance. The
+window is the DAW editor's thin shell: the Performance and the Library, with no Home, Setlist, Recorder or Settings.
+The part's Sound screen saves the plugin's state as a Sound (Save, Save as new), opens a library Sound into the part,
+and exports it to a one-Sound `.olib`; the Library imports one. The keys, MIDI devices and the audio device are the
+desktop engine's (its own options, such as `--output-device`, pass through). A file that is not a plugin, or an ID the
+file lacks, stops the engine with `the standalone's plugin ...: why`. `oscairn-engine --standalone` does the same
+without a window, for a script. The test is `engine-shell-standalone` (hosts/engine/tests/standalone.py).
+
 Set `OSCAIRN_PLUGIN_WORKER=build/core/oscairn-plugin-worker` to run either check with the
 plugin in a worker. On a running engine, `oscairn-engine-timing` prints each plugin in a worker
 (an instrument with sound contexts once, with the parts it plays for), its block round trips as the engine sees them (p50 to the maximum), taken apart into the worker's

@@ -198,7 +198,7 @@ fn session(rate: f64, frames: u32, layout: &AudioLayout, plugins: &Path, profile
 }
 
 fn run(options: Options, profile: Option<&Profile>) -> Result<(), String> {
-    let Options { socket, plugins, managed, startup, play, audio } = options;
+    let Options { socket, plugins, managed, startup, play, standalone, standalone_id, audio } = options;
     let endpoint = Path::new(&socket);
     #[cfg(unix)]
     let _lease = managed.then(|| EngineLease::new(endpoint)).transpose()?;
@@ -216,7 +216,11 @@ fn run(options: Options, profile: Option<&Profile>) -> Result<(), String> {
     server.watch(move || waker.wake()).map_err(|e| format!("the control socket is not watched: {e}"))?;
     let _ = writeln!(std::io::stdout(), "oscairn-engine: listening on {socket}");
     // Open until the end: the server answers on it, though nothing reads the reply (the engine logs why one did not open).
-    let _asked = if managed || startup || play { None } else { reopen_last(&mut server) };
+    let _asked = if managed || startup || play || !standalone.is_empty() { None } else { reopen_last(&mut server) };
+    if !standalone.is_empty() {
+        // A standalone that cannot open its one plugin has nothing to be.
+        engine.with_session(|session| session.new_standalone(&standalone, &standalone_id)).map_err(|e| format!("the standalone's plugin {standalone}: {e}"))?;
+    }
     if play {
         engine.with_session(|session| session.set_playing(true)); // the startup Performance's sequencer, which an open would stop
     }

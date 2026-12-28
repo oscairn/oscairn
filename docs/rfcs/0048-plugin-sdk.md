@@ -38,6 +38,14 @@ Checked when built and tested; the sections below say how. The device shell's Wa
 - [ ] 11a. clap-wrapper standalone, the permissive one, later (#407)
 - [ ] 12. Rust SDK crate (#403)
 - [ ] 13. JUCE adapter (#404)
+  - Built: `sdk/juce` (MIT), a header and a CLAP entry for a plugin built with clap-juce-extensions. `oscairn_juce_clap(<target>)`
+    (`sdk/juce/oscairn-juce.cmake`) renames the wrapper's `clap_entry` and wraps it, so every plugin it makes answers
+    `oscairn.ui` (drafts 4 to 6) with no change to the plugin's code: switches for boolean parameters, lists for choices
+    whose CLAP range is their indexes, envelope views and groups from stage names in one module, and `seconds()` from
+    labels in seconds or milliseconds. It reads the JUCE parameters through each param info's cookie (the wrapper's
+    `JUCEParameterVariant`); module paths, and so pages and tabs, stay the wrapper's. ctest's `oscairn-juce` tests it
+    against stand-ins for JUCE's classes (`sdk/juce/tests/juce_stubs.h`), with hostile parameter lists. Left: a build
+    against real JUCE and clap-juce-extensions (unverified so far), and a JUCE example plugin.
 - [ ] 14. A reference plugin with a fully custom UI, and the porting guide's new chapters (#405)
 
 ## Problem

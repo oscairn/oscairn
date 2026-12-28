@@ -83,6 +83,7 @@ if(OSCAIRN_POSIX_HOST)
     add_subdirectory(devices/roland-fantom0)
 endif()
 add_subdirectory(plugins)
+add_subdirectory(sdk/juce) # the JUCE adapter's tests, without JUCE
 if(OSCAIRN_POSIX_HOST OR OSCAIRN_ENGINE OR OSCAIRN_STANDALONE) # the engine and the desktop app build on Windows (RFC 0041 step 6)
     add_subdirectory(hosts)
 endif()

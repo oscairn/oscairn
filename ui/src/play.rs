@@ -80,6 +80,7 @@ pub struct Part {
     pub name: String,
     pub detail: String,
     pub level: f64,
+    pub pan: f64,
     pub mute: bool,
     pub solo: bool,
     pub silenced: bool,
@@ -189,7 +190,7 @@ pub fn parse_parts(graph: &Value) -> Vec<Part> {
         let mute = p["mute"].as_bool().unwrap_or(false);
         // Another part's solo: the wires where it plays are muted though it is not.
         let silenced = !mute && wires.iter().any(|w| w["owner"] == "part" && w["part"].as_u64() == Some(id as u64) && w["fader"] == true && w["mute"] == true);
-        let row = Part { id, name: p["name"].as_str().unwrap_or_default().into(), detail, level: p["level"].as_f64().unwrap_or(1.), mute, solo: p["solo"].as_bool().unwrap_or(false), silenced, ..Default::default() };
+        let row = Part { id, name: p["name"].as_str().unwrap_or_default().into(), detail, level: p["level"].as_f64().unwrap_or(1.), pan: p["pan"].as_f64().unwrap_or(0.), mute, solo: p["solo"].as_bool().unwrap_or(false), silenced, ..Default::default() };
         if bus { buses.push(row) } else { parts.push(row) }
     }
     parts.extend(buses);

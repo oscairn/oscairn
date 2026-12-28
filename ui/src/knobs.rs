@@ -95,6 +95,7 @@ pub enum Target {
     Scene(u32),
     Transport,
     Panic,
+    PartPan(u32),
 }
 
 impl Target {
@@ -111,6 +112,7 @@ impl Target {
             Target::Scene(id) => json!({"kind": "scene", "id": id}),
             Target::Transport => json!({"kind": "transport"}),
             Target::Panic => json!({"kind": "panic", "id": 0}),
+            Target::PartPan(id) => json!({"kind": "partPan", "id": id}),
         }
     }
 
@@ -126,6 +128,7 @@ impl Target {
             Some("scene") => Target::Scene(id),
             Some("transport") => Target::Transport,
             Some("panic") => Target::Panic,
+            Some("partPan") => Target::PartPan(id),
             _ => Target::None,
         }
     }
@@ -448,6 +451,7 @@ impl Source {
             Target::Scene(0) => "Scene by value".into(),
             Target::Scene(id) => self.scenes.iter().find(|s| s.0 == id).map(|s| s.1.clone()).unwrap_or_default(),
             Target::Panic => "Panic".into(),
+            Target::PartPan(id) => self.part(id).map(|p| format!("{} pan", p.name)).unwrap_or_default(),
         }
     }
 

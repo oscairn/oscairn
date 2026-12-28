@@ -49,6 +49,16 @@ pub fn bank_kind(name: &str) -> Option<BankKind> {
     BANK_KINDS.iter().find(|k| k.0 == name).map(|k| k.1)
 }
 
+/// The panel's knob bank mode: Assign (default paging), PanLevel (pan on knobs, level on faders),
+/// or Ctrl (Attack, Release, Reverb, Chorus, Low/Mid/High Gain, EQ On).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum KnobBank {
+    #[default]
+    Assign,
+    PanLevel,
+    Ctrl,
+}
+
 /// ControlGroup::Role.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum GroupRole {
@@ -935,6 +945,9 @@ pub(super) struct ControllerInput {
     touches: u64,
     navigation: BTreeMap<String, i64>,
     shift: bool, // the panel's SHIFT is held
+    pub(super) knob_bank: KnobBank,
+    pub(super) zone_select: bool,
+    pub(super) zone_offset: bool,
     born: std::time::Instant, // what the TEMPO button's presses are timed from
     /// The controls whose press confirmed and that are still down: each one let go counts a `release`.
     confirming: BTreeSet<String>,
@@ -988,6 +1001,9 @@ impl Default for ControllerInput {
             touches: 0,
             navigation: BTreeMap::new(),
             shift: false,
+            knob_bank: KnobBank::default(),
+            zone_select: true,
+            zone_offset: false,
             born: std::time::Instant::now(),
             confirming: BTreeSet::new(),
             compiled: None,
@@ -1129,6 +1145,18 @@ impl ControllerInput {
             self.write(graph, slot, if muted { -level } else { level }); // as write_live_gains
         }
     }
+    /// A part's pan: a live one is heard at the next block; any other waits for service(). `v` is 0..1.
+    fn set_pan(&mut self, graph: &Graph, part: u32, v: f64) {
+        let k = kind_key(AssignmentKind::PartPan, 0, 0, part);
+        self.values.insert(k, v);
+        self.unapplied.insert(k);
+        if let Some(&[l, r]) = self.pans.get(&part) {
+            let pan = v * 2.0 - 1.0; // 0..1 → -1..1
+            self.write(graph, l, (1.0 - pan).min(1.0));
+            self.write(graph, r, (1.0 + pan).min(1.0));
+        }
+    }
+
     /// A send's level: a live one is heard at the next block; any other waits for service().
     fn set_send(&mut self, graph: &Graph, part: u32, bus: u32, level: f64) {
         let k = (SEND_KEY, 0, bus, part);
@@ -1321,6 +1349,7 @@ impl ControllerInput {
         match target.kind {
             AssignmentKind::PartLevel => self.set_fader(reach.graph, target.id, Some(v), None),
             AssignmentKind::PartMute => self.set_fader(reach.graph, target.id, None, Some(v >= 0.5)),
+            AssignmentKind::PartPan => self.set_pan(reach.graph, target.id, v),
             AssignmentKind::Parameter => {
                 self.values.insert(key(&target), v);
                 self.unapplied.insert(key(&target));
@@ -1437,6 +1466,7 @@ impl Session {
             self.build_parts()?;
             self.sync_wires()?;
         }
+        self.set_bank_lamps();
         Ok(())
     }
 
@@ -1587,6 +1617,47 @@ impl Session {
         if let Some(press) = self.function_button(control, input) {
             return press;
         }
+        // SHIFT + Zone: mute/unmute the part, always (even with zoneSelect on).
+        if self.controller.shift && input.kind == InputKind::Switch && input.value >= 0.5 {
+            if let Some(n) = control.strip_prefix("button:").and_then(|s| s.parse::<u32>().ok()) {
+                if (101..=108).contains(&n) {
+                    let index = (n - 101) as usize + if self.controller.zone_offset { 8 } else { 0 };
+                    let bus = super::parts::InputKind::Bus;
+                    let order: Vec<u32> = self.parts.iter().filter(|p| p.input.kind != bus)
+                        .chain(self.parts.iter().filter(|p| p.input.kind == bus))
+                        .map(|p| p.id)
+                        .collect();
+                    if let Some(&id) = order.get(index) {
+                        if let Some(p) = self.parts.iter().find(|p| p.id == id) {
+                            let (level, mute) = (p.level, !p.mute);
+                            if self.play_part_level(id, level, mute).is_ok() {
+                                self.write_live_gains();
+                            }
+                            return true;
+                        }
+                    }
+                }
+            }
+        }
+        // Zone select: a convention button press selects the part instead of toggling its mute.
+        if self.controller.zone_select && input.kind == InputKind::Switch && input.value >= 0.5 {
+            if let Some(n) = control.strip_prefix("button:").and_then(|s| s.parse::<u32>().ok()) {
+                if (101..=108).contains(&n) {
+                    let index = (n - 101) as usize + if self.controller.zone_offset { 8 } else { 0 };
+                    let bus = super::parts::InputKind::Bus;
+                    let order: Vec<u32> = self.parts.iter().filter(|p| p.input.kind != bus)
+                        .chain(self.parts.iter().filter(|p| p.input.kind == bus))
+                        .map(|p| p.id)
+                        .collect();
+                    if let Some(&id) = order.get(index) {
+                        let was = self.controller.part;
+                        self.controller.part = if was == id { 0 } else { id };
+                        self.controller.compiled = None;
+                        return true;
+                    }
+                }
+            }
+        }
         let c = &mut self.controller;
         if input.kind == InputKind::Switch && input.value < 0.5 && c.confirming.remove(control) {
             *c.navigation.entry("release".into()).or_insert(0) += 1;
@@ -1629,30 +1700,76 @@ impl Session {
     /// control is not such a button. A release does nothing.
     fn function_button(&mut self, control: &str, input: ControlInput) -> Option<bool> {
         let press = input.kind == InputKind::Switch && input.value >= 0.5;
-        let c = &mut self.controller;
-        match control {
-            "record" => self.recording.pressed |= press, // toggles a take (service() does it)
-            "play" | "stop" if press => self.set_playing(control == "play"),
-            "play" | "stop" => {}
-            // The UI opens its tempo popup and taps: each press is timed here, not when the UI hears of it (#471).
-            "tempo" if press => {
-                *c.navigation.entry("tempo".to_owned()).or_insert(0) += 1;
-                let at = i64::try_from(c.born.elapsed().as_millis()).unwrap_or(i64::MAX);
-                c.navigation.insert("tempoAt".to_owned(), at);
+        let mut update_bank_lamps = false;
+        {
+            let c = &mut self.controller;
+            match control {
+                "record" => self.recording.pressed |= press,
+                "play" | "stop" if press => self.set_playing(control == "play"),
+                "play" | "stop" => {}
+                "tempo" if press => {
+                    *c.navigation.entry("tempo".to_owned()).or_insert(0) += 1;
+                    let at = i64::try_from(c.born.elapsed().as_millis()).unwrap_or(i64::MAX);
+                    c.navigation.insert("tempoAt".to_owned(), at);
+                }
+                "tempo" => {}
+                "menu" if press => *c.navigation.entry("apps".to_owned()).or_insert(0) += 1,
+                "menu" => {}
+                "write" if c.shift && press => *c.navigation.entry("reload".to_owned()).or_insert(0) += 1,
+                "shift" => {
+                    c.shift = press;
+                    return None;
+                }
+                "panLevel" if press => {
+                    c.knob_bank = KnobBank::PanLevel;
+                    c.compiled = None;
+                    update_bank_lamps = true;
+                }
+                "panLevel" => {}
+                "ctrl" if press => {
+                    c.knob_bank = KnobBank::Ctrl;
+                    c.compiled = None;
+                    update_bank_lamps = true;
+                }
+                "ctrl" => {}
+                "assign" if press => {
+                    c.knob_bank = KnobBank::Assign;
+                    c.compiled = None;
+                    update_bank_lamps = true;
+                }
+                "assign" => {}
+                "zoneSelect" if press => {
+                    c.zone_select = !c.zone_select;
+                    update_bank_lamps = true;
+                }
+                "zoneSelect" => {}
+                "zone9to16" if press => {
+                    c.zone_offset = !c.zone_offset;
+                    c.compiled = None;
+                    update_bank_lamps = true;
+                }
+                "zone9to16" => {}
+                _ => return None,
             }
-            "tempo" => {}
-            // The app switcher (#274): not on the panel's bus, so no panel map gives it a `navigate`.
-            "menu" if press => *c.navigation.entry("apps".to_owned()).or_insert(0) += 1,
-            "menu" => {}
-            // Back to what was written: the UI reloads the Performance, asking first when there are unsaved edits (#333).
-            "write" if c.shift && press => *c.navigation.entry("reload".to_owned()).or_insert(0) += 1,
-            "shift" => {
-                c.shift = press;
-                return None; // it may be assigned as any button
-            }
-            _ => return None,
+        }
+        if update_bank_lamps {
+            self.set_bank_lamps();
         }
         Some(press)
+    }
+
+    /// Set the LED lamps for the active knob bank, zoneSelect and zone9to16.
+    fn set_bank_lamps(&mut self) {
+        use super::Lamp;
+        let bank = self.controller.knob_bank;
+        let lamps = [
+            Lamp { control: "panLevel".into(), on: bank == KnobBank::PanLevel, ..Lamp::default() },
+            Lamp { control: "ctrl".into(), on: bank == KnobBank::Ctrl, ..Lamp::default() },
+            Lamp { control: "assign".into(), on: bank == KnobBank::Assign, ..Lamp::default() },
+            Lamp { control: "zoneSelect".into(), on: self.controller.zone_select, ..Lamp::default() },
+            Lamp { control: "zone9to16".into(), on: self.controller.zone_offset, ..Lamp::default() },
+        ];
+        let _ = self.set_lamps(&lamps);
     }
 
     /// ControllerInput::control(name, input, navigation): in list mode (`controllers.view` `lists: true`) the control
@@ -1823,6 +1940,10 @@ impl Session {
                     self.play_part_level(t.id, level, value >= 0.5)?;
                 }
             }
+            AssignmentKind::PartPan => {
+                let pan = value * 2.0 - 1.0;
+                self.play_part_pan(t.id, pan)?;
+            }
             AssignmentKind::Scene => self.select_scene(t.id)?,
             AssignmentKind::SendLevel => self.play_send(t.id, t.param, value)?,
             AssignmentKind::Bypass => self.play_bypass(t.node, value >= 0.5)?,
@@ -1845,6 +1966,28 @@ impl Session {
         };
         if self.live_fader(id) {
             // Session::editFaders, its live gains left to the caller.
+            self.edit_faders(|s| { change(s); Ok(()) }, false)?;
+        } else {
+            self.edit_wires(|s| {
+                change(s);
+                s.build_parts()
+            })?;
+        }
+        self.commit()
+    }
+
+    /// A part's pan played, not edited.
+    fn play_part_pan(&mut self, id: u32, pan: f64) -> Result<(), String> {
+        let pan = pan.clamp(-1.0, 1.0);
+        if !self.parts.iter().any(|p| p.id == id) {
+            return Ok(());
+        }
+        let change = |s: &mut Session| {
+            if let Some(p) = s.parts.iter_mut().find(|p| p.id == id) {
+                p.pan = pan;
+            }
+        };
+        if self.live_pan(id) {
             self.edit_faders(|s| { change(s); Ok(()) }, false)?;
         } else {
             self.edit_wires(|s| {
@@ -2000,6 +2143,7 @@ impl Session {
         for p in &self.parts {
             values.insert(kind_key(AssignmentKind::PartLevel, 0, 0, p.id), p.level);
             values.insert(kind_key(AssignmentKind::PartMute, 0, 0, p.id), if p.mute { 1.0 } else { 0.0 });
+            values.insert(kind_key(AssignmentKind::PartPan, 0, 0, p.id), (p.pan + 1.0) / 2.0);
             for x in &p.sends {
                 values.insert((SEND_KEY, 0, x.bus, p.id), x.level);
             }
@@ -2051,6 +2195,8 @@ impl Session {
         source.screen.clone_from(&c.screen);
         source.momentary.clone_from(&self.physical.momentary);
         source.scene_select.clone_from(&self.scene_select);
+        source.knob_bank = c.knob_bank;
+        source.zone_offset = c.zone_offset;
         c.source = source;
         // A value played since the moves were taken is newer than the model's.
         for k in &c.unapplied {
@@ -2134,6 +2280,7 @@ pub fn navigation_key(action: NavigationAction, pane: i32) -> String {
 }
 
 #[cfg(test)]
+#[allow(clippy::unwrap_used)]
 mod tests {
     use super::*;
 
@@ -2465,6 +2612,148 @@ mod tests {
         session.clear_controller_wake(); // the host may free what the wake reaches
         assert!(midi.push(1, &[0xB0, 1, 67]));
         assert_eq!(wakes.load(Relaxed), 2, "no wake once cleared");
+        Ok(())
+    }
+
+    /// Bank switching buttons set the knob bank mode and light the matching LED lamps (#979).
+    #[test]
+    fn bank_buttons_switch_the_knob_bank_and_light_lamps() -> Result<(), String> {
+        use crate::session::{Lamp, Lamps};
+        let mut session = Session::new(48_000.0, 128)?;
+        let lamps: Arc<Mutex<Vec<Vec<Lamp>>>> = Arc::new(Mutex::new(Vec::new()));
+        let l = lamps.clone();
+        session.set_lamp_host(Some(Box::new(move |batch: &[Lamp]| {
+            l.lock().unwrap().push(batch.to_vec());
+            Ok(Lamps { supported: true, sent: batch.len() as u32, unknown: Vec::new() })
+        })));
+        let press = ControlInput { kind: InputKind::Switch, value: 1.0 };
+        let release = ControlInput { kind: InputKind::Switch, value: 0.0 };
+        // Press panLevel: lights panLevel lamp, turns off assign lamp.
+        assert!(session.controller_control("panLevel", press));
+        let last = lamps.lock().unwrap().last().cloned().unwrap_or_default();
+        assert!(last.iter().any(|l| l.control == "panLevel" && l.on), "panLevel lamp on");
+        assert!(last.iter().any(|l| l.control == "assign" && !l.on), "assign lamp off");
+        // Release does nothing.
+        let lamp_count = lamps.lock().unwrap().len();
+        assert!(!session.controller_control("panLevel", release));
+        assert_eq!(lamps.lock().unwrap().len(), lamp_count, "release sends no lamps");
+        // Press ctrl: lights ctrl, turns off panLevel.
+        assert!(session.controller_control("ctrl", press));
+        let last = lamps.lock().unwrap().last().cloned().unwrap_or_default();
+        assert!(last.iter().any(|l| l.control == "ctrl" && l.on), "ctrl lamp on");
+        assert!(last.iter().any(|l| l.control == "panLevel" && !l.on), "panLevel lamp off");
+        // Press assign: lights assign, turns off ctrl.
+        assert!(session.controller_control("assign", press));
+        let last = lamps.lock().unwrap().last().cloned().unwrap_or_default();
+        assert!(last.iter().any(|l| l.control == "assign" && l.on), "assign lamp on");
+        assert!(last.iter().any(|l| l.control == "ctrl" && !l.on), "ctrl lamp off");
+        Ok(())
+    }
+
+    /// zoneSelect toggles zone-select mode; zone buttons select a part when active (#979).
+    #[test]
+    fn zone_select_makes_zone_buttons_select_parts() -> Result<(), String> {
+        use crate::session::PartInput;
+        let mut session = Session::new(48_000.0, 128)?;
+        let p1 = session.add_part("Piano", PartInput::default(), None)?;
+        let p2 = session.add_part("Strings", PartInput::default(), None)?;
+        session.commit()?;
+        let buttons = ControlGroup { kind: "buttons".into(), count: 8, role: GroupRole::Assign, ..ControlGroup::default() };
+        session.set_controllers(vec![buttons], Vec::new())?;
+        let press = ControlInput { kind: InputKind::Switch, value: 1.0 };
+        assert_eq!(session.controller_state().part, 0, "no part selected initially");
+        // zoneSelect defaults ON; button:101 selects the first part in fader order.
+        assert!(session.controller_control("button:101", press));
+        assert_eq!(session.controller_state().part, p1, "first zone button selects first part");
+        // button:102 selects the second part.
+        assert!(session.controller_control("button:102", press));
+        assert_eq!(session.controller_state().part, p2, "second zone button selects second part");
+        // Pressing the same button again deselects.
+        assert!(session.controller_control("button:102", press));
+        assert_eq!(session.controller_state().part, 0, "same button deselects");
+        Ok(())
+    }
+
+    /// zone9to16 shifts to parts 9-16 for zone buttons in zone-select mode (#979).
+    #[test]
+    fn zone_offset_shifts_zone_select_to_parts_9_16() -> Result<(), String> {
+        use crate::session::PartInput;
+        let mut session = Session::new(48_000.0, 128)?;
+        for i in 1..=16 {
+            session.add_part(&format!("P{i}"), PartInput::default(), None)?;
+        }
+        session.commit()?;
+        let buttons = ControlGroup { kind: "buttons".into(), count: 8, role: GroupRole::Assign, ..ControlGroup::default() };
+        session.set_controllers(vec![buttons], Vec::new())?;
+        let press = ControlInput { kind: InputKind::Switch, value: 1.0 };
+        // zoneSelect defaults ON; shift to 9-16.
+        session.controller_control("zone9to16", press);
+        // button:101 with zone offset selects part 9 (index 8 in fader order).
+        assert!(session.controller_control("button:101", press));
+        assert_eq!(session.controller_state().part, 9, "zone offset shifts to part 9");
+        Ok(())
+    }
+
+    /// zoneSelect defaults ON at boot: zone buttons select parts without pressing the zoneSelect
+    /// button first; set_bank_lamps runs when host controllers are set (#979).
+    #[test]
+    fn zone_select_defaults_on_at_boot() -> Result<(), String> {
+        use crate::session::PartInput;
+        let mut session = Session::new(48_000.0, 128)?;
+        let p1 = session.add_part("P1", PartInput::default(), None)?;
+        session.commit()?;
+        let buttons = ControlGroup { kind: "buttons".into(), count: 8, role: GroupRole::Assign, ..ControlGroup::default() };
+        session.set_controllers(vec![buttons], Vec::new())?;
+        let press = ControlInput { kind: InputKind::Switch, value: 1.0 };
+        // Without pressing zoneSelect, zone buttons select parts (zone_select defaults ON).
+        assert!(session.controller_control("button:101", press));
+        assert_eq!(session.controller_state().part, p1, "zone select active at boot");
+        Ok(())
+    }
+
+    /// SHIFT + Zone buttons mute/unmute even when zoneSelect is ON (#979).
+    #[test]
+    fn shift_zone_mutes_while_zone_select_on() -> Result<(), String> {
+        use crate::session::PartInput;
+        let mut session = Session::new(48_000.0, 128)?;
+        session.add_part("Piano", PartInput::default(), None)?;
+        session.add_part("Strings", PartInput::default(), None)?;
+        session.commit()?;
+        let buttons = ControlGroup { kind: "buttons".into(), count: 8, role: GroupRole::Assign, ..ControlGroup::default() };
+        session.set_controllers(vec![buttons], Vec::new())?;
+        let press = ControlInput { kind: InputKind::Switch, value: 1.0 };
+        // zoneSelect is ON by default. Hold SHIFT and press button:101 to mute part 1.
+        session.controller_control("shift", press);
+        assert!(session.controller_control("button:101", press), "SHIFT+Zone mutes");
+        assert!(session.parts.iter().find(|p| p.id == 1).unwrap().mute, "part 1 muted after SHIFT+Zone");
+        // SHIFT+button:101 again unmutes.
+        assert!(session.controller_control("button:101", press), "SHIFT+Zone unmutes");
+        assert!(!session.parts.iter().find(|p| p.id == 1).unwrap().mute, "part 1 unmuted after second SHIFT+Zone");
+        Ok(())
+    }
+
+    /// zone9to16 shifts mute buttons to parts 9-16 when zoneSelect is OFF (#979).
+    #[test]
+    fn zone_offset_shifts_mute_buttons() -> Result<(), String> {
+        use crate::session::PartInput;
+        let mut session = Session::new(48_000.0, 128)?;
+        for i in 1..=16 {
+            session.add_part(&format!("P{i}"), PartInput::default(), None)?;
+        }
+        session.commit()?;
+        let buttons = ControlGroup { kind: "buttons".into(), count: 8, role: GroupRole::Assign, ..ControlGroup::default() };
+        session.set_controllers(vec![buttons], Vec::new())?;
+        let press = ControlInput { kind: InputKind::Switch, value: 1.0 };
+        // Turn zoneSelect OFF so buttons revert to mute behavior.
+        session.controller_control("zoneSelect", press);
+        // Turn zone9to16 ON, then service to refresh the assignment source.
+        session.controller_control("zone9to16", press);
+        session.service_controllers();
+        // button:101 should mute part 9 (shifted by +8).
+        session.controller_control("button:101", press);
+        session.service_controllers();
+        assert!(session.parts.iter().find(|p| p.id == 9).unwrap().mute, "zone offset shifts mute to part 9");
+        assert!(!session.parts.iter().find(|p| p.id == 1).unwrap().mute, "part 1 unaffected");
         Ok(())
     }
 }

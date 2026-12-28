@@ -20,6 +20,7 @@ fn assignment(a: control::Assignment) -> Assignment {
         control::AssignmentKind::SendLevel => AssignmentKind::SendLevel,
         control::AssignmentKind::Bypass => AssignmentKind::Bypass,
         control::AssignmentKind::Transport => AssignmentKind::Transport,
+        control::AssignmentKind::PartPan => AssignmentKind::PartPan,
     };
     Assignment { kind, node: a.node, param: a.param, id: a.id }
 }
@@ -58,7 +59,7 @@ impl host::Session for OnSession<'_> {
     }
     fn graph_state(&self) -> GraphState {
         GraphState {
-            parts: self.0.parts().iter().map(|p| Part { id: p.id, name: p.name.clone(), level: p.level, mute: p.mute, solo: p.solo }).collect(),
+            parts: self.0.parts().iter().map(|p| Part { id: p.id, name: p.name.clone(), level: p.level, pan: p.pan, mute: p.mute, solo: p.solo }).collect(),
             macros: self.0.macros().iter().map(|m| Macro { id: m.id, value: m.value }).collect(),
             scene: self.0.selected_scene(),
         }
@@ -98,6 +99,9 @@ impl host::Session for OnSession<'_> {
     }
     fn set_part_level(&mut self, part: u32, level: f64, mute: bool) -> Result<(), SessionError> {
         done(self.0.set_part_level(part, level, mute))
+    }
+    fn set_part_pan(&mut self, part: u32, pan: f64) -> Result<(), SessionError> {
+        done(self.0.set_part_pan(part, pan))
     }
     fn select_scene(&mut self, scene: u32) -> Result<(), SessionError> {
         done(self.0.select_scene(scene))

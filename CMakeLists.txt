@@ -89,6 +89,9 @@ endif()
 if(OSCAIRN_POSIX_HOST AND NOT CMAKE_CROSSCOMPILING)
     add_subdirectory(sdk/rust) # the Rust plugin SDK's tests and examples, for this computer (its check needs core/control)
 endif()
+if(NOT CMAKE_CROSSCOMPILING)
+    add_subdirectory(sdk/cpp) # the C++ plugin SDK's tests and example, for this computer, on every desktop platform
+endif()
 # The UI in Rust (the options above, before core/, whose plugin check uses its widget checker).
 if(OSCAIRN_UI)
     add_subdirectory(ui)

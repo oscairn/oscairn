@@ -17,6 +17,11 @@ Checked when built and tested; the sections below say how. The device shell's Wa
 
 - [ ] 1. Rust UI: Open plugin window on the Part page and in Routing (desktop) (#391)
 - [ ] 2. SDK template in C++: plugin class, parameters and hints declared once, state, generated editors, CI (#392)
+  - Built: `sdk/cpp`, the header-only MIT library (`oscairn-sdk/plugin.hpp`): the parameter table with its `oscairn.ui`
+    hints, pages and tabs, value texts, state in the Rust SDK's format with a version, preset discovery and loading, and
+    the voice budget (draft 2) from a `VoicePool`; its example instrument, its tests (ctest's `sdk-cpp`) and
+    `control-plugin-check-cpp-instrument`, on every desktop build. Left: the template repository with `oscairn new` and
+    its CI file, signing in the template, and loading the example in Oscairn to see its generated editor.
 - [ ] 2a. Layout files: a plugin's screen as versioned data, validated at install, rendered by the Rust UI, no code (#427)
 - [ ] 3. UI modes in the package manifest, and the host's choice between the plugin's UI and the generated one (#393)
   - Built: the manifest's `ui` block with its rules (read and written by `core/package/rust/src/ui.rs`), and the host's pick (`Ui::pick`). Left: keeping the block at install and reporting it to the shell, and the shell's use of the pick and toggle.
@@ -329,7 +334,9 @@ Layers, each usable alone:
    discovery, native sound contexts (building on `sound-contexts-plugin.hpp`), the voice
    budget calls ([RFC 0018](0018-voice-budget-and-stealing.md)) and the worker-friendly
    defaults the porting guide asks for (no allocation in `process`, deterministic state). It
-   builds on the permissively licensed clap-helpers where that saves code (to verify).
+   builds on the permissively licensed clap-helpers where that saves code (to verify). Step 2's first
+   slice (`sdk/cpp`, issue 392) does not: it is one header on the CLAP headers and Oscairn's extension
+   headers the repository already has, so it builds offline; it was not compared with clap-helpers.
    The template builds, runs `oscairn-plugin-check` and signs, and its CI file covers every
    platform ([RFC 0035's CI template](0035-system-base.md#the-sdk)).
 3. **`oscairn-sdk` for Rust:** the same table as a derive macro, on a Rust CLAP binding.

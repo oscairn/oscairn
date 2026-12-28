@@ -1034,6 +1034,133 @@ const _: () = {
         [::std::mem::offset_of!(oscairn_plugin_sound_snapshots, sound_values) - 32usize];
 };
 pub type oscairn_plugin_sound_snapshots_t = oscairn_plugin_sound_snapshots;
+pub const OSCAIRN_EXT_UI_CHANNEL: &[u8; 27] = b"oscairn.ui-channel/draft-1\0";
+pub const OSCAIRN_UI_CHANNEL_MAX_CHANNELS: u32 = 16;
+pub const OSCAIRN_UI_CHANNEL_MAX_SIZE: u32 = 16384;
+pub const OSCAIRN_UI_CHANNEL_MAX_TOTAL: u32 = 262144;
+pub const OSCAIRN_UI_CHANNEL_MAX_RATE: u32 = 60;
+pub const OSCAIRN_UI_CHANNEL_QUEUE_LENGTH: u32 = 16;
+pub mod oscairn_ui_channel_direction {
+    #[allow(unused_imports)]
+    use super::*;
+    pub type Type = ::std::os::raw::c_uint;
+    pub const OSCAIRN_UI_CHANNEL_TO_UI: Type = 0;
+    pub const OSCAIRN_UI_CHANNEL_TO_PLUGIN: Type = 1;
+}
+pub mod oscairn_ui_channel_kind {
+    #[allow(unused_imports)]
+    use super::*;
+    pub type Type = ::std::os::raw::c_uint;
+    pub const OSCAIRN_UI_CHANNEL_LATEST: Type = 0;
+    pub const OSCAIRN_UI_CHANNEL_QUEUE: Type = 1;
+}
+pub mod oscairn_ui_channel_type {
+    #[allow(unused_imports)]
+    use super::*;
+    pub type Type = ::std::os::raw::c_uint;
+    pub const OSCAIRN_UI_CHANNEL_FLOATS: Type = 0;
+    pub const OSCAIRN_UI_CHANNEL_BYTES: Type = 1;
+}
+#[repr(C)]
+pub struct oscairn_ui_channel_info {
+    pub id: clap_id,
+    pub name: [::std::os::raw::c_char; 64usize],
+    pub direction: u32,
+    pub kind: u32,
+    pub type_: u32,
+    pub max_size: u32,
+    pub max_rate: u32,
+}
+#[allow(clippy::unnecessary_operation, clippy::identity_op)]
+const _: () = {
+    ["Size of oscairn_ui_channel_info"][::std::mem::size_of::<oscairn_ui_channel_info>() - 88usize];
+    ["Alignment of oscairn_ui_channel_info"]
+        [::std::mem::align_of::<oscairn_ui_channel_info>() - 4usize];
+    ["Offset of field: oscairn_ui_channel_info::id"]
+        [::std::mem::offset_of!(oscairn_ui_channel_info, id) - 0usize];
+    ["Offset of field: oscairn_ui_channel_info::name"]
+        [::std::mem::offset_of!(oscairn_ui_channel_info, name) - 4usize];
+    ["Offset of field: oscairn_ui_channel_info::direction"]
+        [::std::mem::offset_of!(oscairn_ui_channel_info, direction) - 68usize];
+    ["Offset of field: oscairn_ui_channel_info::kind"]
+        [::std::mem::offset_of!(oscairn_ui_channel_info, kind) - 72usize];
+    ["Offset of field: oscairn_ui_channel_info::type_"]
+        [::std::mem::offset_of!(oscairn_ui_channel_info, type_) - 76usize];
+    ["Offset of field: oscairn_ui_channel_info::max_size"]
+        [::std::mem::offset_of!(oscairn_ui_channel_info, max_size) - 80usize];
+    ["Offset of field: oscairn_ui_channel_info::max_rate"]
+        [::std::mem::offset_of!(oscairn_ui_channel_info, max_rate) - 84usize];
+};
+impl Default for oscairn_ui_channel_info {
+    fn default() -> Self {
+        let mut s = ::std::mem::MaybeUninit::<Self>::uninit();
+        unsafe {
+            ::std::ptr::write_bytes(s.as_mut_ptr(), 0, 1);
+            s.assume_init()
+        }
+    }
+}
+pub type oscairn_ui_channel_info_t = oscairn_ui_channel_info;
+#[repr(C)]
+#[derive(Debug, Default, Copy, Clone)]
+pub struct oscairn_plugin_ui_channel {
+    pub count: ::std::option::Option<unsafe extern "C" fn(plugin: *const clap_plugin_t) -> u32>,
+    pub get: ::std::option::Option<
+        unsafe extern "C" fn(
+            plugin: *const clap_plugin_t,
+            index: u32,
+            info: *mut oscairn_ui_channel_info_t,
+        ) -> bool,
+    >,
+    pub receive: ::std::option::Option<
+        unsafe extern "C" fn(
+            plugin: *const clap_plugin_t,
+            channel_id: clap_id,
+            data: *const ::std::os::raw::c_void,
+            size: u32,
+        ),
+    >,
+}
+#[allow(clippy::unnecessary_operation, clippy::identity_op)]
+const _: () = {
+    ["Size of oscairn_plugin_ui_channel"]
+        [::std::mem::size_of::<oscairn_plugin_ui_channel>() - 24usize];
+    ["Alignment of oscairn_plugin_ui_channel"]
+        [::std::mem::align_of::<oscairn_plugin_ui_channel>() - 8usize];
+    ["Offset of field: oscairn_plugin_ui_channel::count"]
+        [::std::mem::offset_of!(oscairn_plugin_ui_channel, count) - 0usize];
+    ["Offset of field: oscairn_plugin_ui_channel::get"]
+        [::std::mem::offset_of!(oscairn_plugin_ui_channel, get) - 8usize];
+    ["Offset of field: oscairn_plugin_ui_channel::receive"]
+        [::std::mem::offset_of!(oscairn_plugin_ui_channel, receive) - 16usize];
+};
+pub type oscairn_plugin_ui_channel_t = oscairn_plugin_ui_channel;
+#[repr(C)]
+#[derive(Debug, Default, Copy, Clone)]
+pub struct oscairn_host_ui_channel {
+    pub write: ::std::option::Option<
+        unsafe extern "C" fn(
+            host: *const clap_host_t,
+            channel_id: clap_id,
+            data: *const ::std::os::raw::c_void,
+            size: u32,
+        ) -> bool,
+    >,
+    pub is_open: ::std::option::Option<
+        unsafe extern "C" fn(host: *const clap_host_t, channel_id: clap_id) -> bool,
+    >,
+}
+#[allow(clippy::unnecessary_operation, clippy::identity_op)]
+const _: () = {
+    ["Size of oscairn_host_ui_channel"][::std::mem::size_of::<oscairn_host_ui_channel>() - 16usize];
+    ["Alignment of oscairn_host_ui_channel"]
+        [::std::mem::align_of::<oscairn_host_ui_channel>() - 8usize];
+    ["Offset of field: oscairn_host_ui_channel::write"]
+        [::std::mem::offset_of!(oscairn_host_ui_channel, write) - 0usize];
+    ["Offset of field: oscairn_host_ui_channel::is_open"]
+        [::std::mem::offset_of!(oscairn_host_ui_channel, is_open) - 8usize];
+};
+pub type oscairn_host_ui_channel_t = oscairn_host_ui_channel;
 pub const OSCAIRN_EXT_UI: &[u8; 19] = b"oscairn.ui/draft-6\0";
 pub const OSCAIRN_EXT_UI_DRAFT_5: &[u8; 19] = b"oscairn.ui/draft-5\0";
 pub const OSCAIRN_EXT_UI_DRAFT_4: &[u8; 19] = b"oscairn.ui/draft-4\0";
@@ -1578,6 +1705,7 @@ pub mod ids {
     pub const OSCAIRN_EXT_PARAM_TARGET_LANES: &CStr = crate::id(crate::OSCAIRN_EXT_PARAM_TARGET_LANES);
     pub const OSCAIRN_EXT_SOUND_CONTEXTS: &CStr = crate::id(crate::OSCAIRN_EXT_SOUND_CONTEXTS);
     pub const OSCAIRN_EXT_SOUND_SNAPSHOTS: &CStr = crate::id(crate::OSCAIRN_EXT_SOUND_SNAPSHOTS);
+    pub const OSCAIRN_EXT_UI_CHANNEL: &CStr = crate::id(crate::OSCAIRN_EXT_UI_CHANNEL);
     pub const OSCAIRN_EXT_UI: &CStr = crate::id(crate::OSCAIRN_EXT_UI);
     pub const OSCAIRN_EXT_UI_DRAFT_5: &CStr = crate::id(crate::OSCAIRN_EXT_UI_DRAFT_5);
     pub const OSCAIRN_EXT_UI_DRAFT_4: &CStr = crate::id(crate::OSCAIRN_EXT_UI_DRAFT_4);

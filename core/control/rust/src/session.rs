@@ -166,6 +166,8 @@ pub struct SessionStatus {
     pub failures: Vec<WorkerFailure>,
     /// Each plugin in a worker, by its node.
     pub workers: Vec<WorkerStatus>,
+    /// Each oscairn.ui-channel channel (RFC 0048) with its counters: its node, its plugin's name, it.
+    pub ui_channels: Vec<(u32, String, oscairn_clap_host::ui_channel::ChannelStatus)>,
 }
 
 /// A device channel the host's channel map selects (Control::DeviceChannel).
@@ -245,6 +247,7 @@ impl Session {
             held_notes: self.held_notes(),
             failures: Vec::new(),
             workers: Vec::new(),
+            ui_channels: Vec::new(),
         }
         .with_plugins(self)
     }
@@ -2006,6 +2009,18 @@ impl Session {
     /// feed, or its worker did not answer in time.
     pub fn widget_feed(&self, node: u32, name: &str, known: Option<u32>) -> Option<oscairn_clap_host::FeedValues> {
         self.graph.node(node)?.host.widget_feed(name, known)
+    }
+    /// oscairn.ui-channel (RFC 0048): a plugin's channels with their counters.
+    pub fn ui_channels(&self, node: u32) -> Vec<oscairn_clap_host::ui_channel::ChannelStatus> {
+        self.graph.node(node).map(|n| n.host.ui_channels()).unwrap_or_default()
+    }
+    /// What a UI is given from a channel to it now. None: no such channel, or its worker did not answer in time.
+    pub fn ui_read(&self, node: u32, name: &str) -> Option<oscairn_clap_host::ui_channel::Messages> {
+        self.graph.node(node)?.host.ui_read(name)
+    }
+    /// A UI's message to a plugin on a channel to it, checked and within its rate.
+    pub fn ui_send(&self, node: u32, name: &str, data: &[u8]) -> Result<(), String> {
+        self.graph.node(node).ok_or("Unknown node")?.host.ui_send(name, data)
     }
     /// Session::sounds: a node's sound context capacity, mode and current contexts.
     #[allow(clippy::unnecessary_cast)]

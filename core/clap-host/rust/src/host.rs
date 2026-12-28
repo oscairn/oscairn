@@ -425,6 +425,8 @@ pub struct Host {
     feed_ids: [AtomicU32; OSCAIRN_WIDGET_DATA_MAX_FEEDS as usize],
     feed_count: AtomicU32,
     pub feeds_changed: AtomicU32,
+    // oscairn.ui-channel (RFC 0048): made at initialize, freed at close; the audio thread writes through it.
+    pub ui_channels: std::sync::atomic::AtomicPtr<crate::ui_channel::Channels>,
     commands: Queue<Event>, // producers: any thread; the consumer: the gate's holder
     emitted: Queue<Event>,  // the producer: the gate's holder; the consumer: the main thread
 
@@ -443,6 +445,7 @@ pub struct Host {
     item_choice: Ext<oscairn_plugin_item_choice_t>,
     pub widget_data: Ext<oscairn_plugin_widget_data_t>,
     pub feeds: Owned<Vec<crate::more::Feed>>,
+    pub ui_channel: Ext<oscairn_plugin_ui_channel_t>,
     pub assets: Owned<Option<crate::bindings::oscairn_clap_assets>>,
     items: Owned<Vec<oscairn_item_t>>, // oscairn.assets draft 5's snapshot, this instance's own (RFC 0052)
     window: Owned<*mut crate::window::Window>,
@@ -792,6 +795,26 @@ unsafe extern "C" fn feed_changed(h: *const clap_host, id: clap_id) {
     if let Some(k) = s.feed_ids.iter().take(count).position(|f| f.load(Relaxed) == id) {
         s.feeds_changed.fetch_or(1 << k, Release);
     }
+}
+/// oscairn.ui-channel's write: process() alone, into the room made at initialize (ui_channel::Channels::write).
+unsafe extern "C" fn ui_write(h: *const clap_host, id: clap_id, data: *const c_void, size: u32) -> bool {
+    // SAFETY: as is_main.
+    let s = unsafe { me(h) };
+    // SAFETY: made at initialize and freed at close, after the plugin is destroyed.
+    let Some(channels) = (unsafe { s.ui_channels.load(Acquire).as_ref() }) else { return false };
+    // SAFETY: as is_main.
+    if (data.is_null() && size != 0) || !unsafe { is_audio(h) } {
+        return false;
+    }
+    // SAFETY: the plugin's message, readable for size.
+    let bytes = if size == 0 { &[][..] } else { unsafe { std::slice::from_raw_parts(data.cast::<u8>(), size as usize) } };
+    channels.write(id, bytes)
+}
+unsafe extern "C" fn ui_is_open(h: *const clap_host, id: clap_id) -> bool {
+    // SAFETY: as is_main.
+    let s = unsafe { me(h) };
+    // SAFETY: as ui_write.
+    unsafe { s.ui_channels.load(Acquire).as_ref() }.is_some_and(|c| c.is_open(id))
 }
 unsafe extern "C" fn tail_changed(_: *const clap_host) {}
 unsafe extern "C" fn supported_audio_rescan(_: *const clap_host, flags: u32) -> bool {
@@ -1379,6 +1402,7 @@ static WINDOWS: Table<clap_host_gui> = Table(clap_host_gui {
     closed: Some(gui_closed),
 });
 static WIDGET_DATA: Table<oscairn_host_widget_data_t> = Table(oscairn_host_widget_data_t { feed_changed: Some(feed_changed) });
+static UI_CHANNEL: Table<oscairn_host_ui_channel_t> = Table(oscairn_host_ui_channel_t { write: Some(ui_write), is_open: Some(ui_is_open) });
 static HARMONY: Table<oscairn_host_harmony_t> = Table(oscairn_host_harmony_t { get: Some(read_harmony) });
 static ACCELERATORS: Table<oscairn_host_hardware_t> = Table(oscairn_host_hardware_t {
     count: Some(hardware_count),
@@ -1412,6 +1436,8 @@ unsafe extern "C" fn extension(_: *const clap_host, id: *const c_char) -> *const
         p(&HARMONY)
     } else if id == ids::OSCAIRN_EXT_WIDGET_DATA {
         p(&WIDGET_DATA)
+    } else if id == ids::OSCAIRN_EXT_UI_CHANNEL {
+        p(&UI_CHANNEL)
     } else if id == CLAP_EXT_PRESET_LOAD || id == CLAP_EXT_PRESET_LOAD_COMPAT {
         p(&PRESET_LOAD)
     } else if id == CLAP_EXT_THREAD_CHECK {
@@ -1510,6 +1536,12 @@ pub fn close(s: H) {
     s.feed_count.store(0, Release);
     s.feeds_changed.store(0, Relaxed);
     s.feeds.with(Vec::clear);
+    s.ui_channel.set(null());
+    let channels = s.ui_channels.swap(std::ptr::null_mut(), AcqRel);
+    if !channels.is_null() {
+        // SAFETY: Box::into_raw's at initialize, taken once; the plugin that wrote through it is destroyed.
+        drop(unsafe { Box::from_raw(channels) });
+    }
     s.plugin_latency.set(null());
     s.timer_support.set(null());
     s.fd_support.set(null());
@@ -1710,6 +1742,22 @@ pub fn initialize(s: H, rate: f64, frames: u32) -> R<()> {
         }
         s.feed_count.store(feeds.len() as u32, Release);
         s.feeds.set(feeds);
+    }
+    s.ui_channel.set(ext(&s, ids::OSCAIRN_EXT_UI_CHANNEL));
+    if let Some(x) = s.ui_channel.get() {
+        if x.count.is_none() || x.get.is_none() {
+            return Err("Incomplete ui-channel interface".into());
+        }
+        let infos = (0..p.call(x.count, ()).min(OSCAIRN_UI_CHANNEL_MAX_CHANNELS)).filter_map(|i| {
+            let mut info = oscairn_ui_channel_info_t::default();
+            p.call(x.get, (i, &mut info)).then_some(info)
+        });
+        let channels = crate::ui_channel::Channels::new(infos.collect::<Vec<_>>(), x.receive.is_some())?;
+        let earlier = s.ui_channels.swap(Box::into_raw(Box::new(channels)), AcqRel);
+        if !earlier.is_null() {
+            // SAFETY: Box::into_raw's at an earlier initialize, taken once; nothing processes before activate.
+            drop(unsafe { Box::from_raw(earlier) });
+        }
     }
     s.plugin_latency.set(ext(&s, CLAP_EXT_LATENCY));
     s.timer_support.set(ext(&s, CLAP_EXT_TIMER_SUPPORT));

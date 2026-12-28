@@ -1460,6 +1460,36 @@ impl<const H: u8> Worker<H> {
                     }
                 }
             }
+            UI_CHANNELS => {
+                let all = host.ui_channels();
+                w.u32(all.len() as u32);
+                for c in &all {
+                    let flags = u8::from(c.to_ui) | u8::from(c.queue) << 1 | u8::from(c.floats) << 2;
+                    w.str(c.name.as_bytes()).u8(flags).u32(c.max_size).u32(c.max_rate).u64(c.written).u64(c.dropped).u64(c.delivered);
+                }
+            }
+            UI_READ => match host.ui_read(&r.str().map_err(f)?) {
+                None => {
+                    w.u8(0);
+                }
+                Some((floats, messages)) => {
+                    w.u8(1).u8(u8::from(floats)).u32(messages.len() as u32);
+                    for m in &messages {
+                        w.str(m);
+                    }
+                }
+            },
+            UI_SEND => {
+                let name = r.str().map_err(f)?;
+                match host.ui_send(&name, &r.raw().map_err(f)?) {
+                    Ok(()) => {
+                        w.u8(0);
+                    }
+                    Err(why) => {
+                        w.u8(1).str(why.text().as_bytes());
+                    }
+                }
+            }
             MEMORY => {
                 let declared = host.declared_memory();
                 w.u8(u8::from(declared.is_some()));

@@ -554,6 +554,7 @@ development; rebuild against the current headers.
 | Sound assets (`oscairn.assets/draft-5`, `oscairn.asset-dependencies/draft-2`, `oscairn.item-choice/draft-1`) | For samplers and model plugins: the host resolves sample files, and Performances list their samples so they can be checked and moved between machines; draft 4 adds samples in Oscairn Sample Packs and waveforms by id (`sample:<id>`, `waveform:<id>`), a sample resolved to its pack and record offset by `resolve_sample` ([library archive](library-archive.md#samples-and-waveforms)); draft 5 lists the installed library items of a type (`item_count`, `item_get`: [models as library items](#models-as-library-items)); `oscairn.item-choice/draft-1` lets the host's picker hand a chosen item (or NULL for the built-in choice) to the plugin per picker on the main thread while audio runs (`set_item`, `get_item`) | [assets](https://github.com/oscairn/oscairn-clap/blob/main/docs/assets.md) | Legacy Sampler; asset libraries' preset providers (Oscairn Analog's factory patches); the sample fixture (`core/engine/tests/sample_fixture.cpp`) for draft 4; the stepped fixture (`core/clap-host/tests/Fixture.cpp`) for `item-choice` |
 | Hardware backends (`oscairn.hardware/draft`) | A backend of your own for a device's DSP, FPGA region or sound chip, with your CPU path for every other device, offline rendering and failures. Draft | The header, `core/clap-ext/include/oscairn-clap/hardware.h`; [below](#hardware-backends-draft) | Test fixture (`core/hardware/tests/hardware_fixture.cpp`) |
 | Data feeds for widgets (`oscairn.widget-data/draft-1`) | Numbers only the plugin can compute (a curve through its own law, a filter's response) for the custom widgets and the LEDs of its layout files | [widget-data](https://github.com/oscairn/oscairn-clap/blob/main/docs/widget-data.md); [below](#data-feeds-for-widgets) | Stepped fixture (`core/clap-host/tests/Fixture.cpp`) |
+| UI channels (`oscairn.ui-channel/draft-1`) | Rich data for a plugin's own UI that is no parameter (meters, scopes, spectra, a list for a browser), written from `process()` without ever holding the audio up, and messages back from the UI | The header, `core/clap-ext/include/oscairn-clap/ui-channel.h`; [below](#ui-channels) | Stepped fixture (`core/clap-host/tests/Fixture.cpp`) |
 | CLAP preset discovery | Presets listed in Oscairn's sound lists and prepared as instant-switch sounds | SDK [preset-discovery-plugin](https://github.com/oscairn/oscairn-clap/blob/main/docs/preset-discovery-plugin.md) | Basic Synth |
 
 The sections below are what the host does around them, which no single extension's page covers.
@@ -1056,7 +1057,7 @@ static const oscairn_plugin_widget_data_t feeds{
 - **Be quick.** A plugin in a worker has 50 ms for a read. Past that the widget keeps its last numbers, and other
   main-thread requests to the plugin wait for the read to end; the sound goes on. Compute what is slow elsewhere and hand over the result.
 - **Not for state or for positions.** What a Performance must keep is a parameter or in the state. A voice's place on
-  its envelope or a playhead moves with every block; the channel for those is not built yet (#394).
+  its envelope or a playhead moves with every block: write those on a [UI channel](#ui-channels).
 
 In the Rust SDK (`sdk/rust/oscairn-plugin`) the list is `Plugin::FEEDS`, the read is `MainThread::feed_read` on the object
 `main_thread()` returns (so it never waits for a block), and `Host::feed_changed(id)` tells the host, from any thread:
@@ -1079,6 +1080,43 @@ The crate offers the extension only when `FEEDS` is not empty, leaves out a name
 `oscairn-plugin-check` refuses a layout whose widget `data` or `led` `feed` names a feed the plugin does not declare.
 
 To test one, ask for it with `widgets.data` ([control protocol](control-protocol.md)) and look at the numbers.
+
+### UI channels
+
+A UI changes the plugin through its parameters, with gestures (`params.set`, `params.gesture`), as a plugin's window
+does: that is what automation, recall, the controls and undo see. What a UI shows that is no parameter goes on a
+channel of `oscairn.ui-channel/draft-1` (`core/clap-ext/include/oscairn-clap/ui-channel.h`, [RFC
+0048](rfcs/0048-plugin-sdk.md#2-the-ui-to-dsp-channel)). The plugin declares its channels once after init (`count`,
+`get`): an id, a name, a direction, a kind, a type, the longest message and the most messages a second.
+
+```c
+// From process(): a meter's two numbers, on a latest channel to the UI declared as {10, "level", TO_UI, LATEST, FLOATS, 8, 30}.
+const float level[2]{peakLeft, peakRight};
+if (uiHost && uiHost->is_open(host, 10)) uiHost->write(host, 10, level, sizeof level);
+```
+
+- **Writing never waits.** `write` copies the message into room the host made at init, without a lock, a wait or an
+  allocation, and returns false when it did not take it. Call it from `process()` only; from any other thread it is
+  refused. A `latest` channel keeps one message, a newer one replacing it unread (meters, scopes); a `queue` keeps 16
+  and drops the newest when full (events), counted.
+- **It costs nothing unseen.** A channel is open while a UI reads it (`ui.read` in the [control
+  protocol](control-protocol.md)) and for a second after. While closed, `write` takes
+  nothing and `is_open` says so: skip computing what nobody sees.
+- **Rates are the host's.** A UI is given at most the channel's `max_rate` messages a second (at most 60), however often
+  it asks: a newer latest message replaces the last, a queue waits and may fill.
+- **Messages back** come to `receive` on the plugin's main thread (declare a channel `TO_PLUGIN` and give `receive`,
+  or the plugin is refused), checked first: no longer than `max_size`, every float finite, within `max_rate` (a burst of
+  up to 16). It may run beside `process()`: hand over what the block needs without a lock it waits on.
+- **Limits.** At most 16 channels, a message of at most 16 KiB, and 256 KiB of room in all (a latest channel takes 3
+  times its `max_size`, a queue 16 times). The host leaves out a channel past them, or with a name or id taken; float
+  channels take whole floats only.
+- **Not for state.** A channel carries what is on screen. What a Performance must keep is a parameter or in the state.
+- **Counted.** `session.status`'s `uiChannels` and `ui.channels` show each channel's messages written, dropped and
+  delivered: a flood shows as drops, never as a late block.
+
+In the Rust SDK: `const UI_CHANNELS: &[UiChannel]`, `Host::ui_write` (or `ui_write_floats`) and `Host::ui_is_open` from
+`render`, and `MainThread::ui_receive` for messages back. To test one, read it with `ui.read`, or in the SDK's test host
+with `Harness::ui_written`.
 
 ### Rich views for Oscairn's engines
 
@@ -1867,7 +1905,8 @@ page:
   crate's `voices` module; `oscairn.effect-contexts` (`EFFECT_CONTEXTS`), `oscairn.item-choice` (`ITEM_CHOICE`), the
   output lanes of `oscairn.param-target` (`LANES`), widget data feeds of `oscairn.widget-data` (`FEEDS`,
   [above](#data-feeds-for-widgets)), `oscairn.beat` and `oscairn.harmony` events (`BEAT_EVENTS`,
-  `HARMONY_EVENTS`), and `oscairn.ui`'s tabs, icons, seconds and algorithms. A [layout file](layout-file.md) ships in
+  `HARMONY_EVENTS`), `oscairn.ui-channel` (`UI_CHANNELS`, [UI channels](#ui-channels)), and `oscairn.ui`'s tabs, icons,
+  seconds and algorithms. A [layout file](layout-file.md) ships in
   `Layouts/` beside the build and binds the table's module paths, fields and indexes.
 - **Sound contexts and snapshots** (`SOUND_CONTEXTS`, `SOUND_SNAPSHOTS`) are the crate's `contexts` module: the slots,
   the queued selections, and the pins that keep a sound while a voice of it sounds. The plugin says how a sound is

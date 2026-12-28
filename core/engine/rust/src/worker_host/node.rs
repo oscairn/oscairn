@@ -489,7 +489,7 @@ impl Node {
     /// Anything asked of the worker that changes it, not its service nor a plain question, ends the quiet that spaces the
     /// services out (service).
     fn header(&self, op: u8) -> Writer {
-        if op != wire::SERVICE && op != wire::SOUND_CONTEXTS && op != wire::PARAMETER_TEXT && op != wire::SOUND_VALUES && op != wire::WIDGET_FEED {
+        if op != wire::SERVICE && op != wire::SOUND_CONTEXTS && op != wire::PARAMETER_TEXT && op != wire::SOUND_VALUES && op != wire::WIDGET_FEED && op != wire::UI_CHANNELS && op != wire::UI_READ {
             self.quiet.store(0, Relaxed);
         }
         let mut w = Writer(Vec::new());
@@ -1223,6 +1223,56 @@ impl Node {
         }
         let number = |b: &[u8]| b.try_into().ok().map(f32::from_ne_bytes).filter(|v| v.is_finite()).unwrap_or(0.);
         Ok(Some((revision, Some(r.bytes(n as usize * 4)?.chunks_exact(4).map(number).collect()))))
+    }
+    /// oscairn.ui-channel (RFC 0048): the channels and their counters, checked as the plugin's are. None: no answer within
+    /// FEED_WAIT_MS.
+    pub fn ui_channels(&self) -> R<Option<Vec<oscairn_clap_host::ui_channel::ChannelStatus>>> {
+        let _lock = self.control_for()?;
+        let Some(mut r) = self.process().ask_briefly(&self.header(wire::UI_CHANNELS).0, FEED_WAIT_MS)? else { return Ok(None) };
+        let n = r.count(1)?;
+        if n > oscairn_clap_sys::OSCAIRN_UI_CHANNEL_MAX_CHANNELS {
+            return Err("Worker sent too many channels".into());
+        }
+        (0..n)
+            .map(|_| {
+                let (name, flags) = (r.str()?, r.u8()?);
+                let (max_size, max_rate) = (r.u32()?, r.u32()?);
+                if max_size > oscairn_clap_sys::OSCAIRN_UI_CHANNEL_MAX_SIZE || max_rate > oscairn_clap_sys::OSCAIRN_UI_CHANNEL_MAX_RATE {
+                    return Err("Worker sent a channel past the limits".into());
+                }
+                let (to_ui, queue, floats) = (flags & 1 != 0, flags & 2 != 0, flags & 4 != 0);
+                Ok(oscairn_clap_host::ui_channel::ChannelStatus { name, to_ui, queue, floats, max_size, max_rate, written: r.u64()?, dropped: r.u64()?, delivered: r.u64()? })
+            })
+            .collect::<R<_>>()
+            .map(Some)
+    }
+    /// What a UI is given from a channel to it now: no more messages than a queue holds, none longer than a channel takes. None:
+    /// no such channel, or no answer within FEED_WAIT_MS.
+    pub fn ui_read(&self, name: &[u8]) -> R<Option<oscairn_clap_host::ui_channel::Messages>> {
+        let _lock = self.control_for()?;
+        let mut w = self.header(wire::UI_READ);
+        w.str(name);
+        let Some(mut r) = self.process().ask_briefly(&w.0, FEED_WAIT_MS)? else { return Ok(None) };
+        if r.u8()? == 0 {
+            return Ok(None);
+        }
+        let floats = r.u8()? != 0;
+        let n = r.count(4)?;
+        if n > oscairn_clap_sys::OSCAIRN_UI_CHANNEL_QUEUE_LENGTH {
+            return Err("Worker sent too many messages".into());
+        }
+        let messages: Vec<Vec<u8>> = (0..n).map(|_| r.raw()).collect::<Result<_, _>>()?;
+        if messages.iter().any(|m| m.len() > oscairn_clap_sys::OSCAIRN_UI_CHANNEL_MAX_SIZE as usize) {
+            return Err("Worker sent a message too long".into());
+        }
+        Ok(Some((floats, messages)))
+    }
+    /// A UI's message to the plugin. Err(Some): the worker refused it, with why.
+    pub fn ui_send(&self, name: &[u8], data: &[u8]) -> R<Result<(), String>> {
+        let mut w = Writer(Vec::new());
+        w.str(name).str(data);
+        let mut r = self.request(wire::UI_SEND, &w.0)?;
+        Ok(if r.u8()? == 0 { Ok(()) } else { Err(r.str()?) })
     }
     pub fn show_window(&self, show: bool, title: &[u8]) -> R<()> {
         let _lock = self.control_for()?;

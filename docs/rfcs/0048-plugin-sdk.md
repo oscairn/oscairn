@@ -20,7 +20,12 @@ Checked when built and tested; the sections below say how. The device shell's Wa
 - [ ] 2a. Layout files: a plugin's screen as versioned data, validated at install, rendered by the Rust UI, no code (#427)
 - [ ] 3. UI modes in the package manifest, and the host's choice between the plugin's UI and the generated one (#393)
   - Built: the manifest's `ui` block with its rules (read and written by `core/package/rust/src/ui.rs`), and the host's pick (`Ui::pick`). Left: keeping the block at install and reporting it to the shell, and the shell's use of the pick and toggle.
-- [ ] 4. The UI channel: parameter gestures and the message extension, never blocking audio (#394)
+- [x] 4. The UI channel: parameter gestures and the message extension, never blocking audio (#394). `oscairn.ui-channel/draft-1`
+  (`core/clap-ext/include/oscairn-clap/ui-channel.h`) in the CLAP host, the worker and the control protocol (`ui.channels`,
+  `ui.read`, `ui.send`, `session.status`'s `uiChannels`) and the Rust SDK (`UI_CHANNELS`); gestures were already
+  `params.gesture`. The gate is `core/control/rust/tests/ui_channel.rs` (ctest's `control-rust`): the stepped fixture floods
+  a latest channel and a queue every block while a UI reads as fast as it can, in this process and in a worker, with no
+  block late, silent or refused and the queue's drops counted; the audio thread allocates nothing for it.
 - [ ] 5. Oscairn elements: the toolkit-neutral spec, the Slint implementation, theme tokens, a plugin UI as its own process on the desktop (#395)
 - [ ] 6. Input contract: focus targets, encoder, dial and button events, the way out to the generated editor (#396)
 - [ ] 7. The device-side host: the shell's small Wayland compositor, sandbox, supervision, budgets (#397)
@@ -169,6 +174,13 @@ supervision, sandbox and budgets are reused, not invented.
     Performance must keep is a parameter or in the state extension.
 - A plugin in a worker uses shared memory the worker already has for audio and events
   ([RFC 0010](0010-plugin-worker-isolation.md)); a plugin in the engine uses an in-process ring.
+- **As built (step 4):** the rings are the plugin host's in both places, made at init: a latest channel is a triple
+  buffer (writer and reader each swap their own slot with the published one, so neither waits, retries or tears a
+  message; a seqlock was tried first and its reader starved under a writer that never paused), a queue a single-writer
+  ring. A plugin in a worker is read over the worker's control socket with the 50 ms wait widget feeds have
+  (`ui.read` then gives nothing and asks again), not through the audio shared memory: the reader is the worker's own
+  control thread, never its audio thread. Messages to the plugin always go to its main thread (`receive`), none as
+  events in a block. A channel is open for a second after a UI last read it; while closed, writes are not taken.
 
 ### 3. Input on devices
 

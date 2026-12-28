@@ -400,6 +400,25 @@ pub struct Feed {
     pub follows_state: bool,
 }
 
+/// A channel of `oscairn.ui-channel` (RFC 0048): rich data between the plugin and its UI (meters, scopes, a list for a
+/// browser), never state. The host leaves out a channel past ui-channel.h's limits; ids and names are unique.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct UiChannel {
+    pub id: u32,
+    pub name: &'static str,
+    /// From the UI, received by [`MainThread::ui_receive`]; else to it, written by [`Host::ui_write`].
+    pub to_plugin: bool,
+    /// A queue of messages in order, the newest dropped when full; else the latest message alone, a newer one
+    /// replacing it unread. A channel to the plugin is always a queue.
+    pub queue: bool,
+    /// Messages are native floats, each finite; else bytes the host does not read.
+    pub floats: bool,
+    /// The longest message in bytes, at most `sys::OSCAIRN_UI_CHANNEL_MAX_SIZE`.
+    pub max_size: u32,
+    /// Messages a second, at most `sys::OSCAIRN_UI_CHANNEL_MAX_RATE`.
+    pub max_rate: u32,
+}
+
 /// What a [`Block::param_target`] does to its target.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TargetMode {
@@ -763,6 +782,27 @@ impl Host {
             unsafe { f(self.0) }
         }
     }
+    /// [audio-thread] A message on one of [`Plugin::UI_CHANNELS`] to the UI, from `render` (or `event`); the host copies
+    /// it before this returns, without waiting or allocating. False when it was not taken: no UI reads the channel, the
+    /// message is too long or not finite, a queue is full, or the host has no `oscairn.ui-channel`.
+    pub fn ui_write(&self, id: u32, data: &[u8]) -> bool {
+        let write = self.extension::<sys::oscairn_host_ui_channel>(sys::OSCAIRN_EXT_UI_CHANNEL).and_then(|e| e.write);
+        let Some(write) = write.filter(|_| data.len() <= sys::OSCAIRN_UI_CHANNEL_MAX_SIZE as usize) else { return false };
+        // SAFETY: the host's table, from process() (this method's contract), with our message for the call.
+        unsafe { write(self.0, id, data.as_ptr().cast(), data.len() as u32) }
+    }
+    /// [audio-thread] [`Host::ui_write`] for a channel of floats.
+    pub fn ui_write_floats(&self, id: u32, data: &[f32]) -> bool {
+        // SAFETY: f32 has no padding, and u8 no alignment.
+        self.ui_write(id, unsafe { std::slice::from_raw_parts(data.as_ptr().cast(), std::mem::size_of_val(data)) })
+    }
+    /// [thread-safe] Whether a UI reads the channel now: false, and nothing written would be taken, so a plugin need not
+    /// compute it.
+    pub fn ui_is_open(&self, id: u32) -> bool {
+        let open = self.extension::<sys::oscairn_host_ui_channel>(sys::OSCAIRN_EXT_UI_CHANNEL).and_then(|e| e.is_open);
+        // SAFETY: the host's table, thread-safe.
+        open.is_some_and(|f| unsafe { f(self.0, id) })
+    }
     /// [main-thread] Tells the host the plugin's state changed by something other than a parameter, so it is saved.
     pub fn mark_dirty(&self) {
         let dirty =
@@ -955,6 +995,10 @@ pub trait MainThread: Send + Sync {
     fn feed_read(&self, _id: u32, _out: &mut [f32]) -> usize {
         0
     }
+    /// A message from the UI on one of [`Plugin::UI_CHANNELS`] to the plugin, checked by the host against the channel
+    /// (no longer than its max_size, floats finite, within its rate). Hand what `render` needs of it over without a
+    /// lock the audio thread waits on.
+    fn ui_receive(&self, _id: u32, _data: &[u8]) {}
 }
 
 /// A sound context's parameter value, as the host prepares one and reads it back.
@@ -1041,6 +1085,9 @@ pub trait Plugin: Sized + Send + 'static {
     /// The feeds of `oscairn.widget-data` (RFC 0051), at most 16, answered by [`Plugin::main_thread`]'s
     /// [`MainThread::feed_read`]. Empty: the extension is not offered.
     const FEEDS: &'static [Feed] = &[];
+    /// The channels of `oscairn.ui-channel` (RFC 0048): written with [`Host::ui_write`], received by
+    /// [`MainThread::ui_receive`]. Empty: the extension is not offered.
+    const UI_CHANNELS: &'static [UiChannel] = &[];
     /// The editor's pages and tabs in order (`oscairn.ui`): at most 16 pages of 16 tabs. [`Param::tab`] puts a
     /// parameter on one. Empty: they come from the module paths.
     const TABS: &'static [Tab] = &[];

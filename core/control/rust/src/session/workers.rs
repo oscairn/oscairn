@@ -328,6 +328,7 @@ impl SessionStatus {
                     ),
                 });
             }
+            self.ui_channels.extend(host.ui_channels().into_iter().map(|c| (node, name.clone(), c)));
             let cpu = host.cpu_seconds();
             if cpu > 0.0 {
                 self.workers.push(WorkerStatus {

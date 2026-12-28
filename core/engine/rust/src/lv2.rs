@@ -336,6 +336,15 @@ impl Lv2Plugin {
     pub fn widget_feed(&self, _name: &str, _known: Option<u32>) -> Option<oscairn_clap_host::FeedValues> {
         None
     }
+    pub fn ui_channels(&self) -> Vec<oscairn_clap_host::ui_channel::ChannelStatus> {
+        Vec::new()
+    }
+    pub fn ui_read(&self, _name: &str) -> Option<oscairn_clap_host::ui_channel::Messages> {
+        None
+    }
+    pub fn ui_send(&self, _name: &str, _data: &[u8]) -> Result<(), String> {
+        Err(oscairn_clap_host::ui_channel::Refusal::NoChannel.text().into())
+    }
     pub fn sound_contexts(&self) -> Vec<oscairn_sound_context_info_t> {
         Vec::new()
     }

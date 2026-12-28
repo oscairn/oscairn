@@ -21,6 +21,7 @@
 #include <oscairn-clap/effect-contexts.h>
 #include <oscairn-clap/assets.h>
 #include <oscairn-clap/widget-data.h>
+#include <oscairn-clap/ui-channel.h>
 #include <filesystem>
 #include <fstream>
 #include <string>
@@ -174,6 +175,9 @@ struct Plugin {
     Picker pickers[2];
     const oscairn_host_widget_data_t* widgetHost = nullptr; // set at init, for feed_changed from process()
     uint32_t framesRead = 0; // main thread: how often the feed "frames" was read
+    const oscairn_host_ui_channel_t* uiHost = nullptr; // set at init, for oscairn.ui-channel's writes from process()
+    std::atomic<float> selected{0}; // the last float the UI sent on "select"
+    uint32_t uiBlocks = 0; // the audio thread's: blocks that wrote to "level" and "notes"
     bool active = false, processing = false, gate = false, held = false, sustain = false;
     // Atomic: CLAP lets the main thread (state save, get_value) read these while
     // the audio thread writes them in process().
@@ -359,6 +363,7 @@ struct Plugin {
             s.check = static_cast<const clap_host_thread_check_t*>(s.host->get_extension(s.host, CLAP_EXT_THREAD_CHECK));
             s.main(); s.host->request_callback(s.host);
             if (s.kind == 8) s.widgetHost = static_cast<const oscairn_host_widget_data_t*>(s.host->get_extension(s.host, OSCAIRN_EXT_WIDGET_DATA));
+            if (s.kind == 8) s.uiHost = static_cast<const oscairn_host_ui_channel_t*>(s.host->get_extension(s.host, OSCAIRN_EXT_UI_CHANNEL));
             if (auto* timer = static_cast<const clap_host_timer_support_t*>(s.host->get_extension(s.host, CLAP_EXT_TIMER_SUPPORT)))
                 timer->register_timer(s.host, 1, &s.timerId);
             // oscairn.assets draft 5 during plugin->init() (RFC 0052): list items when KICK_FIXTURE_LIST_ON_INIT names a type,
@@ -513,6 +518,19 @@ struct Plugin {
             oscairn_item_t item;
             s.processGot = s.listing->item_get(s.host, 0, &item) ? 1 : 0;
             s.processCount = s.listing->item_count(s.host, s.listType, 0);
+        }
+        // oscairn.ui-channel: every block floods "level" (latest) and "notes" (a queue); mode 3 also writes what must be refused.
+        if (s.kind == 8 && s.uiHost) {
+            ++s.uiBlocks;
+            const float level[2]{float(s.uiBlocks), s.selected.load()};
+            s.uiHost->write(s.host, 50, level, sizeof level);
+            s.uiHost->write(s.host, 51, &s.uiBlocks, sizeof s.uiBlocks);
+            if (s.mode.load() == 3) {
+                const float bad[3]{std::numeric_limits<float>::quiet_NaN(), 0, 0};
+                if (s.uiHost->write(s.host, 50, bad, 4) || s.uiHost->write(s.host, 50, bad, sizeof bad) || s.uiHost->write(s.host, 99, bad, 4)
+                    || s.uiHost->write(s.host, 52, bad + 1, 4) || s.uiHost->write(s.host, 51, nullptr, 4))
+                    ++threadErrors;
+            }
         }
         if (s.kind == 8) {
             for (auto& pk : s.pickers) {
@@ -1071,6 +1089,35 @@ struct Plugin {
                 out[0] = float(mode); out[1] = std::numeric_limits<float>::quiet_NaN(); out[2] = std::numeric_limits<float>::infinity();
                 return 3;
             }};
+        // oscairn.ui-channel: "level" and "notes" to the UI, "select" to the plugin; the rest a host must leave out (a name and
+        // an id taken, a message too long, no name, no rate) and a count with no end. A write from the main thread is refused.
+        static const oscairn_plugin_ui_channel_t uiChannel{
+            [](const clap_plugin_t* p) -> uint32_t { get(p).main(); return UINT32_MAX; },
+            [](const clap_plugin_t* p, uint32_t index, oscairn_ui_channel_info_t* info) -> bool {
+                get(p).main();
+                static const struct { clap_id id; const char* name; uint32_t direction, kind, type, size, rate; } all[]{
+                    {50, "level", OSCAIRN_UI_CHANNEL_TO_UI, OSCAIRN_UI_CHANNEL_LATEST, OSCAIRN_UI_CHANNEL_FLOATS, 8, 30},
+                    {51, "notes", OSCAIRN_UI_CHANNEL_TO_UI, OSCAIRN_UI_CHANNEL_QUEUE, OSCAIRN_UI_CHANNEL_BYTES, 4, 60},
+                    {52, "select", OSCAIRN_UI_CHANNEL_TO_PLUGIN, OSCAIRN_UI_CHANNEL_QUEUE, OSCAIRN_UI_CHANNEL_FLOATS, 4, 10},
+                    {53, "level", OSCAIRN_UI_CHANNEL_TO_UI, OSCAIRN_UI_CHANNEL_LATEST, OSCAIRN_UI_CHANNEL_FLOATS, 4, 30},
+                    {50, "taken", OSCAIRN_UI_CHANNEL_TO_UI, OSCAIRN_UI_CHANNEL_LATEST, OSCAIRN_UI_CHANNEL_FLOATS, 4, 30},
+                    {54, "huge", OSCAIRN_UI_CHANNEL_TO_UI, OSCAIRN_UI_CHANNEL_LATEST, OSCAIRN_UI_CHANNEL_BYTES, OSCAIRN_UI_CHANNEL_MAX_SIZE + 1, 30},
+                    {55, "", OSCAIRN_UI_CHANNEL_TO_UI, OSCAIRN_UI_CHANNEL_LATEST, OSCAIRN_UI_CHANNEL_BYTES, 4, 30},
+                    {56, "still", OSCAIRN_UI_CHANNEL_TO_UI, OSCAIRN_UI_CHANNEL_LATEST, OSCAIRN_UI_CHANNEL_BYTES, 4, 0}};
+                if (index >= std::size(all)) return false;
+                *info = {}; info->id = all[index].id; info->direction = all[index].direction; info->kind = all[index].kind;
+                info->type = all[index].type; info->max_size = all[index].size; info->max_rate = all[index].rate;
+                std::strcpy(info->name, all[index].name);
+                return true;
+            },
+            [](const clap_plugin_t* p, clap_id channel, const void* data, uint32_t size) {
+                auto& s = get(p); s.main();
+                if (channel != 52 || size != 4) { ++threadErrors; return; }
+                float v; std::memcpy(&v, data, 4); s.selected = v;
+                if (s.uiHost && s.uiHost->write(s.host, 50, data, 4)) ++threadErrors; // not from process()
+            }};
+        static const oscairn_plugin_ui_channel_t uiChannelIncomplete{uiChannel.count, uiChannel.get, nullptr};
+        if (!std::strcmp(id, OSCAIRN_EXT_UI_CHANNEL)) return get(plugin).kind != 8 ? nullptr : std::getenv("KICK_FIXTURE_UI_INCOMPLETE") ? &uiChannelIncomplete : &uiChannel;
         static const oscairn_plugin_widget_data_t widgetDataIncomplete{widgetData.feed_count, widgetData.feed, nullptr};
         if (!std::strcmp(id, OSCAIRN_EXT_WIDGET_DATA)) return get(plugin).kind != 8 ? nullptr : std::getenv("KICK_FIXTURE_FEEDS_INCOMPLETE") ? &widgetDataIncomplete : &widgetData;
         return nullptr;

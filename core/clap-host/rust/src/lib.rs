@@ -22,6 +22,7 @@ mod library;
 pub mod plugin_discovery;
 pub mod services;
 mod more;
+pub mod ui_channel;
 mod queue;
 #[cfg(target_os = "linux")]
 mod sandbox;
@@ -464,7 +465,7 @@ mod tests {
         names.sort();
         let fnv = names.iter().flat_map(|p| std::fs::read(p).unwrap()).filter(|&b| b != b'\r').fold(0xcbf29ce484222325u64, |h, b| (h ^ u64::from(b)).wrapping_mul(0x100000001b3));
         assert_eq!(
-            fnv, 0x29c2_58a5_e6bd_ae0a,
+            fnv, 0x0ea2_25be_bc16_8cd6,
             "core/clap-ext/include/oscairn-clap changed: re-vendor oscairn-clap-sys (vendor/README.md) and update this hash"
         );
     }

@@ -444,6 +444,26 @@ impl Instance {
         }
         more::widget_feed(&self.0, name, known)
     }
+    /// oscairn.ui-channel (RFC 0048): what a UI is given from a channel to it now. None: no such channel.
+    pub fn ui_read(&self, name: &str) -> Option<crate::ui_channel::Messages> {
+        if self.1.is_some() {
+            return None;
+        }
+        crate::ui_channel::read(&self.0, name)
+    }
+    /// A UI's message to the plugin on one of its channels, checked and within the channel's rate.
+    pub fn ui_send(&self, name: &str, data: &[u8]) -> Result<(), crate::ui_channel::Refusal> {
+        if self.1.is_some() {
+            return Err(crate::ui_channel::Refusal::NoChannel);
+        }
+        crate::ui_channel::send(&self.0, name, data)
+    }
+    pub fn ui_channels(&self) -> Vec<crate::ui_channel::ChannelStatus> {
+        if self.1.is_some() {
+            return Vec::new();
+        }
+        crate::ui_channel::status(&self.0)
+    }
     pub fn sound_contexts(&self) -> Vec<oscairn_sound_context_info_t> {
         more::sound_contexts(&self.0)
     }

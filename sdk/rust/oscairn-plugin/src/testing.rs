@@ -240,6 +240,12 @@ struct Asked {
     dirty: std::sync::atomic::AtomicBool,
     /// The last feed id the plugin said changed, plus one (0: none).
     feed: std::sync::atomic::AtomicU64,
+    // oscairn.ui-channel: how many messages were written, and the last one's channel, length and first 64 bytes, kept
+    // without an allocation on the plugin's audio thread.
+    ui_writes: std::sync::atomic::AtomicU32,
+    ui_id: std::sync::atomic::AtomicU32,
+    ui_len: std::sync::atomic::AtomicU32,
+    ui_bytes: [std::sync::atomic::AtomicU32; 16],
 }
 
 fn asked<'a>(h: *const clap_host) -> &'a Asked {
@@ -275,6 +281,27 @@ unsafe extern "C" fn host_query(_: *const clap_host, name: *const c_char, id: *m
 }
 static HOST_REGISTRY: clap_host_event_registry = clap_host_event_registry { query: Some(host_query) };
 
+/// Takes every message, every channel always open: Oscairn's checks are its own (`oscairn-plugin-check`).
+unsafe extern "C" fn host_ui_write(h: *const clap_host, id: u32, data: *const c_void, size: u32) -> bool {
+    use std::sync::atomic::Ordering::Relaxed;
+    let a = asked(h);
+    // SAFETY: the plugin's message, readable for size.
+    let bytes = if size == 0 || data.is_null() { &[][..] } else { unsafe { std::slice::from_raw_parts(data.cast::<u8>(), size as usize) } };
+    for (to, word) in a.ui_bytes.iter().zip(bytes.chunks(4)) {
+        let mut w = [0u8; 4];
+        w[..word.len()].copy_from_slice(word);
+        to.store(u32::from_ne_bytes(w), Relaxed);
+    }
+    a.ui_id.store(id, Relaxed);
+    a.ui_len.store(size, Relaxed);
+    a.ui_writes.fetch_add(1, Relaxed);
+    true
+}
+unsafe extern "C" fn host_ui_open(_: *const clap_host, _: u32) -> bool {
+    true
+}
+static HOST_UI_CHANNEL: crate::sys::oscairn_host_ui_channel = crate::sys::oscairn_host_ui_channel { write: Some(host_ui_write), is_open: Some(host_ui_open) };
+
 unsafe extern "C" fn host_extension(_: *const clap_host, id: *const c_char) -> *const c_void {
     if id.is_null() {
         return null();
@@ -285,6 +312,7 @@ unsafe extern "C" fn host_extension(_: *const clap_host, id: *const c_char) -> *
         id if id == CLAP_EXT_STATE => std::ptr::from_ref(&HOST_STATE).cast(),
         id if id == CLAP_EXT_EVENT_REGISTRY => std::ptr::from_ref(&HOST_REGISTRY).cast(),
         id if id.to_bytes_with_nul() == crate::sys::OSCAIRN_EXT_WIDGET_DATA => std::ptr::from_ref(&HOST_WIDGET_DATA).cast(),
+        id if id == crate::sys::ids::OSCAIRN_EXT_UI_CHANNEL => std::ptr::from_ref(&HOST_UI_CHANNEL).cast(),
         _ => null(),
     }
 }
@@ -362,6 +390,17 @@ impl Harness {
             }
         }
         self.asked.rescan.swap(0, Relaxed)
+    }
+
+    /// How many messages the plugin wrote on its UI channels (`oscairn.ui-channel`), and the last one: its channel and its
+    /// bytes (the first 64 of them).
+    pub fn ui_written(&self) -> (u32, Option<(u32, Vec<u8>)>) {
+        use std::sync::atomic::Ordering::Relaxed;
+        let a = &self.asked;
+        let writes = a.ui_writes.load(Relaxed);
+        let mut bytes: Vec<u8> = a.ui_bytes.iter().flat_map(|w| w.load(Relaxed).to_ne_bytes()).collect();
+        bytes.truncate(a.ui_len.load(Relaxed) as usize);
+        (writes, (writes > 0).then(|| (a.ui_id.load(Relaxed), bytes)))
     }
 
     /// Whether the plugin marked its state changed since the last call.

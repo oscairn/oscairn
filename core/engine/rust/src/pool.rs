@@ -658,6 +658,28 @@ impl Host {
             Host::Context(c) => c.engine.host.widget_feed(name, known),
         }
     }
+    /// oscairn.ui-channel (RFC 0048), of the sound that plays now, as widget_feed.
+    pub fn ui_channels(&self) -> Vec<oscairn_clap_host::ui_channel::ChannelStatus> {
+        match self {
+            Host::Direct(h) => h.ui_channels(),
+            Host::Pool(p) => p.selected_host().ui_channels(),
+            Host::Context(c) => c.engine.host.ui_channels(),
+        }
+    }
+    pub fn ui_read(&self, name: &str) -> Option<oscairn_clap_host::ui_channel::Messages> {
+        match self {
+            Host::Direct(h) => h.ui_read(name),
+            Host::Pool(p) => p.selected_host().ui_read(name),
+            Host::Context(c) => c.engine.host.ui_read(name),
+        }
+    }
+    pub fn ui_send(&self, name: &str, data: &[u8]) -> Result<(), String> {
+        match self {
+            Host::Direct(h) => h.ui_send(name, data),
+            Host::Pool(p) => p.selected_host().ui_send(name, data),
+            Host::Context(c) => c.engine.host.ui_send(name, data),
+        }
+    }
 
     pub fn load_state(&self, path: &str) -> Result<(), Failure> {
         match self {

@@ -792,6 +792,11 @@ impl<P: Plugin> Tables<P> {
     const PORT_ACTIVATION: clap_plugin_audio_ports_activation =
         clap_plugin_audio_ports_activation { can_activate_while_processing: Some(ports_while_processing), set_active: Some(ports_set_active::<P>) };
     const LANES: sys::oscairn_plugin_param_target_lanes = sys::oscairn_plugin_param_target_lanes { count: Some(lanes_count::<P>), get: Some(lanes_get::<P>) };
+    const UI_CHANNEL: sys::oscairn_plugin_ui_channel = sys::oscairn_plugin_ui_channel {
+        count: Some(ui_channel_count::<P>),
+        get: Some(ui_channel_get::<P>),
+        receive: if any_to_plugin(P::UI_CHANNELS) { Some(ui_channel_receive::<P>) } else { None },
+    };
     const SOUND_CONTEXTS: sys::oscairn_plugin_sound_contexts = sys::oscairn_plugin_sound_contexts {
         capacity: Some(sounds_capacity::<P>),
         get: Some(sounds_get::<P>),
@@ -854,6 +859,7 @@ unsafe extern "C" fn get_extension<P: Plugin>(_: *const clap_plugin, id: *const 
         x if P::ITEM_CHOICE && x == sys::OSCAIRN_EXT_ITEM_CHOICE => ptr(&Tables::<P>::ITEM_CHOICE),
         x if !P::FEEDS.is_empty() && x == sys::OSCAIRN_EXT_WIDGET_DATA => ptr(&Tables::<P>::WIDGET_DATA),
         x if !P::LANES.is_empty() && x == sys::OSCAIRN_EXT_PARAM_TARGET_LANES => ptr(&Tables::<P>::LANES),
+        x if !P::UI_CHANNELS.is_empty() && x == sys::OSCAIRN_EXT_UI_CHANNEL => ptr(&Tables::<P>::UI_CHANNEL),
         x if P::SOUND_CONTEXTS && x == sys::OSCAIRN_EXT_SOUND_CONTEXTS => ptr(&Tables::<P>::SOUND_CONTEXTS),
         x if P::SOUND_CONTEXTS && P::SOUND_SNAPSHOTS && x == sys::OSCAIRN_EXT_SOUND_SNAPSHOTS => ptr(&Tables::<P>::SOUND_SNAPSHOTS),
         x if P::DECLARES_MEMORY && x == sys::OSCAIRN_EXT_MEMORY => ptr(&Tables::<P>::MEMORY),
@@ -1326,6 +1332,50 @@ unsafe extern "C" fn lanes_get<P: Plugin>(_: *const clap_plugin, index: u32, out
     });
     // SAFETY: the host's out structure, when given.
     unsafe { put(out, info) }
+}
+
+const fn any_to_plugin(channels: &[crate::UiChannel]) -> bool {
+    let mut i = 0;
+    while i < channels.len() {
+        if channels[i].to_plugin {
+            return true;
+        }
+        i += 1;
+    }
+    false
+}
+unsafe extern "C" fn ui_channel_count<P: Plugin>(_: *const clap_plugin) -> u32 {
+    P::UI_CHANNELS.len() as u32
+}
+unsafe extern "C" fn ui_channel_get<P: Plugin>(_: *const clap_plugin, index: u32, out: *mut sys::oscairn_ui_channel_info) -> bool {
+    use sys::{oscairn_ui_channel_direction::*, oscairn_ui_channel_kind::*, oscairn_ui_channel_type::*};
+    let info = P::UI_CHANNELS.get(index as usize).map(|c| {
+        let mut raw = sys::oscairn_ui_channel_info {
+            id: c.id,
+            name: [0; 64],
+            direction: if c.to_plugin { OSCAIRN_UI_CHANNEL_TO_PLUGIN } else { OSCAIRN_UI_CHANNEL_TO_UI },
+            kind: if c.queue || c.to_plugin { OSCAIRN_UI_CHANNEL_QUEUE } else { OSCAIRN_UI_CHANNEL_LATEST },
+            type_: if c.floats { OSCAIRN_UI_CHANNEL_FLOATS } else { OSCAIRN_UI_CHANNEL_BYTES },
+            max_size: c.max_size,
+            max_rate: c.max_rate,
+        };
+        copy(c.name, &mut raw.name);
+        raw
+    });
+    // SAFETY: the host's out structure, when given.
+    unsafe { put(out, info) }
+}
+unsafe extern "C" fn ui_channel_receive<P: Plugin>(p: *const clap_plugin, id: u32, data: *const c_void, size: u32) {
+    if data.is_null() && size != 0 {
+        return;
+    }
+    // SAFETY: as init; the host's message, readable for size, for this call.
+    let (s, data) = unsafe { (Instance::<P>::of(p), if size == 0 { &[][..] } else { std::slice::from_raw_parts(data.cast::<u8>(), size as usize) }) };
+    s.guarded((), || {
+        if let Some(main) = s.main_object() {
+            main.ui_receive(id, data);
+        }
+    });
 }
 
 unsafe extern "C" fn sounds_capacity<P: Plugin>(p: *const clap_plugin) -> u32 {

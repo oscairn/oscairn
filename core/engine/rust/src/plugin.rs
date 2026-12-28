@@ -342,6 +342,22 @@ impl Plugin {
     pub fn widget_feed(&self, name: &str, known: Option<u32>) -> Option<oscairn_clap_host::FeedValues> {
         each!(self, h => h.widget_feed(name, known))
     }
+    /// oscairn.ui-channel (RFC 0048): the channels with their counters.
+    pub fn ui_channels(&self) -> Vec<oscairn_clap_host::ui_channel::ChannelStatus> {
+        each!(self, h => h.ui_channels())
+    }
+    /// What a UI is given from a channel to it now. None: no such channel (or a worker late to answer).
+    pub fn ui_read(&self, name: &str) -> Option<oscairn_clap_host::ui_channel::Messages> {
+        each!(self, h => h.ui_read(name))
+    }
+    pub fn ui_send(&self, name: &str, data: &[u8]) -> Result<(), String> {
+        match self {
+            Plugin::Clap(h) => h.ui_send(name, data).map_err(|e| e.text().into()),
+            Plugin::Worker(h) => h.ui_send(name, data),
+            #[cfg(feature = "lv2")]
+            Plugin::Lv2(h) => h.ui_send(name, data),
+        }
+    }
     pub fn sound_contexts(&self) -> Vec<oscairn_sound_context_info_t> {
         each!(self, h => h.sound_contexts())
     }

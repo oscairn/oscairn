@@ -132,6 +132,9 @@ const GRANTS: &[(&str, u32)] = &[
     ("params.get", PLAY | EDIT),
     ("params.text", PLAY | EDIT),
     ("widgets.data", PLAY | EDIT),
+    ("ui.channels", PLAY | EDIT),
+    ("ui.read", PLAY | EDIT),
+    ("ui.send", PLAY | EDIT),
     ("pads.get", PLAY | EDIT),
     ("assignments.get", PLAY | EDIT),
     ("assignments.link", EDIT),
@@ -480,7 +483,7 @@ fn permitted(session: &Session, granted: u32, method: &str, p: &Value) -> Result
     Ok(())
 }
 
-const HELLO: &str = r#"{"protocolVersion":1,"server":"oscairn","capabilities":["performance.save","performance.load","performance.reload","performance.prepare","performance.warmth","performance.reopen","performance.export","budget.set","budget.forget","budget.estimate","performance.info","performance.setInfo","library.query","library.favorite","library.tag","library.edit","library.copy","library.export","library.exportLibrary","setlists.get","setlists.save","library.types","library.folders","library.addFolder","library.removeFolder","audition.start","audition.stop","audition.switch","audition.get","record.start","record.stop","record.get","record.takes","library.rescan","library.contents","library.install","library.libraries","library.uninstall","library.delete","library.save","library.load","parts.saveSound","parts.loadSound","parts.fromSound","parts.exportSound","performance.contents","performance.import","state.info","state.save","window.info","window.show","presets.list","properties.list","properties.get","properties.set","properties.request","sounds.get","sounds.prepare","sounds.select","sounds.discard","sounds.presets","assets.register","assets.import","assets.libraries","assets.uninstall","assets.collect","session.status","engine.attach","engine.release","engine.timing","params.list","params.get","params.set","params.text","params.gesture","graph.audio-routing","graph.get","graph.add","effects.create","effects.resources","instruments.share","graph.remove","graph.replace","graph.connect","graph.disconnect","graph.map","graph.unmap","graph.commit","graph.offMode","parts.add","parts.remove","parts.insert","parts.removeNode","parts.move","parts.addSplit","parts.removeSplit","parts.addLane","parts.removeLane","parts.lane","parts.input","parts.output","parts.send","parts.level","parts.name","parts.solo","parts.pan","master.set","graph.role","parts.meters","wires.meters","edit.undo","edit.redo","edit.history","wires.connect","wires.disconnect","wires.enable","graph.enable","wires.mix","wires.zones","scenes.add","scenes.store","scenes.select","scenes.remove","scenes.name","scenes.scope","scenes.transition","scenes.tempo","scenes.untouched","controls.add","controls.remove","controls.name","controls.targets","controls.source","controls.set","subscribe","unsubscribe","transport.get","transport.set","notes.send","notes.controller","notes.panic","midi.ignore","controllers.set","controllers.view","controllers.get","controllers.inputs","controllers.choose","controllers.ignore","controllers.sceneSelect","pads.get","pads.set","pads.play","pads.pressure","assignments.get","assignments.set","assignments.link","assignments.latch","assignments.reset","assignments.takeUp","assignments.controls","input.get","input.set","play.get","play.set","parts.midiOut","trust.list","trust.set","trust.remove","packages.list","packages.findItem","packages.install","packages.addPart","packages.removePart","packages.job","packages.cancel","packages.installed","packages.removal","packages.uninstall","packages.preinstalled","packages.repositories","packages.addRepository","packages.removeRepository","packages.enableRepository","packages.setDeviceRepositories","keys.list","keys.make","memory.release","record.retro","record.delete","record.rename","record.play","record.storage","record.export","record.exportJob","record.exportCancel","harmony.get","harmony.set","hardware.capabilities","audio.devices","audio.set","panel.lamps","settings.keepTempo","settings.usbLevel","settings.usbOutput","system.rolandNextBoot","system.reset"],"limits":{"messageBytes":65536,"depth":32,"batch":64,"parameterChanges":128}}"#;
+const HELLO: &str = r#"{"protocolVersion":1,"server":"oscairn","capabilities":["performance.save","performance.load","performance.reload","performance.prepare","performance.warmth","performance.reopen","performance.export","budget.set","budget.forget","budget.estimate","performance.info","performance.setInfo","library.query","library.favorite","library.tag","library.edit","library.copy","library.export","library.exportLibrary","setlists.get","setlists.save","library.types","library.folders","library.addFolder","library.removeFolder","audition.start","audition.stop","audition.switch","audition.get","record.start","record.stop","record.get","record.takes","library.rescan","library.contents","library.install","library.libraries","library.uninstall","library.delete","library.save","library.load","parts.saveSound","parts.loadSound","parts.fromSound","parts.exportSound","performance.contents","performance.import","state.info","state.save","window.info","window.show","presets.list","properties.list","properties.get","properties.set","properties.request","sounds.get","sounds.prepare","sounds.select","sounds.discard","sounds.presets","assets.register","assets.import","assets.libraries","assets.uninstall","assets.collect","session.status","engine.attach","engine.release","engine.timing","params.list","params.get","params.set","params.text","params.gesture","ui.channels","ui.read","ui.send","graph.audio-routing","graph.get","graph.add","effects.create","effects.resources","instruments.share","graph.remove","graph.replace","graph.connect","graph.disconnect","graph.map","graph.unmap","graph.commit","graph.offMode","parts.add","parts.remove","parts.insert","parts.removeNode","parts.move","parts.addSplit","parts.removeSplit","parts.addLane","parts.removeLane","parts.lane","parts.input","parts.output","parts.send","parts.level","parts.name","parts.solo","parts.pan","master.set","graph.role","parts.meters","wires.meters","edit.undo","edit.redo","edit.history","wires.connect","wires.disconnect","wires.enable","graph.enable","wires.mix","wires.zones","scenes.add","scenes.store","scenes.select","scenes.remove","scenes.name","scenes.scope","scenes.transition","scenes.tempo","scenes.untouched","controls.add","controls.remove","controls.name","controls.targets","controls.source","controls.set","subscribe","unsubscribe","transport.get","transport.set","notes.send","notes.controller","notes.panic","midi.ignore","controllers.set","controllers.view","controllers.get","controllers.inputs","controllers.choose","controllers.ignore","controllers.sceneSelect","pads.get","pads.set","pads.play","pads.pressure","assignments.get","assignments.set","assignments.link","assignments.latch","assignments.reset","assignments.takeUp","assignments.controls","input.get","input.set","play.get","play.set","parts.midiOut","trust.list","trust.set","trust.remove","packages.list","packages.findItem","packages.install","packages.addPart","packages.removePart","packages.job","packages.cancel","packages.installed","packages.removal","packages.uninstall","packages.preinstalled","packages.repositories","packages.addRepository","packages.removeRepository","packages.enableRepository","packages.setDeviceRepositories","keys.list","keys.make","memory.release","record.retro","record.delete","record.rename","record.play","record.storage","record.export","record.exportJob","record.exportCancel","harmony.get","harmony.set","hardware.capabilities","audio.devices","audio.set","panel.lamps","settings.keepTempo","settings.usbLevel","settings.usbOutput","system.rolandNextBoot","system.reset"],"limits":{"messageBytes":65536,"depth":32,"batch":64,"parameterChanges":128}}"#;
 
 fn host_failure(e: HostError) -> Failure {
     match e {
@@ -1075,6 +1078,45 @@ fn invoke(session: &mut Session, client: &mut JsonRpc, relay: Option<&mut (dyn A
                 out.push(format!(r#"{{"name":{},"revision":{revision}{}}}"#, json::quote(name), values.unwrap_or_default()));
             }
             Ok(format!(r#"{{"feeds":{}}}"#, join(&out)))
+        }
+        // RFC 0048: a plugin's channels to and from its UI (oscairn.ui-channel).
+        "ui.channels" => {
+            fields(p, &["node"])?;
+            let n = node(session, p.member("node"))?;
+            let all: Vec<String> = session.ui_channels(n).iter().map(ui_channel_json).collect();
+            Ok(format!(r#"{{"channels":{}}}"#, join(&all)))
+        }
+        "ui.read" => {
+            fields(p, &["node", "channels"])?;
+            let n = node(session, p.member("node"))?;
+            let mut asked: Vec<&str> = Vec::new();
+            for c in array(p.member("channels"), oscairn_clap_sys::OSCAIRN_UI_CHANNEL_MAX_CHANNELS as usize, 1)? {
+                let name = string(Some(c))?;
+                if asked.contains(&name) {
+                    return Err(invalid("Duplicate channel"));
+                }
+                asked.push(name);
+            }
+            let mut out = Vec::new();
+            for name in asked {
+                let Some((floats, messages)) = session.ui_read(n, name) else { continue };
+                let messages: Vec<String> = messages.iter().map(|m| ui_message_json(floats, m)).collect();
+                out.push(format!(r#"{{"name":{},"messages":{}}}"#, json::quote(name), join(&messages)));
+            }
+            Ok(format!(r#"{{"channels":{}}}"#, join(&out)))
+        }
+        "ui.send" => {
+            fields(p, &["node", "channel", "floats", "bytes"])?;
+            let n = node(session, p.member("node"))?;
+            let name = string(p.member("channel"))?;
+            let limit = oscairn_clap_sys::OSCAIRN_UI_CHANNEL_MAX_SIZE as usize;
+            let data: Vec<u8> = match (p.member("floats"), p.member("bytes")) {
+                (Some(f), None) => array(Some(f), limit / 4, 0)?.iter().map(|v| number(Some(v)).map(|x| (x as f32).to_ne_bytes())).collect::<Result<Vec<_>>>()?.concat(),
+                (None, Some(b)) => array(Some(b), limit, 0)?.iter().map(|v| integer(Some(v), 255).map(|x| x as u8)).collect::<Result<_>>()?,
+                _ => return Err(invalid("Expected floats or bytes")),
+            };
+            session.ui_send(n, name, &data).map_err(|e| Failure::new(-32005, e))?;
+            Ok(r#"{"accepted":true}"#.to_owned())
         }
         "performance.save" => {
             fields(p, &["directory"])?;
@@ -2411,6 +2453,30 @@ fn boolean(v: Option<&Value>) -> Result<bool> {
         _ => Err(invalid("Expected a boolean")),
     }
 }
+/// A channel of ui.channels, and of session.status's uiChannels without its node.
+fn ui_channel_json(c: &oscairn_clap_host::ui_channel::ChannelStatus) -> String {
+    format!(
+        r#"{{"name":{},"direction":"{}","kind":"{}","type":"{}","maxSize":{},"maxRate":{},"written":{},"dropped":{},"delivered":{}}}"#,
+        json::quote(&c.name),
+        if c.to_ui { "toUi" } else { "toPlugin" },
+        if c.queue { "queue" } else { "latest" },
+        if c.floats { "floats" } else { "bytes" },
+        c.max_size,
+        c.max_rate,
+        c.written,
+        c.dropped,
+        c.delivered
+    )
+}
+/// A message as numbers: a float channel's floats (one not finite, from a hostile worker, as 0), else its bytes.
+fn ui_message_json(floats: bool, m: &[u8]) -> String {
+    let items: Vec<String> = if floats {
+        m.chunks_exact(4).filter_map(|b| b.try_into().ok().map(f32::from_ne_bytes)).map(|v| if v.is_finite() { v } else { 0. }.to_string()).collect()
+    } else {
+        m.iter().map(u8::to_string).collect()
+    };
+    join(&items)
+}
 /// A number as the C++ `encode` writes it (std::to_chars, shortest); its form may differ, its value does not.
 fn encode(n: f64) -> String {
     format!("{n}")
@@ -3094,10 +3160,15 @@ fn session_status_json(session: &Session) -> String {
         .iter()
         .map(|(source, keys)| format!(r#"{{"source":{source},"keys":[{}]}}"#, keys.iter().map(u8::to_string).collect::<Vec<_>>().join(",")))
         .collect();
+    let ui: Vec<String> = s
+        .ui_channels
+        .iter()
+        .map(|(node, plugin, c)| format!(r#"{{"node":{node},"plugin":{},{}"#, json::quote(plugin), &ui_channel_json(c)[1..]))
+        .collect();
     // Only while one opens: absent at rest, as in the C++ Session, which does not tell it.
     let loading = s.loading.as_ref().map(|l| format!(r#","loading":{}"#, l.json())).unwrap_or_default();
     format!(
-        r#"{{"audioReady":{},"audioInputs":{},"audioOutputs":{},"audioDevice":{},"midiInputs":{},"midiOutputs":{},"sampleRate":{},"bufferSize":{},"cpuLoad":{},"deadlineMisses":{},"lateBlocks":{},"silentBlocks":{},"badOutputBlocks":{},"audioUnderruns":{},"audioDeviceList":{},"midiPortList":{},"refusedLoads":{},"refusal":{},"mixedVersions":[{}],"ringOut":{{"cut":{},"faded":{},"chokedOlder":{},"partial":{},"panicEnded":{},"limitEnded":{},"fadeEnded":{},"kept":{},"releasedSilent":{},"releasedFaded":{}}},"graphEventDrops":{},"midiEventDrops":{},"failures":[{}],"notices":[{}],"workers":[{}],"heldNotes":[{}]{loading}}}"#,
+        r#"{{"audioReady":{},"audioInputs":{},"audioOutputs":{},"audioDevice":{},"midiInputs":{},"midiOutputs":{},"sampleRate":{},"bufferSize":{},"cpuLoad":{},"deadlineMisses":{},"lateBlocks":{},"silentBlocks":{},"badOutputBlocks":{},"audioUnderruns":{},"audioDeviceList":{},"midiPortList":{},"refusedLoads":{},"refusal":{},"mixedVersions":[{}],"ringOut":{{"cut":{},"faded":{},"chokedOlder":{},"partial":{},"panicEnded":{},"limitEnded":{},"fadeEnded":{},"kept":{},"releasedSilent":{},"releasedFaded":{}}},"graphEventDrops":{},"midiEventDrops":{},"failures":[{}],"notices":[{}],"workers":[{}],"heldNotes":[{}],"uiChannels":[{}]{loading}}}"#,
         s.audio_ready,
         channels(&s.audio_inputs),
         channels(&s.audio_outputs),
@@ -3133,6 +3204,7 @@ fn session_status_json(session: &Session) -> String {
         notices.join(","),
         workers.join(","),
         held.join(","),
+        ui.join(","),
     )
 }
 

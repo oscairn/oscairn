@@ -374,6 +374,7 @@ pub struct WorkerPlugin {
     sysex_in: bool,
     sysex_out: bool,
     wants: u8,
+    ui_none: std::sync::atomic::AtomicBool, // its plugin said it has no UI channels: they are fixed at init, so not asked again
 }
 
 /// loadPluginInWorker: the policy's plugin hosts and chains, its own-host list, and this thread's group.
@@ -467,6 +468,7 @@ impl WorkerPlugin {
             sysex_in,
             sysex_out,
             wants,
+            ui_none: std::sync::atomic::AtomicBool::new(false),
         })
     }
     fn params(&self) -> std::sync::MutexGuard<'_, (u64, Vec<Parameter>)> {
@@ -648,6 +650,22 @@ impl WorkerPlugin {
     /// None too when the worker did not answer in time: the caller keeps the numbers it has.
     pub fn widget_feed(&self, name: &str, known: Option<u32>) -> Option<oscairn_clap_host::FeedValues> {
         self.node.widget_feed(name.as_bytes(), known).ok().flatten()
+    }
+    pub fn ui_channels(&self) -> Vec<oscairn_clap_host::ui_channel::ChannelStatus> {
+        use std::sync::atomic::Ordering::Relaxed;
+        if self.ui_none.load(Relaxed) {
+            return Vec::new();
+        }
+        let Ok(Some(all)) = self.node.ui_channels() else { return Vec::new() };
+        self.ui_none.store(all.is_empty(), Relaxed);
+        all
+    }
+    /// None too when the worker did not answer in time: the UI asks again.
+    pub fn ui_read(&self, name: &str) -> Option<oscairn_clap_host::ui_channel::Messages> {
+        self.node.ui_read(name.as_bytes()).ok().flatten()
+    }
+    pub fn ui_send(&self, name: &str, data: &[u8]) -> Result<(), String> {
+        self.node.ui_send(name.as_bytes(), data).map_err(|e| e.text().to_owned())?
     }
     pub fn sound_contexts(&self) -> Vec<oscairn_sound_context_info_t> {
         self.try_sound_contexts().unwrap_or_default()

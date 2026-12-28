@@ -341,9 +341,6 @@ version; [Packages and signing](#packages-and-signing) has the promise word by w
     whose `min` fits the surface (the screen below the top bar, or the desktop window) opens; list the larger mode
     first. Where none fits, the generated editor opens with one line in its header, "This plugin's own screen needs a
     larger display." It is never scaled or cropped. The view toggle turns your preference around, per device.
-  - Built so far: the manifest's rules and the pick (`oscairn_package::ui`); the install keeps your block, `window.info`
-    reports it, and your plugin's page picks with it and has the top bar's "Plugin's screen" toggle. Starting UI modules
-    comes with RFC 0048's later steps (#397, #399); until then the generated editor stands in for a picked mode.
   - **Works without touch** (`focusMap: true`, [RFC 0048](rfcs/0048-plugin-sdk.md#3-input-on-devices)): your UI sends
     its focus map as one message on its UI channel, and again whenever its targets change:
 
@@ -364,9 +361,20 @@ version; [Packages and signing](#packages-and-signing) has the promise word by w
     encoder or INC/DEC, at most 64 steps either way, for values and choices) and `{"call": "blur"}`: draw the ring
     and do what each asks. Back drops the cursor, then leaves; **Back held (or the view toggle) always opens the
     generated editor**, whatever your UI does. Without a map your UI is touch-only and gets no navigation keys. The
-    shell's side is `oscairn_ui::focus` (`FocusMap::parse`, `Focus::input`); wiring it to a running module comes with
-    #397.
->>>>>>> opus-396-input-contract
+    shell's side is `oscairn_ui::focus` (`FocusMap::parse`, `Focus::input`).
+  - **How your module runs on a device** (#397): the shell starts it for one plugin instance, as a Wayland client whose
+    window the device's compositor shows below the top bar (Cancel, or Super on a keyboard, always goes back to the
+    shell). It gets its connection to the engine as descriptor 3 (`OSCAIRN_CONTROL_FD`) and its plugin's node number in
+    `OSCAIRN_PLUGIN_NODE`; that connection reaches only that node's parameters and UI channels
+    ([control protocol](control-protocol.md#apps)), and must answer `apps.ping` (the client library does) or the module
+    is stopped after 10 s. It has no data folder: keep every state in the plugin. On Linux it can write nothing on disk
+    but shared memory (`/dev/shm`), runs at a lower priority with at most half a core, and is stopped when it stays over
+    its declared `memory` (512 MB when it declares none) for 3 s. When it crashes, hangs or is stopped, the shell's
+    generated editor is what shows, with a line in the bar; it is started again when next opened, at most 3 times a
+    minute.
+  - Built so far: the manifest's rules and the pick (`oscairn_package::ui`), `window.info` reporting + the top bar's
+    "Plugin's screen" toggle (#393), focus-map handling (`oscairn_ui::focus`, #396), and starting/supervising a
+    sandboxed module (`ui/src/apps/plugin_ui.rs`, #397).
 - **Choose models with an `item-picker`** ([its fields](layout-file.md#item-pickers)):
 
   ```json

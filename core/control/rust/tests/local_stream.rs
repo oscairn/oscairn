@@ -200,6 +200,46 @@ fn an_apps_grant_over_its_connections() {
     }
 }
 
+/// A plugin's UI (RFC 0048): its host binds its connection to the plugin's node, and it reaches that node's parameters
+/// and UI channels alone, never another node, the graph, subscriptions or a further connection.
+#[test]
+#[cfg(unix)] // apps.connect hands a connection over, not on Windows yet (#167)
+fn a_plugin_uis_connection_reaches_its_own_node_only() {
+    let mut r = rig("node-scope");
+    let mut host = r.client();
+    let mut ui = r.connection(&mut host, r#"{"app":"plugin-ui.5","permissions":["play","edit"],"node":5}"#);
+    let own = |reply: &str| !reply.contains("reaches its own plugin only");
+    // Its own node passes the scope (the method then finds no such node in this empty graph).
+    for (method, params) in [("params.list", r#"{"node":5}"#), ("params.set", r#"{"values":[{"node":5,"param":1,"value":0.5}]}"#), ("ui.channels", r#"{"node":5}"#)] {
+        let reply = r.call(&mut ui, method, params);
+        assert!(own(&reply) && reply.contains("Unknown node"), "{method}: {reply}");
+    }
+    for (method, params) in [
+        ("params.list", r#"{"node":6}"#),
+        ("params.list", "{}"),
+        ("params.set", r#"{"values":[{"node":5,"param":1,"value":0.5},{"node":6,"param":1,"value":0.5}]}"#),
+        ("ui.send", r#"{"node":6,"channel":"x","bytes":[]}"#),
+        ("params.list", r#"{"node":"Bass"}"#),
+        ("graph.get", "{}"),
+        ("notes.send", r#"{"note":60}"#),
+        ("subscribe", r#"{"topics":["status"]}"#),
+        ("apps.request", r#"{"action":"open","argument":{}}"#),
+        ("apps.answer", r#"{"id":1,"result":{}}"#),
+    ] {
+        let reply = r.call(&mut ui, method, params);
+        assert!(reply.contains(r#""error""#) && !reply.contains(r#""result""#), "{method} {params}: {reply}");
+    }
+    assert!(r.call(&mut ui, "params.list", r#"{"node":"Bass"}"#).contains("-32008"));
+    assert!(r.call(&mut ui, "apps.request", r#"{"action":"open","argument":{}}"#).contains("-32008"));
+    assert!(!own(&r.call(&mut ui, "graph.get", "{}")) && !own(&r.call(&mut ui, "subscribe", r#"{"topics":["status"]}"#)));
+    let further = r.call(&mut ui, "apps.connect", "{}");
+    assert!(further.contains(r#""error""#) && !further.contains(r#""result""#), "{further}");
+    // Only the host binds a connection to a node; an app's own connections are never bound by it.
+    let mut app = r.connection(&mut host, r#"{"app":"com.example.gig","permissions":["edit"]}"#);
+    assert!(r.call(&mut app, "apps.connect", r#"{"node":5}"#).contains("Only the host binds"));
+    assert!(r.call(&mut host, "apps.connect", r#"{"app":"plugin-ui.6","node":-1}"#).contains("-32602"));
+}
+
 /// An app's reservation (RFC 0025) lasts while any connection of its own does, or one is back within the grace, and goes
 /// about 3 s after the last closes without memory.closed (an app that died); a shell's launches go with the shell.
 #[test]

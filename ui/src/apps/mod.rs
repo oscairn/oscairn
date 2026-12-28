@@ -8,6 +8,9 @@
 #[cfg(unix)]
 pub mod host;
 pub mod icon;
+// shortcut: called only by the tests until the Part page's view toggle opens a plugin's own UI (#393's shell side, #397).
+#[cfg_attr(not(test), allow(dead_code))]
+pub mod plugin_ui;
 pub mod prompt;
 
 /// Held around every process this program starts (`spawn`) and, where recvmsg cannot mark a received descriptor
@@ -94,6 +97,8 @@ pub struct Manifest {
     pub surfaces: Vec<String>,
     /// The cards it describes for Home, each its own.
     pub cards: Vec<crate::cards::Card>,
+    /// A plugin's UI module (`plugin_ui.rs`): the one plugin node its connection reaches; None for an app.
+    pub node: Option<u32>,
 }
 
 impl Manifest {
@@ -171,7 +176,7 @@ pub fn platform() -> String {
 }
 
 /// `path` within `folder` only: no absolute paths, no way out, and no link on the way, which could lead anywhere.
-fn inside(folder: &Path, path: &str) -> Option<PathBuf> {
+pub(crate) fn inside(folder: &Path, path: &str) -> Option<PathBuf> {
     let p = Path::new(path);
     let out = p.is_absolute() || path.starts_with('~') || path.starts_with('\\') || p.components().any(|c| !matches!(c, std::path::Component::Normal(_)));
     let mut at = folder.to_path_buf();

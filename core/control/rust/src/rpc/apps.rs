@@ -10,7 +10,8 @@ use crate::session::Session;
 /// Each method returns its JSON result object, or `Err(reason)` which maps to `-32602`
 /// (matching C++ `AppRelay` throwing `std::invalid_argument`).
 pub trait AppRelay {
-    fn connect(&mut self, app: &str, permissions: Option<u32>) -> std::result::Result<String, String>;
+    /// `node`: the connection reaches that plugin node only (a plugin's UI, RFC 0048).
+    fn connect(&mut self, app: &str, permissions: Option<u32>, node: Option<u32>) -> std::result::Result<String, String>;
     fn request(&mut self, app: &str, action: &str, argument: &str) -> std::result::Result<String, String>;
     fn answer(&mut self, request: u64, result: &str) -> std::result::Result<String, String>;
     fn pong(&mut self, ping: u64) -> std::result::Result<String, String>;
@@ -69,7 +70,7 @@ fn text<'a>(p: &'a Value, field: &str) -> Result<&'a str> {
 pub(super) fn call_control_free(relay: &mut (dyn AppRelay + '_), method: &str, p: &Value) -> Result<String> {
     match method {
         "apps.connect" => {
-            fields(p, &["app", "permissions"])?;
+            fields(p, &["app", "permissions", "node"])?;
             let permissions = if let Some(list) = p.member("permissions") {
                 let mut mask = 0u32;
                 for item in array(Some(list), PERMISSION_NAMES.len(), 0)? {
@@ -84,7 +85,8 @@ pub(super) fn call_control_free(relay: &mut (dyn AppRelay + '_), method: &str, p
                 None
             };
             let app = if p.member("app").is_some() { app_id(p)? } else { "" };
-            relay.connect(app, permissions).map_err(|e| Failure::new(-32602, e))
+            let node = p.member("node").map(|v| integer(Some(v), u32::MAX)).transpose()?;
+            relay.connect(app, permissions, node).map_err(|e| Failure::new(-32602, e))
         }
         "apps.request" => {
             fields(p, &["app", "action", "argument"])?;

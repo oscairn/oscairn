@@ -48,6 +48,13 @@
 //!   signal to the shell's group does not end it first) holds a pipe from this process: when this process ends,
 //!   however, the pipe closes and the watcher kills every app's group.
 //!
+//! - **Plugin UIs** (RFC 0048 step 7; `plugin_ui.rs`): a manifest bound to a plugin node is supervised the same way, and
+//!   its connection asked for with the node (`apps.connect`'s `node`), which it alone then reaches. It gets no data folder;
+//!   on Linux it enters a Landlock ruleset that leaves only shared memory writable (`plugin_ui::sandbox`), runs at nice
+//!   PLUGIN_UI_NICE and, in its cgroup, at a lower CPU weight and at most PLUGIN_UI_CPU of the processor. Its memory is not
+//!   measured into `app-memory.json` (its node's number is another plugin's tomorrow). `close` stops it with no report;
+//!   OPEN of one that runs is answered at once with its group, for its window to be shown.
+//!
 //! Nothing here runs on the UI thread: requests are queued to a thread of the host's own, and answers come back
 //! through `post`. Quitting the shell stops its apps.
 //!
@@ -115,6 +122,11 @@ const CLEAN_START: Duration = Duration::from_secs(5);
 const ADDRESS_SPACE: u64 = 4 << 40;
 /// The most memory of an app whose manifest names no maximum, or its reservation where that is more.
 const DEFAULT_MAXIMUM: u64 = 512 << 20;
+/// A plugin UI's share of the processor (cgroup v2 `cpu.max`: half a core at most), its weight against the shell's 100
+/// when cores are short, and its niceness (with or without a cgroup).
+const PLUGIN_UI_CPU: &str = "50000 100000";
+const PLUGIN_UI_CPU_WEIGHT: &str = "50";
+const PLUGIN_UI_NICE: libc::c_int = 10;
 /// The most processes an app has at once, itself included.
 const MOST_PROCESSES: usize = 256;
 /// What an app gets of this process's environment (and the locale's LC_*): where programs, the person's folders and the
@@ -164,6 +176,9 @@ enum Msg {
     LetNextGo(String, bool),
     /// The process whose surface is in front, 0: none.
     Front(u32),
+    /// From the shell: stop this app (a plugin UI no longer shown); no crash.
+    #[cfg_attr(not(test), allow(dead_code))] // see plugin_ui's shortcut
+    Close(String),
     Stop,
 }
 
@@ -250,6 +265,12 @@ impl Host {
         let _ = self.tx.send(Msg::LetNextGo(app.into(), yes));
     }
 
+    /// Stops `app` (a plugin UI whose page closed): its group is killed, which is no crash and is not reported.
+    #[cfg_attr(not(test), allow(dead_code))] // see plugin_ui's shortcut
+    pub fn close(&self, app: &str) {
+        let _ = self.tx.send(Msg::Close(app.into()));
+    }
+
     /// The app that process `pid` belongs to is in front (0, or no app's: none is).
     pub fn front(&self, pid: u32) {
         let _ = self.tx.send(Msg::Front(pid));
@@ -327,8 +348,12 @@ struct Proc {
     past: bool,
     /// An update on trial: its version, and when it started.
     trial: Option<(String, Instant)>,
-    /// Its folder: when the folder goes (its package removed while it held no connection), the app is stopped.
-    folder: PathBuf,
+    /// The file whose going means its package went (an app's `app.json`, a plugin UI's program): it is then stopped.
+    marker: PathBuf,
+    /// A plugin UI (`Manifest::node`).
+    plugin_ui: bool,
+    /// The shell closed it: its end is no crash.
+    closed: bool,
 }
 
 impl Worker {
@@ -350,6 +375,7 @@ impl Worker {
                 Msg::Ask { app, action, argument, token } => self.ask(*app, action, argument, To::Shell(token)),
                 Msg::LetNextGo(app, yes) => self.let_next_go(&app, yes),
                 Msg::Front(pid) => self.front(pid),
+                Msg::Close(app) => self.close(&app),
                 Msg::Line(g, doc) if g == self.generation => self.line(doc),
                 Msg::Fd(g, fd) if g == self.generation => self.fds.push_back(fd),
                 Msg::Closed(g) if g == self.generation => self.lost("the engine's connection closed"),
@@ -402,6 +428,10 @@ impl Worker {
 
     fn ask(&mut self, app: Manifest, action: String, argument: String, to: To) {
         if self.running(&app.id) {
+            if let Some(p) = self.children.get(&app.id).filter(|p| p.plugin_ui) {
+                let group = p.child.id().to_string();
+                return self.answer(to, Ok(group)); // a plugin UI answers no requests: its window is shown
+            }
             return self.request(&app.id, action, argument, to);
         }
         if self.gave_up(&app.id) && !self.waiting.contains_key(&app.id) {
@@ -469,13 +499,32 @@ impl Worker {
             let text = format!("{} did not open: {why}", manifest.name);
             return self.fail_waiting(app, &text);
         }
-        let params = json!({"app": app, "permissions": manifest.permissions});
+        let mut params = json!({"app": app, "permissions": manifest.permissions});
+        if let Some(node) = manifest.node {
+            params["node"] = json!(node);
+        }
         if let Err(e) = self.send("apps.connect", params, Pending::Connect(app.into())) {
             self.fail_waiting(app, &e);
         }
     }
 
     /// An app admitted that did not start: its reservation is let go.
+    /// The shell's `close`: a running app's group killed, its end no crash; one still starting is let go, its reservation
+    /// with it (the engine reads this after its launch), and a connection that comes for it after is closed (`line`).
+    fn close(&mut self, app: &str) {
+        if let Some(p) = self.children.get_mut(app) {
+            p.closed = true;
+            return kill_group(&p.child, libc::SIGKILL);
+        }
+        self.offered.remove(app);
+        if self.starting.remove(app).is_some() {
+            for (_, _, to) in self.waiting.remove(app).unwrap_or_default() {
+                self.answer(to, Ok(super::CANCELED.into()));
+            }
+            let _ = self.send("memory.closed", json!({"app": app}), Pending::Fire);
+        }
+    }
+
     fn not_started(&mut self, app: &str, why: &str) {
         self.fail_waiting(app, why);
         let _ = self.send("memory.closed", json!({"app": app}), Pending::Fire);
@@ -653,11 +702,15 @@ impl Worker {
 
     fn spawn(&mut self, app: &Manifest, fd: OwnedFd) -> Result<Proc, String> {
         let exe = app.executable.clone().ok_or("no build")?;
-        let data = self.data.as_ref().map(|d| d.join("AppData").join(&app.id));
+        let plugin_ui = app.node.is_some();
+        let data = self.data.as_ref().filter(|_| !plugin_ui).map(|d| d.join("AppData").join(&app.id));
         let log = self.data.as_ref().map(|d| d.join("Logs/apps").join(format!("{}.log", app.id)));
         let mut command = Command::new(&exe);
         command.env_clear().envs(std::env::vars_os().filter(|(k, v)| k.to_str().is_some_and(|k| given(k, v))));
         command.current_dir(&app.folder).stdin(Stdio::null()).env("OSCAIRN_CONTROL_FD", "3").process_group(0);
+        if let Some(node) = app.node {
+            command.env("OSCAIRN_PLUGIN_NODE", node.to_string());
+        }
         if cfg!(target_os = "macos") {
             command.env("MallocLargeCache", "0"); // malloc gives freed blocks back, or a past peak counts as its use (#36)
         }
@@ -671,11 +724,38 @@ impl Worker {
         let raw: RawFd = fd.as_raw_fd();
         let reserve = self.reservation(app);
         // Its cgroup, made before it starts: with one, the kernel holds its memory and no RLIMIT_AS is set.
-        let cgroup = self.cgroups.as_deref().and_then(|root| cgroup(root, &app.id, reserve, maximum(app)));
+        let cgroup = self.cgroups.as_deref().and_then(|root| cgroup(root, &app.id, reserve, maximum(app), plugin_ui));
+        #[cfg(target_os = "linux")]
+        let ruleset = if plugin_ui { super::plugin_ui::sandbox::ruleset() } else { None };
+        #[cfg(target_os = "linux")]
+        if plugin_ui && ruleset.is_none() {
+            eprintln!("oscairn-ui: {} runs without a file sandbox: this kernel has no Landlock", app.name);
+        }
+        #[cfg(target_os = "linux")]
+        let sandbox = ruleset.as_ref().map(|r| r.as_raw_fd());
         let address_space: u64 = if cfg!(target_os = "linux") && cgroup.is_none() { ADDRESS_SPACE } else { 0 };
-        // SAFETY: between fork and exec only async-signal-safe calls: dup2, fcntl, close_range, open, write, close and setrlimit on this process.
+        // SAFETY: between fork and exec only async-signal-safe calls: dup2, fcntl, close_range, open, write, close, setrlimit,
+        // setpriority, prctl and Landlock's syscall on this process.
         unsafe {
             command.pre_exec(move || {
+                // RFC 0025's out-of-memory order, which what it starts inherits. Write before Landlock enters
+                // because the sandbox blocks writes outside /dev/shm and /dev/null. Raising it needs no privilege.
+                #[cfg(target_os = "linux")]
+                {
+                    let file = libc::open(c"/proc/self/oom_score_adj".as_ptr(), libc::O_WRONLY | libc::O_CLOEXEC);
+                    if file >= 0 {
+                        libc::write(file, OOM_SCORE.as_ptr().cast(), OOM_SCORE.len());
+                        libc::close(file);
+                    }
+                }
+                // Before the descriptors are closed: the ruleset is one.
+                #[cfg(target_os = "linux")]
+                if let Some(ruleset) = sandbox {
+                    super::plugin_ui::sandbox::enter(ruleset)?;
+                }
+                if plugin_ui && libc::setpriority(libc::PRIO_PROCESS as _, 0, PLUGIN_UI_NICE) != 0 {
+                    return Err(std::io::Error::last_os_error());
+                }
                 if raw == 3 {
                     // dup2 onto itself would leave close-on-exec set.
                     if libc::fcntl(3, libc::F_SETFD, 0) < 0 {
@@ -685,15 +765,6 @@ impl Worker {
                     return Err(std::io::Error::last_os_error());
                 }
                 keep_descriptors();
-                // RFC 0025's out-of-memory order, which what it starts inherits. Raising it needs no privilege.
-                #[cfg(target_os = "linux")]
-                {
-                    let file = libc::open(c"/proc/self/oom_score_adj".as_ptr(), libc::O_WRONLY | libc::O_CLOEXEC);
-                    if file >= 0 {
-                        libc::write(file, OOM_SCORE.as_ptr().cast(), OOM_SCORE.len());
-                        libc::close(file);
-                    }
-                }
                 if address_space != 0 {
                     let cap = libc::rlimit { rlim_cur: address_space as _, rlim_max: address_space as _ };
                     if libc::setrlimit(libc::RLIMIT_AS, &cap) != 0 {
@@ -706,6 +777,8 @@ impl Worker {
         let child = self.watch().and_then(|_| super::spawn(&mut command).map_err(|e| e.to_string()));
         drop(command); // its copies of the pipe's write end go: the reader sees the end when the app's do
         drop(fd); // the app holds its end now; this process's copy goes
+        #[cfg(target_os = "linux")]
+        drop(ruleset);
         if let (Err(_), Some(c)) = (&child, &cgroup) {
             let _ = std::fs::remove_dir(c);
         }
@@ -726,7 +799,8 @@ impl Worker {
             })
             .map_err(|e| e.to_string())?;
         let trial = app.trial.then(|| (app.version.clone(), Instant::now()));
-        Ok(Proc { child, name: app.name.clone(), reserve, connection: None, maximum: maximum(app), readings: VecDeque::new(), why: None, letting_go: None, tail, read_all, cgroup, past: false, trial, folder: app.folder.clone() })
+        let marker = if plugin_ui { exe } else { app.folder.join("app.json") };
+        Ok(Proc { child, name: app.name.clone(), reserve, connection: None, maximum: maximum(app), readings: VecDeque::new(), why: None, letting_go: None, tail, read_all, cgroup, past: false, trial, marker, plugin_ui, closed: false })
     }
 
     /// The watcher, started with the first app (see WATCHER): no app may run without it.
@@ -759,7 +833,7 @@ impl Worker {
         for (app, version) in clean {
             let _ = self.send("apps.started", json!({"app": &app, "version": &version}), Pending::Told(format!("{app} {version} as started")));
         }
-        for p in self.children.values_mut().filter(|p| p.why.is_none() && !p.folder.join("app.json").is_file()) {
+        for p in self.children.values_mut().filter(|p| p.why.is_none() && !p.marker.is_file()) {
             p.why = Some("was removed while it ran and was stopped".into());
             kill_group(&p.child, libc::SIGKILL);
         }
@@ -787,7 +861,7 @@ impl Worker {
             let held = now.duration_since(p.readings[0].0) >= SUSTAINED;
             let used = if held { p.readings.iter().map(|r| r.1).min().unwrap_or(0) } else { 0 };
             let known = self.measured.get(id).copied().unwrap_or(0);
-            if used > p.reserve && used >= known.saturating_add(MEASURED_STEP) {
+            if !p.plugin_ui && used > p.reserve && used >= known.saturating_add(MEASURED_STEP) {
                 eprintln!("oscairn-ui: {id} uses {} MiB, past the {} it reserved; it reserves that from its next start", used >> 20, p.reserve >> 20);
                 self.measured.insert(id.clone(), used);
                 grown = true;
@@ -847,6 +921,9 @@ impl Worker {
         if let Some(request) = p.letting_go {
             // Stopped to make room: no crash, and an update on trial stays on trial.
             return self.answer(To::App(request), Ok(String::new()));
+        }
+        if p.closed {
+            return;
         }
         let crashed = p.why.is_some() || status.code() != Some(0);
         let rolled_back = p.trial.take().and_then(|(version, _)| {
@@ -1032,7 +1109,7 @@ fn measured(data: &Path) -> BTreeMap<String, u64> {
 /// RFC 0025, Linux: the app's cgroup `apps/<app>` under the delegated subtree `root`, holding `memory.min` at its
 /// reservation, `memory.high` there too (see `tripped`), `memory.max` and `memory.swap.max` at its maximum (bytes; 0:
 /// none), and `pids.max`, made before the app starts (join_cgroup puts it in). None where it cannot be made.
-fn cgroup(root: &Path, app: &str, reserve: u64, maximum: u64) -> Option<PathBuf> {
+fn cgroup(root: &Path, app: &str, reserve: u64, maximum: u64, plugin_ui: bool) -> Option<PathBuf> {
     let put = |file: PathBuf, text: &str| std::fs::write(file, text).is_ok();
     let apps = root.join("apps");
     let cgroup = apps.join(app);
@@ -1040,6 +1117,11 @@ fn cgroup(root: &Path, app: &str, reserve: u64, maximum: u64) -> Option<PathBuf>
     // Asked for apart from the memory's: a kernel without it still holds the memory, and the host counts processes itself.
     put(root.join("cgroup.subtree_control"), "+pids");
     put(apps.join("cgroup.subtree_control"), "+pids");
+    if plugin_ui {
+        // Its processor budget, where the cpu controller is delegated too; without, its niceness alone holds it back.
+        put(root.join("cgroup.subtree_control"), "+cpu");
+        put(apps.join("cgroup.subtree_control"), "+cpu");
+    }
     if !put(root.join("cgroup.subtree_control"), "+memory") || !put(apps.join("cgroup.subtree_control"), "+memory") {
         eprintln!("oscairn-ui: OSCAIRN_CGROUP {} is not a delegated cgroup v2 subtree; apps have no cgroups", root.display());
         return None;
@@ -1051,6 +1133,10 @@ fn cgroup(root: &Path, app: &str, reserve: u64, maximum: u64) -> Option<PathBuf>
     put(cgroup.join("memory.max"), &or_none(maximum));
     put(cgroup.join("pids.max"), &MOST_PROCESSES.to_string());
     put(cgroup.join("memory.swap.max"), &or_none(maximum)); // absent without swap accounting; the host counts both together
+    if plugin_ui {
+        put(cgroup.join("cpu.max"), PLUGIN_UI_CPU);
+        put(cgroup.join("cpu.weight"), PLUGIN_UI_CPU_WEIGHT);
+    }
     Some(cgroup)
 }
 
@@ -1207,7 +1293,7 @@ mod tests {
         let root = std::env::temp_dir().join(format!("oscairn-ui-apps-cgroup-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         std::fs::create_dir_all(&root).unwrap();
-        let made = join_cgroup(cgroup(&root, "com.example.gig", 40 << 20, 120 << 20).expect("made"), "com.example.gig", 4321).expect("joined");
+        let made = join_cgroup(cgroup(&root, "com.example.gig", 40 << 20, 120 << 20, false).expect("made"), "com.example.gig", 4321).expect("joined");
         assert_eq!(made, root.join("apps/com.example.gig"));
         let read = |f: &str| std::fs::read_to_string(made.join(f)).unwrap();
         assert_eq!(read("memory.min"), (40u64 << 20).to_string());
@@ -1226,10 +1312,25 @@ mod tests {
         assert!(tripped(&made));
         assert_eq!(read("memory.high"), "max");
         // No reservation or maximum declared: none set.
-        let free = cgroup(&root, "com.example.free", 0, 0).unwrap();
+        let free = cgroup(&root, "com.example.free", 0, 0, false).unwrap();
         for f in ["memory.high", "memory.max", "memory.swap.max"] {
             assert_eq!(std::fs::read_to_string(free.join(f)).unwrap(), "max", "{f}");
         }
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_plugin_uis_cgroup_holds_its_processor_budget_and_an_apps_does_not() {
+        let root = std::env::temp_dir().join(format!("oscairn-ui-apps-cgroup-cpu-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        let app = cgroup(&root, "com.example.gig", 0, 0, false).unwrap();
+        assert!(!app.join("cpu.max").exists() && !app.join("cpu.weight").exists());
+        let ui = cgroup(&root, "plugin-ui.3", 20 << 20, 20 << 20, true).unwrap();
+        let read = |f: &str| std::fs::read_to_string(ui.join(f)).unwrap();
+        assert_eq!((read("cpu.max").as_str(), read("cpu.weight").as_str()), ("50000 100000", "50"));
+        assert_eq!(read("memory.max"), (20u64 << 20).to_string());
+        assert_eq!(std::fs::read_to_string(root.join("apps/cgroup.subtree_control")).unwrap(), "+memory", "the last asked (+pids, +cpu, +memory), each its own write");
         let _ = std::fs::remove_dir_all(&root);
     }
 

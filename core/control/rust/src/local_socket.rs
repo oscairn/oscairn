@@ -442,12 +442,13 @@ impl ServerState {
         Ok(())
     }
 
-    fn relay_connect(&mut self, from_id: u64, from_perms: Option<u32>, named: &str, permissions: Option<u32>) -> Result<String, String> {
+    fn relay_connect(&mut self, from_id: u64, from: (Option<u32>, Option<u32>), named: &str, permissions: Option<u32>, node: Option<u32>) -> Result<String, String> {
+        let (from_perms, from_node) = from;
         #[cfg(not(unix))]
         {
             // shortcut: no SCM_RIGHTS on Windows, so apps.connect is refused there; handing the connection over
             // comes with app hosting on Windows (RFC 0041, #167).
-            let _ = (from_id, from_perms, named, permissions);
+            let _ = (from_id, from_perms, from_node, named, permissions, node);
             Err("apps.connect: handing a connection over is not on Windows yet".to_owned())
         }
         #[cfg(unix)]
@@ -464,6 +465,13 @@ impl ServerState {
             }
             if !from_app.is_empty() && permissions.is_some() {
                 return Err("An app's connections keep its own permissions".to_owned());
+            }
+            // A plugin's UI (RFC 0048) is given one connection, bound to its plugin's node, by the host alone.
+            if from_node.is_some() {
+                return Err("A plugin's UI asks for no further connections".to_owned());
+            }
+            if !from_app.is_empty() && node.is_some() {
+                return Err("Only the host binds a connection to a node".to_owned());
             }
             if self.passing.is_some() {
                 return Err("One connection per request".to_owned());
@@ -497,6 +505,9 @@ impl ServerState {
                 rpc.set_app(app.to_owned());
                 let grant = if from_app.is_empty() { permissions.unwrap_or(0) } else { from_perms.unwrap_or(0) };
                 rpc.restrict(grant);
+                if let Some(n) = node {
+                    rpc.scope(n);
+                }
             }
             let reply = format!(r#"{{"app":{},"connection":{connection}}}"#, json::quote(app));
             self.joining.push(peer);
@@ -902,7 +913,7 @@ impl ServerState {
                         return (None, false);
                     };
                     let perms = rpc.permissions();
-                    let mut relay = LockedRelay { state: self, peer_id, perms };
+                    let mut relay = LockedRelay { state: self, peer_id, perms, node: rpc.node() };
                     let reply = rpc.dispatch_control_free(sequence, line, Some(&mut relay));
                     if let Some(p) = self.peer_by_id_mut(peer_id) {
                         p.rpc = Some(rpc);
@@ -915,7 +926,7 @@ impl ServerState {
                             return (None, false);
                         };
                         let perms = rpc.permissions();
-                        let mut relay = LockedRelay { state: self, peer_id, perms };
+                        let mut relay = LockedRelay { state: self, peer_id, perms, node: rpc.node() };
                         let reply = rpc.dispatch_with_relay(session, line, Some(&mut relay));
                         if let Some(p) = self.peer_by_id_mut(peer_id) {
                             p.rpc = Some(rpc);
@@ -990,11 +1001,12 @@ struct LockedRelay<'a> {
     state: &'a mut ServerState,
     peer_id: u64,
     perms: Option<u32>,
+    node: Option<u32>,
 }
 
 impl AppRelay for LockedRelay<'_> {
-    fn connect(&mut self, app: &str, permissions: Option<u32>) -> Result<String, String> {
-        self.state.relay_connect(self.peer_id, self.perms, app, permissions)
+    fn connect(&mut self, app: &str, permissions: Option<u32>, node: Option<u32>) -> Result<String, String> {
+        self.state.relay_connect(self.peer_id, (self.perms, self.node), app, permissions, node)
     }
     fn request(&mut self, app: &str, action: &str, argument: &str) -> Result<String, String> {
         self.state.relay_request(self.peer_id, app, action, argument)
@@ -1011,11 +1023,12 @@ struct SharedRelay<'a> {
     shared: &'a Shared,
     peer_id: u64,
     perms: Option<u32>,
+    node: Option<u32>,
 }
 
 impl AppRelay for SharedRelay<'_> {
-    fn connect(&mut self, app: &str, permissions: Option<u32>) -> Result<String, String> {
-        lock_state(&self.shared.state).relay_connect(self.peer_id, self.perms, app, permissions)
+    fn connect(&mut self, app: &str, permissions: Option<u32>, node: Option<u32>) -> Result<String, String> {
+        lock_state(&self.shared.state).relay_connect(self.peer_id, (self.perms, self.node), app, permissions, node)
     }
     fn request(&mut self, app: &str, action: &str, argument: &str) -> Result<String, String> {
         lock_state(&self.shared.state).relay_request(self.peer_id, app, action, argument)
@@ -1343,7 +1356,7 @@ impl LocalServer {
             self.shared.run.1.notify_one();
             rpc
         };
-        let perms = rpc.permissions();
+        let (perms, node) = (rpc.permissions(), rpc.node());
         struct RunEnd<'a>(&'a Shared);
         impl Drop for RunEnd<'_> {
             fn drop(&mut self) {
@@ -1360,7 +1373,7 @@ impl LocalServer {
                     hook(session, line);
                 }
             });
-            let mut relay = SharedRelay { shared: &self.shared, peer_id, perms };
+            let mut relay = SharedRelay { shared: &self.shared, peer_id, perms, node };
             rpc.dispatch_with_relay(session, line, Some(&mut relay))
         };
         let mut s = lock_state(&self.shared.state);

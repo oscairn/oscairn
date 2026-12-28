@@ -44,7 +44,8 @@ Programs built on the core: a file renderer, a live audio/MIDI engine and a desk
   the CMake target that puts them together (the macOS bundle `Oscairn.app`, or a folder), the bundle's `Info.plist.in`, the
   `icons/` the UI embeds and the `desktop-rust-ui` test.
 - `android/`: the Android app's Gradle project, a `NativeActivity` that sets `HOME` and the plugin folders
-  (`OSCAIRN_NATIVE_LIB_DIR`) before the native side loads; not runnable yet ([Android](../docs/devices/android.md)).
+  (`OSCAIRN_NATIVE_LIB_DIR`) before the native side loads, its native library (`rust/`, a status screen on AAudio
+  without the engine) and `build-android.sh`; not run on a phone yet ([Android](../docs/devices/android.md)).
 
 ## Sequencer tracks and patterns
 

@@ -1,0 +1,42 @@
+# The Android app's native library (#964, docs/devices/android.md): `android_main`, which the app's NativeActivity
+# starts. A crate of its own, outside every workspace, so no other build compiles it; its Android dependencies are
+# Android's alone, so on a computer `cargo test` builds only the pure parts (lifecycle.rs, profile.rs).
+[package]
+name = "oscairn-android"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.95" # the lock is resolved for it (CARGO_RESOLVER_INCOMPATIBLE_RUST_VERSIONS=fallback)
+license = "AGPL-3.0-or-later"
+publish = false
+
+[lib]
+name = "oscairn_android" # liboscairn_android.so, the manifest's android.app.lib_name
+crate-type = ["cdylib", "rlib"]
+doctest = false
+
+[dependencies]
+serde_json = "1"
+
+[target.'cfg(target_os = "android")'.dependencies]
+# The UI's Slint version. Its Android backend draws with Skia; the vendored KMS and software-renderer patches in
+# ui/vendor are not needed here.
+slint = { version = "=1.18.1", default-features = false, features = ["std", "compat-1-2", "backend-android-activity-06"] }
+# AAudio through cpal (hosts/audio-device, slice 1).
+oscairn-audio-device = { path = "../../audio-device" }
+# The CLAP scan's folders and file rule for Android (lib<name>.clap.so, OSCAIRN_NATIVE_LIB_DIR).
+oscairn-clap-host = { path = "../../../core/clap-host/rust" }
+
+[lints.rust]
+unsafe_op_in_unsafe_fn = "deny"
+
+[lints.clippy]
+unwrap_used = "deny"
+expect_used = "deny"
+undocumented_unsafe_blocks = "deny"
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1
+panic = "abort"
+strip = true

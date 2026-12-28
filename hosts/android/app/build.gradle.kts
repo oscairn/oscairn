@@ -17,10 +17,18 @@ android {
         }
     }
 
-    sourceSets["main"].jniLibs.srcDirs("src/main/jniLibs") // cargo ndk's output (docs/devices/android.md)
+    sourceSets["main"].jniLibs.srcDirs("src/main/jniLibs") // build-android.sh's output, and any lib<name>.clap.so beside it
 
     packaging {
         // Unpacked on install, so the native-library folder holds real files the CLAP scan can list.
         jniLibs.useLegacyPackaging = true
     }
 }
+
+// liboscairn_android.so, built before every APK (build-android.sh; release Rust for debug APKs too: audio needs it).
+val buildRust by tasks.registering(Exec::class) {
+    workingDir = rootProject.projectDir
+    environment("ANDROID_HOME", android.sdkDirectory.path) // local.properties' sdk.dir as well
+    commandLine("sh", "build-android.sh")
+}
+tasks.named("preBuild") { dependsOn(buildRust) }

@@ -61,7 +61,7 @@ const CHEAP_METHODS: &[&str] = &[
     "controls.add", "controls.remove", "controls.name", "controls.targets", "controls.source", "controls.addMorph", "controls.copyMorph",
     "library.types", "library.folders", "library.libraries", "performance.info",
     "audition.get", "record.get", "record.takes", "record.storage", "record.exportJob", "record.exportCancel", "assets.libraries", "versions.job",
-    "controllers.get", "controllers.view", "controllers.inputs", "panel.lamps",
+    "controllers.get", "controllers.view", "controllers.inputs", "controllers.resetShift", "panel.lamps",
     "packages.job", "packages.preinstalled",
     "memory.state", "memory.lock", "memory.unlock", "engine.timing",
 ];

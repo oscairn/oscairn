@@ -2168,17 +2168,17 @@ fn shift_pill_shown_and_tapped_resets() {
     assert_eq!(pill(&f), "", "no pill at start");
     f.engine.send(&format!("{}\n", json!({"jsonrpc": "2.0", "method": "controllers", "params": {"octaveShift": 12, "transposeShift": 0}})));
     f.pump();
-    assert_eq!(pill(&f), "OCT +12");
+    assert_eq!(pill(&f), "OCT +1");
     f.engine.send(&format!("{}\n", json!({"jsonrpc": "2.0", "method": "controllers", "params": {"octaveShift": 12, "transposeShift": -2}})));
     f.pump();
-    assert_eq!(pill(&f), "OCT +12  TR -2");
+    assert_eq!(pill(&f), "OCT +1  TR -2");
     f.engine.send(&format!("{}\n", json!({"jsonrpc": "2.0", "method": "controllers", "params": {"octaveShift": 0, "transposeShift": 0}})));
     f.pump();
     assert_eq!(pill(&f), "");
     // A non-zero shift, then tap the pill: the shell sends controllers.resetShift.
     f.engine.send(&format!("{}\n", json!({"jsonrpc": "2.0", "method": "controllers", "params": {"octaveShift": -12, "transposeShift": 3}})));
     f.pump();
-    assert_eq!(pill(&f), "OCT -12  TR +3");
+    assert_eq!(pill(&f), "OCT -1  TR +3");
     f.screen.ui.global::<Bar>().invoke_shift_pill_tapped();
     f.drain();
     let mut found = false;

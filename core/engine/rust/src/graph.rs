@@ -2640,8 +2640,10 @@ impl GraphAudio {
             gone: std::mem::take(&mut self.gone),
         };
         // SAFETY: the plan playing, this thread's; the block's arrays and the calls' context alive for the call.
-        unsafe { (*(*self.current).run).note_shift = self.note_shift; }
-        let ok = unsafe { crate::rust_core_run_block((*self.current).run, &block, &plugins) };
+        let ok = unsafe {
+            (*(*self.current).run).note_shift = self.note_shift;
+            crate::rust_core_run_block((*self.current).run, &block, &plugins)
+        };
         // Each gain a lane moves, where it left it: the next block starts there, and a route edit freezes it.
         let (mut index, mut gain) = (0, 0f32);
         loop {

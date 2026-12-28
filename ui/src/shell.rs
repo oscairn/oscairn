@@ -2371,7 +2371,7 @@ impl App {
         let tr_changed = tr != self.transpose_shift;
         self.octave_shift = oct;
         self.transpose_shift = tr;
-        let pill = match (oct, tr) {
+        let pill = match (oct / 12, tr) {
             (0, 0) => String::new(),
             (o, 0) => format!("OCT {o:+}"),
             (0, t) => format!("TR {t:+}"),
@@ -2381,13 +2381,16 @@ impl App {
             ui.global::<Bar>().set_shift_pill(pill.into());
         }
         if (oct_changed || tr_changed) && self.popup_on {
-            let name = if oct_changed { "Octave" } else { "Transpose" };
-            let value = if oct_changed { oct } else { tr };
+            let (name, value, normalized) = if oct_changed {
+                ("Octave", oct / 12, (oct + 36) as f32 / 72.0)
+            } else {
+                ("Transpose", tr, (tr + 12) as f32 / 24.0)
+            };
             if let Some(ui) = self.ui() {
                 let state = ui.global::<crate::ControlPopupState>();
                 state.set_name(name.into());
-                state.set_text(format!("{value:+}").into());
-                state.set_value(0.5);
+                state.set_text(if value == 0 { "0".into() } else { format!("{value:+}").into() });
+                state.set_value(normalized);
                 state.set_ghost(-1.);
                 state.set_open(true);
             }

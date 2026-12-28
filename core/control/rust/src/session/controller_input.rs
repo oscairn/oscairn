@@ -1696,12 +1696,8 @@ impl Session {
                 c.transpose_adjusted = false;
             }
             ("transpose", false) => {
-                if !c.transpose_adjusted {
-                    if c.transpose_shift != 0 {
-                        c.transpose_shift = 0;
-                    } else {
-                        *c.navigation.entry("transposeMode".to_owned()).or_insert(0) += 1;
-                    }
+                if !c.transpose_adjusted && c.transpose_shift != 0 {
+                    c.transpose_shift = 0;
                 }
                 c.transpose_held = false;
             }
@@ -1759,12 +1755,6 @@ impl Session {
         c.transpose_adjusted = false;
         self.shared.note_shift.store(0, std::sync::atomic::Ordering::Release);
         self.set_octave_transpose_lamps();
-    }
-
-    /// The combined note shift in semitones, for the audio host to read.
-    pub fn note_shift(&self) -> i8 {
-        let c = &self.controller;
-        (c.octave_shift as i16 + c.transpose_shift as i16).clamp(-48, 48) as i8
     }
 
     /// ControllerInput::control(name, input, navigation): in list mode (`controllers.view` `lists: true`) the control
@@ -2577,6 +2567,158 @@ mod tests {
         session.clear_controller_wake(); // the host may free what the wake reaches
         assert!(midi.push(1, &[0xB0, 1, 67]));
         assert_eq!(wakes.load(Relaxed), 2, "no wake once cleared");
+        Ok(())
+    }
+
+    // --- Octave/transpose (#982) ---
+
+    #[test]
+    fn octave_up_down_shifts_by_twelve_and_clamps() -> Result<(), String> {
+        let mut session = Session::new(48_000.0, 128)?;
+        let switch = |value| ControlInput { kind: InputKind::Switch, value };
+        session.controller_control("octaveUp", switch(1.0));
+        session.controller_control("octaveUp", switch(0.0));
+        assert_eq!(session.controller_state().octave_shift, 12);
+        session.controller_control("octaveUp", switch(1.0));
+        session.controller_control("octaveUp", switch(0.0));
+        assert_eq!(session.controller_state().octave_shift, 24);
+        session.controller_control("octaveUp", switch(1.0));
+        session.controller_control("octaveUp", switch(0.0));
+        assert_eq!(session.controller_state().octave_shift, 36, "third press: +36");
+        session.controller_control("octaveUp", switch(1.0));
+        session.controller_control("octaveUp", switch(0.0));
+        assert_eq!(session.controller_state().octave_shift, 36, "clamped at +36");
+        session.controller_control("octaveDown", switch(1.0));
+        session.controller_control("octaveDown", switch(0.0));
+        assert_eq!(session.controller_state().octave_shift, 24, "one step back");
+        // Go all the way down.
+        for _ in 0..6 {
+            session.controller_control("octaveDown", switch(1.0));
+            session.controller_control("octaveDown", switch(0.0));
+        }
+        assert_eq!(session.controller_state().octave_shift, -36, "clamped at -36");
+        session.controller_control("octaveDown", switch(1.0));
+        session.controller_control("octaveDown", switch(0.0));
+        assert_eq!(session.controller_state().octave_shift, -36, "stays at -36");
+        Ok(())
+    }
+
+    #[test]
+    fn both_octave_buttons_reset() -> Result<(), String> {
+        let mut session = Session::new(48_000.0, 128)?;
+        let switch = |value| ControlInput { kind: InputKind::Switch, value };
+        session.controller_control("octaveUp", switch(1.0));
+        session.controller_control("octaveUp", switch(0.0));
+        assert_eq!(session.controller_state().octave_shift, 12);
+        // Hold both: reset.
+        session.controller_control("octaveDown", switch(1.0));
+        session.controller_control("octaveUp", switch(1.0));
+        assert_eq!(session.controller_state().octave_shift, 0, "both held resets octave");
+        session.controller_control("octaveDown", switch(0.0));
+        session.controller_control("octaveUp", switch(0.0));
+        Ok(())
+    }
+
+    #[test]
+    fn transpose_hold_plus_octave_adjusts_semitones_and_clamps() -> Result<(), String> {
+        let mut session = Session::new(48_000.0, 128)?;
+        let switch = |value| ControlInput { kind: InputKind::Switch, value };
+        // Set octave to +12 first, transpose must not clobber it.
+        session.controller_control("octaveUp", switch(1.0));
+        session.controller_control("octaveUp", switch(0.0));
+        assert_eq!(session.controller_state().octave_shift, 12);
+        // Hold transpose, press octaveUp for +1 semitone.
+        session.controller_control("transpose", switch(1.0));
+        session.controller_control("octaveUp", switch(1.0));
+        session.controller_control("octaveUp", switch(0.0));
+        assert_eq!(session.controller_state().transpose_shift, 1);
+        assert_eq!(session.controller_state().octave_shift, 12, "octave not clobbered");
+        // Go to the limit.
+        for _ in 0..12 {
+            session.controller_control("octaveUp", switch(1.0));
+            session.controller_control("octaveUp", switch(0.0));
+        }
+        assert_eq!(session.controller_state().transpose_shift, 12, "clamped at +12");
+        // And negative.
+        for _ in 0..25 {
+            session.controller_control("octaveDown", switch(1.0));
+            session.controller_control("octaveDown", switch(0.0));
+        }
+        assert_eq!(session.controller_state().transpose_shift, -12, "clamped at -12");
+        session.controller_control("transpose", switch(0.0));
+        Ok(())
+    }
+
+    #[test]
+    fn transpose_tap_resets_when_nonzero() -> Result<(), String> {
+        let mut session = Session::new(48_000.0, 128)?;
+        let switch = |value| ControlInput { kind: InputKind::Switch, value };
+        // Set a transpose shift.
+        session.controller_control("transpose", switch(1.0));
+        session.controller_control("octaveUp", switch(1.0));
+        session.controller_control("octaveUp", switch(0.0));
+        session.controller_control("transpose", switch(0.0));
+        assert_eq!(session.controller_state().transpose_shift, 1);
+        // Tap transpose (press + release without octave): resets to 0.
+        session.controller_control("transpose", switch(1.0));
+        session.controller_control("transpose", switch(0.0));
+        assert_eq!(session.controller_state().transpose_shift, 0, "tap reset");
+        Ok(())
+    }
+
+    #[test]
+    #[allow(clippy::unwrap_used, clippy::type_complexity)]
+    fn lamps_updated_on_press_and_release() -> Result<(), String> {
+        use std::sync::{Arc, Mutex};
+        use crate::session::hosts::{Lamp, Lamps};
+        let mut session = Session::new(48_000.0, 128)?;
+        let switch = |value| ControlInput { kind: InputKind::Switch, value };
+        let log: Arc<Mutex<Vec<Vec<(String, bool)>>>> = Arc::new(Mutex::new(Vec::new()));
+        let l = log.clone();
+        session.set_lamp_host(Some(Box::new(move |lamps: &[Lamp]| {
+            l.lock().unwrap().push(lamps.iter().map(|l| (l.control.clone(), l.on)).collect());
+            Ok(Lamps { supported: true, sent: lamps.len() as u32, unknown: vec![] })
+        })));
+        session.controller_control("octaveUp", switch(1.0));
+        let calls = log.lock().unwrap().len();
+        assert!(calls >= 1, "lamp set on press");
+        session.controller_control("octaveUp", switch(0.0));
+        assert!(log.lock().unwrap().len() > calls, "lamp set again on release");
+        // Check octaveUp is lit.
+        let last = log.lock().unwrap().last().cloned().unwrap_or_default();
+        let up = last.iter().find(|(c, _)| c == "octaveUp");
+        assert_eq!(up, Some(&("octaveUp".to_owned(), true)), "octaveUp lamp on after +12");
+        Ok(())
+    }
+
+    #[test]
+    fn reset_octave_transpose_clears_both() -> Result<(), String> {
+        let mut session = Session::new(48_000.0, 128)?;
+        let switch = |value| ControlInput { kind: InputKind::Switch, value };
+        session.controller_control("octaveUp", switch(1.0));
+        session.controller_control("octaveUp", switch(0.0));
+        session.controller_control("transpose", switch(1.0));
+        session.controller_control("octaveUp", switch(1.0));
+        session.controller_control("octaveUp", switch(0.0));
+        session.controller_control("transpose", switch(0.0));
+        assert_ne!(session.controller_state().octave_shift, 0);
+        assert_ne!(session.controller_state().transpose_shift, 0);
+        session.reset_octave_transpose();
+        let s = session.controller_state();
+        assert_eq!(s.octave_shift, 0, "octave reset");
+        assert_eq!(s.transpose_shift, 0, "transpose reset");
+        Ok(())
+    }
+
+    #[test]
+    fn controllers_get_returns_shift() -> Result<(), String> {
+        let mut session = Session::new(48_000.0, 128)?;
+        let switch = |value| ControlInput { kind: InputKind::Switch, value };
+        session.controller_control("octaveUp", switch(1.0));
+        session.controller_control("octaveUp", switch(0.0));
+        let s = session.controller_state();
+        assert_eq!(s.octave_shift, 12);
+        assert_eq!(s.transpose_shift, 0);
         Ok(())
     }
 }

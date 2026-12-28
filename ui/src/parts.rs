@@ -428,11 +428,14 @@ pub struct Screen {
     bus_names: Rc<VecModel<SharedString>>,
     /// Requests for the shell to send.
     pub out: Vec<Out>,
+    /// The standalone's one plugin (RFC 0048 step 11): no part or bus is added.
+    pub pinned: bool,
 }
 
 impl Screen {
     pub fn new(window: &Shell) -> Screen {
         let s = Screen {
+            pinned: false,
             ui: window.as_weak(),
             graph: Value::Null,
             entries: vec![],
@@ -673,6 +676,7 @@ impl Screen {
     /// The buttons under the list; while a plugin is missing also the newer version that could play it, and the missing one.
     fn tools(&self) -> Vec<Tool> {
         let mut tools = TOOLS.to_vec();
+        tools.retain(|t| !self.pinned || !matches!(t, Tool::AddPart | Tool::AddBus));
         if !self.missing().is_empty() {
             tools.extend(self.fix().map(|_| Tool::Use));
             tools.push(Tool::Page(Page::Missing));

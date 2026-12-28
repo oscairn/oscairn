@@ -87,6 +87,9 @@ impl Id {
     /// where Oscairn updates itself. Audio is on all: it holds the capture length, which every profile has; a device the
     /// profile fixes shows on it read-only (issue #19).
     pub fn applies(self, profile: &Profile) -> bool {
+        if profile.standalone {
+            return matches!(self, Id::Audio | Id::Controllers); // the standalone's own devices, nothing of a whole Oscairn
+        }
         self != Id::Update || profile.updates
     }
 }
@@ -837,6 +840,14 @@ mod tests {
         }
         let load = |id| Id::Update.applies(&Profile::load(id).unwrap());
         assert!(load(Some("fantom-07")) && !load(None) && !load(Some("qemu-aarch64")));
+    }
+
+    #[test]
+    fn a_standalone_has_its_audio_and_midi_pages_alone() {
+        let mut standalone = Profile::default();
+        (standalone.standalone, standalone.embedded) = (true, true);
+        let pages: Vec<Id> = Id::ALL.into_iter().filter(|p| p.applies(&standalone)).collect();
+        assert_eq!(pages, [Id::Controllers, Id::Audio]);
     }
 
     #[test]

@@ -410,6 +410,10 @@ pub struct App {
     quit: Quit,
     /// A DAW plugin's editor: one Performance, no Home, Setlist, Recorder, App Switcher or device settings.
     embedded: bool,
+    /// The Oscairn-shell standalone (RFC 0048 step 11): embedded, with Settings' Audio and MIDI pages.
+    standalone: bool,
+    /// The standalone has not yet opened its plugin's own page: the first graph with an instrument opens it.
+    open_plugin: bool,
 }
 
 /// The window closed: the Performance read, "Save changes before quitting?" asked if it has some, and its save, before the UI ends.
@@ -929,6 +933,8 @@ pub fn start(id: usize, ui: &Shell, socket: PathBuf, profile: &Profile, post: im
             saving: None,
             quit: Quit::Idle,
             embedded: profile.embedded,
+            standalone: profile.standalone,
+            open_plugin: profile.standalone,
         };
         app.part.keys = profile.on_screen_keyboard;
         app.routing.offer_keyboard(profile.on_screen_keyboard);
@@ -945,6 +951,9 @@ pub fn start(id: usize, ui: &Shell, socket: PathBuf, profile: &Profile, post: im
         knobs.set_edge(if profile.screen_knobs.is_some_and(|k| k.edge == crate::profile::Edge::Right) { crate::KnobEdge::Right } else { crate::KnobEdge::Bottom });
         knobs.set_labels(app.knobs.clone().into());
         app.library.embedded = profile.embedded;
+        app.edit.pinned = profile.standalone;
+        app.parts.pinned = profile.standalone;
+        (app.library.pinned, app.sounds.pinned) = (profile.standalone, profile.standalone);
         if !profile.embedded {
             app.start_home(profile.on_device); // a DAW's editor has no Home: embed.rs opens Play or the Library
         }
@@ -1103,6 +1112,14 @@ pub fn key_in(id: usize, text: &str) -> bool {
 #[cfg(test)]
 pub fn knobs_again() {
     with_app(0, |_| {})
+}
+
+/// The Settings pages window 0 offers, for the tests.
+#[cfg(test)]
+pub fn settings_pages() -> Vec<crate::settings_app::Id> {
+    let mut pages = vec![];
+    with_app(0, |a| pages = a.settings.pages().to_vec());
+    pages
 }
 
 /// Shows `screen` at once, with whatever state it has: for the tests of what every screen has in common, and the
@@ -1933,7 +1950,8 @@ impl App {
                 }
                 self.on_sounds(|c| c.graph(&r));
                 self.on_scene(|c| c.graph(&r));
-                self.show(|s| s.scene = topbar::scene(&r))
+                self.show(|s| s.scene = topbar::scene(&r));
+                self.open_pinned_plugin();
             }
             Request::Transport => {
                 self.playing = r["playing"].as_bool().unwrap_or(false);
@@ -3984,6 +4002,18 @@ impl App {
         true
     }
 
+    /// The standalone opens on its plugin's own page (RFC 0048 step 11): the first instrument the graph has, once, from Play.
+    fn open_pinned_plugin(&mut self) {
+        if !self.open_plugin || self.screen != Screen::Play {
+            return;
+        }
+        let first = self.last_graph["parts"].as_array().into_iter().flatten().filter_map(|p| p["id"].as_u64()).find_map(|part| crate::edit::tiles(&self.last_graph, part as u32).into_iter().find(|t| t.kind == crate::edit::Kind::Instrument));
+        if let Some(tile) = first {
+            self.open_plugin = false;
+            self.play_open_node(tile.node);
+        }
+    }
+
     /// The plugin page's "On Play" (#513): shown where the page has a name to keep, lit while Play offers it.
     fn on_play_tool(&self) -> Option<topbar::Tool> {
         let page = self.params.page_name().filter(|_| self.params.node() != 0)?;
@@ -4089,7 +4119,7 @@ impl App {
 
     fn go_inner(&mut self, screen: Screen, picker_return: bool) {
         // A DAW's editor is one Performance (#954): what is the standalone app's goes to Play.
-        let screen = if self.embedded && !embedded_screen(screen) { Screen::Play } else { screen };
+        let screen = if self.embedded && !embedded_screen(screen) && !(self.standalone && screen == Screen::Settings) { Screen::Play } else { screen };
         // Multi-window mode: another app's screen shows in that app's window (one opened to choose for this one stays over it).
         let for_slot = self.library.picking_for_slot();
         let picker = screen == Screen::Library && (for_slot || self.library.picking().is_some() || self.library.sourcing());

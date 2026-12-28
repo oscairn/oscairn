@@ -79,6 +79,9 @@ pub struct Profile {
     pub clock: Clock,
     /// The UI is a DAW plugin's editor (embed.rs): one Performance, no Home, Setlist, Recorder or device settings.
     pub embedded: bool,
+    /// The Oscairn-shell standalone (`--standalone`, RFC 0048 step 11): embedded, pinned to its one plugin, opening on
+    /// the plugin's own page, with Settings' Audio and MIDI pages alone.
+    pub standalone: bool,
 }
 
 /// What tells a device the time (the profile's `clock`).
@@ -161,6 +164,7 @@ impl Profile {
             },
             updates: doc["install"]["update"] == "bundle-swap",
             embedded: false,
+            standalone: false,
         })
     }
 

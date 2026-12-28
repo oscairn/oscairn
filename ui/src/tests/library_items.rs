@@ -56,6 +56,21 @@ fn the_menu_is_by_kind_and_ownership() {
     assert!(!held[4].1 && !held[5].1 && !held[6].1 && !held[7].1 && !held[9].1, "read only and in place: no edit, color, copy or delete: {held:?}");
 }
 
+// The standalone's Library (RFC 0048 step 11, #402) is pinned to its one part: a Performance is neither opened nor
+// imported, and a Sound makes no part or Performance.
+#[test]
+fn a_pinned_library_opens_and_makes_nothing_else() {
+    let mut r = Rig::new(library());
+    r.c.pinned = true;
+    let held = ["Open", "Import into the open Performance...", "New part", "New Performance"];
+    let performance = options_for(&mut r, "Brass Corner");
+    assert!(performance.iter().all(|m| !held.contains(&m.0.as_str())) && performance.iter().any(|m| m.0 == "Audition"), "{performance:?}");
+    r.c.show_page(1);
+    r.settle();
+    let sound = options_for(&mut r, "Soft Felt");
+    assert!(sound.iter().all(|m| !held.contains(&m.0.as_str())) && sound.iter().any(|m| m.0 == "Audition"), "{sound:?}");
+}
+
 // Edit name, description and tags: three texts on the keyboard, tags split on commas, trimmed and each once; Save sends
 // them with the color kept; "NAME saved."; Cancel sends nothing.
 #[test]

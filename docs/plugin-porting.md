@@ -2239,10 +2239,14 @@ writing tests:
 step 11) runs one plugin as an app of its own: the engine opens a new, unsaved Performance of one part, named after the
 plugin, playing a fresh instance of it (`--standalone-id` picks one plugin of a file holding several), started from its
 init Sound when its package ships one ([The init Sound](#the-init-sound)). It does not reopen the last Performance. The
-window is the DAW editor's thin shell: the Performance and the Library, with no Home, Setlist, Recorder or Settings.
-The part's Sound screen saves the plugin's state as a Sound (Save, Save as new), opens a library Sound into the part,
-and exports it to a one-Sound `.olib`; the Library imports one. The keys, MIDI devices and the audio device are the
-desktop engine's (its own options, such as `--output-device`, pass through). A file that is not a plugin, or an ID the
+window is the DAW editor's thin shell: the Performance and the Library, with no Home, Setlist or Recorder. It opens on
+the plugin's own page (Part Edit on the instrument), not Play, and is pinned to the plugin: Part Edit has no "+ Add",
+the Parts list no "+ Part" or "+ Bus", a Sound makes no new part, and the Library neither opens nor imports a
+Performance nor makes a part or Performance from a Sound. The part's Sound screen saves the plugin's state as a Sound
+(Save, Save as new), opens a library Sound into the part, opens a Sound file in one step (Open a Sound file: the
+one-Sound `.olib` chosen, its Sound installed into the Library and loaded into the part), and exports it to a one-Sound
+`.olib`. Quick settings lead to Settings' Audio and MIDI controllers pages, the only Settings pages the standalone has;
+the engine's own options (such as `--output-device`) still set where it starts. A file that is not a plugin, or an ID the
 file lacks, stops the engine with `the standalone's plugin ...: why`. `oscairn-engine --standalone` does the same
 without a window, for a script. The test is `engine-shell-standalone` (hosts/engine/tests/standalone.py).
 

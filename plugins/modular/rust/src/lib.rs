@@ -202,7 +202,7 @@ impl Plugin for Modular {
         id: c"org.oscairn.modular",
         name: c"Oscairn Modular",
         vendor: c"Oscairn",
-        version: c"0.1.1",
+        version: c"0.1.2",
         description: c"A patchable modular synth by chillbeast",
         url: c"https://github.com/oscairn/oscairn",
         features: &[CLAP_PLUGIN_FEATURE_INSTRUMENT, CLAP_PLUGIN_FEATURE_SYNTHESIZER, CLAP_PLUGIN_FEATURE_STEREO],

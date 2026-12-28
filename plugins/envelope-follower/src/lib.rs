@@ -46,7 +46,7 @@ impl Plugin for Follower {
         id: c"org.oscairn.envelope-follower",
         name: c"Oscairn Envelope Follower",
         vendor: c"Oscairn",
-        version: c"0.1.1",
+        version: c"0.1.2",
         description: c"How loud a sound is, for parameters and controls",
         features: &[CLAP_PLUGIN_FEATURE_AUDIO_EFFECT, CLAP_PLUGIN_FEATURE_ANALYZER, CLAP_PLUGIN_FEATURE_STEREO],
         ..Descriptor::DEFAULT

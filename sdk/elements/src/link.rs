@@ -109,7 +109,8 @@ impl Link {
     /// Writes one line of the SDK's wire.
     fn say(&self, line: String) {
         // A plugin that is gone closes the input too, which ends the link.
-        let _ = lock(&self.writer).write_all((line + "\n").as_bytes());
+        let mut w = lock(&self.writer);
+        let _ = w.write_all((line + "\n").as_bytes()).and_then(|()| w.flush());
     }
 
     fn ask(&self, asked: Asked, method: &str, params: Value) {

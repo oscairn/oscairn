@@ -214,6 +214,20 @@ impl Edits {
         }
     }
 
+    /// Clears every open gesture so the host receives `CLAP_EVENT_PARAM_GESTURE_END` when the editor exits or hides.
+    pub(crate) fn end_gestures(&self) -> bool {
+        let mut any = false;
+        for slot in &self.slots {
+            if slot.held.swap(false, Release) || slot.told.load(Relaxed) {
+                any = true;
+            }
+        }
+        if any {
+            self.any.store(true, Release);
+        }
+        any
+    }
+
     /// Whether a floating editor's window closed by itself since the last call (the host is then told, on its main
     /// thread).
     pub(crate) fn closed(&self) -> bool {
@@ -239,9 +253,14 @@ impl Controls {
         &self.params
     }
     /// The person set parameter `id` to `value` (plain, not normalized): stored at once, as [`Params::set`] does, and
-    /// told to the host at its next block or flush. False for an id the table does not have or a value not finite.
+    /// told to the host at its next block or flush. False for an id the table does not have, a read-only parameter, or
+    /// a value not finite.
     pub fn edit(&self, id: u32, value: f64) -> bool {
-        let Some(slot) = self.params.index(id).filter(|_| value.is_finite()).and_then(|i| self.edits.slots.get(i)) else { return false };
+        let Some(i) = self.params.index(id).filter(|_| value.is_finite()) else { return false };
+        if self.params.table().get(i).is_none_or(|p| p.flags & clap_sys::ext::params::CLAP_PARAM_IS_READONLY != 0) {
+            return false;
+        }
+        let Some(slot) = self.edits.slots.get(i) else { return false };
         self.params.set(id, value);
         slot.value.store(true, Release);
         self.edits.any.store(true, Release);
@@ -249,9 +268,13 @@ impl Controls {
         true
     }
     /// The person began (or ended) holding parameter `id`; the host hears it with the values between. False for an
-    /// id the table does not have.
+    /// id the table does not have or a read-only parameter.
     pub fn gesture(&self, id: u32, begin: bool) -> bool {
-        let Some(slot) = self.params.index(id).and_then(|i| self.edits.slots.get(i)) else { return false };
+        let Some(i) = self.params.index(id) else { return false };
+        if self.params.table().get(i).is_none_or(|p| p.flags & clap_sys::ext::params::CLAP_PARAM_IS_READONLY != 0) {
+            return false;
+        }
+        let Some(slot) = self.edits.slots.get(i) else { return false };
         if begin {
             slot.began.store(true, Release);
         }
@@ -259,6 +282,12 @@ impl Controls {
         self.edits.any.store(true, Release);
         self.host.request_flush();
         true
+    }
+    /// Ends every open gesture and asks the host to flush so no gesture stays stuck open after teardown.
+    pub(crate) fn end_gestures(&self) {
+        if self.edits.end_gestures() {
+            self.host.request_flush();
+        }
     }
     /// The plugin's text for parameter `id` at `value`: [`crate::MainThread::value_to_text`]'s, else
     /// [`crate::Plugin::value_to_text`]'s. None when refused or the plugin panicked.
@@ -319,12 +348,11 @@ impl Module {
     }
 
     fn start(&mut self) -> Result<(), String> {
-        // Our own read end keeps the pipe open, so a write after the module exits never raises SIGPIPE in the host.
-        let (stdin_read, stdin_write) = std::io::pipe().map_err(|e| e.to_string())?;
-        let keep = stdin_read.try_clone().map_err(|e| e.to_string())?;
+        self.controls.edits.closed.store(false, Relaxed);
+        let (stdin_cfg, stdin_write) = module_stdin()?;
         let mut child = Command::new(&self.program)
             .arg("--stdio")
-            .stdin(Stdio::from(stdin_read))
+            .stdin(stdin_cfg)
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .spawn()
@@ -345,9 +373,8 @@ impl Module {
             std::thread::Builder::new().name("oscairn-module-err".into()).spawn(read_lines(err, From::Err, from_tx, false))?;
             let mut stdin_write = stdin_write;
             std::thread::Builder::new().name("oscairn-module-in".into()).spawn(move || {
-                let _keep = keep;
                 while let Ok(line) = to_rx.recv() {
-                    if stdin_write.write_all(line.as_bytes()).is_err() {
+                    if !write_stdin_nosigpipe(&mut stdin_write, line.as_bytes()) {
                         return;
                     }
                 }
@@ -355,6 +382,7 @@ impl Module {
             std::thread::Builder::new().name("oscairn-module".into()).spawn(move || {
                 serve(&controls, &from_rx, &to_tx, &s);
                 end(&c);
+                controls.end_gestures();
                 if !s.load(Relaxed) {
                     controls.closed();
                 }
@@ -374,12 +402,75 @@ impl Module {
     }
 
     fn stop(&mut self) {
+        self.controls.edits.closed.store(false, Relaxed);
         if let Some(r) = self.running.take() {
             r.stop.store(true, Relaxed);
             end(&r.child);
             let _ = r.serve.join();
         }
+        self.controls.end_gestures();
     }
+}
+
+#[cfg(unix)]
+type ModuleStdin = std::os::unix::net::UnixStream;
+#[cfg(not(unix))]
+type ModuleStdin = std::io::PipeWriter;
+
+/// Creates the child's stdin channel without holding a duplicate read end open (so killing a stalled child
+/// immediately unblocks the writer with EPIPE/BrokenPipe instead of deadlocking) and without raising SIGPIPE.
+#[cfg(unix)]
+fn module_stdin() -> Result<(Stdio, ModuleStdin), String> {
+    use std::os::fd::OwnedFd;
+    let (parent, child) = std::os::unix::net::UnixStream::pair().map_err(|e| e.to_string())?;
+    #[cfg(target_vendor = "apple")]
+    {
+        use std::os::fd::AsRawFd;
+        const SOL_SOCKET: i32 = 0xffff;
+        const SO_NOSIGPIPE: i32 = 0x1022;
+        extern "C" {
+            fn setsockopt(s: i32, level: i32, name: i32, val: *const std::ffi::c_void, len: u32) -> i32;
+        }
+        let one: i32 = 1;
+        // SAFETY: valid owned UnixStream fd and stack-allocated i32 option value of size 4.
+        unsafe {
+            setsockopt(parent.as_raw_fd(), SOL_SOCKET, SO_NOSIGPIPE, (&one as *const i32).cast(), 4);
+        }
+    }
+    Ok((Stdio::from(OwnedFd::from(child)), parent))
+}
+
+#[cfg(not(unix))]
+fn module_stdin() -> Result<(Stdio, ModuleStdin), String> {
+    let (read, write) = std::io::pipe().map_err(|e| e.to_string())?;
+    Ok((Stdio::from(read), write))
+}
+
+#[cfg(target_os = "linux")]
+fn write_stdin_nosigpipe(stream: &mut ModuleStdin, mut bytes: &[u8]) -> bool {
+    use std::os::fd::AsRawFd;
+    const MSG_NOSIGNAL: i32 = 0x4000;
+    extern "C" {
+        fn send(s: i32, buf: *const std::ffi::c_void, len: usize, flags: i32) -> isize;
+    }
+    let fd = stream.as_raw_fd();
+    while !bytes.is_empty() {
+        // SAFETY: valid owned UnixStream fd and slice pointer/len for the duration of the syscall.
+        let n = unsafe { send(fd, bytes.as_ptr().cast(), bytes.len(), MSG_NOSIGNAL) };
+        if n > 0 {
+            bytes = &bytes[n as usize..];
+        } else if n < 0 && std::io::Error::last_os_error().kind() == std::io::ErrorKind::Interrupted {
+            continue;
+        } else {
+            return false;
+        }
+    }
+    true
+}
+
+#[cfg(not(target_os = "linux"))]
+fn write_stdin_nosigpipe(stream: &mut ModuleStdin, bytes: &[u8]) -> bool {
+    stream.write_all(bytes).is_ok()
 }
 
 impl Editor for Module {

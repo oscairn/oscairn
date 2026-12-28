@@ -1460,8 +1460,11 @@ impl App {
     fn ask_performance(&mut self) {
         self.stale = false;
         self.ask(Request::Info, "performance.info");
-        if self.screen == Screen::Params && self.params.is_local() {
-            self.ask_saved(); // a save or an open may be what changed
+        if self.screen == Screen::Params {
+            if self.params.is_local() {
+                self.ask_saved(); // a save or an open may be what changed
+            }
+            self.on_play(play::Screen::ask_pages);
         }
         self.ask(Request::Graph, "graph.get");
         if has_actions(self.screen) {
@@ -1606,10 +1609,21 @@ impl App {
             Request::Lamps => return self.lamps.answered(result.as_ref().map_err(|_| ())),
             Request::Setlist(r) => return self.on_setlist(|s| s.reply(r, result)),
             Request::Play(r) => {
+                let pages_set_ok = r == play::Request::PagesSet && result.is_ok();
+                let pages_set_err = if r == play::Request::PagesSet && self.screen == Screen::Params {
+                    result.as_ref().err().filter(|e| e.code != 0).map(crate::client::refusal)
+                } else {
+                    None
+                };
                 let mut again = false;
                 self.on_play(|p| again = p.reply(r, result));
                 if again {
                     self.ask_performance();
+                } else if pages_set_ok && has_actions(self.screen) {
+                    self.ask(Request::History(false), "edit.history");
+                }
+                if let Some(msg) = pages_set_err {
+                    self.say(&msg);
                 }
                 if self.screen == Screen::Params {
                     self.show_bar(); // "On Play" lit or not
@@ -3617,6 +3631,7 @@ impl App {
         self.params.set_part(self.edit.part);
         self.params.graph(&self.last_graph);
         self.params_plugin(node);
+        self.on_play(play::Screen::ask_pages);
         self.go(Screen::Params);
     }
 

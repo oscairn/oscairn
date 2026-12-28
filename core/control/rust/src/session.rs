@@ -1335,6 +1335,7 @@ impl Session {
         self.forget_glides(node);
         self.observed.retain(|(n, _), _| *n != node);
         self.scenes.untouched.retain(|at| at.0 != node);
+        self.physical.play.pages.retain(|(n, _)| *n != node);
     }
 
     /// Session::editWires: an edit of the parts and wires compiled into the graph; one that fails leaves them as they were.

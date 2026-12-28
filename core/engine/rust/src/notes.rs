@@ -312,6 +312,7 @@ impl Notes {
         out: &mut [Event],
         heard: Option<&mut [i16]>,
         mut overflow: bool,
+        note_shift: i16,
     ) -> (usize, bool) {
         let Notes { steps, budget, timing, .. } = self;
         if frames != 0 && timing.period > 0.0 {
@@ -348,10 +349,11 @@ impl Notes {
                 m.channel = source.filter(|_| !k.after_notes).map_or(-1, |s| s.channel);
                 let sent = match source {
                     Some(source) if k.time < frames => {
+                        let ns = if source.from < 0 && k.tag != 0 { note_shift } else { 0 };
                         let mut cx = if k.after_notes {
-                            Context { zones: None, source: UNTAGGED, draining: false, peers: &[], budget: None }
+                            Context { zones: None, source: UNTAGGED, draining: false, peers: &[], budget: None, note_shift: 0 }
                         } else {
-                            Context { zones: Some(&source.zones), source: k.tag, draining: source.draining, peers: &source.peers, budget: Some(&mut *budget) }
+                            Context { zones: Some(&source.zones), source: k.tag, draining: source.draining, peers: &source.peers, budget: Some(&mut *budget), note_shift: ns }
                         };
                         route::route(rs, source.route, &k.event, next_id, &mut |e| m.push(e), &mut cx)
                     }
@@ -776,7 +778,7 @@ mod tests {
                 let mut sorted: [Key; 32] =
                     std::array::from_fn(|i| Key { time: 0, order: i as u32, event: Shared::new(&events[i]), source: 0, tag: UNTAGGED, after_notes: false });
                 let mut out = [Event::default(); 256];
-                let (sent, overflow) = self.notes.route(rs, s, &mut sorted[..n], 128, &mut self.next_id, &mut out, None, false);
+                let (sent, overflow) = self.notes.route(rs, s, &mut sorted[..n], 128, &mut self.next_id, &mut out, None, false, 0);
                 assert!(!overflow);
                 for e in out[..sent].iter().filter(|e| e.space() == CORE_SPACE && e.kind() == NOTE_CHOKE) {
                     ends[s][ended[s]] = *e;

@@ -841,9 +841,6 @@ pub struct SessionAudio {
     // fold_pressure's: each channel's keys' pressure, and the channel pressure last sent.
     key_pressure: [[u8; 128]; 16],
     pressure_sent: [u8; 16],
-    // Octave/transpose (#982): the shift applied to each held key per channel, so the note-off uses
-    // the same pitch. i8::MIN = not held, i8::MAX = dropped (out-of-range note-on).
-    held_shift: [[i8; 128]; 16],
     // MIDI for hardware outputs (midi_output): the block's taps' and clock's, in time order.
     midi_out: Box<[MidiMessage]>, // MAX_MIDI_OUT, made with the Session: off the stack of whoever builds or moves it
     midi_out_count: usize,
@@ -1027,7 +1024,6 @@ impl Session {
             merged_sources: vec![0; capacity].into_boxed_slice(),
             key_pressure: [[0; 128]; 16],
             pressure_sent: [0; 16],
-            held_shift: [[i8::MIN; 128]; 16],
             midi_out: vec![MidiMessage { time: 0, ports: 0, size: 0, bytes: [0; 3] }; MAX_MIDI_OUT].into_boxed_slice(),
             midi_out_count: 0,
             last_clock_ports: 0,
@@ -2763,6 +2759,7 @@ impl SessionAudio {
     /// looks it up so the released pitch matches. Notes that land outside 0..=127 after the shift
     /// are dropped and marked DROPPED so their note-off is dropped too. Built-in source events
     /// (pads) pass through unshifted. Wildcard keys (< 0) pass through untouched.
+    #[cfg(test)]
     #[allow(clippy::indexing_slicing)]
     fn apply_note_shift_in(merged: &mut [Event], merged_sources: &mut [u8], held_shift: &mut [[i8; 128]; 16], count: &mut usize, shift: i16) {
         use clap_sys::events::{CLAP_CORE_EVENT_SPACE_ID, CLAP_EVENT_MIDI, CLAP_EVENT_NOTE_ON, CLAP_EVENT_NOTE_OFF, CLAP_EVENT_NOTE_CHOKE, CLAP_EVENT_NOTE_EXPRESSION};
@@ -3028,7 +3025,6 @@ impl SessionAudio {
             for word in &s.held_keys {
                 word.store(0, Relaxed);
             }
-            self.held_shift = [[i8::MIN; 128]; 16];
         } else {
             while tail != head {
                 let at = (tail % NOTE_QUEUE as u64) as usize;
@@ -3059,15 +3055,9 @@ impl SessionAudio {
                 count += 1;
             }
         }
-        // Octave/transpose (#982): shift note events by the combined semitone shift. Each key's
-        // shift is recorded so the note-off releases the exact pitch that was struck. Always called
-        // so held keys are tracked even at shift 0: a key struck at shift 0 and released after a
-        // shift change must use the recorded shift 0.
-        {
-            let shift = i16::from(s.note_shift.load(Acquire));
-            let (merged, merged_sources, held_shift) = (&mut *self.merged, &mut *self.merged_sources, &mut self.held_shift);
-            Self::apply_note_shift_in(merged, merged_sources, held_shift, &mut count, shift);
-        }
+        // Octave/transpose (#982): the combined semitone shift, applied in the route layer after
+        // zone acceptance so split boundaries stay on the physical keybed.
+        self.graph.note_shift = i16::from(s.note_shift.load(Acquire));
         if !s.poly_aftertouch.load(Relaxed) {
             // input.aftertouch channel, only where the Performance says so (poly is the default)
             let mut kept = 0;

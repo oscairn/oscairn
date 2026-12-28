@@ -2156,3 +2156,38 @@ fn the_engine_is_told_which_app_is_in_front() {
     }
     assert_eq!(f.engine.fronts, ["oscairn.library", "oscairn.settings", "oscairn.setlist", "oscairn.performance"]);
 }
+
+// The shift pill appears when the engine reports a non-zero octave or transpose shift, and tapping it
+// sends controllers.resetShift (#982).
+#[test]
+fn shift_pill_shown_and_tapped_resets() {
+    let mut f = Fixture::new("shift-pill");
+    f.engine.answer(); // session.hello
+    f.pump();
+    let pill = |f: &Fixture| f.screen.ui.global::<Bar>().get_shift_pill().to_string();
+    assert_eq!(pill(&f), "", "no pill at start");
+    f.engine.send(&format!("{}\n", json!({"jsonrpc": "2.0", "method": "controllers", "params": {"octaveShift": 12, "transposeShift": 0}})));
+    f.pump();
+    assert_eq!(pill(&f), "OCT +12");
+    f.engine.send(&format!("{}\n", json!({"jsonrpc": "2.0", "method": "controllers", "params": {"octaveShift": 12, "transposeShift": -2}})));
+    f.pump();
+    assert_eq!(pill(&f), "OCT +12  TR -2");
+    f.engine.send(&format!("{}\n", json!({"jsonrpc": "2.0", "method": "controllers", "params": {"octaveShift": 0, "transposeShift": 0}})));
+    f.pump();
+    assert_eq!(pill(&f), "");
+    // A non-zero shift, then tap the pill: the shell sends controllers.resetShift.
+    f.engine.send(&format!("{}\n", json!({"jsonrpc": "2.0", "method": "controllers", "params": {"octaveShift": -12, "transposeShift": 3}})));
+    f.pump();
+    assert_eq!(pill(&f), "OCT -12  TR +3");
+    f.screen.ui.global::<Bar>().invoke_shift_pill_tapped();
+    f.drain();
+    let mut found = false;
+    while let Some(r) = f.engine.try_request(std::time::Duration::from_millis(200)) {
+        f.reply(&r, json!({"result": {"accepted": true}}));
+        if r["method"] == "controllers.resetShift" {
+            found = true;
+            break;
+        }
+    }
+    assert!(found, "the pill tap sent controllers.resetShift");
+}

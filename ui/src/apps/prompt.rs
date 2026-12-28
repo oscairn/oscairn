@@ -381,7 +381,7 @@ mod tests {
     const OPENED: [(&str, &str, &[&str]); 4] = [
         ("play", "play notes, start and stop the transport, change scenes and move the Performance's controls", &[
             "assignments.controls", "assignments.get", "controllers", "controllers.get",
-            "controls.changed", "controls.set", "effects.resources", "graph.changed",
+            "controllers.resetShift", "controls.changed", "controls.set", "effects.resources", "graph.changed",
             "graph.get", "harmony.get", "input.get", "notes.controller",
             "notes.panic", "notes.send", "pads.get", "pads.play",
             "pads.pressure", "params.changed", "params.get", "params.list",
@@ -394,7 +394,7 @@ mod tests {
         ("edit", "change the open Performance: its parts, sounds, routing and parameters", &[
             "assets.choose", "assignments.controls", "assignments.get", "assignments.latch", "assignments.link",
             "assignments.reset", "assignments.set", "assignments.takeUp", "controllers",
-            "controllers.get", "controls.add", "controls.addMorph", "controls.changed", "controls.copyMorph", "controls.name",
+            "controllers.get", "controllers.resetShift", "controls.add", "controls.addMorph", "controls.changed", "controls.copyMorph", "controls.name",
             "controls.remove", "controls.source", "controls.targets", "edit.history",
             "edit.redo", "edit.undo", "effects.create", "effects.resources",
             "graph.add", "graph.changed", "graph.commit", "graph.connect",
@@ -440,6 +440,7 @@ mod tests {
             "apps.failed", "apps.front", "apps.removeData", "apps.started",
             "audio.set", "budget.forget", "budget.set", "controllers",
             "controllers.choose", "controllers.get", "controllers.ignore", "controllers.inputs",
+            "controllers.resetShift",
             "controllers.sceneSelect", "controllers.set", "controllers.view", "engine.attach", "engine.release",
             "engine.timing", "keys.list", "keys.make", "memory.alwaysAvailable",
             "memory.closed", "memory.launch", "memory.letGo", "memory.lock",

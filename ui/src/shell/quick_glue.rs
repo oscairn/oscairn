@@ -80,6 +80,10 @@ impl App {
         self.send(Request::Quick, "notes.panic", json!({}));
     }
 
+    pub(super) fn reset_shift(&mut self) {
+        self.send(Request::Quick, "controllers.resetShift", json!({}));
+    }
+
     pub(super) fn quick_do(&mut self, what: Quick) {
         match what {
             Quick::Failed => self.go(Screen::Parts),

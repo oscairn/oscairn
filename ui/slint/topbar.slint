@@ -347,6 +347,9 @@ export global Bar {
     in property <string> tempo;
     in property <bool> tempo-cursor; // the cursor's stop before quick settings
     callback tempo-tapped(); // opens the tempo popup
+    // Octave/transpose pill (#982): a compact label shown when non-zero (e.g. "OCT +1  TR -2"); tap resets both.
+    in property <string> shift-pill;
+    callback shift-pill-tapped();
     // Keys are held on a MIDI input: a dot at the tempo's left, inside its width, so nothing moves.
     in property <bool> midi;
     // The local time ("14:05"); empty where the device does not know it.
@@ -608,6 +611,23 @@ export component TopBar inherits Rectangle {
             label: "Panic";
             cursor: Bar.panic-cursor;
             clicked => { Bar.panic(); }
+        }
+        if Bar.shift-pill != "": Rectangle {
+            width: shift-pill-text.preferred-width + 2 * Theme.pad-wide;
+            height: Columns.pill;
+            y: (parent.height - self.height) / 2;
+            border-radius: self.height / 2;
+            background: Theme.surface;
+            shift-pill-text := Text {
+                horizontal-alignment: center;
+                vertical-alignment: center;
+                font-size: Theme.small;
+                color: Theme.accent;
+                text: Bar.shift-pill;
+            }
+            TouchArea {
+                clicked => { Bar.shift-pill-tapped(); }
+            }
         }
         tempo := Text {
             width: root.tempo-width;

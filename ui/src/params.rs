@@ -355,6 +355,8 @@ pub struct Screen {
     list_follow: bool,
     /// The search text (a name or module on any page); its button is on the top bar.
     search: String,
+    /// The page to show by its name once the plugin's pages are known (one Play offers, #513).
+    wanted: Option<String>,
     /// The parameters whose gestures are open.
     gestures: Vec<u32>,
     /// A view's handle held by touch: the panel and the handle.
@@ -586,6 +588,7 @@ impl Screen {
             list_scroll: Cursor::default(),
             list_follow: true,
             search: String::new(),
+            wanted: None,
             gestures: vec![],
             view_held: None,
             message: String::new(),
@@ -1670,6 +1673,7 @@ impl Screen {
         self.pick_layout();
         self.keep_page(&was, entry);
         self.relayout();
+        self.go_wanted();
     }
 
     /// The pages listed again as they were in `was`: some may have gone or come back with the parameters hidden, so the page
@@ -3368,6 +3372,23 @@ impl Screen {
         }
         self.edit = Edit::None;
         self.show();
+    }
+
+    /// The name of the page shown (not while searching), for Play's list of plugin pages.
+    pub fn page_name(&self) -> Option<&str> {
+        self.entries.get(self.entry).filter(|_| !self.local && self.search.is_empty()).map(|e| self.model.pages[e.page].name.as_str())
+    }
+
+    /// The page of this name shown once the plugin's pages are known, as now if they are.
+    pub fn want_page(&mut self, name: &str) {
+        self.wanted = Some(name.to_string());
+        self.go_wanted();
+    }
+
+    fn go_wanted(&mut self) {
+        let Some(page) = self.wanted.as_ref().and_then(|w| self.model.pages.iter().position(|p| p.name == *w)) else { return };
+        self.wanted = None;
+        self.show_page(page as i32);
     }
 
     /// A tap on a page.

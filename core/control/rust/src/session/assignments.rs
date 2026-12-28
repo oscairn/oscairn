@@ -117,16 +117,43 @@ pub(super) fn saved_scene_select() -> String {
 }
 
 /// Control::PlayView (issue #513, the Performance's `play`): what the Play screen shows, for the UI alone. `view` is
-/// mixer, controls or both, empty for the default; `labels` names controls in place of what they play.
+/// mixer, controls or both, empty for the default; `labels` names controls in place of what they play; `pages` are its
+/// plugins' pages Play offers too, in their order, each a node and the page's name in that plugin's layout.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct PlayView {
     pub view: String,
     pub labels: BTreeMap<String, String>,
+    pub pages: Vec<(u32, String)>,
 }
 
 impl PlayView {
     const MAX_LABELS: usize = 256;
     const MAX_LABEL: usize = 64; // bytes
+    const MAX_PAGES: usize = 16;
+
+    /// The pages in their order, each once, a name of 1 to 64 bytes with no control characters; whether each node is
+    /// there is the caller's to check.
+    fn check_pages(pages: &[(u32, String)]) -> Result<(), String> {
+        if pages.len() > Self::MAX_PAGES {
+            return Err("a Performance shows at most 16 plugin pages on Play".to_owned());
+        }
+        for (i, entry) in pages.iter().enumerate() {
+            let page = &entry.1;
+            if page.is_empty() || page.len() > Self::MAX_LABEL || page.bytes().any(|c| c < 0x20 || c == 0x7f) {
+                return Err("a page's name is 1 to 64 bytes with no control characters".to_owned());
+            }
+            if pages.iter().take(i).any(|e| e == entry) {
+                return Err("a page is shown once".to_owned());
+            }
+        }
+        Ok(())
+    }
+
+    pub(super) fn set_pages(&mut self, pages: Vec<(u32, String)>) -> Result<(), String> {
+        Self::check_pages(&pages)?;
+        self.pages = pages;
+        Ok(())
+    }
 
     pub(super) fn set_view(&mut self, view: &str) -> Result<(), String> {
         if !matches!(view, "" | "mixer" | "controls" | "both") {
@@ -943,6 +970,17 @@ impl Session {
     }
     pub fn set_play_label(&mut self, control: &str, label: &str) -> Result<(), String> {
         self.physical.play.set_label(control, label)
+    }
+    /// Whether `set_play_pages` would take these: each of a plugin in the Performance.
+    pub fn check_play_pages(&self, pages: &[(u32, String)]) -> Result<(), String> {
+        if pages.iter().any(|(n, _)| !self.nodes.contains_key(n)) {
+            return Err("a page is of a plugin in the Performance".to_owned());
+        }
+        PlayView::check_pages(pages)
+    }
+    pub fn set_play_pages(&mut self, pages: Vec<(u32, String)>) -> Result<(), String> {
+        self.check_play_pages(&pages)?;
+        self.physical.play.set_pages(pages)
     }
 
     /// Session::inputFor: a part's input with the controllers a Sound's own assignment replaces turned off.

@@ -47,6 +47,10 @@ pub enum Request {
     Shown,
     /// play.set: read again once accepted, its refusal said.
     Show,
+    /// play.get for the plugin pages alone (from a plugin's page), then the page waiting to be put on or taken off.
+    Pages,
+    /// play.set of the pages from a plugin's page: its refusal said.
+    PagesSet,
     /// Something of the knob row's (row.rs).
     Knobs(row::Request),
 }
@@ -237,6 +241,8 @@ pub struct Screen {
     controls: Panel,
     /// The control whose label the keyboard is open for.
     labeling: String,
+    /// A plugin's page to put on Play's list or take off it, once the list is read again.
+    toggling: Option<(u64, String)>,
     cells: Rc<VecModel<ControlCell>>,
     row_tiles: Rc<VecModel<crate::GridTile>>,
     row_buttons: Rc<VecModel<KnobButton>>,
@@ -302,6 +308,7 @@ impl Screen {
             learn_mute: false,
             controls: Panel::default(),
             labeling: String::new(),
+            toggling: None,
             cells,
             row_tiles,
             row_buttons,
@@ -383,16 +390,49 @@ impl Screen {
         self.view() != View::Controls
     }
 
-    /// The bar's Play view: the three, the one shown ticked.
-    pub fn view_items(&self) -> Vec<crate::menu::Item> {
-        View::ALL.iter().enumerate().map(|(i, (v, _, name))| crate::menu::Item::ticked(*name, i, *v == self.controls.view())).collect()
+    /// The bar's Play view: the three, the one shown ticked, then the plugin pages the Performance offers whose plugin
+    /// `name` finds, each "page · plugin".
+    pub fn view_items(&self, name: &dyn Fn(u64) -> Option<String>) -> Vec<crate::menu::Item> {
+        let views = View::ALL.iter().enumerate().map(|(i, (v, _, name))| crate::menu::Item::ticked(*name, i, *v == self.controls.view()));
+        let pages = self.controls.pages.iter().enumerate().filter_map(|(k, (node, page))| Some(crate::menu::Item::choice(format!("{page} · {}", name(*node)?), View::ALL.len() + k)));
+        views.chain(pages).collect()
     }
 
-    /// One of them chosen: the Performance's from now on.
-    pub fn choose_view(&mut self, i: usize) {
+    /// One of them chosen: a view is the Performance's from now on; a plugin page is given back to be opened.
+    pub fn choose_view(&mut self, i: usize) -> Option<(u64, String)> {
         if let Some((_, word, _)) = View::ALL.get(i) {
             self.out.push((Request::Show, "play.set", json!({"view": word})));
         }
+        i.checked_sub(View::ALL.len()).and_then(|k| self.controls.pages.get(k)).cloned()
+    }
+
+    /// Whether a plugin's page is among those Play offers.
+    pub fn offers_page(&self, node: u64, page: &str) -> bool {
+        self.controls.pages.iter().any(|(n, p)| *n == node && p == page)
+    }
+
+    /// What Play offers read again for a plugin's page, as the Performance may have changed since Play last showed.
+    pub fn ask_pages(&mut self) {
+        self.out.push((Request::Pages, "play.get", json!({})));
+    }
+
+    /// A plugin's page put on Play's list, at its end, or taken off it: done on the list read afresh, so nothing the
+    /// Performance has since is lost.
+    pub fn toggle_page(&mut self, node: u64, page: &str) {
+        self.toggling = Some((node, page.to_string()));
+        self.ask_pages();
+    }
+
+    fn toggled(&mut self) {
+        let Some((node, page)) = self.toggling.take() else { return };
+        let mut pages = std::mem::take(&mut self.controls.pages);
+        match pages.iter().position(|(n, p)| *n == node && *p == page) {
+            Some(at) => _ = pages.remove(at),
+            None => pages.push((node, page)),
+        }
+        let list: Vec<Value> = pages.iter().map(|(node, page)| json!({"node": node, "page": page})).collect();
+        self.controls.pages = pages;
+        self.out.push((Request::PagesSet, "play.set", json!({"pages": list})));
     }
 
     /// The keyboard's title and text for the label of the cell pressed.
@@ -542,6 +582,16 @@ impl Screen {
                 self.show();
             }
             (Request::Show, Ok(_)) => self.out.push((Request::Shown, "play.get", json!({}))),
+            (Request::Pages, Ok(r)) => {
+                self.controls.read_pages(&r);
+                self.toggled();
+            }
+            (Request::PagesSet, Ok(_)) => {}
+            (Request::PagesSet, Err(e)) if e.code != 0 => {
+                self.say(crate::client::refusal(&e));
+                self.ask_pages();
+            }
+            (Request::Pages, Err(_)) => self.toggling = None,
             (Request::Edit | Request::Scenes | Request::Show, Err(e)) if e.code != 0 => {
                 self.say(crate::client::refusal(&e));
                 self.show();

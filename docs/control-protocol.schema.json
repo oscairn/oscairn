@@ -8175,6 +8175,31 @@
                 "label": {
                   "type": "string",
                   "maxLength": 64
+                },
+                "pages": {
+                  "type": "array",
+                  "maxItems": 16,
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "node": {
+                        "type": [
+                          "integer",
+                          "string"
+                        ]
+                      },
+                      "page": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 64
+                      }
+                    },
+                    "required": [
+                      "node",
+                      "page"
+                    ],
+                    "additionalProperties": false
+                  }
                 }
               },
               "dependentRequired": {

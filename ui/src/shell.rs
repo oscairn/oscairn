@@ -449,10 +449,8 @@ pub fn probe_edit(plugin: &str, page: Option<i32>) -> Option<u64> {
             return;
         }
         let parts: Vec<u32> = a.last_graph["parts"].as_array().into_iter().flatten().filter_map(|p| p["id"].as_u64()).map(|i| i as u32).collect();
-        let Some((part, tile)) = parts.into_iter().find_map(|part| crate::edit::tiles(&a.last_graph, part).into_iter().find(|t| t.node != 0 && holds(t.node)).map(|t| (part, t))) else { return };
-        a.part_from = Screen::Play;
-        a.edit_open(part);
-        a.edit_open_node(tile.node, &tile.name, Screen::Params);
+        let Some(tile) = parts.into_iter().find_map(|part| crate::edit::tiles(&a.last_graph, part).into_iter().find(|t| t.node != 0 && holds(t.node))) else { return };
+        a.play_open_node(tile.node);
     });
     opened
 }
@@ -1462,8 +1460,11 @@ impl App {
     fn ask_performance(&mut self) {
         self.stale = false;
         self.ask(Request::Info, "performance.info");
-        if self.screen == Screen::Params && self.params.is_local() {
-            self.ask_saved(); // a save or an open may be what changed
+        if self.screen == Screen::Params {
+            if self.params.is_local() {
+                self.ask_saved(); // a save or an open may be what changed
+            }
+            self.on_play(play::Screen::ask_pages);
         }
         self.ask(Request::Graph, "graph.get");
         if has_actions(self.screen) {
@@ -1608,10 +1609,24 @@ impl App {
             Request::Lamps => return self.lamps.answered(result.as_ref().map_err(|_| ())),
             Request::Setlist(r) => return self.on_setlist(|s| s.reply(r, result)),
             Request::Play(r) => {
+                let pages_set_ok = r == play::Request::PagesSet && result.is_ok();
+                let pages_set_err = if r == play::Request::PagesSet && self.screen == Screen::Params {
+                    result.as_ref().err().filter(|e| e.code != 0).map(crate::client::refusal)
+                } else {
+                    None
+                };
                 let mut again = false;
                 self.on_play(|p| again = p.reply(r, result));
                 if again {
                     self.ask_performance();
+                } else if pages_set_ok && has_actions(self.screen) {
+                    self.ask(Request::History(false), "edit.history");
+                }
+                if let Some(msg) = pages_set_err {
+                    self.say(&msg);
+                }
+                if self.screen == Screen::Params {
+                    self.show_bar(); // "On Play" lit or not
                 }
                 return;
             }
@@ -2657,7 +2672,7 @@ impl App {
             Screen::Mixer => self.mixer.bar_tools(),
             Screen::Panel => self.panel.bar_tools(),
             Screen::Chain => self.chain.bar_tools(),
-            Screen::Params => self.params.bar_tools().into_iter().chain(self.edit.bar_tools()).collect(),
+            Screen::Params => self.params.bar_tools().into_iter().chain(self.edit.bar_tools()).chain(self.on_play_tool()).collect(),
             Screen::Library => self.library.bar_tools(),
             Screen::Settings => self.settings.bar_tools(),
             Screen::Recorder => self.recorder.bar_tools(),
@@ -2884,7 +2899,10 @@ impl App {
             topbar::Do::Learn => self.on_play(|p| p.learn_toggle()),
             topbar::Do::PlayView => {
                 self.bar_at = None; // the dial is on the screen at once after the choice
-                self.open_menu(Screen::Play, "Play view", self.play.view_items());
+                let graph = &self.last_graph;
+                let name = |node: u64| graph["nodes"].as_array()?.iter().find(|n| n["id"].as_u64() == Some(node))?["name"].as_str().map(String::from);
+                let items = self.play.view_items(&name);
+                self.open_menu(Screen::Play, "Play view", items);
             }
             topbar::Do::Edit => self.go(Screen::Parts),
             topbar::Do::Play => self.go(Screen::Play),
@@ -2914,6 +2932,12 @@ impl App {
             Screen::Panel => self.on_panel(|p| p.bar_tool(i)),
             Screen::Chain => self.on_chain(chain::Screen::tool),
             Screen::Params => match i.checked_sub(self.params.bar_tools().len()) {
+                Some(i) if i == self.edit.bar_tools().len() => {
+                    if let Some(page) = self.params.page_name().map(String::from) {
+                        let node = self.params.node();
+                        self.on_play(|p| p.toggle_page(node, &page));
+                    }
+                }
                 Some(i) => self.edit_tool(i),
                 None => self.params_act(|p| p.tool(i)),
             },
@@ -3399,7 +3423,13 @@ impl App {
                     return self.edit_add(id);
                 }
                 if screen == Some(Screen::Play) {
-                    self.on_play(|p| p.choose_view(id));
+                    let mut page = None;
+                    self.on_play(|p| page = p.choose_view(id));
+                    if let Some((node, page)) = page {
+                        if self.play_open_node(node) {
+                            self.on_params(|p| p.want_page(&page));
+                        }
+                    }
                 }
                 if screen == Some(Screen::Setlist) {
                     self.on_setlist(|s| s.chosen(id));
@@ -3601,6 +3631,7 @@ impl App {
         self.params.set_part(self.edit.part);
         self.params.graph(&self.last_graph);
         self.params_plugin(node);
+        self.on_play(play::Screen::ask_pages);
         self.go(Screen::Params);
     }
 
@@ -3900,6 +3931,23 @@ impl App {
             (Screen::Params, None) => self.on_params(params::Screen::not_entered),
             _ => {}
         }
+    }
+
+    /// Part Edit on the part whose chain holds plugin `node`, its page in the pane, Back returning to Play; false when no
+    /// part holds it.
+    fn play_open_node(&mut self, node: u64) -> bool {
+        let parts: Vec<u32> = self.last_graph["parts"].as_array().into_iter().flatten().filter_map(|p| p["id"].as_u64()).map(|i| i as u32).collect();
+        let Some((part, tile)) = parts.into_iter().find_map(|part| crate::edit::tiles(&self.last_graph, part).into_iter().find(|t| t.node != 0 && t.node == node).map(|t| (part, t))) else { return false };
+        self.part_from = Screen::Play;
+        self.edit_open(part);
+        self.edit_open_node(tile.node, &tile.name, Screen::Params);
+        true
+    }
+
+    /// The plugin page's "On Play" (#513): shown where the page has a name to keep, lit while Play offers it.
+    fn on_play_tool(&self) -> Option<topbar::Tool> {
+        let page = self.params.page_name().filter(|_| self.params.node() != 0)?;
+        Some(topbar::Tool { on: self.play.offers_page(self.params.node(), page), ..topbar::Tool::new("On Play") })
     }
 
     /// A part selected in Play: its settings.

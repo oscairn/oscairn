@@ -1,0 +1,31 @@
+# The Oscairn elements in Slint and the desktop runner of a plugin's UI (RFC 0048 step 5, docs/elements.md). Its own
+# workspace and lock, at the Slint the shell pins: the source is MIT, a binary that links Slint carries Slint's terms
+# (README.md).
+[package]
+name = "oscairn-elements"
+description = "The Oscairn elements in Slint, and the runner of a plugin's UI as its own process"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+rust-version = "1.95"
+publish = false
+
+[workspace]
+members = ["examples/gain-ui"]
+
+[lib]
+doctest = false
+
+[dependencies]
+slint = { version = "=1.18.1", default-features = false, features = ["std", "compat-1-2", "renderer-software", "backend-winit"] }
+serde_json = "1"
+
+# Windows: the engine's control socket is Winsock's AF_UNIX, which std does not wrap (as the shell's ui/Cargo.toml).
+[target.'cfg(windows)'.dependencies]
+uds_windows = "1"
+
+# The shell's Slint, patched as it is (ui/vendor/README.md), so the elements draw as the shell's widgets do.
+[patch.crates-io]
+i-slint-core = { path = "../../ui/vendor/i-slint-core-1.18.1" }
+i-slint-backend-linuxkms = { path = "../../ui/vendor/i-slint-backend-linuxkms-1.18.1" }
+i-slint-renderer-software = { path = "../../ui/vendor/i-slint-renderer-software-1.18.1" }

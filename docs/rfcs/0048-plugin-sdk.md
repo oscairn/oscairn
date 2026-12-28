@@ -27,6 +27,12 @@ Checked when built and tested; the sections below say how. The device shell's Wa
   a latest channel and a queue every block while a UI reads as fast as it can, in this process and in a worker, with no
   block late, silent or refused and the queue's drops counted; the audio thread allocates nothing for it.
 - [ ] 5. Oscairn elements: the toolkit-neutral spec, the Slint implementation, theme tokens, a plugin UI as its own process on the desktop (#395)
+  - Built: the spec ([`docs/elements.md`](../elements.md)), with tokens read from the theme file, the knob, fader, button, toggle, selector,
+    meter, tab bar, section and label, and their focus and accessibility rules. The Slint implementation and the desktop runner
+    (`sdk/elements`, ctest's `sdk-elements-rust`) are tested against a fake engine on a real socket: it edits with gestures, follows the
+    engine's changes and a channel, applies a theme file again when it changes, and exits when the engine closes the socket. The knob is
+    also drawn from the spec as SVG with no Slint (`sdk/elements/src/reference.rs`). Left: a run of `examples/gain-ui` against the real
+    engine, and the envelope, key-map, scope and spectrum views.
 - [ ] 6. Input contract: focus targets, encoder, dial and button events, the way out to the generated editor (#396)
 - [ ] 7. The device-side host: the shell's small Wayland compositor, sandbox, supervision, budgets (#397)
 - [ ] 7a. Performance input for the UI: notes, pedals, wheels, assigned controls and transport, read-only on the message channel (#398)

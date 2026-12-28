@@ -112,6 +112,19 @@ if(WIN32)
 else()
     set_tests_properties(ui-rust PROPERTIES TIMEOUT 900)
 endif()
+# The Oscairn elements in Slint and the runner of a plugin's UI (sdk/elements, RFC 0048 step 5): a desktop program, for
+# the computer the build runs on only. Its lock names only crates this one's does, so OSCAIRN_UI_VENDOR serves it; the
+# shared target folder reuses what the two builds have in common.
+if(NOT CMAKE_CROSSCOMPILING)
+    add_test(NAME sdk-elements-rust COMMAND ${CMAKE_COMMAND} -E env ${ui_env}
+        ${SAMPLEPACK_CARGO} test --release --locked ${ui_options} --workspace --target-dir "${ui_dir}"
+        WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}/sdk/elements")
+    if(WIN32)
+        set_tests_properties(sdk-elements-rust PROPERTIES TIMEOUT 2400)
+    else()
+        set_tests_properties(sdk-elements-rust PROPERTIES TIMEOUT 900)
+    endif()
+endif()
 # The run-time widgets (src/widgets.rs, src/tests/widget_runtime.rs) rest on Slint's experimental ComponentContainer and
 # hidden interpreter API: their tests run here at every Slint upgrade, also where the feature is off. Not on Windows,
 # where a second build of the tests costs too long.

@@ -1,0 +1,454 @@
+// The Oscairn elements in Slint (docs/elements.md is the spec this follows; MIT, and a binary that links Slint carries
+// Slint's terms). A module's root file exports `Tokens` and `Params` beside its window, so the runner reaches them.
+
+// How a press shows (a device profile's choice, the shell's `touch-feedback`): a faint layer of the text color over
+// the element, its fill a step brighter, or nothing.
+export enum PressFeedback { overlay, tint, none }
+
+// The theme's tokens (docs/elements.md "Tokens"): the runner sets the inputs from the theme file on launch and on change.
+export global Tokens {
+    in property <color> background: #111317;
+    in property <color> surface: #1D2127;
+    in property <color> raised: #2D333B;
+    in property <color> border: #4A535E;
+    in property <color> text: #F6F8FA;
+    in property <color> muted: #B4BDC8;
+    in property <color> accent: #FF9A45;
+    in property <color> on-accent: #000000;
+    in property <color> positive: #5AD9A4;
+    in property <color> danger: #FF6B63;
+    in property <color> warning: #a78815;
+    in property <color> focus: accent;
+    in property <length> radius: 6px;
+    in property <float> spacing: 1;
+    in property <float> font-scale: 1;
+    in property <PressFeedback> press-feedback: PressFeedback.overlay;
+
+    out property <length> corner: radius <= 0px ? 0px : radius + 2px;
+    out property <length> gap: 4px * spacing;
+    out property <length> pad: 10px * spacing;
+    out property <length> small: 13px * font-scale;
+    out property <length> body: 16px * font-scale;
+    out property <length> button: 15px * font-scale;
+    out property <length> title: 20px * font-scale;
+    out property <length> touch: 44px;
+    out property <length> focus-width: 2px;
+    out property <length> hair: 1px;
+    out property <length> drag: 150px; // a full sweep of a knob, dragged
+    out property <float> press-alpha: 0.18;
+    out property <float> press-brighten: 0.15;
+    out property <float> disabled: 0.4;
+    out property <color> track: border.with-alpha(0.55);
+    out property <color> rule: border.with-alpha(0.6);
+}
+
+// A parameter as the elements read it: `value` is normalized, 0 at its minimum and 1 at its maximum.
+export struct Slot { name: string, value: float, text: string, steps: int, known: bool }
+
+// The parameters and channels the runner binds: slot i is the module's i-th parameter, level i its i-th channel.
+export global Params {
+    in property <[Slot]> slots;
+    in property <[float]> levels;
+    callback set(int, float);
+    callback gesture(int, bool);
+    callback send(int, [float]);
+
+    // One step of a slot: one of its values when stepped, else a hundredth.
+    pure public function step(param: int) -> float {
+        return slots[param].steps > 0 ? 1 / slots[param].steps : 0.01;
+    }
+    public function nudge(param: int, steps: float) {
+        set(param, clamp(slots[param].value + steps * step(param), 0, 1));
+    }
+}
+
+// The focus ring: the focus color, `focus-width`, just outside what it rings (placed so where it is used).
+component FocusRing inherits Rectangle {
+    in property <bool> shown;
+    border-width: shown ? Tokens.focus-width : 0px;
+    border-color: Tokens.focus;
+    border-radius: Tokens.corner + Tokens.focus-width;
+}
+
+// Arrow keys and Page Up/Down adjust a value; Home and End go to its ends.
+component ValueKeys inherits FocusScope {
+    in property <int> param;
+    key-pressed(event) => {
+        if (event.text == Key.UpArrow || event.text == Key.RightArrow) { Params.nudge(param, 1); return accept; }
+        if (event.text == Key.DownArrow || event.text == Key.LeftArrow) { Params.nudge(param, -1); return accept; }
+        if (event.text == Key.PageUp) { Params.nudge(param, 10); return accept; }
+        if (event.text == Key.PageDown) { Params.nudge(param, -10); return accept; }
+        if (event.text == Key.Home) { Params.set(param, 0); return accept; }
+        if (event.text == Key.End) { Params.set(param, 1); return accept; }
+        reject
+    }
+}
+
+// A rotary control: a 270° arc from the lower left (the minimum) through the top to the lower right (the maximum).
+export component Knob {
+    in property <int> param;
+    in property <bool> enabled: true;
+    property <Slot> slot: Params.slots[param];
+    property <float> start;
+    // The sweep's angle, clockwise from the top.
+    property <angle> at: -135deg + slot.value * 270deg;
+    property <float> r: 40;
+    property <float> tx: 50 + r * sin(at);
+    property <float> ty: 50 - r * cos(at);
+    min-width: Tokens.touch * 1.6;
+    min-height: Tokens.touch * 1.6 + Tokens.small + Tokens.body + 2 * Tokens.gap;
+    forward-focus: keys;
+    accessible-role: slider;
+    accessible-label: slot.name;
+    accessible-value: slot.text;
+    accessible-value-minimum: 0;
+    accessible-value-maximum: 1;
+    accessible-value-step: Params.step(param);
+    accessible-enabled: enabled;
+    accessible-action-increment => { Params.nudge(param, 1); }
+    accessible-action-decrement => { Params.nudge(param, -1); }
+    accessible-action-set-value(v) => { Params.set(param, clamp(v.to-float(), 0, 1)); }
+
+    keys := ValueKeys { param: root.param; enabled: root.enabled; }
+    VerticalLayout {
+        spacing: Tokens.gap;
+        Text { text: slot.name; color: Tokens.muted; font-size: Tokens.small; horizontal-alignment: center; }
+        dial := Rectangle {
+            property <length> side: min(self.width, self.height);
+            FocusRing {
+                shown: keys.has-focus;
+                border-radius: dial.side;
+                x: (dial.width - dial.side) / 2 - Tokens.focus-width;
+                y: -Tokens.focus-width;
+                width: dial.side + 2 * Tokens.focus-width;
+                height: dial.side + 2 * Tokens.focus-width;
+            }
+            Path {
+                x: (dial.width - dial.side) / 2;
+                width: dial.side;
+                height: dial.side;
+                viewbox-width: 100;
+                viewbox-height: 100;
+                stroke: Tokens.track;
+                stroke-width: 6px;
+                commands: "M 21.716 78.284 A 40 40 0 1 1 78.284 78.284";
+            }
+            Path {
+                x: (dial.width - dial.side) / 2;
+                width: dial.side;
+                height: dial.side;
+                viewbox-width: 100;
+                viewbox-height: 100;
+                visible: slot.value > 0.001;
+                stroke: enabled ? Tokens.accent : Tokens.muted;
+                stroke-width: 6px;
+                commands: "M 21.716 78.284 A 40 40 0 " + (slot.value > 2 / 3 ? "1" : "0") + " 1 " + tx + " " + ty;
+            }
+            thumb := Rectangle {
+                width: dial.side * 0.16;
+                height: self.width;
+                x: (dial.width - dial.side) / 2 + dial.side * tx / 100 - self.width / 2;
+                y: dial.side * ty / 100 - self.height / 2;
+                border-radius: self.width / 2;
+                background: enabled ? Tokens.text : Tokens.muted;
+            }
+            touch := TouchArea {
+                enabled: root.enabled;
+                mouse-cursor: ns-resize;
+                pointer-event(e) => {
+                    if (e.kind == PointerEventKind.down && e.button == PointerEventButton.left) {
+                        root.start = slot.value;
+                        keys.focus();
+                        Params.gesture(param, true);
+                    } else if (e.kind == PointerEventKind.up && e.button == PointerEventButton.left) {
+                        Params.gesture(param, false);
+                    }
+                }
+                moved => {
+                    if (self.pressed) {
+                        Params.set(param, clamp(root.start + (self.pressed-y - self.mouse-y) / Tokens.drag, 0, 1));
+                    }
+                }
+                scroll-event(e) => {
+                    Params.nudge(param, e.delta-y > 0 ? 1 : -1);
+                    accept
+                }
+            }
+            Rectangle {
+                border-radius: dial.side / 2;
+                x: (dial.width - dial.side) / 2;
+                width: dial.side;
+                background: touch.pressed && Tokens.press-feedback == PressFeedback.overlay ? Tokens.text.with-alpha(Tokens.press-alpha) : transparent;
+            }
+        }
+        Text { text: slot.text; color: Tokens.text; font-size: Tokens.body; horizontal-alignment: center; }
+    }
+}
+
+// An upright slider: the fill rises from the bottom to the value; a press sets the value under it, a drag follows.
+export component Fader {
+    in property <int> param;
+    in property <bool> enabled: true;
+    property <Slot> slot: Params.slots[param];
+    min-width: Tokens.touch;
+    min-height: 3 * Tokens.touch;
+    forward-focus: keys;
+    accessible-role: slider;
+    accessible-label: slot.name;
+    accessible-value: slot.text;
+    accessible-value-minimum: 0;
+    accessible-value-maximum: 1;
+    accessible-value-step: Params.step(param);
+    accessible-enabled: enabled;
+    accessible-action-increment => { Params.nudge(param, 1); }
+    accessible-action-decrement => { Params.nudge(param, -1); }
+    accessible-action-set-value(v) => { Params.set(param, clamp(v.to-float(), 0, 1)); }
+
+    keys := ValueKeys { param: root.param; enabled: root.enabled; }
+    VerticalLayout {
+        spacing: Tokens.gap;
+        Text { text: slot.name; color: Tokens.muted; font-size: Tokens.small; horizontal-alignment: center; }
+        lane := Rectangle {
+            property <length> inset: Tokens.touch / 4;
+            property <length> run: self.height - 2 * inset;
+            FocusRing { shown: keys.has-focus; x: -Tokens.focus-width; y: -Tokens.focus-width; width: parent.width + 2 * Tokens.focus-width; height: parent.height + 2 * Tokens.focus-width; }
+            Rectangle {
+                width: 6px;
+                y: lane.inset;
+                height: lane.run;
+                border-radius: 3px;
+                background: Tokens.track;
+            }
+            Rectangle {
+                width: 6px;
+                y: lane.inset + lane.run * (1 - slot.value);
+                height: lane.run * slot.value;
+                border-radius: 3px;
+                background: enabled ? Tokens.accent : Tokens.muted;
+            }
+            Rectangle {
+                width: min(lane.width, Tokens.touch);
+                height: lane.inset * 2;
+                y: lane.run * (1 - slot.value);
+                border-radius: Tokens.corner;
+                background: touch.pressed && Tokens.press-feedback == PressFeedback.tint ? Tokens.raised.brighter(Tokens.press-brighten) : Tokens.raised;
+                border-width: Tokens.hair;
+                border-color: Tokens.rule;
+                Rectangle { height: 2px; width: parent.width - 2 * Tokens.pad; background: Tokens.text; }
+            }
+            touch := TouchArea {
+                enabled: root.enabled;
+                pointer-event(e) => {
+                    if (e.kind == PointerEventKind.down && e.button == PointerEventButton.left) {
+                        keys.focus();
+                        Params.gesture(param, true);
+                        Params.set(param, clamp(1 - (self.mouse-y - lane.inset) / lane.run, 0, 1));
+                    } else if (e.kind == PointerEventKind.up && e.button == PointerEventButton.left) {
+                        Params.gesture(param, false);
+                    }
+                }
+                moved => {
+                    if (self.pressed) {
+                        Params.set(param, clamp(1 - (self.mouse-y - lane.inset) / lane.run, 0, 1));
+                    }
+                }
+                scroll-event(e) => {
+                    Params.nudge(param, e.delta-y > 0 ? 1 : -1);
+                    accept
+                }
+            }
+        }
+        Text { text: slot.text; color: Tokens.text; font-size: Tokens.body; horizontal-alignment: center; }
+    }
+}
+
+// The pressable box Button, Toggle, Selector and a tab share: the fill, its edge, the press feedback, the focus ring.
+component Pressable inherits Rectangle {
+    in property <bool> enabled: true;
+    in property <bool> on;
+    in property <bool> focused;
+    out property <bool> pressed: touch.pressed;
+    callback activated;
+    property <color> base: on ? Tokens.accent : Tokens.raised;
+    min-height: Tokens.touch;
+    min-width: Tokens.touch;
+    border-radius: min(self.height / 2, Tokens.corner);
+    background: !enabled ? base.with-alpha(Tokens.disabled) : touch.pressed && Tokens.press-feedback == PressFeedback.tint ? base.brighter(Tokens.press-brighten) : base;
+    border-width: Tokens.hair;
+    border-color: Tokens.rule;
+    FocusRing { shown: root.focused; border-radius: root.border-radius + Tokens.focus-width; x: -Tokens.focus-width; y: -Tokens.focus-width; width: parent.width + 2 * Tokens.focus-width; height: parent.height + 2 * Tokens.focus-width; }
+    touch := TouchArea {
+        enabled: root.enabled;
+        clicked => { root.activated(); }
+    }
+    @children
+    Rectangle {
+        border-radius: root.border-radius;
+        background: touch.pressed && Tokens.press-feedback == PressFeedback.overlay ? Tokens.text.with-alpha(Tokens.press-alpha) : transparent;
+    }
+}
+
+// Enter and Space activate what has the focus.
+component ActivateKeys inherits FocusScope {
+    callback activated;
+    key-pressed(event) => {
+        if (event.text == Key.Return || event.text == " ") { activated(); return accept; }
+        reject
+    }
+}
+
+// A momentary action the module handles; it binds to no parameter.
+export component Button {
+    in property <string> text;
+    in property <bool> enabled: true;
+    callback clicked;
+    forward-focus: keys;
+    accessible-role: button;
+    accessible-label: text;
+    accessible-enabled: enabled;
+    accessible-action-default => { clicked(); }
+    keys := ActivateKeys { enabled: root.enabled; activated => { root.clicked(); } }
+    Pressable {
+        enabled: root.enabled;
+        focused: keys.has-focus;
+        activated => { keys.focus(); root.clicked(); }
+        Text { text: root.text; color: root.enabled ? Tokens.text : Tokens.muted; font-size: Tokens.button; }
+    }
+}
+
+// An on and off parameter: on at a value of one half and above; activating sets the other end.
+export component Toggle {
+    in property <int> param;
+    in property <bool> enabled: true;
+    property <Slot> slot: Params.slots[param];
+    out property <bool> on: slot.value >= 0.5;
+    forward-focus: keys;
+    accessible-role: switch;
+    accessible-label: slot.name;
+    accessible-checkable: true;
+    accessible-checked: on;
+    accessible-enabled: enabled;
+    accessible-action-default => { Params.set(param, on ? 0 : 1); }
+    keys := ActivateKeys { enabled: root.enabled; activated => { Params.set(param, on ? 0 : 1); } }
+    Pressable {
+        enabled: root.enabled;
+        on: root.on;
+        focused: keys.has-focus;
+        activated => { keys.focus(); Params.set(param, on ? 0 : 1); }
+        Text { text: slot.name; color: !root.enabled ? Tokens.muted : root.on ? Tokens.on-accent : Tokens.text; font-size: Tokens.button; }
+    }
+}
+
+// A stepped parameter's choices: the current one's text; activating or Right takes the next (round), Left the previous.
+export component Selector {
+    in property <int> param;
+    in property <bool> enabled: true;
+    property <Slot> slot: Params.slots[param];
+    function move(by: int) {
+        if (slot.steps > 0) {
+            Params.set(param, mod(round(slot.value * slot.steps) + by, slot.steps + 1) / slot.steps); // Slint's mod wraps below 0
+        }
+    }
+    forward-focus: keys;
+    accessible-role: combobox;
+    accessible-label: slot.name;
+    accessible-value: slot.text;
+    accessible-enabled: enabled;
+    accessible-action-default => { move(1); }
+    accessible-action-increment => { move(1); }
+    accessible-action-decrement => { move(-1); }
+    keys := FocusScope {
+        enabled: root.enabled;
+        key-pressed(event) => {
+            if (event.text == Key.Return || event.text == " " || event.text == Key.RightArrow) { move(1); return accept; }
+            if (event.text == Key.LeftArrow) { move(-1); return accept; }
+            reject
+        }
+    }
+    Pressable {
+        enabled: root.enabled;
+        focused: keys.has-focus;
+        activated => { keys.focus(); move(1); }
+        HorizontalLayout {
+            padding-left: Tokens.pad;
+            padding-right: Tokens.pad;
+            Text { text: slot.text; color: root.enabled ? Tokens.text : Tokens.muted; font-size: Tokens.button; vertical-alignment: center; }
+            Text { text: "›"; color: Tokens.muted; font-size: Tokens.button; vertical-alignment: center; horizontal-alignment: right; }
+        }
+    }
+}
+
+// A level from the plugin: channel i's latest first value, 0 to 1. Past 0.75 it shows the warning color, at 1 the danger one.
+export component Meter {
+    in property <int> channel;
+    property <float> level: clamp(channel < Params.levels.length ? Params.levels[channel] : 0, 0, 1);
+    min-width: 8px;
+    min-height: Tokens.touch;
+    accessible-role: progress-indicator;
+    accessible-value: round(level * 100) + "%";
+    accessible-value-minimum: 0;
+    accessible-value-maximum: 1;
+    Rectangle { border-radius: 2px; background: Tokens.track; }
+    Rectangle {
+        y: parent.height * (1 - level);
+        height: parent.height * level;
+        border-radius: 2px;
+        background: level >= 1 ? Tokens.danger : level > 0.75 ? Tokens.warning : Tokens.positive;
+    }
+}
+
+// A row of tabs: one is current; Left and Right move it when the row has the focus.
+export component TabBar {
+    in property <[string]> tabs;
+    in-out property <int> current;
+    forward-focus: keys;
+    accessible-role: tab-list;
+    keys := FocusScope {
+        key-pressed(event) => {
+            if (event.text == Key.RightArrow && current < tabs.length - 1) { current += 1; return accept; }
+            if (event.text == Key.LeftArrow && current > 0) { current -= 1; return accept; }
+            reject
+        }
+    }
+    HorizontalLayout {
+        spacing: Tokens.gap;
+        for name[i] in tabs: Pressable {
+            on: i == current;
+            focused: keys.has-focus && i == current;
+            accessible-role: tab;
+            accessible-label: name;
+            accessible-item-selected: i == current;
+            accessible-action-default => { current = i; }
+            activated => { keys.focus(); current = i; }
+            Text { text: name; color: i == current ? Tokens.on-accent : Tokens.muted; font-size: Tokens.button; }
+        }
+    }
+}
+
+// A card that groups elements under a title.
+export component Section inherits Rectangle {
+    in property <string> title;
+    background: Tokens.surface;
+    border-radius: Tokens.corner;
+    border-width: Tokens.hair;
+    border-color: Tokens.rule;
+    accessible-role: groupbox;
+    accessible-label: title;
+    VerticalLayout {
+        padding: Tokens.pad;
+        spacing: Tokens.gap;
+        if title != "": Text { text: title; color: Tokens.text; font-size: Tokens.title; font-weight: 700; }
+        @children
+    }
+}
+
+// Text in the theme's type: body by default, `muted` for secondary text, `heading` for a title.
+export component Label inherits Text {
+    in property <bool> muted;
+    in property <bool> heading;
+    color: muted ? Tokens.muted : Tokens.text;
+    font-size: heading ? Tokens.title : Tokens.body;
+    font-weight: heading ? 700 : 400;
+    wrap: word-wrap;
+    accessible-role: text;
+}

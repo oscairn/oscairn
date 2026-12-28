@@ -1349,6 +1349,17 @@ in a worker process sees none, so the CPU path is the one that plays today; Osca
 contract with a simulated accelerator. The header is in oscairn-clap (and Oscairn's copy of it)
 and changes without notice.
 
+### The Oscairn elements
+
+A UI built from [the Oscairn elements](elements.md) looks like the rest of Oscairn and follows the person's theme. The
+spec defines the knob, fader, button, toggle, selector, meter, tab bar, section and label, the theme tokens they read,
+and their focus and accessibility rules. It is independent of any toolkit and MIT. `sdk/elements` implements it in Slint
+and includes a runner, so a UI module is a program of its own on the desktop
+(`my-ui --socket <engine.sock> --node <id> --theme <theme.json>`). It edits the node's parameters with gestures, reads
+its UI channels, applies the theme file again whenever it changes, and exits when the engine does. A binary that links
+Slint is under Slint's terms (see `sdk/elements/README.md`); a closed-source UI can draw the elements from the spec in
+another toolkit.
+
 ## The plugin's window
 
 On the desktop, a plugin with CLAP's GUI extension gets **Open plugin window** on its

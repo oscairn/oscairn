@@ -1,0 +1,18 @@
+import { Knob, Fader, Section, Label, Tokens, Params } from "@oscairn/elements.slint";
+export { Tokens, Params }
+
+export component GainUi inherits Window {
+    title: "Gain";
+    preferred-width: 360px;
+    preferred-height: 320px;
+    background: Tokens.background;
+    Section {
+        title: "Output";
+        HorizontalLayout {
+            spacing: Tokens.gap;
+            Knob { param: 0; }
+            Fader { param: 0; }
+        }
+        Label { text: "Drag, scroll or use the arrow keys."; muted: true; }
+    }
+}

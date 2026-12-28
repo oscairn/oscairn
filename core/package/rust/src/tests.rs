@@ -140,6 +140,7 @@ fn valid(t: &Path, big: bool, signed: bool) -> PathBuf {
             opens_state_from: "1.0".into(),
             sound_changes: String::new(),
             assets: vec![AssetNeed { id: "org.example.test.voicings".into(), version: "1.0.0".into() }],
+            ui: Some(fixture_ui()),
         }],
         parts,
     };
@@ -150,6 +151,20 @@ fn valid(t: &Path, big: bool, signed: bool) -> PathBuf {
 }
 
 /// The container unpacked into a folder: the same tree.
+fn fixture_ui() -> crate::ui::Ui {
+    use crate::ui::{Elements, Mode, Module, Ui};
+    Ui {
+        modules: vec![Module { platforms: vec!["linux-arm64".into(), "macos-arm64".into()], path: "ui/{platform}/test-ui".into(), memory: 80_000_000 }],
+        modes: vec![
+            Mode { id: "full".into(), min: (960, 560), preferred: (1280, 660), responsive: true, focus_map: true },
+            Mode { id: "compact".into(), min: (480, 270), preferred: (480, 270), responsive: false, focus_map: false },
+        ],
+        prefer_custom: true,
+        elements: Some(Elements::Oscairn),
+        inputs: vec!["notes".into(), "transport".into()],
+    }
+}
+
 fn unpack(zip: &Path, to: &Path) {
     let z = Zip::open(zip, 1 << 20).unwrap();
     for e in &z.entries {
@@ -235,6 +250,7 @@ fn a_valid_package_reads_from_an_archive_and_a_folder_and_stages_every_file() {
     assert_eq!(p.signer(), crate::signing::key_id(&key().public_key()));
     assert_eq!(p.manifest_sha256, crate::sha256(Container::open(&olib).unwrap().manifest()));
     assert!(p.claim_signed(&p.manifest.plugins[0]));
+    assert_eq!(p.manifest.plugins[0].ui, Some(fixture_ui()), "the plugin's UI block is written and read back whole");
     assert_eq!(p.manifest.parts.len(), 6);
     for (state, folder) in p.parts.iter().zip(["linux", "mac", "assets", "init", "examples", "licenses"]) {
         let PartState::Read { root, listing } = state else { panic!("{folder} not read") };
@@ -436,6 +452,11 @@ fn every_manifest_rule_refuses() {
                 m["plugins"].as_array_mut().unwrap().push(p);
             }),
         ),
+        ("the UI of org.example.test has a field the format does not have: scale", change(|m| m["plugins"][0]["ui"]["scale"] = json!(2))),
+        ("the UI of org.example.test: `prefer` is custom or generated", change(|m| m["plugins"][0]["ui"]["prefer"] = json!("own"))),
+        ("the UI of org.example.test: a size is a width and a height", change(|m| m["plugins"][0]["ui"]["modes"][1]["min"] = json!([480, 0]))),
+        ("the UI of org.example.test: a module's path is not a plain path", change(|m| m["plugins"][0]["ui"]["modules"][0]["path"] = json!("../ui"))),
+        ("the UI of org.example.test is not an object", change(|m| m["plugins"][0]["ui"] = json!("custom"))),
         (
             "soundChanges without opensStateFrom",
             change(|m| {

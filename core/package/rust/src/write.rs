@@ -85,6 +85,7 @@ pub enum Json {
     Str(String),
     Num(u64),
     Float(f64),
+    Bool(bool),
     Arr(Vec<Json>),
     Obj(Vec<(&'static str, Json)>),
 }
@@ -96,6 +97,7 @@ impl Json {
             Json::Str(s) => quote(s),
             Json::Num(n) => n.to_string(),
             Json::Float(x) => serde_json::to_string(x).unwrap_or_default(),
+            Json::Bool(b) => b.to_string(),
             Json::Arr(items) => format!("[{}]", items.iter().map(Json::text).collect::<Vec<_>>().join(",")),
             Json::Obj(members) => format!("{{{}}}", members.iter().map(|(k, v)| format!("{}:{}", quote(k), v.text())).collect::<Vec<_>>().join(",")),
         }
@@ -147,11 +149,46 @@ pub fn manifest_json(m: &Manifest) -> String {
         if !p.assets.is_empty() {
             o.push(("assets", Json::Arr(p.assets.iter().map(|a| Json::Obj(vec![("id", s(&a.id)), ("version", s(&a.version))])).collect())));
         }
+        if let Some(ui) = &p.ui {
+            o.push(("ui", ui_json(ui)));
+        }
         Json::Obj(o)
     });
     top.push(("plugins", Json::Arr(plugins.collect())));
     top.push(("parts", Json::Arr(m.parts.iter().map(part_json).collect())));
     Json::Obj(top).text() + "\n"
+}
+
+fn ui_json(ui: &crate::ui::Ui) -> Json {
+    let size = |(w, h): (u32, u32)| Json::Arr(vec![Json::Num(w.into()), Json::Num(h.into())]);
+    let modules = ui.modules.iter().map(|m| {
+        let mut o = vec![("platforms", Json::Arr(m.platforms.iter().map(|p| s(p)).collect())), ("path", s(&m.path))];
+        if m.memory > 0 {
+            o.push(("memory", Json::Num(m.memory)));
+        }
+        Json::Obj(o)
+    });
+    let modes = ui.modes.iter().map(|m| {
+        Json::Obj(vec![
+            ("id", s(&m.id)),
+            ("min", size(m.min)),
+            ("preferred", size(m.preferred)),
+            ("responsive", Json::Bool(m.responsive)),
+            ("focusMap", Json::Bool(m.focus_map)),
+        ])
+    });
+    let mut o = vec![
+        ("modules", Json::Arr(modules.collect())),
+        ("modes", Json::Arr(modes.collect())),
+        ("prefer", s(if ui.prefer_custom { "custom" } else { "generated" })),
+    ];
+    if let Some(e) = ui.elements {
+        o.push(("elements", s(e.name())));
+    }
+    if !ui.inputs.is_empty() {
+        o.push(("inputs", Json::Arr(ui.inputs.iter().map(|i| s(i)).collect())));
+    }
+    Json::Obj(o)
 }
 
 fn part_json(p: &Part) -> Json {

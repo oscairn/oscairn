@@ -44,6 +44,8 @@ pub struct Plugin {
     pub opens_state_from: String,
     pub sound_changes: String,
     pub assets: Vec<AssetNeed>,
+    /// Its own UI (RFC 0048, `ui`): None for a plugin with only the generated editor.
+    pub ui: Option<crate::ui::Ui>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -337,7 +339,7 @@ impl Manifest {
 }
 
 fn plugin(e: &Value, before: &[Plugin]) -> Result<Plugin> {
-    let o = Obj::new(e, "a plugin", &["format", "id", "version", "name", "opensStateFrom", "soundChanges", "assets"])?;
+    let o = Obj::new(e, "a plugin", &["format", "id", "version", "name", "opensStateFrom", "soundChanges", "assets", "ui"])?;
     let mut p = Plugin {
         format: o.str("format")?.to_owned(),
         id: o.str("id")?.to_owned(),
@@ -346,6 +348,7 @@ fn plugin(e: &Value, before: &[Plugin]) -> Result<Plugin> {
         opens_state_from: o.opt_str("opensStateFrom")?.unwrap_or_default().to_owned(),
         sound_changes: o.opt_str("soundChanges")?.unwrap_or_default().to_owned(),
         assets: Vec::new(),
+        ui: None,
     };
     if p.format == "lv2" {
         return Err(refused(format!("an LV2 plugin, which would run inside the engine and not in a sandbox; install it on the device by hand: {}", p.id)));
@@ -387,6 +390,7 @@ fn plugin(e: &Value, before: &[Plugin]) -> Result<Plugin> {
         }
         p.assets.push(need);
     }
+    p.ui = o.get("ui").map(|u| crate::ui::parse(u, &p.id)).transpose()?;
     Ok(p)
 }
 

@@ -1,0 +1,333 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//! A plugin's own UI as its manifest entry declares it (`plugins[].ui`, RFC 0048 "Screen sizes and fallback"): the UI
+//! modules per platform, the modes with the sizes each works at, and whether the plugin prefers its own UI to the
+//! generated editor; and the host's pick between them for the surface the shell offers.
+use crate::json::{Obj, Value};
+use crate::rules::{known_platform, plain_id, safe_path};
+use crate::{refused, Result};
+
+pub const MAX_MODULES: usize = 8;
+pub const MAX_MODES: usize = 8;
+/// A mode's least or preferred side, in the units of a layout file's `min` (the shell's logical pixels).
+pub const MAX_SIDE: u64 = 16_384;
+/// A UI module's declared memory: at most 4 GiB.
+pub const MAX_MODULE_MEMORY: u64 = 4 << 30;
+/// The performance input a UI may ask for (RFC 0048 "Performance input for the UI").
+pub const INPUTS: [&str; 5] = ["notes", "pedals", "wheels", "controls", "transport"];
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Module {
+    pub platforms: Vec<String>,
+    /// Its executable within the package, `{platform}` standing for the platform.
+    pub path: String,
+    /// Its declared memory in bytes; 0 for none.
+    pub memory: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Mode {
+    pub id: String,
+    pub min: (u32, u32),
+    /// The size it is drawn best at; `min` when not given.
+    pub preferred: (u32, u32),
+    pub responsive: bool,
+    /// Whether it declares a focus map (works without touch); without one it is shown touch-only.
+    pub focus_map: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Elements {
+    Oscairn,
+    Mixed,
+    Custom,
+}
+
+impl Elements {
+    pub fn name(self) -> &'static str {
+        match self {
+            Elements::Oscairn => "oscairn",
+            Elements::Mixed => "mixed",
+            Elements::Custom => "custom",
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Ui {
+    pub modules: Vec<Module>,
+    pub modes: Vec<Mode>,
+    /// `prefer: "custom"`: its own UI opens first where a mode fits; else (the default) the generated editor does.
+    pub prefer_custom: bool,
+    /// None when the manifest does not say.
+    pub elements: Option<Elements>,
+    pub inputs: Vec<String>,
+}
+
+/// What the host shows for a plugin.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Pick {
+    /// The plugin's own UI: `modes[mode]` run by `modules[module]`.
+    Custom {
+        mode: usize,
+        module: usize,
+    },
+    Generated(Why),
+}
+
+/// Why the generated editor shows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Why {
+    /// The plugin declares no UI of its own, or none built for this platform.
+    NoUi,
+    /// The plugin prefers the generated editor, or the person switched to it.
+    Chosen,
+    /// Its own UI has no mode as small as the surface: the editor's header says so in one calm line.
+    TooSmall,
+}
+
+impl Why {
+    /// The calm line in the generated editor's header, where there is one.
+    pub fn line(self) -> Option<&'static str> {
+        (self == Why::TooSmall).then_some("This plugin's own screen needs a larger display.")
+    }
+}
+
+impl Ui {
+    /// The module built for `platform`.
+    pub fn module(&self, platform: &str) -> Option<usize> {
+        self.modules.iter().position(|m| m.platforms.iter().any(|p| p == platform))
+    }
+
+    /// The host's pick (RFC 0048 "The pick"): on `platform`, for a surface of `width` by `height` (the screen minus the
+    /// top bar, or the desktop window, in the units of `min`), the first mode in the manifest's order whose `min`
+    /// fits when the plugin prefers its own UI, else the generated editor. `toggled` is the view toggle, remembered per
+    /// device: it turns the plugin's preference around. A mode never shows scaled down or cropped.
+    pub fn pick(&self, platform: &str, width: u32, height: u32, toggled: bool) -> Pick {
+        let Some(module) = self.module(platform).filter(|_| !self.modes.is_empty()) else { return Pick::Generated(Why::NoUi) };
+        if self.prefer_custom == toggled {
+            return Pick::Generated(Why::Chosen);
+        }
+        match self.modes.iter().position(|m| m.min.0 <= width && m.min.1 <= height) {
+            Some(mode) => Pick::Custom { mode, module },
+            None => Pick::Generated(Why::TooSmall),
+        }
+    }
+}
+
+/// The host's pick for a plugin with or without a `ui` block: one without has only the generated editor.
+pub fn pick(ui: Option<&Ui>, platform: &str, width: u32, height: u32, toggled: bool) -> Pick {
+    ui.map_or(Pick::Generated(Why::NoUi), |u| u.pick(platform, width, height, toggled))
+}
+
+fn flag(o: &Obj, key: &str, what: &str) -> Result<bool> {
+    match o.get(key) {
+        None => Ok(false),
+        Some(Value::Bool(b)) => Ok(*b),
+        Some(_) => Err(refused(format!("{what}: `{key}` is not true or false"))),
+    }
+}
+
+fn size(v: Option<&Value>, what: &str) -> Result<Option<(u32, u32)>> {
+    let Some(v) = v else { return Ok(None) };
+    let side = |x: &Value| x.as_u64().filter(|n| (1..=MAX_SIDE).contains(n)).map(|n| n as u32);
+    if let Value::Array(a) = v {
+        if let [w, h] = a.as_slice() {
+            if let (Some(w), Some(h)) = (side(w), side(h)) {
+                return Ok(Some((w, h)));
+            }
+        }
+    }
+    Err(refused(format!("{what}: a size is a width and a height, each 1 to 16,384")))
+}
+
+/// Reads a plugin's `ui` block, `id` naming the plugin in what is refused.
+pub(crate) fn parse(v: &Value, id: &str) -> Result<Ui> {
+    let what = format!("the UI of {id}");
+    let o = Obj::new(v, &what, &["modules", "modes", "prefer", "elements", "inputs"])?;
+    let mut ui = Ui { modules: Vec::new(), modes: Vec::new(), prefer_custom: false, elements: None, inputs: Vec::new() };
+    let modules = o.opt_array("modules")?;
+    if modules.len() > MAX_MODULES {
+        return Err(refused(format!("{what} has more than 8 modules")));
+    }
+    for m in modules {
+        let m = Obj::new(m, &what, &["platforms", "path", "memory"])?;
+        let platforms = m.array("platforms")?;
+        if platforms.is_empty() || platforms.len() > crate::rules::PLATFORMS.len() {
+            return Err(refused(format!("{what}: a module names 1 to 5 platforms")));
+        }
+        let path = m.str("path")?.to_owned();
+        let memory = match m.get("memory") {
+            None => 0,
+            Some(x) => x.as_u64().filter(|n| *n <= MAX_MODULE_MEMORY).ok_or_else(|| refused(format!("{what}: a module's memory is 0 to 4 GiB")))?,
+        };
+        let mut module = Module { platforms: Vec::new(), path, memory };
+        for p in platforms {
+            let p = p.as_str().filter(|p| known_platform(p)).ok_or_else(|| refused(format!("{what}: a module's platform is not one Oscairn builds for")))?;
+            if module.platforms.iter().any(|q| q == p) || ui.module(p).is_some() {
+                return Err(refused(format!("{what}: two modules for {p}")));
+            }
+            if !safe_path(&module.path.replace("{platform}", p)) {
+                return Err(refused(format!("{what}: a module's path is not a plain path within the package")));
+            }
+            module.platforms.push(p.to_owned());
+        }
+        ui.modules.push(module);
+    }
+    let modes = o.opt_array("modes")?;
+    if modes.len() > MAX_MODES {
+        return Err(refused(format!("{what} has more than 8 modes")));
+    }
+    for m in modes {
+        let m = Obj::new(m, &what, &["id", "min", "preferred", "responsive", "focusMap"])?;
+        let mode_id = m.str("id")?.to_owned();
+        if !plain_id(&mode_id) || ui.modes.iter().any(|x| x.id == mode_id) {
+            return Err(refused(format!("{what}: a mode's id is wrong or named twice: {mode_id}")));
+        }
+        let min = size(m.get("min"), &what)?.ok_or_else(|| refused(format!("{what}: the mode {mode_id} has no min")))?;
+        let preferred = size(m.get("preferred"), &what)?.unwrap_or(min);
+        if preferred.0 < min.0 || preferred.1 < min.1 {
+            return Err(refused(format!("{what}: the mode {mode_id} prefers a size below its min")));
+        }
+        ui.modes.push(Mode { id: mode_id, min, preferred, responsive: flag(&m, "responsive", &what)?, focus_map: flag(&m, "focusMap", &what)? });
+    }
+    if ui.modes.is_empty() != ui.modules.is_empty() {
+        return Err(refused(format!("{what}: modes need a module, and a module needs modes")));
+    }
+    ui.prefer_custom = match o.opt_str("prefer")? {
+        None | Some("generated") => false,
+        Some("custom") => true,
+        Some(_) => return Err(refused(format!("{what}: `prefer` is custom or generated"))),
+    };
+    ui.elements = match o.opt_str("elements")? {
+        None => None,
+        Some(e) => Some(
+            [Elements::Oscairn, Elements::Mixed, Elements::Custom]
+                .into_iter()
+                .find(|x| x.name() == e)
+                .ok_or_else(|| refused(format!("{what}: `elements` is oscairn, mixed or custom")))?,
+        ),
+    };
+    for i in o.opt_array("inputs")? {
+        let i = i
+            .as_str()
+            .filter(|i| INPUTS.contains(i))
+            .ok_or_else(|| refused(format!("{what}: an input is one of notes, pedals, wheels, controls and transport")))?;
+        if ui.inputs.iter().any(|x| x == i) {
+            return Err(refused(format!("{what}: the input {i} named twice")));
+        }
+        ui.inputs.push(i.to_owned());
+    }
+    Ok(ui)
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing, clippy::panic)]
+mod tests {
+    use super::*;
+
+    fn read(text: &str) -> Result<Ui> {
+        parse(&crate::json::parse(text.as_bytes(), 16).unwrap(), "org.example.vocal")
+    }
+
+    const VOCAL: &str = r#"{
+        "modules": [{ "platforms": ["linux-arm64", "macos-arm64"], "path": "ui/{platform}/vocal-ui", "memory": 80000000 }],
+        "modes": [
+            { "id": "full", "min": [960, 560], "preferred": [1280, 660], "responsive": true, "focusMap": true },
+            { "id": "compact", "min": [480, 270], "responsive": true, "focusMap": true }
+        ],
+        "prefer": "custom", "elements": "mixed", "inputs": ["notes", "wheels"]
+    }"#;
+
+    #[test]
+    fn the_rfc_example_reads() {
+        let ui = read(VOCAL).unwrap();
+        assert_eq!(ui.modules[0].platforms, ["linux-arm64", "macos-arm64"]);
+        assert_eq!((ui.modules[0].path.as_str(), ui.modules[0].memory), ("ui/{platform}/vocal-ui", 80_000_000));
+        assert_eq!(ui.modes[0], Mode { id: "full".into(), min: (960, 560), preferred: (1280, 660), responsive: true, focus_map: true });
+        assert_eq!((ui.modes[1].preferred, ui.modes[1].responsive), ((480, 270), true));
+        assert_eq!((ui.prefer_custom, ui.elements, ui.inputs.clone()), (true, Some(Elements::Mixed), vec!["notes".to_owned(), "wheels".to_owned()]));
+        // Everything optional left out: no UI of its own, the generated editor preferred.
+        let empty = read("{}").unwrap();
+        assert_eq!((empty.modes.len(), empty.prefer_custom, empty.elements), (0, false, None));
+    }
+
+    #[test]
+    fn every_ui_rule_refuses() {
+        let module = r#""modules": [{ "platforms": ["linux-arm64"], "path": "ui/a" }]"#;
+        let mode = r#""modes": [{ "id": "full", "min": [960, 560] }]"#;
+        let cases = [
+            (format!(r#"{{ {module}, {mode}, "theme": 1 }}"#), "a field the format does not have: theme"),
+            (format!(r#"{{ {module}, "modes": [{{ "id": "full", "min": [960, 560], "scale": 2 }}] }}"#), "a field the format does not have: scale"),
+            (format!(r#"{{ {module} }}"#), "modes need a module"),
+            (format!(r#"{{ {mode} }}"#), "modes need a module"),
+            (format!(r#"{{ "modules": [{{ "platforms": ["amiga"], "path": "ui/a" }}], {mode} }}"#), "not one Oscairn builds for"),
+            (format!(r#"{{ "modules": [{{ "platforms": [], "path": "ui/a" }}], {mode} }}"#), "1 to 5 platforms"),
+            (format!(r#"{{ "modules": [{{ "platforms": ["linux-arm64", "linux-arm64"], "path": "ui/a" }}], {mode} }}"#), "two modules for linux-arm64"),
+            (
+                format!(r#"{{ "modules": [{{ "platforms": ["linux-arm64"], "path": "a" }}, {{ "platforms": ["linux-arm64"], "path": "b" }}], {mode} }}"#),
+                "two modules for",
+            ),
+            (format!(r#"{{ "modules": [{{ "platforms": ["linux-arm64"], "path": "../ui" }}], {mode} }}"#), "not a plain path"),
+            (format!(r#"{{ "modules": [{{ "platforms": ["linux-arm64"], "path": "/ui" }}], {mode} }}"#), "not a plain path"),
+            (format!(r#"{{ "modules": [{{ "platforms": ["linux-arm64"], "path": "ui/a", "memory": 5000000000 }}], {mode} }}"#), "0 to 4 GiB"),
+            (format!(r#"{{ "modules": [{{ "platforms": ["linux-arm64"] }}], {mode} }}"#), "`path` is missing"),
+            (format!(r#"{{ {module}, "modes": [{{ "id": "full" }}] }}"#), "has no min"),
+            (format!(r#"{{ {module}, "modes": [{{ "id": "full", "min": [0, 270] }}] }}"#), "each 1 to 16,384"),
+            (format!(r#"{{ {module}, "modes": [{{ "id": "full", "min": [480, 16385] }}] }}"#), "each 1 to 16,384"),
+            (format!(r#"{{ {module}, "modes": [{{ "id": "full", "min": [480] }}] }}"#), "each 1 to 16,384"),
+            (format!(r#"{{ {module}, "modes": [{{ "id": "full", "min": [480.5, 270] }}] }}"#), "each 1 to 16,384"),
+            (format!(r#"{{ {module}, "modes": [{{ "id": "full", "min": [960, 560], "preferred": [900, 600] }}] }}"#), "below its min"),
+            (format!(r#"{{ {module}, "modes": [{{ "id": "a b", "min": [1, 1] }}] }}"#), "a mode's id is wrong"),
+            (format!(r#"{{ {module}, "modes": [{{ "id": "a", "min": [1, 1] }}, {{ "id": "a", "min": [1, 1] }}] }}"#), "named twice: a"),
+            (format!(r#"{{ {module}, "modes": [{{ "id": "a", "min": [1, 1], "focusMap": "yes" }}] }}"#), "not true or false"),
+            (
+                format!(r#"{{ {module}, "modes": [{}] }}"#, (0..9).map(|n| format!(r#"{{ "id": "m{n}", "min": [1, 1] }}"#)).collect::<Vec<_>>().join(",")),
+                "more than 8 modes",
+            ),
+            (
+                format!(r#"{{ "modules": [{}], {mode} }}"#, (0..9).map(|_| r#"{ "platforms": ["linux-arm64"], "path": "a" }"#).collect::<Vec<_>>().join(",")),
+                "more than 8 modules",
+            ),
+            (format!(r#"{{ {module}, {mode}, "prefer": "own" }}"#), "custom or generated"),
+            (format!(r#"{{ {module}, {mode}, "elements": "qt" }}"#), "oscairn, mixed or custom"),
+            (format!(r#"{{ {module}, {mode}, "inputs": ["audio"] }}"#), "an input is one of"),
+            (format!(r#"{{ {module}, {mode}, "inputs": ["notes", "notes"] }}"#), "notes named twice"),
+            ("[]".to_owned(), "is not an object"),
+        ];
+        for (text, why) in cases {
+            let e = read(&text).expect_err(&text);
+            assert!(format!("{e:?}").contains(why), "{text}: {e:?} does not say {why}");
+        }
+    }
+
+    #[test]
+    fn the_pick_across_screens() {
+        let ui = read(VOCAL).unwrap();
+        // Desktop at a large window, the FANTOM's 1280 by 720 minus the top bar: the full mode.
+        assert_eq!(ui.pick("macos-arm64", 1920, 1080, false), Pick::Custom { mode: 0, module: 0 });
+        assert_eq!(ui.pick("linux-arm64", 1280, 660, false), Pick::Custom { mode: 0, module: 0 });
+        // A Compact screen: the compact mode; exactly its min still fits.
+        assert_eq!(ui.pick("linux-arm64", 800, 440, false), Pick::Custom { mode: 1, module: 0 });
+        assert_eq!(ui.pick("linux-arm64", 480, 270, false), Pick::Custom { mode: 1, module: 0 });
+        // Below every mode, by either side: the generated editor and its calm line, never a scaled UI.
+        assert_eq!(ui.pick("linux-arm64", 479, 400, false), Pick::Generated(Why::TooSmall));
+        assert_eq!(ui.pick("linux-arm64", 960, 269, false), Pick::Generated(Why::TooSmall));
+        assert_eq!(Why::TooSmall.line(), Some("This plugin's own screen needs a larger display."));
+        // The view toggle goes to the generated editor, with no line.
+        assert_eq!(ui.pick("linux-arm64", 1280, 660, true), Pick::Generated(Why::Chosen));
+        assert_eq!(Why::Chosen.line(), None);
+        // No module for this platform, no ui block at all: the generated editor only.
+        assert_eq!(ui.pick("windows-x86_64", 1920, 1080, false), Pick::Generated(Why::NoUi));
+        assert_eq!(pick(None, "linux-arm64", 1920, 1080, false), Pick::Generated(Why::NoUi));
+        assert_eq!(pick(None, "linux-arm64", 1920, 1080, true), Pick::Generated(Why::NoUi));
+        // A plugin that prefers the generated editor: its own UI by the toggle only, under the same size rule.
+        let plain = Ui { prefer_custom: false, ..ui.clone() };
+        assert_eq!(plain.pick("linux-arm64", 1280, 660, false), Pick::Generated(Why::Chosen));
+        assert_eq!(plain.pick("linux-arm64", 1280, 660, true), Pick::Custom { mode: 0, module: 0 });
+        assert_eq!(plain.pick("linux-arm64", 300, 200, true), Pick::Generated(Why::TooSmall));
+        // The manifest's order decides, not the size: a compact mode listed first wins where both fit.
+        let reversed = Ui { modes: ui.modes.iter().rev().cloned().collect(), ..ui.clone() };
+        assert_eq!(reversed.pick("linux-arm64", 1280, 660, false), Pick::Custom { mode: 0, module: 0 });
+        assert_eq!(reversed.modes[0].id, "compact");
+    }
+}

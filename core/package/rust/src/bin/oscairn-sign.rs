@@ -487,6 +487,7 @@ fn pack(out: &Path, spec: Spec) -> Result<()> {
             opens_state_from: find(&spec.opens_from),
             sound_changes: find(&spec.sound_changes),
             assets: needs.clone(),
+            ui: None,
         });
     }
     for (id, _) in spec.opens_from.iter().chain(&spec.sound_changes) {

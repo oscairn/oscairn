@@ -70,6 +70,46 @@
               "required": ["id", "version"],
               "properties": { "id": { "$ref": "#/$defs/plainId" }, "version": { "$ref": "#/$defs/plainId" } }
             }
+          },
+          "ui": {
+            "type": "object",
+            "additionalProperties": false,
+            "description": "The plugin's own UI (RFC 0048, Screen sizes and fallback). Modes and modules come together, or neither.",
+            "properties": {
+              "modules": {
+                "type": "array",
+                "maxItems": 8,
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": ["platforms", "path"],
+                  "properties": {
+                    "platforms": { "type": "array", "minItems": 1, "maxItems": 5, "uniqueItems": true, "items": { "$ref": "#/$defs/platform" }, "description": "One module per platform across the list." },
+                    "path": { "type": "string", "description": "The module's executable in the package; {platform} stands for the platform." },
+                    "memory": { "type": "integer", "minimum": 0, "maximum": 4294967296 }
+                  }
+                }
+              },
+              "modes": {
+                "type": "array",
+                "maxItems": 8,
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": ["id", "min"],
+                  "properties": {
+                    "id": { "$ref": "#/$defs/plainId" },
+                    "min": { "$ref": "#/$defs/uiSize" },
+                    "preferred": { "$ref": "#/$defs/uiSize", "description": "Not below min on either side; min when absent." },
+                    "responsive": { "type": "boolean" },
+                    "focusMap": { "type": "boolean" }
+                  }
+                }
+              },
+              "prefer": { "enum": ["custom", "generated"], "description": "generated when absent." },
+              "elements": { "enum": ["oscairn", "mixed", "custom"] },
+              "inputs": { "type": "array", "uniqueItems": true, "items": { "enum": ["notes", "pedals", "wheels", "controls", "transport"] } }
+            }
           }
         }
       }
@@ -199,6 +239,7 @@
     "plainId": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$", "not": { "pattern": "\\.$" } },
     "dotted": { "type": "string", "pattern": "^[0-9]{1,9}(\\.[0-9]{1,9}){0,3}$" },
     "sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+    "uiSize": { "type": "array", "minItems": 2, "maxItems": 2, "items": { "type": "integer", "minimum": 1, "maximum": 16384 }, "description": "Width and height, in the units of a layout file's min." },
     "platform": { "enum": ["linux-arm64", "linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"] },
     "listing": {
       "type": "object",

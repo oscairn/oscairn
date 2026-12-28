@@ -19,6 +19,7 @@ Checked when built and tested; the sections below say how. The device shell's Wa
 - [ ] 2. SDK template in C++: plugin class, parameters and hints declared once, state, generated editors, CI (#392)
 - [ ] 2a. Layout files: a plugin's screen as versioned data, validated at install, rendered by the Rust UI, no code (#427)
 - [ ] 3. UI modes in the package manifest, and the host's choice between the plugin's UI and the generated one (#393)
+  - Built: the manifest's `ui` block with its rules (read and written by `core/package/rust/src/ui.rs`), and the host's pick (`Ui::pick`). Left: keeping the block at install and reporting it to the shell, and the shell's use of the pick and toggle.
 - [ ] 4. The UI channel: parameter gestures and the message extension, never blocking audio (#394)
 - [ ] 5. Oscairn elements: the toolkit-neutral spec, the Slint implementation, theme tokens, a plugin UI as its own process on the desktop (#395)
 - [ ] 6. Input contract: focus targets, encoder, dial and button events, the way out to the generated editor (#396)

@@ -312,6 +312,35 @@ version; [Packages and signing](#packages-and-signing) has the promise word by w
 - **Ship a layout file** ([Layout files](#layout-files), [the format](layout-file.md)): JSON in `Layouts/`, or in
   `Layouts/<plugin id>/` for each plugin of a bundle, with a `full` file and, where needed, a `compact` one. Without one
   that fits, the host draws the generated editor.
+- **Declare your own UI's modes** in the plugin's manifest entry, `plugins[].ui` ([RFC
+  0048](rfcs/0048-plugin-sdk.md#screen-sizes-and-fallback), [the schema](package.schema.json)). The block is optional;
+  a plugin without one has the generated editor (or its layout files) only:
+
+  ```json
+  "ui": {
+    "modules": [{ "platforms": ["linux-arm64", "macos-arm64"], "path": "ui/{platform}/vocal-ui", "memory": 80000000 }],
+    "modes": [
+      { "id": "full",    "min": [960, 560], "preferred": [1280, 660], "responsive": true, "focusMap": true },
+      { "id": "compact", "min": [480, 270], "responsive": true, "focusMap": true }
+    ],
+    "prefer": "custom", "elements": "oscairn", "inputs": ["notes", "wheels"]
+  }
+  ```
+
+  - `modules`: at most 8, each with its `platforms` (one module per platform), its executable's `path` within the
+    package (`{platform}` stands for the platform; no `..`, no leading `/`) and its `memory` in bytes (at most 4 GiB).
+  - `modes`: at most 8, each an `id` (unique), a `min` and an optional `preferred` size (width and height, 1 to 16,384,
+    in the units of a layout file's `min`; `preferred` not below `min`), `responsive` and `focusMap` (both false when
+    absent). Modes need a module and a module needs modes.
+  - `prefer`: `custom` opens your UI first; `generated` (the default) opens the generated editor first. `elements`:
+    `oscairn`, `mixed` or `custom`. `inputs`: any of `notes`, `pedals`, `wheels`, `controls` and `transport`.
+  - Any other field or value refuses the whole package at install.
+  - **The host's pick:** where your UI has a module for the platform and you prefer it, the first mode in your list
+    whose `min` fits the surface (the screen below the top bar, or the desktop window) opens; list the larger mode
+    first. Where none fits, the generated editor opens with one line in its header, "This plugin's own screen needs a
+    larger display." It is never scaled or cropped. The view toggle turns your preference around, per device.
+  - Built so far: the manifest's rules and the pick (`oscairn_package::ui`). Starting UI modules and the shell's view
+    toggle for them come with RFC 0048's later steps (#397, #399).
 - **Choose models with an `item-picker`** ([its fields](layout-file.md#item-pickers)):
 
   ```json

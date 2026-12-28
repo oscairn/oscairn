@@ -140,6 +140,12 @@ bindings vendored in `core/clap-host/rust/vendor` (clap-sys 0.5.0 and oscairn-cl
 - **Presets:** `entry!(Synth; presets = Factory)` exports a preset provider (`Presets`: what it declares, and the
   presets at a location), and `PRESET_LOAD` offers `clap.preset-load` through `load_preset`; a refused preset leaves
   the parameters as they were.
+- **An editor in a DAW's window** (`clap.gui`, RFC 0048 step 9): set `GUI` (`gui::Gui::ANY`, or embedded or floating
+  alone) and return a `gui::Editor` from `MainThread::editor(floating)`; it is the toolkit's side (size, resize hints,
+  `attach` to the host's `gui::Parent`, show, title) and its drop closes every window and process it opened. The crate
+  answers every `clap.gui` call and checks what the host sends, as [docs/plugin-porting.md](../../docs/plugin-porting.md#the-rust-sdk)
+  describes. `Host::gui_request_resize` and `Host::gui_closed` are the host's side. `tests/gui.rs` walks the whole life
+  with a hostile host's calls.
 - **Host:** besides the calls named here, `mark_dirty`, `request_flush` and `log`; `plugin_path()` is the binary's
   path; `Host::as_ptr` reaches an extension the crate has no method for.
 - **Layout files** (docs/layout-file.md) are data shipped beside the build in `Layouts/`; they bind parameters by

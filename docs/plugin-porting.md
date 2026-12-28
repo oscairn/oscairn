@@ -1908,6 +1908,13 @@ page:
   `HARMONY_EVENTS`), `oscairn.ui-channel` (`UI_CHANNELS`, [UI channels](#ui-channels)), and `oscairn.ui`'s tabs, icons,
   seconds and algorithms. A [layout file](layout-file.md) ships in
   `Layouts/` beside the build and binds the table's module paths, fields and indexes.
+- **Notes** for an instrument's own voice pool are the crate's `notes` module, the note side of the C++ Engine: pass
+  each event to `Notes::event` and call `Notes::advance` after each run. It picks the voice a note takes (a free one,
+  else the one fading furthest, else the oldest, with its NOTE_END), holds released keys while the channel's sustain
+  pedal is down, releases only the oldest held voice of a key on a MIDI note off (`Event::NoteOff`'s `midi`), fades
+  chokes and CC 120 over 3 ms, releases pedaled voices too on CC 123, and keeps each voice's pressure and volume
+  expressions and each channel's bend and mod wheel. The plugin's `Voice` starts and releases its sound, multiplies
+  by `Slot::gain` and calls `Notes::finish` when its release has died away.
 - **Sound contexts and snapshots** (`SOUND_CONTEXTS`, `SOUND_SNAPSHOTS`) are the crate's `contexts` module: the slots,
   the queued selections, and the pins that keep a sound while a voice of it sounds. The plugin says how a sound is
   built and read (`Sounds`) and keeps its own voices, calling `voice_started` and `voice_ended`.
@@ -1917,13 +1924,12 @@ page:
   objects the plugin gives out once, `main_thread()` and `sound_contexts()`, never to `&mut self`: that would cost the
   block its audio. They share with the audio side by atomics or a queue.
 - **Two examples** are built and checked with every build: `sdk/rust/examples/gain` (an effect with a layout file)
-  and `sdk/rust/examples/sine` (an instrument with chokes, the volume expression and the voice budget). ctest's
+  and `sdk/rust/examples/sine` (an instrument on `notes`, with the voice budget). ctest's
   `control-plugin-check-rust-effect` and `control-plugin-check-rust-instrument` run `oscairn-plugin-check` on them,
   and `rust-sdk-cargo` the crate's own tests, which load plugins through their `clap_entry` with the crate's test
   host (`oscairn_plugin::testing::Harness`).
 
-Not in the crate yet (issue 403): the parameter table as a derive macro, a template repository, and the C++ Engine's
-ready-made note handling. A host extension without a method is reached through `Host::as_ptr` and `oscairn_plugin::sys`.
+Not in the crate yet (issue 403): the parameter table as a derive macro and a template repository. A host extension without a method is reached through `Host::as_ptr` and `oscairn_plugin::sys`.
 
 ## Testing
 

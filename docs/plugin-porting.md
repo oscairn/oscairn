@@ -14,7 +14,7 @@ with the same behavior), `core/plugin-host/` and `core/control/` unless it says 
 
 ## Start here
 
-Planned: an SDK, plugin UIs that show on every device and export to VST3, AU and standalone are proposed in [RFC 0048](rfcs/0048-plugin-sdk.md). Its Rust crate exists: [The Rust SDK](#the-rust-sdk).
+Planned: an SDK, plugin UIs that show on every device and export to VST3, AU and standalone are proposed in [RFC 0048](rfcs/0048-plugin-sdk.md). Its Rust crate exists: [The Rust SDK](#the-rust-sdk), and a header-only C++ library: [The C++ SDK](#the-c-sdk).
 
 1. **Build for each platform you support:** `macos-arm64` for the desktop app on a current
    Mac, `linux-arm64` for the device. Keep the plugin ID and version the same on every
@@ -2019,6 +2019,49 @@ JUCE parameters through each param info's cookie, the wrapper's `JUCEParameterVa
 allocates nothing. Its tests (ctest's `oscairn-juce`) run on stand-ins for JUCE's classes, so Oscairn's CI downloads no
 JUCE; a build against real JUCE is not yet tested.
 
+## The C++ SDK
+
+For C++ (a port of existing DSP code), `sdk/cpp` is a header-only library, `oscairn-sdk/plugin.hpp` (MIT; [its
+README](../sdk/cpp/README.md) has the whole API), on the CLAP headers and the extension headers in
+`core/clap-ext/include` alone. In CMake link `oscairn_sdk`; elsewhere put `sdk/cpp/include`, `core/clap-ext/include`
+and the CLAP headers on the include path. A plugin is a class with static tables, ended by `OSCAIRN_SDK_ENTRY(MyPlugin)`:
+
+- **Parameters** are one table (`static constexpr oscairn::sdk::Param params[]`): id, name, range and default, then
+  `.module()`, `.unit()`, `.stepped()` or `.labels()`, `.hidden()`, and the `oscairn.ui` hint (`.widget()`,
+  `.priority()`, `.group()`, `.role()`, `.rangeHigh()`, `.view(view, field, index)`) and `.tab()`. From it come
+  `clap.params` with value texts both ways, the hints (draft 6, also answered for drafts 3 to 5) and the pages and tabs
+  of `static constexpr oscairn_ui_tab_t tabs[]`, so the [generated editor](#the-generated-editor) needs nothing else.
+  A table with a repeated or zero id, a default outside its range, or labels that do not fill a stepped range does
+  not compile. Values are atomics, clamped (stepped ones rounded) and set by the host's events before the plugin sees
+  the frames after them; a value for one note, port, channel or key is not the parameter's value and is ignored.
+- **Processing** is split at every event: `event(header, block)` at its own sample for every event but a parameter
+  value, `render(block)` for each run of frames between two (`block.output(port, channel)` and `block.input()` already
+  start at the run's first frame). An instrument's outputs start silent, so it adds into them; an effect writes every
+  sample. `block.noteEnd()` sends NOTE_END. `status(inputSilent)` returning `CLAP_PROCESS_SLEEP` is
+  [asleep means not called](#behaving-well). Nothing the SDK does on the audio thread allocates or locks.
+- **State** is the Rust SDK's format, byte for byte: the parameter values by id and the plugin's own body
+  (`save(body)`), with its `stateVersion`. `load(version, body, size, params)` is told which version wrote the body; a
+  newer one than the build reads, a damaged state and one over 16 MiB are refused with every value left as it was;
+  `loadForeign` takes a state of another format, an earlier non-SDK build's, so a port keeps its users' sounds. A
+  state or preset load starts from every parameter's default.
+- **Presets**: `using Presets = ...` (as in `oscairn-clap/preset-discovery-plugin.hpp`) adds preset discovery to the
+  entry, and `loadPreset(kind, location, key, params)` adds `clap.preset-load`, telling the host when it loaded.
+- **Voice budget**: a member `oscairn::sdk::VoicePool<N> voices` adds `oscairn.voice-budget` draft 2 (and draft 1):
+  `voices.start(context)` gives a new note its slot by the budget's order (marking a voice past a limit `c.ending`,
+  which the plugin fades out), the SDK gives up voices past a lowered limit at each block's start, and the voices'
+  notes, count and importance list are reported from the pool. The plugin keeps each voice's `c.loudness`, `c.held`,
+  `c.pedaled` and `c.ageMs` current; [Voice budget](#voice-budget) says what they mean.
+- **Threads**: render and a load never run at once. The plugin object sits behind one flag that the audio thread only
+  tries: a block that comes while the main thread loads a state or a preset is silent rather than late.
+
+The example, `sdk/cpp/examples/sine` (sixteen voices with the pool, an envelope view, pages and tabs, two factory
+presets), is built with every desktop build; ctest's `sdk-cpp` runs the SDK's tests on it through its `clap_entry`, and
+`control-plugin-check-cpp-instrument` runs `oscairn-plugin-check` on it.
+
+Not in the SDK yet (issue 392): a template repository and `oscairn new`, a CI file for a plugin's own repository, sound
+contexts (use `sound-contexts-plugin.hpp`), the FM algorithm, stage seconds and value icons of `oscairn.ui`, and the
+other Oscairn extensions the Rust SDK has; `get_extension` of your own is the way to add one meanwhile.
+
 ## Testing
 
 Copy the reference plugins' tests in `core/engine/tests/` and `plugins/`: deterministic
@@ -2116,6 +2159,8 @@ The bundled plugins are working references ([plugins](../plugins/README.md)):
 - **Example Gain and Example Sine** (`sdk/rust/examples/`): the [Rust SDK](#the-rust-sdk)'s effect (a
   parameter smoothed per sample, asleep on silent input, a layout file) and instrument (sixteen voices, NOTE_END,
   3 ms chokes, the volume expression, the voice budget's draft 1).
+- **Example Sine (C++)** (`sdk/cpp/examples/sine/sine.cpp`): the [C++ SDK](#the-c-sdk)'s instrument: sixteen voices
+  in a `VoicePool`, NOTE_END, 3 ms chokes, an envelope view, a page with two tabs, and factory presets.
 - **LFO** (`plugins/lfo/lfo.cpp`): a modulator with no audio or note output, a MODULATE lane
   sent every 32 samples or closer at high rates (to 1,357 Hz), a log-scaled rate with value texts
   in Hz, transport sync, and `oscairn.ui` hints.

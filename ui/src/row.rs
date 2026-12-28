@@ -541,6 +541,7 @@ impl Row {
             Target::PartLevel(id) => parts.iter().find(|p| p.id == id).map_or(0., |p| p.level),
             Target::PartMute(id) => parts.iter().find(|p| p.id == id).map_or(0., |p| if p.mute { 1. } else { 0. }),
             Target::SendLevel { part, bus } => self.send(part, bus),
+            Target::PartPan(id) => parts.iter().find(|p| p.id == id).map_or(0.5, |p| (p.pan + 1.0) / 2.0),
             Target::Bypass(node) => f64::from(self.bypassed(node)),
             Target::Scene(id) => (u64::from(id) == scene) as u8 as f64,
             Target::None | Target::Transport | Target::Panic => 0.,
@@ -556,6 +557,7 @@ impl Row {
             }
             Target::Control(_) => (v, percent(v)),
             Target::PartLevel(_) | Target::SendLevel { .. } => (v, db(v)),
+            Target::PartPan(_) => (v, percent(v)),
             Target::PartMute(_) => (v, if v >= 0.5 { "Muted" } else { "On" }.into()),
             Target::Scene(id) => (v, if u64::from(id) == scene { "Playing" } else { "Scene" }.into()),
             Target::Bypass(_) => (v, if v >= 0.5 { "Bypassed" } else { "On" }.into()),
@@ -568,7 +570,7 @@ impl Row {
     /// The control a knob's tile has: a knob, a switch for a mute, the value alone where nothing can be turned.
     fn control_of(t: Target) -> Control {
         match t {
-            Target::Parameter { .. } | Target::Control(_) | Target::PartLevel(_) | Target::SendLevel { .. } => Control::Knob,
+            Target::Parameter { .. } | Target::Control(_) | Target::PartLevel(_) | Target::PartPan(_) | Target::SendLevel { .. } => Control::Knob,
             Target::PartMute(_) | Target::Bypass(_) => Control::Switch,
             Target::Scene(_) | Target::Transport | Target::Panic | Target::None => Control::Value,
         }
@@ -733,6 +735,11 @@ impl Row {
                 self.out.push((Request::Set, "graph.enable", json!({"node": node, "enabled": v < 0.5})));
                 self.out.push((Request::Set, "graph.commit", json!({})));
             }
+            Target::PartPan(id) => {
+                let pan = v * 2.0 - 1.0;
+                self.out.push((Request::Set, "parts.pan", json!({"part": id, "pan": pan})));
+                self.out.push((Request::Set, "graph.commit", json!({})));
+            }
             Target::Scene(_) | Target::Transport | Target::Panic | Target::None => {}
         }
     }
@@ -793,7 +800,7 @@ impl Row {
                 }
                 None => return,
             },
-            Target::Control(_) | Target::PartLevel(_) | Target::SendLevel { .. } => (f64::from(norm) * 100.).round() / 100.,
+            Target::Control(_) | Target::PartLevel(_) | Target::PartPan(_) | Target::SendLevel { .. } => (f64::from(norm) * 100.).round() / 100.,
             _ => return,
         };
         if self.local.map(|l| l.1) != Some(to) {

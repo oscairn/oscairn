@@ -42,6 +42,7 @@ pub trait Session {
     fn set_parameter(&mut self, node: u32, param: u32, value: f64) -> Result<(), SessionError>;
     fn set_macro(&mut self, id: u32, value: f64) -> Result<(), SessionError>;
     fn set_part_level(&mut self, part: u32, level: f64, mute: bool) -> Result<(), SessionError>;
+    fn set_part_pan(&mut self, part: u32, pan: f64) -> Result<(), SessionError>;
     fn select_scene(&mut self, scene: u32) -> Result<(), SessionError>;
     fn send_level(&self, part: u32, bus: u32) -> f64;
     fn bypassed(&self, node: u32) -> bool;
@@ -222,6 +223,11 @@ impl ControllerSurfaces {
                 session.all_notes_off();
                 Ok(())
             }
+            AssignmentKind::PartPan => {
+                let pan = value * 2.0 - 1.0;
+                commit = true;
+                session.set_part_pan(target.id, pan)
+            }
             // A surface's own faders and buttons play none of these; what a knob is assigned the engine plays.
             AssignmentKind::None | AssignmentKind::SendLevel | AssignmentKind::Bypass | AssignmentKind::Transport => Ok(()),
         };
@@ -285,6 +291,7 @@ fn read_value<S: Session + ?Sized>(session: &S, graph: &GraphState, recent: &mut
         }
         AssignmentKind::SendLevel => session.send_level(target.id, target.param),
         AssignmentKind::Bypass => f64::from(u8::from(session.bypassed(target.node))),
+        AssignmentKind::PartPan => graph.parts.iter().find(|part| part.id == target.id).map_or(0.5, |part| (part.pan + 1.0) / 2.0),
         AssignmentKind::None | AssignmentKind::Panic | AssignmentKind::Transport => 0.0, // the last two a button's only
     }
 }

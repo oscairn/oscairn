@@ -49,6 +49,16 @@ pub fn bank_kind(name: &str) -> Option<BankKind> {
     BANK_KINDS.iter().find(|k| k.0 == name).map(|k| k.1)
 }
 
+/// The panel's knob bank mode: Assign (default paging), PanLevel (pan on knobs, level on faders),
+/// or Ctrl (Attack, Release, Reverb, Chorus, Low/Mid/High Gain, EQ On).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum KnobBank {
+    #[default]
+    Assign,
+    PanLevel,
+    Ctrl,
+}
+
 /// ControlGroup::Role.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum GroupRole {
@@ -935,6 +945,9 @@ pub(super) struct ControllerInput {
     touches: u64,
     navigation: BTreeMap<String, i64>,
     shift: bool, // the panel's SHIFT is held
+    pub(super) knob_bank: KnobBank,
+    pub(super) zone_select: bool,
+    pub(super) zone_offset: bool,
     born: std::time::Instant, // what the TEMPO button's presses are timed from
     /// The controls whose press confirmed and that are still down: each one let go counts a `release`.
     confirming: BTreeSet<String>,
@@ -988,6 +1001,9 @@ impl Default for ControllerInput {
             touches: 0,
             navigation: BTreeMap::new(),
             shift: false,
+            knob_bank: KnobBank::default(),
+            zone_select: false,
+            zone_offset: false,
             born: std::time::Instant::now(),
             confirming: BTreeSet::new(),
             compiled: None,
@@ -1129,6 +1145,18 @@ impl ControllerInput {
             self.write(graph, slot, if muted { -level } else { level }); // as write_live_gains
         }
     }
+    /// A part's pan: a live one is heard at the next block; any other waits for service(). `v` is 0..1.
+    fn set_pan(&mut self, graph: &Graph, part: u32, v: f64) {
+        let k = kind_key(AssignmentKind::PartPan, 0, 0, part);
+        self.values.insert(k, v);
+        self.unapplied.insert(k);
+        if let Some(&[l, r]) = self.pans.get(&part) {
+            let pan = v * 2.0 - 1.0; // 0..1 → -1..1
+            self.write(graph, l, (1.0 - pan).min(1.0));
+            self.write(graph, r, (1.0 + pan).min(1.0));
+        }
+    }
+
     /// A send's level: a live one is heard at the next block; any other waits for service().
     fn set_send(&mut self, graph: &Graph, part: u32, bus: u32, level: f64) {
         let k = (SEND_KEY, 0, bus, part);
@@ -1321,6 +1349,7 @@ impl ControllerInput {
         match target.kind {
             AssignmentKind::PartLevel => self.set_fader(reach.graph, target.id, Some(v), None),
             AssignmentKind::PartMute => self.set_fader(reach.graph, target.id, None, Some(v >= 0.5)),
+            AssignmentKind::PartPan => self.set_pan(reach.graph, target.id, v),
             AssignmentKind::Parameter => {
                 self.values.insert(key(&target), v);
                 self.unapplied.insert(key(&target));
@@ -1650,6 +1679,28 @@ impl Session {
                 c.shift = press;
                 return None; // it may be assigned as any button
             }
+            "panLevel" if press => {
+                c.knob_bank = KnobBank::PanLevel;
+                c.compiled = None;
+            }
+            "panLevel" => {}
+            "ctrl" if press => {
+                c.knob_bank = KnobBank::Ctrl;
+                c.compiled = None;
+            }
+            "ctrl" => {}
+            "assign" if press => {
+                c.knob_bank = KnobBank::Assign;
+                c.compiled = None;
+            }
+            "assign" => {}
+            "zoneSelect" if press => c.zone_select = !c.zone_select,
+            "zoneSelect" => {}
+            "zone9to16" if press => {
+                c.zone_offset = !c.zone_offset;
+                c.compiled = None;
+            }
+            "zone9to16" => {}
             _ => return None,
         }
         Some(press)
@@ -1823,6 +1874,10 @@ impl Session {
                     self.play_part_level(t.id, level, value >= 0.5)?;
                 }
             }
+            AssignmentKind::PartPan => {
+                let pan = value * 2.0 - 1.0;
+                self.play_part_pan(t.id, pan)?;
+            }
             AssignmentKind::Scene => self.select_scene(t.id)?,
             AssignmentKind::SendLevel => self.play_send(t.id, t.param, value)?,
             AssignmentKind::Bypass => self.play_bypass(t.node, value >= 0.5)?,
@@ -1852,6 +1907,15 @@ impl Session {
                 s.build_parts()
             })?;
         }
+        self.commit()
+    }
+
+    /// A part's pan played, not edited.
+    fn play_part_pan(&mut self, id: u32, pan: f64) -> Result<(), String> {
+        if !self.parts.iter().any(|p| p.id == id) {
+            return Ok(());
+        }
+        self.set_part_pan(id, pan)?;
         self.commit()
     }
 
@@ -2000,6 +2064,7 @@ impl Session {
         for p in &self.parts {
             values.insert(kind_key(AssignmentKind::PartLevel, 0, 0, p.id), p.level);
             values.insert(kind_key(AssignmentKind::PartMute, 0, 0, p.id), if p.mute { 1.0 } else { 0.0 });
+            values.insert(kind_key(AssignmentKind::PartPan, 0, 0, p.id), (p.pan + 1.0) / 2.0);
             for x in &p.sends {
                 values.insert((SEND_KEY, 0, x.bus, p.id), x.level);
             }
@@ -2051,6 +2116,8 @@ impl Session {
         source.screen.clone_from(&c.screen);
         source.momentary.clone_from(&self.physical.momentary);
         source.scene_select.clone_from(&self.scene_select);
+        source.knob_bank = c.knob_bank;
+        source.zone_offset = c.zone_offset;
         c.source = source;
         // A value played since the moves were taken is newer than the model's.
         for k in &c.unapplied {

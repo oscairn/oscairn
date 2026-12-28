@@ -10,6 +10,7 @@ pub struct Part {
     pub id: u32,
     pub name: String,
     pub level: f64,
+    pub pan: f64,
     pub mute: bool,
     pub solo: bool,
 }
@@ -27,6 +28,7 @@ pub enum AssignmentKind {
     SendLevel,
     Bypass,
     Transport,
+    PartPan,
 }
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct Assignment {

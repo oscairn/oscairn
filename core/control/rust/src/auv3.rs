@@ -356,7 +356,7 @@ mod tests {
     }
     impl Drop for FakeUnit {
         fn drop(&mut self) {
-            self.0.set(self.0.get() - 1);
+            self.0.set(self.0.get().saturating_sub(1));
         }
     }
     fn listed(c: Component) -> Listed {

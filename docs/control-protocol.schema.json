@@ -239,7 +239,8 @@
                   "partMute",
                   "sendLevel",
                   "bypass",
-                  "partPan"
+                  "partPan",
+                  "roleOffset"
                 ]
               },
               "node": {

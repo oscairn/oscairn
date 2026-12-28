@@ -565,7 +565,10 @@ impl Row {
             Target::PartMute(_) => (v, if v >= 0.5 { "Muted" } else { "On" }.into()),
             Target::Scene(id) => (v, if u64::from(id) == scene { "Playing" } else { "Scene" }.into()),
             Target::Bypass(_) => (v, if v >= 0.5 { "Bypassed" } else { "On" }.into()),
-            Target::RoleOffset(_) => (v, percent(v)),
+            Target::RoleOffset(_) => {
+                let p = ((v - 0.5) * 200.0).round() as i32;
+                (v, if p == 0 { "0%".into() } else if p > 0 { format!("+{p}%") } else { format!("{p}%") })
+            }
             Target::Transport => (0., "Transport".into()),
             Target::Panic => (0., "All notes off".into()),
             Target::None => (0., String::new()),

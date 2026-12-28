@@ -226,11 +226,23 @@ pub(super) struct AssignableParam {
 }
 /// effect: audio in and out; instrument: audio out only.
 pub(super) struct AssignableNode {
-    node: u32,
+    pub(super) node: u32,
     name: String,
-    effect: bool,
+    pub(super) effect: bool,
     instrument: bool,
     pub(super) params: Vec<AssignableParam>,
+}
+#[cfg(test)]
+impl AssignableNode {
+    pub(super) fn test(node: u32, name: &str, instrument: bool, params: Vec<AssignableParam>) -> Self {
+        Self { node, name: name.into(), effect: !instrument, instrument, params }
+    }
+}
+#[cfg(test)]
+impl AssignableParam {
+    pub(super) fn test(id: u32, role: &str) -> Self {
+        Self { id, name: role.into(), role: role.into(), priority: 0, stepped: false }
+    }
 }
 
 /// ScreenPage: a generated editor's page on screen, its parameters by priority, and for a range's low end the high
@@ -718,10 +730,26 @@ fn knob_bank_override(s: &AssignmentSource, part: u32, width: u32, order: &[&Par
                     if slot >= width as usize { break; }
                     b.set(slot, of(AssignmentKind::PartLevel, bus.id, format!("{} level", bus.name)));
                 }
-                // Low Gain, Mid Gain, High Gain offsets at 4-6.
-                for (slot, role) in [(4, 17_u32), (5, 18), (6, 19)] {
-                    if slot >= width as usize { break; }
-                    if has_role(s, order, role) { b.set(slot, role_offset(role)); }
+                // Low Gain, Mid Gain, High Gain: direct Master EQ if a bus has one, else RoleOffset.
+                let master_eq = order.iter().copied()
+                    .filter(|p| p.input.kind == InputKind::Bus)
+                    .flat_map(|p| nodes_of(s, p))
+                    .find(|n| n.effect && n.params.iter().any(|p| matches!(p.role.as_str(), "lowGain" | "midGain" | "highGain")));
+                if let Some(eq) = master_eq {
+                    for (slot, role) in [(4, "lowGain"), (5, "midGain"), (6, "highGain")] {
+                        if slot >= width as usize { break; }
+                        if let Some(param) = eq.params.iter().find(|p| p.role == role) {
+                            b.set(slot, parameter(eq, param));
+                        }
+                    }
+                    if 7 < width as usize {
+                        b.set(7, (Assignment { kind: AssignmentKind::Bypass, node: eq.node, param: 0, id: 0 }, format!("{} bypass", eq.name)));
+                    }
+                } else {
+                    for (slot, role) in [(4, 17_u32), (5, 18), (6, 19)] {
+                        if slot >= width as usize { break; }
+                        if has_role(s, order, role) { b.set(slot, role_offset(role)); }
+                    }
                 }
                 return b;
             };

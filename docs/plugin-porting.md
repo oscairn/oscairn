@@ -336,6 +336,9 @@ version; [Packages and signing](#packages-and-signing) has the promise word by w
     absent). Modes need a module and a module needs modes.
   - `prefer`: `custom` opens your UI first; `generated` (the default) opens the generated editor first. `elements`:
     `oscairn`, `mixed` or `custom`. `inputs`: any of `notes`, `pedals`, `wheels`, `controls` and `transport`.
+    These are what your UI is given, read-only, of what its part is played (`ui.performance` in the
+    [control protocol](control-protocol.md)): notes with velocity and the keys held, the pedals, the wheels, the part's
+    controls and the transport. It has no way back; your UI changes the plugin only through parameters.
   - Any other field or value refuses the whole package at install.
   - **The host's pick:** where your UI has a module for the platform and you prefer it, the first mode in your list
     whose `min` fits the surface (the screen below the top bar, or the desktop window) opens; list the larger mode

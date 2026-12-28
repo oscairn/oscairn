@@ -135,6 +135,7 @@ const GRANTS: &[(&str, u32)] = &[
     ("ui.channels", PLAY | EDIT),
     ("ui.read", PLAY | EDIT),
     ("ui.send", PLAY | EDIT),
+    ("ui.performance", PLAY | EDIT),
     ("pads.get", PLAY | EDIT),
     ("assignments.get", PLAY | EDIT),
     ("assignments.link", EDIT),
@@ -508,7 +509,7 @@ fn permitted(session: &Session, granted: u32, method: &str, p: &Value) -> Result
     Ok(())
 }
 
-const HELLO: &str = r#"{"protocolVersion":1,"server":"oscairn","capabilities":["performance.save","performance.load","performance.reload","performance.prepare","performance.warmth","performance.reopen","performance.export","budget.set","budget.forget","budget.estimate","performance.info","performance.setInfo","library.query","library.favorite","library.tag","library.edit","library.copy","library.export","library.exportLibrary","setlists.get","setlists.save","library.types","library.folders","library.addFolder","library.removeFolder","audition.start","audition.stop","audition.switch","audition.get","record.start","record.stop","record.get","record.takes","library.rescan","library.contents","library.install","library.libraries","library.uninstall","library.delete","library.save","library.load","parts.saveSound","parts.loadSound","parts.fromSound","parts.exportSound","performance.contents","performance.import","state.info","state.save","window.info","window.show","presets.list","properties.list","properties.get","properties.set","properties.request","sounds.get","sounds.prepare","sounds.select","sounds.discard","sounds.presets","assets.register","assets.import","assets.libraries","assets.uninstall","assets.collect","session.status","engine.attach","engine.release","engine.timing","params.list","params.get","params.set","params.text","params.gesture","ui.channels","ui.read","ui.send","graph.audio-routing","graph.get","graph.add","effects.create","effects.resources","instruments.share","graph.remove","graph.replace","graph.connect","graph.disconnect","graph.map","graph.unmap","graph.commit","graph.offMode","parts.add","parts.remove","parts.insert","parts.removeNode","parts.move","parts.addSplit","parts.removeSplit","parts.addLane","parts.removeLane","parts.lane","parts.input","parts.output","parts.send","parts.level","parts.name","parts.solo","parts.pan","master.set","graph.role","parts.meters","wires.meters","edit.undo","edit.redo","edit.history","wires.connect","wires.disconnect","wires.enable","graph.enable","wires.mix","wires.zones","scenes.add","scenes.store","scenes.select","scenes.remove","scenes.name","scenes.scope","scenes.transition","scenes.tempo","scenes.untouched","controls.add","controls.remove","controls.name","controls.targets","controls.source","controls.set","subscribe","unsubscribe","transport.get","transport.set","notes.send","notes.controller","notes.panic","midi.ignore","controllers.set","controllers.view","controllers.get","controllers.inputs","controllers.choose","controllers.ignore","controllers.sceneSelect","pads.get","pads.set","pads.play","pads.pressure","assignments.get","assignments.set","assignments.link","assignments.latch","assignments.reset","assignments.takeUp","assignments.controls","input.get","input.set","play.get","play.set","parts.midiOut","trust.list","trust.set","trust.remove","packages.list","packages.findItem","packages.install","packages.addPart","packages.removePart","packages.job","packages.cancel","packages.installed","packages.removal","packages.uninstall","packages.preinstalled","packages.repositories","packages.addRepository","packages.removeRepository","packages.enableRepository","packages.setDeviceRepositories","keys.list","keys.make","memory.release","record.retro","record.delete","record.rename","record.play","record.storage","record.export","record.exportJob","record.exportCancel","harmony.get","harmony.set","hardware.capabilities","audio.devices","audio.set","panel.lamps","settings.keepTempo","settings.usbLevel","settings.usbOutput","system.rolandNextBoot","system.reset"],"limits":{"messageBytes":65536,"depth":32,"batch":64,"parameterChanges":128}}"#;
+const HELLO: &str = r#"{"protocolVersion":1,"server":"oscairn","capabilities":["performance.save","performance.load","performance.reload","performance.prepare","performance.warmth","performance.reopen","performance.export","budget.set","budget.forget","budget.estimate","performance.info","performance.setInfo","library.query","library.favorite","library.tag","library.edit","library.copy","library.export","library.exportLibrary","setlists.get","setlists.save","library.types","library.folders","library.addFolder","library.removeFolder","audition.start","audition.stop","audition.switch","audition.get","record.start","record.stop","record.get","record.takes","library.rescan","library.contents","library.install","library.libraries","library.uninstall","library.delete","library.save","library.load","parts.saveSound","parts.loadSound","parts.fromSound","parts.exportSound","performance.contents","performance.import","state.info","state.save","window.info","window.show","presets.list","properties.list","properties.get","properties.set","properties.request","sounds.get","sounds.prepare","sounds.select","sounds.discard","sounds.presets","assets.register","assets.import","assets.libraries","assets.uninstall","assets.collect","session.status","engine.attach","engine.release","engine.timing","params.list","params.get","params.set","params.text","params.gesture","ui.channels","ui.read","ui.send","ui.performance","graph.audio-routing","graph.get","graph.add","effects.create","effects.resources","instruments.share","graph.remove","graph.replace","graph.connect","graph.disconnect","graph.map","graph.unmap","graph.commit","graph.offMode","parts.add","parts.remove","parts.insert","parts.removeNode","parts.move","parts.addSplit","parts.removeSplit","parts.addLane","parts.removeLane","parts.lane","parts.input","parts.output","parts.send","parts.level","parts.name","parts.solo","parts.pan","master.set","graph.role","parts.meters","wires.meters","edit.undo","edit.redo","edit.history","wires.connect","wires.disconnect","wires.enable","graph.enable","wires.mix","wires.zones","scenes.add","scenes.store","scenes.select","scenes.remove","scenes.name","scenes.scope","scenes.transition","scenes.tempo","scenes.untouched","controls.add","controls.remove","controls.name","controls.targets","controls.source","controls.set","subscribe","unsubscribe","transport.get","transport.set","notes.send","notes.controller","notes.panic","midi.ignore","controllers.set","controllers.view","controllers.get","controllers.inputs","controllers.choose","controllers.ignore","controllers.sceneSelect","pads.get","pads.set","pads.play","pads.pressure","assignments.get","assignments.set","assignments.link","assignments.latch","assignments.reset","assignments.takeUp","assignments.controls","input.get","input.set","play.get","play.set","parts.midiOut","trust.list","trust.set","trust.remove","packages.list","packages.findItem","packages.install","packages.addPart","packages.removePart","packages.job","packages.cancel","packages.installed","packages.removal","packages.uninstall","packages.preinstalled","packages.repositories","packages.addRepository","packages.removeRepository","packages.enableRepository","packages.setDeviceRepositories","keys.list","keys.make","memory.release","record.retro","record.delete","record.rename","record.play","record.storage","record.export","record.exportJob","record.exportCancel","harmony.get","harmony.set","hardware.capabilities","audio.devices","audio.set","panel.lamps","settings.keepTempo","settings.usbLevel","settings.usbOutput","system.rolandNextBoot","system.reset"],"limits":{"messageBytes":65536,"depth":32,"batch":64,"parameterChanges":128}}"#;
 
 fn host_failure(e: HostError) -> Failure {
     match e {
@@ -1145,6 +1146,50 @@ fn invoke(session: &mut Session, client: &mut JsonRpc, relay: Option<&mut (dyn A
             };
             session.ui_send(n, name, &data).map_err(|e| Failure::new(-32005, e))?;
             Ok(r#"{"accepted":true}"#.to_owned())
+        }
+        // RFC 0048 step 7a: oscairn.performance, what the node's part is played, read-only (it has no way back).
+        "ui.performance" => {
+            fields(p, &["node", "inputs", "since"])?;
+            let n = node(session, p.member("node"))?;
+            let mut asked: Vec<&str> = Vec::new();
+            for i in array(p.member("inputs"), oscairn_package::ui::INPUTS.len(), 1)? {
+                let name = string(Some(i))?;
+                if !oscairn_package::ui::INPUTS.contains(&name) || asked.contains(&name) {
+                    return Err(invalid("Expected each of notes, pedals, wheels, controls, transport at most once"));
+                }
+                asked.push(name);
+            }
+            let since = p.member("since").map(|v| whole(Some(v)).and_then(|c| u64::try_from(c).map_err(|_| invalid("Integer outside permitted range")))).transpose()?;
+            let live = session.ui_performance(n, since);
+            let values = |range: std::ops::Range<usize>| {
+                let moved: Vec<String> = range.filter_map(|i| Some(format!(r#"{}:{}"#, json::quote(crate::session::LIVE_VALUES.get(i)?), live.values.get(i).copied().flatten()?))).collect();
+                format!("{{{}}}", moved.join(","))
+            };
+            let mut out = Vec::new();
+            for kind in asked {
+                out.push(match kind {
+                    "notes" => {
+                        let notes: Vec<String> = live
+                            .notes
+                            .iter()
+                            .map(|n| {
+                                let channel = n.channel.map_or("null".to_owned(), |c| c.to_string());
+                                format!(r#"{{"key":{},"on":{},"velocity":{},"channel":{channel},"source":{}}}"#, n.key, n.on, n.velocity, n.source)
+                            })
+                            .collect();
+                        let held: Vec<String> = live.held.iter().map(u8::to_string).collect();
+                        format!(r#""cursor":{},"notes":{},"dropped":{},"held":{}"#, live.cursor, join(&notes), live.dropped, join(&held))
+                    }
+                    "wheels" => format!(r#""wheels":{}"#, values(0..2)),
+                    "pedals" => format!(r#""pedals":{}"#, values(2..7)),
+                    "controls" => {
+                        let controls: Vec<String> = live.controls.iter().map(|(id, v)| format!(r#"{{"control":{id},"value":{}}}"#, encode(*v))).collect();
+                        format!(r#""controls":{}"#, join(&controls))
+                    }
+                    _ => format!(r#""transport":{}"#, transport(session)),
+                });
+            }
+            Ok(format!("{{{}}}", out.join(",")))
         }
         "performance.save" => {
             fields(p, &["directory"])?;

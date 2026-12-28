@@ -11,7 +11,13 @@ been run on a phone, and it holds no engine yet.
 - **Audio.** `hosts/audio-device` builds for `aarch64-linux-android` as it is: cpal's AAudio host opens the
   streams and reports AAudio's xrun count, which the engine counts as on Linux. The callback is the same code as
   on every other system, so it allocates nothing and takes no lock.
-- **MIDI.** midir's Android backend (AMidi) builds; it has not been opened on a phone.
+- **MIDI.** At each Start the app opens every MIDI input Android's MidiManager lists (at most 16) through midir's
+  AMidi backend, by `hosts/audio-device`'s `midi` module; it closes them at Stop. AMidi hands over raw packets, so
+  each port cuts its bytes into whole messages with the engine's own parser (`hosts/audio/rust/src/midi_stream.rs`:
+  running status, real-time bytes inside a message, stray data and cut-off messages skipped, SysEx bounded) and
+  queues the short ones in a lock-free single-writer, single-reader queue of 1024 (`hosts/android/rust/src/midi.rs`).
+  The audio callback takes them without a lock or an allocation and counts them: the engine is not in this build.
+  A full queue drops and counts. The parsing and queue have unit tests; no port has been opened on a phone yet.
 - **Plugins.** The CLAP scan (`core/clap-host/rust/src/discovery.rs`) looks in, in order:
   1. `CLAP_PATH`'s folders;
   2. `$HOME/.clap`, the app's private files, for direct and F-Droid builds that download plugins;
@@ -34,7 +40,7 @@ been run on a phone, and it holds no engine yet.
   plugins found in the scan's folders. The stream is the default output at the profile's rate, block and channels
   through `hosts/audio-device`, and it plays silence. It opens at the activity's Start and closes at its Stop, not at
   Pause, which comes with every loss of focus (`src/lifecycle.rs`). Output only: an input needs the `RECORD_AUDIO`
-  permission, which the app does not ask for yet. The profile and lifecycle logic have unit tests that run on a
+  permission, which the app does not ask for yet. The profile, lifecycle and MIDI logic have unit tests that run on a
   computer (`cargo test --manifest-path hosts/android/rust/Cargo.toml`); there the Android dependencies are not built.
 
 ## Building
@@ -99,5 +105,7 @@ it uses a helper program, which the app does not ship.
   native-library folder, so they must be packed as `lib*.so` there and started from it.
 - AAudio's low-latency mode: cpal asks for it only with its `realtime` feature, which adds a crate the device's
   offline build does not carry yet. Until then AAudio opens in its default mode.
+- MIDI: SysEx is dropped (counted) until the engine plays here; a device plugged in after Start waits for the next
+  Start, until the app follows `midi::generation`.
 - The app has been built with the NDK and packed by Gradle on a Mac (NDK 28.1, API 35, Gradle 8.10.2), not run on a
   phone or an emulator.

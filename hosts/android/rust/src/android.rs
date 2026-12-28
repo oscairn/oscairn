@@ -2,6 +2,7 @@
 //! `android_main`: the activity's thread, from MainActivity's onCreate (it sets HOME and OSCAIRN_NATIVE_LIB_DIR first).
 
 use crate::lifecycle::{self, Action, Event};
+use crate::midi::{self, Port, Queue, Short};
 use crate::profile;
 use oscairn_audio_device::core::Process;
 use oscairn_audio_device::{Request, Stream};
@@ -10,6 +11,7 @@ use slint::android::AndroidApp;
 use slint::ComponentHandle;
 use std::cell::RefCell;
 use std::rc::Rc;
+use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -31,11 +33,14 @@ slint::slint! {
     }
 }
 
-/// The open stream and what its line says.
+/// The open stream, the MIDI inputs feeding it and what its line says.
 #[derive(Default)]
 struct Audio {
     state: lifecycle::Audio,
     stream: Option<Stream>,
+    inputs: Vec<oscairn_audio_device::midi::Input>,
+    queues: Vec<Arc<Queue>>,
+    taken: Arc<AtomicU64>,
     opened: String,
 }
 
@@ -54,15 +59,25 @@ fn android_main(app: AndroidApp) {
             };
             let Ok(mut audio) = audio.try_borrow_mut() else { return };
             match audio.state.on(event) {
-                Action::Open => match wanted.map_or_else(|| Err("no profile".into()), |(rate, frames, outputs)| open(rate, frames, outputs)) {
-                    Ok((stream, opened)) => (audio.stream, audio.opened) = (Some(stream), opened),
-                    Err(e) => {
-                        audio.state.failed();
-                        audio.opened = format!("Audio did not open: {e}");
+                Action::Open => {
+                    // shortcut: inputs are opened at Start only; a device plugged in later waits for the next Start,
+                    // until the app follows oscairn_audio_device::midi::generation.
+                    (audio.inputs, audio.queues) = open_midi();
+                    audio.taken = Arc::new(AtomicU64::new(0));
+                    let (queues, taken) = (audio.queues.clone(), audio.taken.clone());
+                    match wanted.map_or_else(|| Err("no profile".into()), |(rate, frames, outputs)| open(rate, frames, outputs, queues, taken)) {
+                        Ok((stream, opened)) => (audio.stream, audio.opened) = (Some(stream), opened),
+                        Err(e) => {
+                            audio.state.failed();
+                            (audio.inputs, audio.queues) = (Vec::new(), Vec::new());
+                            audio.opened = format!("Audio did not open: {e}");
+                        }
                     }
-                },
+                }
                 Action::Close => {
                     audio.stream = None; // waits for the callback to end
+                    audio.inputs.clear(); // each joins its port's thread
+                    audio.queues.clear(); // the last ends: what was queued goes with them
                     audio.opened = "Audio closed while the app is not seen".into();
                 }
                 Action::Nothing => {}
@@ -88,7 +103,17 @@ fn android_main(app: AndroidApp) {
         let line = match &audio.stream {
             Some(stream) => {
                 let s = stream.stats();
-                format!("{}; {} callbacks, {} xruns, {} errors (silence: the engine is not in this build)", audio.opened, s.callbacks, s.xruns, s.errors)
+                let dropped: u64 = audio.queues.iter().map(|q| q.dropped()).sum();
+                format!(
+                    "{}; {} callbacks, {} xruns, {} errors; MIDI: {} inputs, {} messages, {} dropped (silence: the engine is not in this build)",
+                    audio.opened,
+                    s.callbacks,
+                    s.xruns,
+                    s.errors,
+                    audio.inputs.len(),
+                    audio.taken.load(Relaxed),
+                    dropped
+                )
             }
             None => audio.opened.clone(),
         };
@@ -99,10 +124,31 @@ fn android_main(app: AndroidApp) {
     let _ = ui.run();
 }
 
-/// The default output, as the profile asks, playing silence.
-fn open(rate: u32, frames: u32, outputs: u32) -> Result<(Stream, String), String> {
+/// Every MIDI input MidiManager lists, through midir's AMidi backend: the connections and their queues. A port that
+/// does not open is left out.
+fn open_midi() -> (Vec<oscairn_audio_device::midi::Input>, Vec<Arc<Queue>>) {
+    oscairn_audio_device::midi::ports(true)
+        .into_iter()
+        .take(16) // a hostile or broken device list cannot start a thread per entry without end
+        .filter_map(|(identifier, _name)| {
+            let (mut port, queue) = Port::new();
+            oscairn_audio_device::midi::open_input(&identifier, move |micros, packet| port.feed(micros, packet)).ok().map(|input| (input, queue))
+        })
+        .unzip()
+}
+
+/// The default output, as the profile asks, playing silence while it takes the MIDI the inputs queued.
+fn open(rate: u32, frames: u32, outputs: u32, queues: Vec<Arc<Queue>>, taken: Arc<AtomicU64>) -> Result<(Stream, String), String> {
     let request = Request { output: "", input: "", output_channels: outputs, input_channels: 0, exact_channels: false, rate, frames };
-    let silence: Process = Box::new(|_inputs, outputs, _frames| outputs.iter_mut().for_each(|channel| channel.fill(0.0)));
+    let mut events = [Short::default(); midi::MIDI_MESSAGES];
+    // Allocates nothing and takes no lock: the queues and the buffer were made before the stream.
+    let silence: Process = Box::new(move |_inputs, outputs, _frames| {
+        for queue in &queues {
+            // shortcut: the messages are counted and let go, the engine is not in this build; it plays them here once it is.
+            taken.fetch_add(queue.take(&mut events) as u64, Relaxed);
+        }
+        outputs.iter_mut().for_each(|channel| channel.fill(0.0));
+    });
     let (stream, info) = oscairn_audio_device::open(&request, silence, Arc::new(|| {}))?;
     stream.start()?;
     Ok((stream, format!("AAudio: {} channels, {} Hz, {} frames, {}", info.output_channels, info.rate, info.frames, info.format)))

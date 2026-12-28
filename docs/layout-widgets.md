@@ -446,18 +446,42 @@ export component Envelope inherits OscairnWidget {
 
 ## Upstreaming a widget
 
-A widget several plugins want can become part of the host's vocabulary. The process is [RFC 0051's upstreaming process]
-(rfcs/0051-layout-widgets-and-tabs.md#upstreaming-a-widget):
+A widget several plugins want can become part of the host's vocabulary, so they no longer ship it themselves.
+The process ([RFC 0051](rfcs/0051-layout-widgets-and-tabs.md#upstreaming-a-widget)):
 
-1. Open an issue proposing it, with the widget and the plugins that would use it.
-2. Key it on standard `oscairn.ui` fields, never one plugin's parameters; add fields to `ui.h` in a new draft where needed.
-3. The host implements it as compiled Slint in `ui/slint/`, with tests, and adds its name to the `view` names (or a new
-   element kind) in `docs/layout-file.schema.json`, `core/layout/rust` and `docs/layout-file.md`. The widget may
-   be the starting point only when its license allows; upstreaming needs a license compatible with the host's AGPL, or the
-   author's permission.
-4. Plugins switch their layout to the vocabulary name in their next version and drop the widget file. A host too old to know
-   the name refuses the layout at install and draws the generated editor, as for any unknown view. The host keeps no copy of
-   any plugin's widget.
+1. **File an issue** proposing the widget, with a description, the plugins that would use it and a sketch or the
+   existing `.slint` file.
+2. **Key it on standard `oscairn.ui` fields**, never one plugin's parameters: the view's parameters are found by
+   their `oscairn.ui` fields (adding fields to `ui.h` in a new draft where needed), like `fm` and `envelope`.
+3. **Implement it as compiled Slint** in `ui/slint/widgets/vocabulary/`, with tests. The host embeds the source
+   and compiles it at run time through the same widget system as plugin widgets. Add its name to:
+   - `VIEWS` in `core/layout/rust/src/lib.rs` (and its handler in the view element arm),
+   - `docs/layout-file.schema.json` (the `name` enum),
+   - `docs/layout-file.md` (the rich views section).
+4. **Plugins switch** their layout to the vocabulary name (a `view` element: `{"element": "view", "name": "adsr"}`)
+   in their next version and drop the widget file. A host too old to know the name refuses the layout at install and
+   draws the generated editor, as for any unknown view. The host keeps no copy of any plugin's widget.
+
+### Licenses
+
+A plugin's own widget is under the plugin's own license: nothing more is required for the plugin's package, and the
+`.slint` file ships as source text that can always be read. Upstreaming a widget into the host's vocabulary needs a
+license **compatible with the host's AGPL** (or its author's permission), because the host embeds and ships the source
+under its own license ([decided by the owner, 2026-12-13](rfcs/0051-layout-widgets-and-tabs.md#decided-by-the-owner-2026-12-13)).
+
+### How a vocabulary widget works
+
+A vocabulary view element (like `adsr`) creates a Widget entry with the source prefix `oscairn:`. The host's widget
+system resolves it to the embedded Slint source (`ui/slint/widgets/vocabulary/<name>.slint`), compiles it at run time
+and draws it in the widget layer. No install check is needed: the host trusts its own widgets. The page's parameters
+with matching `oscairn.ui` fields are the widget's bound parameters and serve as its fallback (shown as tiles when
+the widget cannot be drawn).
+
+### The first vocabulary widget: `adsr`
+
+The guide's example ADSR widget ([above](#the-example)) was the first to go through this process (#629): an
+envelope curve with four draggable handles, bound to attack, decay, sustain and release. Plugins that shipped the
+same widget as a custom `.slint` file switch to `{"element": "view", "name": "adsr"}` and drop theirs.
 
 ## Versions
 

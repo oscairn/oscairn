@@ -33,6 +33,7 @@ mod texts;
 /// `@oscairn/widget-1.slint`, served from memory: the contract's names with fixed tokens.
 const LIBRARY: &str = include_str!("../slint/widgets/widget-1.slint");
 const LIBRARY_DIR: &str = "/oscairn-library";
+const VOCABULARY_DIR: &str = "/oscairn-vocabulary";
 /// The sample widget: RFC 0051's ADSR sketch (a path, four handles, a text).
 #[cfg(any(test, feature = "widget-probe"))]
 pub const ADSR: &str = include_str!("../tests/fixtures/widgets/adsr.slint");
@@ -203,6 +204,11 @@ fn compiler(folder: Option<PathBuf>, served: Rc<RefCell<Vec<Served>>>) -> Compil
     compiler.set_file_loader(move |path| {
         let found = if path == Path::new(LIBRARY_DIR).join("widget-1.slint") {
             Ok(LIBRARY.to_string())
+        } else if path.starts_with(VOCABULARY_DIR) {
+            match path.file_stem().and_then(|s| s.to_str()).and_then(vocabulary_source) {
+                Some(src) => Ok(src.to_string()),
+                None => Err(std::io::Error::new(std::io::ErrorKind::NotFound, "unknown vocabulary widget")),
+            }
         } else {
             match &folder {
                 Some(folder) => confined(folder, path).and_then(|p| {
@@ -246,22 +252,27 @@ pub fn compile_widget(folder: &Path, file: &str, component: &str) -> Result<Comp
 }
 
 /// Compiles and audits `component` of `file` in `folder` for a widget binding `params` parameters. Its definition, and
-/// the files of the folder it is made of.
+/// the files of the folder it is made of. Vocabulary widgets (`folder` = `VOCABULARY_DIR`) are served from memory.
 fn compile_widget_for(folder: &Path, file: &str, component: &str, params: usize) -> Result<(ComponentDefinition, Vec<Served>), String> {
-    let folder = folder.canonicalize().map_err(|e| format!("the widget's folder: {e}"))?;
+    let vocabulary = folder == Path::new(VOCABULARY_DIR);
+    let folder = if vocabulary {
+        PathBuf::from(VOCABULARY_DIR)
+    } else {
+        folder.canonicalize().map_err(|e| format!("the widget's folder: {e}"))?
+    };
     let quoted = |s: &str| s.chars().all(|c| c.is_alphanumeric() || "-_./".contains(c));
     if !quoted(file) || !component.chars().all(|c| c.is_alphanumeric() || c == '-' || c == '_') {
         return Err("a widget's file or component name has characters it may not".into());
     }
-    if Path::new(file).is_absolute() || Path::new(file).components().any(|c| !matches!(c, std::path::Component::Normal(_))) {
+    if !vocabulary && (Path::new(file).is_absolute() || Path::new(file).components().any(|c| !matches!(c, std::path::Component::Normal(_)))) {
         return Err("a widget's file is not a path in its folder".into());
     }
+    let compiler_folder = if vocabulary { None } else { Some(folder.clone()) };
     let host = format!("export {{ Theme }} from \"@oscairn/widget-1.slint\";\nexport {{ {component} }} from \"{file}\";\n");
-    // The diagnostics name files from the widget's folder, not the place it is installed in.
     let local = |e: String| e.replace(&format!("{}{}", folder.display(), std::path::MAIN_SEPARATOR), "");
     guard("compile", || {
         let served = Rc::new(RefCell::new(vec![]));
-        let result = block_on(compiler(Some(folder.clone()), served.clone()).build_from_source(host, folder.join("oscairn-widget-host.slint")));
+        let result = block_on(compiler(compiler_folder.clone(), served.clone()).build_from_source(host, folder.join("oscairn-widget-host.slint")));
         let d = definition(result, Some(component))?;
         let served = served.take();
         audit(&d, &folder, &served, params)?;
@@ -628,6 +639,8 @@ pub struct Key {
     pub component: String,
     /// The host's own build: its version and its commit.
     pub build: (&'static str, &'static str),
+    /// A vocabulary widget (the host's own, RFC 0051 step 9): compiled from an embedded source, no install check.
+    pub vocabulary: bool,
 }
 
 /// A compiled widget that kept within the limits, and its stops.
@@ -798,8 +811,19 @@ pub fn set_checking(on: bool) {
     CHECKING.with(|c| c.set(on));
 }
 
+/// The embedded source of a vocabulary widget (RFC 0051 step 9, the host's own).
+fn vocabulary_source(name: &str) -> Option<&'static str> {
+    match name {
+        "adsr" => Some(include_str!("../slint/widgets/vocabulary/adsr.slint")),
+        _ => None,
+    }
+}
+
 /// Whether a widget may be compiled in the shell: the install check passed it, this file and this build.
 fn passed(key: &Key) -> bool {
+    if key.vocabulary {
+        return true;
+    }
     #[cfg(test)]
     if UNCHECKED_ALLOWED.with(|u| u.get()) && verdicts(|v| !v.contains_key(&verdict_key(key))) {
         return true;
@@ -812,6 +836,40 @@ fn passed(key: &Key) -> bool {
 pub fn look(plugin: &str, version: &str, layouts: Option<&Path>, widget: &crate::plugin_layout::Widget) -> Look {
     if !API.contains(&widget.api) {
         return Look::Fallback(format!("widget API version {} is not supported", widget.api));
+    }
+    // A vocabulary widget (the host's own, RFC 0051 step 9): compiled from an embedded source, no install check.
+    if let Some(vocab_name) = widget.source.strip_prefix(oscairn_layout::VOCABULARY_PREFIX) {
+        let Some(source) = vocabulary_source(vocab_name) else {
+            return Look::Fallback(format!("unknown vocabulary widget: {vocab_name}"));
+        };
+        use std::hash::{Hash, Hasher};
+        let mut h = std::hash::DefaultHasher::new();
+        source.hash(&mut h);
+        let key = Key {
+            plugin: "oscairn".into(),
+            version: BUILD.0.into(),
+            file: format!("{vocab_name}.slint"),
+            digest: h.finish(),
+            component: widget.component.clone(),
+            build: BUILD,
+            vocabulary: true,
+        };
+        return RUNTIME.with(|r| {
+            let mut r = r.borrow_mut();
+            if let Some(why) = r.failed.get(&key) {
+                return Look::Fallback(why.clone());
+            }
+            match r.cache.iter().position(|(k, _)| *k == key) {
+                Some(at) => {
+                    let hit = r.cache.remove(at);
+                    let ready = hit.1.clone();
+                    r.cache.push(hit);
+                    Look::Ready(ready)
+                }
+                None if r.compiled.contains(&key) => Look::Fallback("compiled once for this page already".into()),
+                None => Look::Waiting(key, PathBuf::from(VOCABULARY_DIR)),
+            }
+        });
     }
     let Some(layouts) = layouts else { return Look::Fallback("the plugin's folder is not known".into()) };
     // The source names a file under its own layout folder's widgets/ (`Layouts/widgets/` or `Layouts/<id>/widgets/`),
@@ -827,7 +885,7 @@ pub fn look(plugin: &str, version: &str, layouts: Option<&Path>, widget: &crate:
     use std::hash::{Hash, Hasher};
     let mut h = std::hash::DefaultHasher::new();
     text.hash(&mut h);
-    let key = Key { plugin: plugin.into(), version: version.into(), file: file.into(), digest: h.finish(), component: widget.component.clone(), build: BUILD };
+    let key = Key { plugin: plugin.into(), version: version.into(), file: file.into(), digest: h.finish(), component: widget.component.clone(), build: BUILD, vocabulary: false };
     if let Some(why) = refused_at_install(&key) {
         return Look::Fallback(format!("refused when it was installed: {why}"));
     }
@@ -2062,7 +2120,7 @@ thread_local! {
 }
 
 fn verdict_key(k: &Key) -> String {
-    format!("{}\t{}\t{}\t{}\t{:016x}\t{}\t{}", k.plugin, k.version, k.file, k.component, k.digest, k.build.0, k.build.1)
+    format!("{}\t{}\t{}\t{}\t{:016x}\t{}\t{}\t{}", k.plugin, k.version, k.file, k.component, k.digest, k.build.0, k.build.1, k.vocabulary as u8)
 }
 
 /// The verdicts, read from the data folder the first time.
@@ -2111,7 +2169,7 @@ fn key_in(plugin: &str, version: &str, folder: &Path, file: &str, component: &st
     let text = confined(&folder, &folder.join(file)).and_then(|p| read_limited(&p)).ok()?;
     let mut h = std::hash::DefaultHasher::new();
     text.hash(&mut h);
-    Some(Key { plugin: plugin.into(), version: version.into(), file: file.into(), digest: h.finish(), component: component.into(), build: BUILD })
+    Some(Key { plugin: plugin.into(), version: version.into(), file: file.into(), digest: h.finish(), component: component.into(), build: BUILD, vocabulary: false })
 }
 
 /// Checks the widgets of the plugins in the store (`<data>/Plugins/<format>/<id>@<version>/<platform>/`) that are not
@@ -2393,7 +2451,7 @@ pub fn check_layout(layout: &Path) -> (bool, Vec<String>) {
         let choices = choices_of(&doc, w);
         let ck = (file.to_string(), component.to_string(), params, size, feeds, choices);
         let outcome = checked.entry(ck).or_insert_with(|| {
-            let key = Key { plugin: String::new(), version: String::new(), file: file.into(), digest: 0, component: component.into(), build: BUILD };
+            let key = Key { plugin: String::new(), version: String::new(), file: file.into(), digest: 0, component: component.into(), build: BUILD, vocabulary: false };
             let job = Job { page: None, key, folder: folder.clone(), size, scale: 1., params, feeds, choices };
             compile_widget_for(&folder, file, component, params).and_then(|(d, served)| {
                 let root = d.root_component().root_element.clone();
@@ -2533,6 +2591,46 @@ mod tests {
         shown.values.set_row_data(2, Value::Number(0.9));
         assert!(s.frame().is_some(), "a value the host changes redraws the widget");
         assert_ne!(drawn, s.pixels);
+    }
+
+    /// A vocabulary widget compiles from its embedded source (no temp files), and the audit passes.
+    #[test]
+    fn vocabulary_adsr_compiles_and_audits() {
+        let _s = Screen::new();
+        let (d, served) = compile_widget_for(Path::new(VOCABULARY_DIR), "adsr.slint", "Adsr", 4).expect("vocabulary ADSR");
+        assert!(served.is_empty(), "vocabulary widgets have no disk files");
+        assert_eq!(d.name(), "Adsr");
+    }
+
+    /// An unknown vocabulary widget falls back.
+    #[test]
+    fn unknown_vocabulary_widget_is_an_error() {
+        let _s = Screen::new();
+        let e = compile_widget_for(Path::new(VOCABULARY_DIR), "nope.slint", "Nope", 0);
+        assert!(e.is_err(), "unknown vocabulary widget must fail");
+    }
+
+    /// The vocabulary ADSR compiles at a narrow width without division by zero.
+    #[test]
+    fn vocabulary_adsr_compiles_for_narrow_width() {
+        let _s = Screen::new();
+        let (d, _) = compile_widget_for(Path::new(VOCABULARY_DIR), "adsr.slint", "Adsr", 4).unwrap();
+        let alone = Alone::new(&d, 4, 0, (48, 32), 1.);
+        assert!(alone.is_ok(), "narrow width must not crash: {}", alone.err().unwrap_or_default());
+    }
+
+    /// `passed()` uses the vocabulary flag, not the plugin ID.
+    #[test]
+    fn passed_uses_vocabulary_flag_not_plugin_id() {
+        let make = |plugin: &str, vocabulary: bool| Key {
+            plugin: plugin.into(), version: String::new(), file: String::new(), digest: 0,
+            component: String::new(), build: BUILD, vocabulary,
+        };
+        UNCHECKED_ALLOWED.with(|u| u.set(false));
+        assert!(passed(&make("oscairn", true)), "vocabulary=true passes");
+        assert!(!passed(&make("oscairn", false)), "plugin=oscairn without vocabulary=true does not pass");
+        assert!(!passed(&make("other", false)), "third-party without verdict does not pass");
+        UNCHECKED_ALLOWED.with(|u| u.set(true));
     }
 
     /// Imports reach the host's library only: no other path is read (the default loader reads any).

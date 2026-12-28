@@ -914,6 +914,18 @@ fn the_pair_sent_to_a_computer_is_chosen_where_the_device_sends_one() {
     r.page(Id::Audio);
     r.press_row("USB to computer");
     assert_eq!(r.menu_labels().1, ["Outputs 1–2 (main)", "Outputs 3–4", "Output 5"], "a last output by itself");
+    // A saved channel past a smaller device's outputs falls back to main, matching the audio callback.
+    r.e.usb_output = (4, 2, true);
+    r.page(Id::Appearance);
+    r.page(Id::Audio);
+    assert_eq!(value_of(r.ui(), "USB to computer"), "Outputs 1–2 (main) ›");
+    r.press_row("USB to computer");
+    assert_eq!(r.ticked(), ["Outputs 1–2 (main)"]);
+    // Zero channels hides the row rather than showing an empty menu.
+    r.e.usb_output = (0, 0, true);
+    r.page(Id::Appearance);
+    r.page(Id::Audio);
+    assert!(!labels(r.ui()).contains(&"USB to computer".to_string()));
 }
 
 // A choice is one `audio.set` of that choice alone: the output, the input, the rate (an integer) and the buffer size;

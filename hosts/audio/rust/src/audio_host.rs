@@ -98,6 +98,7 @@ impl AudioEngine {
         }
         player.shared.usb_level.set(session.usb_level());
         session.set_usb_output_present(player.usb_out.is_some());
+        player.shared.set_usb_output(session.usb_output(), session.output_channels());
         if let Some(profile) = profile {
             session.set_controllers(profile::control_groups(profile).into_iter().map(group).collect(), Vec::new())?;
             eprintln!("oscairn: control groups from the profile {}, until an app sends its own", config.profile);

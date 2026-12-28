@@ -146,7 +146,10 @@ pub struct UsbOutput {
 
 impl UsbOutput {
     pub fn from_json(v: &Value) -> UsbOutput {
-        UsbOutput { channel: v["channel"].as_u64().unwrap_or(0), channels: v["channels"].as_u64().unwrap_or(0).min(256), available: v["available"].as_bool().unwrap_or(false) }
+        let channels = v["channels"].as_u64().unwrap_or(0).min(256);
+        let raw = v["channel"].as_u64().unwrap_or(0);
+        let channel = if raw < channels { raw } else { 0 };
+        UsbOutput { channel, channels, available: v["available"].as_bool().unwrap_or(false) }
     }
 }
 
@@ -232,7 +235,7 @@ impl Audio {
             shown.push(Which::Input);
         }
         shown.extend([Which::Rate, Which::Size, Which::Capture]);
-        if self.usb.is_some_and(|u| u.available) {
+        if self.usb.is_some_and(|u| u.available && u.channels > 0) {
             shown.push(Which::Usb);
         }
         shown

@@ -61,14 +61,16 @@ pub(super) fn state(session: &Session) -> String {
         .map(|w| format!(r#"{{"control":{},{},"position":{}}}"#, quote(&w.control), super::assignments::target_fields(&w.target), encode(w.position)))
         .collect();
     format!(
-        r#"{{"part":{},"lists":{},"positions":{},"touched":{},"touches":{},"navigation":{{{}}},"waiting":{}}}"#,
+        r#"{{"part":{},"lists":{},"positions":{},"touched":{},"touches":{},"navigation":{{{}}},"waiting":{},"octaveShift":{},"transposeShift":{}}}"#,
         s.part,
         s.lists,
         join(&positions),
         quote(&s.touched),
         s.touches,
         navigation.join(","),
-        join(&waiting)
+        join(&waiting),
+        s.octave_shift,
+        s.transpose_shift
     )
 }
 

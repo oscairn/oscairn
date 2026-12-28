@@ -347,6 +347,9 @@ export global Bar {
     in property <string> tempo;
     in property <bool> tempo-cursor; // the cursor's stop before quick settings
     callback tempo-tapped(); // opens the tempo popup
+    // Octave/transpose pill (#982): a compact label shown when non-zero (e.g. "OCT +1  TR -2"); tap resets both.
+    in property <string> shift-pill;
+    callback shift-pill-tapped();
     // Keys are held on a MIDI input: a dot at the tempo's left, inside its width, so nothing moves.
     in property <bool> midi;
     // The local time ("14:05"); empty where the device does not know it.
@@ -433,10 +436,10 @@ export component TopBar inherits Rectangle {
     property <length> tempo-width: round(Theme.small * 5.8 / 1px) * 1px;
     // The items of the line: the left icons, the title (the rest), the actions, the recording mark, Panic, the tempo, the meters.
     property <int> left-icons: 3 + Bar.shortcuts.length;
-    property <int> items: 1 + 1 + (n-actions > 0 ? 1 : 0) + (Bar.recording ? 1 : 0) + 1 + 1 + (any ? 1 : 0);
+    property <int> items: 1 + 1 + (n-actions > 0 ? 1 : 0) + (Bar.recording ? 1 : 0) + 1 + (Bar.shift-pill != "" ? 1 : 0) + 1 + (any ? 1 : 0);
     // What the name has of the line when the actions take `actions` and the meters `meters`.
     pure function room-for(actions: length, meters: length, rec: length) -> length {
-        return root.width - Theme.margin - Theme.pad - left-icons * Columns.apps - (left-icons - 1) * icon-gap - actions - rec - Columns.apps - tempo-width - meters - (items - 1) * gap;
+        return root.width - Theme.margin - Theme.pad - left-icons * Columns.apps - (left-icons - 1) * icon-gap - actions - rec - Columns.apps - shift-pill-width - tempo-width - meters - (items - 1) * gap;
     }
     // The wait's chip: as wide as its words, never more than half the title's room; the title gives it that room.
     property <length> chip-width: Bar.loading == "" ? 0px : min(chip-measure.preferred-width + 2 * Theme.pad-wide, pill.width * 0.5);
@@ -466,6 +469,12 @@ export component TopBar inherits Rectangle {
         font-size: Theme.button;
         text: Bar.loading;
     }
+    shift-pill-measure := Text {
+        visible: false;
+        font-size: Theme.small;
+        text: Bar.shift-pill;
+    }
+    property <length> shift-pill-width: Bar.shift-pill != "" ? shift-pill-measure.preferred-width + 2 * Theme.pad-wide : 0px;
     // As home.rs's APPS, which `BarShortcut.icon` counts in.
     property <[image]> app-icons: [
         @image-url("../../hosts/standalone/icons/music.svg"),
@@ -608,6 +617,26 @@ export component TopBar inherits Rectangle {
             label: "Panic";
             cursor: Bar.panic-cursor;
             clicked => { Bar.panic(); }
+        }
+        if Bar.shift-pill != "": Rectangle {
+            width: shift-pill-text.preferred-width + 2 * Theme.pad-wide;
+            height: Columns.pill;
+            y: (parent.height - self.height) / 2;
+            border-radius: self.height / 2;
+            background: Theme.surface;
+            accessible-role: button;
+            accessible-label: Bar.shift-pill;
+            shift-pill-text := Text {
+                horizontal-alignment: center;
+                vertical-alignment: center;
+                font-size: Theme.small;
+                color: Theme.accent;
+                text: Bar.shift-pill;
+            }
+            shift-pill-touch := TouchArea {
+                clicked => { Bar.shift-pill-tapped(); }
+            }
+            PressOverlay { pressed: shift-pill-touch.pressed; }
         }
         tempo := Text {
             width: root.tempo-width;

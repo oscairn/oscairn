@@ -1362,6 +1362,8 @@ impl Session {
             self.performance.app_notices.clear();
             self.performance.refused_loads += 1;
             self.performance.refusal = e.clone();
+        } else {
+            self.reset_octave_transpose();
         }
         result
     }

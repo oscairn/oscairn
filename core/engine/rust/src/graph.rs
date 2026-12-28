@@ -449,6 +449,7 @@ pub struct GraphAudio {
     audio_cores: f32,
     parallel: bool,          // RFC 0034: a wave's workers started together (OSCAIRN_GRAPH_SERIAL measures without)
     callback_deadline: i64, // realtime.h's callbackDeadline: steady_clock ns no wait on a worker goes past; 0 none
+    pub note_shift: i16,
 }
 // SAFETY: the plan it plays is its own (Exchange's contract); the rest is plain data.
 unsafe impl Send for GraphAudio {}
@@ -540,6 +541,7 @@ impl Graph {
             audio_cores: audio_cores as f32,
             parallel: env("OSCAIRN_GRAPH_SERIAL").is_none_or(|v| v.starts_with('0')),
             callback_deadline: 0,
+            note_shift: 0,
         };
         let graph = Graph {
             rate,
@@ -2643,7 +2645,10 @@ impl GraphAudio {
             gone: std::mem::take(&mut self.gone),
         };
         // SAFETY: the plan playing, this thread's; the block's arrays and the calls' context alive for the call.
-        let ok = unsafe { crate::rust_core_run_block((*self.current).run, &block, &plugins) };
+        let ok = unsafe {
+            (*(*self.current).run).note_shift = self.note_shift;
+            crate::rust_core_run_block((*self.current).run, &block, &plugins)
+        };
         // Output peaks: each channel's largest finite magnitude this block, for the master meter.
         for (i, &o) in outputs.iter().enumerate().take(self.output_channels as usize) {
             if let Some(p) = self.exchange.output_peaks.get(i) {

@@ -17,7 +17,7 @@ use oscairn_engine_core::graph::{self, Connection, Graph, GraphAudio, MidiMessag
 pub use oscairn_engine_core::graph::{GRAPH_INPUT, GRAPH_OUTPUT};
 use oscairn_engine_core::Event;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
-use std::sync::atomic::{fence, AtomicBool, AtomicU32, AtomicU64, AtomicU8, Ordering::*};
+use std::sync::atomic::{fence, AtomicBool, AtomicI8, AtomicU32, AtomicU64, AtomicU8, Ordering::*};
 use std::sync::Arc;
 mod assets;
 mod samples;
@@ -401,6 +401,8 @@ struct Shared {
     clock_ports: AtomicU64,
     ignored_sources: AtomicU64,
     gone_sources: AtomicU64, // inputs that went away, which the next block takes: their wheels go back to rest
+    // Keyboard octave/transpose (#982): the combined shift in semitones, written by the control thread.
+    note_shift: AtomicI8,
     // The keys held on each source (Session::heldKeys_), two words a source: the audio thread's holdKeys writes them.
     held_keys: [AtomicU64; MAX_SOURCES * 2],
     /// Each source's pedals down (CC 64, 66, 67), a bit a channel: what a source that goes away is made to let go.
@@ -996,6 +998,7 @@ impl Session {
             clock_ports: AtomicU64::new(0),
             ignored_sources: AtomicU64::new(0),
             gone_sources: AtomicU64::new(0),
+            note_shift: AtomicI8::new(0),
             held_keys: std::array::from_fn(|_| AtomicU64::new(0)),
             held_pedals: std::array::from_fn(|_| AtomicU64::new(0)),
             live_input: live_input::LiveInput::new(),
@@ -2909,6 +2912,9 @@ impl SessionAudio {
                 count += 1;
             }
         }
+        // Octave/transpose (#982): the combined semitone shift, applied in the route layer after
+        // zone acceptance so split boundaries stay on the physical keybed.
+        self.graph.note_shift = i16::from(s.note_shift.load(Acquire));
         if !s.poly_aftertouch.load(Relaxed) {
             // input.aftertouch channel, only where the Performance says so (poly is the default)
             let mut kept = 0;

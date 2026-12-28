@@ -352,6 +352,9 @@ pub struct App {
     popup_param: Option<(u64, u32)>,
     popup_again: bool,
     popup_ranges: std::collections::HashMap<u64, (u64, Vec<PopupRange>)>,
+    /// Octave/transpose (#982): the last known shifts, for change detection (popup) and the bar pill.
+    octave_shift: i64,
+    transpose_shift: i64,
     /// Whether `controls.changed` is subscribed now.
     subscribed_controls: bool,
     /// Play's controls panel has params.changed subscribed.
@@ -604,6 +607,7 @@ pub fn start(id: usize, ui: &Shell, socket: PathBuf, profile: &Profile, post: im
     ui.global::<Bar>().on_back_tapped(move || with_app(id, |a| a.bar_back()));
     // Panic works through the touch lock, as Back does: a stuck note is never kept by it.
     ui.global::<Bar>().on_panic(move || with_app(id, |a| a.panic()));
+    ui.global::<Bar>().on_shift_pill_tapped(move || with_app(id, |a| if !a.touch_locked() { a.reset_shift() }));
     ui.global::<Bar>().on_apps_tapped(move || with_app(id, |a| if !a.touch_locked() { a.switch_apps() }));
     ui.on_key(move |text| key_in(id, &text));
     ui.on_shortcut(move |text, shift| {
@@ -902,6 +906,8 @@ pub fn start(id: usize, ui: &Shell, socket: PathBuf, profile: &Profile, post: im
             popup_param: None,
             popup_again: false,
             popup_ranges: std::collections::HashMap::new(),
+            octave_shift: 0,
+            transpose_shift: 0,
             subscribed_controls: false,
             play_params: false,
             text_on_screen: profile.text_on_screen,
@@ -1456,6 +1462,7 @@ impl App {
                         self.send_view();
                     }
                     self.popup_waiting(&params);
+                    self.shift_changed(&params);
                     self.on_play(|p| p.controllers(&params)); // what the knobs follow, and the control moved last, for Learn
                     if self.screen == Screen::Panel {
                         self.on_panel(|p| p.controllers(&params));
@@ -2375,6 +2382,40 @@ impl App {
     /// control and is not shown; after it, the last control that moved is shown with its name as the Controls
     /// screen names it (graph.get's `controls`, else its id) and its value as that screen shows it (a whole
     /// percent, src/row.rs `percent`), and the popup is hidden 1.5 s after the last move (the issue's number).
+    fn shift_changed(&mut self, params: &Value) {
+        let oct = params["octaveShift"].as_i64().unwrap_or(self.octave_shift);
+        let tr = params["transposeShift"].as_i64().unwrap_or(self.transpose_shift);
+        let oct_changed = oct != self.octave_shift;
+        let tr_changed = tr != self.transpose_shift;
+        self.octave_shift = oct;
+        self.transpose_shift = tr;
+        let pill = match (oct / 12, tr) {
+            (0, 0) => String::new(),
+            (o, 0) => format!("OCT {o:+}"),
+            (0, t) => format!("TR {t:+}"),
+            (o, t) => format!("OCT {o:+}  TR {t:+}"),
+        };
+        if let Some(ui) = self.ui() {
+            ui.global::<Bar>().set_shift_pill(pill.into());
+        }
+        if (oct_changed || tr_changed) && self.popup_on {
+            let (name, value, normalized) = if oct_changed {
+                ("Octave", oct / 12, (oct + 36) as f32 / 72.0)
+            } else {
+                ("Transpose", tr, (tr + 12) as f32 / 24.0)
+            };
+            if let Some(ui) = self.ui() {
+                let state = ui.global::<crate::ControlPopupState>();
+                state.set_name(name.into());
+                state.set_text(if value == 0 { "0".into() } else { format!("{value:+}").into() });
+                state.set_value(normalized);
+                state.set_ghost(-1.);
+                state.set_open(true);
+            }
+            self.popup.start(slint::TimerMode::SingleShot, Duration::from_millis(1500), later(|a| a.hide_popup()));
+        }
+    }
+
     fn popup_changed(&mut self, params: &Value) {
         let moved = params["controls"].as_array().into_iter().flatten().filter_map(|c| Some((c["control"].as_u64()?, c["value"].as_f64().unwrap_or(0.))));
         let mut last = None;

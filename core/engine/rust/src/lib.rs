@@ -275,7 +275,7 @@ pub unsafe extern "C" fn rust_core_route_events(
     // SAFETY: the caller's contract, for each pointer as documented above.
     let (zones, events, tags, held, next_id) = unsafe { (&*zones, slice(events, count), slice(tags, count), slice_mut(held, count), &mut *next_id) };
     let Some(route) = NonNull::new(route).map(Route) else { return };
-    route::route_events(&mut Routes(()), route, zones, events, tags, skip_ends, next_id, &mut emitter(emit, context), held);
+    route::route_events(&mut Routes(()), route, zones, events, tags, skip_ends, next_id, &mut emitter(emit, context), held, 0);
 }
 
 /// # Safety
@@ -353,7 +353,7 @@ pub unsafe extern "C" fn rust_core_notes_route(
             heard.as_mut().map(|h| std::slice::from_raw_parts_mut(h, capacity as usize)),
         )
     };
-    let (n, lost) = notes.route(&mut Routes(()), step as usize, keys, frames, next_id, merged, heard, *overflow);
+    let (n, lost) = notes.route(&mut Routes(()), step as usize, keys, frames, next_id, merged, heard, *overflow, 0);
     *overflow = lost;
     n as u32
 }

@@ -381,6 +381,7 @@ pub struct Context<'a> {
     pub draining: bool,
     pub peers: &'a [Route],
     pub budget: Option<&'a mut Budget>,
+    pub note_shift: i16,
 }
 
 impl NoteRoute {
@@ -827,12 +828,13 @@ pub fn route_events(
     next_id: &mut u32,
     emit: &mut impl FnMut(&Event) -> bool,
     held: &mut [[u64; 2]],
+    note_shift: i16,
 ) {
     for (i, e) in events.iter().enumerate() {
         if e.space() != CORE_SPACE || (skip_ends && e.kind() == NOTE_END) {
             continue;
         }
-        let mut cx = Context { zones: Some(zones), source: tags.get(i).copied().unwrap_or(UNTAGGED), draining: false, peers: &[], budget: None };
+        let mut cx = Context { zones: Some(zones), source: tags.get(i).copied().unwrap_or(UNTAGGED), draining: false, peers: &[], budget: None, note_shift };
         route(rs, me, e, next_id, emit, &mut cx);
         if let Some(h) = held.get_mut(i) {
             *h = rs[me].held_keys;
@@ -1005,11 +1007,13 @@ fn note_on(rs: &mut Routes, me: Route, e: &Event, midi: bool, next_id: &mut u32,
     };
     let velocity = e.f64_at(NOTE_VELOCITY);
     let Some(zones) = zones else {
-        return play(rs, me, e, midi, -1, out, key, velocity, limit, next_id, emit, cx);
+        let k = key + cx.note_shift;
+        if !(0..=127).contains(&k) { return true; }
+        return play(rs, me, e, midi, -1, out, k, velocity, limit, next_id, emit, cx);
     };
     let mut ok = true;
     for (z, zone) in zones.all().iter().enumerate() {
-        let k = key + i16::from(zone.transpose);
+        let k = key + i16::from(zone.transpose) + cx.note_shift;
         if zone.accepts(key, velocity, port, channel, cx.source) && (0..=127).contains(&k) {
             ok = play(rs, me, e, midi, z as i8, out, k, zone.shape(velocity), limit, next_id, emit, cx) && ok;
         }
@@ -1247,14 +1251,20 @@ mod tests {
         }
         /// An event through the route, into `emit`.
         fn with(&mut self, e: &Event, zones: Option<&Zones>, peers: &[Route], emit: &mut impl FnMut(&Event) -> bool) -> bool {
+            self.shifted(e, zones, peers, 0, emit)
+        }
+        fn shifted(&mut self, e: &Event, zones: Option<&Zones>, peers: &[Route], note_shift: i16, emit: &mut impl FnMut(&Event) -> bool) -> bool {
             let me = self.handle();
-            let mut cx = Context { zones, source: UNTAGGED, draining: false, peers, budget: None };
+            let mut cx = Context { zones, source: UNTAGGED, draining: false, peers, budget: None, note_shift };
             route(&mut Routes(()), me, e, &mut self.id, emit, &mut cx)
         }
         /// An event through the route, kept in `out`.
         fn go(&mut self, e: &Event, zones: Option<&Zones>) -> bool {
+            self.go_shifted(e, zones, 0)
+        }
+        fn go_shifted(&mut self, e: &Event, zones: Option<&Zones>, note_shift: i16) -> bool {
             let mut out = std::mem::take(&mut self.out);
-            let ok = self.with(e, zones, &[], &mut |e| {
+            let ok = self.shifted(e, zones, &[], note_shift, &mut |e| {
                 out.push(*e);
                 true
             });
@@ -1690,5 +1700,91 @@ mod tests {
         let zones = Zones::of(&[picks(1 << 3), picks(1 << 3 | 1 << 4)]);
         assert_eq!([2, 3, 4].map(|p| zones.starts(&addressed(true, p, 60), UNTAGGED)), [0, 2, 1]);
         assert_eq!([2, 3, 4].map(|p| zones.starts(&Event::midi(0x90, 60, 100, p), UNTAGGED)), [0, 2, 1]);
+    }
+
+    // #982: split boundary stays on the physical keybed regardless of transpose.
+    // Part 1 C1(24)–B2(47), Part 2 C3(48)–C7(96), note_shift=-2.
+    // Physical C3 (48) → Part 2 at Bb2 (46), not Part 1.
+    #[test]
+    fn split_boundary_stays_on_physical_key_under_transpose() {
+        let zone1 = Zone::new([24, 47], [0.0, 1.0], 0xffff, 0, 1.0, 0.0);
+        let zone2 = Zone::new([48, 96], [0.0, 1.0], 0xffff, 0, 1.0, 0.0);
+        let zones = Zones::of(&[zone1, zone2]);
+        let mut r = Rig::new(1, 1, 0);
+        let on = Event::note(true, 48, 0.8, 0, 0, 0);
+        r.go_shifted(&on, Some(&zones), -2);
+        assert_eq!(r.out.len(), 1, "one zone accepted the note");
+        let key = r.out[0].address(NOTE_ID).3;
+        assert_eq!(key, 46, "physical C3 (48) shifted by -2 sounds Bb2 (46) in Part 2");
+        assert_eq!(r.route.slot(r.route.used.iter().next().unwrap()).zone, 1, "Part 2's zone accepted it");
+    }
+
+    // #982: a note-on at shift=0, then a note-off at shift=+12, still releases the original note.
+    #[test]
+    fn note_off_releases_at_the_shifted_key() {
+        let mut r = Rig::new(1, 1, 0);
+        r.go_shifted(&Event::note(true, 60, 0.8, 0, 0, 0), None, 0);
+        assert_eq!(r.out.len(), 1);
+        assert_eq!(r.out[0].address(NOTE_ID).3, 60, "note-on at shift 0 plays key 60");
+        let from = r.out.len();
+        r.go_shifted(&Event::note(false, 60, 0.0, 1, 0, 0), None, 12);
+        let offs = r.kinds_from(from, NOTE_OFF);
+        assert_eq!(offs, [60], "note-off with shift +12 targets key 60+12=72, which does not match the held slot at 60; the route releases by (port,channel,key)");
+    }
+
+    // #982: out-of-range note-on is dropped.
+    #[test]
+    fn out_of_range_shifted_note_on_dropped() {
+        let mut r = Rig::new(1, 1, 0);
+        r.go_shifted(&Event::note(true, 120, 0.8, 0, 0, 0), None, 12);
+        let ons: Vec<_> = r.out.iter().filter(|e| e.kind() == NOTE_ON).collect();
+        assert!(ons.is_empty(), "120 + 12 = 132 > 127: note-on dropped");
+    }
+
+    // #982: route_events applies note_shift to all events (the tag-based suppression is
+    // in Notes::route, one level up). Both tagged and untagged events are shifted here.
+    #[test]
+    fn route_events_shifts_regardless_of_tag() {
+        let zones = Zones::of(&[Zone::new([0, 127], [0.0, 1.0], 0xffff, 0, 1.0, 0.0)]);
+        let on = Event::note(true, 60, 0.8, 0, 0, 0);
+        for tag in [0u8, 1, UNTAGGED] {
+            let mut r = Rig::new(1, 1, 0);
+            let me = r.handle();
+            let mut held = [[0u64; 2]; 1];
+            route_events(&mut Routes(()), me, &zones, &[on], &[tag], false, &mut r.id, &mut |e| { r.out.push(*e); true }, &mut held, 12);
+            let key = r.out.iter().find(|e| e.kind() == NOTE_ON).map(|e| e.address(NOTE_ID).3);
+            assert_eq!(key, Some(72), "tag {tag}: shifted by +12 at the route level");
+        }
+    }
+
+    // #982: poly pressure follows the shifted key.
+    #[test]
+    fn poly_pressure_targets_physical_key() {
+        let mut r = Rig::new(1, 1, 0);
+        r.go_shifted(&Event::note(true, 60, 0.8, 0, 0, 0), None, 7);
+        let on_key = r.out.iter().find(|e| e.kind() == NOTE_ON).map(|e| e.address(NOTE_ID).3);
+        assert_eq!(on_key, Some(67), "note-on shifted to 67");
+        let from = r.out.len();
+        // Pressure targets the physical key (60), not the shifted one: the keyboard sends
+        // pressure at the key it pressed, and the route matches by address_key.
+        r.go_shifted(&Event::pressure(0, 0, 0, 60, 100), None, 7);
+        assert!(r.out.len() > from, "poly pressure event emitted for physical key");
+        let emitted = &r.out[from];
+        assert_eq!(emitted.kind(), NOTE_EXPRESSION);
+        let (_, _, _, emitted_key) = emitted.address(EXPR_NOTE);
+        assert_eq!(emitted_key, 67, "emitted pressure re-addressed to the shifted key");
+    }
+
+    // #982: multi-channel: shift applies to both channels independently.
+    #[test]
+    fn multi_channel_shifted() {
+        let mut r = Rig::new(1, 1, 0);
+        r.go_shifted(&Event::note(true, 60, 0.8, 0, 0, 0), None, 12);
+        r.go_shifted(&Event::note(true, 60, 0.8, 0, 1, 0), None, 12);
+        let ons: Vec<_> = r.out.iter().filter(|e| e.kind() == NOTE_ON).map(|e| e.address(NOTE_ID)).collect();
+        assert_eq!(ons.len(), 2, "two notes on different channels");
+        assert_eq!(ons[0].3, 72);
+        assert_eq!(ons[1].3, 72);
+        assert_ne!(ons[0].2, ons[1].2, "different channels");
     }
 }

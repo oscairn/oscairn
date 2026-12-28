@@ -161,6 +161,7 @@ pub struct Run {
     after: Vec<f32>,
     keys: Vec<Key>,
     failed: bool, // the last block ended in a panic: the taps let go of what they hold (abandon)
+    pub note_shift: i16,
     held: Positions,     // where each source left its controls: a connection new to the plan starts there
     returned: Positions, // this block's: those of sources gone, where they are now
 }
@@ -404,6 +405,7 @@ impl Run {
             local: vec![0; n],
             after: vec![0.0; waves.len()],
             keys: Vec::with_capacity(MAX_PROCESS_EVENTS),
+            note_shift: 0,
             failed: false,
             held: Positions::new(),
             returned: Positions::new(),
@@ -614,7 +616,7 @@ impl Run {
             if !s.input {
                 continue;
             }
-            route::route_events(rs, s.route, &s.zones, b.events, b.tags.unwrap_or(&[]), false, b.next_id, &mut |_| true, &mut part.keys);
+            route::route_events(rs, s.route, &s.zones, b.events, b.tags.unwrap_or(&[]), false, b.next_id, &mut |_| true, &mut part.keys, 0);
             for (i, e) in b.events.iter().enumerate().filter(|(_, e)| e.space() == CORE_SPACE) {
                 add(&mut part.events, e.time().min(frames - 1), part.keys[i]);
             }
@@ -736,7 +738,7 @@ impl Run {
                     }
                     true
                 };
-                route::route_events(rs, t.route, &t.zones, list, tags, true, b.next_id, &mut emit, &mut []);
+                route::route_events(rs, t.route, &t.zones, list, tags, true, b.next_id, &mut emit, &mut [], 0);
             };
             if t.step < 0 {
                 send(rs, &self.returned.events, &[]);
@@ -888,7 +890,7 @@ impl Run {
         // Routed through its connections, with stolen notes' fade steps among them; a lost release must reset the
         // destination in its own dialect (the core empties its ledgers).
         let heard = if step.heard.is_empty() { None } else { Some(&mut step.heard[..]) };
-        let (n, lost) = notes.route(rs, s, keys, b.frames, b.next_id, &mut step.merged, heard, overflow);
+        let (n, lost) = notes.route(rs, s, keys, b.frames, b.next_id, &mut step.merged, heard, overflow, self.note_shift);
         step.merged_count = n;
         if lost {
             b.drops.fetch_add(total, Relaxed);

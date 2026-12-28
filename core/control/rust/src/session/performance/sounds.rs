@@ -788,6 +788,20 @@ impl Session {
         self.library()?.used(id)
     }
 
+    /// RFC 0048 step 11, the Oscairn-shell standalone: a new Performance of one part, named after the plugin, playing the plugin
+    /// at `path` (`plugin_id` in a file of several) from its init Sound where its package has one, with nothing to undo or save.
+    pub fn new_standalone(&mut self, path: &str, plugin_id: &str) -> Result<u32, String> {
+        self.new_performance(None)?;
+        let node = self.add_block("", path, plugin_id)?.node;
+        let name = self.graph.node(node).map(|n| n.host.descriptor(|d| d.name.to_string_lossy().into_owned())).unwrap_or_default();
+        let part = self.add_part(&name, PartInput::default(), None)?;
+        self.insert_into_part(part, 0, node, Default::default())?;
+        self.commit()?;
+        self.clear_history();
+        self.performance.info.name = name;
+        Ok(part)
+    }
+
     fn open_new(&mut self, root: &Path, document: Value) -> Result<(), String> {
         self.performance.new = Some(document);
         // Fresh: a Sound's folder says nothing of when it was written, so no instance is known to hold its state still.

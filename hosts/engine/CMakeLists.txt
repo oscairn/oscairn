@@ -39,6 +39,8 @@ if(Python3_Interpreter_FOUND)
     engine_shell_test(timing engine_timing.py $<TARGET_FILE:oscairn-engine-timing>)
     engine_shell_test(worker-given-up worker_given_up.py $<TARGET_FILE:oscairn_basic_synth>)
     engine_shell_test(reopen-last reopen_last.py)
+    # RFC 0048 step 11 (#402): --standalone, one part playing Basic Synth, its Sounds saved and opened.
+    engine_shell_test(standalone standalone.py $<TARGET_FILE:oscairn_basic_synth>)
     engine_shell_test(session rust_session.py)
     engine_shell_test(managed managed.py)
     if(CMAKE_SYSTEM_NAME STREQUAL "Linux")

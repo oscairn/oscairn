@@ -43,6 +43,8 @@ Programs built on the core: a file renderer, a live audio/MIDI engine and a desk
   is the app; it starts `oscairn-engine` from beside it, restarts it when it ends, and stops it on quit. The folder holds
   the CMake target that puts them together (the macOS bundle `Oscairn.app`, or a folder), the bundle's `Info.plist.in`, the
   `icons/` the UI embeds and the `desktop-rust-ui` test.
+  With `--standalone PLUGIN` the app is one plugin's standalone ([RFC 0048](../docs/rfcs/0048-plugin-sdk.md) step 11): the
+  engine opens one part playing it, and the window is the DAW editor's thin shell (`engine-shell-standalone`).
 - `android/`: the Android app's Gradle project, a `NativeActivity` that sets `HOME` and the plugin folders
   (`OSCAIRN_NATIVE_LIB_DIR`) before the native side loads; not runnable yet ([Android](../docs/devices/android.md)).
 
@@ -259,7 +261,7 @@ After an engine crash, verify it has stopped before removing its stale endpoint 
 starting a new helper. Reconnecting a UI preserves a running engine's state; restarting
 an engine starts the demo graph afresh; use Performance → Open Performance to restore a
 [saved folder](../docs/performance-format.md). An engine not `--managed` opens the Performance last open as it starts,
-unless `--startup-performance` or `--play`. A silent live-device
+unless `--startup-performance`, `--play` or `--standalone` (which opens one part playing that plugin). A silent live-device
 smoke test on macOS now verifies the actual KICK UI can be killed and reopened while
 the same engine keeps processing; an audible listening check remains separate.
 

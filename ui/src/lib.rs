@@ -143,10 +143,16 @@ pub fn run() -> Result<(), slint::PlatformError> {
     }
     #[cfg(target_os = "linux")]
     apps::host::join_shell_cgroup();
-    let profile = Profile::load(arg("--profile").or_else(|| std::env::var("OSCAIRN_PROFILE").ok()).as_deref()).unwrap_or_else(|e| {
+    let mut profile = Profile::load(arg("--profile").or_else(|| std::env::var("OSCAIRN_PROFILE").ok()).as_deref()).unwrap_or_else(|e| {
         eprintln!("oscairn-ui: {e}");
         std::process::exit(2)
     });
+    // RFC 0048 step 11, the Oscairn-shell standalone: the engine opens one part playing that plugin, and this program is the
+    // DAW editor's thin shell around it (no Home, Setlist, Recorder or Settings), in one window.
+    let standalone = arg("--standalone").is_some();
+    if standalone {
+        standalone_profile(&mut profile);
+    }
     // Before any setting is read.
     if let (Some(data), Some(config)) = (settings::data_dir(), settings::config_dir()) {
         settings::reset_if_asked(&data, &config);
@@ -234,10 +240,13 @@ pub fn run() -> Result<(), slint::PlatformError> {
         }
     };
     logs::beside(&socket);
-    if !args.iter().any(|a| a == "--single-window") {
+    if !standalone && !args.iter().any(|a| a == "--single-window") {
         windows::set_up(socket.clone(), &profile, &ui);
     }
     shell::start(0, &ui, socket, &profile, post).map_err(|e| slint::PlatformError::Other(e.to_string()))?;
+    if standalone {
+        shell::go_in(0, shell::Screen::Play); // the embedded shell's root, as embed.rs opens it
+    }
     #[cfg(unix)]
     if let Some(socket) = compositor {
         shell::attach_compositor(socket, profile.frame_rate()).map_err(|e| slint::PlatformError::Other(e.to_string()))?;
@@ -253,6 +262,12 @@ pub fn run() -> Result<(), slint::PlatformError> {
     // Quit, after its question: the engine this program started ends with it.
     drop(engine);
     result
+}
+
+/// The standalone's apps: the Performance with its one part, its Sounds, and the Library to open and import them from.
+fn standalone_profile(profile: &mut Profile) {
+    profile.apps = ["oscairn.performance", "oscairn.library"].map(String::from).to_vec();
+    profile.embedded = true;
 }
 
 /// `--no-window`: the desktop app's engine supervision alone, for the tests (hosts/standalone/tests/desktop_rust_ui.py).

@@ -19,13 +19,15 @@ export component Adsr inherits OscairnWidget {
     callback end(int);
     property <length> seg: root.width / 4;
     property <length> margin: 12px;
-    property <length> span: root.seg - 2 * root.margin;
+    property <length> span: max(1px, root.seg - 2 * root.margin);
     property <length> top: Theme.pad;
     property <length> bottom: root.height - Theme.pad;
+    property <length> travel: max(1px, root.bottom - root.top);
+    property <float> drag-start: 0;
     property <length> ax: root.margin + root.values[0] * root.span;
     property <length> dx: root.seg + root.margin + root.values[1] * root.span;
     property <length> sx: 2 * root.seg + root.seg / 2;
-    property <length> sy: root.bottom - root.values[2] * (root.bottom - root.top);
+    property <length> sy: root.bottom - root.values[2] * root.travel;
     property <length> rx: 3 * root.seg + root.margin + root.values[3] * root.span;
     Rectangle { background: Theme.surface; border-radius: Theme.radius; }
     Path {
@@ -41,15 +43,16 @@ export component Adsr inherits OscairnWidget {
         LineTo { x: root.rx / 1px; y: root.bottom / 1px; }
     }
     for p[i] in [{ x: root.ax, y: root.top }, { x: root.dx, y: root.sy }, { x: root.sx, y: root.sy }, { x: root.rx, y: root.bottom }]: Rectangle {
-        x: p.x - 6px;
-        y: p.y - 6px;
-        width: 12px;
-        height: 12px;
-        border-radius: 6px;
+        x: p.x - self.width / 2;
+        y: p.y - self.height / 2;
+        width: i == root.focused ? 14px : 12px;
+        height: i == root.focused ? 14px : 12px;
+        border-radius: self.width / 2;
         background: i == root.focused ? Theme.accent : Theme.muted;
         TouchArea {
             pointer-event(e) => {
                 if (e.kind == PointerEventKind.down) {
+                    root.drag-start = root.values[i];
                     root.select(i);
                     root.begin(i);
                 } else if (e.kind == PointerEventKind.up || e.kind == PointerEventKind.cancel) {
@@ -57,7 +60,11 @@ export component Adsr inherits OscairnWidget {
                 }
             }
             moved => {
-                root.set(i, max(0, min(1, root.values[i] + (self.mouse-x - self.pressed-x) / root.span)));
+                if (i == 2) {
+                    root.set(i, max(0, min(1, root.drag-start - (self.mouse-y - self.pressed-y) / root.travel)));
+                } else {
+                    root.set(i, max(0, min(1, root.drag-start + (self.mouse-x - self.pressed-x) / root.span)));
+                }
             }
         }
     }

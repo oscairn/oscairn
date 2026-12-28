@@ -1734,21 +1734,26 @@ impl Drawn<'_> {
                         self.push(&mut out.items, item)?;
                     }
                     // A vocabulary view with a place: the host's own widget, its parameters as the fallback.
+                    // Resolve exactly [attack, decay, sustain, release] by field; if any is missing or ambiguous, plain items only.
                     if name == "adsr" {
                         if let Some(at) = at {
-                            out.widgets.push(Widget {
-                                source: format!("{VOCABULARY_PREFIX}adsr"),
-                                component: "Adsr".to_owned(),
-                                api: 1,
-                                params: family,
-                                knobs: vec![],
-                                selection: None,
-                                data: vec![],
-                                place: at,
-                                items: items_start..out.items.len(),
-                                labels: labels_start..out.labels.len(),
-                                tab: None,
-                            });
+                            let find = |field: &str| family.iter().filter(|&&i| ps[i].field == field).copied().collect::<Vec<_>>();
+                            let (a, d, s, r) = (find("attack"), find("decay"), find("sustain"), find("release"));
+                            if a.len() == 1 && d.len() == 1 && s.len() == 1 && r.len() == 1 {
+                                out.widgets.push(Widget {
+                                    source: format!("{VOCABULARY_PREFIX}adsr"),
+                                    component: "Adsr".to_owned(),
+                                    api: 1,
+                                    params: vec![a[0], d[0], s[0], r[0]],
+                                    knobs: vec![],
+                                    selection: None,
+                                    data: vec![],
+                                    place: at,
+                                    items: items_start..out.items.len(),
+                                    labels: labels_start..out.labels.len(),
+                                    tab: None,
+                                });
+                            }
                         }
                     }
                 }
@@ -1911,5 +1916,50 @@ mod tests {
         let l = read(layout.as_bytes(), "t.json", &ps).unwrap();
         assert_eq!(l.pages[0].items.len(), 1, "only the knob");
         assert_eq!(l.pages[0].widgets.len(), 0);
+    }
+
+    #[test]
+    fn adsr_view_reordered_params_binds_in_adsr_order() {
+        let ps: Vec<Param> = ["release", "sustain", "decay", "attack"]
+            .iter()
+            .enumerate()
+            .map(|(k, &f)| Param { id: 10 + k as u32, name: f.into(), module: "Env".into(), field: f.into(), index: 0, view: 1, ..Param::default() })
+            .collect();
+        let layout = r#"{"format":"oscairn.layout","version":2,"screen":{"mode":"full","min":{"width":100,"height":50}},
+            "pages":[{"id":"e","elements":[{"element":"view","name":"adsr","place":{"x":0,"y":0,"w":4,"h":2}}]}]}"#;
+        let l = read(layout.as_bytes(), "t.json", &ps).unwrap();
+        assert_eq!(l.pages[0].widgets.len(), 1, "one widget");
+        let w = &l.pages[0].widgets[0];
+        assert_eq!(ps[w.params[0]].field, "attack");
+        assert_eq!(ps[w.params[1]].field, "decay");
+        assert_eq!(ps[w.params[2]].field, "sustain");
+        assert_eq!(ps[w.params[3]].field, "release");
+    }
+
+    #[test]
+    fn adsr_view_with_extra_hold_delay_binds_only_adsr() {
+        let mut ps = envelope_params();
+        ps.push(Param { id: 20, name: "hold".into(), module: "Env".into(), field: "hold".into(), index: 0, view: 1, ..Param::default() });
+        ps.push(Param { id: 21, name: "delay".into(), module: "Env".into(), field: "delay".into(), index: 0, view: 1, ..Param::default() });
+        let layout = r#"{"format":"oscairn.layout","version":2,"screen":{"mode":"full","min":{"width":100,"height":50}},
+            "pages":[{"id":"e","elements":[{"element":"view","name":"adsr","place":{"x":0,"y":0,"w":4,"h":2}}]}]}"#;
+        let l = read(layout.as_bytes(), "t.json", &ps).unwrap();
+        assert_eq!(l.pages[0].items.len(), 6, "all six envelope params as fallback items");
+        assert_eq!(l.pages[0].widgets.len(), 1, "one widget");
+        assert_eq!(l.pages[0].widgets[0].params.len(), 4, "only the four ADSR fields bound");
+    }
+
+    #[test]
+    fn adsr_view_ar_only_creates_items_no_widget() {
+        let ps: Vec<Param> = ["attack", "release"]
+            .iter()
+            .enumerate()
+            .map(|(k, &f)| Param { id: 10 + k as u32, name: f.into(), module: "Env".into(), field: f.into(), index: 0, view: 1, ..Param::default() })
+            .collect();
+        let layout = r#"{"format":"oscairn.layout","version":2,"screen":{"mode":"full","min":{"width":100,"height":50}},
+            "pages":[{"id":"e","elements":[{"element":"view","name":"adsr","place":{"x":0,"y":0,"w":4,"h":2}}]}]}"#;
+        let l = read(layout.as_bytes(), "t.json", &ps).unwrap();
+        assert_eq!(l.pages[0].items.len(), 2, "attack and release as items");
+        assert_eq!(l.pages[0].widgets.len(), 0, "no widget without all four ADSR fields");
     }
 }

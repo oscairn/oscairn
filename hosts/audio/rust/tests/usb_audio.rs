@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // The computer's USB audio (#438) through AudioEngine on null devices: straight to the main outputs, through the graph while a
-// Performance routes it, and straight again after; its input gone and back; and a callback that allocates nothing. And the
-// other way (#435): what the device plays, to the computer.
+// Performance routes it, and straight again after; its input gone and back; a file naming a port there is not, or none; and a
+// callback that allocates nothing. And the other way (#435): what the device plays, to the computer.
 #![cfg(feature = "usb-gadget")]
 
 use oscairn_audio_host::audio_host::{AudioEngine, Backend};
@@ -312,5 +312,56 @@ fn the_output_to_the_computer_opens_when_it_comes_and_again_when_it_comes_back()
 fn a_device_that_sends_nothing_says_so() -> Result<(), String> {
     let mut rig = Rig::new("none", vec![device(GADGET)])?;
     assert!(rig.request("settings.usbOutput", "{}").contains(r#""available":false"#));
+    Ok(())
+}
+
+#[test]
+fn a_file_naming_an_input_port_there_is_not_leaves_the_direct_path_and_a_broken_one_is_refused() -> Result<(), String> {
+    let mut rig = Rig::new("none", vec![device(GADGET)])?;
+    let saved = rig.home.join("voice").to_string_lossy().into_owned();
+    let part = rig.engine.with_session(|s| -> Result<u32, String> {
+        let part = s.add_part("Voice", PartInput { kind: InputKind::Audio, port: USB_PORT, ..PartInput::default() }, None)?;
+        s.commit()?;
+        Ok(part)
+    })?;
+    // At half its level, so the part's route and the direct path differ.
+    rig.request("parts.level", &format!(r#"{{"part":{part},"level":0.5,"mute":false}}"#));
+    rig.engine.with_session(|s| s.save_performance(&saved))?;
+    let file = std::path::Path::new(&saved).join("performance.json");
+    let good = std::fs::read_to_string(&file).map_err(|e| e.to_string())?;
+    let (part_port, wire_port) = (r#""kind":"audio","port":1"#, r#""fromPort":1"#);
+    assert!(good.contains(part_port) && good.contains(wire_port), "{good}");
+    let with = |port: &str, part: bool| {
+        let wire = good.replace(wire_port, &format!(r#""fromPort":{port}"#));
+        if part {
+            wire.replace(part_port, &format!(r#""kind":"audio","port":{port}"#))
+        } else {
+            wire
+        }
+    };
+    let mut load = |text: String| {
+        std::fs::write(&file, text).map_err(|e| e.to_string())?;
+        let loaded = rig.engine.with_session(|s| s.load_performance(&saved, true));
+        rig.render(50);
+        Ok::<_, String>((loaded, rig.render(20)))
+    };
+    // A port this layout lacks, in the part and its wire or the wire alone, opens and routes nothing: the computer plays directly.
+    for port in ["2", "99", "4294967295"] {
+        for part in [true, false] {
+            let (loaded, out) = load(with(port, part))?;
+            loaded?;
+            is(&out, 1.0, &format!("{port}, the part's too: {part}"));
+        }
+    }
+    // One that is no port is refused, and the Performance playing, which routes it, plays on.
+    let (loaded, out) = load(good.clone())?;
+    loaded?;
+    is(&out, 0.5, "the file as saved");
+    for port in ["4294967296", "-1", "1.5", "\"x\"", "null"] {
+        let (loaded, out) = load(with(port, true))?;
+        assert!(loaded.is_err(), "{port} refused");
+        is(&out, 0.5, port);
+    }
+    assert_eq!(CALLS.get(), 0, "allocations and frees in the callback");
     Ok(())
 }

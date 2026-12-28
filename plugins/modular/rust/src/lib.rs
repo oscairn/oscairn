@@ -208,6 +208,7 @@ impl Plugin for Modular {
         features: &[CLAP_PLUGIN_FEATURE_INSTRUMENT, CLAP_PLUGIN_FEATURE_SYNTHESIZER, CLAP_PLUGIN_FEATURE_STEREO],
     };
     const PARAMS: &'static [Param] = PARAMS;
+    const DYNAMIC_PARAM_INFO: bool = false;
     const AUDIO_OUTPUTS: &'static [AudioPort] = &[AudioPort { name: "Output", channels: 2 }];
     const NOTE_INPUTS: &'static [NotePort] = &[NotePort::CLAP_AND_MIDI];
 

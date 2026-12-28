@@ -934,10 +934,11 @@ fn invoke(session: &mut Session, client: &mut JsonRpc, relay: Option<&mut (dyn A
             let play = session.play_view();
             let view = if play.view.is_empty() { "null".to_owned() } else { json::quote(&play.view) };
             let labels: Vec<String> = play.labels.iter().map(|(control, label)| format!("{}:{}", json::quote(control), json::quote(label))).collect();
-            Ok(format!(r#"{{"view":{view},"labels":{{{}}}}}"#, labels.join(",")))
+            let pages: Vec<String> = play.pages.iter().map(|(node, page)| format!(r#"{{"node":{node},"page":{}}}"#, json::quote(page))).collect();
+            Ok(format!(r#"{{"view":{view},"labels":{{{}}},"pages":[{}]}}"#, labels.join(","), pages.join(",")))
         }
         "play.set" => {
-            fields(p, &["view", "control", "label"])?;
+            fields(p, &["view", "control", "label", "pages"])?;
             if p.member("control").is_some() != p.member("label").is_some() {
                 return Err(invalid("control and label go together"));
             }
@@ -950,12 +951,31 @@ fn invoke(session: &mut Session, client: &mut JsonRpc, relay: Option<&mut (dyn A
                     _ => return Err(invalid("a Play view is mixer, controls or both")),
                 },
             };
+            let pages = match p.member("pages") {
+                None => None,
+                pages => Some(
+                    array(pages, 16, 0)?
+                        .iter()
+                        .map(|e| {
+                            fields(e, &["node", "page"])?;
+                            Ok((node(session, e.member("node"))?, string(e.member("page"))?.to_owned()))
+                        })
+                        .collect::<Result<Vec<_>>>()?,
+                ),
+            };
+            // Checked before anything is set: a refused request changes nothing.
+            if let Some(pages) = &pages {
+                session.check_play_pages(pages).map_err(|e| invalid(&e))?;
+            }
             if p.member("control").is_some() {
                 let (control, label) = (string(p.member("control"))?, string(p.member("label"))?);
                 session.set_play_label(control, label).map_err(|e| invalid(&e))?;
             }
             if let Some(view) = view {
                 session.set_play_view(view).map_err(|e| invalid(&e))?;
+            }
+            if let Some(pages) = pages {
+                session.set_play_pages(pages).map_err(|e| invalid(&e))?;
             }
             Ok(r#"{"accepted":true}"#.to_owned())
         }
@@ -3224,6 +3244,30 @@ mod tests {
         let map = format!(r#"{{"bank":0,"banks":[{}]}}"#, [bank.as_str(); 8].join(","));
         let answer = call(&mut JsonRpc::new(), &format!(r#"{{"jsonrpc":"2.0","id":1,"method":"pads.set","params":{{"map":{map}}}}}"#)).unwrap_or_default();
         assert!(answer.contains(r#""message":"Invalid pad map""#), "{answer}");
+    }
+
+    /// #513: play.set's pages are each of a plugin in the Performance, and a refused list changes nothing else.
+    #[test]
+    fn play_pages_name_plugins_here_and_a_refusal_sets_nothing() {
+        let (mut rpc, mut session) = (JsonRpc::new(), Session::new(48000.0, 512).unwrap());
+        let mut call = |params: &str| rpc.dispatch(&mut session, format!(r#"{{"jsonrpc":"2.0","id":1,"method":"play.{params}}}"#).as_bytes()).unwrap_or_default();
+        assert!(call("get\"").contains(r#""pages":[]"#));
+        for refused in [r#"{"view":"controls","pages":[{"node":7,"page":"Main"}]}"#, r#"{"view":"controls","pages":[{"node":7}]}"#, r#"{"view":"controls","pages":{}}"#] {
+            let answer = call(&format!(r#"set","params":{refused}"#));
+            assert!(answer.contains("error"), "{refused}: {answer}");
+        }
+        assert!(call("get\"").contains(r#""view":null"#), "nothing was set");
+        assert!(call(r#"set","params":{"pages":[]}"#).contains("accepted"));
+        // A list that reads but is refused (a page twice, of a plugin here) sets no view either.
+        let Some(plugin) = std::env::var("OSCAIRN_TEST_MEMORY").ok().filter(|p| !p.is_empty()) else { return };
+        let node = session.add("memory", &plugin, "org.kick.test.memory").unwrap();
+        session.commit().unwrap();
+        let mut call = |params: &str| rpc.dispatch(&mut session, format!(r#"{{"jsonrpc":"2.0","id":1,"method":"play.{params}}}"#).as_bytes()).unwrap_or_default();
+        let twice = format!(r#"set","params":{{"view":"controls","pages":[{{"node":{node},"page":"A"}},{{"node":{node},"page":"A"}}]}}"#);
+        assert!(call(&twice).contains("a page is shown once"));
+        assert!(call("get\"").contains(r#""view":null"#), "nothing was set");
+        assert!(call(r#"set","params":{"pages":[{"node":"memory","page":"A"}]}"#).contains("accepted"), "a node by its name too");
+        assert!(call("get\"").contains(&format!(r#""pages":[{{"node":{node},"page":"A"}}]"#)));
     }
 
     /// Whatever one client names and adds, a graph's reply fits the queue its connection ends past.

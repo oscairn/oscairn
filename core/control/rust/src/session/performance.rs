@@ -1324,6 +1324,16 @@ impl Session {
         if !labels.is_empty() {
             play.push(format!(r#""labels":{{{}}}"#, labels.join(",")));
         }
+        // By node key, while the plugin is here.
+        let mut pages = Vec::new();
+        for (node, page) in &self.play_view().pages {
+            if let Some(k) = keys.get(node) {
+                pages.push(format!(r#"{{"node":{},"page":{}}}"#, quote(k)?, quote(page)?));
+            }
+        }
+        if !pages.is_empty() {
+            play.push(format!(r#""pages":[{}]"#, pages.join(",")));
+        }
         let play = if play.is_empty() { String::new() } else { format!(r#","play":{{{}}}"#, play.join(",")) };
         let (master_level, master_pan) = self.master();
         let dependencies = item_dependencies_json(item_dependencies)?;

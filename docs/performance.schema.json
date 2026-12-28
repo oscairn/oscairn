@@ -525,6 +525,26 @@
             "minLength": 1,
             "maxLength": 64
           }
+        },
+        "pages": {
+          "type": "array",
+          "description": "Its plugins' pages Play offers besides its views, in order, each once: a node key and the page's name in that plugin's layout",
+          "maxItems": 16,
+          "items": {
+            "type": "object",
+            "properties": {
+              "node": {
+                "type": "string"
+              },
+              "page": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 64
+              }
+            },
+            "required": ["node", "page"],
+            "additionalProperties": false
+          }
         }
       },
       "additionalProperties": false

@@ -32,6 +32,8 @@ pub struct Panel {
     /// The Performance's choice; None: it says nothing.
     chosen: Option<View>,
     labels: BTreeMap<String, String>,
+    /// Its plugins' pages Play offers too, in order: a node and the page's name.
+    pub pages: Vec<(u64, String)>,
     pub cells: Vec<Cell>,
     pub cursor: Cursor,
     /// The view over the rows of cells, as Home's over its tiles.
@@ -59,6 +61,11 @@ impl Panel {
     pub fn read(&mut self, r: &Value) {
         self.chosen = View::ALL.iter().find(|v| r["view"] == v.1).map(|v| v.0);
         self.labels = r["labels"].as_object().into_iter().flatten().filter_map(|(c, l)| Some((c.clone(), l.as_str()?.to_string()))).collect();
+        self.read_pages(r);
+    }
+
+    pub fn read_pages(&mut self, r: &Value) {
+        self.pages = r["pages"].as_array().into_iter().flatten().filter_map(|p| Some((p["node"].as_u64()?, p["page"].as_str()?.to_string()))).collect();
     }
 
     /// The Performance's assignments: a cell for each control among them, in the order the device's profile has its groups

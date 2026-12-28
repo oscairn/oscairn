@@ -35,6 +35,7 @@ Checked when built and tested; the sections below say how.
   - [x] values pushed to clients (`controls.changed`), so the UI and devices follow without reading the graph ([status](#latency-status))
   - [x] faders and mutes edited on screen shown at once and sent without waiting ([status](#screen-edits-status))
   - [x] Play shows the controls the Performance assigns, beside the strips or in their place, with labels and a view it keeps ([rust-ui.md](../rust-ui.md#play), #513)
+  - [x] Play's view menu offers the plugin pages the Performance chooses, in its order; a plugin's page puts itself on or takes itself off ([rust-ui.md](../rust-ui.md#play), #513)
   - [x] control targets on a part's send levels, as on its level ([status](#step-6-status))
   - [x] overrides that play a send, a plugin's bypass or the transport, chosen from a control's menu, by Learn or from a plugin's page; those this device lacks a control for listed; brought by an import ([status](#step-6-status))
 - [x] 7. Groups, pedal view, move, copy and share ([status](#step-7-status)) (#65)

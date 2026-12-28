@@ -15,6 +15,9 @@ struct Stage {
     assignments: serde_json::Value,
     view: serde_json::Value,
     labels: serde_json::Value,
+    pages: serde_json::Value,
+    /// The organ's parameters in two modules, so its page has two pages: Lower (1 to 4) and Upper.
+    modules: bool,
     refuse: bool,
     asked: Vec<(String, serde_json::Value)>,
     totals: BTreeMap<&'static str, i64>,
@@ -50,7 +53,7 @@ impl Stage {
         f.engine.answer(); // session.hello
         f.pump();
         let totals = ["move:0", "move:1", "move:2", "move", "confirm", "cancel"].into_iter().map(|r| (r, 0)).collect();
-        let mut s = Stage { f, graph, assignments, view: json!(null), labels: json!({}), refuse: false, asked: vec![], totals };
+        let mut s = Stage { f, graph, assignments, view: json!(null), labels: json!({}), pages: json!([]), modules: false, refuse: false, asked: vec![], totals };
         s.settle();
         s.f.navigation(json!(s.totals)); // a baseline
         s
@@ -69,16 +72,19 @@ impl Stage {
                 "record.get" => json!({"recording": 0, "retro": {"seconds": 30}, "takes": []}),
                 "parts.meters" => json!({"meters": []}),
                 "assignments.get" => json!({"assignments": self.assignments}),
-                "params.list" => json!({"parameters": BARS.iter().enumerate().map(|(i, n)| json!({"id": i + 1, "name": n, "module": "", "minimum": 0.0, "maximum": 8.0, "defaultValue": 0.0, "stepped": false, "flags": 0})).collect::<Vec<_>>()}),
+                "params.list" => json!({"parameters": BARS.iter().enumerate().map(|(i, n)| json!({"id": i + 1, "name": n, "module": if !self.modules { "" } else if i < 4 { "Lower" } else { "Upper" }, "minimum": 0.0, "maximum": 8.0, "defaultValue": 0.0, "stepped": false, "flags": 0})).collect::<Vec<_>>()}),
                 "params.get" => json!({"values": p["values"].as_array().unwrap().iter().map(|v| json!({"node": v["node"], "param": v["param"], "value": 4.0})).collect::<Vec<_>>()}),
                 "params.text" => json!({"text": format!("{} of 8", p["value"])}),
-                "play.get" => json!({"view": self.view, "labels": self.labels}),
+                "play.get" => json!({"view": self.view, "labels": self.labels, "pages": self.pages}),
                 "play.set" if !self.refuse => {
                     if let Some(v) = p.get("view") {
                         self.view = v.clone();
                     }
                     if let Some(c) = p["control"].as_str() {
                         self.labels[c] = p["label"].clone();
+                    }
+                    if let Some(pages) = p.get("pages") {
+                        self.pages = pages.clone();
                     }
                     json!({"accepted": true})
                 }
@@ -541,4 +547,33 @@ fn the_panel_follows_the_real_engine() {
     until("the label undone", (1, vec!["Keys level".into()]));
     ui.global::<Bar>().invoke_action(undo());
     until("the view undone", (2, vec!["Keys level".into()]));
+}
+
+// The plugin pages a Performance offers on Play (#513): listed in Play view after the three views, each opening its
+// plugin's page in Part Edit at that page; the page's "On Play" takes it off the list and puts it back, by the dial and
+// the press alone, on the list read afresh.
+#[test]
+fn play_view_offers_the_performances_plugin_pages_and_a_page_puts_itself_on() {
+    let mut s = Stage::new("play-pages", None, json!([plays("fader:1", parameter(1))]));
+    s.modules = true;
+    s.pages = json!([{"node": 1, "page": "Upper"}, {"node": 99, "page": "Gone"}]);
+    s.open();
+    s.more(&["Play view", "Upper · Rhodes"]);
+    let ui = s.f.screen.ui.clone_strong();
+    let grid = ui.global::<crate::GridState>();
+    let pages: Vec<String> = grid.get_pages().iter().map(|p| p.to_string()).collect();
+    assert_eq!((pages, grid.get_page()), (vec!["Lower".to_string(), "Upper".to_string()], 1), "the page by its name, not the first");
+    assert_eq!(s.f.screen.ui.get_screen(), shell::Screen::Params as i32, "Part Edit on Rhodes");
+    let on_play = |ui: &Shell| ui.global::<Bar>().get_actions().iter().find(|a| a.label == "On Play").map(|a| a.on);
+    assert_eq!(on_play(&ui), Some(true));
+    let press = |s: &mut Stage| s.more(&["On Play"]);
+    // Off: what the engine has now is what is changed, its page of no plugin here kept.
+    s.pages = json!([{"node": 4, "page": "Main"}, {"node": 1, "page": "Upper"}, {"node": 99, "page": "Gone"}]);
+    press(&mut s);
+    assert_eq!(s.last("play.set"), json!({"pages": [{"node": 4, "page": "Main"}, {"node": 99, "page": "Gone"}]}));
+    assert_eq!(on_play(&ui), Some(false));
+    press(&mut s);
+    assert_eq!(s.last("play.set"), json!({"pages": [{"node": 4, "page": "Main"}, {"node": 99, "page": "Gone"}, {"node": 1, "page": "Upper"}]}), "on again, at the end");
+    assert_eq!(on_play(&ui), Some(true));
+    png(&s.f.screen, "play-pages-on-play");
 }

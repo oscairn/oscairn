@@ -3450,7 +3450,7 @@ impl Session {
             }
         }
         if let Some(play) = d.member("play") {
-            fields(play, &["view", "labels"])?;
+            fields(play, &["view", "labels", "pages"])?;
             if play.member("view").is_some() {
                 out.play.set_view(Some(text(play.member("view"))?).filter(|v| !v.is_empty()).ok_or_else(|| bad("play.view is mixer, controls or both"))?).map_err(|_| bad("play.view is mixer, controls or both"))?;
             }
@@ -3462,6 +3462,14 @@ impl Session {
                         return Err(bad("play.labels names up to 256 controls once each, in up to 64 bytes"));
                     }
                 }
+            }
+            if let Some(pages) = play.member("pages") {
+                let mut list = Vec::new();
+                for e in array(pages, 16)? {
+                    fields(e, &["node", "page"])?;
+                    list.push((node(field(e, "node")?)?, text(Some(field(e, "page")?))?.to_owned()));
+                }
+                out.play.set_pages(list).map_err(|_| bad("play.pages holds up to 16 pages once each, named in 1 to 64 bytes"))?;
             }
         }
         let mut mappings = BTreeSet::new();
@@ -4801,6 +4809,61 @@ mod tests {
         assert!(error.contains("costliest part"), "{error}");
         assert!(error.contains("80%"), "{error}");
         Ok(())
+    }
+
+    // #513: the plugin pages Play shows are saved by node key, in their order, and come back on the plugin's new node.
+    #[test]
+    fn play_pages_are_saved_by_node_key_and_load_on_the_new_node() -> Result<(), String> {
+        let Some(plugin) = std::env::var("OSCAIRN_TEST_MEMORY").ok().filter(|p| !p.is_empty()) else {
+            return Ok(());
+        };
+        let folder = TemporaryDirectory::new().unwrap();
+        let saved = folder.path.join("saved");
+        let mut session = Session::new(48000.0, 256)?;
+        let node = session.add("memory", &plugin, "org.kick.test.memory")?;
+        session.commit()?;
+        assert!(session.set_play_pages(vec![(node + 100, "Drawbars".into())]).is_err(), "a page of no plugin here");
+        session.set_play_pages(vec![(node, "Drawbars".into()), (node, "Main".into())])?;
+        session.save_performance(&saved.to_string_lossy())?;
+        let text = std::fs::read_to_string(saved.join("performance.json")).map_err(|e| e.to_string())?;
+        assert!(text.contains(r#""pages":[{"node":"node-1","page":"Drawbars"},{"node":"node-1","page":"Main"}]"#), "{text}");
+        let mut loader = Session::new(48000.0, 256)?;
+        loader.add("other", &plugin, "org.kick.test.memory")?; // the loaded node's ID is not the saved one's
+        loader.commit()?;
+        loader.load_performance(&saved.to_string_lossy(), true)?;
+        let loaded = loader.node_id("memory").ok_or("no loaded node")?;
+        assert_eq!(loader.play_view().pages, [(loaded, "Drawbars".to_string()), (loaded, "Main".to_string())]);
+        // A hostile list is refused whole: a page twice, an empty or control-character name, a member too many or missing.
+        let good = r#""pages":[{"node":"node-1","page":"Drawbars"},{"node":"node-1","page":"Main"}]"#;
+        for bad in [
+            r#""pages":[{"node":"node-1","page":"Main"},{"node":"node-1","page":"Main"}]"#,
+            r#""pages":[{"node":"node-1","page":""}]"#,
+            r#""pages":[{"node":"node-1","page":"\u0007"}]"#,
+            r#""pages":[{"node":"node-1","page":"Main","more":1}]"#,
+            r#""pages":[{"node":"node-1"}]"#,
+            r#""pages":[{"node":"node-2","page":"Main"}]"#,
+        ] {
+            std::fs::write(saved.join("performance.json"), text.replace(good, bad)).map_err(|e| e.to_string())?;
+            assert!(Session::new(48000.0, 256)?.load_performance(&saved.to_string_lossy(), true).is_err(), "{bad}");
+        }
+        Ok(())
+    }
+
+    // Without a plugin: a key of none, a list too long, no list (the rest is in the test above, with one).
+    #[test]
+    fn hostile_play_pages_are_refused() {
+        let folder = TemporaryDirectory::new().unwrap();
+        let empty = EMPTY.replace(r#"{"bank":0,"banks":[[],[],[],[],[],[],[],[]]}"#, &pads());
+        let page = r#"{"node":"x","page":"P"}"#;
+        for pages in [r#"[{"node":"x","page":"P"}]"#.to_string(), format!("[{}]", vec![page; 17].join(",")), r#"{}"#.into()] {
+            let document = empty.replace(r#","lock":"#, &format!(r#","play":{{"pages":{pages}}},"lock":"#));
+            std::fs::write(folder.path.join("performance.json"), &document).unwrap();
+            let mut session = Session::new(48000.0, 256).unwrap();
+            assert!(session.load_performance(&folder.path.to_string_lossy(), false).is_err(), "{pages}");
+        }
+        let document = empty.replace(r#","lock":"#, r#","play":{"pages":[]},"lock":"#);
+        std::fs::write(folder.path.join("performance.json"), &document).unwrap();
+        Session::new(48000.0, 256).unwrap().load_performance(&folder.path.to_string_lossy(), false).unwrap();
     }
 
     // engine.timing's last-open report (performance.cpp:1211-1232): a real read must not leave it at its default.

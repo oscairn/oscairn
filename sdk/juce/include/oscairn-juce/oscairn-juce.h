@@ -210,7 +210,8 @@ inline bool CLAP_ABI param_hint(const clap_plugin_t* plugin, clap_id id, oscairn
 inline bool CLAP_ABI seconds(const clap_plugin_t* plugin, clap_id id, double value, double* out)
 {
     return out && std::isfinite(value) && with(plugin, id, [&](const Param& p) {
-               if (p.scale <= 0 || !p.ranged || !(p.max > p.min))
+               if (p.scale <= 0 || !p.ranged || !std::isfinite(p.min) || !std::isfinite(p.max)
+                   || !(p.max > p.min) || !std::isfinite(p.max - p.min))
                    return false;
                value = std::clamp(value, p.min, p.max);
                // The CLAP value is the plain one where the wrapper reports JUCE's range, else JUCE's normalized one.
@@ -233,24 +234,33 @@ inline void forget(const clap_plugin_t* plugin)
 
 inline const void* CLAP_ABI plugin_get_extension(const clap_plugin_t* plugin, const char* id)
 {
+    if (!plugin)
+        return nullptr;
     // Draft 3's hint is shorter than ours: a draft 3 host is left without hints.
     if (id && (!std::strcmp(id, OSCAIRN_EXT_UI) || !std::strcmp(id, OSCAIRN_EXT_UI_DRAFT_5)
                || !std::strcmp(id, OSCAIRN_EXT_UI_DRAFT_4)))
         return &ui;
-    return get_extension.load()(plugin, id);
+    auto fn = get_extension.load();
+    return fn ? fn(plugin, id) : nullptr;
 }
 
 // The host asks for hints at every activation: read them again then.
 inline bool CLAP_ABI plugin_activate(const clap_plugin_t* plugin, double rate, uint32_t min, uint32_t max)
 {
+    if (!plugin)
+        return false;
     forget(plugin);
-    return activate.load()(plugin, rate, min, max);
+    auto fn = activate.load();
+    return fn ? fn(plugin, rate, min, max) : false;
 }
 
 inline void CLAP_ABI plugin_destroy(const clap_plugin_t* plugin)
 {
+    if (!plugin)
+        return;
     forget(plugin);
-    destroy.load()(plugin);
+    if (auto fn = destroy.load())
+        fn(plugin);
 }
 
 template <class T> bool take(std::atomic<T>& slot, T f)

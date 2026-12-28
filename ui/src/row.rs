@@ -557,7 +557,10 @@ impl Row {
             }
             Target::Control(_) => (v, percent(v)),
             Target::PartLevel(_) | Target::SendLevel { .. } => (v, db(v)),
-            Target::PartPan(_) => (v, percent(v)),
+            Target::PartPan(_) => {
+                let p = ((v * 2.0 - 1.0) * 100.0).round() as i32;
+                (v, if p == 0 { "C".into() } else if p < 0 { format!("L{}", -p) } else { format!("R{p}") })
+            }
             Target::PartMute(_) => (v, if v >= 0.5 { "Muted" } else { "On" }.into()),
             Target::Scene(id) => (v, if u64::from(id) == scene { "Playing" } else { "Scene" }.into()),
             Target::Bypass(_) => (v, if v >= 0.5 { "Bypassed" } else { "On" }.into()),

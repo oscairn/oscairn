@@ -238,7 +238,8 @@
                   "partLevel",
                   "partMute",
                   "sendLevel",
-                  "bypass"
+                  "bypass",
+                  "partPan"
                 ]
               },
               "node": {
@@ -8311,7 +8312,8 @@
                     "bypass",
                     "scene",
                     "transport",
-                    "panic"
+                    "panic",
+                    "partPan"
                   ]
                 },
                 "node": {
@@ -9605,7 +9607,8 @@
                           "partLevel",
                           "partMute",
                           "sendLevel",
-                          "control"
+                          "control",
+                          "partPan"
                         ]
                       },
                       "node": {

@@ -679,29 +679,39 @@ fn knob_bank_override(s: &AssignmentSource, part: u32, width: u32, order: &[&Par
                 }
                 if p.sends.iter().any(|x| x.bus == bus.id) {
                     b.set(slot, of(AssignmentKind::SendLevel, p.id, format!("{} to {}", p.name, bus.name)));
-                    b.slots[slot].0.param = bus.id;
+                    if let Some(s) = b.slots.get_mut(slot) { s.0.param = bus.id; }
                 }
             }
-            // Low Gain, Mid Gain, High Gain from EQ roles.
+            // Low Gain, Mid Gain, High Gain from EQ roles (any node, including effects).
+            let mut eq_node_id = None;
             for (i, role) in [(4, "lowGain"), (5, "midGain"), (6, "highGain")] {
                 if i >= width as usize {
                     break;
                 }
-                for n in nodes.iter().filter(|n| !n.effect) {
+                for n in &nodes {
                     if let Some(param) = n.params.iter().find(|p| p.role == role) {
                         b.set(i, parameter(n, param));
+                        if eq_node_id.is_none() {
+                            eq_node_id = Some(n.node);
+                        }
                         break;
                     }
                 }
             }
-            // EQ On: bypass toggle on the first effect.
+            // EQ On: bypass the EQ node. Prefer an effect with EQ gain params; otherwise
+            // the first effect (the EQ may be built into the instrument).
             if 7 < width as usize {
-                if let Some(n) = nodes.iter().find(|n| n.effect) {
+                let eq_effect = nodes.iter()
+                    .find(|n| n.effect && n.params.iter().any(|p| matches!(p.role.as_str(), "lowGain" | "midGain" | "highGain")))
+                    .or_else(|| eq_node_id.and_then(|id| nodes.iter().find(|n| n.node == id)).filter(|n| n.effect))
+                    .or_else(|| nodes.iter().find(|n| n.effect));
+                if let Some(n) = eq_effect {
                     b.set(7, (Assignment { kind: AssignmentKind::Bypass, node: n.node, param: 0, id: 0 }, format!("{} bypass", n.name)));
                 }
             }
             b
         }
+        #[allow(clippy::unreachable)]
         KnobBank::Assign => unreachable!(),
     }
 }
@@ -803,7 +813,9 @@ pub fn resolve_controls(s: &AssignmentSource, groups: &[ControlGroup], part: u32
             }
             b.layer = Layer::Convention;
         } else if kind == "buttons" {
-            levels(&mut b, &order, AssignmentKind::PartMute, " mute");
+            let skip = if s.zone_offset { 8 } else { 0 };
+            let shifted: Vec<&Part> = order.iter().copied().skip(skip).collect();
+            levels(&mut b, &shifted, AssignmentKind::PartMute, " mute");
         } else if !group.functions.is_empty() || (group.rows.is_empty() && !group.paged && kind != "knobs" && kind != "encoders") {
             // passed through, or nothing until assigned
         } else if let Some(row) = group.rows.get(at as usize % group.rows.len().max(1)) {
@@ -1579,6 +1591,7 @@ mod tests {
 
     /// PanLevel bank: knobs 1-8 play PartPan for parts in order; zone9to16 shifts to parts 9-16.
     #[test]
+    #[allow(clippy::indexing_slicing)]
     fn pan_level_bank_plays_part_pan_and_shifts_with_zone_offset() {
         let make_part = |id: u32, name: &str| Part {
             id, name: name.to_owned(), input: PartInput::default(), chain: Vec::new(), splits: Vec::new(),
@@ -1648,8 +1661,62 @@ mod tests {
         assert!(r[4..].iter().all(|c| c.target.kind == AssignmentKind::None), "EQ slots blank without master EQ");
     }
 
+    /// An EQ effect after a delay gets its own params in the Ctrl bank, and the bypass targets it (#979).
+    #[test]
+    #[allow(clippy::indexing_slicing)]
+    fn ctrl_bank_eq_on_effect_node() {
+        let param = |id: u32, name: &str, role: &str| AssignableParam { id, name: name.to_owned(), role: role.to_owned(), priority: 0, stepped: false };
+        let make_part = |id: u32, name: &str, chain: Vec<u32>| Part {
+            id, name: name.to_owned(), input: PartInput::default(), chain, splits: Vec::new(),
+            output: 0, bus: 0, level: 1.0, pan: 0.0, mute: false, solo: false, sends: Vec::new(),
+            from: Default::default(), midi_out: Default::default(), key: None, groups: Vec::new(),
+        };
+        let synth = AssignableNode {
+            node: 1, name: "Synth".to_owned(), effect: false, instrument: true,
+            params: vec![param(10, "Attack", "attack"), param(11, "Release", "release")],
+        };
+        let delay = AssignableNode { node: 2, name: "Delay".to_owned(), effect: true, instrument: false, params: vec![param(20, "Time", "mix")] };
+        let eq = AssignableNode {
+            node: 3, name: "EQ".to_owned(), effect: true, instrument: false,
+            params: vec![param(30, "Low Gain", "lowGain"), param(31, "Mid Gain", "midGain"), param(32, "High Gain", "highGain")],
+        };
+        let nodes: BTreeMap<u32, AssignableNode> = [(1, synth), (2, delay), (3, eq)].into();
+        let parts = vec![make_part(1, "Keys", vec![1, 2, 3])];
+        let group = || ControlGroup { role: GroupRole::Assign, kind: "knobs".to_owned(), count: 8, paged: true, ..ControlGroup::default() };
+        let s = AssignmentSource { parts, nodes, knob_bank: KnobBank::Ctrl, ..Default::default() };
+        let r = resolve_controls(&s, &[group()], 1, &[0]);
+        // EQ params found on the effect node.
+        assert_eq!(r[4].target, Assignment { kind: AssignmentKind::Parameter, node: 3, param: 30, id: 0 }, "Low Gain from EQ effect");
+        assert_eq!(r[5].target, Assignment { kind: AssignmentKind::Parameter, node: 3, param: 31, id: 0 }, "Mid Gain from EQ effect");
+        assert_eq!(r[6].target, Assignment { kind: AssignmentKind::Parameter, node: 3, param: 32, id: 0 }, "High Gain from EQ effect");
+        // Bypass targets the EQ effect, not the Delay (which came first).
+        assert_eq!(r[7].target, Assignment { kind: AssignmentKind::Bypass, node: 3, param: 0, id: 0 }, "EQ bypass targets EQ, not Delay");
+    }
+
+    /// zone9to16 shifts mute buttons to parts 9-16 (#979).
+    #[test]
+    #[allow(clippy::indexing_slicing)]
+    fn mute_buttons_shift_with_zone_offset() {
+        let make_part = |id: u32, name: &str| Part {
+            id, name: name.to_owned(), input: PartInput::default(), chain: Vec::new(), splits: Vec::new(),
+            output: 0, bus: 0, level: 1.0, pan: 0.0, mute: false, solo: false, sends: Vec::new(),
+            from: Default::default(), midi_out: Default::default(), key: None, groups: Vec::new(),
+        };
+        let parts: Vec<Part> = (1..=16).map(|i| make_part(i, &format!("P{i}"))).collect();
+        let buttons = ControlGroup { role: GroupRole::Assign, kind: "buttons".to_owned(), count: 8, ..ControlGroup::default() };
+        let mut s = AssignmentSource { parts, zone_offset: true, ..Default::default() };
+        let r = resolve_controls(&s, std::slice::from_ref(&buttons), 1, &[0]);
+        assert_eq!(r[0].target, Assignment { kind: AssignmentKind::PartMute, id: 9, ..Assignment::default() }, "first button mutes part 9");
+        assert_eq!(r[7].target, Assignment { kind: AssignmentKind::PartMute, id: 16, ..Assignment::default() }, "eighth button mutes part 16");
+        // Without zone offset, buttons target parts 1-8.
+        s.zone_offset = false;
+        let r = resolve_controls(&s, std::slice::from_ref(&buttons), 1, &[0]);
+        assert_eq!(r[0].target, Assignment { kind: AssignmentKind::PartMute, id: 1, ..Assignment::default() });
+    }
+
     /// Faders shift to parts 9-16 in PanLevel mode with zone9to16.
     #[test]
+    #[allow(clippy::indexing_slicing)]
     fn faders_shift_with_zone_offset_in_pan_level_mode() {
         let make_part = |id: u32, name: &str| Part {
             id, name: name.to_owned(), input: PartInput::default(), chain: Vec::new(), splits: Vec::new(),
@@ -1659,12 +1726,12 @@ mod tests {
         let parts: Vec<Part> = (1..=16).map(|i| make_part(i, &format!("P{i}"))).collect();
         let faders = ControlGroup { role: GroupRole::Assign, kind: "faders".to_owned(), count: 8, modes: vec!["part".into()], ..ControlGroup::default() };
         let mut s = AssignmentSource { parts, knob_bank: KnobBank::PanLevel, zone_offset: true, ..Default::default() };
-        let r = resolve_controls(&s, &[faders.clone()], 1, &[0]);
+        let r = resolve_controls(&s, std::slice::from_ref(&faders), 1, &[0]);
         assert_eq!(r[0].target, Assignment { kind: AssignmentKind::PartLevel, id: 9, ..Assignment::default() }, "first fader is part 9");
         assert_eq!(r[7].target, Assignment { kind: AssignmentKind::PartLevel, id: 16, ..Assignment::default() }, "eighth fader is part 16");
         // Without zone offset, faders start at part 1.
         s.zone_offset = false;
-        let r = resolve_controls(&s, &[faders], 1, &[0]);
+        let r = resolve_controls(&s, std::slice::from_ref(&faders), 1, &[0]);
         assert_eq!(r[0].target, Assignment { kind: AssignmentKind::PartLevel, id: 1, ..Assignment::default() });
     }
 }

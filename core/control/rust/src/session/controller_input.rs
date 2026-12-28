@@ -1002,7 +1002,7 @@ impl Default for ControllerInput {
             navigation: BTreeMap::new(),
             shift: false,
             knob_bank: KnobBank::default(),
-            zone_select: false,
+            zone_select: true,
             zone_offset: false,
             born: std::time::Instant::now(),
             confirming: BTreeSet::new(),
@@ -1466,6 +1466,7 @@ impl Session {
             self.build_parts()?;
             self.sync_wires()?;
         }
+        self.set_bank_lamps();
         Ok(())
     }
 
@@ -1615,6 +1616,25 @@ impl Session {
     pub fn controller_control(&mut self, control: &str, mut input: ControlInput) -> bool {
         if let Some(press) = self.function_button(control, input) {
             return press;
+        }
+        // SHIFT + Zone: mute/unmute the part, always (even with zoneSelect on).
+        if self.controller.shift && input.kind == InputKind::Switch && input.value >= 0.5 {
+            if let Some(n) = control.strip_prefix("button:").and_then(|s| s.parse::<u32>().ok()) {
+                if (101..=108).contains(&n) {
+                    let index = (n - 101) as usize + if self.controller.zone_offset { 8 } else { 0 };
+                    let bus = super::parts::InputKind::Bus;
+                    let order: Vec<u32> = self.parts.iter().filter(|p| p.input.kind != bus)
+                        .chain(self.parts.iter().filter(|p| p.input.kind == bus))
+                        .map(|p| p.id)
+                        .collect();
+                    if let Some(&id) = order.get(index) {
+                        if let Some(p) = self.parts.iter().find(|p| p.id == id) {
+                            let _ = self.play_part_level(id, p.level, !p.mute);
+                            return true;
+                        }
+                    }
+                }
+            }
         }
         // Zone select: a convention button press selects the part instead of toggling its mute.
         if self.controller.zone_select && input.kind == InputKind::Switch && input.value >= 0.5 {
@@ -1955,10 +1975,23 @@ impl Session {
 
     /// A part's pan played, not edited.
     fn play_part_pan(&mut self, id: u32, pan: f64) -> Result<(), String> {
+        let pan = pan.clamp(-1.0, 1.0);
         if !self.parts.iter().any(|p| p.id == id) {
             return Ok(());
         }
-        self.set_part_pan(id, pan)?;
+        let change = |s: &mut Session| {
+            if let Some(p) = s.parts.iter_mut().find(|p| p.id == id) {
+                p.pan = pan;
+            }
+        };
+        if self.live_pan(id) {
+            self.edit_faders(|s| { change(s); Ok(()) }, false)?;
+        } else {
+            self.edit_wires(|s| {
+                change(s);
+                s.build_parts()
+            })?;
+        }
         self.commit()
     }
 
@@ -2244,6 +2277,7 @@ pub fn navigation_key(action: NavigationAction, pane: i32) -> String {
 }
 
 #[cfg(test)]
+#[allow(clippy::unwrap_used)]
 mod tests {
     use super::*;
 
@@ -2625,9 +2659,7 @@ mod tests {
         session.set_controllers(vec![buttons], Vec::new())?;
         let press = ControlInput { kind: InputKind::Switch, value: 1.0 };
         assert_eq!(session.controller_state().part, 0, "no part selected initially");
-        // Enter zone-select mode.
-        session.controller_control("zoneSelect", press);
-        // button:101 selects the first part in fader order.
+        // zoneSelect defaults ON; button:101 selects the first part in fader order.
         assert!(session.controller_control("button:101", press));
         assert_eq!(session.controller_state().part, p1, "first zone button selects first part");
         // button:102 selects the second part.
@@ -2651,11 +2683,74 @@ mod tests {
         let buttons = ControlGroup { kind: "buttons".into(), count: 8, role: GroupRole::Assign, ..ControlGroup::default() };
         session.set_controllers(vec![buttons], Vec::new())?;
         let press = ControlInput { kind: InputKind::Switch, value: 1.0 };
-        session.controller_control("zoneSelect", press);
+        // zoneSelect defaults ON; shift to 9-16.
         session.controller_control("zone9to16", press);
         // button:101 with zone offset selects part 9 (index 8 in fader order).
         assert!(session.controller_control("button:101", press));
         assert_eq!(session.controller_state().part, 9, "zone offset shifts to part 9");
+        Ok(())
+    }
+
+    /// zoneSelect defaults ON at boot: zone buttons select parts without pressing the zoneSelect
+    /// button first; set_bank_lamps runs when host controllers are set (#979).
+    #[test]
+    fn zone_select_defaults_on_at_boot() -> Result<(), String> {
+        use crate::session::PartInput;
+        let mut session = Session::new(48_000.0, 128)?;
+        let p1 = session.add_part("P1", PartInput::default(), None)?;
+        session.commit()?;
+        let buttons = ControlGroup { kind: "buttons".into(), count: 8, role: GroupRole::Assign, ..ControlGroup::default() };
+        session.set_controllers(vec![buttons], Vec::new())?;
+        let press = ControlInput { kind: InputKind::Switch, value: 1.0 };
+        // Without pressing zoneSelect, zone buttons select parts (zone_select defaults ON).
+        assert!(session.controller_control("button:101", press));
+        assert_eq!(session.controller_state().part, p1, "zone select active at boot");
+        Ok(())
+    }
+
+    /// SHIFT + Zone buttons mute/unmute even when zoneSelect is ON (#979).
+    #[test]
+    fn shift_zone_mutes_while_zone_select_on() -> Result<(), String> {
+        use crate::session::PartInput;
+        let mut session = Session::new(48_000.0, 128)?;
+        session.add_part("Piano", PartInput::default(), None)?;
+        session.add_part("Strings", PartInput::default(), None)?;
+        session.commit()?;
+        let buttons = ControlGroup { kind: "buttons".into(), count: 8, role: GroupRole::Assign, ..ControlGroup::default() };
+        session.set_controllers(vec![buttons], Vec::new())?;
+        let press = ControlInput { kind: InputKind::Switch, value: 1.0 };
+        // zoneSelect is ON by default. Hold SHIFT and press button:101 to mute part 1.
+        session.controller_control("shift", press);
+        assert!(session.controller_control("button:101", press), "SHIFT+Zone mutes");
+        assert!(session.parts.iter().find(|p| p.id == 1).unwrap().mute, "part 1 muted after SHIFT+Zone");
+        // SHIFT+button:101 again unmutes.
+        assert!(session.controller_control("button:101", press), "SHIFT+Zone unmutes");
+        assert!(!session.parts.iter().find(|p| p.id == 1).unwrap().mute, "part 1 unmuted after second SHIFT+Zone");
+        Ok(())
+    }
+
+    /// zone9to16 shifts mute buttons to parts 9-16 when zoneSelect is OFF (#979).
+    #[test]
+    fn zone_offset_shifts_mute_buttons() -> Result<(), String> {
+        use crate::session::PartInput;
+        let mut session = Session::new(48_000.0, 128)?;
+        for i in 1..=16 {
+            session.add_part(&format!("P{i}"), PartInput::default(), None)?;
+        }
+        session.commit()?;
+        let buttons = ControlGroup { kind: "buttons".into(), count: 8, role: GroupRole::Assign, ..ControlGroup::default() };
+        session.set_controllers(vec![buttons], Vec::new())?;
+        let press = ControlInput { kind: InputKind::Switch, value: 1.0 };
+        // Turn zoneSelect OFF so buttons revert to mute behavior.
+        session.controller_control("zoneSelect", press);
+        // Turn zone9to16 ON, then service to refresh the assignment source.
+        session.controller_control("zone9to16", press);
+        session.service_controllers();
+        // button:101 should mute part 9 (shifted by +8).
+        session.controller_control("button:101", press);
+        session.service_controllers();
+        assert!(session.parts.iter().find(|p| p.id == 9).unwrap().mute, "zone offset shifts mute to part 9");
+        assert!(!session.parts.iter().find(|p| p.id == 1).unwrap().mute, "part 1 unaffected");
         Ok(())
     }
 }

@@ -472,6 +472,38 @@
               "part"
             ],
             "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "description": "A part's pan, the Performance's own: 0 to 1 as a control, 0.5 center",
+            "properties": {
+              "control": {
+                "$ref": "#/$defs/PhysicalControl"
+              },
+              "kind": {
+                "const": "partPan"
+              },
+              "id": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 4294967295,
+                "description": "The part"
+              },
+              "part": {
+                "const": 0
+              },
+              "passes": {
+                "type": "boolean",
+                "description": "The control's own function (pitch bend, CC 1...) also reaches every part. Absent or false: this assignment replaces it"
+              }
+            },
+            "required": [
+              "control",
+              "kind",
+              "id",
+              "part"
+            ],
+            "additionalProperties": false
           }
         ]
       }

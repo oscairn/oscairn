@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-#![allow(clippy::indexing_slicing)]
+#![allow(clippy::indexing_slicing, clippy::unwrap_used)]
 //! controller_input.cpp's checks the unit tests do not make: list navigation's totals, a device with only
 //! wheels, identical controllers (RFC 0024), and the box law's tables played by a controller. The control thread maps a
 //! controller's message here (the C++ mapped it in the audio thread), so each is heard after a service tick.
@@ -76,6 +76,8 @@ fn navigation_totals() -> Res {
     s.controller_control_with_navigation("tone5", press, five);
     s.controller_control_with_navigation("tone5", press, five);
     assert!(total(&s, "bank") == 1 && total(&s, "number:5") == 2 && total(&s, "cancel") == 0, "BANK and a numbered button count presses, by number");
+    // zoneSelect defaults ON; turn it OFF so button:101 plays its assignment.
+    s.controller_control("zoneSelect", press);
     assert!(
         s.controller_control_with_navigation("button:101", press, mv) && total(&s, "move") == 6 && s.controller_state().touched == "button:101",
         "a control that plays what it is assigned plays it and does not navigate"

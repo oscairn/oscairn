@@ -294,6 +294,12 @@ impl Manifest {
             if !builds.iter().any(|(f, i, v, _)| (*f, *i, *v) == (&plugin.format, &plugin.id, &plugin.version)) {
                 return Err(refused(format!("a plugin with no build: {} {}", plugin.id, plugin.version)));
             }
+            // A UI module only for a platform the plugin is built for (RFC 0048): it travels in that build's part.
+            for platform in plugin.ui.iter().flat_map(|u| &u.modules).flat_map(|m| &m.platforms) {
+                if !builds.contains(&(&plugin.format, &plugin.id, &plugin.version, platform)) {
+                    return Err(refused(format!("the UI of {} has a module for {platform}, where the package has no build of it", plugin.id)));
+                }
+            }
         }
         // Licenses and source (their §6: object code goes with its source and its notices), per part: a build's license is its own, else the manifest's; a library names its own or none.
         let has_licenses = self.parts.iter().any(|p| p.kind == Kind::Licenses);

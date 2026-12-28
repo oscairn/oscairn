@@ -379,3 +379,108 @@ fn update_makes_a_signed_update_and_verify_update_checks_it_as_a_device_does() {
     assert_eq!(sign(&["verify-update", path(&out), "fantom-07"]).0, 2, "no key is trusted unless named");
     assert_eq!(sign(&["update", path(&key), "fantom-07", "1.2.0", path(&dir.0.join("two.oupdate")), "system"]).0, 2);
 }
+
+/// A Mach-O program (MH_EXECUTE) loading `name`: mach_o's bundle with the program's file type.
+fn program(name: &str) -> Vec<u8> {
+    let mut b = mach_o(name);
+    b[12..16].copy_from_slice(&2u32.to_le_bytes());
+    b
+}
+
+#[test]
+fn a_ui_module_is_packed_beside_its_build_and_a_wrong_one_is_refused() {
+    use oscairn_package::container::Container;
+    use oscairn_package::read::{read, PartState, Selection};
+    use oscairn_package::write::bundle_digest;
+    let dir = Scratch(std::env::temp_dir().join(format!("oscairn-sign-ui-{}", std::process::id())));
+    let _ = std::fs::remove_dir_all(&dir.0);
+    let (build, src) = (dir.0.join("Vocal.clap"), dir.0.join("src"));
+    std::fs::create_dir_all(src.join("ui/macos-arm64")).unwrap();
+    std::fs::write(&build, mach_o("/usr/lib/libSystem.B.dylib")).unwrap();
+    let module = src.join("ui/macos-arm64/vocal-ui");
+    std::fs::write(&module, program("/usr/lib/libSystem.B.dylib")).unwrap();
+    std::fs::write(src.join("ui/macos-arm64/theme.json"), b"{}").unwrap();
+    let ui = |path: &str, platforms: &str| {
+        let file = src.join("ui.json");
+        let text = format!(r#"{{"modules":[{{"platforms":[{platforms}],"path":"{path}"}}],"modes":[{{"id":"full","min":[960,560]}}],"prefer":"custom"}}"#);
+        std::fs::write(&file, text).unwrap();
+        file
+    };
+    let package = dir.0.join("Vocal.olib");
+    let pack = |ui: &Path, extra: &[&str]| {
+        let _ = std::fs::remove_file(&package);
+        let b = format!("macos-arm64={}", path(&build));
+        let args = [
+            &["plugin-package", "--license", "MIT", "--ui", "com.example.vocal", path(ui)][..],
+            extra,
+            &[path(&package), "clap", "com.example.vocal", "1.0", "Vocal", &b],
+        ]
+        .concat();
+        let (code, out, err) = sign(&args);
+        (code, format!("{out}{err}"))
+    };
+
+    let (code, said) = pack(&ui("ui/{platform}/vocal-ui", r#""macos-arm64""#), &[]);
+    assert_eq!(code, 0, "a good module packs: {said}");
+    let scratch = dir.0.join("read");
+    let p = read(&Container::open(&package).unwrap(), &scratch, &Selection::default()).unwrap();
+    let got = p.manifest.plugins[0].ui.as_ref().expect("the ui block is in the manifest");
+    assert_eq!((got.modules[0].path.as_str(), got.prefer_custom), ("ui/{platform}/vocal-ui", true));
+    let PartState::Read { listing, root } = &p.parts[0] else { panic!("the build part is read") };
+    for f in ["ui/macos-arm64/vocal-ui", "ui/macos-arm64/theme.json"] {
+        assert!(listing.files.iter().any(|x| x.path == f), "the build part carries {f}");
+    }
+    assert_eq!(std::fs::read(root.join("ui/macos-arm64/vocal-ui")).unwrap(), std::fs::read(&module).unwrap());
+    assert_eq!(p.manifest.parts[0].builds[0].sha256, bundle_digest(&build).unwrap(), "the UI module leaves the bundle's digest as it is");
+
+    let refused = |ui: &Path, extra: &[&str], why: &str| {
+        let (code, said) = pack(ui, extra);
+        assert!(code != 0 && said.contains(why) && !package.exists(), "refused for {why}, and nothing packed: {said}");
+    };
+    // Hostile or wrong paths, a module for a platform the package has no build for, and none at its path.
+    refused(&ui("ui/../../etc/passwd", r#""macos-arm64""#), &[], "not a plain path");
+    refused(&ui("bin/{platform}/vocal-ui", r#""macos-arm64""#), &[], "within the package's ui/ folder");
+    refused(&ui("ui/{platform}/vocal-ui", r#""macos-arm64","linux-arm64""#), &[], "a module for linux-arm64, where the package has no build of it");
+    refused(&ui("ui/{platform}/nothing", r#""macos-arm64""#), &[], "the UI module ui/macos-arm64/nothing is not a file");
+    // A link is not packed; a script or a library is no program.
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink(&module, src.join("ui/macos-arm64/linked")).unwrap();
+        refused(&ui("ui/{platform}/linked", r#""macos-arm64""#), &[], "is not a file");
+        std::fs::remove_file(src.join("ui/macos-arm64/linked")).unwrap();
+    }
+    std::fs::write(src.join("ui/macos-arm64/script"), b"#!/bin/sh\necho hi\n").unwrap();
+    refused(&ui("ui/{platform}/script", r#""macos-arm64""#), &[], "ui/macos-arm64/script is not an executable program");
+    std::fs::remove_file(src.join("ui/macos-arm64/script")).unwrap();
+    std::fs::write(src.join("ui/macos-arm64/lib.dylib"), mach_o("/usr/lib/libSystem.B.dylib")).unwrap();
+    refused(&ui("ui/{platform}/lib.dylib", r#""macos-arm64""#), &[], "is not an executable program");
+    std::fs::remove_file(src.join("ui/macos-arm64/lib.dylib")).unwrap();
+    // A module (or a file beside it) linking Homebrew: refused, packed only when told, saying so.
+    let fftw = "/opt/homebrew/lib/libfftw3.3.dylib";
+    std::fs::write(&module, program(fftw)).unwrap();
+    let good = ui("ui/{platform}/vocal-ui", r#""macos-arm64""#);
+    refused(&good, &[], &format!("ui/macos-arm64/vocal-ui: {fftw}"));
+    let (code, said) = pack(&good, &["--allow-outside-libraries"]);
+    assert!(code == 0 && said.contains("--allow-outside-libraries") && said.contains(fftw), "packs it when told, saying so: {said}");
+    std::fs::write(&module, program("/usr/lib/libSystem.B.dylib")).unwrap();
+    std::fs::write(src.join("ui/macos-arm64/helper.dylib"), mach_o(fftw)).unwrap();
+    refused(&good, &[], &format!("ui/macos-arm64/helper.dylib: {fftw}"));
+    std::fs::remove_file(src.join("ui/macos-arm64/helper.dylib")).unwrap();
+    // A --ui for a plugin the package does not hold.
+    let b = format!("macos-arm64={}", path(&build));
+    let (code, _, said) = sign(&[
+        "plugin-package",
+        "--license",
+        "MIT",
+        "--ui",
+        "com.example.other",
+        path(&good),
+        path(&package),
+        "clap",
+        "com.example.vocal",
+        "1.0",
+        "Vocal",
+        &b,
+    ]);
+    assert!(code != 0 && said.contains("does not hold"), "{said}");
+}

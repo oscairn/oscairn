@@ -207,3 +207,88 @@ fn make_sound(home: &Home, fixture: &str, pack: &Path) -> (String, String) {
     assert!(!sound.is_empty(), "a Sound of the fixture is made");
     (sound, archive)
 }
+
+/// A 64-bit little-endian Mach-O of `filetype` (2 a program, 8 a bundle) with one LC_LOAD_DYLIB of `library`. The library
+/// check reads Mach-O on every host, so these stand for this platform's module whatever it is.
+fn mach_o(filetype: u32, library: &str) -> Vec<u8> {
+    let size = (24 + library.len() + 1).div_ceil(8) * 8;
+    let mut command = vec![0u8; size];
+    command[..4].copy_from_slice(&0xcu32.to_le_bytes());
+    command[4..8].copy_from_slice(&(size as u32).to_le_bytes());
+    command[8..12].copy_from_slice(&24u32.to_le_bytes());
+    command[24..24 + library.len()].copy_from_slice(library.as_bytes());
+    let mut header = vec![0u8; 32];
+    header[..4].copy_from_slice(&0xfeedfacfu32.to_le_bytes());
+    header[4..8].copy_from_slice(&0x0100000cu32.to_le_bytes());
+    header[12..16].copy_from_slice(&filetype.to_le_bytes());
+    header[16..20].copy_from_slice(&1u32.to_le_bytes());
+    header[20..24].copy_from_slice(&(size as u32).to_le_bytes());
+    [header, command].concat()
+}
+
+/// The manifest of one plugin build (`bundle`) for this platform whose `ui` names `path`.
+fn ui_manifest(bundle: &Path, path: &str) -> String {
+    let plugin = r#"{"format":"clap","id":"org.example.ui","version":"1""#;
+    let ui = format!(r#""ui":{{"modules":[{{"platforms":[{}],"path":{}}}],"modes":[{{"id":"full","min":[960,560]}}]}}"#, quote(&platform()), quote(path));
+    format!(
+        r#"{{"format":"oscairn.package","version":4,"id":"org.example.ui","name":"UI test","release":"1","license":"MIT","plugins":[{plugin},"name":"UI",{ui}}}],"parts":[{{"kind":"build","role":"required","platform":{},"listing":{{"sha256":"{}1","size":1}},"installed":1,"builds":[{plugin},"path":"ui.clap","sha256":{},"signatures":[]}}]}}]}}"#,
+        quote(&platform()),
+        "0".repeat(63),
+        quote(&bundle_digest(bundle).unwrap())
+    )
+}
+
+/// Files of a build part beside its bundle: each path and its bytes.
+type Files<'a> = Vec<(&'a str, Vec<u8>)>;
+
+/// A package of that plugin with `files` in its build part beside the bundle.
+fn ui_package(root: &Path, name: &str, path: &str, files: &[(&str, Vec<u8>)]) -> PathBuf {
+    let build = root.join(format!("{name}-build"));
+    put(&build.join("ui.clap"), b"not loaded: the UI checks come first");
+    for (f, bytes) in files {
+        put(&build.join(f.replace("{platform}", &platform())), bytes);
+    }
+    let archive = root.join(format!("{name}.olib"));
+    write(&archive, &Manifest::parse(ui_manifest(&build.join("ui.clap"), path).as_bytes()).unwrap(), &[build], None).unwrap();
+    archive
+}
+
+#[test]
+fn a_packages_ui_module_is_checked_before_it_installs() {
+    let home = Home::new("check-ui").unwrap();
+    let system = "/usr/lib/libSystem.B.dylib";
+    let brew = "/opt/homebrew/lib/libfftw3.3.dylib";
+    let module = "ui/{platform}/ui";
+    let at = format!("ui/{}/ui", platform());
+    let cases: [(&str, Files, String); 4] = [
+        ("library", vec![(module, mach_o(8, system))], format!("FAIL: the UI module {at} is not an executable program, for org.example.ui")),
+        ("script", vec![(module, b"#!/bin/sh\nexit 0\n".to_vec())], format!("FAIL: the UI module {at} is not an executable program")),
+        (
+            "brew",
+            vec![(module, mach_o(2, brew))],
+            format!("FAIL: the UI module {at} of org.example.ui loads only the system's libraries and its own: {at}: {brew}"),
+        ),
+        (
+            "beside",
+            vec![(module, mach_o(2, system)), ("ui/{platform}/helper.dylib", mach_o(6, brew))],
+            format!("FAIL: the UI module {at} of org.example.ui loads only the system's libraries and its own: ui/{}/helper.dylib: {brew}", platform()),
+        ),
+    ];
+    for (name, files, needle) in &cases {
+        let (ok, out) = run(&["--install", ui_package(&home.0, name, module, files).to_str().unwrap(), "synth"]);
+        assert!(!ok && out.contains(needle.as_str()), "{name}: refused, saying {needle}\n{out}");
+    }
+    let (_, out) = run(&["--install", ui_package(&home.0, "good", module, &[(module, mach_o(2, system))]).to_str().unwrap(), "synth"]);
+    assert!(
+        out.contains(&format!("ok: the UI module {at} of org.example.ui loads only the system's libraries and its own")) && !out.contains("FAIL: the UI"),
+        "a good module passes\n{out}"
+    );
+    // A module the part does not hold, and a hostile path: refused when the package is read.
+    let (ok, out) = run(&["--install", ui_package(&home.0, "missing", module, &[]).to_str().unwrap(), "synth"]);
+    assert!(!ok && out.contains(&format!("build part has no UI module {at} for org.example.ui")), "a missing module\n{out}");
+    // A package folder holding only its manifest: no writer packs that path, the reader refuses it before anything else.
+    let hostile = home.0.join("hostile");
+    put(&hostile.join("library.json"), ui_manifest(&home.0.join("good-build/ui.clap"), "ui/../../../etc/x"));
+    let (ok, out) = run(&["--install", hostile.to_str().unwrap(), "synth"]);
+    assert!(!ok && out.contains("a module's path is not a plain path") && !out.contains("ok: the UI"), "a hostile path is refused\n{out}");
+}

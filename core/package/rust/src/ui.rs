@@ -3,8 +3,12 @@
 //! modules per platform, the modes with the sizes each works at, and whether the plugin prefers its own UI to the
 //! generated editor; and the host's pick between them for the surface the shell offers.
 use crate::json::{Obj, Value};
+use crate::libraries::outside_libraries;
 use crate::rules::{known_platform, plain_id, safe_path};
 use crate::{refused, Result};
+use std::fs;
+use std::io::Read;
+use std::path::Path;
 
 pub const MAX_MODULES: usize = 8;
 pub const MAX_MODES: usize = 8;
@@ -114,6 +118,73 @@ impl Ui {
     }
 }
 
+/// A `ui` block read from its own file (oscairn-sign's `--ui`): at most 64 KiB of JSON.
+pub fn read(text: &[u8], id: &str) -> Result<Ui> {
+    if text.len() > 64 << 10 {
+        return Err(refused(format!("the UI of {id} is over 64 KiB")));
+    }
+    parse(&crate::json::parse(text, 16).map_err(|e| refused(format!("the UI of {id} is not valid JSON: {e}")))?, id)
+}
+
+/// What is wrong with the UI module at `path` (its path for one platform) in `root`, the folder its build part is packed
+/// from or staged in (RFC 0048 "Packaging, signing and versions"). Refused when it is not a regular file there or not a
+/// program (a library or a script); else what it and the files in its folder load from outside the system's libraries
+/// and their own, one line each as `outside_libraries` says it, empty when nothing.
+pub fn module_problems(root: &Path, path: &str) -> std::result::Result<Vec<String>, String> {
+    let file = root.join(path);
+    if !fs::symlink_metadata(&file).is_ok_and(|m| m.is_file()) {
+        return Err(format!("the UI module {path} is not a file"));
+    }
+    if !program(&file) {
+        return Err(format!("the UI module {path} is not an executable program"));
+    }
+    let (folder, at) = match path.rsplit_once('/') {
+        Some((dir, _)) => (root.join(dir), format!("{dir}/")),
+        None => (root.to_owned(), String::new()),
+    };
+    let problems = outside_libraries(&folder).map_err(|e| format!("the UI module {path}: {e}"))?;
+    Ok(problems.into_iter().map(|p| format!("{at}{p}")).collect())
+}
+
+/// Whether the file is an executable program by its header: an ELF executable (ET_EXEC, or ET_DYN as a position-independent
+/// one is), a Mach-O MH_EXECUTE (a fat file by its first slice), or a Windows PE. The package keeps no file modes, so
+/// the header is what says it runs.
+fn program(file: &Path) -> bool {
+    use std::io::{Seek, SeekFrom};
+    // A u32 at `at`, big-endian or not; 0 past the end.
+    let word = |b: &[u8], at: usize, big: bool| {
+        b.get(at..at + 4).and_then(|w| <[u8; 4]>::try_from(w).ok()).map_or(0, |w| if big { u32::from_be_bytes(w) } else { u32::from_le_bytes(w) })
+    };
+    let mach_o = |b: &[u8]| match word(b, 0, true) {
+        0xfeed_face | 0xfeed_facf => word(b, 12, true) == 2,
+        0xcefa_edfe | 0xcffa_edfe => word(b, 12, false) == 2,
+        _ => false,
+    };
+    let mut head = [0u8; 32];
+    let Ok(mut f) = fs::File::open(file) else { return false };
+    if f.read_exact(&mut head).is_err() {
+        return false;
+    }
+    match word(&head, 0, true) {
+        0x7f45_4c46 => {
+            // e_type, two bytes at 16 in the file's byte order (EI_DATA 2: big-endian).
+            let kind = if head[5] == 2 { u16::from_be_bytes([head[16], head[17]]) } else { u16::from_le_bytes([head[16], head[17]]) };
+            kind == 2 || kind == 3
+        }
+        0xcafe_babe | 0xcafe_babf => {
+            // The first slice's offset, at 16 in a 32-bit fat_arch and a 64-bit one (a u64) alike.
+            let offset = if word(&head, 0, true) == 0xcafe_babe {
+                u64::from(word(&head, 16, true))
+            } else {
+                u64::from(word(&head, 16, true)) << 32 | u64::from(word(&head, 20, true))
+            };
+            let mut slice = [0u8; 16];
+            (1..=64).contains(&word(&head, 4, true)) && f.seek(SeekFrom::Start(offset)).and_then(|_| f.read_exact(&mut slice)).is_ok() && mach_o(&slice)
+        }
+        _ => mach_o(&head) || head.starts_with(b"MZ"),
+    }
+}
+
 /// The host's pick for a plugin with or without a `ui` block: one without has only the generated editor.
 pub fn pick(ui: Option<&Ui>, platform: &str, width: u32, height: u32, toggled: bool) -> Pick {
     ui.map_or(Pick::Generated(Why::NoUi), |u| u.pick(platform, width, height, toggled))
@@ -166,8 +237,9 @@ pub(crate) fn parse(v: &Value, id: &str) -> Result<Ui> {
             if module.platforms.iter().any(|q| q == p) || ui.module(p).is_some() {
                 return Err(refused(format!("{what}: two modules for {p}")));
             }
-            if !safe_path(&module.path.replace("{platform}", p)) {
-                return Err(refused(format!("{what}: a module's path is not a plain path within the package")));
+            // Under ui/: a build part holds its bundle, Layouts/ and ui/ only.
+            if !module.path.starts_with("ui/") || !safe_path(&module.path.replace("{platform}", p)) {
+                return Err(refused(format!("{what}: a module's path is not a plain path within the package's ui/ folder")));
             }
             module.platforms.push(p.to_owned());
         }
@@ -264,11 +336,13 @@ mod tests {
             (format!(r#"{{ "modules": [{{ "platforms": [], "path": "ui/a" }}], {mode} }}"#), "1 to 5 platforms"),
             (format!(r#"{{ "modules": [{{ "platforms": ["linux-arm64", "linux-arm64"], "path": "ui/a" }}], {mode} }}"#), "two modules for linux-arm64"),
             (
-                format!(r#"{{ "modules": [{{ "platforms": ["linux-arm64"], "path": "a" }}, {{ "platforms": ["linux-arm64"], "path": "b" }}], {mode} }}"#),
+                format!(r#"{{ "modules": [{{ "platforms": ["linux-arm64"], "path": "ui/a" }}, {{ "platforms": ["linux-arm64"], "path": "ui/b" }}], {mode} }}"#),
                 "two modules for",
             ),
             (format!(r#"{{ "modules": [{{ "platforms": ["linux-arm64"], "path": "../ui" }}], {mode} }}"#), "not a plain path"),
             (format!(r#"{{ "modules": [{{ "platforms": ["linux-arm64"], "path": "/ui" }}], {mode} }}"#), "not a plain path"),
+            (format!(r#"{{ "modules": [{{ "platforms": ["linux-arm64"], "path": "bin/a" }}], {mode} }}"#), "within the package's ui/ folder"),
+            (format!(r#"{{ "modules": [{{ "platforms": ["linux-arm64"], "path": "ui/{{platform}}/../a" }}], {mode} }}"#), "not a plain path"),
             (format!(r#"{{ "modules": [{{ "platforms": ["linux-arm64"], "path": "ui/a", "memory": 5000000000 }}], {mode} }}"#), "0 to 4 GiB"),
             (format!(r#"{{ "modules": [{{ "platforms": ["linux-arm64"] }}], {mode} }}"#), "`path` is missing"),
             (format!(r#"{{ {module}, "modes": [{{ "id": "full" }}] }}"#), "has no min"),

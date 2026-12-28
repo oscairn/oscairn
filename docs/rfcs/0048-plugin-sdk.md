@@ -31,6 +31,15 @@ Checked when built and tested; the sections below say how. The device shell's Wa
 - [ ] 7. The device-side host: the shell's small Wayland compositor, sandbox, supervision, budgets (#397)
 - [ ] 7a. Performance input for the UI: notes, pedals, wheels, assigned controls and transport, read-only on the message channel (#398)
 - [ ] 8. Packaging, signing and checks for a UI module (#399)
+  - Built: `oscairn-sign package` and `plugin-package` take `--ui <id> <file>` and pack each module's `ui/<platform>/`
+    folder into that platform's build part, refusing a module that is missing, a link, not a program, for a platform
+    without a build, or loading libraries from outside the system and its folder; the reader refuses a module path
+    outside `ui/`, a module for a platform without a build, and a build part lacking its module; `oscairn-plugin-check
+    --install` checks this platform's module. The gates are `core/package/rust/tests/sign_tool.rs` and
+    `core/control/rust/tests/plugin_check.rs`. Left: a build signature over the UI module (it is covered by the
+    part's listing and the package signature only), checks that the module starts, reports its modes, draws at each
+    `min`, answers `focus` and `adjust` and exits on request (they need step 7's host), keeping it at install, and
+    the Catalog's mode and elements labels.
 - [ ] 9. The same UI inside the exported plugin (CLAP GUI) (#400)
 - [ ] 10. VST3 and AU through clap-wrapper in the template, CI for each format (#401)
 - [ ] 10a. Sound export and import between homes: Save/Open Sound, Export this Sound, preset discovery, the MIT Sound-file library (#406)

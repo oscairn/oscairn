@@ -149,7 +149,7 @@ impl Listing {
     /// The digest of the bundle at `path` in this part, as bundleDigest computes it over the
     /// installed files: a file's SHA-256, or for a folder the SHA-256 of each file's path within it
     /// and SHA-256, one per line, in path order (component by component, as std::filesystem
-    /// orders paths). Layout files under `Layouts/` beside the bundle travel in the build part
+    /// orders paths). Layout files under `Layouts/` and UI modules under `ui/` beside the bundle travel in the build part
     /// without changing the bundle digest. None when the listing holds anything else, or nothing at `path`.
     pub fn bundle_digest(&self, path: &str) -> Option<String> {
         let prefix = format!("{path}/");
@@ -160,8 +160,8 @@ impl Listing {
                 file_digest = Some(&f.sha256);
             } else if let Some(rel) = f.path.strip_prefix(&prefix) {
                 inside.push((rel, &f.sha256));
-            } else if f.path.starts_with("Layouts/") {
-                // Layout files beside the build (RFC 0048) travel in the build part, verified by the listing.
+            } else if f.path.starts_with("Layouts/") || f.path.starts_with("ui/") {
+                // Layout files and UI modules beside the build (RFC 0048) travel in the build part, verified by the listing.
             } else {
                 return None;
             }

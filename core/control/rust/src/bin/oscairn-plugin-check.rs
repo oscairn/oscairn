@@ -848,8 +848,28 @@ fn check_package_layouts(archive: &Path) -> Res {
     let temp = Temp::new()?;
     let optional = manifest.parts.iter().filter(|p| p.optional && container.has(&p.listing)).map(|p| p.id.clone()).collect();
     let package = oscairn_package::read(&container, &temp.path.join("parts"), &Selection { platform: Some(platform()), optional, skip: Vec::new(), room: None, no_builds: false }).map_err(io)?;
-    let mut declared = BTreeSet::new();
     let parts = || manifest.parts.iter().zip(&package.parts);
+    // Each UI module (RFC 0048) of this platform's builds: the read checked the manifest's rules and that the part holds
+    // it; here it must be a program loading only the system's libraries and its folder's.
+    for (part, state) in parts() {
+        let (Kind::Build, PartState::Read { root, .. }) = (part.kind, state) else { continue };
+        for p in manifest.plugins.iter().filter(|p| part.platform == platform() && part.builds.iter().any(|b| b.id == p.id)) {
+            let Some(module) = p.ui.as_ref().and_then(|u| u.module(&part.platform).and_then(|i| u.modules.get(i))) else { continue };
+            let at = module.path.replace("{platform}", &part.platform);
+            match oscairn_package::ui::module_problems(root, &at) {
+                Ok(outside) => check(
+                    outside.is_empty(),
+                    &format!(
+                        "the UI module {at} of {} loads only the system's libraries and its own{}",
+                        p.id,
+                        outside.first().map_or(String::new(), |o| format!(": {o}"))
+                    ),
+                ),
+                Err(e) => check(false, &format!("{e}, for {}", p.id)),
+            }
+        }
+    }
+    let mut declared = BTreeSet::new();
     for (part, state) in parts() {
         if let (Kind::Library, false, PartState::Read { root, .. }) = (part.kind, part.optional, state) {
             // Item types it declares (RFC 0023 step 3), each Types/<package ID>/<file>.json.

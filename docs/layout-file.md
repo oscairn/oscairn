@@ -417,10 +417,16 @@ again, and the page shown, by its title, stays the one shown; where no page has 
   `LEVEL_n`/`TIME_n` or `RATE_n`).
 - `keymap` — a key or velocity map (`OSCAIRN_FIELD_KEY_LOW` … `OSCAIRN_FIELD_VELOCITY_CURVE`).
 - `waveform` — a waveform (`OSCAIRN_ICON_*`).
+- `adsr` — a vocabulary widget ([upstreamed](layout-widgets.md#upstreaming-a-widget) from the guide's
+  example): an ADSR envelope curve with four draggable handles, bound to the page's
+  `OSCAIRN_FIELD_ATTACK`, `DECAY`, `SUSTAIN` and `RELEASE` parameters. When placed, the host draws it as
+  a compiled Slint widget; without a `place`, the parameters are drawn as tiles like the `envelope` view.
 
 A host draws a view where the parameter's tile is, beside the tiles; the elements (`knob`, `slider`,
 `drawbar`, `switch`, `list`, `patch-jack`, `stepper`, `button`, `range`) are how the host shows a parameter, the rich
-views how it shows a whole family of them.
+views how it shows a whole family of them. A vocabulary view is a widget the host provides: plugins
+that used it as a custom widget switch to the name and drop the file
+([the upstreaming process](layout-widgets.md#upstreaming-a-widget)).
 
 ## A physical control waiting to take over
 

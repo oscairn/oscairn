@@ -798,8 +798,31 @@ pub fn set_checking(on: bool) {
     CHECKING.with(|c| c.set(on));
 }
 
+/// The embedded source of a vocabulary widget (RFC 0051 step 9, the host's own).
+fn vocabulary_source(name: &str) -> Option<&'static str> {
+    match name {
+        "adsr" => Some(include_str!("../slint/widgets/vocabulary/adsr.slint")),
+        _ => None,
+    }
+}
+
+/// A folder holding the vocabulary widget's .slint for the compiler, written from the embedded source when missing.
+fn vocabulary_folder(name: &str) -> Option<PathBuf> {
+    let source = vocabulary_source(name)?;
+    let dir = std::env::temp_dir().join("oscairn-vocabulary-widgets");
+    std::fs::create_dir_all(&dir).ok()?;
+    let path = dir.join(format!("{name}.slint"));
+    if std::fs::read_to_string(&path).ok().as_deref() != Some(source) {
+        std::fs::write(&path, source).ok()?;
+    }
+    Some(dir)
+}
+
 /// Whether a widget may be compiled in the shell: the install check passed it, this file and this build.
 fn passed(key: &Key) -> bool {
+    if key.plugin == "oscairn" {
+        return true;
+    }
     #[cfg(test)]
     if UNCHECKED_ALLOWED.with(|u| u.get()) && verdicts(|v| !v.contains_key(&verdict_key(key))) {
         return true;
@@ -812,6 +835,40 @@ fn passed(key: &Key) -> bool {
 pub fn look(plugin: &str, version: &str, layouts: Option<&Path>, widget: &crate::plugin_layout::Widget) -> Look {
     if !API.contains(&widget.api) {
         return Look::Fallback(format!("widget API version {} is not supported", widget.api));
+    }
+    // A vocabulary widget (the host's own, RFC 0051 step 9): compiled from an embedded source, no install check.
+    if let Some(vocab_name) = widget.source.strip_prefix(oscairn_layout::VOCABULARY_PREFIX) {
+        let Some(folder) = vocabulary_folder(vocab_name) else {
+            return Look::Fallback(format!("unknown vocabulary widget: {vocab_name}"));
+        };
+        let source = vocabulary_source(vocab_name).unwrap();
+        use std::hash::{Hash, Hasher};
+        let mut h = std::hash::DefaultHasher::new();
+        source.hash(&mut h);
+        let key = Key {
+            plugin: "oscairn".into(),
+            version: BUILD.0.into(),
+            file: format!("{vocab_name}.slint"),
+            digest: h.finish(),
+            component: widget.component.clone(),
+            build: BUILD,
+        };
+        return RUNTIME.with(|r| {
+            let mut r = r.borrow_mut();
+            if let Some(why) = r.failed.get(&key) {
+                return Look::Fallback(why.clone());
+            }
+            match r.cache.iter().position(|(k, _)| *k == key) {
+                Some(at) => {
+                    let hit = r.cache.remove(at);
+                    let ready = hit.1.clone();
+                    r.cache.push(hit);
+                    Look::Ready(ready)
+                }
+                None if r.compiled.contains(&key) => Look::Fallback("compiled once for this page already".into()),
+                None => Look::Waiting(key, folder),
+            }
+        });
     }
     let Some(layouts) = layouts else { return Look::Fallback("the plugin's folder is not known".into()) };
     // The source names a file under its own layout folder's widgets/ (`Layouts/widgets/` or `Layouts/<id>/widgets/`),

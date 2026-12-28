@@ -209,7 +209,10 @@ const PALETTE: usize = 64;
 const LEVELS: usize = 3;
 
 /// The rich views a `view` may name.
-const VIEWS: [&str; 4] = ["fm", "envelope", "keymap", "waveform"];
+const VIEWS: [&str; 5] = ["fm", "envelope", "keymap", "waveform", "adsr"];
+
+/// Source prefix for vocabulary widgets (the host's own, RFC 0051 step 9).
+pub const VOCABULARY_PREFIX: &str = "oscairn:";
 
 /// The most controls a layout draws: a table repeating one parameter over many rows, or many views of many
 /// parameters, is refused by `read` rather than drawn out of memory.
@@ -1701,17 +1704,20 @@ impl Drawn<'_> {
                 }
                 "view" => {
                     let ps = self.ps;
-                    let family: Vec<usize> = match text_of(e, "name").unwrap_or_default() {
+                    let name = text_of(e, "name").unwrap_or_default();
+                    let family: Vec<usize> = match name {
                         "fm" => (0..ps.len()).filter(|&i| ps.get(i).is_some_and(|p| p.view != 0 && !is_map_field(&p.field))).collect(),
-                        "envelope" => (0..ps.len()).filter(|&i| ps.get(i).is_some_and(|p| p.view != 0 && is_envelope(&p.field))).collect(),
+                        "envelope" | "adsr" => (0..ps.len()).filter(|&i| ps.get(i).is_some_and(|p| p.view != 0 && is_envelope(&p.field))).collect(),
                         "keymap" => (0..ps.len()).filter(|&i| ps.get(i).is_some_and(|p| p.view != 0 && is_map_field(&p.field))).collect(),
                         _ => continue, // shortcut: `waveform` is not drawn yet
                     };
                     let title = text_of(e, "label").unwrap_or_default();
-                    for param in family {
+                    let items_start = out.items.len();
+                    let labels_start = out.labels.len();
+                    for param in &family {
                         let item = Item {
                             heading: title.to_owned(),
-                            param,
+                            param: *param,
                             high: None,
                             widget: "",
                             visible,
@@ -1726,6 +1732,24 @@ impl Drawn<'_> {
                             tab: None,
                         };
                         self.push(&mut out.items, item)?;
+                    }
+                    // A vocabulary view with a place: the host's own widget, its parameters as the fallback.
+                    if name == "adsr" {
+                        if let Some(at) = at {
+                            out.widgets.push(Widget {
+                                source: format!("{VOCABULARY_PREFIX}adsr"),
+                                component: "Adsr".to_owned(),
+                                api: 1,
+                                params: family,
+                                knobs: vec![],
+                                selection: None,
+                                data: vec![],
+                                place: at,
+                                items: items_start..out.items.len(),
+                                labels: labels_start..out.labels.len(),
+                                tab: None,
+                            });
+                        }
                     }
                 }
                 "widget" => {
@@ -1841,5 +1865,51 @@ mod tests {
         for f in ["level9", "time0", "rate9", "level", "level10", "Attack", ""] {
             assert!(!is_field(f), "{f}");
         }
+    }
+
+    fn envelope_params() -> Vec<Param> {
+        ["attack", "decay", "sustain", "release"]
+            .iter()
+            .enumerate()
+            .map(|(k, &f)| Param { id: 10 + k as u32, name: f.into(), module: "Env".into(), field: f.into(), index: 0, view: 1, ..Param::default() })
+            .collect()
+    }
+
+    #[test]
+    fn adsr_view_accepted_and_creates_a_vocabulary_widget() {
+        let ps = envelope_params();
+        let layout = r#"{"format":"oscairn.layout","version":2,"screen":{"mode":"full","min":{"width":100,"height":50}},
+            "pages":[{"id":"e","elements":[{"element":"view","name":"adsr","place":{"x":0,"y":0,"w":4,"h":2}}]}]}"#;
+        assert_eq!(check(layout.as_bytes(), "t.json", &ps), Ok(()));
+        let l = read(layout.as_bytes(), "t.json", &ps).unwrap();
+        assert_eq!(l.pages[0].items.len(), 4, "the four envelope parameters as fallback items");
+        assert_eq!(l.pages[0].widgets.len(), 1, "one vocabulary widget");
+        let w = &l.pages[0].widgets[0];
+        assert_eq!(w.source, format!("{VOCABULARY_PREFIX}adsr"));
+        assert_eq!(w.component, "Adsr");
+        assert_eq!(w.api, 1);
+        assert_eq!(w.params.len(), 4, "the four envelope parameters bound");
+    }
+
+    #[test]
+    fn adsr_view_without_place_creates_items_only() {
+        let ps = envelope_params();
+        let layout = r#"{"format":"oscairn.layout","version":1,"screen":{"mode":"full","min":{"width":100,"height":50}},
+            "pages":[{"id":"e","elements":[{"element":"view","name":"adsr"}]}]}"#;
+        assert_eq!(check(layout.as_bytes(), "t.json", &ps), Ok(()));
+        let l = read(layout.as_bytes(), "t.json", &ps).unwrap();
+        assert_eq!(l.pages[0].items.len(), 4, "the four envelope parameters as items");
+        assert_eq!(l.pages[0].widgets.len(), 0, "no widget without a place");
+    }
+
+    #[test]
+    fn adsr_view_with_no_envelope_params_creates_nothing() {
+        let ps = vec![Param { id: 1, name: "Master".into(), module: "Master".into(), ..Param::default() }];
+        let layout = r#"{"format":"oscairn.layout","version":1,"screen":{"mode":"full","min":{"width":100,"height":50}},
+            "pages":[{"id":"e","elements":[{"element":"view","name":"adsr"},{"element":"knob","parameter":{"id":1}}]}]}"#;
+        assert_eq!(check(layout.as_bytes(), "t.json", &ps), Ok(()));
+        let l = read(layout.as_bytes(), "t.json", &ps).unwrap();
+        assert_eq!(l.pages[0].items.len(), 1, "only the knob");
+        assert_eq!(l.pages[0].widgets.len(), 0);
     }
 }

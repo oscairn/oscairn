@@ -276,7 +276,8 @@
             "fm",
             "envelope",
             "keymap",
-            "waveform"
+            "waveform",
+            "adsr"
           ]
         },
         "rows": {

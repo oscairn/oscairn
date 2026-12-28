@@ -1101,9 +1101,11 @@ unsafe extern "C" fn state_load<P: Plugin>(p: *const clap_plugin, stream: *const
     replace(s, read).is_ok()
 }
 
-/// Loads a whole sound with `load`, from every parameter at its default; on Err the parameters are as they were.
+/// Loads a whole sound with `load`, from every parameter at its default; on Err the parameters are as they were. On Ok
+/// the host is told to read the values again: a host that keeps its own copy (clap-wrapper's VST3 and AU) shows and
+/// saves the loaded ones, not the ones before.
 fn replace<P: Plugin>(s: &Instance<P>, load: impl FnOnce(&mut P) -> Result<(), String>) -> Result<(), String> {
-    s.guarded(Err("the plugin failed".into()), || {
+    let loaded = s.guarded(Err("the plugin failed".into()), || {
         let mut g = s.lock();
         let plugin = g.plugin.as_mut().ok_or("not initialized")?;
         let before: Vec<f64> = (0..P::PARAMS.len()).map(|i| s.params.at(i)).collect();
@@ -1113,7 +1115,12 @@ fn replace<P: Plugin>(s: &Instance<P>, load: impl FnOnce(&mut P) -> Result<(), S
                 s.params.set_exact(p.id, v);
             }
         })
-    })
+    });
+    if loaded.is_ok() {
+        // Outside the lock: the host may ask for the values at once. State and preset loads are on the main thread.
+        s.host.rescan_params(CLAP_PARAM_RESCAN_VALUES);
+    }
+    loaded
 }
 
 unsafe extern "C" fn preset_load<P: Plugin>(p: *const clap_plugin, kind: u32, location: *const c_char, key: *const c_char) -> bool {

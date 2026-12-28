@@ -3289,7 +3289,7 @@ dependencies = [
 
 [[package]]
 name = "oscairn-basic-synth"
-version = "0.3.3"
+version = "0.3.4"
 dependencies = [
  "oscairn-plugin",
 ]
@@ -3421,7 +3421,7 @@ version = "0.1.0"
 
 [[package]]
 name = "oscairn-modular"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "oscairn-plugin",
 ]

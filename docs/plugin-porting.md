@@ -14,7 +14,7 @@ with the same behavior), `core/plugin-host/` and `core/control/` unless it says 
 
 ## Start here
 
-Planned: an SDK, plugin UIs that show on every device and export to VST3, AU and standalone are proposed in [RFC 0048](rfcs/0048-plugin-sdk.md). Its Rust crate exists: [The Rust SDK](#the-rust-sdk), and a header-only C++ library: [The C++ SDK](#the-c-sdk).
+Planned: an SDK, plugin UIs that show on every device and export to VST3, AU and standalone are proposed in [RFC 0048](rfcs/0048-plugin-sdk.md). Its Rust crate exists: [The Rust SDK](#the-rust-sdk), a header-only C++ library: [The C++ SDK](#the-c-sdk), and its plugins build as VST3 and AU: [VST3 and AU](#vst3-and-au).
 
 1. **Build for each platform you support:** `macos-arm64` for the desktop app on a current
    Mac, `linux-arm64` for the device. Keep the plugin ID and version the same on every
@@ -2093,6 +2093,53 @@ presets), is built with every desktop build; ctest's `sdk-cpp` runs the SDK's te
 Not in the SDK yet (issue 392): a template repository and `oscairn new`, a CI file for a plugin's own repository, sound
 contexts (use `sound-contexts-plugin.hpp`), the FM algorithm, stage seconds and value icons of `oscairn.ui`, and the
 other Oscairn extensions the Rust SDK has; `get_extension` of your own is the way to add one meanwhile.
+
+### VST3 and AU
+
+A plugin made with the SDK is a CLAP plugin; VST3 and, on macOS, AU v2 come from
+[clap-wrapper](https://github.com/free-audio/clap-wrapper) ([RFC 0048](rfcs/0048-plugin-sdk.md#5-export-beyond-oscairn),
+step 10), not from a converter of Oscairn's. `sdk/cmake/daw-formats.cmake` is the configuration, used when the build
+has `OSCAIRN_DAW_FORMATS=ON`: it fetches clap-wrapper 0.18.0, the VST 3 SDK 3.8.0 and, on macOS, Apple's AudioUnitSDK
+1.1.0 at pinned commits, runs the license check below, and gives two functions:
+
+- `oscairn_add_vst3(<module> OUTPUT_NAME <name> BUNDLE_IDENTIFIER <id> BUNDLE_VERSION <version> [PATH_VAR <var>])`
+  makes `<name>.vst3`.
+- `oscairn_add_auv2(<module> OUTPUT_NAME ... INSTRUMENT_TYPE aumu|aufx|aumf MANUFACTURER_NAME <name>
+  MANUFACTURER_CODE <4cc> SUBTYPE_CODE <4cc>)` makes `<name>.component` (macOS only; nothing elsewhere). Apple keeps
+  all-lowercase manufacturer codes for itself, so the function refuses one.
+
+`<module>` is a CMake `MODULE` library holding the plugin's `clap_entry`: the wrapper finds the plugin by looking the
+symbol up in its own module, so the functions export it beside the format's entry points. For a Rust plugin, build
+the crate once more as a static library (`cargo rustc --release -p <crate> --crate-type staticlib`), link that into
+the module and keep the symbol (`-Wl,-u,_clap_entry` on macOS, `-Wl,-u,clap_entry` elsewhere).
+`sdk/rust/CMakeLists.txt` does exactly this for the two examples (`oscairn-example-gain.vst3`, `.component` as
+`aufx Exgn Oscn`; `oscairn-example-sine` as `aumu Exsn Oscn`). For now the configuration is used from this
+repository's build; a template repository that carries it is still to come (issue 403).
+
+What carries over: the parameters (the wrapper maps CLAP's by id, so a project's automation finds them again; the
+list is fixed, as VST3 has no rescan of it, which is why `PARAMS` is one table) and the state (the CLAP state, kept
+whole). What does not: Oscairn's own extensions, which only Oscairn's host asks for. The wrappers keep their own
+copy of the values: after a state or preset load the SDK calls the host's `params.rescan` with
+`CLAP_PARAM_RESCAN_VALUES`, without which an AU shows, and saves into the next project, the values from before the
+load. A plugin written without the SDK must do the same. Steinberg's validator activates the plugin at rates up to
+1,234,567.8 Hz; `Plugin::accepts_rate` refuses past 768 kHz by default, so the examples widen it (they size nothing by
+the rate), and a plugin that does size buffers by it chooses its own bound.
+
+Checks, in ctest with the formats built: `sdk-vst3-<example>` runs Steinberg's validator on each VST3, and
+`sdk-vst3-host-<example>` and `sdk-auv2-host-<example>` load each format through its own API (the VST3 SDK's hosting
+classes, AudioToolbox) with `oscairn-daw-formats-test --plugin`, automate a parameter, save the state, load it into
+another instance and check the value came back, refuse torn and foreign states, and for an instrument check that a
+note sounds; no block may allocate. CI's `daw-formats` job runs them and `auval -strict` on each Audio Unit.
+
+**Licenses.** The configure stops unless the VST 3 SDK (and each of its parts the wrapper compiles: `base`, `cmake`,
+`pluginterfaces`, `public.sdk`) is MIT and 3.8 or later, clap-wrapper is MIT and the AudioUnitSDK is Apache-2.0
+(`sdk/cmake/daw-format-licenses.cmake`; ctest's `sdk-daw-licenses-*` show it refusing a GPL, an older and a
+mislicensed tree). Under those licenses a plugin of any license, closed source included, may ship VST3 and AU: keep
+their notices with the binaries. Before 3.8 the VST 3 SDK was GPLv3 or Steinberg's proprietary license, which the
+check refuses. The check does not cover the trademarks: Steinberg's `VST3_Usage_Guidelines.pdf` (in the SDK) asks
+that a product which names "VST" or shows the VST Compatible logo shows that logo next to the name (packaging, every
+web page, documentation, About box), never puts "VST" in a company name, and credits Steinberg where the logo does
+not fit; read it before you publish. Signing and notarization of each format are yours.
 
 ## Testing
 

@@ -1742,7 +1742,7 @@ impl Plugin for BasicSynth {
         id: c"org.oscairn.basic-synth",
         name: c"Oscairn Basic Synth",
         vendor: c"Oscairn",
-        version: c"0.3.3",
+        version: c"0.3.4",
         description: c"A small polyphonic subtractive synth for tests and demos",
         url: c"https://github.com/oscairn/oscairn",
         features: &[c"instrument", c"synthesizer", c"stereo"],

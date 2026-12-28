@@ -383,7 +383,7 @@ fn descriptors_parameters_and_value_texts() {
         assert_eq!(CStr::from_ptr(descriptors[0].name), c"Oscairn Split");
         assert_eq!(CStr::from_ptr(descriptors[1].name), c"Oscairn Join");
         assert_eq!(CStr::from_ptr(descriptors[0].vendor), c"Oscairn");
-        assert_eq!(CStr::from_ptr(descriptors[0].version), c"0.1.2");
+        assert_eq!(CStr::from_ptr(descriptors[0].version), c"0.1.3");
         assert_eq!(CStr::from_ptr(descriptors[0].url), c"https://github.com/oscairn/oscairn");
         let features = |d: &oscairn_plugin::clap_sys::plugin::clap_plugin_descriptor| {
             let mut out = Vec::new();

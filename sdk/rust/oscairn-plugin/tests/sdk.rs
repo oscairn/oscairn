@@ -4,6 +4,7 @@
 use oscairn_plugin::clap_sys::ext::latency::{clap_plugin_latency, CLAP_EXT_LATENCY};
 use oscairn_plugin::clap_sys::ext::params::{
     clap_plugin_params, CLAP_EXT_PARAMS, CLAP_PARAM_IS_AUTOMATABLE, CLAP_PARAM_IS_HIDDEN, CLAP_PARAM_IS_STEPPED, CLAP_PARAM_RESCAN_INFO,
+    CLAP_PARAM_RESCAN_VALUES,
 };
 use oscairn_plugin::clap_sys::ext::render::{clap_plugin_render, CLAP_EXT_RENDER, CLAP_RENDER_OFFLINE, CLAP_RENDER_REALTIME};
 use oscairn_plugin::clap_sys::ext::tail::{clap_plugin_tail, CLAP_EXT_TAIL};
@@ -480,7 +481,10 @@ fn state_keeps_values_and_versions() {
     assert_eq!(parsed.body, b"fresh");
 
     let mut fresh = Harness::new(&clap_entry, ID, 48000.0, 64).unwrap();
+    fresh.main_thread();
     assert!(fresh.load(&saved));
+    // A host keeping its own copy of the values (clap-wrapper's VST3 and AU) is told to read them again.
+    assert_eq!(fresh.main_thread() & CLAP_PARAM_RESCAN_VALUES, CLAP_PARAM_RESCAN_VALUES, "a load asks for a value rescan");
     assert_eq!(fresh.save().unwrap(), saved, "save straight after load gives the same state");
 
     // An older version's state: a parameter it did not have loads at its default, an unknown id is ignored.
@@ -493,8 +497,11 @@ fn state_keeps_values_and_versions() {
     assert!(!fresh.load(&oscairn_plugin::write_state(3, [(LEVEL, -9.0)], b"")));
     assert!(!fresh.load(&oscairn_plugin::write_state(2, [(LEVEL, -9.0)], b"refuse")));
     assert!(!fresh.load(b"OSCS\x01"));
+    assert_eq!(fresh.main_thread() & CLAP_PARAM_RESCAN_VALUES, CLAP_PARAM_RESCAN_VALUES, "from the older state's load");
     let now = oscairn_plugin::read_state(&fresh.save().unwrap()).unwrap().unwrap().values;
     assert_eq!(now[0], (LEVEL, -3.0));
+    assert!(!fresh.load(b"OSCS\x01"));
+    assert_eq!(fresh.main_thread(), 0, "a refused state changes no value, so asks for no rescan");
 
     // A state an earlier, non-SDK build saved goes to load_foreign, from the defaults.
     assert!(fresh.load(&[12]));

@@ -93,7 +93,7 @@
                   "required": ["platforms", "path"],
                   "properties": {
                     "platforms": { "type": "array", "minItems": 1, "maxItems": 5, "uniqueItems": true, "items": { "$ref": "#/$defs/platform" }, "description": "One module per platform across the list." },
-                    "path": { "type": "string", "description": "The module's executable in the package; {platform} stands for the platform." },
+                    "path": { "type": "string", "description": "The module's executable in the package, under ui/; {platform} stands for the platform. Its folder travels in the build part of each platform it names, which the package must have." },
                     "memory": { "type": "integer", "minimum": 0, "maximum": 4294967296 }
                   }
                 }

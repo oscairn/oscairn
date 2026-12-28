@@ -168,7 +168,7 @@ fn read_into(c: &Container, into: &Path, selection: &Selection) -> Result<Packag
             });
         }
         let listing = Listing::parse(&c.blob_bytes(&part.listing, part.listing_size)?)?;
-        check_part(part, &listing)?;
+        check_part(part, &listing, &manifest.plugins)?;
         chunks += listing.chunks();
         if chunks > MAX_CHUNKS {
             return Err(refused("it has more than 262,144 chunks"));
@@ -223,7 +223,7 @@ pub fn missing(c: &Container, selection: &Selection) -> Result<Vec<(String, u64)
     };
     for part in wanted {
         let listing = Listing::parse(&c.blob_bytes(&part.listing, part.listing_size)?)?;
-        check_part(part, &listing)?;
+        check_part(part, &listing, &manifest.plugins)?;
         for pack in &listing.packs {
             want(&pack.sha256, pack.size);
         }
@@ -253,7 +253,7 @@ fn describe(part: &Part) -> String {
 }
 
 /// The rules between a part and its listing, before any of its blobs is read.
-fn check_part(part: &Part, listing: &Listing) -> Result<()> {
+fn check_part(part: &Part, listing: &Listing, plugins: &[crate::manifest::Plugin]) -> Result<()> {
     if listing.installed() != part.installed {
         return Err(refused(format!("the {} part {} does not take the bytes its manifest says", part.kind.name(), describe(part))));
     }
@@ -264,6 +264,15 @@ fn check_part(part: &Part, listing: &Listing) -> Result<()> {
             let digest = listing.bundle_digest(path).ok_or_else(|| refused(format!("a {} build part holds more than its bundle {path}", part.platform)))?;
             if part.builds.iter().any(|b| b.sha256 != digest) {
                 return Err(refused(format!("a {} build that is not what the manifest says: {path}", part.platform)));
+            }
+            // Each UI module its plugins declare for this platform (RFC 0048) is in the part.
+            for p in plugins.iter().filter(|p| part.builds.iter().any(|b| b.id == p.id)) {
+                if let Some(module) = p.ui.as_ref().and_then(|u| u.module(&part.platform).and_then(|i| u.modules.get(i))) {
+                    let at = module.path.replace("{platform}", &part.platform);
+                    if !listing.files.iter().any(|f| f.path == at) {
+                        return Err(refused(format!("the {} build part has no UI module {at} for {}", part.platform, p.id)));
+                    }
+                }
             }
         }
         Kind::Library => {

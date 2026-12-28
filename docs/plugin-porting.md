@@ -110,6 +110,7 @@ are `build`, `assets`, `library`, `licenses` and `app`; a plugin package uses th
 | --- | --- | --- | --- |
 | The plugin, one bundle per platform | `build`, required | `--build <platform>=<bundle>` | `builds` |
 | Its `Layouts/` | inside each `build` part, beside the bundle | `--layouts <folder>` | `layouts` (`layouts.zip`) |
+| Its own UI's module, `ui/<platform>/` | inside that platform's `build` part, beside the bundle | `--ui <id> <file>` | |
 | The item types it declares, `Types/<package id>/*.json` | `library`, **required** | `--library <id> <version> <name> <folder>` | `examples`, or the `init` library |
 | Its init library: [the Sound a new block starts from](#the-init-sound) | `library`, required | `--library ...` | `init` |
 | Example Sounds and Performances | `library`, optional: the user may leave it out | `--library ... --optional` | `examples` |
@@ -330,7 +331,8 @@ version; [Packages and signing](#packages-and-signing) has the promise word by w
   ```
 
   - `modules`: at most 8, each with its `platforms` (one module per platform), its executable's `path` within the
-    package (`{platform}` stands for the platform; no `..`, no leading `/`) and its `memory` in bytes (at most 4 GiB).
+    package's `ui/` folder (`{platform}` stands for the platform; no `..`, no leading `/`) and its `memory` in bytes (at
+    most 4 GiB). A module is only for a platform the package has a build of.
   - `modes`: at most 8, each an `id` (unique), a `min` and an optional `preferred` size (width and height, 1 to 16,384,
     in the units of a layout file's `min`; `preferred` not below `min`), `responsive` and `focusMap` (both false when
     absent). Modes need a module and a module needs modes.
@@ -375,9 +377,20 @@ version; [Packages and signing](#packages-and-signing) has the promise word by w
     its declared `memory` (512 MB when it declares none) for 3 s. When it crashes, hangs or is stopped, the shell's
     generated editor is what shows, with a line in the bar; it is started again when next opened, at most 3 times a
     minute.
+  - **Packing it** (**checked**): `oscairn-sign package` and `plugin-package` take `--ui <plugin id> <file>`, the
+    file holding the `ui` block above. Each module's path is found from that file's folder, and for each `--build`
+    whose platform has a module, the module's folder (`ui/<platform>/`, with whatever files it needs) goes into that
+    build's part, beside the bundle, without changing the bundle's digest. Refused: a module that is missing, a link,
+    or not an executable program (an ELF or Mach-O executable, or a Windows PE: a library or a script is not one); a
+    module for a platform with no `--build`; and, unless `--allow-outside-libraries`, a module or a file beside it
+    loading a library from outside the system and its folder (the bundle's rules,
+    [Packages and signing](#packages-and-signing)). A device refuses a package whose build part lacks a module its
+    manifest names for that platform. `oscairn-plugin-check --install` checks this platform's module the same way
+    before it installs. The UI module is covered by its part's listing and the package's signature; a build
+    signature (`oscairn-sign build`) is over the bundle alone so far.
   - Built so far: the manifest's rules and the pick (`oscairn_package::ui`), `window.info` reporting + the top bar's
-    "Plugin's screen" toggle (#393), focus-map handling (`oscairn_ui::focus`, #396), and starting/supervising a
-    sandboxed module (`ui/src/apps/plugin_ui.rs`, #397).
+    "Plugin's screen" toggle (#393), focus-map handling (`oscairn_ui::focus`, #396), starting/supervising a sandboxed
+    module (`ui/src/apps/plugin_ui.rs`, #397), and packing/checking UI modules (#399).
 - **Choose models with an `item-picker`** ([its fields](layout-file.md#item-pickers)):
 
   ```json

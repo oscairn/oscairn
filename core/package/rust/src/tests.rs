@@ -80,6 +80,9 @@ fn valid(t: &Path, big: bool, signed: bool) -> PathBuf {
     put(&src, "linux/test.clap/Contents/plugin.so", b"\x7fELF linux build");
     put(&src, "linux/test.clap/Contents/Info.plist", b"<plist/>");
     put(&src, "mac/test.clap", b"\xcf\xfa\xed\xfe mac build");
+    // The UI module fixture_ui declares for each platform, beside its build.
+    put(&src, "linux/ui/linux-arm64/test-ui", b"linux ui");
+    put(&src, "mac/ui/macos-arm64/test-ui", b"mac ui");
     put(&src, "assets/Voicings/a.json", b"{\"a\":1}");
     put(&src, "assets/Voicings/b.json", b"{\"b\":2}");
     put(&src, "assets/Tables/big.bin", &vec![3u8; (1 << 20) + 7]);
@@ -458,6 +461,12 @@ fn every_manifest_rule_refuses() {
         ("the UI of org.example.test: a size is a width and a height", change(|m| m["plugins"][0]["ui"]["modes"][1]["min"] = json!([480, 0]))),
         ("the UI of org.example.test: a module's path is not a plain path", change(|m| m["plugins"][0]["ui"]["modules"][0]["path"] = json!("../ui"))),
         ("the UI of org.example.test is not an object", change(|m| m["plugins"][0]["ui"] = json!("custom"))),
+        (
+            "the UI of org.example.test has a module for windows-x86_64, where the package has no build of it",
+            change(|m| m["plugins"][0]["ui"]["modules"][0]["platforms"] = json!(["linux-arm64", "macos-arm64", "windows-x86_64"])),
+        ),
+        ("within the package's ui/ folder", change(|m| m["plugins"][0]["ui"]["modules"][0]["path"] = json!("{platform}/test-ui"))),
+        ("the linux-arm64 build part has no UI module ui/linux-arm64/other-ui for org.example.test", change(|m| m["plugins"][0]["ui"]["modules"][0]["path"] = json!("ui/{platform}/other-ui"))),
         (
             "soundChanges without opensStateFrom",
             change(|m| {

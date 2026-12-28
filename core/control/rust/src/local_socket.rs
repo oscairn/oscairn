@@ -50,7 +50,7 @@ const CHEAP_METHODS: &[&str] = &[
     "session.hello", "session.status", "subscribe", "unsubscribe", "hardware.capabilities",
     "apps.connect", "apps.request", "apps.answer", "apps.pong", "apps.front", "memory.reserve", "memory.unreserve",
     "notes.send", "notes.controller", "notes.panic", "transport.set", "transport.get", "scenes.select", "controls.set", "pads.play", "pads.pressure",
-    "graph.get", "params.list", "params.get", "params.text", "widgets.data", "ui.channels", "ui.read", "ui.send", "params.set", "params.gesture", "pads.get", "pads.set", "input.get", "input.set", "play.get", "play.set",
+    "graph.get", "params.list", "params.get", "params.text", "widgets.data", "ui.channels", "ui.read", "ui.send", "ui.performance", "params.set", "params.gesture", "pads.get", "pads.set", "input.get", "input.set", "play.get", "play.set",
     "assignments.get", "assignments.controls", "assignments.set", "assignments.link", "assignments.latch", "assignments.reset", "assignments.takeUp",
     "harmony.get", "harmony.set", "parts.meters", "wires.meters", "sounds.get", "sounds.discard", "effects.resources", "state.info", "window.info",
     "properties.list", "properties.get", "properties.request", "edit.history", "settings.keepTempo", "settings.usbLevel", "settings.usbOutput",

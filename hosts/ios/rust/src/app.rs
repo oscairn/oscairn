@@ -119,6 +119,7 @@ pub fn midi(words: &[u32], host_time: u64) -> bool {
 /// One block on the audio thread, allocating nothing: the MIDI since the last one taken, the block written; how many
 /// packets it took. None when the channels differ in length or are longer than the session's block.
 pub fn render(left: &mut [f32], right: &mut [f32], _sample_time: f64) -> Option<usize> {
+    let running = RUNNING.load(Acquire);
     let mut events = [Ump::default(); MIDI_PACKETS];
     let taken = MIDI.take(&mut events);
     let block = BLOCK.load(Relaxed) as usize;
@@ -129,7 +130,7 @@ pub fn render(left: &mut [f32], right: &mut [f32], _sample_time: f64) -> Option<
     // plays here once oscairn-ios links it (docs/ios.md, Not built yet).
     left.fill(0.0);
     right.fill(0.0);
-    Some(if RUNNING.load(Acquire) { taken } else { 0 })
+    Some(if running { taken } else { 0 })
 }
 
 /// The folder of the app's program, which holds the engines' bundle folders.
@@ -156,21 +157,21 @@ pub extern "C" fn oscairn_ios_stop() {
 /// `words` is null or holds `count` words for the call.
 #[no_mangle]
 pub unsafe extern "C" fn oscairn_ios_midi(words: *const u32, count: u32, host_time: u64) {
-    if !words.is_null() {
+    if !words.is_null() && words.is_aligned() {
         let count = (count as usize).min(MAX_MIDI_WORDS);
-        // SAFETY: the caller's `count` words, at most a packet's.
+        // SAFETY: the caller's aligned `count` words, at most a packet's.
         midi(unsafe { std::slice::from_raw_parts(words, count) }, host_time);
     }
 }
 
-/// `oscairn_ios_render`: 0, or kAudio_ParamError (-50) for null channels or a block longer than the session's.
+/// `oscairn_ios_render`: 0, or kAudio_ParamError (-50) for null/misaligned channels or a block longer than the session's.
 ///
 /// # Safety
 /// `left` and `right` are null or each hold `frames` samples for the call, apart from each other.
 #[no_mangle]
 pub unsafe extern "C" fn oscairn_ios_render(left: *mut f32, right: *mut f32, frames: u32, sample_time: f64) -> i32 {
     const PARAM_ERR: i32 = -50;
-    if left.is_null() || right.is_null() || left == right || frames > MAX_BLOCK {
+    if left.is_null() || right.is_null() || !left.is_aligned() || !right.is_aligned() || left == right || frames > MAX_BLOCK {
         return PARAM_ERR;
     }
     // SAFETY: two distinct buffers of `frames` samples, the caller's for the call.

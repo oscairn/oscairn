@@ -1798,4 +1798,13 @@ fn an_oscairn_range_refuses_a_host_outside_it() {
     assert_eq!(r.refusal("0.9.0"), None);
     let open = crate::manifest::OscairnRange { min: "0.3.0".into(), max: String::new() };
     assert_eq!(open.refusal("99.0.0"), None);
+    // Pre-release and build suffixes on the running host compare on the x.y.z core.
+    let alpha = crate::manifest::OscairnRange { min: "0.1.0".into(), max: "0.1.0".into() };
+    assert_eq!(alpha.refusal("0.1.0-alpha.1"), None);
+    assert_eq!(alpha.refusal("0.1.0+build.42"), None);
+    assert!(alpha.refusal("0.0.9-alpha.1").is_some());
+    assert!(alpha.refusal("0.1.1-alpha.1").is_some());
+    let patch = crate::manifest::OscairnRange { min: "0.1.1".into(), max: "0.1.2".into() };
+    assert_eq!(patch.refusal("0.1.2-alpha.1"), None);
+    assert!(patch.refusal("0.1.3-alpha.1").is_some());
 }

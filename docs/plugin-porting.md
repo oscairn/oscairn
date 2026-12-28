@@ -344,6 +344,29 @@ version; [Packages and signing](#packages-and-signing) has the promise word by w
   - Built so far: the manifest's rules and the pick (`oscairn_package::ui`); the install keeps your block, `window.info`
     reports it, and your plugin's page picks with it and has the top bar's "Plugin's screen" toggle. Starting UI modules
     comes with RFC 0048's later steps (#397, #399); until then the generated editor stands in for a picked mode.
+  - **Works without touch** (`focusMap: true`, [RFC 0048](rfcs/0048-plugin-sdk.md#3-input-on-devices)): your UI sends
+    its focus map as one message on its UI channel, and again whenever its targets change:
+
+    ```json
+    { "targets": [
+      { "id": "cutoff", "kind": "value", "param": 3, "step": 10, "at": [120, 40], "section": "filter" },
+      { "id": "slope", "kind": "choice", "at": [240, 40], "section": "filter" },
+      { "id": "randomize", "kind": "button", "at": [360, 40] }
+    ] }
+    ```
+
+    Targets are in reading order (the dial and up and down go through them in it). `kind` is `value` (with its CLAP
+    `param` id and a `step` above 0), `choice`, `button` or `region`; `at` is the target's center in your mode's
+    units (0 to 16,384 each); `section` (optional) groups targets for page-prev and page-next. Ids and sections are
+    plain ids of at most 64 bytes, unique; at most 256 targets, the message at most 64 KiB. Any other field or value
+    refuses the map, and the last good one stays. The shell keeps the cursor and sends you `{"call": "focus",
+    "target": id}`, `{"call": "activate", "target": id}` (OK), `{"call": "adjust", "target": id, "delta": n}` (an
+    encoder or INC/DEC, at most 64 steps either way, for values and choices) and `{"call": "blur"}`: draw the ring
+    and do what each asks. Back drops the cursor, then leaves; **Back held (or the view toggle) always opens the
+    generated editor**, whatever your UI does. Without a map your UI is touch-only and gets no navigation keys. The
+    shell's side is `oscairn_ui::focus` (`FocusMap::parse`, `Focus::input`); wiring it to a running module comes with
+    #397.
+>>>>>>> opus-396-input-contract
 - **Choose models with an `item-picker`** ([its fields](layout-file.md#item-pickers)):
 
   ```json

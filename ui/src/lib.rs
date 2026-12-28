@@ -26,6 +26,7 @@ mod compositor;
 mod controls;
 mod desktop;
 mod edit;
+pub mod focus;
 #[cfg(feature = "embed")]
 pub mod embed;
 #[cfg(target_os = "macos")]

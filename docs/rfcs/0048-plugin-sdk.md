@@ -34,6 +34,11 @@ Checked when built and tested; the sections below say how. The device shell's Wa
     also drawn from the spec as SVG with no Slint (`sdk/elements/src/reference.rs`). Left: a run of `examples/gain-ui` against the real
     engine, and the envelope, key-map, scope and spectrum views.
 - [ ] 6. Input contract: focus targets, encoder, dial and button events, the way out to the generated editor (#396)
+  - Built: the focus map's format and limits and the shell's focus handling (`ui/src/focus.rs`: `FocusMap::parse`,
+    `Focus::input`, the calls' messages), tested by a script of dial, button and encoder events that operates every
+    target with no pointer, and Back held reaching the generated editor from every state, touch-only and after a
+    refused map. Left: the elements' focus rings (needs step 5), and the shell's use of it for a running module with
+    the view toggle (step 7).
 - [ ] 7. The device-side host: the shell's small Wayland compositor, sandbox, supervision, budgets (#397)
 - [ ] 7a. Performance input for the UI: notes, pedals, wheels, assigned controls and transport, read-only on the message channel (#398)
 - [ ] 8. Packaging, signing and checks for a UI module (#399)
@@ -202,6 +207,15 @@ and step, `choice`, `button`, `region`) and a position hint. The shell sends `fo
 `activate(target)` and `adjust(target, delta)`; the module draws the focus ring and highlights
 it. The Oscairn elements (below) build the map and rings automatically; a module that
 draws everything itself implements the three calls.
+
+The map is one JSON message, `{"targets": [...]}`, sent again whenever the targets change: each target an `id`, a
+`kind` (`value` adds `param` and `step`), `at` (its center) and an optional `section` that page-prev and page-next jump
+between; targets are in reading order, which the dial and up and down follow, and the cursor keys take the nearest
+target that way by `at`. The shell bounds it (256 targets, ids and sections plain and at most 64 bytes, 64 KiB a
+message, one `adjust` at most 64 steps) and refuses any other field; a refused map leaves the last good one, and a map
+that drops the focused target moves the cursor to the one in its place. The shell owns the cursor and sends `focus`,
+`activate`, `adjust` and `blur` ([the porting guide](../plugin-porting.md#the-plugins-screen) has the messages); a
+short Back drops the cursor, then leaves the screen.
 
 Touch-only UIs are **allowed** on devices (decided 2026-11-29). Supporting knobs, encoders and
 buttons is **encouraged**: laptops have no touch, and a MIDI controller's knobs are more

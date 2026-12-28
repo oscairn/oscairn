@@ -28,6 +28,12 @@ impl Plugin for Gain {
     const AUDIO_INPUTS: &'static [AudioPort] = &[AudioPort::STEREO];
     const AUDIO_OUTPUTS: &'static [AudioPort] = &[AudioPort::STEREO];
 
+    // Past the SDK's default 768 kHz: Steinberg's VST3 validator activates at 1,234,567.8 Hz, and nothing here is sized
+    // by the rate.
+    fn accepts_rate(rate: f64) -> bool {
+        (1.0..=2_000_000.0).contains(&rate)
+    }
+
     fn new(_host: Host) -> Self {
         Gain { current: 1.0, step: 0.0 }
     }

@@ -32,7 +32,12 @@ Checked when built and tested; the sections below say how. The device shell's Wa
 - [ ] 7a. Performance input for the UI: notes, pedals, wheels, assigned controls and transport, read-only on the message channel (#398)
 - [ ] 8. Packaging, signing and checks for a UI module (#399)
 - [ ] 9. The same UI inside the exported plugin (CLAP GUI) (#400)
-- [ ] 10. VST3 and AU through clap-wrapper in the template, CI for each format (#401)
+- [x] 10. VST3 and AU through clap-wrapper in the template, CI for each format (#401). `sdk/cmake/daw-formats.cmake`
+  (`oscairn_add_vst3`, `oscairn_add_auv2`, used by the DAW plugin and by the Rust SDK's examples) and its license check
+  (`sdk/cmake/daw-format-licenses.cmake`, ctest's `sdk-daw-licenses-*`). The gate, in CI's `daw-formats` job: Steinberg's
+  validator on each example's VST3 (`sdk-vst3-gain`, `sdk-vst3-sine`), the formats' test host through each format
+  (`sdk-vst3-host-*`, `sdk-auv2-host-*`: a parameter automated, saved, loaded into another instance, torn states
+  refused) and `auval -strict` on each Audio Unit. Not tried in a DAW by hand.
 - [ ] 10a. Sound export and import between homes: Save/Open Sound, Export this Sound, preset discovery, the MIT Sound-file library (#406)
 - [ ] 11. Oscairn-shell standalone: one plugin, its UI, Sounds and the Library (#402)
 - [ ] 11a. clap-wrapper standalone, the permissive one, later (#407)
@@ -417,9 +422,13 @@ implementation of the spec is a possible later step, not planned here.
   SDK (3.8.x) "is under MIT license" and that "Licensing under GPLv3 and the Steinberg
   proprietary license is no longer available." So a closed-source plugin may export VST3 under
   MIT's terms (keep the notice), with no GPL or AGPL on the plugin, and Oscairn adds none
-  ([RFC 0001](0001-license.md#the-plugin-boundary)). Not read, so **unverified**: Steinberg's
-  current terms for the VST name and logo, and clap-wrapper's own license. An author who pins
-  a pre-3.8 SDK is under the old dual license.
+  ([RFC 0001](0001-license.md#the-plugin-boundary)). **Read 2026-12-28** (step 10): clap-wrapper
+  0.18.0 is MIT; the pinned VST 3 SDK (3.8.0) and each of its parts the wrapper compiles are MIT;
+  Apple's AudioUnitSDK 1.1.0 is Apache-2.0. The SDK's `VST3_Usage_Guidelines.pdf` governs the name
+  and logo: a product that names "VST" shows the VST Compatible logo beside it (packaging, every web
+  page, documentation, About box), may not put "VST" in a company name, and credits Steinberg where
+  the logo does not fit. An author who pins a pre-3.8 SDK is under the old dual license, which the
+  build's license check refuses.
   AU: built on macOS only, with Apple's toolchain and the developer's own signing and
   notarization. Parameters, state and the UI come through the wrapper; the wrapper's limits
   (a fixed parameter list, no rescans on VST3) are why the SDK declares its parameters in one table.

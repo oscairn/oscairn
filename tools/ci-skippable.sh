@@ -8,7 +8,7 @@
 #   tools/ci-skippable.sh            names on stdin: build=true|false (the core builds)
 #   tools/ci-skippable.sh --ui       names on stdin: ui=true|false (the ui-rust job: ui/, what ui/build.rs embeds
 #                                    from hosts/common/profiles and themes, hosts/standalone/icons, and .github/, the workflow itself)
-#   tools/ci-skippable.sh --daw      names on stdin: daw=true|false (daw-formats: hosts/plugin-*, core/, build system)
+#   tools/ci-skippable.sh --daw      names on stdin: daw=true|false (daw-formats: hosts/plugin-*, sdk/, core/, build system)
 #   tools/ci-skippable.sh --standalone names on stdin: standalone=true|false (standalone-launch: ui/, hosts/standalone/, hosts/common/, core/, build system)
 #   tools/ci-skippable.sh --core     names on stdin: core=true|false (rust-sanitizer & control-rust: core/, hosts/audio/, hosts/common/, docs/*.json, build system)
 #   tools/ci-skippable.sh --fantom   names on stdin: fantom=true|false (the devices-fantom-start tests: devices/roland-fantom0/, os/, .github/)
@@ -38,7 +38,7 @@ decide_daw() {
   awk 'BEGIN { n = 0; v = 0 }
     NF == 0 { next }
     { n++ }
-    $0 ~ /^hosts\/plugin-/ || $0 ~ /^core\// || $0 ~ /^CMakeLists\.txt$/ || $0 ~ /^cmake\// || $0 ~ /^tools\// || $0 ~ /^\.github\// { v = 1 }
+    $0 ~ /^hosts\/plugin-/ || $0 ~ /^sdk\// || $0 ~ /^core\// || $0 ~ /^CMakeLists\.txt$/ || $0 ~ /^cmake\// || $0 ~ /^tools\// || $0 ~ /^\.github\// { v = 1 }
     END { print (n == 0 || v) ? "daw=true" : "daw=false" }'
 }
 
@@ -105,6 +105,7 @@ if [ "${1:-}" = "--self-test" ]; then
   checkui true ''
   check_fn decide_daw 'daw=true' 'hosts/plugin-clap/rust/src/lib.rs'
   check_fn decide_daw 'daw=true' 'core/engine/rust/src/graph.rs'
+  check_fn decide_daw 'daw=true' 'sdk/cmake/daw-formats.cmake'
   check_fn decide_daw 'daw=false' 'ui/src/main.rs'
   check_fn decide_daw 'daw=false' 'os/fantom/go.sh'
   check_fn decide_standalone 'standalone=true' 'ui/src/main.rs'

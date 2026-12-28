@@ -164,6 +164,14 @@ events, and saves and loads state (the examples' `tests/` use it). The real chec
 examples' tests), `control-plugin-check-rust-effect` and `control-plugin-check-rust-instrument`, through the Rust
 CLAP host.
 
+## VST3 and AU
+
+With `-DOSCAIRN_DAW_FORMATS=ON` the examples also build as VST3 and, on macOS, AU v2 through clap-wrapper: the crate
+again as a static library, linked into each format's module by `sdk/cmake/daw-formats.cmake`'s `oscairn_add_vst3` and
+`oscairn_add_auv2` (this folder's `CMakeLists.txt`). The configure checks the wrapper's and the SDKs' licenses first.
+ctest's `sdk-vst3-*` (Steinberg's validator) and `sdk-vst3-host-*` and `sdk-auv2-host-*` (automation and state through
+each format) check them; the porting guide has the details ("VST3 and AU").
+
 ## Not yet
 
 Listed on issue 403 for the next slices:

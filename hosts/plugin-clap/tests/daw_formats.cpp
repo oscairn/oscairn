@@ -5,6 +5,12 @@
 // the Audio Unit is registered in this process alone, not installed.
 //
 //   oscairn-daw-formats-test Oscairn.vst3|Oscairn.component basic-synth.clap oscairn-json-rpc edited-synth.clap
+//
+// With --plugin, any plugin built through the SDK's wrapper configuration (RFC 0048 step 10, #401): parameter `id`
+// automated to `value` (VST3 normalized, AU plain) holds, survives a save and a load into another instance, and a torn
+// or foreign state leaves it. With --sounds, a note sounds too (an instrument).
+//
+//   oscairn-daw-formats-test --plugin Name.vst3|Name.component <name> <id> <value> [--sounds]
 #include "AllocationGuard.h"
 
 #include <public.sdk/source/common/memorystream.h>
@@ -137,7 +143,8 @@ namespace
         bool start() override
         {
             const bool ready = component && processor && controller && setUp()
-                && component->activateBus(Vst::kAudio, Vst::kOutput, 0, true) == kResultOk && component->activateBus(Vst::kEvent, Vst::kInput, 0, true) == kResultOk
+                && component->activateBus(Vst::kAudio, Vst::kOutput, 0, true) == kResultOk
+                && (component->getBusCount(Vst::kEvent, Vst::kInput) == 0 || component->activateBus(Vst::kEvent, Vst::kInput, 0, true) == kResultOk) // an effect may take no notes
                 && component->setActive(true) == kResultOk;
             if(ready) processor->setProcessing(true); // kNotImplemented is a fair answer
             return ready;
@@ -291,7 +298,7 @@ namespace
     };
 
     // The bundle's one Audio Unit, as its Info.plist names it, for this process alone.
-    AudioComponent registerComponent(const std::string& path)
+    AudioComponent registerComponent(const std::string& path, bool oscairn)
     {
         const auto url = CFURLCreateFromFileSystemRepresentation(nullptr, reinterpret_cast<const UInt8*>(path.data()), CFIndex(path.size()), true);
         const auto bundle = CFBundleCreate(nullptr, url); // never released: the unit's code
@@ -306,15 +313,89 @@ namespace
             return OSType(c[0]) << 24 | OSType(c[1]) << 16 | OSType(c[2]) << 8 | OSType(c[3]);
         };
         const AudioComponentDescription description = {code(CFSTR("type")), code(CFSTR("subtype")), code(CFSTR("manufacturer")), 0, 0};
-        check(description.componentType == 'aumu' && description.componentSubType == 'Oscr' && description.componentManufacturer == 'Oscn', "the Audio Unit is aumu Oscr Oscn: a project finds it by these");
+        if(oscairn) check(description.componentType == 'aumu' && description.componentSubType == 'Oscr' && description.componentManufacturer == 'Oscn', "the Audio Unit is aumu Oscr Oscn: a project finds it by these");
         const auto factory = reinterpret_cast<AudioComponentFactoryFunction>(CFBundleGetFunctionPointerForName(bundle, text(CFSTR("factoryFunction"))));
         return factory ? AudioComponentRegister(&description, text(CFSTR("name")), 0x100, factory) : nullptr;
     }
 #endif
 }
 
+// The bundle's plugin `name` as a maker of instances; `oscairn`: the Audio Unit must have Oscairn's codes.
+bool openBundle(const std::string& bundle, const std::string& name, bool oscairn, IPtr<Vst::HostApplication>& host,
+    VST3::Hosting::Module::Ptr& module, std::function<std::unique_ptr<Plugin>()>& make)
+{
+    if(fs::path(bundle).extension() == ".vst3")
+    {
+        std::string error;
+        module = VST3::Hosting::Module::create(bundle, error);
+        check(module != nullptr, "the VST3 loads: " + error);
+        if(!module) return false;
+        module->getFactory().setHostContext(host);
+        for(const auto& c : module->getFactory().classInfos())
+            if(c.category() == kVstAudioEffectClass && c.name() == name)
+                make = [&module, &host, id = c.ID()]() -> std::unique_ptr<Plugin> {
+                    auto component = module->getFactory().createInstance<Vst::IComponent>(id);
+                    return component ? std::make_unique<Vst3>(component, host) : nullptr;
+                };
+    }
+#ifdef __APPLE__
+    else if(const auto component = registerComponent(bundle, oscairn)) make = [=] { return std::make_unique<Au>(component); };
+#endif
+    check(bool(make), "the bundle has " + name);
+    return bool(make);
+}
+
+// --plugin: what a DAW's project keeps of any plugin, automation and state.
+int plugin(int argc, char** argv)
+{
+    if(argc < 6) { std::fprintf(stderr, "usage: oscairn-daw-formats-test --plugin Name.vst3|Name.component <name> <id> <value> [--sounds]\n"); return 2; }
+    const std::string bundle = argv[2];
+    const auto id = uint32_t(std::strtoul(argv[4], nullptr, 10));
+    const float to = std::strtof(argv[5], nullptr);
+    const bool sounds = argc > 6 && std::string(argv[6]) == "--sounds";
+    std::function<std::unique_ptr<Plugin>()> make;
+    IPtr<Vst::HostApplication> host = owned(new Vst::HostApplication);
+    VST3::Hosting::Module::Ptr module;
+    if(!openBundle(bundle, argv[3], false, host, module, make)) return 1;
+    const auto near = [&](float v) { return std::abs(v - to) < 1e-4f; };
+
+    auto a = make();
+    if(!a || !a->start()) { std::fprintf(stderr, "FAIL: an instance is made and starts\n"); return 1; }
+    check(a->block() >= 0, "it renders a block, allocating nothing");
+    if(sounds) check(a->play() > 0.01f, "a note sounds");
+    check(!a->name(id).empty(), "parameter " + std::to_string(id) + " is automatable");
+    a->move(id, to);
+    check(near(a->value(id)), "automation moves it: " + std::to_string(a->value(id)));
+    if(sounds) check(a->play() > 0.01f, "and a note still sounds");
+    const auto state = a->save();
+    check(!state.empty(), "the state saves");
+    a.reset();
+
+    auto b = make();
+    if(!b) { std::fprintf(stderr, "FAIL: a second instance is made\n"); return 1; }
+    b->load(state);
+    check(b->start() && near(b->value(id)), "a second instance takes the saved value: " + std::to_string(b->value(id)));
+    if(sounds) check(b->play() > 0.01f, "and sounds");
+    // Torn or foreign states change nothing; the wrappers answer a value from their own copy, so another instance reads it.
+    b->load({});
+    b->load({state.begin(), state.begin() + long(state.size() / 2)});
+    b->load(std::vector<uint8_t>(100000, 0xa5));
+    check(b->block() >= 0, "states that are none are refused, and it plays on");
+    auto c = make();
+    if(c) c->load(b->save());
+    check(c && c->start() && near(c->value(id)), "and what it saves after them is what it held");
+    c.reset();
+    b.reset();
+    make = nullptr;
+    module.reset();
+    if(failures) { std::fprintf(stderr, "%d failures\n", failures); return 1; }
+    std::printf("%s: all checks passed\n", fs::path(bundle).filename().c_str());
+    return 0;
+}
+
 int main(int argc, char** argv)
 {
+    if(argc > 1 && std::string(argv[1]) == "--plugin") return plugin(argc, argv);
     if(argc < 5) { std::fprintf(stderr, "usage: oscairn-daw-formats-test Oscairn.vst3|Oscairn.component basic-synth.clap oscairn-json-rpc edited-synth.clap\n"); return 2; }
     const std::string bundle = argv[1], synthPath = argv[2];
     const auto home = fs::temp_directory_path() / ("oscairn-daw-formats-test-" + std::to_string(getpid()));
@@ -347,25 +428,7 @@ int main(int argc, char** argv)
     std::function<std::unique_ptr<Plugin>()> make;
     IPtr<Vst::HostApplication> host = owned(new Vst::HostApplication);
     VST3::Hosting::Module::Ptr module;
-    if(fs::path(bundle).extension() == ".vst3")
-    {
-        std::string error;
-        module = VST3::Hosting::Module::create(bundle, error);
-        check(module != nullptr, "the VST3 loads: " + error);
-        if(!module) return 1;
-        module->getFactory().setHostContext(host);
-        for(const auto& c : module->getFactory().classInfos())
-            if(c.category() == kVstAudioEffectClass && c.name() == "Oscairn")
-                make = [&, id = c.ID()]() -> std::unique_ptr<Plugin> {
-                    auto component = module->getFactory().createInstance<Vst::IComponent>(id);
-                    return component ? std::make_unique<Vst3>(component, host) : nullptr;
-                };
-    }
-#ifdef __APPLE__
-    else if(const auto component = registerComponent(bundle)) make = [=] { return std::make_unique<Au>(component); };
-#endif
-    check(bool(make), "the bundle has Oscairn");
-    if(!make) return 1;
+    if(!openBundle(bundle, "Oscairn", true, host, module, make)) return 1;
 
     // Picked by the environment (temporary, until the editor), at init.
     setenv("OSCAIRN_CLAP_PERFORMANCE", performance.c_str(), 1);

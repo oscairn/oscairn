@@ -96,6 +96,12 @@ impl Plugin for Sine {
     const VOICE_BUDGET: bool = true;
     const HONORS_VOLUME: bool = true;
 
+    // Past the SDK's default 768 kHz: Steinberg's VST3 validator activates at 1,234,567.8 Hz, and nothing here is sized
+    // by the rate.
+    fn accepts_rate(rate: f64) -> bool {
+        (1.0..=2_000_000.0).contains(&rate)
+    }
+
     fn new(_host: Host) -> Self {
         Sine { voices: [FREE; VOICES], serial: 0, rate: 48000.0, limit: 0 }
     }

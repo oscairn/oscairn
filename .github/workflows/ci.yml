@@ -503,7 +503,8 @@ jobs:
     # The DAW plugin as VST3 and, on macOS, AU (RFC 0047 steps 3 and 4), built through clap-wrapper (OSCAIRN_DAW_FORMATS),
     # then checked without a DAW: Steinberg's validator on Oscairn.vst3 (the plugin-vst3 tests), auval on Oscairn.component,
     # and a test host of our own that plays a Performance through each (plugin-vst3-host, plugin-auv2-host), and one that
-    # tells them a DAW's transport (plugin-vst3-transport, plugin-auv2-transport). Windows waits for the plugin
+    # tells them a DAW's transport (plugin-vst3-transport, plugin-auv2-transport); the same for the Rust SDK's examples
+    # (RFC 0048 step 10: sdk-vst3-*, sdk-vst3-host-*, sdk-auv2-host-*, auval). Windows waits for the plugin
     # core's port (RFC 0041): it is not built there yet. The bundles are kept as an artifact, unsigned, to try by hand.
     name: daw-formats (${{ matrix.os }})
     needs: [changes, choose-macos-runner]
@@ -528,20 +529,33 @@ jobs:
       - name: Build
         run: cmake --build build-formats --target oscairn_clap oscairn_vst3_validator oscairn-daw-formats-test # which builds every format
       - name: VST3 validator and test hosts
-        run: ctest --test-dir build-formats -R "^plugin-(vst3|auv2)" --output-on-failure
+        run: ctest --test-dir build-formats -R "^(plugin|sdk)-(vst3|auv2)" --output-on-failure
       - name: auval
         if: runner.os == 'macOS'
         # auval finds only installed units; the registrar is restarted so it sees the new folder at once. The home
         # folder is left as it was: a self-hosted runner's is a real user's, who may have the unit installed.
         run: |
-          unit=~/Library/Audio/Plug-Ins/Components/Oscairn.component
-          mkdir -p "${unit%/*}"
-          if [ -e "$unit" ]; then mv "$unit" "$RUNNER_TEMP/kept.component"; fi
-          trap 'rm -rf "$unit"; if [ -e "$RUNNER_TEMP/kept.component" ]; then mv "$RUNNER_TEMP/kept.component" "$unit"; fi' EXIT
-          cp -R build-formats/hosts/plugin-clap/Oscairn.component "$unit"
+          components=~/Library/Audio/Plug-Ins/Components
+          mkdir -p "$components" "$RUNNER_TEMP/kept"
+          units="build-formats/hosts/plugin-clap/Oscairn.component build-formats/sdk/rust/oscairn-example-gain.component build-formats/sdk/rust/oscairn-example-sine.component"
+          restore() {
+            for built in $units; do
+              unit="$components/${built##*/}"
+              rm -rf "$unit"
+              if [ -e "$RUNNER_TEMP/kept/${built##*/}" ]; then mv "$RUNNER_TEMP/kept/${built##*/}" "$unit"; fi
+            done
+          }
+          trap restore EXIT
+          for built in $units; do
+            unit="$components/${built##*/}"
+            if [ -e "$unit" ]; then mv "$unit" "$RUNNER_TEMP/kept/"; fi
+            cp -R "$built" "$unit"
+          done
           killall -9 AudioComponentRegistrar || true
-          for i in $(seq 30); do auval -a | grep -q Oscn && break; sleep 2; done
+          for i in $(seq 30); do [ "$(auval -a | grep -c Oscn)" -ge 3 ] && break; sleep 2; done
           auval -strict -v aumu Oscr Oscn
+          auval -strict -v aufx Exgn Oscn
+          auval -strict -v aumu Exsn Oscn
       - name: Keep the bundles
         uses: actions/upload-artifact@v4
         with:

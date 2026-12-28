@@ -81,3 +81,73 @@ endif()
 if(TEST control-plugin-check-layouts-link)
     set_tests_properties(control-plugin-check-layouts-link PROPERTIES PASS_REGULAR_EXPRESSION "FAIL: layout entry [^\n]*Layouts.org.oscairn.example.gain is a link")
 endif()
+
+# The permissive standalone's license check (RFC 0048 step 11a, #407; sdk/cmake/standalone-licenses.cmake), on trees made
+# here and the SDK's own crates: MIT trees and the example's crates pass; a wrapper and RtMidi under the GPL and CLAP
+# headers with no license are refused, and so is a crate graph that reaches an AGPL crate (as the Oscairn core's would),
+# while a GPL crate in the workspace that the package does not reach is not counted. No download.
+set(standalone_licenses "${CMAKE_CURRENT_BINARY_DIR}/standalone-licenses")
+set(standalone_mit "MIT License\n\nPermission is hereby granted, free of charge, to any person obtaining a copy\n")
+file(WRITE "${standalone_licenses}/mit/LICENSE" "${standalone_mit}")
+file(WRITE "${standalone_licenses}/gpl/LICENSE" "                    GNU GENERAL PUBLIC LICENSE\n This program is free software: GNU General Public License\n")
+file(MAKE_DIRECTORY "${standalone_licenses}/none")
+# A crate graph as cargo metadata writes it: the plugin, the SDK it uses, and an AGPL crate the SDK reaches.
+file(WRITE "${standalone_licenses}/agpl.json" [=[{"packages":[
+  {"id":"plugin 0.1.0","name":"plugin","license":"MIT"},
+  {"id":"sdk 0.1.0","name":"sdk","license":"MIT OR Apache-2.0"},
+  {"id":"engine 0.1.0","name":"engine","license":"AGPL-3.0-or-later"},
+  {"id":"other 0.1.0","name":"other","license":"GPL-3.0-only"}],
+ "resolve":{"nodes":[{"id":"plugin 0.1.0","dependencies":["sdk 0.1.0"]},{"id":"sdk 0.1.0","dependencies":["engine 0.1.0"]},
+  {"id":"engine 0.1.0","dependencies":[]},{"id":"other 0.1.0","dependencies":[]}]}}]=])
+add_custom_command(OUTPUT "${standalone_licenses}/sdk.json" COMMAND ${sdk_env} ${SAMPLEPACK_CARGO} metadata --format-version 1
+    --locked --offline > "${standalone_licenses}/sdk.json" WORKING_DIRECTORY "${sdk_dir}" DEPENDS "${sdk_dir}/Cargo.lock")
+add_custom_target(oscairn_sdk_standalone_metadata ALL DEPENDS "${standalone_licenses}/sdk.json")
+set(clap_root "${PROJECT_SOURCE_DIR}/core/clap-host/third_party/clap")
+set(check -P "${PROJECT_SOURCE_DIR}/sdk/cmake/standalone-licenses.cmake")
+add_test(NAME sdk-standalone-licenses-ok COMMAND ${CMAKE_COMMAND} -DCLAP_WRAPPER_ROOT=${standalone_licenses}/mit
+    -DCLAP_ROOT=${clap_root} -DCLAP_EXT_ROOT=${PROJECT_SOURCE_DIR}/core/clap-ext -DRTAUDIO_ROOT=${standalone_licenses}/mit
+    -DCARGO_METADATA=${standalone_licenses}/sdk.json -DPACKAGE=oscairn-example-sine ${check})
+add_test(NAME sdk-standalone-licenses-gpl COMMAND ${CMAKE_COMMAND} -DCLAP_WRAPPER_ROOT=${standalone_licenses}/gpl
+    -DCLAP_ROOT=${standalone_licenses}/none -DRTMIDI_ROOT=${standalone_licenses}/gpl
+    -DCARGO_METADATA=${standalone_licenses}/sdk.json -DPACKAGE=oscairn-example-sine ${check})
+add_test(NAME sdk-standalone-licenses-agpl COMMAND ${CMAKE_COMMAND} -DCLAP_WRAPPER_ROOT=${standalone_licenses}/mit
+    -DCLAP_ROOT=${clap_root} -DCARGO_METADATA=${standalone_licenses}/agpl.json -DPACKAGE=plugin ${check})
+set_tests_properties(sdk-standalone-licenses-ok PROPERTIES FAIL_REGULAR_EXPRESSION "FAIL" PASS_REGULAR_EXPRESSION
+    "ok: clap-wrapper: an MIT-style license\nok: the CLAP headers: an MIT-style license\nok: Oscairn's CLAP extension headers: an MIT-style license\nok: RtAudio: an MIT-style license\nok: [0-9]+ crate\\(s\\) of oscairn-example-sine checked\nok: the standalone leaves")
+set_tests_properties(sdk-standalone-licenses-gpl PROPERTIES PASS_REGULAR_EXPRESSION
+    "FAIL: clap-wrapper: [^\n]* is the GPL, which would bind the standalone\nFAIL: the CLAP headers: no license in [^\n]*\nFAIL: RtMidi: [^\n]* is the GPL")
+set_tests_properties(sdk-standalone-licenses-agpl PROPERTIES PASS_REGULAR_EXPRESSION
+    "ok: 3 crate\\(s\\) of plugin checked\nFAIL: the crate engine is under 'AGPL-3.0-or-later'" FAIL_REGULAR_EXPRESSION "the crate other")
+
+# The example instrument as clap-wrapper's standalone app (RFC 0048 step 11a, #407), as a plugin of its own builds it
+# with sdk/cmake/standalone.cmake: the crate built once more as a static library, linked into the app. Built with the
+# other formats (OSCAIRN_DAW_FORMATS), which fetch the wrapper. The smoke test is the app's host with a device and a
+# MIDI port of its own (tests/standalone_smoke.cpp), so it opens no real one.
+if(OSCAIRN_DAW_FORMATS)
+    include(${PROJECT_SOURCE_DIR}/sdk/cmake/standalone.cmake)
+    oscairn_standalone_audio_found(standalone_audio)
+endif()
+if(OSCAIRN_DAW_FORMATS AND NOT standalone_audio)
+    message(WARNING "The SDK's standalone example is not built: Linux needs PipeWire's headers (libpipewire-0.3-dev) or JACK's (libjack-jackd2-dev)")
+elseif(OSCAIRN_DAW_FORMATS)
+    set(static_target "${CMAKE_BINARY_DIR}/sdk-rust-static") # its own: the crate types differ from the examples' build
+    set(lib "${static_target}/release/${CMAKE_STATIC_LIBRARY_PREFIX}oscairn_example_sine${CMAKE_STATIC_LIBRARY_SUFFIX}")
+    if(NOT TARGET oscairn_example_sine_static)
+        add_custom_target(oscairn_example_sine_static
+            ${sdk_env} ${SAMPLEPACK_CARGO} rustc --release --locked --offline -p oscairn-example-sine --crate-type staticlib --target-dir "${static_target}"
+            BYPRODUCTS "${lib}" WORKING_DIRECTORY "${sdk_dir}" COMMENT "cargo build the sine example as a static library" VERBATIM)
+    endif()
+    add_library(oscairn_example_sine_standalone_code STATIC IMPORTED)
+    set_target_properties(oscairn_example_sine_standalone_code PROPERTIES IMPORTED_LOCATION "${lib}")
+    add_dependencies(oscairn_example_sine_standalone_code oscairn_example_sine_static)
+    oscairn_add_standalone(oscairn_example_sine_standalone LIBRARY oscairn_example_sine_standalone_code
+        PLUGIN_ID org.oscairn.example.sine OUTPUT_NAME "Example Sine" BUNDLE_IDENTIFIER org.oscairn.example.sine.standalone
+        BUNDLE_VERSION 0.1.0 CARGO_DIR "${sdk_dir}" PACKAGE oscairn-example-sine)
+
+    add_executable(oscairn-sdk-standalone-smoke tests/standalone_smoke.cpp)
+    target_link_libraries(oscairn-sdk-standalone-smoke PRIVATE oscairn_example_sine_standalone-clap-wrapper-standalone-lib)
+    add_test(NAME sdk-standalone-smoke COMMAND oscairn-sdk-standalone-smoke)
+    set_tests_properties(sdk-standalone-smoke PROPERTIES TIMEOUT 60 FAIL_REGULAR_EXPRESSION "FAIL"
+        ENVIRONMENT "XDG_CONFIG_HOME=${CMAKE_CURRENT_BINARY_DIR}/standalone-config"
+        PASS_REGULAR_EXPRESSION "ok: the standalone plays the plugin with audio and MIDI")
+endif()

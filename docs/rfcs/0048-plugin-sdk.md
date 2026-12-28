@@ -36,6 +36,12 @@ Checked when built and tested; the sections below say how. The device shell's Wa
 - [ ] 10a. Sound export and import between homes: Save/Open Sound, Export this Sound, preset discovery, the MIT Sound-file library (#406)
 - [ ] 11. Oscairn-shell standalone: one plugin, its UI, Sounds and the Library (#402)
 - [ ] 11a. clap-wrapper standalone, the permissive one, later (#407)
+  - Built: `sdk/cmake/standalone.cmake`'s `oscairn_add_standalone` (clap-wrapper 0.18.0's standalone with the plugin
+    linked in), the license check that stops a configure carrying anything not permissive
+    (`sdk/cmake/standalone-licenses.cmake`: wrapper, headers, RtAudio and RtMidi, the crate graph; tested by
+    `sdk-standalone-licenses-*`), and the SDK's sine example built so with `OSCAIRN_DAW_FORMATS`, played with audio and
+    MIDI by `sdk-standalone-smoke` through the app's host on a device and port of the test's own. Left: the plugin's UI
+    in its window, which waits for the SDK's CLAP GUI (step 9, #400); the template repository (#392).
 - [ ] 12. Rust SDK crate (#403)
 - [ ] 13. JUCE adapter (#404)
 - [ ] 14. A reference plugin with a fully custom UI, and the porting guide's new chapters (#405)

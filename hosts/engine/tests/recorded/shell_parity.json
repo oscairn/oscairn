@@ -61,7 +61,9 @@
    ],
    "touched": "",
    "touches": 0,
-   "waiting": []
+   "waiting": [],
+   "octaveShift": 0,
+   "transposeShift": 0
   },
   "controllers.inputs": {
    "inputs": []

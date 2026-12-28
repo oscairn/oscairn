@@ -274,6 +274,18 @@
             ],
             "additionalProperties": false
           }
+        },
+        "octaveShift": {
+          "type": "integer",
+          "minimum": -36,
+          "maximum": 36,
+          "description": "Keyboard octave shift in semitones (multiples of 12, clamped to ±36)"
+        },
+        "transposeShift": {
+          "type": "integer",
+          "minimum": -12,
+          "maximum": 12,
+          "description": "Fine transpose shift in semitones (clamped to ±12)"
         }
       },
       "required": [
@@ -283,7 +295,9 @@
         "touched",
         "touches",
         "navigation",
-        "waiting"
+        "waiting",
+        "octaveShift",
+        "transposeShift"
       ],
       "additionalProperties": false
     },

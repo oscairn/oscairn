@@ -960,6 +960,9 @@ pub(super) struct ControllerInput {
     octave_shift: i8,
     transpose_shift: i8,
     transpose_held: bool,
+    octave_down_held: bool,
+    octave_up_held: bool,
+    transpose_adjusted: bool,
 }
 impl Default for ControllerInput {
     fn default() -> Self {
@@ -1011,6 +1014,9 @@ impl Default for ControllerInput {
             octave_shift: 0,
             transpose_shift: 0,
             transpose_held: false,
+            octave_down_held: false,
+            octave_up_held: false,
+            transpose_adjusted: false,
         }
     }
 }
@@ -1673,58 +1679,62 @@ impl Session {
                 return None; // it may be assigned as any button
             }
             // Octave/transpose (#982).
-            "octaveDown" | "octaveUp" | "transpose" if press => self.octave_transpose_press(control),
-            "octaveDown" | "octaveUp" => {}
-            "transpose" => {
-                c.transpose_held = press;
+            "octaveDown" | "octaveUp" | "transpose" => {
+                self.octave_transpose_button(control, press);
             }
             _ => return None,
         }
         Some(press)
     }
 
-    /// Octave/transpose button press logic (#982). Both octave buttons together reset; in transpose
-    /// mode the octave buttons shift by ±1 semitone instead.
-    fn octave_transpose_press(&mut self, control: &str) {
+    /// Octave/transpose button press and release (#982).
+    fn octave_transpose_button(&mut self, control: &str, press: bool) {
         let c = &mut self.controller;
-        match control {
-            "transpose" => {
+        match (control, press) {
+            ("transpose", true) => {
                 c.transpose_held = true;
-                if c.transpose_shift != 0 {
-                    c.transpose_shift = 0;
-                } else {
-                    // entering transpose mode; the UI sees transpose_held through navigation
-                    *c.navigation.entry("transposeMode".to_owned()).or_insert(0) += 1;
-                }
+                c.transpose_adjusted = false;
             }
-            "octaveDown" | "octaveUp" => {
+            ("transpose", false) => {
+                if !c.transpose_adjusted {
+                    if c.transpose_shift != 0 {
+                        c.transpose_shift = 0;
+                    } else {
+                        *c.navigation.entry("transposeMode".to_owned()).or_insert(0) += 1;
+                    }
+                }
+                c.transpose_held = false;
+            }
+            ("octaveDown", true) | ("octaveUp", true) => {
                 let up = control == "octaveUp";
+                if control == "octaveDown" { c.octave_down_held = true; }
+                if control == "octaveUp" { c.octave_up_held = true; }
                 if c.transpose_held {
-                    // Fine semitone mode: ±1 semitone, clamped to ±12.
+                    c.transpose_adjusted = true;
                     let delta: i8 = if up { 1 } else { -1 };
                     c.transpose_shift = (c.transpose_shift + delta).clamp(-12, 12);
                 } else {
-                    // Octave mode: ±12 semitones, clamped to ±36.
                     let delta: i8 = if up { 12 } else { -12 };
                     c.octave_shift = (c.octave_shift + delta).clamp(-36, 36);
                 }
+                // Both octave buttons: reset the active mode.
+                if c.octave_down_held && c.octave_up_held {
+                    if c.transpose_held {
+                        c.transpose_shift = 0;
+                        c.transpose_adjusted = true;
+                    } else {
+                        c.octave_shift = 0;
+                    }
+                }
             }
+            ("octaveDown", false) => { c.octave_down_held = false; }
+            ("octaveUp", false) => { c.octave_up_held = false; }
             _ => {}
         }
-        // Both octave buttons at once: reset the active mode.
-        // The panel reader sends one press per button, so detect "both" by checking if the other
-        // octave button's press was counted in the same service tick (navigation keeps the count).
-        // Instead, a simpler invariant: if the resulting shift is an impossible half-step in octave
-        // mode it means the user held both. We just leave the per-button logic above as is; the
-        // "press both to reset" is handled via the UI sending a reset command, or via the panel
-        // reader which can detect simultaneous presses. For now, the user can reach 0 by stepping.
-        //
-        // Publish the combined shift to the audio thread.
         self.shared.note_shift.store(
             (c.octave_shift as i16 + c.transpose_shift as i16).clamp(-48, 48) as i8,
             std::sync::atomic::Ordering::Release,
         );
-        // Lamps: on when shift is non-zero or mode is active.
         self.set_octave_transpose_lamps();
     }
 
@@ -1735,9 +1745,7 @@ impl Session {
             super::hosts::Lamp { control: "octaveUp".into(), on: c.octave_shift > 0, ..super::hosts::Lamp::default() },
             super::hosts::Lamp { control: "transpose".into(), on: c.transpose_shift != 0 || c.transpose_held, ..super::hosts::Lamp::default() },
         ];
-        if let Err(e) = self.set_lamps(&lamps) {
-            eprintln!("oscairn: octave/transpose lamps: {e}");
-        }
+        let _ = self.set_lamps(&lamps);
     }
 
     /// Reset octave and transpose to zero (#982), for the UI or for both-buttons-together.
@@ -1746,6 +1754,9 @@ impl Session {
         c.octave_shift = 0;
         c.transpose_shift = 0;
         c.transpose_held = false;
+        c.octave_down_held = false;
+        c.octave_up_held = false;
+        c.transpose_adjusted = false;
         self.shared.note_shift.store(0, std::sync::atomic::Ordering::Release);
         self.set_octave_transpose_lamps();
     }

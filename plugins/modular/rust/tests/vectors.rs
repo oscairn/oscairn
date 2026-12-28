@@ -625,7 +625,8 @@ fn random_event(r: &mut Random, frames: u32) -> In {
     };
     let key = |r: &mut Random| if r.one_in(30) { r.of(&[-1i16, 128, 200]) } else { 36 + r.below(50) as i16 };
     match r.below(30) {
-        0..=7 => note(CLAP_EVENT_NOTE_ON, key(r), value(r), time),
+        // NoteOn velocity stays in 0..=1: the Rust SDK clamps out-of-range velocities (#970) where the C++ let them through.
+        0..=7 => note(CLAP_EVENT_NOTE_ON, key(r), value(r).clamp(0.0, 1.0), time),
         8..=14 => note(CLAP_EVENT_NOTE_OFF, key(r), r.unit(), time),
         15 => note(CLAP_EVENT_NOTE_CHOKE, if r.one_in(3) { -1 } else { key(r) }, 0.0, time),
         16..=18 => midi([r.of(&[0x90, 0x80, 0x91]), 36 + r.below(50) as u8, r.below(128) as u8], time),

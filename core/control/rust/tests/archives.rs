@@ -731,7 +731,7 @@ fn a_plugins_own_ui_is_kept_at_install_and_read_back_for_its_node() {
     let unsigned_build = t.build("build/Unsigned.clap", "");
     put(&t.at("build/Unsigned.clap.sig"), "[]");
     plugin_package(&t.at("UnsignedUi.olib"), &unsigned_build, &[(SYNTH, "1")], &ui, None);
-    install(&mut q, &t.file("UnsignedUi.olib"), true, false);
+    install(&mut q, &t.file("UnsignedUi.olib"), true, true);
     let q_ui = t.at("q/Plugins/clap").join(plugin_folder_name(SYNTH, "1")).join("ui.json");
     assert!(q_ui.exists(), "initial install wrote ui.json");
     plugin_package(&t.at("Plain.olib"), &build, &[(SYNTH, "1")], "", Some(&author));

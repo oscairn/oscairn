@@ -1916,6 +1916,32 @@ page:
 - **What a host asks while a block runs** (the item choice, instance-dependent value texts, preparing a sound) goes to
   objects the plugin gives out once, `main_thread()` and `sound_contexts()`, never to `&mut self`: that would cost the
   block its audio. They share with the audio side by atomics or a queue.
+- **An editor in a DAW's window** (`clap.gui`): `const GUI` says whether the editor embeds, floats, or both
+  (`gui::Gui::ANY`), and `MainThread::editor(floating)` makes a `gui::Editor` for each `create`, the toolkit's side.
+  The crate answers the host:
+  - **Embedded first:** `get_preferred_api` names this system's API, `cocoa` on macOS, `win32` on Windows, `x11` on
+    Linux when `DISPLAY` is set (Xwayland's included). `set_parent` hands the editor the host's NSView, HWND or X11
+    window as a `gui::Parent`, once, and only a window of that API, not null; the editor shows only once it has one.
+  - **The floating fallback:** with no X server to embed into (a Linux desktop on Wayland alone), or a plugin that
+    sets `floating` alone, the preferred API is floating: `x11` with a `DISPLAY`, else `wayland` with a
+    `WAYLAND_DISPLAY`; `cocoa` and `win32` float too. A blank or missing API is the plugin's choice when floating.
+    An editor that cannot embed into the window it was given returns `Err` from `attach`: the crate logs the reason
+    and `set_parent` fails, so the host can destroy it and create a floating one. When the person closes a floating
+    window, the editor calls `Host::gui_closed`. `set_transient` is refused, and `suggest_title` (UTF-8 or not, cut
+    at 256 characters) reaches a floating editor only.
+  - **Sizes:** `get_size` is the editor's, kept within 1 to `gui::MAX_SIDE` (16384). An embedded editor with
+    `hints()` is resizable: `adjust_size` fits any size (zero or huge too) to its bounds, the axes it can resize and
+    its aspect, and `set_size` takes only a size `adjust_size` would keep; a fixed-size editor takes only its own size.
+    A floating one is not resized by the host (CLAP). `set_scale` passes only 0.25 to 16.
+  - **Hostile calls:** before `create` or after `destroy`, every call fails; a second `create` without a `destroy`,
+    null pointers and other systems' windows are refused; `destroy` may come twice. A panic in the editor drops it
+    (the instance keeps playing), and a call made from inside another (a host answering `gui_request_resize` at once)
+    fails rather than waits. An editor the host never destroys is dropped with the instance.
+  - **The editor's own work:** all its calls are on the host's main thread; on Linux it registers its display
+    connection or a timer with the host (`clap.posix-fd-support`, `clap.timer-support`) for its events, as
+    [the plugin's window](#the-plugins-window) says. Oscairn's own DAW plugin embeds its whole UI into the same
+    three APIs (`hosts/plugin-clap`, ctest's `plugin-clap-gui`), without the SDK; the SDK's toolkit runner that would make an `Editor` from a
+    plugin's UI module is RFC 0048's step 5 (#395), not built yet.
 - **Two examples** are built and checked with every build: `sdk/rust/examples/gain` (an effect with a layout file)
   and `sdk/rust/examples/sine` (an instrument with chokes, the volume expression and the voice budget). ctest's
   `control-plugin-check-rust-effect` and `control-plugin-check-rust-instrument` run `oscairn-plugin-check` on them,

@@ -15,6 +15,7 @@ pub use oscairn_clap_sys as sys;
 
 pub mod contexts;
 mod ffi;
+pub mod gui;
 mod presets;
 mod state;
 pub mod testing;
@@ -855,6 +856,22 @@ impl Host {
             unsafe { f(self.0, id) }
         }
     }
+    /// [main-thread] Asks the host to resize the editor's window (`clap.host-gui`); false if it will not.
+    pub fn gui_request_resize(&self, width: u32, height: u32) -> bool {
+        use clap_sys::ext::gui::{clap_host_gui, CLAP_EXT_GUI};
+        let f = self.extension::<clap_host_gui>(CLAP_EXT_GUI.to_bytes_with_nul()).and_then(|e| e.request_resize);
+        // SAFETY: the host's table, on its main thread (the caller's).
+        f.is_some_and(|f| unsafe { f(self.0, width, height) })
+    }
+    /// [main-thread] Tells the host a floating editor's window was closed by the user; `destroyed`: the editor is gone
+    /// too, and the host should destroy its GUI.
+    pub fn gui_closed(&self, destroyed: bool) {
+        use clap_sys::ext::gui::{clap_host_gui, CLAP_EXT_GUI};
+        if let Some(f) = self.extension::<clap_host_gui>(CLAP_EXT_GUI.to_bytes_with_nul()).and_then(|e| e.closed) {
+            // SAFETY: as gui_request_resize.
+            unsafe { f(self.0, destroyed) }
+        }
+    }
     /// The host's own table, for an extension this has no method for (`sys` and `clap_sys` have their types).
     pub fn as_ptr(&self) -> *const clap_sys::host::clap_host {
         self.0
@@ -999,6 +1016,11 @@ pub trait MainThread: Send + Sync {
     /// (no longer than its max_size, floats finite, within its rate). Hand what `render` needs of it over without a
     /// lock the audio thread waits on.
     fn ui_receive(&self, _id: u32, _data: &[u8]) {}
+    /// [main-thread] A new editor for the host's `clap.gui` create ([`Plugin::GUI`]): in the host's window, or in a
+    /// window of its own when `floating`. None refuses it.
+    fn editor(&self, _floating: bool) -> Option<Box<dyn gui::Editor>> {
+        None
+    }
 }
 
 /// A sound context's parameter value, as the host prepares one and reads it back.
@@ -1088,6 +1110,9 @@ pub trait Plugin: Sized + Send + 'static {
     /// The channels of `oscairn.ui-channel` (RFC 0048): written with [`Host::ui_write`], received by
     /// [`MainThread::ui_receive`]. Empty: the extension is not offered.
     const UI_CHANNELS: &'static [UiChannel] = &[];
+    /// How the plugin's editor shows in a host (`clap.gui`), made by [`MainThread::editor`]; [`gui::Gui::NONE`]: not
+    /// offered.
+    const GUI: gui::Gui = gui::Gui::NONE;
     /// The editor's pages and tabs in order (`oscairn.ui`): at most 16 pages of 16 tabs. [`Param::tab`] puts a
     /// parameter on one. Empty: they come from the module paths.
     const TABS: &'static [Tab] = &[];

@@ -32,6 +32,10 @@ Checked when built and tested; the sections below say how. The device shell's Wa
 - [ ] 7a. Performance input for the UI: notes, pedals, wheels, assigned controls and transport, read-only on the message channel (#398)
 - [ ] 8. Packaging, signing and checks for a UI module (#399)
 - [ ] 9. The same UI inside the exported plugin (CLAP GUI) (#400)
+  - Built: the Rust SDK's `clap.gui` over a toolkit-neutral `gui::Editor` (`sdk/rust/oscairn-plugin/src/gui.rs`):
+    embedded into Cocoa, Win32 or X11, the floating fallback (Linux on Wayland alone, or a floating-only editor), resize
+    hints, and every call checked against a hostile host (`tests/gui.rs`, in ctest's `rust-sdk-cargo`). Left: an
+    `Editor` made from a plugin's UI module, which needs step 5's runner, and opening it in a DAW on macOS and Linux.
 - [ ] 10. VST3 and AU through clap-wrapper in the template, CI for each format (#401)
 - [ ] 10a. Sound export and import between homes: Save/Open Sound, Export this Sound, preset discovery, the MIT Sound-file library (#406)
 - [ ] 11. Oscairn-shell standalone: one plugin, its UI, Sounds and the Library (#402)
@@ -408,7 +412,12 @@ implementation of the spec is a possible later step, not planned here.
 - **CLAP:** native. The template builds it with the UI embedded (step 9): the SDK implements
   CLAP GUI over the same UI code, in-process in the DAW. Embedding Slint into a host-given
   parent window on macOS, Windows and X11 is **unverified**; step 9 starts with a spike and
-  falls back to the plugin's own floating window if it fails.
+  falls back to the plugin's own floating window if it fails. Built (#400): the SDK answers `clap.gui` and checks the
+  host's calls; the plugin gives a `gui::Editor`. Embedded is preferred: `cocoa`, `win32`, or `x11` when Linux has a
+  `DISPLAY`. Floating is the fallback: on Linux with Wayland alone (`wayland`), for an editor that offers only that,
+  and for a host that asks for it; an editor whose `attach` fails makes `set_parent` fail, so the host can create a
+  floating one. The spike itself is Oscairn's own DAW plugin (`hosts/plugin-clap`), which draws its Slint UI into
+  the host's window (ctest's `plugin-clap-gui`, skipped on Linux without an X display).
 - **VST3 and AU:** through [clap-wrapper](https://github.com/free-audio/clap-wrapper), the
   open wrapper, in the template's build, not by Oscairn's own converter. **VST3 license, fact
   (read 2026-11-29):** the VST 3 SDK was dual-licensed, GPLv3 or Steinberg's free proprietary

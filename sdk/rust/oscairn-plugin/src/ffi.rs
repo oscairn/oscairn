@@ -3,12 +3,14 @@
 //! against a panic (with `panic = "unwind"`; a plugin built with `panic = "abort"` ends its process instead, and
 //! Oscairn restarts a worker), and an instance whose plugin panicked outputs silence from then on.
 use crate::contexts::SoundContexts;
+use crate::gui::{Editor, Gui, Parent, MAX_SIDE};
 use crate::state;
 use crate::{copy, Asset, Block, Event, Host, Item, MainThread, Note, Params, Plugin, PresetLocation, RenderMode, Status, CLAP_VERSION};
 use clap_sys::audio_buffer::clap_audio_buffer;
 use clap_sys::events::*;
 use clap_sys::ext::audio_ports::*;
 use clap_sys::ext::audio_ports_activation::*;
+use clap_sys::ext::gui::*;
 use clap_sys::ext::latency::*;
 use clap_sys::ext::note_ports::*;
 use clap_sys::ext::params::*;
@@ -26,11 +28,12 @@ use oscairn_clap_sys as sys;
 use std::cell::UnsafeCell;
 use std::ffi::{c_char, c_void, CStr};
 use std::marker::PhantomData;
+use std::num::NonZeroU64;
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::path::PathBuf;
-use std::ptr::{null, null_mut};
+use std::ptr::{null, null_mut, NonNull};
 use std::sync::atomic::{AtomicBool, AtomicPtr, AtomicU64, Ordering::*};
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock};
 
 /// [`crate::plugin_path`].
 pub(crate) static PLUGIN_PATH: OnceLock<PathBuf> = OnceLock::new();
@@ -195,10 +198,12 @@ struct Instance<P: Plugin> {
     active: [AtomicU64; 2],        // the input and output ports the host activated, a bit each
     routed: AtomicU64,             // the output ports the host has set active and not since inactive
     ring_out: AtomicPtr<*mut f32>, // the next process call's ring-out channels, or null
+    gui: Mutex<Option<Shown>>,     // the clap.gui editor; declared before inner, so dropped before the plugin
     inner: UnsafeCell<Inner<P>>,
 }
 
-// SAFETY: Inner is reached only through a Guard, which `busy` makes exclusive; the rest is atomics or read-only.
+// SAFETY: Inner is reached only through a Guard, which `busy` makes exclusive; the rest is atomics or read-only, but
+// for `gui`, whose editor need not be Send: CLAP makes every clap.gui call and the plugin's destroy on the main thread.
 unsafe impl<P: Plugin> Sync for Instance<P> {}
 
 struct Guard<'a, P: Plugin>(&'a Instance<P>);
@@ -297,6 +302,7 @@ unsafe fn create_with<P: Plugin>(host: *const clap_host, desc: *const clap_plugi
         active: [const { AtomicU64::new(!0) }; 2],
         routed: AtomicU64::new(0),
         ring_out: AtomicPtr::new(null_mut()),
+        gui: Mutex::new(None),
         inner: UnsafeCell::new(Inner { plugin, rate: 48000.0, max_frames: 0 }),
     }));
     // SAFETY: just made, not yet shared.
@@ -797,6 +803,23 @@ impl<P: Plugin> Tables<P> {
         get: Some(ui_channel_get::<P>),
         receive: if any_to_plugin(P::UI_CHANNELS) { Some(ui_channel_receive::<P>) } else { None },
     };
+    const GUI: clap_plugin_gui = clap_plugin_gui {
+        is_api_supported: Some(gui_is_api_supported::<P>),
+        get_preferred_api: Some(gui_get_preferred_api::<P>),
+        create: Some(gui_create::<P>),
+        destroy: Some(gui_destroy::<P>),
+        set_scale: Some(gui_set_scale::<P>),
+        get_size: Some(gui_get_size::<P>),
+        can_resize: Some(gui_can_resize::<P>),
+        get_resize_hints: Some(gui_get_resize_hints::<P>),
+        adjust_size: Some(gui_adjust_size::<P>),
+        set_size: Some(gui_set_size::<P>),
+        set_parent: Some(gui_set_parent::<P>),
+        set_transient: Some(gui_set_transient),
+        suggest_title: Some(gui_suggest_title::<P>),
+        show: Some(gui_show::<P>),
+        hide: Some(gui_hide::<P>),
+    };
     const SOUND_CONTEXTS: sys::oscairn_plugin_sound_contexts = sys::oscairn_plugin_sound_contexts {
         capacity: Some(sounds_capacity::<P>),
         get: Some(sounds_get::<P>),
@@ -860,6 +883,7 @@ unsafe extern "C" fn get_extension<P: Plugin>(_: *const clap_plugin, id: *const 
         x if !P::FEEDS.is_empty() && x == sys::OSCAIRN_EXT_WIDGET_DATA => ptr(&Tables::<P>::WIDGET_DATA),
         x if !P::LANES.is_empty() && x == sys::OSCAIRN_EXT_PARAM_TARGET_LANES => ptr(&Tables::<P>::LANES),
         x if !P::UI_CHANNELS.is_empty() && x == sys::OSCAIRN_EXT_UI_CHANNEL => ptr(&Tables::<P>::UI_CHANNEL),
+        _ if P::GUI != Gui::NONE && is(CLAP_EXT_GUI) => ptr(&Tables::<P>::GUI),
         x if P::SOUND_CONTEXTS && x == sys::OSCAIRN_EXT_SOUND_CONTEXTS => ptr(&Tables::<P>::SOUND_CONTEXTS),
         x if P::SOUND_CONTEXTS && P::SOUND_SNAPSHOTS && x == sys::OSCAIRN_EXT_SOUND_SNAPSHOTS => ptr(&Tables::<P>::SOUND_SNAPSHOTS),
         x if P::DECLARES_MEMORY && x == sys::OSCAIRN_EXT_MEMORY => ptr(&Tables::<P>::MEMORY),
@@ -1375,6 +1399,225 @@ unsafe extern "C" fn ui_channel_receive<P: Plugin>(p: *const clap_plugin, id: u3
             main.ui_receive(id, data);
         }
     });
+}
+
+/// The clap.gui editor and what the host made of it.
+struct Shown {
+    editor: Box<dyn Editor>,
+    floating: bool,
+    attached: bool,
+}
+
+/// An optional C string of the host's, read for this call.
+///
+/// # Safety
+/// `s` is null or NUL-terminated.
+unsafe fn c_str<'a>(s: *const c_char) -> Option<&'a CStr> {
+    // SAFETY: the caller's.
+    (!s.is_null()).then(|| unsafe { CStr::from_ptr(s) })
+}
+
+/// Runs `f` on the editor, or answers `fallback`: before a create, after a destroy, for a call made while another is
+/// running (a host answering a request from inside one), or when `f` panics, which also drops the editor.
+///
+/// # Safety
+/// `p` is null or the host's plugin, as init.
+unsafe fn shown<P: Plugin, R>(p: *const clap_plugin, fallback: R, f: impl FnOnce(&mut Shown) -> R) -> R {
+    if p.is_null() {
+        return fallback;
+    }
+    // SAFETY: the caller's.
+    let s = unsafe { Instance::<P>::of(p) };
+    let Ok(mut slot) = s.gui.try_lock() else { return fallback };
+    let Some(gui) = slot.as_mut() else { return fallback };
+    catch_unwind(AssertUnwindSafe(|| f(gui))).unwrap_or_else(|_| {
+        let _ = catch_unwind(AssertUnwindSafe(|| drop(slot.take())));
+        fallback
+    })
+}
+
+unsafe extern "C" fn gui_is_api_supported<P: Plugin>(_: *const clap_plugin, api: *const c_char, floating: bool) -> bool {
+    // SAFETY: the host's name, when given.
+    crate::gui::supported(P::GUI, unsafe { c_str(api) }.filter(|a| !a.is_empty()), floating)
+}
+unsafe extern "C" fn gui_get_preferred_api<P: Plugin>(_: *const clap_plugin, api: *mut *const c_char, floating: *mut bool) -> bool {
+    match crate::gui::preferred(P::GUI) {
+        Some((name, f)) if !api.is_null() && !floating.is_null() => {
+            // SAFETY: the host's two values to fill.
+            unsafe {
+                api.write(name.as_ptr());
+                floating.write(f);
+            }
+            true
+        }
+        _ => false,
+    }
+}
+unsafe extern "C" fn gui_create<P: Plugin>(p: *const clap_plugin, api: *const c_char, floating: bool) -> bool {
+    // SAFETY: the host's name, when given.
+    if p.is_null() || !unsafe { gui_is_api_supported::<P>(p, api, floating) } {
+        return false;
+    }
+    // SAFETY: as init.
+    let s = unsafe { Instance::<P>::of(p) };
+    let Ok(mut slot) = s.gui.try_lock() else { return false };
+    if slot.is_some() {
+        return false; // one editor at a time: a second create without a destroy is refused
+    }
+    let editor = s.main_object().and_then(|m| catch_unwind(AssertUnwindSafe(|| m.editor(floating))).ok().flatten());
+    *slot = editor.map(|editor| Shown { editor, floating, attached: false });
+    slot.is_some()
+}
+unsafe extern "C" fn gui_destroy<P: Plugin>(p: *const clap_plugin) {
+    if p.is_null() {
+        return;
+    }
+    // SAFETY: as init.
+    let s = unsafe { Instance::<P>::of(p) };
+    let editor = s.gui.try_lock().ok().and_then(|mut slot| slot.take());
+    let _ = catch_unwind(AssertUnwindSafe(|| drop(editor))); // its windows and processes close here
+}
+unsafe extern "C" fn gui_set_scale<P: Plugin>(p: *const clap_plugin, scale: f64) -> bool {
+    let fine = scale.is_finite() && (0.25..=16.0).contains(&scale);
+    // SAFETY: as shown.
+    fine && unsafe { shown::<P, _>(p, false, |g| g.editor.set_scale(scale)) }
+}
+/// The editor's size, kept within 1 to MAX_SIDE.
+fn size_of(g: &Shown) -> (u32, u32) {
+    let (w, h) = g.editor.size();
+    (w.clamp(1, MAX_SIDE), h.clamp(1, MAX_SIDE))
+}
+/// The editor's resize hints, bounded; None for a fixed size or a floating window (CLAP: resizing is the embedded's).
+fn hints_of(g: &Shown) -> Option<crate::gui::Hints> {
+    g.editor.hints().filter(|h| !g.floating && (h.horizontal || h.vertical)).map(crate::gui::bounded)
+}
+unsafe extern "C" fn gui_get_size<P: Plugin>(p: *const clap_plugin, width: *mut u32, height: *mut u32) -> bool {
+    if width.is_null() || height.is_null() {
+        return false;
+    }
+    // SAFETY: as shown.
+    let Some((w, h)) = (unsafe { shown::<P, _>(p, None, |g| Some(size_of(g))) }) else { return false };
+    // SAFETY: the host's two numbers to fill.
+    unsafe {
+        width.write(w);
+        height.write(h);
+    }
+    true
+}
+unsafe extern "C" fn gui_can_resize<P: Plugin>(p: *const clap_plugin) -> bool {
+    // SAFETY: as shown.
+    unsafe { shown::<P, _>(p, false, |g| hints_of(g).is_some()) }
+}
+unsafe extern "C" fn gui_get_resize_hints<P: Plugin>(p: *const clap_plugin, hints: *mut clap_gui_resize_hints) -> bool {
+    if hints.is_null() {
+        return false;
+    }
+    // SAFETY: as shown.
+    let Some(h) = (unsafe { shown::<P, _>(p, None, |g| hints_of(g)) }) else { return false };
+    let (aw, ah) = h.aspect.unwrap_or((1, 1));
+    let raw = clap_gui_resize_hints {
+        can_resize_horizontally: h.horizontal,
+        can_resize_vertically: h.vertical,
+        preserve_aspect_ratio: h.aspect.is_some(),
+        aspect_ratio_width: aw,
+        aspect_ratio_height: ah,
+    };
+    // SAFETY: the host's struct to fill.
+    unsafe { hints.write(raw) };
+    true
+}
+unsafe extern "C" fn gui_adjust_size<P: Plugin>(p: *const clap_plugin, width: *mut u32, height: *mut u32) -> bool {
+    if width.is_null() || height.is_null() {
+        return false;
+    }
+    // SAFETY: the host's two numbers, read and filled.
+    let want = unsafe { (width.read(), height.read()) };
+    // SAFETY: as shown.
+    let Some((w, h)) = (unsafe { shown::<P, _>(p, None, |g| Some(crate::gui::fit(hints_of(g)?, size_of(g), want))) }) else { return false };
+    // SAFETY: as above.
+    unsafe {
+        width.write(w);
+        height.write(h);
+    }
+    true
+}
+unsafe extern "C" fn gui_set_size<P: Plugin>(p: *const clap_plugin, width: u32, height: u32) -> bool {
+    let want = (width, height);
+    // SAFETY: as shown.
+    unsafe {
+        shown::<P, _>(p, false, |g| match hints_of(g) {
+            _ if g.floating => false,
+            None => size_of(g) == want, // a fixed size: only its own
+            // A size adjust_size would change is refused rather than set to something the host did not ask.
+            Some(h) => crate::gui::fit(h, size_of(g), want) == want && g.editor.set_size(width, height),
+        })
+    }
+}
+unsafe extern "C" fn gui_set_parent<P: Plugin>(p: *const clap_plugin, window: *const clap_window) -> bool {
+    // SAFETY: the host's window, when given, and its API's name.
+    let Some(window) = (unsafe { window.as_ref() }) else { return false };
+    // SAFETY: as above.
+    if unsafe { c_str(window.api) } != Some(crate::gui::NATIVE) {
+        return false;
+    }
+    // SAFETY: the union member of the API it names (NATIVE is this system's).
+    let parent = unsafe {
+        if cfg!(target_os = "macos") {
+            NonNull::new(window.specific.cocoa).map(Parent::Cocoa)
+        } else if cfg!(target_os = "windows") {
+            NonNull::new(window.specific.win32).map(Parent::Win32)
+        } else {
+            #[allow(clippy::useless_conversion)] // c_ulong is 32 bits on Windows and 32-bit systems
+            NonZeroU64::new(u64::from(window.specific.x11)).map(Parent::X11)
+        }
+    };
+    let Some(parent) = parent else { return false };
+    // SAFETY: as shown.
+    let attached = unsafe {
+        shown::<P, _>(p, None, |g| {
+            if g.floating || g.attached {
+                return Some(Err("not an embedded editor waiting for its window".to_string()));
+            }
+            let r = g.editor.attach(parent);
+            g.attached = r.is_ok();
+            Some(r)
+        })
+    };
+    match attached {
+        Some(Ok(())) => true,
+        Some(Err(why)) => {
+            // SAFETY: as init (shown answered, so p is live).
+            unsafe { Instance::<P>::of(p) }.host.log(clap_sys::ext::log::CLAP_LOG_WARNING, &format!("clap.gui set_parent: {why}"));
+            false
+        }
+        None => false,
+    }
+}
+/// Not offered: a floating editor stays a window of its own.
+unsafe extern "C" fn gui_set_transient(_: *const clap_plugin, _: *const clap_window) -> bool {
+    false
+}
+unsafe extern "C" fn gui_suggest_title<P: Plugin>(p: *const clap_plugin, title: *const c_char) {
+    // SAFETY: the host's name, when given.
+    let Some(title) = (unsafe { c_str(title) }) else { return };
+    let title = String::from_utf8_lossy(title.to_bytes());
+    let title: String = title.chars().take(256).collect();
+    // SAFETY: as shown.
+    unsafe {
+        shown::<P, _>(p, (), |g| {
+            if g.floating {
+                g.editor.set_title(&title)
+            }
+        })
+    }
+}
+unsafe extern "C" fn gui_show<P: Plugin>(p: *const clap_plugin) -> bool {
+    // SAFETY: as shown.
+    unsafe { shown::<P, _>(p, false, |g| (g.floating || g.attached) && g.editor.show(true)) }
+}
+unsafe extern "C" fn gui_hide<P: Plugin>(p: *const clap_plugin) -> bool {
+    // SAFETY: as shown.
+    unsafe { shown::<P, _>(p, false, |g| g.editor.show(false)) }
 }
 
 unsafe extern "C" fn sounds_capacity<P: Plugin>(p: *const clap_plugin) -> u32 {

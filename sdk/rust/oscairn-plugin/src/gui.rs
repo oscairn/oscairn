@@ -7,9 +7,18 @@
 //! floats in a window of its own: on a Linux desktop with no X server to embed into (Wayland without Xwayland), or in
 //! a host that asks for a floating window. Every call is the host's main thread's (CLAP).
 
+use crate::{Block, Event, Host, MainThread, Note, Params};
 use std::ffi::{c_void, CStr};
+use std::io::{BufRead, BufReader, Read, Write};
 use std::num::NonZeroU64;
+use std::path::PathBuf;
+use std::process::{Child, Command, Stdio};
 use std::ptr::NonNull;
+use std::sync::atomic::{AtomicBool, Ordering::{Acquire, Relaxed, Release}};
+use std::sync::mpsc::{sync_channel, Receiver, RecvTimeoutError, SyncSender};
+use std::sync::{Arc, Mutex, PoisonError};
+use std::thread::JoinHandle;
+use std::time::Duration;
 
 /// The largest width or height the crate passes on or reports, in pixels; a host's larger or zero size is refused.
 pub const MAX_SIDE: u32 = 16384;
@@ -149,6 +158,365 @@ pub(crate) fn fit(hints: Hints, now: (u32, u32), want: (u32, u32)) -> (u32, u32)
         }
     }
     (w, ht)
+}
+
+/// One parameter's edits from the editor that the host has not been told yet.
+#[derive(Default)]
+struct Edit {
+    value: AtomicBool, // a new value
+    held: AtomicBool,  // the person holds it (between a gesture's begin and end)
+    began: AtomicBool, // a gesture began, kept until told: one begun and ended between two blocks is told too
+    told: AtomicBool,  // the host was told the gesture began
+}
+
+/// The editor's edits waiting for the host, one set of flags a parameter in the table's order: the editor's threads
+/// write them and the audio thread (or a flush) reads them, with no lock and no allocation.
+pub(crate) struct Edits {
+    any: AtomicBool,
+    closed: AtomicBool,
+    slots: Box<[Edit]>,
+}
+
+impl Edits {
+    pub(crate) fn new(params: usize) -> Edits {
+        Edits { any: AtomicBool::new(false), closed: AtomicBool::new(false), slots: (0..params).map(|_| Edit::default()).collect() }
+    }
+
+    /// Tells the host every edit since the last call at the block's start: a gesture's begin, the latest value, its
+    /// end. What the host's queue refuses waits for the next block. Each flag is taken by a swap, so a host that
+    /// processes and flushes at once still gets each event once.
+    pub(crate) fn tell(&self, block: &mut Block) {
+        if !self.any.swap(false, Acquire) {
+            return;
+        }
+        let mut left = false;
+        for (i, slot) in self.slots.iter().enumerate() {
+            let Some(p) = block.params.table().get(i) else { break };
+            let began = slot.began.swap(false, Acquire);
+            let held = slot.held.load(Acquire);
+            if (held || began) && !slot.told.swap(true, Relaxed) && !block.gesture(p.id, true, 0) {
+                slot.told.store(false, Relaxed);
+                slot.began.fetch_or(began, Relaxed);
+                left = true;
+                continue; // the value waits for its gesture
+            }
+            if slot.value.swap(false, Acquire) && !block.send(&Event::Param { id: p.id, value: block.params.at(i), note: Note::ANY }, 0) {
+                slot.value.store(true, Relaxed);
+                left = true;
+            }
+            if !held && slot.told.swap(false, Relaxed) && !block.gesture(p.id, false, 0) {
+                slot.told.store(true, Relaxed);
+                left = true;
+            }
+        }
+        if left {
+            self.any.store(true, Release);
+        }
+    }
+
+    /// Whether a floating editor's window closed by itself since the last call (the host is then told, on its main
+    /// thread).
+    pub(crate) fn closed(&self) -> bool {
+        self.closed.swap(false, Relaxed)
+    }
+}
+
+/// What an editor edits: this instance's parameters, told to the host as the plugin's own changes (CLAP's parameter
+/// values and gestures from the plugin), with their texts. Given to [`crate::MainThread::editor`]; any thread may
+/// use it while the editor lives, but not after it is dropped.
+#[derive(Clone)]
+pub struct Controls {
+    pub(crate) params: Arc<Params>,
+    pub(crate) edits: Arc<Edits>,
+    pub(crate) host: Host,
+    pub(crate) main: Option<Arc<dyn MainThread>>,
+    pub(crate) text: fn(Option<&dyn MainThread>, u32, f64) -> Option<String>,
+}
+
+impl Controls {
+    /// The parameters' current values, as the plugin plays them.
+    pub fn params(&self) -> &Params {
+        &self.params
+    }
+    /// The person set parameter `id` to `value` (plain, not normalized): stored at once, as [`Params::set`] does, and
+    /// told to the host at its next block or flush. False for an id the table does not have or a value not finite.
+    pub fn edit(&self, id: u32, value: f64) -> bool {
+        let Some(slot) = self.params.index(id).filter(|_| value.is_finite()).and_then(|i| self.edits.slots.get(i)) else { return false };
+        self.params.set(id, value);
+        slot.value.store(true, Release);
+        self.edits.any.store(true, Release);
+        self.host.request_flush();
+        true
+    }
+    /// The person began (or ended) holding parameter `id`; the host hears it with the values between. False for an
+    /// id the table does not have.
+    pub fn gesture(&self, id: u32, begin: bool) -> bool {
+        let Some(slot) = self.params.index(id).and_then(|i| self.edits.slots.get(i)) else { return false };
+        if begin {
+            slot.began.store(true, Release);
+        }
+        slot.held.store(begin, Release);
+        self.edits.any.store(true, Release);
+        self.host.request_flush();
+        true
+    }
+    /// The plugin's text for parameter `id` at `value`: [`crate::MainThread::value_to_text`]'s, else
+    /// [`crate::Plugin::value_to_text`]'s. None when refused or the plugin panicked.
+    pub fn text(&self, id: u32, value: f64) -> Option<String> {
+        let (text, main) = (self.text, self.main.as_deref());
+        std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| text(main, id, value))).ok().flatten()
+    }
+    /// A floating editor's window was closed by the person: the host is told on its main thread
+    /// (`clap_host_gui.closed`, not destroyed), and may show the editor again.
+    pub fn closed(&self) {
+        self.edits.closed.store(true, Relaxed);
+        self.host.request_callback();
+    }
+}
+
+/// The size a [`Module`] reports: its window is its own, so the host only reads it.
+pub const MODULE_SIZE: (u32, u32) = (640, 400);
+/// The longest line read from a module; a longer one ends it.
+const MODULE_LINE: u64 = 4096;
+/// How often a module is sent the values that changed (the host's automation, a state load).
+const MODULE_POLL: Duration = Duration::from_millis(33);
+/// The most lines of the module's, and to it, waiting at once; past it, the module waits (its lines) or lines are
+/// dropped (to it: values are sent again when they change).
+const MODULE_QUEUE: usize = 256;
+
+/// A plugin UI built from the Oscairn elements (`sdk/elements`, RFC 0048 step 5) as the editor: the module's program
+/// runs as a process of its own, `<program> --stdio`, in a floating window, bound to this instance's parameters over
+/// its standard input and output. Shown, it is started (again, if its window was closed); hidden or dropped, it is
+/// ended. Offer it with `Gui { embedded: false, floating: true }`.
+///
+/// The wire, one line each way, numbers as Rust prints and parses an `f64`: the module asks `list` (answered with a
+/// `param <id> <min> <max> <0|1 stepped> <name>` line a parameter, then `end`), `get <id>...` (a `value <id> <value>`
+/// each), `set <id> <value>` (stored, then its `value`), `gesture <id> <0|1>` and `text <id> <value>` (`text <id>
+/// <text>`); `value` lines also come when a value changes. A line that is not one of these is passed over; one longer
+/// than 4096 bytes ends the module. What it writes to its standard error goes to the host's log.
+pub struct Module {
+    program: PathBuf,
+    controls: Controls,
+    running: Option<Running>,
+}
+
+struct Running {
+    child: Arc<Mutex<Child>>,
+    stop: Arc<AtomicBool>,
+    serve: JoinHandle<()>,
+}
+
+/// A line from the module's process: of its output, or of its standard error; or its output's end.
+enum From {
+    Out(String),
+    Err(String),
+    End,
+}
+
+impl Module {
+    pub fn new(program: impl Into<PathBuf>, controls: Controls) -> Module {
+        Module { program: program.into(), controls, running: None }
+    }
+
+    fn start(&mut self) -> Result<(), String> {
+        // Our own read end keeps the pipe open, so a write after the module exits never raises SIGPIPE in the host.
+        let (stdin_read, stdin_write) = std::io::pipe().map_err(|e| e.to_string())?;
+        let keep = stdin_read.try_clone().map_err(|e| e.to_string())?;
+        let mut child = Command::new(&self.program)
+            .arg("--stdio")
+            .stdin(Stdio::from(stdin_read))
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .map_err(|e| format!("cannot start {}: {e}", self.program.display()))?;
+        let (Some(out), Some(err)) = (child.stdout.take(), child.stderr.take()) else {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err("the module's pipes were not made".into());
+        };
+        let (from_tx, from_rx) = sync_channel(MODULE_QUEUE);
+        let (to_tx, to_rx) = sync_channel::<String>(MODULE_QUEUE);
+        let (stop, controls) = (Arc::new(AtomicBool::new(false)), self.controls.clone());
+        let child = Arc::new(Mutex::new(child));
+        let (s, c) = (stop.clone(), child.clone());
+        let started = (|| {
+            // These three touch nothing of the plugin's, so they may outlive it (a module whose children keep its pipes).
+            std::thread::Builder::new().name("oscairn-module-out".into()).spawn(read_lines(out, From::Out, from_tx.clone(), true))?;
+            std::thread::Builder::new().name("oscairn-module-err".into()).spawn(read_lines(err, From::Err, from_tx, false))?;
+            let mut stdin_write = stdin_write;
+            std::thread::Builder::new().name("oscairn-module-in".into()).spawn(move || {
+                let _keep = keep;
+                while let Ok(line) = to_rx.recv() {
+                    if stdin_write.write_all(line.as_bytes()).is_err() {
+                        return;
+                    }
+                }
+            })?;
+            std::thread::Builder::new().name("oscairn-module".into()).spawn(move || {
+                serve(&controls, &from_rx, &to_tx, &s);
+                end(&c);
+                if !s.load(Relaxed) {
+                    controls.closed();
+                }
+            })
+        })();
+        match started {
+            Ok(serve) => {
+                self.running = Some(Running { child, stop, serve });
+                Ok(())
+            }
+            Err(e) => {
+                stop.store(true, Relaxed);
+                end(&child);
+                Err(format!("cannot start the module's threads: {e}"))
+            }
+        }
+    }
+
+    fn stop(&mut self) {
+        if let Some(r) = self.running.take() {
+            r.stop.store(true, Relaxed);
+            end(&r.child);
+            let _ = r.serve.join();
+        }
+    }
+}
+
+impl Editor for Module {
+    fn size(&self) -> (u32, u32) {
+        MODULE_SIZE
+    }
+    fn attach(&mut self, _: Parent) -> Result<(), String> {
+        Err("a UI module's window floats".into())
+    }
+    fn show(&mut self, visible: bool) -> bool {
+        if !visible {
+            self.stop();
+            return true;
+        }
+        if let Some(r) = self.running.as_ref() {
+            if matches!(r.child.lock().unwrap_or_else(PoisonError::into_inner).try_wait(), Ok(None)) {
+                return true;
+            }
+            self.stop(); // closed or gone: started again
+        }
+        match self.start() {
+            Ok(()) => true,
+            Err(e) => {
+                self.controls.host.log(clap_sys::ext::log::CLAP_LOG_ERROR, &e);
+                false
+            }
+        }
+    }
+}
+
+impl Drop for Module {
+    fn drop(&mut self) {
+        self.stop();
+    }
+}
+
+/// Ends the module's process (a kill, then its exit status taken).
+fn end(child: &Mutex<Child>) {
+    let mut child = child.lock().unwrap_or_else(PoisonError::into_inner);
+    let _ = child.kill();
+    let _ = child.wait();
+}
+
+/// A thread's body: each line of `pipe`, up to [`MODULE_LINE`], to `tx`, until the pipe ends or a line is too long;
+/// then [`From::End`] if `last`.
+fn read_lines(pipe: impl Read + Send + 'static, wrap: fn(String) -> From, tx: SyncSender<From>, last: bool) -> impl FnOnce() + Send + 'static {
+    move || {
+        let mut pipe = BufReader::new(pipe);
+        loop {
+            let mut line = Vec::new();
+            match pipe.by_ref().take(MODULE_LINE).read_until(b'\n', &mut line) {
+                Ok(0) | Err(_) => break,
+                Ok(_) if line.last() != Some(&b'\n') => break, // too long, or cut by the module's exit
+                Ok(_) => {}
+            }
+            if tx.send(wrap(String::from_utf8_lossy(&line).trim_end().to_owned())).is_err() {
+                return;
+            }
+        }
+        if last {
+            let _ = tx.send(From::End);
+        }
+    }
+}
+
+/// The module's session, on a thread of its own until `stop` or the module's output ends (its window closed, or a line
+/// too long). Answers each line and sends the values that changed; never waits on the module.
+fn serve(controls: &Controls, from: &Receiver<From>, to: &SyncSender<String>, stop: &AtomicBool) {
+    let mut seen: Vec<Option<u64>> = vec![None; controls.params.table().len()];
+    let mut answer = String::new();
+    while !stop.load(Relaxed) {
+        match from.recv_timeout(MODULE_POLL) {
+            Ok(From::Out(line)) => {
+                answer.clear();
+                respond(controls, &line, &mut answer);
+                if !answer.is_empty() {
+                    let _ = to.try_send(std::mem::take(&mut answer));
+                }
+            }
+            Ok(From::Err(line)) => controls.host.log(clap_sys::ext::log::CLAP_LOG_INFO, &line),
+            Err(RecvTimeoutError::Timeout) => {}
+            Ok(From::End) | Err(RecvTimeoutError::Disconnected) => return,
+        }
+        // The values the module has not seen: sent until it takes them.
+        let mut changed = String::new();
+        for (i, (p, seen)) in controls.params.table().iter().zip(seen.iter_mut()).enumerate() {
+            let v = controls.params.at(i);
+            if *seen != Some(v.to_bits()) {
+                changed += &format!("value {} {v}\n", p.id);
+                *seen = Some(v.to_bits());
+            }
+        }
+        if !changed.is_empty() && to.try_send(changed).is_err() {
+            seen.fill(None);
+        }
+    }
+}
+
+/// One line of text with no line breaks, at most `max` characters.
+fn one_line(text: &str, max: usize) -> String {
+    text.chars().take(max).map(|c| if c.is_control() { ' ' } else { c }).collect()
+}
+
+/// Writes the answer to the module's `line` to `out` (nothing for a line that is not a request).
+pub(crate) fn respond(controls: &Controls, line: &str, out: &mut String) {
+    let mut words = line.split_ascii_whitespace();
+    let id = |w: Option<&str>| w.and_then(|w| w.parse::<u32>().ok()).filter(|id| controls.params.index(*id).is_some());
+    let number = |w: Option<&str>| w.and_then(|w| w.parse::<f64>().ok()).filter(|v| v.is_finite());
+    let value = |out: &mut String, id: u32| *out += &format!("value {id} {}\n", controls.params.get(id));
+    match words.next() {
+        Some("list") => {
+            for p in controls.params.table() {
+                *out += &format!("param {} {} {} {} {}\n", p.id, p.min, p.max, u8::from(p.is_stepped()), one_line(p.name, 256));
+            }
+            *out += "end\n";
+        }
+        Some("get") => words.take(controls.params.table().len()).filter_map(|w| id(Some(w))).for_each(|id| value(out, id)),
+        Some("set") => {
+            if let (Some(id), Some(v)) = (id(words.next()), number(words.next())) {
+                controls.edit(id, v);
+                value(out, id);
+            }
+        }
+        Some("gesture") => {
+            if let (Some(id), Some(begin @ ("0" | "1"))) = (id(words.next()), words.next()) {
+                controls.gesture(id, begin == "1");
+            }
+        }
+        Some("text") => {
+            if let (Some(id), Some(v)) = (id(words.next()), number(words.next())) {
+                if let Some(text) = controls.text(id, v) {
+                    *out += &format!("text {id} {}\n", one_line(&text, 256));
+                }
+            }
+        }
+        _ => {}
+    }
 }
 
 #[cfg(test)]

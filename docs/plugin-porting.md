@@ -1990,7 +1990,10 @@ page:
   objects the plugin gives out once, `main_thread()` and `sound_contexts()`, never to `&mut self`: that would cost the
   block its audio. They share with the audio side by atomics or a queue.
 - **An editor in a DAW's window** (`clap.gui`): `const GUI` says whether the editor embeds, floats, or both
-  (`gui::Gui::ANY`), and `MainThread::editor(floating)` makes a `gui::Editor` for each `create`, the toolkit's side.
+  (`gui::Gui::ANY`), and `MainThread::editor(floating, controls)` makes a `gui::Editor` for each `create`, the
+  toolkit's side; `controls` (`gui::Controls`) is what it edits: `edit(id, value)` and `gesture(id, begin)` store the
+  value at once and tell the host at its next block or flush, as the plugin's own CLAP gesture and value events (one
+  begun and ended between two blocks is told too), `params()` reads the values and `text(id, value)` their text.
   The crate answers the host:
   - **Embedded first:** `get_preferred_api` names this system's API, `cocoa` on macOS, `win32` on Windows, `x11` on
     Linux when `DISPLAY` is set (Xwayland's included). `set_parent` hands the editor the host's NSView, HWND or X11
@@ -2013,8 +2016,17 @@ page:
   - **The editor's own work:** all its calls are on the host's main thread; on Linux it registers its display
     connection or a timer with the host (`clap.posix-fd-support`, `clap.timer-support`) for its events, as
     [the plugin's window](#the-plugins-window) says. Oscairn's own DAW plugin embeds its whole UI into the same
-    three APIs (`hosts/plugin-clap`, ctest's `plugin-clap-gui`), without the SDK; the SDK's toolkit runner that would make an `Editor` from a
-    plugin's UI module is RFC 0048's step 5 (#395), not built yet.
+    three APIs (`hosts/plugin-clap`, ctest's `plugin-clap-gui`), without the SDK.
+  - **A UI module as the editor:** a UI built from [the Oscairn elements](elements.md) (`sdk/elements`) is the same
+    program on Oscairn and in another host. Ship the module's program beside the plugin, set
+    `GUI = Gui { embedded: false, floating: true }`, and return `gui::Module::new(<the program's path>, controls)`
+    from `editor` (`plugin_path()` finds the folder). Shown, the editor runs `<program> --stdio` as a process of its
+    own, in its own window; hidden or destroyed, it kills it; a module that exits (its window closed) is reported to
+    the host as closed, and the next show starts it again. The two speak a line wire over the module's standard input
+    and output (the table, values, texts, sets and gestures, documented on `gui::Module`); the module's standard error
+    goes to the host's log. A module's lines are checked: unknown ids, values that are not finite and other lines are
+    passed over, and a line over 4096 bytes ends it. Not yet: embedding the module in the host's window, UI channels
+    (meters stay at 0) and the theme. `tests/module.rs` runs its own program as the module.
 - **Two examples** are built and checked with every build: `sdk/rust/examples/gain` (an effect with a layout file)
   and `sdk/rust/examples/sine` (an instrument on `notes`, with the voice budget). ctest's
   `control-plugin-check-rust-effect` and `control-plugin-check-rust-instrument` run `oscairn-plugin-check` on them,
@@ -2172,7 +2184,8 @@ The SDK's sine example is built so with `-DOSCAIRN_DAW_FORMATS=ON` (`oscairn_exa
 with those audio headers). `sdk-standalone-smoke` plays it through the app's own host, with an audio device and a MIDI
 port of the test's own so nothing real is opened: the plugin opens by id, the MIDI input is opened by default, silence
 before a note, sound for a note-on and silence after its note-off. The `sdk-standalone-licenses-*` tests check the
-license check itself. The SDK has no CLAP GUI yet (step 9), so the window shows only the wrapper's own until it does.
+license check itself. The SDK's CLAP GUI shows a UI module in a floating window (`gui::Module`, above); whether the
+wrapper's standalone shows a floating-only editor is not checked yet, and it has no embedded one to show in its window.
 
 ## Testing
 

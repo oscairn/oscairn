@@ -10,7 +10,9 @@
 //! ```
 //!
 //! It runs as `my-ui --socket <engine.sock> --node <id> [--theme <theme.json>]`: it edits the node's parameters over
-//! the engine's control socket, follows the theme file as it changes, and exits when the engine does.
+//! the engine's control socket, follows the theme file as it changes, and exits when the engine does. Inside a plugin
+//! exported to another host (a DAW, a clap-wrapper standalone), the Rust SDK's `gui::Module` runs it as `my-ui
+//! --stdio`: it edits the plugin's parameters over its standard input and output, and exits when the plugin closes them.
 
 pub mod link;
 pub mod reference;
@@ -109,15 +111,17 @@ macro_rules! bind {
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Options {
-    pub socket: PathBuf,
+    /// The engine's control socket; None: the plugin's, over standard input and output (`--stdio`).
+    pub socket: Option<PathBuf>,
+    /// The node's id (0 over standard input and output, which reach one plugin).
     pub node: u32,
     pub theme: Option<PathBuf>,
 }
 
 impl Options {
-    /// `--socket <path> --node <id> [--theme <file>]`, after the program's name.
+    /// `--socket <path> --node <id> [--theme <file>]` or `--stdio [--theme <file>]`, after the program's name.
     pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Options, String> {
-        let (mut socket, mut node, mut theme) = (None, None, None);
+        let (mut socket, mut node, mut theme, mut stdio) = (None, None, None, false);
         let mut args = args.into_iter();
         while let Some(arg) = args.next() {
             let mut value = || args.next().ok_or(format!("{arg} needs a value"));
@@ -125,10 +129,17 @@ impl Options {
                 "--socket" => socket = Some(PathBuf::from(value()?)),
                 "--node" => node = Some(value()?.parse::<u32>().map_err(|_| "--node is a node's id, a whole number")?),
                 "--theme" => theme = Some(PathBuf::from(value()?)),
+                "--stdio" => stdio = true,
                 _ => return Err(format!("unknown argument {arg}")),
             }
         }
-        Ok(Options { socket: socket.ok_or("--socket is needed")?, node: node.ok_or("--node is needed")?, theme })
+        if stdio {
+            return match (socket, node) {
+                (None, None) => Ok(Options { socket: None, node: 0, theme }),
+                _ => Err("--stdio reaches its plugin alone: no --socket or --node".into()),
+            };
+        }
+        Ok(Options { socket: Some(socket.ok_or("--socket is needed")?), node: node.ok_or("--node is needed")?, theme })
     }
 }
 
@@ -142,7 +153,7 @@ pub fn run<U: Ui>(make: impl FnOnce() -> Result<U, slint::PlatformError>, module
     let options = match Options::parse(std::env::args().skip(1)) {
         Ok(o) => o,
         Err(e) => {
-            eprintln!("{e}\nusage: --socket <engine.sock> --node <id> [--theme <theme.json>]");
+            eprintln!("{e}\nusage: --socket <engine.sock> --node <id> [--theme <theme.json>], or --stdio [--theme <theme.json>]");
             return 2;
         }
     };
@@ -256,12 +267,15 @@ pub fn run_with<U: Ui>(options: &Options, make: impl FnOnce() -> Result<U, slint
         None => tokens::Tokens::default(),
     });
     let (sender, events) = std::sync::mpsc::channel();
-    let link = Link::open(&options.socket, options.node, move |event| {
+    let on_event = move |event| {
         if sender.send(event).is_ok() {
             let _ = slint::invoke_from_event_loop(drain);
         }
-    })
-    .map_err(|e| format!("cannot reach the engine at {}: {e}", options.socket.display()))?;
+    };
+    let link = match &options.socket {
+        Some(socket) => Link::open(socket, options.node, on_event).map_err(|e| format!("cannot reach the engine at {}: {e}", socket.display()))?,
+        None => Link::stdio(on_event).map_err(|e| format!("cannot read the plugin: {e}"))?,
+    };
     let driver = Rc::new(RefCell::new(Driver {
         module,
         link: link.clone(),
@@ -356,11 +370,18 @@ mod tests {
 
     #[test]
     fn arguments() {
-        assert_eq!(parse(&["--node", "3", "--socket", "/s"]).unwrap(), Options { socket: "/s".into(), node: 3, theme: None });
+        assert_eq!(parse(&["--node", "3", "--socket", "/s"]).unwrap(), Options { socket: Some("/s".into()), node: 3, theme: None });
+        assert_eq!(parse(&["--stdio", "--theme", "/t"]).unwrap(), Options { socket: None, node: 0, theme: Some("/t".into()) });
         assert_eq!(parse(&["--socket", "/s", "--node", "3", "--theme", "/t"]).unwrap().theme, Some("/t".into()));
-        for wrong in
-            [&["--socket", "/s"][..], &["--node", "3"], &["--socket", "/s", "--node", "-1"], &["--socket"], &["--socket", "/s", "--node", "3", "--size", "2"]]
-        {
+        for wrong in [
+            &["--socket", "/s"][..],
+            &["--node", "3"],
+            &["--stdio", "--node", "3"],
+            &["--stdio", "--socket", "/s"],
+            &["--socket", "/s", "--node", "-1"],
+            &["--socket"],
+            &["--socket", "/s", "--node", "3", "--size", "2"],
+        ] {
             assert!(parse(wrong).is_err(), "{wrong:?}");
         }
     }

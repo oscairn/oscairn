@@ -24,6 +24,10 @@ the elements from the spec in another toolkit; `src/reference.rs` draws the knob
 cargo run -p oscairn-example-gain-ui -- --socket <engine.sock> --node <id> [--theme hosts/common/themes/oscairn-light/theme.json]
 ```
 
+Inside a plugin exported to another host (a DAW, a clap-wrapper standalone), the Rust SDK's `gui::Module` runs the same
+program as `<program> --stdio`: it edits that plugin's parameters over its standard input and output, in a floating
+window, and exits when the plugin closes them. The plugin's UI channels do not reach it there yet (meters rest at 0).
+
 ## Tests
 
 `cargo test --workspace` (ctest's `sdk-elements-rust` in a build with `OSCAIRN_UI`). The tests draw into a buffer, with

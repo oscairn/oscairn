@@ -3849,8 +3849,8 @@ impl Session {
         self.wires = std::mem::take(&mut p.wires);
         self.performance.leaving = leaving;
         self.budget.memory_ordered = None;
+        // Held pads stay held (issue 959): their release ends the note they started, ringing out of the last Performance.
         (self.next_part, self.next_wire, self.pads) = (p.next_part, p.next_wire, p.pads);
-        self.held_pads = [super::super::HeldPad::default(); super::super::PADS];
         self.performance.edited.clear();
         self.pending.clear();
         self.command_count = 0;

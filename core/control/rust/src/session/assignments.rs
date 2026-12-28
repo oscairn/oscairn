@@ -14,7 +14,8 @@ use clap_sys::ext::params::CLAP_PARAM_IS_STEPPED;
 use std::collections::{BTreeMap, BTreeSet};
 
 /// Assignment::Kind. Panic: all notes off, on every press of a button or footswitch. Bypass: a plugin switched off, on at
-/// half or more as a mute is. Transport: playing, a button's or footswitch's only.
+/// half or more as a mute is. Transport: playing, a button's or footswitch's only. RoleOffset: a bipolar relative offset
+/// (0.5 center) across all unmuted parts' parameters with the role in `param`.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum AssignmentKind {
     #[default]
@@ -29,10 +30,11 @@ pub enum AssignmentKind {
     Bypass,
     Transport,
     PartPan,
+    RoleOffset,
 }
 /// assignmentKinds, in AssignmentKind's order.
-pub const ASSIGNMENT_KINDS: [&str; 11] = ["none", "parameter", "control", "partLevel", "partMute", "scene", "panic", "sendLevel", "bypass", "transport", "partPan"];
-const KINDS: [AssignmentKind; 11] = [
+pub const ASSIGNMENT_KINDS: [&str; 12] = ["none", "parameter", "control", "partLevel", "partMute", "scene", "panic", "sendLevel", "bypass", "transport", "partPan", "roleOffset"];
+const KINDS: [AssignmentKind; 12] = [
     AssignmentKind::None,
     AssignmentKind::Parameter,
     AssignmentKind::Control,
@@ -44,6 +46,7 @@ const KINDS: [AssignmentKind; 11] = [
     AssignmentKind::Bypass,
     AssignmentKind::Transport,
     AssignmentKind::PartPan,
+    AssignmentKind::RoleOffset,
 ];
 impl AssignmentKind {
     pub fn named(name: &str) -> Option<AssignmentKind> {
@@ -217,17 +220,29 @@ fn layer_name(l: Layer) -> &'static str {
 pub(super) struct AssignableParam {
     pub(super) id: u32,
     name: String,
-    role: String,
+    pub(super) role: String,
     priority: u32,
     stepped: bool,
 }
 /// effect: audio in and out; instrument: audio out only.
 pub(super) struct AssignableNode {
-    node: u32,
+    pub(super) node: u32,
     name: String,
-    effect: bool,
+    pub(super) effect: bool,
     instrument: bool,
     pub(super) params: Vec<AssignableParam>,
+}
+#[cfg(test)]
+impl AssignableNode {
+    pub(super) fn test(node: u32, name: &str, instrument: bool, params: Vec<AssignableParam>) -> Self {
+        Self { node, name: name.into(), effect: !instrument, instrument, params }
+    }
+}
+#[cfg(test)]
+impl AssignableParam {
+    pub(super) fn test(id: u32, role: &str) -> Self {
+        Self { id, name: role.into(), role: role.into(), priority: 0, stepped: false }
+    }
 }
 
 /// ScreenPage: a generated editor's page on screen, its parameters by priority, and for a range's low end the high
@@ -242,7 +257,7 @@ pub struct ScreenPage {
 /// AssignmentSource: what resolution reads.
 #[derive(Default)]
 pub struct AssignmentSource {
-    parts: Vec<Part>,
+    pub(super) parts: Vec<Part>,
     pub(super) controls: Vec<Macro>,
     pub(super) scenes: Vec<(u32, String)>,
     pub(super) nodes: BTreeMap<u32, AssignableNode>,
@@ -442,8 +457,39 @@ fn role_from_name(name: &str, module: &str) -> String {
 fn part_of(s: &AssignmentSource, id: u32) -> Option<&Part> {
     s.parts.iter().find(|p| p.id == id)
 }
+
+fn role_offset_label(role: u32) -> String {
+    match role_name(role) {
+        "attack" => "Attack",
+        "release" => "Release",
+        "cutoff" => "Cutoff",
+        "resonance" => "Resonance",
+        "lowGain" => "Low Gain",
+        "midGain" => "Mid Gain",
+        "highGain" => "High Gain",
+        other if !other.is_empty() => return other.to_owned(),
+        _ => return String::new(),
+    }
+    .to_owned()
+}
+
+fn role_offset(role: u32) -> Item {
+    let label = role_offset_label(role);
+    (Assignment { kind: AssignmentKind::RoleOffset, param: role, ..Assignment::default() }, label)
+}
+
+fn role_id(name: &str) -> Option<u32> {
+    (0..36).find(|&i| role_name(i) == name)
+}
+
+fn has_role(s: &AssignmentSource, order: &[&Part], role: u32) -> bool {
+    let name = role_name(role);
+    order.iter().filter(|p| !p.mute && p.input.kind != InputKind::Bus).any(|p| {
+        nodes_of(s, p).iter().any(|n| n.params.iter().any(|param| param.role == name))
+    })
+}
 /// A chain's nodes in order, each split's lanes one after another.
-fn flatten(p: &Part) -> Vec<u32> {
+pub(super) fn flatten(p: &Part) -> Vec<u32> {
     fn add(p: &Part, chain: &[u32], out: &mut Vec<u32>) {
         for &entry in chain {
             if entry & SPLIT_MARK == 0 {
@@ -611,6 +657,7 @@ fn assignment_name(s: &AssignmentSource, a: &Assignment) -> String {
         AssignmentKind::Bypass => s.nodes.get(&a.node).map_or(String::new(), |n| format!("{} bypass", n.name)),
         AssignmentKind::Transport => "Play / Stop".to_owned(),
         AssignmentKind::PartPan => part_of(s, a.id).map_or(String::new(), |p| format!("{} pan", p.name)),
+        AssignmentKind::RoleOffset => role_offset_label(a.param),
     }
 }
 
@@ -627,7 +674,30 @@ fn bank_of(s: &AssignmentSource, part: u32, width: u32, kind: BankKind, index: u
         BankKind::Effects => b.effects,
         _ => b.roles,
     };
-    list.into_iter().filter(|bank| bank.kind == kind).nth(index as usize).unwrap_or_else(|| blank(bank_name(kind), kind, width.max(1)))
+    if let Some(bank) = list.into_iter().filter(|bank| bank.kind == kind).nth(index as usize) {
+        return bank;
+    }
+    // No part selected and a role bank requested: fill with performance-wide role offsets.
+    if part_of(s, part).is_none() && index == 0 {
+        if let Some((_, name, roles)) = ROLE_BANKS.iter().find(|r| r.0 == kind) {
+            let order = fader_order(s);
+            let mut b = blank(name, kind, width.max(1));
+            b.layer = Layer::Convention;
+            let mut any = false;
+            for (k, role) in roles.iter().enumerate().take(width.max(1) as usize) {
+                if let Some(id) = role_id(role) {
+                    if has_role(s, &order, id) {
+                        b.set(k, role_offset(id));
+                        any = true;
+                    }
+                }
+            }
+            if any {
+                return b;
+            }
+        }
+    }
+    blank(bank_name(kind), kind, width.max(1))
 }
 
 /// The bank for PanLevel or Ctrl mode, overriding the paged knob_banks.
@@ -646,13 +716,40 @@ fn knob_bank_override(s: &AssignmentSource, part: u32, width: u32, order: &[&Par
         KnobBank::Ctrl => {
             let mut b = blank("Ctrl", BankKind::Assign, width);
             let Some(p) = part_of(s, part) else {
-                // No part selected: Reverb/Chorus bus levels at slots 2-3.
+                // No part selected: performance-wide relative offsets and bus levels.
                 b.layer = Layer::Convention;
+                // Attack, Release offsets at 0-1.
+                for (slot, role) in [(0, 9_u32), (1, 12)] {
+                    if slot >= width as usize { break; }
+                    if has_role(s, order, role) { b.set(slot, role_offset(role)); }
+                }
+                // Bus levels at 2-3.
                 let buses: Vec<&Part> = order.iter().copied().filter(|p| p.input.kind == InputKind::Bus).take(2).collect();
                 for (i, bus) in buses.iter().enumerate() {
                     let slot = 2 + i;
                     if slot >= width as usize { break; }
                     b.set(slot, of(AssignmentKind::PartLevel, bus.id, format!("{} level", bus.name)));
+                }
+                // Low Gain, Mid Gain, High Gain: direct Master EQ if a bus has one, else RoleOffset.
+                let master_eq = order.iter().copied()
+                    .filter(|p| p.input.kind == InputKind::Bus)
+                    .flat_map(|p| nodes_of(s, p))
+                    .find(|n| n.effect && n.params.iter().any(|p| matches!(p.role.as_str(), "lowGain" | "midGain" | "highGain")));
+                if let Some(eq) = master_eq {
+                    for (slot, role) in [(4, "lowGain"), (5, "midGain"), (6, "highGain")] {
+                        if slot >= width as usize { break; }
+                        if let Some(param) = eq.params.iter().find(|p| p.role == role) {
+                            b.set(slot, parameter(eq, param));
+                        }
+                    }
+                    if 7 < width as usize {
+                        b.set(7, (Assignment { kind: AssignmentKind::Bypass, node: eq.node, param: 0, id: 0 }, format!("{} bypass", eq.name)));
+                    }
+                } else {
+                    for (slot, role) in [(4, 17_u32), (5, 18), (6, 19)] {
+                        if slot >= width as usize { break; }
+                        if has_role(s, order, role) { b.set(slot, role_offset(role)); }
+                    }
                 }
                 return b;
             };
@@ -1169,6 +1266,7 @@ impl Session {
                     return Err("the transport is a button's, a footswitch's or a cc's".to_owned());
                 }
             }
+            AssignmentKind::RoleOffset => return Err("a role offset is not assignable".to_owned()),
         }
         let before = if part != 0 { Some(self.input_for(self.find_part(part)?, &self.physical.assignments)) } else { None };
         self.physical.assignments.retain(|o| !(o.control == control && o.part == part && (!stack || o.target == target)));
@@ -1652,13 +1750,16 @@ mod tests {
         assert_eq!(r[5].target, Assignment { kind: AssignmentKind::Parameter, node: 1, param: 13, id: 0 }, "Mid Gain");
         assert_eq!(r[6].target, Assignment { kind: AssignmentKind::Parameter, node: 1, param: 14, id: 0 }, "High Gain");
         assert_eq!(r[7].target, Assignment { kind: AssignmentKind::Bypass, node: 2, param: 0, id: 0 }, "EQ bypass");
-        // No part selected: Reverb/Chorus bus levels at slots 2-3, the rest blank.
+        // No part selected: Attack/Release offsets at 0-1, Reverb/Chorus bus levels at 2-3, EQ offsets at 4-6.
         let r = resolve_controls(&s, &[group()], 0, &[0]);
-        assert_eq!(r[0].target.kind, AssignmentKind::None, "Attack blank without part");
-        assert_eq!(r[1].target.kind, AssignmentKind::None, "Release blank without part");
+        assert_eq!(r[0].target, Assignment { kind: AssignmentKind::RoleOffset, param: 9, ..Assignment::default() }, "Attack offset");
+        assert_eq!(r[1].target, Assignment { kind: AssignmentKind::RoleOffset, param: 12, ..Assignment::default() }, "Release offset");
         assert_eq!(r[2].target, Assignment { kind: AssignmentKind::PartLevel, id: 3, ..Assignment::default() }, "Reverb bus level");
         assert_eq!(r[3].target, Assignment { kind: AssignmentKind::PartLevel, id: 4, ..Assignment::default() }, "Chorus bus level");
-        assert!(r[4..].iter().all(|c| c.target.kind == AssignmentKind::None), "EQ slots blank without master EQ");
+        assert_eq!(r[4].target, Assignment { kind: AssignmentKind::RoleOffset, param: 17, ..Assignment::default() }, "Low Gain offset");
+        assert_eq!(r[5].target, Assignment { kind: AssignmentKind::RoleOffset, param: 18, ..Assignment::default() }, "Mid Gain offset");
+        assert_eq!(r[6].target, Assignment { kind: AssignmentKind::RoleOffset, param: 19, ..Assignment::default() }, "High Gain offset");
+        assert_eq!(r[7].target.kind, AssignmentKind::None, "slot 7 blank");
     }
 
     /// An EQ effect after a delay gets its own params in the Ctrl bank, and the bypass targets it (#979).
@@ -1733,5 +1834,58 @@ mod tests {
         s.zone_offset = false;
         let r = resolve_controls(&s, std::slice::from_ref(&faders), 1, &[0]);
         assert_eq!(r[0].target, Assignment { kind: AssignmentKind::PartLevel, id: 1, ..Assignment::default() });
+    }
+
+    /// A hardware row requesting Filter with no part selected fills with RoleOffset(cutoff/resonance) (#979).
+    #[test]
+    #[allow(clippy::indexing_slicing)]
+    fn filter_row_with_no_part_gives_role_offsets() {
+        let param = |id: u32, name: &str, role: &str| AssignableParam { id, name: name.to_owned(), role: role.to_owned(), priority: 0, stepped: false };
+        let make_part = |id: u32, name: &str, chain: Vec<u32>| Part {
+            id, name: name.to_owned(), input: PartInput::default(), chain, splits: Vec::new(),
+            output: 0, bus: 0, level: 1.0, pan: 0.0, mute: false, solo: false, sends: Vec::new(),
+            from: Default::default(), midi_out: Default::default(), key: None, groups: Vec::new(),
+        };
+        let synth = AssignableNode {
+            node: 1, name: "Synth".to_owned(), effect: false, instrument: true,
+            params: vec![param(10, "Cutoff", "cutoff"), param(11, "Resonance", "resonance")],
+        };
+        let nodes: BTreeMap<u32, AssignableNode> = [(1, synth)].into();
+        let parts = vec![make_part(1, "Keys", vec![1])];
+        let filter_row = crate::session::GroupRow { name: "Synth control".to_owned(), bank: BankKind::Filter };
+        let group = ControlGroup {
+            role: GroupRole::Assign, kind: "knobs".to_owned(), count: 2,
+            rows: vec![filter_row], ..ControlGroup::default()
+        };
+        let s = AssignmentSource { parts, nodes, ..Default::default() };
+        // With a part: direct parameter targets.
+        let r = resolve_controls(&s, std::slice::from_ref(&group), 1, &[0]);
+        assert_eq!(r[0].target, Assignment { kind: AssignmentKind::Parameter, node: 1, param: 10, id: 0 }, "Cutoff direct");
+        assert_eq!(r[1].target, Assignment { kind: AssignmentKind::Parameter, node: 1, param: 11, id: 0 }, "Resonance direct");
+        // No part: RoleOffset.
+        let r = resolve_controls(&s, std::slice::from_ref(&group), 0, &[0]);
+        assert_eq!(r[0].target, Assignment { kind: AssignmentKind::RoleOffset, param: 1, ..Assignment::default() }, "Cutoff offset");
+        assert_eq!(r[1].target, Assignment { kind: AssignmentKind::RoleOffset, param: 2, ..Assignment::default() }, "Resonance offset");
+    }
+
+    /// A muted part's roles are excluded from has_role, so a muted-only role gets no RoleOffset slot (#979).
+    #[test]
+    #[allow(clippy::indexing_slicing)]
+    fn muted_parts_excluded_from_role_offsets() {
+        let param = |id: u32, name: &str, role: &str| AssignableParam { id, name: name.to_owned(), role: role.to_owned(), priority: 0, stepped: false };
+        let synth = AssignableNode {
+            node: 1, name: "Synth".to_owned(), effect: false, instrument: true,
+            params: vec![param(10, "Attack", "attack")],
+        };
+        let nodes: BTreeMap<u32, AssignableNode> = [(1, synth)].into();
+        let parts = vec![Part {
+            id: 1, name: "Keys".to_owned(), input: PartInput::default(), chain: vec![1], splits: Vec::new(),
+            output: 0, bus: 0, level: 1.0, pan: 0.0, mute: true, solo: false, sends: Vec::new(),
+            from: Default::default(), midi_out: Default::default(), key: None, groups: Vec::new(),
+        }];
+        let group = || ControlGroup { role: GroupRole::Assign, kind: "knobs".to_owned(), count: 8, paged: true, ..ControlGroup::default() };
+        let s = AssignmentSource { parts, nodes, knob_bank: KnobBank::Ctrl, ..Default::default() };
+        let r = resolve_controls(&s, &[group()], 0, &[0]);
+        assert_eq!(r[0].target.kind, AssignmentKind::None, "Attack offset absent when only part is muted");
     }
 }

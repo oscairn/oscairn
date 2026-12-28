@@ -29,6 +29,7 @@ pub enum AssignmentKind {
     Bypass,
     Transport,
     PartPan,
+    RoleOffset,
 }
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct Assignment {

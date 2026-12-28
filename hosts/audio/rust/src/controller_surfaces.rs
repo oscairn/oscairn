@@ -229,7 +229,7 @@ impl ControllerSurfaces {
                 session.set_part_pan(target.id, pan)
             }
             // A surface's own faders and buttons play none of these; what a knob is assigned the engine plays.
-            AssignmentKind::None | AssignmentKind::SendLevel | AssignmentKind::Bypass | AssignmentKind::Transport => Ok(()),
+            AssignmentKind::None | AssignmentKind::SendLevel | AssignmentKind::Bypass | AssignmentKind::Transport | AssignmentKind::RoleOffset => Ok(()),
         };
         if result.is_ok() && commit {
             session.commit();
@@ -292,6 +292,7 @@ fn read_value<S: Session + ?Sized>(session: &S, graph: &GraphState, recent: &mut
         AssignmentKind::SendLevel => session.send_level(target.id, target.param),
         AssignmentKind::Bypass => f64::from(u8::from(session.bypassed(target.node))),
         AssignmentKind::PartPan => graph.parts.iter().find(|part| part.id == target.id).map_or(0.5, |part| (part.pan + 1.0) / 2.0),
+        AssignmentKind::RoleOffset => 0.5,
         AssignmentKind::None | AssignmentKind::Panic | AssignmentKind::Transport => 0.0, // the last two a button's only
     }
 }

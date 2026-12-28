@@ -96,6 +96,7 @@ pub enum Target {
     Transport,
     Panic,
     PartPan(u32),
+    RoleOffset(u32),
 }
 
 impl Target {
@@ -113,6 +114,7 @@ impl Target {
             Target::Transport => json!({"kind": "transport"}),
             Target::Panic => json!({"kind": "panic", "id": 0}),
             Target::PartPan(id) => json!({"kind": "partPan", "id": id}),
+            Target::RoleOffset(role) => json!({"kind": "roleOffset", "param": role}),
         }
     }
 
@@ -129,6 +131,7 @@ impl Target {
             Some("transport") => Target::Transport,
             Some("panic") => Target::Panic,
             Some("partPan") => Target::PartPan(id),
+            Some("roleOffset") => Target::RoleOffset(a["param"].as_u64().unwrap_or(0) as u32),
             _ => Target::None,
         }
     }
@@ -237,6 +240,44 @@ fn plain_name(name: &str) -> String {
     words.join(" ")
 }
 
+fn ui_role_id(name: &str) -> Option<u32> {
+    match name {
+        "cutoff" => Some(1),
+        "resonance" => Some(2),
+        "filterEnvelope" => Some(3),
+        "keyTracking" => Some(4),
+        "filterAttack" => Some(5),
+        "filterDecay" => Some(6),
+        "filterSustain" => Some(7),
+        "filterRelease" => Some(8),
+        "attack" => Some(9),
+        "decay" => Some(10),
+        "sustain" => Some(11),
+        "release" => Some(12),
+        "hold" => Some(13),
+        "velocity" => Some(14),
+        "level" => Some(16),
+        "lowGain" => Some(17),
+        "midGain" => Some(18),
+        "highGain" => Some(19),
+        _ => None,
+    }
+}
+
+fn role_offset_label(role: u32) -> String {
+    match role {
+        1 => "Cutoff",
+        2 => "Resonance",
+        9 => "Attack",
+        12 => "Release",
+        17 => "Low Gain",
+        18 => "Mid Gain",
+        19 => "High Gain",
+        _ => return String::new(),
+    }
+    .into()
+}
+
 /// The role of one sound source's own level: `osc 2 level`, `op3 volume`.
 fn source_level(key: &str) -> Option<&'static str> {
     const LEVELS: [&str; 8] = ["level1", "level2", "level3", "level4", "level5", "level6", "level7", "level8"];
@@ -337,6 +378,10 @@ impl Source {
         p.nodes.iter().filter_map(|id| self.nodes.get(id).map(|n| (*id, n))).collect()
     }
 
+    fn has_role_str(&self, role: &str) -> bool {
+        self.parts.iter().any(|p| self.nodes_of(p).iter().any(|(_, n)| !n.effect && n.params.iter().any(|param| param.role == role)))
+    }
+
     /// A node's parameters in the order knobs take them: by priority, then the plugin's order.
     fn by_priority(n: &SNode) -> Vec<&SParam> {
         let mut out: Vec<&SParam> = n.params.iter().collect();
@@ -430,6 +475,25 @@ impl Source {
         if let Some(bank) = list.into_iter().filter(|bank| bank.kind == kind).nth(index) {
             return bank;
         }
+        if self.part(part).is_none() && index == 0 {
+            if let Some((_, name, roles)) = ROLE_BANKS.iter().find(|r| r.0 == kind) {
+                let mut b = blank(name, kind, width.max(1));
+                b.layer = Layer::Convention;
+                let mut any = false;
+                for (k, role) in roles.iter().enumerate().take(width.max(1)) {
+                    if let Some(id) = ui_role_id(role) {
+                        if self.has_role_str(role) {
+                            b.slots[k] = Target::RoleOffset(id);
+                            b.labels[k] = role_offset_label(id);
+                            any = true;
+                        }
+                    }
+                }
+                if any {
+                    return b;
+                }
+            }
+        }
         let name = ROLE_BANKS.iter().find(|r| r.0 == kind).map(|r| r.1).unwrap_or(if kind == BankKind::Effects { "Effects" } else { "Assign" });
         blank(name, kind, width.max(1))
     }
@@ -452,6 +516,7 @@ impl Source {
             Target::Scene(id) => self.scenes.iter().find(|s| s.0 == id).map(|s| s.1.clone()).unwrap_or_default(),
             Target::Panic => "Panic".into(),
             Target::PartPan(id) => self.part(id).map(|p| format!("{} pan", p.name)).unwrap_or_default(),
+            Target::RoleOffset(role) => role_offset_label(role),
         }
     }
 
@@ -932,5 +997,42 @@ mod tests {
         assert_eq!(s.parts[0].name, "");
         assert_eq!((s.controls[0].id, s.controls[0].part), (0, 0));
         assert_eq!((s.scenes[0].0, s.scenes[0].1.as_str()), (0, ""));
+    }
+
+    #[test]
+    fn a_filter_row_with_no_part_gives_role_offsets_for_cutoff_and_resonance() {
+        let roles = |_: u64, _: u32| "";
+        let mut s = source(&roles);
+        s.nodes.get_mut(&1).unwrap().params = vec![param(7, "Cutoff", "cutoff"), param(8, "Resonance", "resonance")];
+        let row_group = Group { rows: vec![("Synth control".into(), BankKind::Filter)], ..group(Role::Assign, "knobs", 2) };
+        // With a part: direct parameter targets.
+        let r = s.resolve(std::slice::from_ref(&row_group), 0, 10, 0);
+        assert_eq!(r[0].target, Target::Parameter { node: 1, param: 7 }, "cutoff direct with part");
+        assert_eq!(r[1].target, Target::Parameter { node: 1, param: 8 }, "resonance direct with part");
+        // No part: RoleOffset.
+        let r = s.resolve(std::slice::from_ref(&row_group), 0, 0, 0);
+        assert_eq!(r[0].target, Target::RoleOffset(1), "cutoff offset without part");
+        assert_eq!(r[1].target, Target::RoleOffset(2), "resonance offset without part");
+    }
+
+    #[test]
+    fn role_offset_serializes_and_deserializes() {
+        let t = Target::RoleOffset(9);
+        let j = t.json();
+        assert_eq!(j["kind"], "roleOffset");
+        assert_eq!(j["param"], 9);
+        assert_eq!(Target::from_json(&j), Target::RoleOffset(9));
+    }
+
+    #[test]
+    fn role_offset_label_maps_known_roles() {
+        assert_eq!(role_offset_label(1), "Cutoff");
+        assert_eq!(role_offset_label(2), "Resonance");
+        assert_eq!(role_offset_label(9), "Attack");
+        assert_eq!(role_offset_label(12), "Release");
+        assert_eq!(role_offset_label(17), "Low Gain");
+        assert_eq!(role_offset_label(18), "Mid Gain");
+        assert_eq!(role_offset_label(19), "High Gain");
+        assert_eq!(role_offset_label(99), "");
     }
 }

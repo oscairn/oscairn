@@ -14,7 +14,7 @@
 //!
 //! shortcut: no ignored inputs from a host profile yet.
 
-use super::assignments::{cc_name, resolve_controls, Assignment, AssignmentKind, AssignmentSource, ResolvedControl, ScreenPage};
+use super::assignments::{cc_name, flatten, resolve_controls, role_name, Assignment, AssignmentKind, AssignmentSource, ResolvedControl, ScreenPage};
 use super::controls::{drive, Destination, Drive, LiveValues, Macro, MacroTarget, TargetKind};
 use super::parts::MidiEndpoint;
 use super::scenes::{Launch, LaneState, Scene, SceneCurve, WireMix, WireRef, ENABLED, MAPPINGS, MIX, MUTES, PARAMETERS};
@@ -735,7 +735,7 @@ impl ControllerMapping {
         let mut kept = Vec::new();
         let mut seen: Vec<Assignment> = Vec::new();
         for a in actions.into_iter().rev() {
-            if matches!(a.target.kind, AssignmentKind::Parameter | AssignmentKind::Control | AssignmentKind::PartLevel | AssignmentKind::SendLevel) {
+            if matches!(a.target.kind, AssignmentKind::Parameter | AssignmentKind::Control | AssignmentKind::PartLevel | AssignmentKind::SendLevel | AssignmentKind::RoleOffset) {
                 if seen.contains(&a.target) {
                     continue;
                 }
@@ -910,6 +910,23 @@ struct Range {
     writable: bool,
 }
 
+/// All unmuted non-bus parts' parameters matching a role, as (node, param) pairs.
+fn role_offset_params(s: &AssignmentSource, role: u32) -> Vec<(u32, u32)> {
+    let name = role_name(role);
+    let mut out = Vec::new();
+    for part in &s.parts {
+        if part.mute || part.input.kind == super::parts::InputKind::Bus { continue; }
+        for node_id in flatten(part) {
+            if let Some(node) = s.nodes.get(&node_id) {
+                for param in &node.params {
+                    if param.role == name { out.push((node_id, param.id)); }
+                }
+            }
+        }
+    }
+    out
+}
+
 /// ControllerInput: the groups and ports as set, what the views sent, and the snapshot the controls play against.
 pub(super) struct ControllerInput {
     pub(super) groups: Vec<ControlGroup>,
@@ -956,6 +973,11 @@ pub(super) struct ControllerInput {
     inputs: Vec<MidiEndpoint>,
     live_seen: Option<LiveValues>,
     pub(super) midi: Arc<MidiQueue>,
+    // Role-offset state: the knob position for each role (default 0.5), and the base parameter value
+    // (normalized) for each (role, node, param) when the offset first touched it. Persistent across
+    // compile(); cleared on Performance load (opened) and scene switch.
+    role_offsets: BTreeMap<u32, f64>,
+    role_bases: BTreeMap<(u32, u32, u32), f64>,
     // Panel controls (ControllerInput::control): each one's link (the logical control it follows, and its rest, NaN when
     // unsprung), the Performance's unlinked ones, and by logical control the value held and the input holding it.
     links: BTreeMap<String, (String, f64)>,
@@ -1010,6 +1032,8 @@ impl Default for ControllerInput {
             inputs: Vec::new(),
             live_seen: None,
             midi: Arc::new(MidiQueue::new()),
+            role_offsets: BTreeMap::new(),
+            role_bases: BTreeMap::new(),
             links: BTreeMap::new(),
             unlinked: BTreeSet::new(),
             holding: BTreeMap::new(),
@@ -1032,6 +1056,7 @@ fn value_of(values: &BTreeMap<Key, f64>, macros: &[Macro], scene: u32, playing: 
         }
         AssignmentKind::Transport => f64::from(u8::from(playing)),
         AssignmentKind::None | AssignmentKind::Panic => 0.0,
+        AssignmentKind::RoleOffset => values.get(&key(a)).copied().unwrap_or(0.5),
         _ => values.get(&key(a)).copied().unwrap_or(0.0),
     }
 }
@@ -1066,6 +1091,8 @@ impl ControllerInput {
     /// move chooses again.
     pub(super) fn opened(&mut self) {
         self.mapping.by_value.clear();
+        self.role_offsets.clear();
+        self.role_bases.clear();
     }
     /// ControllerInput::setUnlinked: the Performance's unlinked controls; what each held starts afresh.
     pub(super) fn set_unlinked(&mut self, unlinked: &[String]) {
@@ -1377,6 +1404,22 @@ impl ControllerInput {
                         self.scene = scene.id;
                         self.blend(reach, &scene, &scene, 1.0, scene.scope)?;
                     }
+                }
+            }
+            AssignmentKind::RoleOffset => {
+                let role = target.param;
+                self.values.insert(key(&target), v);
+                self.unapplied.insert(key(&target));
+                self.role_offsets.insert(role, v);
+                let params = role_offset_params(&self.source, role);
+                for (node_id, param_id) in params {
+                    let pk = kind_key(AssignmentKind::Parameter, node_id, param_id, 0);
+                    let base = *self.role_bases.entry((role, node_id, param_id))
+                        .or_insert_with(|| self.values.get(&pk).copied().unwrap_or(0.5));
+                    let new = (base + (v - 0.5)).clamp(0.0, 1.0);
+                    self.values.insert(pk, new);
+                    self.unapplied.insert(pk);
+                    self.send(reach.graph, pk, false);
                 }
             }
             AssignmentKind::None => {}
@@ -1948,6 +1991,23 @@ impl Session {
             AssignmentKind::SendLevel => self.play_send(t.id, t.param, value)?,
             AssignmentKind::Bypass => self.play_bypass(t.node, value >= 0.5)?,
             AssignmentKind::Transport => self.tell_link(value >= 0.5), // played at once, told here
+            AssignmentKind::RoleOffset => {
+                let role = t.param;
+                let params = role_offset_params(&self.controller.source, role);
+                for (node, param) in params {
+                    if self.has_parameter(node, param) {
+                        let info = self.find_parameter(node, param)?;
+                        let base = self.controller.role_bases.get(&(role, node, param)).copied().unwrap_or(0.5);
+                        let norm = (base + (value - 0.5)).clamp(0.0, 1.0);
+                        self.set_parameter(node, param, info.minimum + norm * (info.maximum - info.minimum))?;
+                    }
+                }
+                if (value - 0.5).abs() < 1e-9
+                    && self.controller.role_offsets.get(&role).is_none_or(|&cur| (cur - 0.5).abs() < 1e-9)
+                {
+                    self.controller.role_bases.retain(|&(r, _, _), _| r != role);
+                }
+            }
             AssignmentKind::None | AssignmentKind::Panic => {} // a panic was played at once
         }
         Ok(())
@@ -2205,6 +2265,14 @@ impl Session {
             }
         }
         c.values = values;
+        // A scene switch resets the role-offset state: the scene changes parameter values.
+        if c.scene != self.scenes.selected {
+            c.role_offsets.clear();
+            c.role_bases.clear();
+        }
+        for (&role, &v) in &c.role_offsets {
+            c.values.insert(kind_key(AssignmentKind::RoleOffset, 0, role, 0), v);
+        }
         let mut macros = self.controls.list.clone();
         for m in &mut macros {
             if c.unapplied.contains(&kind_key(AssignmentKind::Control, 0, 0, m.id)) {
@@ -2754,6 +2822,77 @@ mod tests {
         session.service_controllers();
         assert!(session.parts.iter().find(|p| p.id == 9).unwrap().mute, "zone offset shifts mute to part 9");
         assert!(!session.parts.iter().find(|p| p.id == 1).unwrap().mute, "part 1 unaffected");
+        Ok(())
+    }
+
+    /// RoleOffset knobs use persistent base values and survive clamping (#979).
+    #[test]
+    #[allow(clippy::indexing_slicing)]
+    fn role_offset_uses_base_values_and_survives_clamping() -> Result<(), String> {
+        use super::super::assignments::{AssignableNode, AssignableParam};
+        use crate::session::PartInput;
+        let mut session = Session::new(48_000.0, 128)?;
+        session.add_part("Synth A", PartInput::default(), None)?;
+        session.add_part("Synth B", PartInput::default(), None)?;
+        session.commit()?;
+        // Inject fake nodes with a "cutoff" role (role 1) into the controller's source.
+        let node_a = AssignableNode::test(100, "Synth A", true, vec![AssignableParam::test(10, "cutoff")]);
+        let node_b = AssignableNode::test(200, "Synth B", true, vec![AssignableParam::test(20, "cutoff")]);
+        {
+            let c = &mut session.controller;
+            c.source.parts = session.parts.clone();
+            c.source.parts[0].chain = vec![100];
+            c.source.parts[1].chain = vec![200];
+            c.source.nodes.insert(100, node_a);
+            c.source.nodes.insert(200, node_b);
+            let pk_a = kind_key(AssignmentKind::Parameter, 100, 10, 0);
+            let pk_b = kind_key(AssignmentKind::Parameter, 200, 20, 0);
+            c.values.insert(pk_a, 0.9);
+            c.values.insert(pk_b, 0.3);
+            c.ranges.insert(pk_a, Range { minimum: 0.0, maximum: 1.0, stepped: false, writable: false });
+            c.ranges.insert(pk_b, Range { minimum: 0.0, maximum: 1.0, stepped: false, writable: false });
+        }
+        let pk_a = kind_key(AssignmentKind::Parameter, 100, 10, 0);
+        let pk_b = kind_key(AssignmentKind::Parameter, 200, 20, 0);
+        let role_key = kind_key(AssignmentKind::RoleOffset, 0, 1, 0);
+        let role_target = Assignment { kind: AssignmentKind::RoleOffset, param: 1, ..Assignment::default() };
+        let reach = Reach { graph: &session.graph, shared: &session.shared, playing: false };
+
+        // (a) Move knob to 0.7: +0.2 offset. A's base 0.9 + 0.2 clamps at 1.0, B's 0.3 + 0.2 = 0.5.
+        session.controller.play(&reach, &|| {}, Action { control: String::new(), target: role_target, value: 0.7 })?;
+        let va = session.controller.values.get(&pk_a).copied().unwrap();
+        let vb = session.controller.values.get(&pk_b).copied().unwrap();
+        assert!((va - 1.0).abs() < 1e-9, "A clamped at 1.0: {va}");
+        assert!((vb - 0.5).abs() < 1e-9, "B at 0.5: {vb}");
+
+        // (b) Consecutive small move to 0.71 — must NOT double-apply.
+        session.controller.play(&reach, &|| {}, Action { control: String::new(), target: role_target, value: 0.71 })?;
+        let va = session.controller.values.get(&pk_a).copied().unwrap();
+        let vb = session.controller.values.get(&pk_b).copied().unwrap();
+        assert!((va - 1.0).abs() < 1e-9, "A still clamped: {va}");
+        assert!((vb - 0.51).abs() < 1e-9, "B at 0.51: {vb}");
+
+        // (c) Return to center: both parts restored to their exact original base values.
+        session.controller.play(&reach, &|| {}, Action { control: String::new(), target: role_target, value: 0.5 })?;
+        let va = session.controller.values.get(&pk_a).copied().unwrap();
+        let vb = session.controller.values.get(&pk_b).copied().unwrap();
+        assert!((va - 0.9).abs() < 1e-9, "A restored to base 0.9: {va}");
+        assert!((vb - 0.3).abs() < 1e-9, "B restored to base 0.3: {vb}");
+        assert_eq!(session.controller.values.get(&role_key).copied(), Some(0.5));
+        assert!(!session.controller.role_bases.is_empty(), "bases retained until apply_played runs");
+        // (d) Muted parts are untouched (run before service_controllers() replaces fake test nodes).
+        session.controller.values.insert(pk_a, 0.9);
+        session.controller.values.insert(pk_b, 0.3);
+        session.controller.role_bases.clear();
+        session.controller.source.parts[0].mute = true;
+        session.controller.play(&reach, &|| {}, Action { control: String::new(), target: role_target, value: 0.8 })?;
+        assert!((session.controller.values[&pk_a] - 0.9).abs() < 1e-9, "muted A unchanged");
+        assert!((session.controller.values[&pk_b] - 0.6).abs() < 1e-9, "unmuted B moved: {}", session.controller.values[&pk_b]);
+        // (e) Returning to center and servicing clears role_bases in apply_played.
+        session.controller.play(&reach, &|| {}, Action { control: String::new(), target: role_target, value: 0.5 })?;
+        assert!(!session.controller.role_bases.is_empty(), "bases retained until apply_played");
+        session.service_controllers();
+        assert!(session.controller.role_bases.is_empty(), "bases cleared after apply_played at center");
         Ok(())
     }
 }

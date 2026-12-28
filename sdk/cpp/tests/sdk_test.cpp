@@ -139,7 +139,7 @@ namespace
     {
         Plugin s;
         const auto* ui = static_cast<const oscairn_plugin_ui_t*>(s.p->get_extension(s.p, OSCAIRN_EXT_UI));
-        CHECK(ui && ui == s.p->get_extension(s.p, OSCAIRN_EXT_UI_DRAFT_3));
+        CHECK(ui && ui == s.p->get_extension(s.p, OSCAIRN_EXT_UI_DRAFT_4) && !s.p->get_extension(s.p, OSCAIRN_EXT_UI_DRAFT_3));
         oscairn_param_hint_t h{};
         CHECK(ui->param_hint(s.p, example::level, &h) && h.role == OSCAIRN_ROLE_LEVEL && h.priority == 1 && h.range_high == CLAP_INVALID_ID);
         CHECK(ui->param_hint(s.p, example::attack, &h) && h.view == example::envelopeView && h.field == OSCAIRN_FIELD_ATTACK);

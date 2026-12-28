@@ -201,8 +201,8 @@ namespace oscairn::sdk
         const Params& params;
         double param(clap_id id) const noexcept { return params.get(id); }
         const clap_event_transport_t* transport() const noexcept { return process->transport; }
-        uint32_t outputChannels(uint32_t port = 0) const noexcept { return port < process->audio_outputs_count ? process->audio_outputs[port].channel_count : 0; }
-        uint32_t inputChannels(uint32_t port = 0) const noexcept { return port < process->audio_inputs_count ? process->audio_inputs[port].channel_count : 0; }
+        uint32_t outputChannels(uint32_t port = 0) const noexcept { return (process && process->audio_outputs && port < process->audio_outputs_count) ? process->audio_outputs[port].channel_count : 0; }
+        uint32_t inputChannels(uint32_t port = 0) const noexcept { return (process && process->audio_inputs && port < process->audio_inputs_count) ? process->audio_inputs[port].channel_count : 0; }
         // A channel's samples for this stretch; nullptr when the host gave none.
         float* output(uint32_t port, uint32_t channel) const noexcept
         {
@@ -220,7 +220,7 @@ namespace oscairn::sdk
         bool send(clap_event_header_t& e, uint32_t at = 0) const noexcept
         {
             e.time = offset + std::min(at, frames);
-            return process->out_events && process->out_events->try_push(process->out_events, &e);
+            return process && process->out_events && process->out_events->try_push && process->out_events->try_push(process->out_events, &e);
         }
         // The NOTE_END for a note the plugin finished (a host frees its address with it).
         bool noteEnd(int32_t noteId, int16_t port, int16_t channel, int16_t key, uint32_t at = 0) const noexcept
@@ -421,17 +421,20 @@ namespace oscairn::sdk
             plugin.desc = &P::descriptor;
             plugin.plugin_data = this;
             plugin.init = [](const clap_plugin_t*) { return true; };
-            plugin.destroy = [](const clap_plugin_t* c) { delete &of(c); };
+            plugin.destroy = [](const clap_plugin_t* c) { delete maybe(c); };
             plugin.activate = activate;
             plugin.deactivate = [](const clap_plugin_t* c) {
-                auto& s = of(c); s.active = false;
-                if constexpr(requires { s.p.deactivate(); }) { Hold h(s); s.p.deactivate(); }
+                auto* s = maybe(c);
+                if(!s) return;
+                s->active = false;
+                if constexpr(requires { s->p.deactivate(); }) { Hold h(*s); s->p.deactivate(); }
             };
             plugin.start_processing = [](const clap_plugin_t*) { return true; };
             plugin.stop_processing = [](const clap_plugin_t*) {};
             plugin.reset = [](const clap_plugin_t* c) {
-                auto& s = of(c);
-                if constexpr(requires { s.p.reset(); }) { Hold h(s); s.p.reset(); }
+                auto* s = maybe(c);
+                if(!s) return;
+                if constexpr(requires { s->p.reset(); }) { Hold h(*s); s->p.reset(); }
             };
             plugin.process = process;
             plugin.get_extension = extension;
@@ -439,6 +442,7 @@ namespace oscairn::sdk
         }
 
         static Instance& of(const clap_plugin_t* c) { return *static_cast<Instance*>(c->plugin_data); }
+        static Instance* maybe(const clap_plugin_t* c) noexcept { return c ? static_cast<Instance*>(c->plugin_data) : nullptr; }
 
         // The main thread's hold on the plugin object: waits for a block in progress to end.
         struct Hold
@@ -453,7 +457,9 @@ namespace oscairn::sdk
 
         static bool activate(const clap_plugin_t* c, double rate, uint32_t, uint32_t maxFrames)
         {
-            auto& s = of(c);
+            auto* sp = maybe(c);
+            if(!sp) return false;
+            auto& s = *sp;
             if(!std::isfinite(rate) || rate < 1 || rate > 768000) return false;
             try
             {
@@ -477,6 +483,7 @@ namespace oscairn::sdk
 
         static void silence(const clap_process_t* pr)
         {
+            if(!pr || !pr->audio_outputs) return;
             for(uint32_t o = 0; o < pr->audio_outputs_count; ++o)
                 for(uint32_t ch = 0; pr->audio_outputs[o].data32 && ch < pr->audio_outputs[o].channel_count; ++ch)
                     if(float* d = pr->audio_outputs[o].data32[ch]) std::fill(d, d + pr->frames_count, 0.0f);
@@ -484,13 +491,14 @@ namespace oscairn::sdk
 
         static clap_process_status process(const clap_plugin_t* c, const clap_process_t* pr)
         {
-            auto& s = of(c);
-            if(!pr) return CLAP_PROCESS_ERROR;
+            auto* sp = maybe(c);
+            if(!sp || !pr) return CLAP_PROCESS_ERROR;
+            auto& s = *sp;
             if(!s.tryHold()) { silence(pr); return CLAP_PROCESS_CONTINUE; }
             if constexpr(detail::HasVoices<P>) s.p.voices.enforce();
             if constexpr(detail::audioInputs<P>() == 0) silence(pr); // an instrument's outputs start silent; an effect writes each sample
             const uint32_t frames = pr->frames_count;
-            const uint32_t n = pr->in_events ? pr->in_events->size(pr->in_events) : 0;
+            const uint32_t n = (pr->in_events && pr->in_events->size && pr->in_events->get) ? pr->in_events->size(pr->in_events) : 0;
             uint32_t at = 0;
             auto renderTo = [&](uint32_t end) {
                 if(end <= at) return;
@@ -515,7 +523,8 @@ namespace oscairn::sdk
             if constexpr(requires { { s.p.status(false) } -> std::convertible_to<clap_process_status>; })
             {
                 bool silent = true;
-                for(uint32_t p = 0; p < pr->audio_inputs_count && silent; ++p) silent = pr->audio_inputs[p].constant_mask == ~uint64_t(0);
+                if(pr->audio_inputs)
+                    for(uint32_t p = 0; p < pr->audio_inputs_count && silent; ++p) silent = pr->audio_inputs[p].constant_mask == ~uint64_t(0);
                 status = s.p.status(silent && n == 0);
             }
             s.release();
@@ -538,35 +547,41 @@ namespace oscairn::sdk
         }
         static bool paramsValue(const clap_plugin_t* c, clap_id id, double* v)
         {
-            const int i = of(c).params.index(id);
+            auto* s = maybe(c);
+            const int i = s ? s->params.index(id) : -1;
             if(i < 0 || !v) return false;
-            *v = of(c).params.at(size_t(i)); return true;
+            *v = s->params.at(size_t(i)); return true;
         }
         static bool paramsToText(const clap_plugin_t* c, clap_id id, double v, char* out, uint32_t size)
         {
-            const int i = of(c).params.index(id);
+            auto* s = maybe(c);
+            const int i = s ? s->params.index(id) : -1;
             if(i < 0 || !out || !size || !std::isfinite(v)) return false;
             try { std::snprintf(out, size, "%s", P::params[i].text(v).c_str()); return true; }
             catch(...) { return false; }
         }
         static bool paramsFromText(const clap_plugin_t* c, clap_id id, const char* text, double* v)
         {
-            const int i = of(c).params.index(id);
+            auto* s = maybe(c);
+            const int i = s ? s->params.index(id) : -1;
             if(i < 0 || !v) return false;
             try { return P::params[i].parse(text, *v); }
             catch(...) { return false; }
         }
         static void paramsFlush(const clap_plugin_t* c, const clap_input_events_t* in, const clap_output_events_t*)
         {
-            for(uint32_t i = 0; in && i < in->size(in); ++i) of(c).apply(in->get(in, i));
+            auto* s = maybe(c);
+            if(!s || !in || !in->size || !in->get) return;
+            for(uint32_t i = 0; i < in->size(in); ++i) s->apply(in->get(in, i));
         }
         static constexpr clap_plugin_params_t paramsExt{paramsCount, paramsInfo, paramsValue, paramsToText, paramsFromText, paramsFlush};
 
         // clap.state
         static bool stateSave(const clap_plugin_t* c, const clap_ostream_t* stream)
         {
-            auto& s = of(c);
-            if(!stream || !stream->write) return false;
+            auto* sp = maybe(c);
+            if(!sp || !stream || !stream->write) return false;
+            auto& s = *sp;
             try
             {
                 std::vector<uint8_t> body, bytes;
@@ -589,22 +604,22 @@ namespace oscairn::sdk
         template<class F>
         bool replace(F&& f)
         {
-            try
-            {
-                Hold h(*this);
-                std::array<double, count> before{};
-                for(size_t i = 0; i < count; ++i) before[i] = params.at(i);
-                params.reset();
-                if(f()) return true;
-                for(size_t i = 0; i < count; ++i) values[i].store(before[i], std::memory_order_relaxed);
-                return false;
-            }
-            catch(...) { return false; }
+            Hold h(*this);
+            std::array<double, count> before{};
+            for(size_t i = 0; i < count; ++i) before[i] = params.at(i);
+            params.reset();
+            bool ok = false;
+            try { ok = f(); }
+            catch(...) { ok = false; }
+            if(ok) return true;
+            for(size_t i = 0; i < count; ++i) values[i].store(before[i], std::memory_order_relaxed);
+            return false;
         }
         static bool stateLoad(const clap_plugin_t* c, const clap_istream_t* stream)
         {
-            auto& s = of(c);
-            if(!stream || !stream->read) return false;
+            auto* sp = maybe(c);
+            if(!sp || !stream || !stream->read) return false;
+            auto& s = *sp;
             try
             {
                 std::vector<uint8_t> bytes;
@@ -668,7 +683,8 @@ namespace oscairn::sdk
         // oscairn.ui: the hints and pages the table declares.
         static bool hint(const clap_plugin_t* c, clap_id id, oscairn_param_hint_t* out)
         {
-            const int i = of(c).params.index(id);
+            auto* s = maybe(c);
+            const int i = s ? s->params.index(id) : -1;
             if(i < 0 || !out || !P::params[i].hinted()) return false;
             *out = P::params[i].hint; return true;
         }
@@ -683,7 +699,8 @@ namespace oscairn::sdk
         }
         static bool paramTab(const clap_plugin_t* c, clap_id id, uint32_t* out)
         {
-            const int i = of(c).params.index(id);
+            auto* s = maybe(c);
+            const int i = s ? s->params.index(id) : -1;
             if(i < 0 || !out || !P::params[i].tabId) return false;
             *out = P::params[i].tabId; return true;
         }
@@ -693,7 +710,9 @@ namespace oscairn::sdk
         // clap.preset-load
         static bool presetLoad(const clap_plugin_t* c, uint32_t kind, const char* location, const char* key)
         {
-            auto& s = of(c);
+            auto* sp = maybe(c);
+            if(!sp) return false;
+            auto& s = *sp;
             bool ok = false;
             if constexpr(detail::LoadsPresets<P>)
                 ok = (kind == CLAP_PRESET_DISCOVERY_LOCATION_PLUGIN || location) && s.replace([&] { return s.p.loadPreset(kind, location, key, s.params); });
@@ -710,20 +729,26 @@ namespace oscairn::sdk
         static bool honorsVolume(const clap_plugin_t*) { return false; }
         static void setLimits(const clap_plugin_t* c, uint32_t limit, const oscairn_voice_budget_context_t* list, uint32_t n)
         {
-            auto& s = of(c);
+            auto* sp = maybe(c);
+            if(!sp) return;
+            auto& s = *sp;
             if constexpr(detail::HasVoices<P>) if(s.tryHold()) { s.p.voices.limits.set(limit, list, n); s.release(); }
         }
         static uint32_t activeVoices(const clap_plugin_t* c, double* cost)
         {
-            auto& s = of(c);
             if(cost) *cost = 0;
+            auto* sp = maybe(c);
+            if(!sp) return 0;
+            auto& s = *sp;
             uint32_t n = 0;
             if constexpr(detail::HasVoices<P>) if(s.tryHold()) { for(const auto& v : s.p.voices.slots) n += v.active; s.release(); }
             return n;
         }
         static uint32_t notes(const clap_plugin_t* c, oscairn_voice_budget_note_t* out, uint32_t capacity)
         {
-            auto& s = of(c);
+            auto* sp = maybe(c);
+            if(!sp) return 0;
+            auto& s = *sp;
             uint32_t n = 0;
             if constexpr(detail::HasVoices<P>)
                 if(s.tryHold())
@@ -737,7 +762,9 @@ namespace oscairn::sdk
         }
         static uint32_t importance(const clap_plugin_t* c, oscairn_voice_budget_importance_t* out, uint32_t capacity)
         {
-            auto& s = of(c);
+            auto* sp = maybe(c);
+            if(!sp) return 0;
+            auto& s = *sp;
             uint32_t n = 0;
             if constexpr(detail::HasVoices<P>)
                 if(s.tryHold())
@@ -759,8 +786,8 @@ namespace oscairn::sdk
             if(is(CLAP_EXT_STATE)) return &stateExt;
             if(is(CLAP_EXT_AUDIO_PORTS)) return &audioExt;
             if(is(CLAP_EXT_NOTE_PORTS) && detail::noteInput<P>()) return &noteExt;
-            // A draft 6 table is a draft 5 one with members after its last (ui.h); draft 3 and 4 hosts read the hint only.
-            if(is(OSCAIRN_EXT_UI) || is(OSCAIRN_EXT_UI_DRAFT_5) || is(OSCAIRN_EXT_UI_DRAFT_4) || is(OSCAIRN_EXT_UI_DRAFT_3)) return &uiExt;
+            // Draft 3's hint struct is 12 bytes shorter than draft 4/5/6 (ui.h): only serve draft 4+.
+            if(is(OSCAIRN_EXT_UI) || is(OSCAIRN_EXT_UI_DRAFT_5) || is(OSCAIRN_EXT_UI_DRAFT_4)) return &uiExt;
             if constexpr(detail::LoadsPresets<P>) if(is(CLAP_EXT_PRESET_LOAD) || is(CLAP_EXT_PRESET_LOAD_COMPAT)) return &presetExt;
             if constexpr(detail::HasVoices<P>) if(is(OSCAIRN_EXT_VOICE_BUDGET_DRAFT_2) || is(OSCAIRN_EXT_VOICE_BUDGET)) return &voiceExt;
             return nullptr;

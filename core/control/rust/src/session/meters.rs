@@ -9,6 +9,7 @@ use std::sync::{Mutex, PoisonError};
 pub struct MeterShared {
     pub meters: Mutex<BTreeMap<u32, Vec<f64>>>,
     pub wire_meters: Mutex<BTreeMap<u32, Vec<f64>>>,
+    pub master: Mutex<Vec<f64>>,
 }
 pub struct PartMeter {
     pub part: u32,
@@ -20,6 +21,11 @@ pub struct PartMeter {
 
 pub struct WireMeter {
     pub wire: u32,
+    pub peak: f64,
+    pub channels: Vec<f64>,
+}
+
+pub struct MasterMeter {
     pub peak: f64,
     pub channels: Vec<f64>,
 }
@@ -135,6 +141,14 @@ impl Session {
         }
         *meters = parts;
         *wire_meters = wires;
+        let raw = self.graph.take_output_peaks();
+        let n = self.graph.output_channels().min(16) as usize;
+        let mut master_channels: Vec<f64> = raw[..n].iter().map(|&p| f64::from(p)).collect();
+        let mut master_lock = self.shared.meter_state.master.lock().unwrap_or_else(PoisonError::into_inner);
+        for (bar, was) in master_channels.iter_mut().zip(master_lock.iter()) {
+            *bar = max(*bar, was * 0.99);
+        }
+        *master_lock = master_channels;
     }
 
     /// Session::partMeters: the held part peaks, with the note costs of all the part's plugins.
@@ -162,5 +176,38 @@ impl Session {
     pub fn wire_meters(&self) -> Vec<WireMeter> {
         let meters = self.shared.meter_state.wire_meters.lock().unwrap_or_else(PoisonError::into_inner);
         meters.iter().map(|(&wire, channels)| WireMeter { wire, peak: meter_peak(channels), channels: channels.clone() }).collect()
+    }
+
+    /// The master output's held peaks, if any output channels are configured.
+    pub fn master_meter(&self) -> Option<MasterMeter> {
+        let channels = self.shared.meter_state.master.lock().unwrap_or_else(PoisonError::into_inner);
+        if channels.is_empty() { return None; }
+        Some(MasterMeter { peak: meter_peak(&channels), channels: channels.clone() })
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn master_meter_reports_channels_peak_and_decays() {
+        let mut session = Session::new(48000.0, 128).unwrap();
+        // No output peaks yet: master_meter is None.
+        assert!(session.master_meter().is_none());
+        // Populate the shared state as if a meter tick had run with signal.
+        *session.shared.meter_state.master.lock().unwrap() = vec![0.5, 0.3];
+        let m = session.master_meter().unwrap();
+        assert_eq!(m.channels, vec![0.5, 0.3]);
+        assert_eq!(m.peak, 0.5);
+        // A meter tick with no new graph peaks decays the held values (0.99×).
+        session.meter();
+        let m = session.master_meter().unwrap();
+        assert!((m.channels[0] - 0.495).abs() < 1e-9, "decayed: {}", m.channels[0]);
+        assert!((m.channels[1] - 0.297).abs() < 1e-9, "decayed: {}", m.channels[1]);
+        // Cleared shared state: None again.
+        *session.shared.meter_state.master.lock().unwrap() = vec![];
+        assert!(session.master_meter().is_none());
     }
 }

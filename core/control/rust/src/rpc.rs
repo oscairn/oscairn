@@ -2162,13 +2162,20 @@ fn meters(session: &Session, method: &str) -> String {
             let channels = m.channels.iter().map(|v| encode(*v)).collect::<Vec<_>>().join(",");
             out.push(format!(r#"{{"part":{},"peak":{},"channels":[{}],"stolen":{},"hardChokes":{}}}"#, m.part, encode(m.peak), channels, m.stolen, m.hard_chokes));
         }
+        let master = if let Some(m) = session.master_meter() {
+            let channels = m.channels.iter().map(|v| encode(*v)).collect::<Vec<_>>().join(",");
+            format!(r#","master":{{"peak":{},"channels":[{}]}}"#, encode(m.peak), channels)
+        } else {
+            String::new()
+        };
+        format!(r#"{{"meters":[{}]{}}}"#, out.join(","), master)
     } else {
         for m in session.wire_meters() {
             let channels = m.channels.iter().map(|v| encode(*v)).collect::<Vec<_>>().join(",");
             out.push(format!(r#"{{"wire":{},"peak":{},"channels":[{}]}}"#, m.wire, encode(m.peak), channels));
         }
+        format!(r#"{{"meters":[{}]}}"#, out.join(","))
     }
-    format!(r#"{{"meters":[{}]}}"#, out.join(","))
 }
 
 /// wires.connect, wires.disconnect, wires.mix and wires.zones; the Session's refusals answer -32003.

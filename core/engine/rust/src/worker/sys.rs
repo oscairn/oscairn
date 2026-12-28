@@ -43,7 +43,7 @@ struct Msghdr {
     controllen: usize,
     flags: c_int,
 }
-#[cfg(target_os = "macos")]
+#[cfg(target_vendor = "apple")]
 #[repr(C)]
 struct Msghdr {
     name: *mut c_void,
@@ -57,7 +57,7 @@ struct Msghdr {
 // The control message for one descriptor: its header, then the descriptor (CMSG_SPACE(sizeof(int)), CMSG_DATA's offset).
 #[cfg(target_os = "linux")]
 const CMSG: (usize, usize, c_int) = (16, 24, 1);
-#[cfg(target_os = "macos")]
+#[cfg(target_vendor = "apple")]
 const CMSG: (usize, usize, c_int) = (12, 16, 0xffff);
 const CMSG_HEADER: usize = CMSG.0;
 const CMSG_SPACE: usize = CMSG.1;
@@ -65,21 +65,21 @@ const SOL_SOCKET: c_int = CMSG.2;
 const SCM_RIGHTS: c_int = 1;
 #[cfg(target_os = "linux")]
 const MSG_NOSIGNAL: c_int = 0x4000;
-#[cfg(target_os = "macos")]
+#[cfg(target_vendor = "apple")]
 const MSG_NOSIGNAL: c_int = 0; // SO_NOSIGPIPE is set on the socket, and SIGPIPE ignored
 #[cfg(target_os = "linux")]
 const MSG_DONTWAIT: c_int = 0x40;
-#[cfg(target_os = "macos")]
+#[cfg(target_vendor = "apple")]
 const MSG_DONTWAIT: c_int = 0x80;
 const EINTR: i32 = 4;
 const POLLOUT: i16 = 4;
 #[cfg(target_os = "linux")]
 const EAGAIN: i32 = 11;
-#[cfg(target_os = "macos")]
+#[cfg(target_vendor = "apple")]
 const EAGAIN: i32 = 35;
 #[cfg(target_os = "linux")]
 const CLOCKS: (c_int, c_int) = (1, 3); // libstdc++'s steady_clock: CLOCK_MONOTONIC; CLOCK_THREAD_CPUTIME_ID
-#[cfg(target_os = "macos")]
+#[cfg(target_vendor = "apple")]
 const CLOCKS: (c_int, c_int) = (4, 16); // libc++'s steady_clock: CLOCK_MONOTONIC_RAW; CLOCK_THREAD_CPUTIME_ID
 const CLOCK_STEADY: c_int = CLOCKS.0;
 const CLOCK_THREAD_CPUTIME_ID: c_int = CLOCKS.1;
@@ -89,7 +89,7 @@ pub const SIGFPE: c_int = 8;
 pub const SIGSEGV: c_int = 11;
 #[cfg(target_os = "linux")]
 pub const SIGBUS: c_int = 7;
-#[cfg(target_os = "macos")]
+#[cfg(target_vendor = "apple")]
 pub const SIGBUS: c_int = 10;
 const SIGPIPE: c_int = 13;
 const SIG_DFL: usize = 0;
@@ -117,7 +117,7 @@ extern "C" {
 }
 #[cfg(target_os = "linux")]
 type PollCount = std::ffi::c_ulong;
-#[cfg(target_os = "macos")]
+#[cfg(target_vendor = "apple")]
 type PollCount = u32;
 
 fn errno() -> i32 {
@@ -403,11 +403,11 @@ pub fn wake(word: &AtomicU32, _: Event) {
     // SAFETY: FUTEX_WAKE (shared) of every waiter on our word.
     unsafe { syscall(SYS_FUTEX, word.as_ptr(), 1 as c_int, c_int::MAX, std::ptr::null::<Timespec>(), std::ptr::null::<u32>(), 0 as c_int) };
 }
-#[cfg(target_os = "macos")]
+#[cfg(target_vendor = "apple")]
 const OS_SYNC_WAIT_ON_ADDRESS_SHARED: u32 = 1; // os/os_sync_wait_on_address.h
-#[cfg(target_os = "macos")]
+#[cfg(target_vendor = "apple")]
 const OS_CLOCK_MACH_ABSOLUTE_TIME: u32 = 32; // os/clock.h
-#[cfg(target_os = "macos")]
+#[cfg(target_vendor = "apple")]
 extern "C" {
     fn os_sync_wait_on_address_with_timeout(address: *mut c_void, value: u64, size: usize, flags: u32, clock: u32, timeout: u64) -> c_int;
     fn os_sync_wake_by_address_all(address: *mut c_void, size: usize, flags: u32) -> c_int;
@@ -415,39 +415,39 @@ extern "C" {
     fn mach_thread_self() -> u32;
     fn thread_policy_set(thread: u32, flavor: u32, policy: *const u32, count: u32) -> c_int;
 }
-#[cfg(target_os = "macos")]
+#[cfg(target_vendor = "apple")]
 pub fn timebase() -> (u64, u64) {
     let mut base = [0u32; 2];
     // SAFETY: our two words.
     unsafe { mach_timebase_info(&mut base) };
     (u64::from(base[0]), u64::from(base[1].max(1)))
 }
-#[cfg(target_os = "macos")]
+#[cfg(target_vendor = "apple")]
 const MACOS_WAIT_SLICE_NS: u64 = 200_000; // RFC 0045's default 200 us spin quantum
-#[cfg(target_os = "macos")]
+#[cfg(target_vendor = "apple")]
 const MACOS_LONG_WAIT_NS: u64 = 50_000_000; // replay.rs:522's existing 50 ms control-wait quantum
-#[cfg(target_os = "macos")]
+#[cfg(target_vendor = "apple")]
 fn wait_on_bounded(word: &AtomicU32, value: u32, ns: u64, bound: u64) {
     wait_on_with(ns, bound, |timeout| {
         // SAFETY: a shared wait on our word (OS_SYNC_WAIT_ON_ADDRESS_SHARED, OS_CLOCK_MACH_ABSOLUTE_TIME).
         unsafe { os_sync_wait_on_address_with_timeout(word.as_ptr().cast(), u64::from(value), std::mem::size_of::<u32>(), OS_SYNC_WAIT_ON_ADDRESS_SHARED, OS_CLOCK_MACH_ABSOLUTE_TIME, timeout) };
     });
 }
-#[cfg(target_os = "macos")]
+#[cfg(target_vendor = "apple")]
 fn wait_on(word: &AtomicU32, value: u32, ns: u64) {
     wait_on_bounded(word, value, ns, MACOS_LONG_WAIT_NS);
 }
-#[cfg(target_os = "macos")]
+#[cfg(target_vendor = "apple")]
 fn wait_on_realtime(word: &AtomicU32, value: u32, ns: u64) {
     wait_on_bounded(word, value, ns, MACOS_WAIT_SLICE_NS);
 }
-#[cfg(target_os = "macos")]
+#[cfg(target_vendor = "apple")]
 fn wait_on_with(ns: u64, bound: u64, wait: impl FnOnce(u64)) {
     // Both bounds make the Mach-absolute kernel wait sleep-aware: the continuous user clock advances during sleep,
     // and every wake returns to the user-space deadline check. The long bound avoids a syscall storm on idle sleeps.
     wait(ns.clamp(1, bound));
 }
-#[cfg(target_os = "macos")]
+#[cfg(target_vendor = "apple")]
 pub fn wake(word: &AtomicU32, _: Event) {
     // SAFETY: a shared wake of every waiter on our word.
     unsafe { os_sync_wake_by_address_all(word.as_ptr().cast(), 4, 1) };
@@ -457,7 +457,7 @@ pub fn wake(word: &AtomicU32, _: Event) {
 /// (none given) and up.
 pub const ENGINE_AUDIO: i32 = -2;
 /// The audio thread's real-time scheduling, its period in microseconds (Worker.cpp's makeRealtime at workerAudio, 70).
-#[cfg(target_os = "macos")]
+#[cfg(target_vendor = "apple")]
 pub fn make_realtime(period_us: f64, _slot: i32) -> bool {
     let (numer, denom) = timebase();
     let ticks = |us: f64| (us * 1000.0 * denom as f64 / numer as f64) as u32;
@@ -675,14 +675,14 @@ pub fn end_with_engine(socket: Socket) {
     });
 }
 /// Waits for the end of the connection, never for a message on it.
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(target_vendor = "apple"))]
 fn engine_ended(socket: Socket) {
     let mut p = PollFd { fd: socket, events: 0, revents: 0 };
     // SAFETY: one pollfd, ours.
     while unsafe { poll(&mut p, 1, -1) } <= 0 {}
 }
 /// Waits for the end of the process that started this one: poll there tells of a closed connection only along with messages.
-#[cfg(target_os = "macos")]
+#[cfg(target_vendor = "apple")]
 fn engine_ended(_: Socket) {
     #[repr(C)]
     struct Kevent {
@@ -892,7 +892,7 @@ mod tests {
         f.set_len(bytes).unwrap();
         f
     }
-    #[cfg(target_os = "macos")]
+    #[cfg(target_vendor = "apple")]
     #[test]
     fn sleep_and_a_delayed_wake_do_not_extend_the_deadline() {
         use std::cell::Cell;
@@ -921,7 +921,7 @@ mod tests {
         assert_eq!(calls.get(), 1);
         assert!(continuous.get() <= 10_000_000_000 + super::MACOS_WAIT_SLICE_NS as i64 + 1_000_000);
     }
-    #[cfg(target_os = "macos")]
+    #[cfg(target_vendor = "apple")]
     #[test]
     fn wait_slice_handles_zero_and_large_timeouts() {
         let (slice, long) = (super::MACOS_WAIT_SLICE_NS, super::MACOS_LONG_WAIT_NS);

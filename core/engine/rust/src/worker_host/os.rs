@@ -13,19 +13,19 @@ use std::sync::Mutex;
 pub type Pid = c_int;
 pub const SIGKILL: c_int = 9;
 const WNOHANG: c_int = 1;
-#[cfg(target_os = "macos")]
+#[cfg(target_vendor = "apple")]
 const WEXITED_NOWAIT: c_int = 0x04 | 0x20;
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(target_vendor = "apple"))]
 const WEXITED_NOWAIT: c_int = 0x04 | 0x0100_0000;
 const SPAWN_SETPGROUP: i16 = 2; // POSIX_SPAWN_SETPGROUP
 
-#[cfg(target_os = "macos")]
+#[cfg(target_vendor = "apple")]
 const O_FLAGS: (c_int, c_int) = (0x200, 0x800); // O_CREAT, O_EXCL
 #[cfg(not(target_os = "linux"))]
 const O_RDWR: c_int = 2;
 #[cfg(target_os = "linux")]
 const SOCKET_OPTIONS: (c_int, c_int, c_int) = (1, 20, 21); // SOL_SOCKET, SO_RCVTIMEO, SO_SNDTIMEO
-#[cfg(target_os = "macos")]
+#[cfg(target_vendor = "apple")]
 const SOCKET_OPTIONS: (c_int, c_int, c_int) = (0xffff, 0x1006, 0x1005);
 
 extern "C" {
@@ -59,7 +59,7 @@ extern "C" {
     fn kill(pid: Pid, signal: c_int) -> c_int;
     fn getpid() -> Pid;
 }
-#[cfg(target_os = "macos")]
+#[cfg(target_vendor = "apple")]
 extern "C" {
     static environ: *const *const c_char;
     fn posix_spawn_file_actions_addinherit_np(actions: *mut c_void, fd: c_int) -> c_int;
@@ -131,7 +131,7 @@ pub fn spawn(program: &str, limit: &str, slot: &str, user: u32, folder: &std::pa
         }
         for fd in pair {
             fcntl(fd, 2, 1 as c_int);
-            #[cfg(target_os = "macos")]
+            #[cfg(target_vendor = "apple")]
             {
                 let one: c_int = 1;
                 setsockopt(fd, 0xffff, 0x1022, (&one as *const c_int).cast(), 4);
@@ -153,9 +153,9 @@ pub fn spawn(program: &str, limit: &str, slot: &str, user: u32, folder: &std::pa
         }
         posix_spawn_file_actions_adddup2(a, pair[1], 3);
         posix_spawnattr_init(t);
-        #[cfg(not(target_os = "macos"))]
+        #[cfg(not(target_vendor = "apple"))]
         posix_spawnattr_setflags(t, SPAWN_SETPGROUP); // group 0, the default: one of its own
-        #[cfg(target_os = "macos")]
+        #[cfg(target_vendor = "apple")]
         {
             for std in 0..3 {
                 posix_spawn_file_actions_addinherit_np(a, std);
@@ -376,7 +376,7 @@ pub fn resident_file_bytes(status: &str) -> u64 {
 /// A worker's memory (macOS: its physical footprint, compressed pages included, clean code not; Linux: own_bytes) and CPU
 /// time in seconds; zero memory when it cannot be read.
 pub fn usage(pid: Pid, start_file: u64) -> (u64, f64) {
-    #[cfg(target_os = "macos")]
+    #[cfg(target_vendor = "apple")]
     {
         let _ = start_file;
         extern "C" {
@@ -464,7 +464,7 @@ mod tests {
     /// A worker stopped (a debugger, a busy machine's test) and let go on has not ended: it is not reaped, nor killed for it.
     #[test]
     fn a_stopped_worker_is_not_taken_for_an_ended_one() {
-        const STOP_CONT: (c_int, c_int) = if cfg!(target_os = "macos") { (17, 19) } else { (19, 18) };
+        const STOP_CONT: (c_int, c_int) = if cfg!(target_vendor = "apple") { (17, 19) } else { (19, 18) };
         let (socket, pid, _full) = spawn("/bin/cat", "/dev/zero", "/dev/null", 0, std::path::Path::new("/"), true).unwrap(); // waits, its pipe full
         for signal in [STOP_CONT.0, STOP_CONT.1] {
             assert!(kill_process(pid, signal));

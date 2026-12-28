@@ -21,7 +21,7 @@ struct Counts {
     switches: f64,
     user: f64,
 }
-#[cfg(target_os = "macos")]
+#[cfg(target_vendor = "apple")]
 fn counts() -> Counts {
     extern "C" {
         static mach_task_self_: u32;

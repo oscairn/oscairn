@@ -17,7 +17,7 @@ const MIXING_RESERVE: f64 = 0.15;
 
 /// This process's CPU time, every thread's, in nanoseconds.
 pub fn process_cpu_ns() -> i64 {
-    sys::clock(if cfg!(target_os = "macos") { 12 } else { 2 }) // CLOCK_PROCESS_CPUTIME_ID
+    sys::clock(if cfg!(target_vendor = "apple") { 12 } else { 2 }) // CLOCK_PROCESS_CPUTIME_ID
 }
 pub fn period(rate: f64, frames: u32) -> Duration {
     Duration::from_secs_f64(f64::from(frames) / rate)
@@ -85,7 +85,7 @@ pub fn missed(graph: &Graph, nodes: impl IntoIterator<Item = u32>) -> u64 {
 
 /// residentBytes: a process's resident memory, file pages included; 0 when it cannot be read.
 pub fn resident_bytes(pid: c_int) -> u64 {
-    #[cfg(target_os = "macos")]
+    #[cfg(target_vendor = "apple")]
     {
         extern "C" {
             fn proc_pidinfo(pid: c_int, flavor: c_int, arg: u64, buffer: *mut [u64; 12], size: c_int) -> c_int;

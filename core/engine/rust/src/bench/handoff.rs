@@ -28,7 +28,7 @@ extern "C" {
     fn _exit(status: c_int) -> !;
     fn mmap(at: *mut c_void, bytes: usize, protection: c_int, flags: c_int, fd: c_int, offset: i64) -> *mut c_void;
 }
-const MAP_ANONYMOUS: c_int = if cfg!(target_os = "macos") { 0x1000 } else { 0x20 };
+const MAP_ANONYMOUS: c_int = if cfg!(target_vendor = "apple") { 0x1000 } else { 0x20 };
 
 #[repr(align(64))]
 struct Line<T>(T);

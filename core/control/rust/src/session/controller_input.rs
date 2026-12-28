@@ -1421,9 +1421,6 @@ impl ControllerInput {
                     self.unapplied.insert(pk);
                     self.send(reach.graph, pk, false);
                 }
-                if (v - 0.5).abs() < 1e-9 {
-                    self.role_bases.retain(|&(r, _, _), _| r != role);
-                }
             }
             AssignmentKind::None => {}
         }
@@ -2004,6 +2001,11 @@ impl Session {
                         let norm = (base + (value - 0.5)).clamp(0.0, 1.0);
                         self.set_parameter(node, param, info.minimum + norm * (info.maximum - info.minimum))?;
                     }
+                }
+                if (value - 0.5).abs() < 1e-9
+                    && self.controller.role_offsets.get(&role).is_none_or(|&cur| (cur - 0.5).abs() < 1e-9)
+                {
+                    self.controller.role_bases.retain(|&(r, _, _), _| r != role);
                 }
             }
             AssignmentKind::None | AssignmentKind::Panic => {} // a panic was played at once
@@ -2825,6 +2827,7 @@ mod tests {
 
     /// RoleOffset knobs use persistent base values and survive clamping (#979).
     #[test]
+    #[allow(clippy::indexing_slicing)]
     fn role_offset_uses_base_values_and_survives_clamping() -> Result<(), String> {
         use super::super::assignments::{AssignableNode, AssignableParam};
         use crate::session::PartInput;
@@ -2876,15 +2879,20 @@ mod tests {
         assert!((va - 0.9).abs() < 1e-9, "A restored to base 0.9: {va}");
         assert!((vb - 0.3).abs() < 1e-9, "B restored to base 0.3: {vb}");
         assert_eq!(session.controller.values.get(&role_key).copied(), Some(0.5));
-        assert!(session.controller.role_bases.is_empty(), "bases cleared at center");
-
-        // (d) Muted parts are untouched.
+        assert!(!session.controller.role_bases.is_empty(), "bases retained until apply_played runs");
+        // (d) Muted parts are untouched (run before service_controllers() replaces fake test nodes).
         session.controller.values.insert(pk_a, 0.9);
         session.controller.values.insert(pk_b, 0.3);
+        session.controller.role_bases.clear();
         session.controller.source.parts[0].mute = true;
         session.controller.play(&reach, &|| {}, Action { control: String::new(), target: role_target, value: 0.8 })?;
         assert!((session.controller.values[&pk_a] - 0.9).abs() < 1e-9, "muted A unchanged");
         assert!((session.controller.values[&pk_b] - 0.6).abs() < 1e-9, "unmuted B moved: {}", session.controller.values[&pk_b]);
+        // (e) Returning to center and servicing clears role_bases in apply_played.
+        session.controller.play(&reach, &|| {}, Action { control: String::new(), target: role_target, value: 0.5 })?;
+        assert!(!session.controller.role_bases.is_empty(), "bases retained until apply_played");
+        session.service_controllers();
+        assert!(session.controller.role_bases.is_empty(), "bases cleared after apply_played at center");
         Ok(())
     }
 }

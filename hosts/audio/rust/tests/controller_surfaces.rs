@@ -85,6 +85,12 @@ impl Session for TestSession {
         part.mute = mute;
         Ok(())
     }
+    fn set_part_pan(&mut self, id: u32, pan: f64) -> Result<(), SessionError> {
+        let mut state = self.0.borrow_mut();
+        let part = state.graph.parts.iter_mut().find(|part| part.id == id).ok_or(SessionError)?;
+        part.pan = pan;
+        Ok(())
+    }
     fn select_scene(&mut self, scene: u32) -> Result<(), SessionError> {
         self.0.borrow_mut().graph.scene = scene;
         Ok(())

@@ -645,7 +645,17 @@ fn knob_bank_override(s: &AssignmentSource, part: u32, width: u32, order: &[&Par
         }
         KnobBank::Ctrl => {
             let mut b = blank("Ctrl", BankKind::Assign, width);
-            let Some(p) = part_of(s, part) else { return b };
+            let Some(p) = part_of(s, part) else {
+                // No part selected: Reverb/Chorus bus levels at slots 2-3.
+                b.layer = Layer::Convention;
+                let buses: Vec<&Part> = order.iter().copied().filter(|p| p.input.kind == InputKind::Bus).take(2).collect();
+                for (i, bus) in buses.iter().enumerate() {
+                    let slot = 2 + i;
+                    if slot >= width as usize { break; }
+                    b.set(slot, of(AssignmentKind::PartLevel, bus.id, format!("{} level", bus.name)));
+                }
+                return b;
+            };
             b.layer = Layer::Role;
             let nodes = nodes_of(s, p);
             // Attack, Release from instruments' roles.
@@ -1629,9 +1639,13 @@ mod tests {
         assert_eq!(r[5].target, Assignment { kind: AssignmentKind::Parameter, node: 1, param: 13, id: 0 }, "Mid Gain");
         assert_eq!(r[6].target, Assignment { kind: AssignmentKind::Parameter, node: 1, param: 14, id: 0 }, "High Gain");
         assert_eq!(r[7].target, Assignment { kind: AssignmentKind::Bypass, node: 2, param: 0, id: 0 }, "EQ bypass");
-        // No part selected: empty Ctrl bank.
+        // No part selected: Reverb/Chorus bus levels at slots 2-3, the rest blank.
         let r = resolve_controls(&s, &[group()], 0, &[0]);
-        assert!(r.iter().all(|c| c.target.kind == AssignmentKind::None), "Ctrl with no part is blank");
+        assert_eq!(r[0].target.kind, AssignmentKind::None, "Attack blank without part");
+        assert_eq!(r[1].target.kind, AssignmentKind::None, "Release blank without part");
+        assert_eq!(r[2].target, Assignment { kind: AssignmentKind::PartLevel, id: 3, ..Assignment::default() }, "Reverb bus level");
+        assert_eq!(r[3].target, Assignment { kind: AssignmentKind::PartLevel, id: 4, ..Assignment::default() }, "Chorus bus level");
+        assert!(r[4..].iter().all(|c| c.target.kind == AssignmentKind::None), "EQ slots blank without master EQ");
     }
 
     /// Faders shift to parts 9-16 in PanLevel mode with zone9to16.

@@ -61,6 +61,10 @@ pub struct Activity {
     pub unfit: AtomicU64,
     pub importance_mismatch: AtomicU64,
     pub held_off: AtomicU64,
+    // The note ports and keys (channel * 128 + key) it left the plan holding: its return releases each, for a plugin that
+    // ignores a wildcard choke (#959).
+    pub stranded_ports: AtomicU32,
+    pub stranded_keys: [AtomicU64; 32],
 }
 
 impl Default for Activity {
@@ -96,6 +100,8 @@ impl Default for Activity {
             unfit: AtomicU64::new(0),
             importance_mismatch: AtomicU64::new(0),
             held_off: AtomicU64::new(0),
+            stranded_ports: AtomicU32::new(0),
+            stranded_keys: std::array::from_fn(|_| AtomicU64::new(0)),
         }
     }
 }

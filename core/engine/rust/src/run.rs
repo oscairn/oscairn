@@ -286,6 +286,12 @@ fn recognize(h: &mut Harmony) {
     }
 }
 
+/// Step `s`'s Activity, or its contexts' where it has them (as `stranded` in Run::adopt reads them).
+fn activities(n: &Notes, s: usize) -> impl Iterator<Item = Shared<Activity>> + '_ {
+    let step = &n.steps[s];
+    step.activity.filter(|_| step.contexts.is_empty()).into_iter().chain(step.contexts.iter().map(|c| c.activity))
+}
+
 /// A routed event as a MIDI 1.0 channel message on `channel` (1..16; 0: its own): notes, pressure,
 /// and MIDI events' own bytes (graph.cpp's toMidi).
 fn to_midi(e: &Event, channel: u8) -> Option<Midi> {
@@ -480,6 +486,20 @@ impl Run {
             }
             if old.steps[o].sources.iter().any(|x| rs[x.route].live() != 0) {
                 stranded(old, o, true);
+                for x in &old.steps[o].sources {
+                    let r = &rs[x.route];
+                    for i in r.used.iter() {
+                        let n = r.slot(i);
+                        let c = if x.channel < 0 { n.channel } else { x.channel };
+                        if (0..16).contains(&c) && (0..128).contains(&n.key) && n.out < 32 {
+                            let k = c as usize * 128 + n.key as usize;
+                            for a in activities(old, o) {
+                                a.stranded_ports.fetch_or(1 << n.out, Relaxed);
+                                a.stranded_keys[k / 64].fetch_or(1 << (k % 64), Relaxed);
+                            }
+                        }
+                    }
+                }
             }
             let controls = old.steps[o].sources.iter().fold(0, |m, x| m | route::bent(rs, x.route, x.channel));
             if controls != 0 {
@@ -487,6 +507,13 @@ impl Run {
             }
         }
         for (s, step) in self.steps.iter_mut().enumerate() {
+            let (mut ports, mut keys) = (0, [0u64; 32]);
+            for a in activities(notes, s) {
+                ports |= a.stranded_ports.swap(0, Relaxed);
+                for (k, w) in keys.iter_mut().zip(&a.stranded_keys) {
+                    *k |= w.swap(0, Relaxed);
+                }
+            }
             if stranded(notes, s, false) {
                 if step.releases.len() == MAX_BLOCK_EVENTS {
                     step.release_overflow = true;
@@ -495,6 +522,13 @@ impl Run {
                 let mut choke = Event::note(false, -1, 0.0, 0, -1, -1);
                 choke.set_kind(NOTE_CHOKE);
                 step.releases.push(choke);
+                // And a note-off for each key it left holding, on each port it held any on: a plugin may ignore the wildcard.
+                for p in (0..32).filter(|p| ports >> p & 1 != 0) {
+                    for k in (0..16 * 128).filter(|&k| keys[k / 64] >> (k % 64) & 1 != 0) {
+                        let off = Event::note(false, (k % 128) as i16, 0.0, 0, (k / 128) as i16, p);
+                        step.release_overflow |= !push(&mut step.releases, &off, -1);
+                    }
+                }
             }
             let controls = bent(notes, s, 0);
             for (c, f) in (0..16).filter(|c| controls >> c & 1 != 0).flat_map(|c| (0..AT_REST.len()).map(move |f| (c, f))).filter(|(_, f)| controls >> (16 + f) & 1 != 0) {
@@ -1364,6 +1398,37 @@ mod tests {
         crate::tests::COUNTING.with(|c| c.set(false));
         assert_eq!(crate::tests::ALLOCATIONS.load(Relaxed), before);
         assert!(was.events.len() == MAX_POSITIONS && p.events.len() < MAX_POSITIONS);
+    }
+
+    // A plugin that leaves the plan holding notes and comes back after its route's ledger is gone gets a note-off for
+    // each key it held, as well as the wildcard choke, which a plugin may ignore (#959).
+    #[test]
+    fn a_stranded_plugin_returns_with_each_key_it_held_released() {
+        use crate::notes::{Source, Step};
+        use crate::route::{route, Context, NoteRoute};
+        let (act, other) = (Activity::default(), Activity::default());
+        let mut ledger = Box::new(NoteRoute::new(1, 1, 0));
+        let r = Route(NonNull::from(&mut *ledger));
+        let mut id = 1;
+        for key in [60, 64] {
+            let mut cx = Context { zones: None, source: UNTAGGED, draining: false, peers: &[], budget: None };
+            route(&mut Routes(()), r, &Event::note(true, key, 1.0, 0, 3, 0), &mut id, &mut |_| true, &mut cx);
+        }
+        let source = Source { route: r, zones: Zones::default(), peers: Vec::new(), channel: -1, draining: false, from: -1 };
+        let notes = |a: &Activity, sources| Notes::new(vec![Step::new(Some(Shared::new(a)), sources, Vec::new(), 0, false, false, Vec::new())], 1);
+        let (playing, elsewhere, back) = (notes(&act, vec![source]), notes(&other, Vec::new()), notes(&act, Vec::new()));
+        let run = |host| {
+            let step = StepIn { host, id: 0, harmony: -1, routes: vec![], lanes_in: true, budgeted: false, may_rest: false };
+            Run::new(NonNull::dangling(), NonNull::dangling(), vec![step], &[1], vec![], vec![], vec![], |_| 0)
+        };
+        let (mut first, mut second, mut third) = (run(1), run(2), run(1));
+        let (mut midi, mut count, drops) = ([NO_MIDI; 4], 0, AtomicU64::new(0));
+        second.adopt(&mut first, &mut Routes(()), &elsewhere, &playing, &mut midi, &mut count, &drops);
+        ledger.clear(); // the connection gone with its plan
+        third.adopt(&mut second, &mut Routes(()), &back, &elsewhere, &mut midi, &mut count, &drops);
+        let offs: Vec<_> = third.steps[0].releases.iter().filter(|e| e.kind() == NOTE_OFF).map(|e| e.address(NOTE_ID)).collect();
+        assert_eq!(offs, [(-1, 0, 3, 60), (-1, 0, 3, 64)]);
+        assert!(!act.stranded.load(Relaxed) && act.stranded_keys.iter().all(|w| w.load(Relaxed) == 0), "released once");
     }
 
     // A block that ended in a panic part-way: a worker's block still in flight is taken back, once (else its worker stays busy,

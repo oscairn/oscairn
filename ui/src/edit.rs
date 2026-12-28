@@ -295,6 +295,8 @@ pub struct Column {
     scroll: Cursor,
     /// The next `show` brings the chosen tile whole into view.
     follow: bool,
+    /// The standalone's one plugin (RFC 0048 step 11): no "+ Add", so nothing else joins it.
+    pub pinned: bool,
 }
 
 /// What a choice of the "+ Add" menu adds.
@@ -312,11 +314,18 @@ pub enum Add {
 }
 
 impl Column {
+    /// The part's tiles, without "+ Add" when pinned.
+    fn tiles_of(&self, graph: &Value) -> Vec<Tile> {
+        let mut tiles = tiles(graph, self.part);
+        tiles.retain(|t| !self.pinned || t.kind != Kind::Add);
+        tiles
+    }
+
     /// The part's column with the tile of `node` chosen (PART when none or not found).
     pub fn open(&mut self, part: u32, graph: &Value, node: Option<u64>) {
         self.part = part;
         self.last = 0;
-        self.tiles = tiles(graph, part);
+        self.tiles = self.tiles_of(graph);
         // Another part's levels are not this one's: the bars wait for its meters.
         self.peaks.clear();
         self.choose_node(node);
@@ -332,7 +341,7 @@ impl Column {
     /// Whether what "+ Add" added is there now and chosen.
     pub fn graph(&mut self, graph: &Value) -> bool {
         let (was, was_row) = (self.chosen().cloned(), self.chosen_row());
-        self.tiles = tiles(graph, self.part);
+        self.tiles = self.tiles_of(graph);
         let named = |t: &Tile, w: &Tile| t.kind == w.kind && t.name == w.name;
         self.at = was
             .and_then(|w| {

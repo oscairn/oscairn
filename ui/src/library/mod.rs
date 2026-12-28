@@ -296,6 +296,8 @@ pub struct Screen {
     items: Vec<Item>,
     /// A DAW's editor (#954): there is no Setlist to add to.
     pub embedded: bool,
+    /// The standalone's one plugin (RFC 0048 step 11): no Performance opened or imported, no part or Performance made.
+    pub pinned: bool,
     #[cfg(test)]
     pub row_builds: std::cell::Cell<usize>,
     total: u64,
@@ -413,6 +415,7 @@ impl Screen {
             sourcing: false,
             items: vec![],
             embedded: false,
+            pinned: false,
             #[cfg(test)]
             row_builds: Default::default(),
             total: 0,

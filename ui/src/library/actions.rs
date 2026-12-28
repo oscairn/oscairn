@@ -88,6 +88,7 @@ impl Screen {
         let Some(item) = self.items.iter().find(|i| i.id == id).cloned() else { return };
         let mut items = Vec::new();
         match item.kind.as_str() {
+            _ if self.pinned => {}
             "performance" => {
                 items.push(menu::Item::choice("Open", entry::OPEN));
                 if !self.embedded {
@@ -111,7 +112,7 @@ impl Screen {
         items.push(menu::Item::sub("Color", colors).enabled(writable));
         items.push(menu::Item::choice(if item.own() { "Duplicate" } else { "Copy into my own, to edit" }, entry::COPY).enabled(!item.read_only));
         items.push(menu::Item::choice("Export...", entry::EXPORT).enabled(!item.in_place));
-        if item.kind == "performance" {
+        if item.kind == "performance" && !self.pinned {
             items.push(menu::Item::choice("Import into the open Performance...", entry::IMPORT));
         }
         items.push(menu::Item::choice("Delete...", entry::DELETE).enabled(!item.in_place));

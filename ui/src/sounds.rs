@@ -31,6 +31,10 @@ pub enum Request {
     Libraries,
     /// Load, new part, audition, save, favorite: the answer says what happened.
     Do(&'static str),
+    /// Open a Sound file: `library.contents` of this file answered, its Sound to install next.
+    OpenFile(String),
+    /// Open a Sound file: `library.install` of the Sound with this id answered, to load it into the part next.
+    InstallSound(String),
 }
 
 pub type Out = (Request, &'static str, Value);
@@ -73,6 +77,8 @@ enum Row {
     SaveNew,
     /// Export this Sound, with its samples (true) or without.
     Export(bool),
+    /// Open a Sound file (RFC 0048): a one-Sound `.olib` chosen, installed and loaded into the part in one step.
+    OpenFile,
     /// A row of the file chooser.
     File(usize),
     Nothing,
@@ -92,7 +98,7 @@ enum Mode {
     TagMenu,
     TagColors,
     Hidden,
-    /// Where the exported Sound goes.
+    /// Where the exported Sound goes, or the Sound file to open.
     Files,
 }
 
@@ -149,10 +155,12 @@ pub struct Screen {
     /// The Sound being tried, while it is.
     auditioning: String,
     asking: Option<Asking>,
-    /// The file chooser while an export is placed, and whether the samples go.
-    files: Option<(Files, bool)>,
+    /// The file chooser while an export is placed, and whether the samples go (None: a Sound file is being opened).
+    files: Option<(Files, Option<bool>)>,
     /// The folder the chooser starts in (the last one used; tests set it).
     pub files_dir: Option<std::path::PathBuf>,
+    /// The standalone's one part (RFC 0048 step 11): no new part made from a Sound.
+    pub pinned: bool,
     pub out: Vec<Out>,
 }
 
@@ -181,6 +189,7 @@ impl Screen {
             asking: None,
             files: None,
             files_dir: None,
+            pinned: false,
             out: vec![],
         }
     }
@@ -326,6 +335,7 @@ impl Screen {
                     // No Sound yet: the part can be the first (the actions of a Sound, which carry the save, need one to open).
                     rows.push((Row::SaveNew, row("Save this part as the first Sound".into(), "name ›".into(), 2)));
                 }
+                rows.push((Row::OpenFile, row("Open a Sound file".into(), "file ›".into(), 2)));
                 rows.push((Row::Export(true), row("Export this Sound".into(), "file ›".into(), 2)));
                 rows.push((Row::Export(false), row("Export without samples".into(), "file ›".into(), 2)));
                 rows
@@ -395,7 +405,7 @@ impl Screen {
             Mode::Actions(i) => {
                 let from = self.part().is_some_and(|p| p["from"].is_object());
                 let favorite = self.items.get(i).is_some_and(|s| s["favorite"] == true);
-                vec![
+                let mut rows = vec![
                     (Row::Load, row("Load into this part".into(), String::new(), 2)),
                     (Row::NewPart, row("New part from it".into(), String::new(), 2)),
                     (Row::Audition, row("Audition in this part".into(), String::new(), 2)),
@@ -403,7 +413,9 @@ impl Screen {
                     (Row::Favorite, row(if favorite { "Remove from favorites" } else { "Add to favorites" }.into(), String::new(), 2)),
                     (Row::Save, row(if from { "Save this part over its Sound" } else { "Save this part as a Sound" }.into(), String::new(), 2)),
                     (Row::SaveNew, row("Save this part as a new Sound".into(), "name ›".into(), 2)),
-                ]
+                ];
+                rows.retain(|r| !self.pinned || r.0 != Row::NewPart);
+                rows
             }
         }
     }
@@ -413,7 +425,11 @@ impl Screen {
         let line = |t: String| InfoLine { head: false, text: t.into(), ..Default::default() };
         if let (Mode::Files, Some((f, samples))) = (self.mode, &self.files) {
             let mut lines = f.info();
-            lines.push(line(if *samples { "Its samples go with it" } else { "Without samples: the packages they come from are named, to fetch" }.into()));
+            lines.push(line(match samples {
+                Some(true) => "Its samples go with it",
+                Some(false) => "Without samples: the packages they come from are named, to fetch",
+                None => "The Sound goes into the Library and plays in this part",
+            }.into()));
             return lines;
         }
         let mut lines = vec![head("Sound of this part")];
@@ -498,6 +514,18 @@ impl Screen {
                     self.query();
                 }
             }
+            (Request::OpenFile(file), Ok(r)) => {
+                // The archive is outside input: its first Sound item, by an id the engine checks again on install.
+                let sound = r["items"].as_array().into_iter().flatten().find(|i| i["kind"] == "sound").and_then(|i| i["id"].as_str());
+                match sound {
+                    Some(id) => self.out.push((Request::InstallSound(id.to_string()), "library.install", json!({"file": file, "items": [id]}))),
+                    None => self.b.say("That file holds no Sound"),
+                }
+            }
+            (Request::InstallSound(id), Ok(_)) => {
+                self.out.push((Request::Do("load"), "parts.loadSound", json!({"part": self.id, "id": id})));
+                self.query(); // the new Sound is listed
+            }
             (Request::Do(what), Ok(r)) => {
                 let flagged = r["flagged"].as_array().map_or(0, Vec::len);
                 match (what, flagged) {
@@ -517,7 +545,7 @@ impl Screen {
                     _ => String::new(),
                 });
             }
-            (Request::Query | Request::Libraries | Request::Do(_), Err(e)) if e.code != 0 => {
+            (Request::Query | Request::Libraries | Request::Do(_) | Request::OpenFile(_) | Request::InstallSound(_), Err(e)) if e.code != 0 => {
                 self.b.say(&crate::client::refusal(&e));
                 self.show();
                 return true;
@@ -665,7 +693,13 @@ impl Screen {
                 let name = self.part().and_then(|p| p["from"]["name"].as_str().or(p["name"].as_str())).filter(|n| !n.is_empty()).unwrap_or("Sound").to_string();
                 let dir = self.files_dir.clone().unwrap_or_else(|| files::start_dir(false));
                 // The chooser's purpose is the Library's; this screen takes its answer itself.
-                self.files = Some((Files::new(dir, Want::Save, "olib", &name, files::After::Install, "Export this Sound"), samples));
+                self.files = Some((Files::new(dir, Want::Save, "olib", &name, files::After::Install, "Export this Sound"), Some(samples)));
+                self.mode = Mode::Files;
+                self.b.reset_cursor();
+            }
+            (Row::OpenFile, _) => {
+                let dir = self.files_dir.clone().unwrap_or_else(|| files::start_dir(false));
+                self.files = Some((Files::new(dir, Want::File, "olib", "", files::After::Install, "Open a Sound file"), None));
                 self.mode = Mode::Files;
                 self.b.reset_cursor();
             }
@@ -682,7 +716,12 @@ impl Screen {
                         self.files = None;
                         self.mode = Mode::List;
                         self.b.reset_cursor();
-                        self.out.push((Request::Do("exportSound"), "parts.exportSound", json!({"part": self.id, "file": path.display().to_string(), "samples": samples})));
+                        let file = path.display().to_string();
+                        self.out.push(match samples {
+                            Some(samples) => (Request::Do("exportSound"), "parts.exportSound", json!({"part": self.id, "file": file, "samples": samples})),
+                            // Its contents first: the Sound's id, to install that one item and load it.
+                            None => (Request::OpenFile(file.clone()), "library.contents", json!({"file": file})),
+                        });
                     }
                     Pressed::Moved => self.b.reset_cursor(),
                     Pressed::Named | Pressed::Nothing => {}
@@ -818,6 +857,7 @@ mod tests {
             asking: None,
             files: None,
             files_dir: None,
+            pinned: false,
             out: vec![],
         }
     }

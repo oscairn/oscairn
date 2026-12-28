@@ -101,11 +101,16 @@ Checked when built and tested; the sections below say how. The device shell's Wa
   - Built: `oscairn-ui --standalone PLUGIN [--standalone-id ID]` (and `oscairn-engine --standalone`): the engine opens a
     new Performance of one part, named after the plugin, playing it from its init Sound (`Session::new_standalone`), instead
     of the last Performance; the window is the DAW editor's embedded shell (Performance and Library only). Save, Save as
-    new, Open (a library Sound) and Export this Sound are the part's Sound screen's. Tests: `new_performance.rs`
-    (`a_standalone_plays_its_one_plugin_and_saves_and_opens_its_sounds`) and `engine-shell-standalone`. Left: pinning (Add
-    Part and other plugins are still offered), opening on the plugin's own page rather than Play, Open Sound from a file in
-    one step and from a Performance's parts, the audio and MIDI settings (no Settings app in the embedded shell), the
-    window not drawn by a test yet, and the packaged app with its license and source offer in the template.
+    new, Open (a library Sound), Open a Sound file (one step: `library.contents`, `library.install` of its Sound,
+    `parts.loadSound`) and Export this Sound are the part's Sound screen's. The shell opens on the plugin's own page (Part
+    Edit on the instrument) and is pinned to it: no "+ Add", "+ Part", "+ Bus" or new part from a Sound, and the Library
+    opens, imports and makes no Performance. Quick settings lead to Settings' Audio and MIDI controllers pages, its only
+    ones. Tests: `new_performance.rs` (`a_standalone_plays_its_one_plugin_and_saves_and_opens_its_sounds`),
+    `engine-shell-standalone`, and the UI's `a_standalone_opens_on_its_plugin_and_is_pinned_to_it`,
+    `a_standalone_has_its_audio_and_midi_settings`, `sound_open_from_a_file` and
+    `a_pinned_library_opens_and_makes_nothing_else`. Left: Open Sound from a Performance's parts, the Sound lists not
+    narrowed to the plugin's own Sounds (`library.query` has no plugin filter), the window not drawn by a test yet, and the
+    packaged app with its license and source offer in the template.
 - [ ] 11a. clap-wrapper standalone, the permissive one, later (#407)
   - Built: `sdk/cmake/standalone.cmake`'s `oscairn_add_standalone` (clap-wrapper 0.18.0's standalone with the plugin
     linked in), the license check that stops a configure carrying anything not permissive

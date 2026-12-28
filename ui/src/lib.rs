@@ -149,7 +149,8 @@ pub fn run() -> Result<(), slint::PlatformError> {
         std::process::exit(2)
     });
     // RFC 0048 step 11, the Oscairn-shell standalone: the engine opens one part playing that plugin, and this program is the
-    // DAW editor's thin shell around it (no Home, Setlist, Recorder or Settings), in one window.
+    // DAW editor's thin shell around it (no Home, Setlist or Recorder; Settings' Audio and MIDI pages alone), in one
+    // window, pinned to the plugin and opening on its page.
     let standalone = arg("--standalone").is_some();
     if standalone {
         standalone_profile(&mut profile);
@@ -268,7 +269,7 @@ pub fn run() -> Result<(), slint::PlatformError> {
 /// The standalone's apps: the Performance with its one part, its Sounds, and the Library to open and import them from.
 fn standalone_profile(profile: &mut Profile) {
     profile.apps = ["oscairn.performance", "oscairn.library"].map(String::from).to_vec();
-    profile.embedded = true;
+    (profile.embedded, profile.standalone) = (true, true);
 }
 
 /// `--no-window`: the desktop app's engine supervision alone, for the tests (hosts/standalone/tests/desktop_rust_ui.py).

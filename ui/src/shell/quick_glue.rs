@@ -56,6 +56,12 @@ impl App {
         let gains = LEVELS.iter().map(|d| 10f64.powf(d / 20.)).chain([0.]);
         let levels = gains.map(|g| Item { tick: Some((g - level).abs() < 0.005), ..item(db(g), Quick::Level(g)) }).collect();
         rows.push(Item::sub(format!("Output level: {}", db(level)), levels));
+        if self.standalone {
+            // The standalone has no DAW: its audio and MIDI devices are its own.
+            for (name, page) in [("Audio settings", Id::Audio), ("MIDI and controllers", Id::Controllers)] {
+                rows.push(item(name.into(), Quick::Page(page)));
+            }
+        }
         if self.embedded {
             // In a DAW: the DAW has the transport, the tempo, its clock and the settings; these alone are the plugin's own.
             self.open_menu(self.screen, "Quick settings", rows);

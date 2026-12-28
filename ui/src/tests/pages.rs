@@ -243,6 +243,59 @@ fn sound_export_by_buttons() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+// Open a Sound file (RFC 0048, #402) in one step: the `.olib` chosen, its Sound found by `library.contents`, that one item
+// installed and loaded into the part; a file without a Sound is said and nothing installed.
+#[test]
+fn sound_open_from_a_file() {
+    let s = Screen::new();
+    let ui = &s.ui;
+    let dir = std::env::temp_dir().join(format!("oscairn-ui-sound-open-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("Warm.olib"), b"").unwrap();
+    let mut c = sounds_screen(&s);
+    c.files_dir = Some(dir.clone());
+    c.reply(crate::sounds::Request::Query, Ok(json!({"items": [], "total": 0})));
+    let _ = sent(&mut c.out);
+    let at = |ui: &Shell, label: &str| labels(ui).iter().position(|l| l.contains(label)).unwrap_or_else(|| panic!("{label} in {:?}", labels(ui))) as i32;
+    let open = |c: &mut crate::sounds::Screen| {
+        c.act(Action::Move { pane: None, by: 1 });
+        c.act(Action::Move { pane: None, by: at(ui, "Open a Sound file") });
+        c.act(Action::Confirm(None));
+        c.act(Action::Move { pane: None, by: 1 });
+        c.act(Action::Move { pane: None, by: at(ui, "Warm") });
+        c.act(Action::Confirm(None));
+    };
+    open(&mut c);
+    let file = dir.join("Warm.olib").display().to_string();
+    assert_eq!(sent(&mut c.out), [("library.contents", json!({"file": file}))]);
+    assert_eq!(labels(ui)[0], "Search", "back to the list");
+    c.reply(crate::sounds::Request::OpenFile(file.clone()), Ok(json!({"items": [{"kind": "asset", "id": "a1", "name": "Wave"}, {"kind": "sound", "id": "s9", "name": "Warm"}]})));
+    assert_eq!(sent(&mut c.out), [("library.install", json!({"file": file, "items": ["s9"]}))]);
+    c.reply(crate::sounds::Request::InstallSound("s9".into()), Ok(json!({"added": 1, "skipped": 0})));
+    let out = sent(&mut c.out);
+    assert_eq!(out[0], ("parts.loadSound", json!({"part": 10, "id": "s9"})));
+    assert_eq!(out[1].0, "library.query", "the new Sound is listed");
+    c.reply(crate::sounds::Request::Do("load"), Ok(json!({"flagged": []})));
+    assert_eq!(ui.global::<crate::PartState>().get_message().as_str(), "Loaded");
+    // The standalone's one part: a Sound's actions make no new part.
+    c.pinned = true;
+    c.reply(crate::sounds::Request::Query, Ok(json!({"items": [{"id": "s9", "name": "Warm"}], "total": 1})));
+    c.act(Action::Move { pane: None, by: 1 });
+    c.act(Action::Move { pane: None, by: at(ui, "Warm") });
+    c.act(Action::Confirm(None));
+    assert!(labels(ui).iter().any(|l| l == "Load into this part") && !labels(ui).iter().any(|l| l == "New part from it"), "{:?}", labels(ui));
+    c.act(Action::Cancel(None));
+    let _ = sent(&mut c.out);
+    // No Sound in it: said, nothing installed.
+    open(&mut c);
+    let _ = sent(&mut c.out);
+    c.reply(crate::sounds::Request::OpenFile(file), Ok(json!({"items": [{"kind": "performance", "id": "p1", "name": "Set"}]})));
+    assert!(sent(&mut c.out).is_empty());
+    assert_eq!(ui.global::<crate::PartState>().get_message().as_str(), "That file holds no Sound");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 pub fn param_list() -> serde_json::Value {
     json!({"parameters": [
         {"id": 0, "name": "Cutoff", "module": "Filter", "minimum": 0.0, "maximum": 1.0, "stepped": false, "flags": 0, "priority": 2},
@@ -275,7 +328,7 @@ fn sound_chooser() {
         crate::sounds::Request::Query,
         Ok(json!({"items": [{"id": "s1", "name": "Warm Rhodes", "tags": ["keys"], "description": "Soft"}, {"id": "s2", "name": "Fat Bass", "tags": []}], "total": 2})),
     );
-    assert_eq!(labels(ui), ["Search", "Filters", "Warm Rhodes", "Fat Bass", "Export this Sound", "Export without samples"]);
+    assert_eq!(labels(ui), ["Search", "Filters", "Warm Rhodes", "Fat Bass", "Open a Sound file", "Export this Sound", "Export without samples"]);
     assert_eq!((rows(ui)[0].1.as_str(), rows(ui)[1].1.as_str()), ("all ›", "none ›"));
     assert_eq!(rows(ui)[2].1, "keys   Soft", "tags, then the description");
     assert!(info(ui).contains(&(false, "From “Warm Rhodes”".into())));
@@ -286,7 +339,7 @@ fn sound_chooser() {
     assert_eq!(sent(&mut c.out), [("library.query", json!({"kind": "sound", "limit": 1000, "text": "bass"}))]);
     assert_eq!(rows(ui)[0].1, "bass ›");
     c.reply(crate::sounds::Request::Query, Ok(json!({"items": [{"id": "s2", "name": "Fat Bass", "tags": []}], "total": 2})));
-    assert_eq!((labels(ui), info(ui)[3].1.clone()), (vec!["Search".to_string(), "Filters".to_string(), "Fat Bass".to_string(), "Export this Sound".to_string(), "Export without samples".to_string()], "1 of 2 Sounds".to_string()));
+    assert_eq!((labels(ui), info(ui)[3].1.clone()), (vec!["Search".to_string(), "Filters".to_string(), "Fat Bass".to_string(), "Open a Sound file".to_string(), "Export this Sound".to_string(), "Export without samples".to_string()], "1 of 2 Sounds".to_string()));
     // Fat Bass: its actions, each a request.
     c.act(Action::Move { pane: None, by: 1 });
     c.act(Action::Move { pane: None, by: 2 });

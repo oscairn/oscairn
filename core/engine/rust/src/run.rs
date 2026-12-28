@@ -1413,7 +1413,7 @@ mod tests {
         let r = Route(NonNull::from(&mut *ledger));
         let mut id = 1;
         for key in [60, 64] {
-            let mut cx = Context { zones: None, source: UNTAGGED, draining: false, peers: &[], budget: None };
+            let mut cx = Context { zones: None, source: UNTAGGED, draining: false, peers: &[], budget: None, note_shift: 0 };
             route(&mut Routes(()), r, &Event::note(true, key, 1.0, 0, 3, 0), &mut id, &mut |_| true, &mut cx);
         }
         let source = Source { route: r, zones: Zones::default(), peers: Vec::new(), channel: -1, draining: false, from: -1 };

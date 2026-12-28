@@ -708,7 +708,7 @@ jobs:
       - name: Build what the test runs
         run: |
           cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DOSCAIRN_ENGINE=ON
-          cmake --build build --target oscairn-engine_build oscairn_package_sign oscairn_basic_synth kick-clap-fixture-normal
+          cmake --build build --target oscairn-engine_build oscairn_package_sign oscairn_basic_synth_build kick-clap-fixture-normal
       - name: Trust a test authority
         # macOS 15 refuses to let `security authorizationdb` drop the password (-60005), so should the trust ask for one, this ends.
         # basicConstraints comes from openssl's own settings: a second one, by -addext, makes macOS refuse all the authority signs.

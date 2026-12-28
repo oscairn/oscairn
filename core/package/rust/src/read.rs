@@ -124,7 +124,7 @@ pub(crate) fn room(into: &Path, s: &Selection) -> Option<u64> {
 }
 
 fn skipped(part: &Part, s: &Selection) -> bool {
-    (s.no_builds && part.kind == Kind::Build) || s.skip.iter().any(|x| x.matches(part))
+    (s.no_builds && matches!(part.kind, Kind::Build | Kind::App)) || s.skip.iter().any(|x| x.matches(part))
 }
 
 fn needed(part: &Part, s: &Selection) -> bool {

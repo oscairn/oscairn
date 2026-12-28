@@ -48,6 +48,9 @@ impl AudioUnits for System {
         unsafe { oscairn_ios_au_list(out.as_mut_ptr(), capacity) as usize }
     }
     fn open(&self, component: Component, sample_rate: f64, frames: u32) -> Option<Unit> {
+        if !sample_rate.is_finite() || sample_rate <= 0.0 || frames == 0 || frames > u32::MAX / 4 {
+            return None;
+        }
         let code = u32::from_be_bytes;
         let listed = Listed { kind: code(component.kind), subtype: code(component.subtype), manufacturer: code(component.manufacturer), version: 0 };
         // SAFETY: a valid component for the call; the handle returned is ours until closed.
@@ -67,6 +70,21 @@ impl AudioUnit for Unit {
         // and outlives the call.
         let status = unsafe { oscairn_ios_au_render(self.handle.as_ptr(), frames, input, &mut output, sample_time) };
         if status == 0 {
+            let n = frames as usize;
+            for (buf, dst) in output.buffers.iter().zip([left, right]) {
+                if buf.data != dst.as_mut_ptr().cast() {
+                    let copied = if buf.data.is_null() {
+                        0
+                    } else {
+                        let count = n.min((buf.bytes / 4) as usize);
+                        // SAFETY: Apple's AURenderBlock contract allows the AU to redirect mData to its own buffer of at least mDataByteSize bytes.
+                        let src = unsafe { std::slice::from_raw_parts(buf.data.cast::<f32>(), count) };
+                        dst[..count].copy_from_slice(src);
+                        count
+                    };
+                    dst[copied..n].fill(0.0);
+                }
+            }
             Ok(())
         } else {
             Err(status)

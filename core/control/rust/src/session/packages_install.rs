@@ -1561,7 +1561,7 @@ fn restore4(
             }
             for q in &manifest.parts {
                 let wanted = match q.kind {
-                    Kind::Build if selection.no_builds => false,
+                    Kind::Build | Kind::App if selection.no_builds => false,
                     Kind::Build | Kind::App => q.platform == this_platform,
                     _ => !q.optional || optional.iter().any(|o| o == &q.id),
                 };
@@ -2860,7 +2860,7 @@ impl Session {
         let mut apps_to_install = Vec::new();
         let mut app_grants: BTreeMap<String, Vec<String>> = BTreeMap::new();
         for (idx, (part, state)) in p.manifest.parts.iter().zip(&p.parts).enumerate() {
-            if part.kind != Kind::App || part.platform != this_platform {
+            if part.kind != Kind::App || part.platform != this_platform || !oscairn_clap_host::dynamic_loading_allowed() {
                 continue;
             }
             let mut s = self.judge("app", &part.signatures)?;

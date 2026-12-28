@@ -1943,7 +1943,10 @@ page:
   named values, flags and the `oscairn.ui` hint (widget, priority, group, role, rich view field and index). From it
   come `clap.params` with value texts and the hints. `value_to_text` and `text_to_value` override the table's text
   both ways (`Err(())` refuses). Values are atomics, set by
-  the host's events before the plugin sees them.
+  the host's events before the plugin sees them. The `oscairn-plugin-derive` crate (optional) declares the table as
+  a `#[repr(u32)]` enum with `#[derive(Params)]`, each variant's discriminant its id and its `#[param(min = ...,
+  max = ..., default = ..., ...)]` the `Param` builder calls, and checks it at compile time (`check_params`: equal
+  ids, ranges, defaults, whole steps, a label for every step); sdk/rust/README.md has an example.
   A plugin whose models set defaults (a loaded model's) reports them through `Plugin::param_default`, which the
   param info reads, and calls `Host::rescan_params` (from `on_main_thread`, after `Host::request_callback` on the
   audio thread) with `CLAP_PARAM_RESCAN_INFO`, and `CLAP_PARAM_RESCAN_VALUES` when it set values too. The host takes
@@ -2018,7 +2021,7 @@ page:
   and `rust-sdk-cargo` the crate's own tests, which load plugins through their `clap_entry` with the crate's test
   host (`oscairn_plugin::testing::Harness`).
 
-Not in the crate yet (issue 403): the parameter table as a derive macro and a template repository. A host extension without a method is reached through `Host::as_ptr` and `oscairn_plugin::sys`.
+Not in the crate yet (issue 403): a template repository. A host extension without a method is reached through `Host::as_ptr` and `oscairn_plugin::sys`.
 
 ## JUCE plugins
 

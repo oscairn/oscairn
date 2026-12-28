@@ -1,0 +1,11 @@
+[package]
+name = "oscairn-plugin-derive"
+description = "derive(Params): an Oscairn plugin's parameter table from an enum, checked at compile time"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+rust-version = "1.95"
+
+# No dependencies: syn and quote are not vendored, and the SDK builds offline. The parsing is proc_macro's own tokens.
+[lib]
+proc-macro = true

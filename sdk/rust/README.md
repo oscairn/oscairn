@@ -7,6 +7,7 @@ on the instrument ([the porting guide](../../docs/plugin-porting.md#the-rust-sdk
 
 ```text
 sdk/rust/
+  oscairn-plugin-derive/  `#[derive(Params)]`, the parameter table as an enum (optional)
   oscairn-plugin/     the crate (src/lib.rs: the API; src/notes.rs, contexts.rs, voices.rs, presets.rs: note handling,
                       sound contexts, voice order, preset discovery; src/ffi.rs: the CLAP side; src/testing.rs: a test host)
   examples/gain/      a stereo gain effect, with a layout file in Layouts/
@@ -73,6 +74,27 @@ bindings vendored in `core/clap-host/rust/vendor` (clap-sys 0.5.0 and oscairn-cl
   `Host::rescan_params(CLAP_PARAM_RESCAN_INFO)` when either changes; a parameter hidden so has no `oscairn.ui` hint.
   Asking either waits for a block in progress; a plugin that overrides neither sets `DYNAMIC_PARAM_INFO = false`,
   and its parameter info and hints come from the table alone, without waiting.
+- **The table as an enum (optional):** the `oscairn-plugin-derive` crate (MIT, no dependencies; add it beside
+  `oscairn-plugin`) derives `PARAMS` from a `#[repr(u32)]` enum, one variant per parameter, its discriminant the id:
+
+  ```rust
+  #[derive(oscairn_plugin_derive::Params)]
+  #[repr(u32)]
+  enum P {
+      #[param(name = "Gain", min = -60.0, max = 12.0, default = -6.0, module = "Output", unit = "dB")]
+      Gain = 1,
+      #[param(min = 0.0, max = 2.0, default = 0.0, labels = &["Sine", "Saw", "Square"], view = (3, 4, 5))]
+      Wave = 2,
+  }
+  // in the Plugin: const PARAMS: &'static [Param] = P::PARAMS;  in render: block.param(P::Gain as u32)
+  ```
+
+  `min`, `max` and `default` are required and `name` defaults to the variant's name; every other key is the `Param`
+  builder method of that name (`key = v` is `.key(v)`, `key = (a, b)` is `.key(a, b)`, a bare `key` is `.key()`).
+  The compiler refuses two equal ids and a variant without one; `check_params`, run in a `const`, refuses an empty
+  name, a bound or default that is not finite, a default out of the range, a stepped one that is not whole, and
+  labels that do not name every step. A hand-written table gets the same check with
+  `const _: () = oscairn_plugin::check_params(PARAMS);`.
 - **The rest of `oscairn.ui`:** `TABS` with `Param::tab` for the editor's own pages and tabs, `Param::icons` for a
   stepped parameter's value icons, `Plugin::seconds` for an envelope time and `Plugin::algorithm` for FM routings.
 - **Ports:** `AUDIO_INPUTS`, `AUDIO_OUTPUTS` (the first of each is the main port), `NOTE_INPUTS`, `NOTE_OUTPUTS`.
@@ -203,8 +225,7 @@ Listed on issue 403 for the next slices:
 
 - methods for `oscairn.hardware` and for `oscairn.assets`' library folders, item creation and sample lookup (reach them
   through `Host::as_ptr` and `sys`);
-- the parameter table as a derive macro (RFC 0048 names one; the table here is a `const` array, which needs no
-  proc-macro crates in an offline build), and a template repository with CI and signing.
+- a template repository with CI and signing.
 
 The CLAP binding is clap-sys 0.5.0 directly, the one the host vendors, rather than clack (which the RFC
 proposed to verify): it adds no dependency to an offline build. clack was not evaluated.

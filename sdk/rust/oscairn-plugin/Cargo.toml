@@ -11,6 +11,10 @@ rust-version = "1.95"
 clap-sys = { path = "../../../core/clap-host/rust/vendor/clap-sys-0.5.0" }
 oscairn-clap-sys = { path = "../../../core/clap-host/rust/vendor/oscairn-clap-sys" }
 
+[dev-dependencies]
+# Only for the tests: a plugin that wants the derive depends on it itself, so a plugin without it locks nothing more.
+oscairn-plugin-derive = { path = "../oscairn-plugin-derive" }
+
 [features]
 # Plugins linked into one program, not each a binary of its own (the iOS app, #965): `entry!` exports no `clap_entry`
 # symbol, which every plugin would share.

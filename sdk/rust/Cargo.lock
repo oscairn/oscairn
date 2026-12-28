@@ -33,4 +33,9 @@ version = "0.1.0"
 dependencies = [
  "clap-sys",
  "oscairn-clap-sys",
+ "oscairn-plugin-derive",
 ]
+
+[[package]]
+name = "oscairn-plugin-derive"
+version = "0.1.0"

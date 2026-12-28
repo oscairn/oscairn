@@ -210,6 +210,95 @@ impl Param {
     }
 }
 
+/// Refuses a parameter table that cannot be right, at compile time when it is called in a `const`: `#[derive(Params)]`
+/// (the `oscairn-plugin-derive` crate) does, and a hand-written table can (`const _: () = check_params(PARAMS);`).
+/// Refused: two equal ids, an empty name, a bound or default that is not finite, a default out of the range (so `min`
+/// above `max`), a stepped parameter with a bound or default that is not whole, and labels that do not name every step.
+///
+/// ```compile_fail,E0080
+/// #[derive(oscairn_plugin_derive::Params)]
+/// #[repr(u32)]
+/// enum P {
+///     #[param(min = 0.0, max = 1.0, default = 2.0)] // the default is out of the range
+///     Level = 1,
+/// }
+/// ```
+/// ```compile_fail,E0080
+/// #[derive(oscairn_plugin_derive::Params)]
+/// #[repr(u32)]
+/// enum P {
+///     #[param(min = 0.0, max = 2.0, default = 0.0, labels = &["Sine", "Saw"])] // three steps, two labels
+///     Wave = 1,
+/// }
+/// ```
+/// ```compile_fail
+/// #[derive(oscairn_plugin_derive::Params)]
+/// enum P { // no #[repr(u32)]
+///     #[param(min = 0.0, max = 1.0, default = 0.0)]
+///     Level = 1,
+/// }
+/// ```
+/// ```compile_fail
+/// #[derive(oscairn_plugin_derive::Params)]
+/// #[repr(u32)]
+/// enum P {
+///     #[param(min = 0.0, max = 1.0, default = 0.0)]
+///     Level, // no id
+/// }
+/// ```
+/// ```compile_fail
+/// #[derive(oscairn_plugin_derive::Params)]
+/// #[repr(u32)]
+/// enum P {
+///     #[param(min = 0.0, default = 0.0)] // no max
+///     Level = 1,
+/// }
+/// ```
+/// ```compile_fail,E0599
+/// #[derive(oscairn_plugin_derive::Params)]
+/// #[repr(u32)]
+/// enum P {
+///     #[param(min = 0.0, max = 1.0, default = 0.0, colour = 3)] // no such builder method
+///     Level = 1,
+/// }
+/// ```
+/// ```compile_fail,E0080
+/// const _: () = oscairn_plugin::check_params(&[oscairn_plugin::Param::new(1, "A", 0.0, 1.0, 0.0), oscairn_plugin::Param::new(1, "B", 0.0, 1.0, 0.0)]);
+/// ```
+pub const fn check_params(params: &[Param]) {
+    let mut i = 0;
+    while i < params.len() {
+        let p = &params[i];
+        let mut j = 0;
+        while j < i {
+            if params[j].id == p.id {
+                panic!("two parameters have the same id");
+            }
+            j += 1;
+        }
+        if p.name.is_empty() {
+            panic!("a parameter has no name");
+        }
+        if !p.min.is_finite() || !p.max.is_finite() || !p.default.is_finite() {
+            panic!("a parameter's min, max or default is not finite");
+        }
+        if p.default < p.min || p.default > p.max {
+            panic!("a parameter's default is outside its range"); // or min is above max: no default is then inside
+        }
+        if p.flags & CLAP_PARAM_IS_STEPPED != 0 && (!whole(p.min) || !whole(p.max) || !whole(p.default)) {
+            panic!("a stepped parameter's min, max and default must be whole numbers");
+        }
+        if !p.labels.is_empty() && p.labels.len() as f64 != p.max - p.min + 1.0 {
+            panic!("a parameter's labels must name every step from min to max");
+        }
+        i += 1;
+    }
+}
+
+const fn whole(v: f64) -> bool {
+    v as i64 as f64 == v
+}
+
 /// The parameters' current values, one atomic each in the table's order: written by the host's events on the audio
 /// thread (or by a flush or a state load on the main thread), read anywhere without a lock.
 pub struct Params {

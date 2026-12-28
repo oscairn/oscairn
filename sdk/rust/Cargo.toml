@@ -2,7 +2,7 @@
 # workspace and lock, built offline: the only dependencies are the CLAP bindings the Rust host vendors.
 [workspace]
 resolver = "2"
-members = ["oscairn-plugin", "examples/gain", "examples/sine"]
+members = ["oscairn-plugin", "oscairn-plugin-derive", "examples/gain", "examples/sine"]
 
 [profile.release]
 lto = true

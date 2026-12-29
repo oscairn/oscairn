@@ -108,7 +108,9 @@ const char* effect[]{CLAP_PLUGIN_FEATURE_AUDIO_EFFECT, nullptr};
 // KICK_FIXTURE_FIXED_TOGGLE makes the stepped fixture's Toggle one a host may set but not automate (a structural choice).
 // KICK_FIXTURE_SILENT_DEFAULT starts the gain at 0, silent until a state sets it (a sampler without its sound).
 // v2_hang never returns from a state load (two minutes), v2_hog takes 1 GiB in one (a version move's worker limits).
-#if defined(FIXTURE_v2) || defined(FIXTURE_v2_changed) || defined(FIXTURE_v2_ports) || defined(FIXTURE_v2_sound) || defined(FIXTURE_v2_added) || defined(FIXTURE_v2_added_loud) || defined(FIXTURE_v2_hang) || defined(FIXTURE_v2_hog)
+// kick-clap-fixture-at-<version> is the normal fixture with another version string (#988: what a version of the same major plays).
+#ifdef FIXTURE_VERSION
+#elif defined(FIXTURE_v2) || defined(FIXTURE_v2_changed) || defined(FIXTURE_v2_ports) || defined(FIXTURE_v2_sound) || defined(FIXTURE_v2_added) || defined(FIXTURE_v2_added_loud) || defined(FIXTURE_v2_hang) || defined(FIXTURE_v2_hog)
 #define FIXTURE_VERSION "2"
 #define FIXTURE_RESOLVES_MODELS 1
 #else

@@ -1986,6 +1986,7 @@ mod light_theme;
 mod chrome;
 mod owner;
 mod scroll;
+mod wheel;
 mod library_layout;
 mod library_bubbles;
 mod library_compact;

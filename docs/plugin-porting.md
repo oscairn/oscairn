@@ -1901,6 +1901,11 @@ What changes for the plugin:
   archive's signature only, so pack with `--key`, the same key that signed the builds: a device
   keeps it from no other archive (`plugins.list` shows it as `opensStateFrom`). Nothing moves
   on its own: the claim lets a musician move their sounds to the new version on purpose.
+  A sound saved with a version that is not installed plays at the newest installed version of the
+  same major version that is not older, claim or not (#988), unless that release's
+  `opensStateFrom` is newer than the saved version or it names `--sound-changes`. So a release
+  whose state or sound breaks with older ones of the same major version must say so with
+  `--opens-state-from`, or move to a new major version.
   A move loads each saved state into your new version (in a worker of its own, offline), reads
   your parameters back to compare them with what the old version reads from the same state, and
   saves the state again with your new version's state save; so your state load must take every

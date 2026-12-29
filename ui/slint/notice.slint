@@ -116,6 +116,7 @@ export component Notice inherits SubWindow {
                 width: parent.width - root.lane;
                 drag-move(dy) => { root.dz-move(dy); }
                 drag-end() => { root.dz-end(); }
+                scroll-event(e) => { if (bar.wheel(e.delta-y, root.pitch)) { return accept; } reject }
             }
             if NoticeState.message != "": Text {
                 x: 0;

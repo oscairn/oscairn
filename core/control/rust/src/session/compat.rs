@@ -3,7 +3,8 @@
 //! library's sounds, `plugins.compatibilityReport` and `plugins.upgradeItems`.
 //!
 //! A version not here is played by the newest installed one whose publisher says it opens the old state and sounds the
-//! same. One that may sound different is never put in on its own: the user moves the item, or chooses it for a library.
+//! same, or that is of the same major version and not older (#988). One its publisher says may sound different is never
+//! put in on its own: the user moves the item, or chooses it for a library.
 
 use super::packages_read::{store_folder, stored_identity};
 use super::performance::bad;
@@ -15,6 +16,7 @@ use crate::files::repository::older;
 use crate::files::versions::{self as fv, claim_with, PluginVersion, VersionClaim};
 use crate::files::{data_home, write_atomically};
 use crate::json::{self, quote, Value};
+use oscairn_package::rules::dotted_version;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
@@ -161,6 +163,43 @@ fn library_of(at: &Path) -> String {
     inside().unwrap_or_default()
 }
 
+/// The installed versions of `plugin` newer than it with a build for this platform, newest first.
+fn newer_installed(plugin: &PluginVersion) -> Vec<String> {
+    let Some(store) = data_home().ok().map(|h| h.join("Plugins").join(&plugin.format)) else { return Vec::new() };
+    let prefix = oscairn_package::rules::plugin_folder_name(&plugin.id, "");
+    let mut newer: Vec<String> = std::fs::read_dir(store)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter(|e| e.file_name().to_string_lossy().starts_with(&prefix))
+        .map(|e| (e.path(), stored_identity(&e.path())))
+        .filter(|(at, p)| p.id == plugin.id && p.format == plugin.format && store_folder(&p.format, &p.id, &p.version).is_ok_and(|f| f == *at) && Session::stored_plugin(&p.format, &p.id, &p.version).is_some())
+        .map(|(_, p)| p.version)
+        .filter(|v| older(&plugin.version, v))
+        .collect();
+    newer.sort_by(|a, b| if older(a, b) { std::cmp::Ordering::Greater } else if older(b, a) { std::cmp::Ordering::Less } else { b.cmp(a) });
+    newer
+}
+
+/// Whether the installed version `to` plays sounds saved with `plugin` without being asked (#988): both dotted numbers,
+/// `to` not older and of the same major version, and its publisher says nothing against it in `plugin.json` (an
+/// `opensStateFrom` above the saved version, or `soundChanges`).
+fn same_line(plugin: &PluginVersion, to: &str) -> bool {
+    if !in_line(&plugin.version, to) {
+        return false;
+    }
+    let declared = store_folder(&plugin.format, &plugin.id, to).and_then(|f| read_bounded(&f.join("plugin.json"), 64 * 1024)).ok().and_then(|b| fv::parse(&b).ok());
+    let Some(doc) = declared else { return false };
+    let floor = fv::text(doc.member("opensStateFrom"));
+    (floor.is_empty() || !older(&plugin.version, &floor)) && fv::text(doc.member("soundChanges")).is_empty()
+}
+
+/// `to` is a dotted version of `from`'s major version and not older than it.
+fn in_line(from: &str, to: &str) -> bool {
+    let major = |v: &str| v.split('.').next().map(|m| m.trim_start_matches('0').to_owned());
+    dotted_version(from) && dotted_version(to) && major(from) == major(to) && !older(to, from)
+}
+
 /// A document's nodes' plugins, each with where it was saved from; none for a node that does not name one.
 fn plugins_in(doc: &Value) -> Vec<Option<(PluginKey, String)>> {
     fv::elements(doc.member("nodes"))
@@ -186,22 +225,21 @@ impl Session {
 
     /// The newest installed version of `plugin` that says it opens its state, or that it also sounds the same (`same_sound`).
     fn newest_claimed(&self, plugin: &PluginVersion, same_sound: bool) -> Option<(String, VersionClaim)> {
-        let store = data_home().ok()?.join("Plugins").join(&plugin.format);
-        let prefix = oscairn_package::rules::plugin_folder_name(&plugin.id, "");
-        let mut newer: Vec<String> = std::fs::read_dir(store)
-            .ok()?
-            .flatten()
-            .filter(|e| e.file_name().to_string_lossy().starts_with(&prefix))
-            .map(|e| (e.path(), stored_identity(&e.path())))
-            .filter(|(at, p)| p.id == plugin.id && p.format == plugin.format && store_folder(&p.format, &p.id, &p.version).is_ok_and(|f| f == *at))
-            .map(|(_, p)| p.version)
-            .filter(|v| older(&plugin.version, v))
-            .collect();
-        newer.sort_by(|a, b| if older(a, b) { std::cmp::Ordering::Greater } else if older(b, a) { std::cmp::Ordering::Less } else { b.cmp(a) });
-        newer.into_iter().find_map(|v| {
+        newer_installed(plugin).into_iter().find_map(|v| {
             let claim = self.version_claim(plugin, &v).ok().flatten()?;
             (!same_sound || claim.sound_changes.is_empty()).then_some((v, claim))
         })
+    }
+
+    /// The newest installed version that plays a sound saved with `plugin` on its own: claimed to sound the same, or in the
+    /// same release line (#988, `same_line`).
+    fn newest_automatic(&self, plugin: &PluginVersion) -> Option<String> {
+        let claimed = self.newest_claimed(plugin, true).map(|(v, _)| v);
+        let line = newer_installed(plugin).into_iter().find(|v| same_line(plugin, v));
+        match (claimed, line) {
+            (Some(a), Some(b)) => Some(if older(&a, &b) { b } else { a }),
+            (a, b) => a.or(b),
+        }
     }
 
     /// Whether this version of the plugin is installed: in the store, among the bundled plugins, or where it was saved from.
@@ -232,8 +270,15 @@ impl Session {
             return None;
         }
         // The candidate first: whether the version is bundled is asked by opening each bundled plugin.
-        let (to, _) = self.newest_claimed(&plugin, true)?;
+        let to = self.newest_automatic(&plugin)?;
         (!self.version_here(key, hint)).then_some(to)
+    }
+
+    /// Whether another installed version plays a node saved with `key` in the folder `root` (`version_played`).
+    pub(super) fn played_by_another(&self, key: &PluginKey, hint: &str, root: &Path) -> bool {
+        let library = library_of(root);
+        let chosen = if library.is_empty() { Vec::new() } else { overrides() };
+        self.version_played(key, hint, &library, &chosen).is_some()
     }
 
     fn version_played_once(&self, key: &PluginKey, hint: &str, library: &str, chosen: &[Override], known: &mut Played) -> Option<String> {
@@ -363,17 +408,17 @@ impl Session {
                     using: chosen.iter().find(|o| o.library == item.library && o.plugin == key).map(|o| o.to.clone()).unwrap_or_default(),
                 });
             }
-            group.status = match (here, group.to.is_some()) {
+            if !here && !open {
+                group.automatic = self.newest_automatic(&plugin).unwrap_or_default();
+            }
+            group.status = match (here, group.to.is_some() || !group.automatic.is_empty()) {
                 (true, true) => "outdated",
                 (true, false) => continue,
                 (false, true) => "upgradeable",
                 (false, false) => "missing",
             };
-            if !here && !open {
-                group.automatic = self.newest_claimed(&plugin, true).map(|(v, _)| v).unwrap_or_default();
-            }
             let name = |version: &str| store_folder(&key.0, &key.1, version).map(|f| stored_identity(&f)).ok().filter(|p| p.id == key.1).map(|p| p.name);
-            group.name = group.to.as_ref().and_then(|(v, _)| name(v)).or_else(|| name(&key.2)).filter(|n| !n.is_empty()).unwrap_or_else(|| key.1.clone());
+            group.name = group.to.as_ref().and_then(|(v, _)| name(v)).or_else(|| (!group.automatic.is_empty()).then(|| name(&group.automatic)).flatten()).or_else(|| name(&key.2)).filter(|n| !n.is_empty()).unwrap_or_else(|| key.1.clone());
             group.plugin = plugin;
             report.plugins.push(group);
         }
@@ -472,6 +517,21 @@ impl Session {
         match self.remove_plugin_inner(&plugin.format, &plugin.id, &plugin.version, "", false) {
             Ok(()) => Pruned { removed: true, kept_by },
             Err(e) => refused(e),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::in_line;
+
+    #[test]
+    fn a_newer_version_of_the_same_major_is_in_line() {
+        for (from, to) in [("0.1.5", "0.1.6"), ("0.1.5", "0.2.0"), ("1.0.0", "1.2.0"), ("1.2.3", "1.3.0"), ("1.2.3", "1.2.3"), ("1", "1.0.1"), ("0.1.9", "0.1.10")] {
+            assert!(in_line(from, to), "{from} -> {to}");
+        }
+        for (from, to) in [("0.1.5", "0.1.4"), ("1.0.0", "2.0.0"), ("1.2.3", "0.9.9"), ("0.9.0", "1.0.0"), ("1.0.0", "1.1.0-beta"), ("1.0", "1.x")] {
+            assert!(!in_line(from, to), "{from} -> {to}");
         }
     }
 }

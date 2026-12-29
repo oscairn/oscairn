@@ -286,6 +286,7 @@ export component Switcher inherits SubWindow {
         DragGap {
             drag-move(dy) => { root.dz-move(dy); }
             drag-end() => { root.dz-end(); }
+            scroll-event(e) => { if (bar.wheel(e.delta-y, root.pitch)) { return accept; } reject }
         }
         for row[i] in SwitcherState.rows: Entry {
             x: 0px;
@@ -298,7 +299,7 @@ export component Switcher inherits SubWindow {
             drag-end() => { root.dz-end(); }
         }
     }
-    ScrollBar {
+    bar := ScrollBar {
         visible: root.long;
         x: root.inner-width - Theme.scroll-lane - Theme.pad-tight;
         reach: Theme.pad-tight;

@@ -1859,11 +1859,11 @@ or a plugin package (`kind` `plugin`: plugin builds and no items).
   Performances and Sounds in the library were saved with that is not installed, or that a newer
   installed version opens ([RFC 0043](rfcs/0043-moving-sounds-to-newer-plugin-versions.md#when-the-version-is-not-here)),
   each `{format,id,version,name,status,to,opensStateFrom,soundChanges,automatic,items,libraries,nodes}`.
-  `status`: `upgradeable` (not here, a newer version opens it), `missing` (not here, none does) or
+  `status`: `upgradeable` (not here, a newer version opens it or plays it, `automatic`), `missing` (not here, none does) or
   `outdated` (here, and a newer one opens it). `to`: the newest installed version whose publisher
   claims it opens this state, with that claim's `opensStateFrom` and `soundChanges` (null: the same
   sound); all null when none. `automatic`: the version that plays these sounds meanwhile on its
-  own, as it is claimed to sound the same, else null. `items`: `{id,name,kind,library,readOnly,open}`,
+  own, as it is claimed to sound the same or is of the same major version and not older (#988), else null. `items`: `{id,name,kind,library,readOnly,open}`,
   `library` null for the user's own. `libraries`: the read-only ones among them, `{id,name,items,using}`,
   `using` the version chosen for it with `plugins.upgradeItems`, else null. `unreadable`: names of
   items whose document could not be read. With `open: true`, only the versions the open Performance

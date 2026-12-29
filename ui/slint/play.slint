@@ -674,6 +674,10 @@ export component Play inherits Rectangle {
         width: root.panel-width + Theme.hair;
         height: root.strips-height + Theme.hair;
         clip: true;
+        // A wheel or a trackpad over the cells or between them scrolls them (#989).
+        TouchArea {
+            scroll-event(e) => { if (panel-bar.wheel(e.delta-y, root.panel-cell + root.gap)) { return accept; } reject }
+        }
         for c[i] in PlayState.cells: CellBox {
             x: mod(i, root.panel-columns) * (root.cell-width + root.gap);
             y: floor(i / root.panel-columns) * (root.panel-cell + root.gap) - PlayState.panel-offset * (root.panel-cell + root.gap) / 1000;
@@ -694,7 +698,9 @@ export component Play inherits Rectangle {
         }
     }
     // Beside the cells' area, not in it: the area's clip would take the touches right of the bar.
-    if PlayState.panel != 0 && root.panel-long: ScrollBar {
+    // Always made, shown only with the panel: the cells' wheel scrolls through it.
+    panel-bar := ScrollBar {
+        visible: PlayState.panel != 0 && root.panel-long;
         x: root.panel-x + root.panel-width - Theme.scroll-lane;
         y: root.strips-y;
         width: Theme.scroll-lane;

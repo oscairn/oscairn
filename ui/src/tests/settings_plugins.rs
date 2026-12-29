@@ -207,7 +207,7 @@ fn a_read_only_library_uses_the_newer_version_until_it_is_switched_back() {
     assert_eq!(r.e.called("plugins.upgradeItems")[1], json!({"format": "clap", "pluginId": "va", "fromVersion": "1.0.0", "toVersion": "2.0.0", "revertLibraries": ["lib"]}));
     assert!(!rows(r.ui())[1].on);
     r.press_row("Update Wicked Synths");
-    assert_eq!(r.c.path(), ["Settings", "Available"]);
+    assert_eq!(r.c.take_manager(), Some(crate::library::UPDATES), "the Package Manager's Updates");
 }
 
 fn offer(id: &str, version: &str) -> Value {
@@ -245,9 +245,9 @@ fn the_missing_version_is_looked_for_and_installed_from_here() {
     r.answer_notice("Install");
     let sent = r.e.called("packages.install");
     assert_eq!((sent.len(), &sent[0]["source"], &sent[0]["id"], &sent[0]["version"]), (1, &json!(OFFICIAL), &json!("va"), &json!("1.0.0")));
-    assert_eq!(r.c.path(), ["Settings", "Available"], "followed where every install is");
+    assert_eq!(r.c.path(), ["Settings", "Packages"], "followed where every install is");
     r.later_all();
-    assert_eq!(value_of(r.ui(), "Example VA"), "Plugin 1.0.0  ·  Installed");
+    assert!(r.said().contains("va 1.0.0 installed."), "{:?}", r.said());
     assert!(r.notice.is_none(), "nothing was left behind");
 
     // One no repository has: said, nothing installed.
@@ -259,13 +259,13 @@ fn the_missing_version_is_looked_for_and_installed_from_here() {
     assert!(r.notice.is_none() && r.danger_lines().join(" ").contains("isn't in any repository you use."), "{:?}", r.danger_lines());
 }
 
-/// The offer under the cursor updated, its question answered yes.
+/// The plugin updated to 2.0.0, as the Plugins page brings an install.
 fn update(r: &mut Rig) {
-    r.page(Id::Available);
+    r.page(Id::Packages);
     r.later_all();
-    r.act(Action::Move { pane: None, by: 1 });
-    r.tool("Update");
-    r.answer_notice("Update");
+    let ctx = crate::library::InstallCtx { source: OFFICIAL.into(), id: "va".into(), version: "2.0.0".into(), publisher: String::new(), publisher_key: String::new(), replace: false, accept: false, locked: Value::Null, grant: Value::Null, optional: None };
+    r.c.bring(ctx, "Example VA");
+    r.settle();
     r.later_all();
 }
 
@@ -293,7 +293,7 @@ fn an_update_that_leaves_sounds_behind_offers_their_review() {
     (e.compat, e.compat_after) = (report(vec![old.clone()]), report(vec![old, quiet]));
     let mut r = Rig::new("plugins-after-none", None, e);
     update(&mut r);
-    assert_eq!(value_of(r.ui(), "Example VA"), "Plugin 2.0.0  ·  Installed");
+    assert!(r.said().contains("va 2.0.0 installed."), "{:?}", r.said());
     assert!(r.notice.is_none(), "{:?}", r.notice);
 }
 

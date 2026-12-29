@@ -13,7 +13,7 @@ use crate::apps::prompt::shown;
 use crate::client::Error;
 use crate::library::missing::offered;
 use crate::library::InstallCtx;
-use crate::settings_app::{choice, failed, faint, head, row, said, switch, Ctx, Go, Id, Page, Step as Any};
+use crate::settings_app::{choice, failed, faint, head, row, said, switch, Ctx, Go, Page, Step as Any};
 use crate::{InfoLine, SettingData};
 use serde_json::{json, Value};
 use std::collections::BTreeSet;
@@ -493,7 +493,7 @@ impl Page for Plugins {
                     self.start(g.key.clone(), back, c);
                 }
             }
-            Some(Act::Update(_)) => c.go = Some(Go::Page(Id::Available)),
+            Some(Act::Update(_)) => c.go = Some(Go::Manager(crate::library::UPDATES)),
             Some(Act::Prune) => self.prune = !self.prune,
             None => {}
         }

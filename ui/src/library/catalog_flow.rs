@@ -1,26 +1,25 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! The Catalog on the Library's screen (ui/LIBRARY-APP.md D4 to D7; Catalog.cpp `read`, `readNext`, `emptySaying`, `open`;
-//! LibraryPane.cpp `showCatalog`, `installPackage`, `awaitPackageJob`): the enabled repositories read one after another (each
-//! `packages.list` is a job in the engine, asked about every 100 ms until it ends), the packages in four tabs, a package's
-//! details, and installing one: a job asked about the same way, with the questions for code this device does not trust
-//! and for a different build already here.
+//! The Package Manager on the Library's screen (#991; ui/LIBRARY-APP.md D4 to D7; Catalog.cpp `read`, `readNext`,
+//! `emptySaying`, `open`; LibraryPane.cpp `showCatalog`, `installPackage`, `awaitPackageJob`), opened from the Library's
+//! Install and from the Settings app's Packages page: the enabled repositories read one after another (each
+//! `packages.list` is a job in the engine, asked about every 100 ms until it ends), joined with what is installed, in
+//! three views (Available, Installed, Updates) narrowed by a repository, a tag and a search; the package under the cursor
+//! in the detail panel with its parts under it; and installing one: a job asked about the same way, with the questions
+//! for code this device does not trust and for a different build already here. Removing one is removal.rs.
 
 use super::catalog::{self, code_question, offers, CodeQuestion, Installed as InstalledPackage, Listing, Offer, Package};
 use super::install::Signer;
 use super::*;
 use std::collections::BTreeMap;
 
-/// The Catalog's tabs: the kind each holds, and its name (Catalog.cpp `tabs`).
-pub const TABS: [(&str, &str); 4] = [("performance", "Performances"), ("sound", "Sounds"), ("plugin", "Plugins"), ("asset", "Content")];
-
-fn noun(kind: &str) -> &'static str {
-    match kind {
-        "performance" => "Performance",
-        "sound" => "Sound",
-        "plugin" => "plugin",
-        _ => "content",
-    }
-}
+/// The Package Manager's views (#991): everything the repositories offer, what is installed, what has an update. One
+/// package can hold several kinds of content, so the views are not split by kind; tags narrow instead.
+pub const VIEWS: [&str; 3] = ["Available", "Installed", "Updates"];
+pub const AVAILABLE: usize = 0;
+pub const INSTALLED: usize = 1;
+pub const UPDATES: usize = 2;
+/// The toolbar's and the bar's install from a file.
+pub const OLIB: &str = "Install .olib...";
 
 /// A repository to read: its address and this device's name for it.
 #[derive(Clone, Debug, PartialEq)]
@@ -80,6 +79,12 @@ pub enum Req {
     AddPart(AddPartCtx),
     /// packages.job of adding an optional part (#718).
     AddPartPoll(AddPartCtx, u64),
+    /// packages.removal of a package asked about (removal.rs).
+    Removal(super::removal::Item),
+    /// packages.uninstall of it.
+    Uninstall(super::removal::Item),
+    /// packages.installed after it, the `n`th read: asked again until the package no longer shows.
+    Follow(u64, super::removal::Item, u32),
     /// packages.cancel of the install under way.
     Cancel,
     /// trust.list, before keys are trusted: what to ask about and the keys.
@@ -88,39 +93,68 @@ pub enum Req {
     TrustSet(Ctx),
 }
 
-/// The Catalog being read and shown (Catalog.h `Catalog`).
+/// The Package Manager being read and shown (Catalog.h `Catalog`, #991).
 #[derive(Clone, Debug, PartialEq)]
 pub struct Catalog {
-    pub kind: String,
+    /// The view shown: AVAILABLE, INSTALLED or UPDATES.
+    pub view: usize,
     pub search: String,
+    /// The repository chosen in the sidebar (its name), empty for all.
+    pub repo: String,
+    /// The tag chosen in the sidebar, empty for none.
+    pub tag: String,
     pub all: Vec<Offer>,
     pub status: String,
     pub reading: bool,
     pub none_on: bool,
+    /// The enabled repositories, as the sidebar lists them.
+    pub repos: Vec<Repo>,
     generation: u64,
     queue: Vec<Repo>,
     read: Vec<String>,
     failed: Vec<String>,
     listings: Vec<(String, Listing)>,
-    installed: BTreeMap<String, InstalledPackage>,
+    pub(super) installed: BTreeMap<String, InstalledPackage>,
     installed_known: bool,
     /// Which repositories are on is known.
     repos_known: bool,
     /// A repository's job is out.
     active: bool,
+    /// The row last under the cursor (its repository and package): the panel and the bar keep it while the cursor is on
+    /// the row under the top bar or on the bar itself.
+    pub chosen: Option<(String, String)>,
 }
 
 impl Catalog {
-    pub fn new(kind: &str, generation: u64) -> Catalog {
-        Catalog { kind: kind.into(), search: String::new(), all: vec![], status: "Reading...".into(), reading: true, none_on: false, generation, queue: vec![], read: vec![], failed: vec![], listings: vec![], installed: BTreeMap::new(), installed_known: false, repos_known: false, active: false }
+    pub fn generation(&self) -> u64 {
+        self.generation
     }
 
-    /// The offers of the tab shown that the search finds: every word of it in the name, ID, summary, publisher or a tag.
-    pub fn shown(&self) -> Vec<&Offer> {
+    pub fn new(view: usize, generation: u64) -> Catalog {
+        Catalog { view, search: String::new(), repo: String::new(), tag: String::new(), all: vec![], status: "Reading...".into(), reading: true, none_on: false, repos: vec![], generation, queue: vec![], read: vec![], failed: vec![], listings: vec![], installed: BTreeMap::new(), installed_known: false, repos_known: false, active: false, chosen: None }
+    }
+
+    /// Whether an offer belongs in `view`: Available lists every repository's offer, Installed what is here (one row a
+    /// package; its parts live under it), Updates what has a newer version to install.
+    fn in_view(o: &Offer, view: usize) -> bool {
+        match view {
+            INSTALLED => o.installed.is_some() && !o.built_in,
+            UPDATES => o.update,
+            _ => !o.source.is_empty(),
+        }
+    }
+
+    /// The offers of the view, of the repository chosen, every word of the search in the name, ID, summary, publisher or
+    /// a tag: before the tag narrows them (the sidebar counts the tags of these).
+    fn untagged(&self) -> Vec<&Offer> {
         let words: Vec<String> = self.search.split_whitespace().map(str::to_lowercase).collect();
+        let mut seen = std::collections::BTreeSet::new();
         self.all
             .iter()
-            .filter(|o| o.holds(&self.kind))
+            .filter(|o| Catalog::in_view(o, self.view))
+            .filter(|o| self.repo.is_empty() || o.repository == self.repo)
+            // Installed once, however many repositories offer it.
+            .filter(|o| self.view != INSTALLED || seen.insert(o.package.id.clone()))
             .filter(|o| {
                 let haystack = format!("{} {} {} {} {}", o.package.name, o.package.id, o.package.summary, o.package.publisher, o.package.tags.join(" ")).to_lowercase();
                 words.iter().all(|w| haystack.contains(w))
@@ -128,50 +162,73 @@ impl Catalog {
             .collect()
     }
 
-    /// Why nothing is listed, once read: no repository on, none read, a search, or a tab with nothing, pointing to the tabs
-    /// that have something; empty while something is listed.
+    /// The offers listed: the view's, narrowed by the repository, the tag and the search.
+    pub fn shown(&self) -> Vec<&Offer> {
+        self.untagged().into_iter().filter(|o| self.tag.is_empty() || o.package.tags.contains(&self.tag)).collect()
+    }
+
+    /// How many offers of the view each repository has (the search and the tag left out), all first.
+    pub fn repo_counts(&self) -> Vec<(String, usize)> {
+        let of = |name: &str| self.all.iter().filter(|o| Catalog::in_view(o, self.view) && (name.is_empty() || o.repository == name)).count();
+        std::iter::once((String::new(), of(""))).chain(self.repos.iter().map(|r| (r.name.clone(), of(&r.name)))).collect()
+    }
+
+    /// The tags of the offers the view, repository and search leave, each with how many hold it, by name.
+    pub fn tags(&self) -> Vec<(String, usize)> {
+        let mut counts: BTreeMap<String, usize> = BTreeMap::new();
+        for o in self.untagged() {
+            for t in &o.package.tags {
+                *counts.entry(t.clone()).or_default() += 1;
+            }
+        }
+        // The tag chosen stays offered, so it can be let go of.
+        if !self.tag.is_empty() {
+            counts.entry(self.tag.clone()).or_default();
+        }
+        counts.into_iter().collect()
+    }
+
+    /// How many updates there are, for the tab's name.
+    pub fn updates(&self) -> usize {
+        self.all.iter().filter(|o| o.update).map(|o| &o.package.id).collect::<std::collections::BTreeSet<_>>().len()
+    }
+
+    /// The tabs' names: the views, Updates with its count.
+    pub fn tab_names(&self) -> Vec<String> {
+        let n = self.updates();
+        VIEWS.iter().map(|v| if *v == "Updates" && n > 0 { format!("Updates ({n})") } else { (*v).to_string() }).collect()
+    }
+
+    /// Why nothing is listed, once read: no repository on, none read, a search or filter, or an empty view; empty while
+    /// something is listed.
     pub fn empty_saying(&self) -> String {
         if self.reading || !self.shown().is_empty() {
             return String::new();
         }
         let where_ = "Repositories are turned on and added in the Settings app, on its Package repositories page.";
-        if self.none_on {
+        if self.view == INSTALLED && self.search.is_empty() && self.repo.is_empty() && self.tag.is_empty() {
+            return "Nothing is installed from a package yet.".into();
+        }
+        if self.view == UPDATES && self.search.is_empty() && self.repo.is_empty() && self.tag.is_empty() {
+            return "Everything installed is up to date.".into();
+        }
+        if self.none_on && self.view == AVAILABLE {
             return format!("No package repository is on. {where_}");
         }
-        if self.all.is_empty() {
+        if self.all.is_empty() && self.view == AVAILABLE {
             return format!("{}{where_}", if self.read.is_empty() { "No repository could be read: check the connection. " } else { "The repositories you have on offer no packages. " });
         }
-        if !self.search.is_empty() {
-            return "Nothing here matches the search.".into();
-        }
-        let elsewhere: Vec<&str> = TABS.iter().filter(|(k, _)| *k != self.kind && self.all.iter().any(|o| o.holds(k))).map(|(_, l)| *l).collect();
-        let list = match elsewhere.split_last() {
-            None => String::new(),
-            Some((last, [])) => format!(" Look under {last}."),
-            Some((last, rest)) => format!(" Look under {} or {last}.", rest.join(", ")),
-        };
-        format!("No {} packages in the repositories you have on.{list}", noun(&self.kind))
+        "Nothing here matches the search and filters.".into()
     }
 
     pub fn rows(&self) -> Vec<SettingData> {
-        self.shown()
-            .into_iter()
-            .map(|o| SettingData { label: format!("{}  {}", o.title(), o.installed.as_deref().filter(|_| o.installed.is_some()).unwrap_or(&o.version.version)).into(), value: catalog::describe(o).into(), columns: ModelRc::new(VecModel::from(catalog::columns(o).into_iter().map(slint::SharedString::from).collect::<Vec<_>>())), kind: 2, off: !(o.installable || o.installed.is_some()), ..Default::default() })
-            .collect()
+        self.shown().into_iter().map(row_of).collect()
     }
 
-    /// The panel: the package under the cursor, what its details would say first (summary, version, license, what is
-    /// installed, publisher), then the Catalog's own state. Looking asks for nothing.
+    /// The detail panel: the package under the cursor (its parts grouped under it), then the Package Manager's own state.
+    /// Looking asks for nothing.
     pub fn info_at(&self, at: Option<usize>) -> Vec<InfoLine> {
-        let head = |t: &str| InfoLine { head: true, text: t.into(), ..Default::default() };
-        let line = |t: String| InfoLine { head: false, text: t.into(), ..Default::default() };
-        let mut lines = Vec::new();
-        if let Some(o) = at.and_then(|i| self.shown().into_iter().nth(i)) {
-            lines.push(head(o.title()));
-            for (name, value) in catalog::facts(o).into_iter().filter(|(_, v)| !v.is_empty()).take(5) {
-                lines.extend(wrap(&format!("{name}: {value}"), INFO_WIDTH).into_iter().map(line));
-            }
-        }
+        let mut lines = at.and_then(|i| self.shown().into_iter().nth(i)).map(detail).unwrap_or_default();
         lines.extend(self.info());
         lines
     }
@@ -179,29 +236,107 @@ impl Catalog {
     pub fn info(&self) -> Vec<InfoLine> {
         let head = |t: &str| InfoLine { head: true, text: t.into(), ..Default::default() };
         let line = |t: String| InfoLine { head: false, text: t.into(), ..Default::default() };
-        let mut lines = vec![head("Catalog")];
-        lines.extend(wrap(&self.status, INFO_WIDTH).into_iter().map(line));
-        lines.extend(wrap(&self.empty_saying(), INFO_WIDTH).into_iter().map(line));
-        lines
+        let said: Vec<InfoLine> = wrap(&self.status, INFO_WIDTH).into_iter().chain(wrap(&self.empty_saying(), INFO_WIDTH)).filter(|l| !l.is_empty()).map(line).collect();
+        if said.is_empty() {
+            return vec![];
+        }
+        std::iter::once(head("Packages")).chain(said).collect()
     }
 }
 
+/// A row: its name, then its tags, publisher and version (the update's after an arrow), and its status at the end.
+pub fn row_of(o: &Offer) -> SettingData {
+    let clean = crate::apps::prompt::clean;
+    let version = match (&o.installed, o.update) {
+        (Some(v), true) if !v.is_empty() => format!("{} → {}", clean(v), clean(&o.version.version)),
+        (Some(v), _) if !v.is_empty() => clean(v),
+        _ => clean(&o.version.version),
+    };
+    let mut about: Vec<String> = o.package.tags.iter().take(3).map(|t| clean(t)).collect();
+    let by = if o.package.publisher.is_empty() { &o.repository } else { &o.package.publisher };
+    if !by.is_empty() {
+        about.push(clean(by));
+    }
+    if !version.is_empty() {
+        about.push(format!("v{version}"));
+    }
+    if o.installed.is_some() && o.record.withdrawn.as_ref().is_some_and(|w| !w.reason.is_empty()) {
+        about.push("withdrawn".into());
+    }
+    SettingData { label: clean(o.title()).into(), detail: about.join(" · ").into(), status: o.state().into(), kind: 2, fluid: true, off: !(o.installable || o.installed.is_some()), ..Default::default() }
+}
+
+/// The primary action for an offer: Update, Install (the repository's build over a different one), Uninstall; none for
+/// what cannot be installed here or comes with the app.
+pub fn action_of(o: &Offer) -> Option<&'static str> {
+    if o.update && o.installable {
+        Some("Update")
+    } else if o.other_build && o.installable {
+        Some("Install the repository's build")
+    } else if o.installed.is_none() && o.installable {
+        Some("Install")
+    } else if o.installed.is_some() && !o.built_in {
+        Some("Uninstall")
+    } else {
+        None
+    }
+}
+
+/// The detail panel of one package: its name, version, where from and who signed it, its tags and summary, then its
+/// parts under it (required ones marked so, optional ones ticked when here or chosen), then the rest of its facts. It
+/// reads as a summary: nothing in it is a control.
+pub fn detail(o: &Offer) -> Vec<InfoLine> {
+    let clean = crate::apps::prompt::clean;
+    let head = |t: &str| InfoLine { head: true, text: t.into(), ..Default::default() };
+    let line = |t: String| InfoLine { text: t.into(), ..Default::default() };
+    let mut lines = vec![InfoLine { text: clean(o.title()).into(), role: 1, ..Default::default() }];
+    let version = o.installed.clone().filter(|v| !v.is_empty() && !o.update).unwrap_or_else(|| o.version.version.clone());
+    let signed = if !o.package.publisher_key.is_empty() || !o.record.signers.is_empty() { "Signed" } else { "Unsigned" };
+    let from = if o.repository.is_empty() { "installed from a file".to_string() } else { clean(&o.repository) };
+    lines.push(line([format!("v{}", clean(&version)), from, signed.to_string()].join(" · ")));
+    if !o.package.tags.is_empty() {
+        lines.extend(wrap(&o.package.tags.iter().map(|t| clean(t)).collect::<Vec<_>>().join(", "), INFO_WIDTH).into_iter().map(line));
+    }
+    lines.extend(wrap(&clean(&o.package.summary), INFO_WIDTH).into_iter().map(line));
+    let mark = crate::apps::publisher_mark(&o.record.publisher_status);
+    if !mark.is_empty() {
+        lines.push(InfoLine { text: mark.into(), failed: true, ..Default::default() });
+    }
+    // The parts (RFC 0050): what the index lists, else what is installed; never rows of their own.
+    let mut parts: Vec<(String, &str, bool)> = o.version.required.iter().map(|q| (o.part_name(q), "required", true)).collect();
+    parts.extend(o.version.parts.iter().map(|q| (o.part_name(q), "optional", q.ticked || o.has_part(&q.id))));
+    for (id, name) in &o.record.parts {
+        let listed = o.version.required.iter().chain(&o.version.parts).any(|q| q.id == *id);
+        if !listed {
+            let short = id.strip_prefix(&format!("{}.", o.package.id)).unwrap_or(id);
+            parts.push((clean(if name.is_empty() { short } else { name }), "installed", true));
+        }
+    }
+    if !parts.is_empty() {
+        lines.push(head("Included parts"));
+        lines.extend(parts.into_iter().map(|(name, role, on)| line(format!("{} {name}  ·  {role}", if on { "✓" } else { "+" }))));
+    }
+    if o.source.is_empty() {
+        return lines;
+    }
+    lines.push(head("Details"));
+    for (name, value) in catalog::facts(o).into_iter().filter(|(n, v)| !v.is_empty() && !matches!(n.as_str(), "Summary" | "Download for another device")) {
+        lines.extend(wrap(&format!("{name}: {value}"), INFO_WIDTH).into_iter().map(line));
+    }
+    lines
+}
+
 impl Screen {
-    pub(super) fn catalog_open(&mut self, kind: &str) {
+    /// The Package Manager opened on `view`, from the Library or the Settings app (#991).
+    pub fn catalog_open(&mut self, view: usize) {
         self.catalog_generation += 1;
-        let c = Catalog::new(kind, self.catalog_generation);
+        let c = Catalog::new(view, self.catalog_generation);
         let generation = c.generation;
         self.enter(Mode::Catalog(Box::new(c)));
         self.scanned = false;
         self.want_scan = true;
         self.push(Request::Pkg(Req::Installed(generation)), "packages.installed", json!({}));
         self.push(Request::Pkg(Req::Repos(generation)), "packages.repositories", json!({}));
-    }
-
-    /// The Catalog opened for the kind the Library shows ("plugin" for plugins).
-    pub(super) fn catalog_for_kind(&mut self) {
-        let kind = self.kind.key();
-        self.catalog_open(kind);
     }
 
     fn catalog_mut(&mut self, generation: u64) -> Option<&mut Catalog> {
@@ -223,26 +358,87 @@ impl Screen {
         std::mem::take(&mut self.want_scan)
     }
 
+    /// The Settings app's Package repositories page asked for from the sidebar: adding one (true), or as it is.
+    pub fn take_repositories(&mut self) -> Option<bool> {
+        self.repositories.take()
+    }
+
+    /// The Package Manager opened for another screen (the Settings app's Packages page): its Back goes back there.
+    pub fn packages_for(&mut self, view: usize) {
+        self.catalog_open(view);
+        self.asker = true;
+    }
+
+    /// The bar's actions in the Package Manager: the package's primary action, its optional parts, an install from a
+    /// file, and Cancel while an install runs.
+    pub(super) fn catalog_acts(&self) -> Vec<Tool> {
+        let o = self.offer_shown();
+        let mut tools = vec![];
+        let primary = o.as_ref().and_then(action_of);
+        if let Some(action) = primary {
+            tools.push(Tool::new(action));
+        }
+        // Installed with something else first (an update, the repository's build): Uninstall still on the bar.
+        if primary != Some("Uninstall") && o.as_ref().is_some_and(|o| o.installed.is_some() && !o.built_in) {
+            tools.push(Tool::new("Uninstall"));
+        }
+        if o.as_ref().is_some_and(|o| !o.version.parts.is_empty()) {
+            tools.push(Tool::new("Parts..."));
+        }
+        tools.push(Tool::new(OLIB));
+        if self.installing.is_some() {
+            tools.push(Tool::new("Cancel install"));
+        }
+        tools
+    }
+
+    /// Bar action `i` in the Package Manager.
+    pub(super) fn catalog_tool(&mut self, i: usize) {
+        let Some(t) = self.catalog_acts().into_iter().nth(i) else { return };
+        match t.label.as_str() {
+            "Parts..." => self.parts_menu(),
+            OLIB => self.import_file(),
+            "Cancel install" => self.cancel_install(),
+            "Uninstall" => {
+                if let Some(o) = self.offer_shown() {
+                    self.removal_start(super::removal::Item::of(&o));
+                }
+            }
+            _ => {
+                if let Some(o) = self.offer_shown() {
+                    self.catalog_action(o);
+                }
+            }
+        }
+    }
+
+    /// The toolbar's Install .olib...: the file chooser, for an archive to install.
+    pub fn olib(&mut self) {
+        self.import_file();
+        self.show();
+    }
+
+    /// The detail panel's button: the primary action of the package it shows.
+    pub fn panel_action(&mut self) {
+        if let Some(o) = self.offer_shown() {
+            self.catalog_action(o);
+        }
+        self.show();
+    }
+
     pub(super) fn pkg_reply(&mut self, request: Req, result: Result<Value, Error>) -> bool {
         match request {
             Req::Installed(g) => {
                 if let Ok(r) = &result {
-                    let map: BTreeMap<String, InstalledPackage> = {
-                        let mut m: BTreeMap<String, InstalledPackage> = BTreeMap::new();
-                        for p in r["packages"].as_array().into_iter().flatten().map(InstalledPackage::from_json) {
-                            // The newest version installed of each package.
-                            match m.get(&p.id) {
-                                Some(have) if !catalog::older(&have.version, &p.version) => {}
-                                _ => {
-                                    m.insert(p.id.clone(), p);
-                                }
-                            }
-                        }
-                        m
-                    };
+                    let map = installed_map(r);
+                    let bundled = self.bundled.clone();
                     if let Some(c) = self.catalog_mut(g) {
                         c.installed = map;
                         c.installed_known = true;
+                        // Read again after an install or a removal: the offers follow at once.
+                        if !c.reading {
+                            c.all = all_offers(&c.listings, &c.installed, &bundled);
+                        }
                     }
                 } else if let (Err(e), Some(c)) = (&result, self.catalog_mut(g)) {
                     c.status = e.message.clone();
@@ -255,14 +451,11 @@ impl Screen {
                     let on: Vec<Repo> = r["repositories"].as_array().into_iter().flatten().filter(|x| x["enabled"] == true).map(|x| Repo { address: x["address"].as_str().unwrap_or_default().into(), name: x["name"].as_str().unwrap_or_default().into() }).collect();
                     if let Some(c) = self.catalog_mut(g) {
                         c.repos_known = true;
+                        c.repos = on.clone();
                         c.none_on = on.is_empty();
-                        if on.is_empty() {
-                            c.status = "No repository is on. Settings lists them.".into();
-                            c.reading = false;
-                        } else {
-                            c.queue = on;
-                            self.read_next(g);
-                        }
+                        c.queue = on;
+                        // None on: what is installed still lists.
+                        self.read_next(g);
                     }
                 }
                 Err(e) => {
@@ -332,6 +525,9 @@ impl Screen {
             }
             Req::TrustList(ctx, keys) => self.trust_list(ctx, keys, result),
             Req::TrustSet(ctx) => self.trust_set(ctx, result),
+            Req::Removal(item) => self.removal_reply(item, result),
+            Req::Uninstall(item) => self.uninstall_reply(item, result),
+            Req::Follow(g, item, n) => self.follow_reply(g, item, n, result),
         }
         false
     }
@@ -354,124 +550,119 @@ impl Screen {
     fn try_finish(&mut self) {
         let (scanned, bundled) = (self.scanned, self.bundled.clone());
         let Mode::Catalog(c) = &mut self.mode else { return };
-        if !c.reading || c.active || !c.queue.is_empty() || !c.installed_known || !c.repos_known || !scanned || c.none_on {
+        if !c.reading || c.active || !c.queue.is_empty() || !c.installed_known || !c.repos_known || !scanned {
             return;
         }
         c.reading = false;
-        c.all = offers(&c.listings, &c.installed, &bundled);
-        c.status = if c.read.is_empty() { String::new() } else { format!("From {}.", c.read.join(", ")) };
+        c.all = all_offers(&c.listings, &c.installed, &bundled);
+        c.status = if c.none_on { "No repository is on. Settings lists them.".into() } else if c.read.is_empty() { String::new() } else { format!("From {}.", c.read.join(", ")) };
         if !c.failed.is_empty() {
             c.status += &format!("{}Not read: {}.", if c.status.is_empty() { "" } else { " " }, c.failed.join("; "));
         }
-        // Opened on a tab with nothing to show, it moves to the first that has something.
-        let has = |c: &Catalog, k: &str| c.all.iter().any(|o| o.holds(k));
-        if c.search.is_empty() && !has(c, &c.kind) {
-            if let Some((k, _)) = TABS.iter().find(|(k, _)| has(c, k)) {
-                c.kind = (*k).to_string();
-            }
-        }
     }
 
-    /// The Catalog's tab `i`.
+    /// The Package Manager's view `i`.
     pub(super) fn catalog_tab(&mut self, i: usize) {
-        if let (Mode::Catalog(c), Some((k, _))) = (&mut self.mode, TABS.get(i)) {
-            c.kind = (*k).to_string();
+        if let (Mode::Catalog(c), true) = (&mut self.mode, i < VIEWS.len()) {
+            c.view = i;
         }
         self.b.reset_cursor();
     }
 
-    /// What an opened package says beside its details: its name, what it holds and its tags.
-    pub(super) fn package_info(&self, o: &Offer) -> Vec<InfoLine> {
-        let head = |t: &str| InfoLine { head: true, text: t.into(), ..Default::default() };
-        let line = |t: String| InfoLine { head: false, text: t.into(), ..Default::default() };
-        let mut lines = vec![head("Package"), line(format!("{} {}", crate::apps::prompt::clean(o.title()), crate::apps::prompt::clean(&o.version.version)))];
-        lines.extend(wrap(&crate::apps::prompt::clean(&o.package.summary), INFO_WIDTH).into_iter().map(line));
-        if !o.package.tags.is_empty() {
-            let tags: Vec<String> = o.package.tags.iter().map(|t| crate::apps::prompt::clean(t)).collect();
-            lines.push(line(tags.join(", ")));
-        }
-        lines
-    }
-
     /// The offer shown at row `at` of the list.
-    fn offer_at(&self, at: usize) -> Option<Offer> {
+    pub(super) fn offer_at(&self, at: usize) -> Option<Offer> {
         match &self.mode {
             Mode::Catalog(c) => c.shown().get(at).map(|o| (*o).clone()),
             _ => None,
         }
     }
 
+    /// The offer the detail panel shows: the one under the cursor, or the one last under it while the cursor is elsewhere.
+    pub(super) fn offer_shown(&self) -> Option<Offer> {
+        if let Some(at) = self.b.cursor.at {
+            return self.offer_at(at);
+        }
+        let Mode::Catalog(c) = &self.mode else { return None };
+        let (source, id) = c.chosen.as_ref()?;
+        c.shown().into_iter().find(|o| &o.source == source && &o.package.id == id).cloned()
+    }
+
+    /// The row under the cursor kept as the one chosen.
+    pub(super) fn keep_chosen(&mut self) {
+        let at = self.b.cursor.at;
+        if let (Mode::Catalog(c), Some(at)) = (&mut self.mode, at) {
+            c.chosen = c.shown().get(at).map(|o| (o.source.clone(), o.package.id.clone()));
+        }
+    }
+
+    /// A row pressed (the dial's press, or the panel's button): its primary action, asked about first.
     pub(super) fn catalog_press(&mut self, at: usize) {
-        if let Some(offer) = self.offer_at(at) {
-            self.enter(Mode::Package(Box::new(offer)));
+        if let Some(o) = self.offer_at(at) {
+            self.catalog_action(o);
         }
     }
 
-    /// The details of an opened package: what can be done first (Install, Update to V, or the repository's build: the dial
-    /// reaches it at once), then each fact a row, the download addresses after, then Back.
-    pub(super) fn package_rows(o: &Offer) -> Vec<(SettingData, Option<PackageRow>)> {
-        let fact = |label: &str, value: String| SettingData { label: label.into(), value: value.into(), kind: 4, ..Default::default() };
-        let mut rows: Vec<(SettingData, Option<PackageRow>)> = Vec::new();
-        if o.to_install() {
-            let label = if o.update { format!("Update to {}", o.version.version) } else if o.other_build { "Install the repository's build".to_string() } else { "Install".to_string() };
-            rows.push((SettingData { label: label.into(), value: if o.installable { String::new() } else { "not here".into() }.into(), kind: 2, off: !o.installable, ..Default::default() }, Some(PackageRow::Install)));
-        }
-        for (i, q) in o.version.parts.iter().enumerate() {
-            let here = o.has_part(&q.id);
-            // Chosen for the install above, or added to the package installed; what is here can always be removed.
-            let off = !here && (!o.installable || !(o.to_install() || o.record.kind == "package"));
-            rows.push((SettingData { label: o.part_name(q).into(), value: q.kind.as_str().into(), kind: 1, on: q.ticked, switch: true, off, ..Default::default() }, Some(PackageRow::Part(i))));
-        }
-        rows.extend(catalog::facts(o).into_iter().filter(|(n, _)| n != "Download for another device").map(|(n, v)| (fact(&n, v), None)));
-        let downloads = catalog::downloads(o);
-        if !downloads.is_empty() {
-            rows.push((fact("Download for another device", String::new()), None));
-            rows.extend(downloads.into_iter().map(|(platform, address)| (SettingData { label: format!("  {platform}").into(), value: address.into(), kind: 4, ..Default::default() }, None)));
-        }
-        rows.push((SettingData { label: "Back".into(), value: String::new().into(), kind: 2, ..Default::default() }, Some(PackageRow::Back)));
-        rows
-    }
-
-    pub(super) fn package_press(&mut self, at: usize) {
-        let Mode::Package(o) = &self.mode else { return };
-        let o = (**o).clone();
-        match Screen::package_rows(&o).get(at).filter(|r| !r.0.off).and_then(|r| r.1) {
-            Some(PackageRow::Part(i)) => self.part_press(&o, i),
-            Some(PackageRow::Back) => self.leave(),
-            Some(PackageRow::Install) if o.installable => {
-                // The Catalog closes and the install goes on in the Library, as the JUCE dialog's does.
-                self.leave();
-                self.leave();
-                if o.other_build && !o.update {
-                    // Over a different build only when the user says so, having seen both.
-                    self.notice = Some(("Install the repository's build?".into(), catalog::replace_question(&o), vec!["Install the repository's build".into(), "Cancel".into()]));
-                    self.notice_for = Some(NoticeFor::Replace(Box::new(o)));
-                } else {
-                    let ctx = Ctx { source: o.source.clone(), id: o.package.id.clone(), version: o.version.version.clone(), publisher: o.package.publisher.clone(), publisher_key: o.package.publisher_key.clone(), replace: false, accept: false, locked: Value::Null, grant: Value::Null, optional: o.optional() };
-                    self.install_package(ctx);
-                }
+    /// The primary action of a package: Install, Update or the repository's build after a question; Uninstall asks what
+    /// removing it means first (removal.rs).
+    pub(super) fn catalog_action(&mut self, o: Offer) {
+        let clean = crate::apps::prompt::clean;
+        match action_of(&o) {
+            Some("Uninstall") => self.removal_start(super::removal::Item::of(&o)),
+            Some("Install the repository's build") => {
+                // Over a different build only when the user says so, having seen both.
+                self.notice = Some(("Install the repository's build?".into(), catalog::replace_question(&o), vec!["Install the repository's build".into(), "Cancel".into()]));
+                self.notice_for = Some(NoticeFor::Replace(Box::new(o)));
             }
-            _ => {}
+            Some(which) => {
+                let mut message = String::new();
+                if !o.repository.is_empty() {
+                    message += &format!("It is offered by {}. ", clean(&o.repository));
+                }
+                if o.version.size > 0 {
+                    message += &format!("It is {}. ", super::files::size_text(o.version.size));
+                }
+                let title = format!("{which} {} {}?", clean(o.title()), clean(&o.version.version));
+                self.notice = Some((title, message.trim_end().to_string(), vec![which.into(), "Cancel".into()]));
+                self.notice_for = Some(NoticeFor::InstallOffer(Box::new(o)));
+            }
+            None => {}
         }
     }
 
-    /// An optional part's checkbox (RFC 0050): one installed is removed once the user says so; another is chosen for the
-    /// install or update the page offers, or added to the package installed.
-    fn part_press(&mut self, o: &Offer, i: usize) {
+    /// The question before an install or update, answered.
+    pub(super) fn install_answer(&mut self, o: Offer, choice: Option<usize>) {
+        if choice == Some(0) {
+            let ctx = Ctx { source: o.source.clone(), id: o.package.id.clone(), version: o.version.version.clone(), publisher: o.package.publisher.clone(), publisher_key: o.package.publisher_key.clone(), replace: false, accept: false, locked: Value::Null, grant: Value::Null, optional: o.optional() };
+            self.install_package(ctx);
+        }
+    }
+
+    /// The bar's Parts...: the optional parts of the package shown, each ticked when here or chosen for its install.
+    pub(super) fn parts_menu(&mut self) {
+        let Some(o) = self.offer_shown() else { return };
+        let items = o.version.parts.iter().enumerate().map(|(i, q)| crate::menu::Item::ticked(o.part_name(q), i, q.ticked || o.has_part(&q.id))).collect();
+        self.menu = Some((format!("Parts of {}", crate::apps::prompt::clean(o.title())), items));
+        self.menu_for = Some(MenuFor::Parts(Box::new(o)));
+    }
+
+    /// An optional part chosen in the Parts menu (RFC 0050): one installed is removed once the user says so
+    /// (`packages.removePart`); another is chosen for the install or update offered, or added to the package installed
+    /// (`packages.addPart`).
+    pub(super) fn part_chosen(&mut self, o: Offer, i: usize) {
         let Some(part) = o.version.parts.get(i) else { return };
         if o.has_part(&part.id) {
             let name = o.part_name(part);
             self.notice = Some((format!("Remove {name}?"), format!("Its Sounds and Performances are removed. Your own copies stay, and the rest of {} is not touched.", crate::apps::prompt::clean(o.title())), vec!["Remove".into(), "Cancel".into()]));
             self.notice_for = Some(NoticeFor::RemovePart(o.package.id.clone(), part.id.clone(), name));
         } else if o.to_install() {
-            if let Mode::Package(o) = &mut self.mode {
-                if let Some(q) = o.version.parts.get_mut(i) {
+            // Kept in the listing, so the install the panel offers takes it.
+            let id = part.id.clone();
+            if let Mode::Catalog(c) = &mut self.mode {
+                for q in c.all.iter_mut().filter(|x| x.package.id == o.package.id).flat_map(|x| x.version.parts.iter_mut()).filter(|q| q.id == id) {
                     q.ticked = !q.ticked;
                 }
             }
-        } else {
-            self.leave();
-            self.leave();
+        } else if o.installable {
             self.add_package_part(AddPartCtx { id: o.package.id.clone(), part: part.id.clone(), grant: Value::Null });
         }
     }
@@ -645,6 +836,28 @@ impl Screen {
 // The install itself, the one way both the Catalog here and the Settings app's Available page (settings_available.rs)
 // install a package from a repository: the request, what its job comes to, and the keys trusted when the user says so.
 
+/// The newest version installed of each package (`packages.installed`), by ID.
+pub fn installed_map(r: &Value) -> BTreeMap<String, InstalledPackage> {
+    let mut m: BTreeMap<String, InstalledPackage> = BTreeMap::new();
+    for p in r["packages"].as_array().into_iter().flatten().map(InstalledPackage::from_json) {
+        match m.get(&p.id) {
+            Some(have) if !catalog::older(&have.version, &p.version) => {}
+            _ => {
+                m.insert(p.id.clone(), p);
+            }
+        }
+    }
+    m
+}
+
+/// What the repositories offer, then what is installed that none of them offers.
+fn all_offers(listings: &[(String, Listing)], installed: &BTreeMap<String, InstalledPackage>, bundled: &BTreeMap<String, String>) -> Vec<Offer> {
+    let mut all = offers(listings, installed, bundled);
+    let only = catalog::installed_only(&all, installed);
+    all.extend(only);
+    all
+}
+
 /// `packages.addPart`'s params for adding an optional part (#718).
 pub fn add_part_params(ctx: &AddPartCtx) -> Value {
     let mut params = json!({"id": ctx.id, "part": ctx.part});
@@ -748,18 +961,10 @@ pub fn trust_params(ctx: &Ctx, keys: &[(String, String)], had: &[Value]) -> Vec<
         .collect()
 }
 
-/// What a row of an opened package does.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub enum PackageRow {
-    Install,
-    /// The offered version's optional part at this place.
-    Part(usize),
-    Back,
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use super::super::install::Held;
     use serde_json::json;
 
     /// An offer of `kind` ("sound", "performance", ...): `holds` comes from its version's types.
@@ -772,82 +977,156 @@ mod tests {
         }
     }
 
-    #[test]
-    fn noun_names_each_kind() {
-        assert_eq!(noun("performance"), "Performance");
-        assert_eq!(noun("sound"), "Sound");
-        assert_eq!(noun("plugin"), "plugin");
-        assert_eq!(noun("asset"), "content");
-        assert_eq!(noun("something else"), "content", "a kind outside the tabs reads as content");
+    /// The offer as a repository lists it, installed at `here` (with an update when `here` is older).
+    fn at(o: Offer, repo: &str, here: Option<&str>) -> Offer {
+        let update = here.is_some_and(|h| catalog::older(h, &o.version.version));
+        Offer { repository: repo.into(), source: format!("https://{repo}"), installable: true, installed: here.map(String::from), update, ..o }
+    }
+
+    fn catalog(all: Vec<Offer>) -> Catalog {
+        let mut c = Catalog::new(AVAILABLE, 1);
+        c.reading = false;
+        c.repos = vec![Repo { address: "https://Official".into(), name: "Official".into() }, Repo { address: "https://Community".into(), name: "Community".into() }];
+        c.all = all;
+        c
+    }
+
+    fn ids(c: &Catalog) -> Vec<&str> {
+        c.shown().iter().map(|o| o.package.id.as_str()).collect()
+    }
+
+    fn sample() -> Catalog {
+        catalog(vec![
+            at(offer("organ", "Baroque Organ", "sound", "Pipes", &["organ", "acoustic"]), "Official", None),
+            at(offer("rhodes", "Rhodes", "sound", "Keys", &["keys"]), "Official", Some("1.0")),
+            at(offer("brass", "FM Brass", "performance", "Brass", &["synth"]), "Official", Some("0.9")),
+            at(offer("reverb", "Reverb", "plugin", "Halls", &["effects"]), "Community", Some("1.0")),
+            at(offer("bass", "Sub Bass", "sound", "Subs", &["synth"]), "Community", None),
+        ])
     }
 
     #[test]
-    fn the_catalog_shows_the_kind_the_tab_holds_in_list_order() {
-        let c = Catalog { kind: "sound".into(), all: vec![offer("a", "Arps", "sound", "Pads", &["warm"]), offer("b", "Bass", "sound", "Subs", &["deep"]), offer("p", "Pad", "performance", "Layers", &[])], ..Catalog::new("sound", 1) };
-        let shown = c.shown();
-        assert_eq!(shown.iter().map(|o| o.package.id.as_str()).collect::<Vec<_>>(), ["a", "b"], "the performance stay off the sound tab; the first and last come in list order");
+    fn each_view_lists_what_it_names() {
+        let mut c = sample();
+        assert_eq!(ids(&c), ["organ", "rhodes", "brass", "reverb", "bass"], "Available is everything the repositories offer, installed or not");
+        c.view = INSTALLED;
+        assert_eq!(ids(&c), ["rhodes", "brass", "reverb"]);
+        c.view = UPDATES;
+        assert_eq!(ids(&c), ["brass"]);
+        assert_eq!(c.tab_names(), ["Available", "Installed", "Updates (1)"], "Updates says how many");
+        c.all.retain(|o| !o.update);
+        assert_eq!(c.tab_names(), ["Available", "Installed", "Updates"], "none: no count");
     }
 
     #[test]
-    fn the_search_is_every_word_anywhere_in_case_insensitively() {
-        let c = Catalog {
-            kind: "sound".into(),
-            search: "WARM  PADS".into(),
-            all: vec![offer("a", "Arps", "sound", "Pads", &["warm"]), offer("b", "Bass", "sound", "Warm pads", &[]), offer("c", "Cello", "sound", "Strings", &[])],
-            ..Catalog::new("sound", 1)
-        };
-        let shown = c.shown();
-        assert_eq!(shown.iter().map(|o| o.package.id.as_str()).collect::<Vec<_>>(), ["a", "b"], "every word, any field, either case; a two-word search matches both");
-        // Out of range: a search matching nobody.
-        let c = Catalog { kind: "sound".into(), search: "   no-such-word   ".into(), all: vec![offer("a", "Arps", "sound", "Pads", &[])], ..Catalog::new("sound", 1) };
-        assert!(c.shown().is_empty(), "whitespace is trimmed and nothing matches");
+    fn the_repository_tag_and_search_narrow_together() {
+        let mut c = sample();
+        c.repo = "Community".into();
+        assert_eq!(ids(&c), ["reverb", "bass"]);
+        assert_eq!(c.repo_counts(), [(String::new(), 5), ("Official".into(), 3), ("Community".into(), 2)], "the sidebar counts every repository of the view");
+        c.repo.clear();
+        c.tag = "synth".into();
+        assert_eq!(ids(&c), ["brass", "bass"], "a tag, whatever content the package holds");
+        c.view = INSTALLED;
+        assert_eq!(ids(&c), ["brass"], "the view and the tag together");
+        c.view = AVAILABLE;
+        c.search = "SUB".into();
+        assert_eq!(ids(&c), ["bass"], "the search, the tag and the view together");
+        c.search = "no-such-word".into();
+        assert!(c.shown().is_empty());
+        assert_eq!(c.empty_saying(), "Nothing here matches the search and filters.");
+    }
+
+    #[test]
+    fn the_tags_are_those_of_what_the_view_lists_and_the_chosen_one_stays() {
+        let mut c = sample();
+        c.view = INSTALLED;
+        assert_eq!(c.tags(), [("effects".to_string(), 1), ("keys".into(), 1), ("synth".into(), 1)]);
+        c.tag = "organ".into();
+        assert!(c.tags().contains(&("organ".to_string(), 0)), "a chosen tag the view does not hold is still offered, to let it go");
+    }
+
+    #[test]
+    fn an_installed_package_shows_once_though_two_repositories_offer_it() {
+        let mut c = catalog(vec![at(offer("a", "Arps", "sound", "", &[]), "Official", Some("1.0")), at(offer("a", "Arps", "sound", "", &[]), "Community", Some("1.0"))]);
+        assert_eq!(ids(&c), ["a", "a"], "Available lists each repository's offer");
+        c.view = INSTALLED;
+        assert_eq!(ids(&c), ["a"]);
+    }
+
+    #[test]
+    fn a_row_says_its_tags_publisher_version_and_status() {
+        let c = sample();
+        let rows = c.rows();
+        assert_eq!((rows[0].label.as_str(), rows[0].detail.as_str(), rows[0].status.as_str()), ("Baroque Organ", "organ · acoustic · Quill · v1.0", "Available"));
+        assert_eq!((rows[1].detail.as_str(), rows[1].status.as_str()), ("keys · Quill · v1.0", "Installed"));
+        assert_eq!((rows[2].detail.as_str(), rows[2].status.as_str()), ("synth · Quill · v0.9 → 1.0", "Update"));
+    }
+
+    #[test]
+    fn the_primary_action_is_install_update_or_uninstall() {
+        let c = sample();
+        let actions: Vec<_> = c.shown().iter().map(|o| action_of(o)).collect();
+        assert_eq!(actions, [Some("Install"), Some("Uninstall"), Some("Update"), Some("Uninstall"), Some("Install")]);
+        let mut o = offer("x", "X", "sound", "", &[]);
+        o.installable = false;
+        assert_eq!(action_of(&o), None, "what cannot be installed here offers nothing");
+        let o = Offer { built_in: true, installed: Some("1.0".into()), ..offer("x", "X", "plugin", "", &[]) };
+        assert_eq!(action_of(&o), None, "what comes with the app is not uninstalled");
     }
 
     #[test]
     fn empty_saying_is_empty_while_reading_or_listing_something() {
-        let c = Catalog::new("sound", 1);
+        let c = Catalog::new(AVAILABLE, 1);
         assert!(c.reading, "new catalogs are still reading");
         assert_eq!(c.empty_saying(), "");
-        let mut c = Catalog::new("sound", 1);
-        c.reading = false;
-        c.all = vec![offer("a", "Arps", "sound", "Pads", &[])];
-        assert_eq!(c.empty_saying(), "", "a tab with something listed says nothing");
+        assert_eq!(sample().empty_saying(), "", "a view with something listed says nothing");
     }
 
     #[test]
     fn empty_saying_names_what_to_do_each_way() {
         let where_ = "Repositories are turned on and added in the Settings app, on its Package repositories page.";
-        // No repository on.
-        let mut c = Catalog::new("sound", 1);
-        c.reading = false;
+        let mut c = catalog(vec![]);
         c.none_on = true;
         assert_eq!(c.empty_saying(), format!("No package repository is on. {where_}"));
-        // None could be read.
-        let mut c = Catalog::new("sound", 1);
-        c.reading = false;
+        let c = catalog(vec![]);
         assert_eq!(c.empty_saying(), format!("No repository could be read: check the connection. {where_}"));
-        // They read but offered nothing.
-        let mut c = Catalog::new("sound", 1);
-        c.reading = false;
+        let mut c = catalog(vec![]);
         c.read.push("Example".into());
         assert_eq!(c.empty_saying(), format!("The repositories you have on offer no packages. {where_}"));
-        // A search with no match.
-        let mut c = Catalog::new("sound", 1);
-        c.reading = false;
-        c.all = vec![offer("a", "Arps", "sound", "Pads", &[])];
-        c.search = "no-such-word".into();
-        assert_eq!(c.empty_saying(), "Nothing here matches the search.");
-        // This tab is empty but another has something: point to it.
-        let mut c = Catalog::new("sound", 1);
-        c.reading = false;
-        c.all = vec![offer("p", "Pad", "performance", "Layers", &[])];
-        assert_eq!(c.empty_saying(), "No Sound packages in the repositories you have on. Look under Performances.");
-        // Nothing anywhere: a repository offering only a kind no tab holds leaves every tab empty, with no redirection.
-        let others = |id: &str, name: &str| Offer { repository: "Example".into(), package: Package { id: id.into(), name: name.into(), ..Default::default() }, version: catalog::Version { version: "1.0".into(), types: vec![("oscairn.midi".into(), 1)], ..Default::default() }, ..Default::default() };
-        let mut c = Catalog::new("sound", 1);
-        c.reading = false;
-        c.all = vec![others("d", "Drums"), others("e", "SFX")];
-        assert_eq!(c.empty_saying(), "No Sound packages in the repositories you have on.");
+        c.view = INSTALLED;
+        assert_eq!(c.empty_saying(), "Nothing is installed from a package yet.");
+        c.view = UPDATES;
+        assert_eq!(c.empty_saying(), "Everything installed is up to date.");
+    }
+
+    #[test]
+    fn a_packages_parts_are_listed_under_it_never_as_packages_of_their_own() {
+        // RFC 0050: an installed package's init library is one of its parts; packages.installed names it in `parts`.
+        let r = json!({"packages": [{"id": "org.oscairn.classical-organ", "name": "Classical Organ", "version": "1.0.0", "kind": "package", "parts": [
+            {"kind": "library", "role": "required", "id": "org.oscairn.classical-organ.init", "name": "Classical Organ Init"},
+            {"kind": "library", "role": "optional", "id": "org.oscairn.classical-organ.extra", "name": "Extra Stops"}]}]});
+        let installed = installed_map(&r);
+        let all = all_offers(&[], &installed, &BTreeMap::new());
+        assert_eq!(all.iter().map(|o| o.package.id.as_str()).collect::<Vec<_>>(), ["org.oscairn.classical-organ"], "one row: the package, not its init");
+        let mut c = catalog(all);
+        c.view = INSTALLED;
+        assert_eq!(ids(&c), ["org.oscairn.classical-organ"]);
+        let text: Vec<String> = detail(c.shown()[0]).iter().map(|l| l.text.to_string()).collect();
+        let parts = text.iter().position(|t| t == "Included parts").expect("the parts are under the package");
+        assert_eq!(text[parts + 1..], ["✓ Classical Organ Init  ·  installed", "✓ Extra Stops  ·  installed"]);
+        assert_eq!(action_of(c.shown()[0]), Some("Uninstall"), "the package is uninstalled whole, its parts with it");
+    }
+
+    #[test]
+    fn an_offered_packages_parts_say_required_or_optional() {
+        let mut o = at(offer("org.example.organ", "Organ", "sound", "Pipes", &[]), "Official", None);
+        o.version.required = vec![Held { kind: String::new(), id: "org.example.organ.init".into(), name: "Organ Init".into(), ticked: true, part: String::new() }];
+        o.version.parts = vec![Held { kind: String::new(), id: "org.example.organ.pedals".into(), name: String::new(), ticked: false, part: String::new() }];
+        let text: Vec<String> = detail(&o).iter().map(|l| l.text.to_string()).collect();
+        let parts = text.iter().position(|t| t == "Included parts").unwrap();
+        assert_eq!(text[parts + 1..parts + 3], ["✓ Organ Init  ·  required", "+ pedals  ·  optional"]);
+        assert!(!text.iter().any(|t| t.contains("another device")), "no dead download rows in the panel");
     }
 
     #[test]
@@ -922,40 +1201,5 @@ mod tests {
         // The publisher's name is used only where the repository vouches for the key.
         let ctx = Ctx { source: "s".into(), id: "a".into(), version: "1.0".into(), publisher: String::new(), publisher_key: "0123456789abcdef".into(), replace: false, accept: false, locked: Value::Null, grant: Value::Null, optional: None };
         assert_eq!(trust_params(&ctx, &[("pub1".into(), "0123456789abcdef".into())], &[])[0]["name"], "Key 0123456789abcdef");
-    }
-
-    #[test]
-    fn an_opened_package_offers_install_or_update_and_always_back() {
-        let facts = |o: &Offer| Screen::package_rows(o);
-        let rows = facts(&offer("a", "Arps", "sound", "Pads", &[]));
-        let (first, back) = (rows.first().unwrap(), rows.last().unwrap());
-        assert_eq!((first.0.label.as_str(), first.1), ("Install", Some(PackageRow::Install)));
-        assert_eq!((back.0.label.as_str(), back.1), ("Back", Some(PackageRow::Back)), "Back is last, whatever is offered");
-        // Not installable on this device: the row says so and is off.
-        let mut o = offer("a", "Arps", "sound", "Pads", &[]);
-        o.installable = false;
-        o.version.incompatible = "it has no build for this device (linux-arm64)".into();
-        let rows = facts(&o);
-        let first = rows.first().unwrap();
-        assert_eq!(first.0.value.as_str(), "not here");
-        assert!(first.0.off);
-        // An update is offered in place of Install.
-        let mut o = offer("a", "Arps", "sound", "Pads", &[]);
-        o.installed = Some("0.9".into());
-        o.update = true;
-        o.version.version = "2.0".into();
-        let rows = facts(&o);
-        assert_eq!(rows.first().unwrap().0.label.as_str(), "Update to 2.0");
-        // The repository's build when a different build is installed.
-        let mut o = offer("a", "Arps", "sound", "Pads", &[]);
-        o.other_build = true;
-        let rows = facts(&o);
-        assert_eq!(rows.first().unwrap().0.label.as_str(), "Install the repository's build");
-        // Installed as built, nothing to install: only the facts and Back.
-        let mut o = offer("a", "Arps", "sound", "Pads", &[]);
-        o.installed = Some("1.0".into());
-        let rows = facts(&o);
-        assert!(rows.iter().all(|(_, row)| *row != Some(PackageRow::Install)));
-        assert!(!rows.is_empty() && rows[rows.len() - 1].1 == Some(PackageRow::Back));
     }
 }

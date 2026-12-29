@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! The Catalog (ui/LIBRARY-APP.md D4 to D7; hosts/standalone/Catalog.cpp, RFC 0031): the packages the enabled repositories
-//! offer, as the Library's Install opens them. This is the model, a port of Catalog.cpp's `offers`, `describe`,
+//! offer, as the Library's Install opens them. This is the model, a port of Catalog.cpp's `offers`,
 //! `facts`, `replaceQuestion`, `codeQuestion` and `downloads`; the screen that shows it and the requests that fill it
 //! are catalog_flow.rs.
 
@@ -75,6 +75,8 @@ pub struct Version {
     pub exports: Vec<(String, String)>,
     /// Its optional parts (RFC 0050), ticked as an install or update from here takes them.
     pub parts: Vec<Held>,
+    /// Its required parts (RFC 0050): installed and removed with the package, never one by one.
+    pub required: Vec<Held>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -118,6 +120,7 @@ impl Package {
                     withdrawn: Withdrawn::from_json(&v["withdrawn"]),
                     exports: v["exports"].as_array().into_iter().flatten().map(|e| (text(e, "platform"), text(e, "address"))).collect(),
                     parts: v["parts"].as_array().into_iter().flatten().filter(|q| q["role"] == "optional").map(Held::part).collect(),
+                    required: v["parts"].as_array().into_iter().flatten().filter(|q| q["role"] != "optional").map(Held::part).collect(),
                 })
                 .collect(),
         }
@@ -138,6 +141,12 @@ pub struct Installed {
     pub dependency: bool,
     /// The parts a package with parts holds here: each one's ID and name.
     pub parts: Vec<(String, String)>,
+    /// Its name, as the engine reports it; empty where it has none.
+    pub name: String,
+    /// How the engine judged the publisher of an app it carries: `unknown`, `unsigned`, else empty (#717).
+    pub publisher_status: String,
+    /// It carries an app, whose data folder stays unless its removal says otherwise.
+    pub app: bool,
 }
 
 impl Installed {
@@ -154,6 +163,14 @@ impl Installed {
             withdrawn: Withdrawn::from_json(&x["withdrawn"]),
             dependency: x["dependency"] == true,
             parts: x["parts"].as_array().into_iter().flatten().map(|q| (q["id"].as_str().unwrap_or_default().into(), q["name"].as_str().unwrap_or_default().into())).collect(),
+            name: text("name"),
+            app: x["parts"].as_array().into_iter().flatten().any(|q| q["kind"] == "app"),
+            // The worst judgment of its apps' publishers: unknown, then unsigned.
+            publisher_status: x["parts"].as_array().into_iter().flatten().filter(|q| q["kind"] == "app").fold(String::new(), |status, q| match q["status"].as_str() {
+                Some("unknown") => "unknown".into(),
+                Some("unsigned") if status.is_empty() => "unsigned".into(),
+                _ => status,
+            }),
         }
     }
 }
@@ -312,7 +329,38 @@ pub fn offers(listings: &[(String, Listing)], installed: &BTreeMap<String, Insta
     out
 }
 
-const SEPARATOR: &str = "  ·  ";
+/// The installed packages no listing offers (installed from a file, or from a repository not read now), each an offer of
+/// its own so the Package Manager's Installed view lists everything installed. Their parts are not rows: they live in
+/// the record of the package that holds them (RFC 0050).
+pub fn installed_only(listed: &[Offer], installed: &BTreeMap<String, Installed>) -> Vec<Offer> {
+    let mut out: Vec<Offer> = installed
+        .values()
+        .filter(|r| !listed.iter().any(|o| o.package.id == r.id))
+        .map(|r| Offer {
+            repository: r.repository.clone(),
+            package: Package { id: r.id.clone(), name: r.name.clone(), ..Default::default() },
+            version: Version { version: r.version.clone(), ..Default::default() },
+            installed: Some(r.version.clone()),
+            record: r.clone(),
+            ..Default::default()
+        })
+        .collect();
+    out.sort_by_key(|o| o.title().to_lowercase());
+    out
+}
+
+impl Offer {
+    /// The status word a row shows: Update, Installed, else Available.
+    pub fn state(&self) -> &'static str {
+        if self.update {
+            "Update"
+        } else if self.installed.is_some() {
+            "Installed"
+        } else {
+            "Available"
+        }
+    }
+}
 
 /// Why a version cannot be installed here: this device, or a revocation list withdrawing it.
 pub fn why_not(v: &Version) -> String {
@@ -327,55 +375,6 @@ pub fn why_not(v: &Version) -> String {
 
 fn with_what(o: &Offer) -> String {
     format!("with {}", if o.with.is_empty() { "a package that needs it" } else { &o.with })
-}
-
-/// A row's second line (Catalog.cpp `describe`): its state, then its publisher and summary; for what is installed and
-/// withdrawn since, who withdrew it and why, and Update to when there is a newer version.
-pub fn describe(o: &Offer) -> String {
-    let publisher = crate::apps::prompt::clean(&o.package.publisher);
-    let summary = crate::apps::prompt::clean(&o.package.summary);
-    let about = format!("{publisher}{}", if summary.is_empty() { String::new() } else { format!("{SEPARATOR}{summary}") });
-    if let (Some(_), Some(w)) = (&o.installed, o.record.withdrawn.as_ref().filter(|w| !w.reason.is_empty())) {
-        return format!("Withdrawn by {}: {}{}", crate::apps::prompt::clean(&w.repository), crate::apps::prompt::clean(&w.reason), if o.update { format!("{SEPARATOR}Update to {}", crate::apps::prompt::clean(&o.version.version)) } else { String::new() });
-    }
-    if o.update {
-        format!("Update to {}{SEPARATOR}{about}", crate::apps::prompt::clean(&o.version.version))
-    } else if o.built_in {
-        format!("Built in{SEPARATOR}{about}")
-    } else if o.other_build {
-        format!("Installed (a different build){SEPARATOR}{about}")
-    } else if o.installed.is_some() {
-        format!("{}{SEPARATOR}{about}", if o.record.dependency { format!("Installed {}", with_what(o)) } else { "Installed".into() })
-    } else if o.installable {
-        about
-    } else {
-        format!("Cannot be installed here: {}", why_not(&o.version))
-    }
-}
-
-/// A row in columns: the name, the version, the publisher, then the state and the summary (what `describe` says in a line).
-/// What has no publisher to say (withdrawn, cannot be installed here) says it all in the last.
-pub fn columns(o: &Offer) -> [String; 4] {
-    let title = crate::apps::prompt::clean(o.title());
-    let version = crate::apps::prompt::clean(o.installed.as_deref().filter(|_| o.installed.is_some()).unwrap_or(&o.version.version));
-    let withdrawn = o.installed.is_some() && o.record.withdrawn.as_ref().is_some_and(|w| !w.reason.is_empty());
-    if withdrawn || !(o.installable || o.installed.is_some()) {
-        return [title, version, String::new(), describe(o)];
-    }
-    let state = if o.update {
-        format!("Update to {}", crate::apps::prompt::clean(&o.version.version))
-    } else if o.built_in {
-        "Built in".into()
-    } else if o.other_build {
-        "Installed (a different build)".into()
-    } else if o.installed.is_some() {
-        if o.record.dependency { format!("Installed {}", with_what(o)) } else { "Installed".into() }
-    } else {
-        String::new()
-    };
-    let summary = crate::apps::prompt::clean(&o.package.summary);
-    let last = [state.as_str(), summary.as_str()].iter().filter(|t| !t.is_empty()).copied().collect::<Vec<_>>().join(SEPARATOR);
-    [title, version, crate::apps::prompt::clean(&o.package.publisher), last]
 }
 
 /// "NAME VERSION was withdrawn by REPOSITORY: REASON" for what is installed and withdrawn since, else empty.
@@ -562,8 +561,7 @@ mod tests {
         let l = listing(vec![package("a", "A", vec![version("1.0"), version("2.0"), beta, yanked, needs])]);
         let o = &offers(&l, &BTreeMap::new(), &BTreeMap::new())[0];
         assert_eq!((o.version.version.as_str(), o.installable), ("2.0", true));
-        assert_eq!(describe(o), "Quill  ·  Pads");
-        assert_eq!(columns(o), ["A".to_string(), "2.0".into(), "Quill".into(), "Pads".into()], "name, version, publisher, summary");
+        assert_eq!(o.state(), "Available");
         // Nothing installable: the newest, with why.
         let l = listing(vec![package("a", "A", vec![{
             let mut v = version("2.2");
@@ -572,9 +570,7 @@ mod tests {
         }])]);
         let o = &offers(&l, &BTreeMap::new(), &BTreeMap::new())[0];
         assert_eq!((o.version.version.as_str(), o.installable), ("2.2", false));
-        assert_eq!(describe(o), "Cannot be installed here: it has no build for this device (linux-arm64)");
-        assert_eq!(columns(o)[2], "", "no publisher where the whole line is a reason");
-        assert!(columns(o)[3].starts_with("Cannot be installed here"));
+        assert_eq!(facts(o).last().unwrap(), &("On this device".to_string(), "it has no build for this device (linux-arm64)".to_string()), "the panel says why");
     }
 
     #[test]
@@ -590,14 +586,15 @@ mod tests {
         let all = offers(&l, &installed, &BTreeMap::new());
         let (a, b) = (&all[0], &all[1]);
         assert!(a.update && a.offered());
-        assert_eq!(describe(a), "Update to 2.0  ·  Quill  ·  Pads");
+        assert_eq!(a.state(), "Update");
         assert!(b.other_build && b.offered());
-        assert_eq!(describe(b), "Installed (a different build)  ·  Quill  ·  Pads");
+        assert_eq!(b.state(), "Installed");
+        assert!(facts(b).iter().any(|f| f.1 == "1.0, a different build: it does not match this repository's"));
         // Installed as this repository builds it: nothing to install.
         installed.insert("b".to_string(), Installed { id: "b".into(), version: "1.0".into(), sha256: "aaaa".into(), ..Default::default() });
         let all = offers(&l, &installed, &BTreeMap::new());
         assert!(!all[1].other_build && !all[1].offered());
-        assert_eq!(describe(&all[1]), "Installed  ·  Quill  ·  Pads");
+        assert_eq!(all[1].state(), "Installed");
     }
 
     #[test]
@@ -608,11 +605,11 @@ mod tests {
         let bundled = BTreeMap::from([("org.oscairn.delay".to_string(), "1.0".to_string())]);
         let o = &offers(&l, &BTreeMap::new(), &bundled)[0];
         assert!(o.built_in && o.update && o.installable);
-        assert_eq!(describe(o), "Update to 2.0  ·  Quill  ·  Pads");
+        assert_eq!(o.state(), "Update");
         let bundled = BTreeMap::from([("org.oscairn.delay".to_string(), "2.0".to_string())]);
         let o = &offers(&l, &BTreeMap::new(), &bundled)[0];
         assert!(o.built_in && !o.update);
-        assert_eq!(describe(o), "Built in  ·  Quill  ·  Pads");
+
         assert_eq!(facts(o).iter().find(|f| f.0 == "Installed").unwrap().1, "2.0, built in: it comes with the app");
         // A package of several plugins is built in only when all of them are.
         let mut v = version("1.0");
@@ -630,7 +627,6 @@ mod tests {
         let l = listing(vec![package("a", "A", vec![version("1.0"), version("2.0")])]);
         let installed = BTreeMap::from([("a".to_string(), Installed { id: "a".into(), version: "1.0".into(), kind: "plugin".into(), withdrawn: Some(Withdrawn { repository: "Example".into(), reason: "a key was stolen".into(), date: "2026-11-01".into() }), ..Default::default() })]);
         let o = &offers(&l, &installed, &BTreeMap::new())[0];
-        assert_eq!(describe(o), "Withdrawn by Example: a key was stolen  ·  Update to 2.0");
         assert_eq!(withdrawn_saying(o), "A 1.0 was withdrawn by Example: a key was stolen");
         let f = facts(o);
         assert_eq!(f[0].0, "Withdrawn");
@@ -649,7 +645,7 @@ mod tests {
         let all = offers(&l, &installed, &BTreeMap::new());
         let assets = all.iter().find(|o| o.package.id == "assets").unwrap();
         assert_eq!(assets.with, "Plug");
-        assert_eq!(describe(assets), "Installed with Plug  ·  Quill  ·  Pads");
+        assert_eq!(facts(assets).iter().find(|f| f.0 == "Installed").unwrap().1, "1.0, installed with Plug");
     }
 
     #[test]
@@ -869,11 +865,9 @@ mod tests {
         let mut o = Offer { package: package("a", "Pack\n\u{202E}Name\u{FE0F}", vec![]), installable: true, ..Default::default() };
         o.package.publisher = "Pub\u{200B}\nCo".into();
         o.package.summary = "Line1\n\u{202E}Line2\u{E0041}".into();
-        let cols = columns(&o);
-        assert_eq!(cols[0], "Pack Name");
-        assert_eq!(cols[2], "Pub Co");
-        assert_eq!(cols[3], "Line1 Line2");
-        assert_eq!(describe(&o), format!("Pub Co{SEPARATOR}Line1 Line2"));
+        let row = super::super::catalog_flow::row_of(&o);
+        assert_eq!(row.label.as_str(), "Pack Name");
+        assert_eq!(row.detail.as_str(), "Pub Co");
         let f = facts(&o);
         assert_eq!(f[0].1, "Line1 Line2");
     }

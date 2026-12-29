@@ -15,10 +15,9 @@
 use crate::client::Error;
 use crate::library::files::size_text;
 use crate::apps::prompt::{clean, Answer, Prompt};
-use crate::library::{install_ended, install_params, offers, older, progress_text, trust_params, why_not, CodeQuestion, CANCELED, Ended, InstallCtx, InstalledPackage, Listing, Package};
-use crate::settings_app::{failed, faint, head, line, row, said, Ctx, Go, Id, Page, Step as Any};
+use crate::library::{install_ended, install_params, offers, older, progress_text, trust_params, CodeQuestion, CANCELED, Ended, InstallCtx, InstalledPackage, Listing, Package};
+use crate::settings_app::{failed, faint, head, row, said, Ctx, Go, Id, Page, Step as Any};
 use crate::settings_backup::some;
-use crate::settings_installed::kind_word;
 use crate::settings_plugins::Group;
 use crate::topbar::Tool;
 use crate::{InfoLine, SettingData};
@@ -56,7 +55,6 @@ pub enum Step {
 /// The question out: an install or update, or the code this device does not trust.
 #[derive(Clone, Debug, PartialEq)]
 enum Ask {
-    Install(Box<Offer>),
     /// A restored backup's packages: the installs that bring those the repositories have.
     Wanted(VecDeque<(String, InstallCtx)>),
     Code(InstallCtx, Box<CodeQuestion>),
@@ -83,53 +81,6 @@ struct Wanted {
 }
 
 const RESTORE: &str = "Restore packages";
-
-/// One row of the list: the Catalog's offer, its kind word and its state word.
-#[derive(Clone, Debug, PartialEq)]
-struct Offer {
-    offer: crate::library::Offer,
-    kind_word: &'static str,
-    /// "Installed", "Update from X", or empty when it is not installed.
-    state: String,
-}
-
-impl Offer {
-    fn new(offer: crate::library::Offer) -> Offer {
-        // What is installed says its kind (`packages.installed` `kind`). A listing carries none, so it is read from what
-        // the version holds: a plugin package holds only plugin builds, an asset package only asset files
-        // (control-protocol.md, "Libraries and packages"); anything else installs as a library.
-        let held: Vec<&str> = offer.version.types.iter().filter(|(_, n)| *n > 0).map(|(t, _)| t.as_str()).collect();
-        let only = |kinds: &[&str]| !held.is_empty() && held.iter().all(|t| kinds.contains(t));
-        let kind = match &offer.installed {
-            Some(_) if !offer.record.kind.is_empty() => offer.record.kind.as_str(),
-            _ if only(&["clap", "lv2"]) => "plugin",
-            _ if only(&["oscairn.asset"]) => "asset",
-            _ => "library",
-        };
-        let state = match &offer.installed {
-            Some(have) if offer.update => format!("Update from {have}"),
-            Some(_) => "Installed".into(),
-            None => String::new(),
-        };
-        Offer { kind_word: kind_word(kind), state, offer }
-    }
-
-    fn name(&self) -> &str {
-        self.offer.title()
-    }
-
-    fn value(&self) -> String {
-        match self.state.is_empty() {
-            true => format!("{} {}", self.kind_word, self.offer.version.version),
-            false => format!("{} {}  ·  {}", self.kind_word, self.offer.version.version, self.state),
-        }
-    }
-
-    /// Nothing here can install it and it is not installed.
-    fn off(&self) -> bool {
-        !self.offer.installable && self.offer.installed.is_none()
-    }
-}
 
 #[derive(Default)]
 pub struct Available {
@@ -269,22 +220,6 @@ impl Available {
         }
     }
 
-    /// The rows: the Catalog's offers, each package once (one this device can install over one it cannot, then the newer
-    /// version, then the first repository read), by name whatever the case, then by id.
-    fn list(&self) -> Vec<Offer> {
-        let mut out: Vec<Offer> = Vec::new();
-        // shortcut: no plugin scan here, so a plugin that comes with the app is not "Built in" as in the Catalog.
-        for o in offers(&self.listings, &self.installed, &BTreeMap::new()) {
-            match out.iter_mut().find(|x| x.offer.package.id == o.package.id) {
-                Some(x) if (!x.offer.installable && o.installable) || (x.offer.installable == o.installable && older(&x.offer.version.version, &o.version.version)) => *x = Offer::new(o),
-                Some(_) => {}
-                None => out.push(Offer::new(o)),
-            }
-        }
-        out.sort_by(|a, b| a.name().to_lowercase().cmp(&b.name().to_lowercase()).then_with(|| a.offer.package.id.cmp(&b.offer.package.id)));
-        out
-    }
-
     /// The next enabled repository, else the end of the reading.
     fn read_next(&mut self, c: &mut Ctx) {
         if self.queue.is_empty() {
@@ -317,19 +252,6 @@ impl Available {
         }
     }
 
-    /// A row's action: "Install" when nothing is installed, "Update" when an older version is, nothing when the
-    /// version offered is installed.
-    fn install_label(o: &Offer) -> Option<&'static str> {
-        if o.state.is_empty() {
-            Some("Install")
-        } else if o.state.starts_with("Update from") {
-            Some("Update")
-        } else {
-            None
-        }
-    }
-
-    /// No install job out any more; `error` the engine's words when it failed.
     fn install_over(&mut self, error: &str) {
         self.active_install = false;
         self.job = None;
@@ -455,21 +377,18 @@ impl Page for Available {
     }
 
     fn noun(&self) -> &'static str {
-        "Available"
+        "Packages"
     }
 
+    /// The Package Manager's views, each a row that opens it there (#991): what is available, installed, or has an update.
     fn rows(&self) -> Vec<SettingData> {
-        let list = self.list();
-        if list.is_empty() {
-            // A placeholder row, so the list is never empty and the rail past it is still reached (as Installed's is).
-            return vec![faint(row("Nothing available", ""))];
-        }
-        list.iter()
-            .map(|o| {
-                let r = row(o.name(), o.value());
-                if o.off() || self.active_install { faint(r) } else { r }
-            })
-            .collect()
+        let faint = |r: SettingData| if self.active_install { faint(r) } else { r };
+        let updates = offers(&self.listings, &self.installed, &BTreeMap::new()).iter().filter(|o| o.update).map(|o| o.package.id.clone()).collect::<std::collections::BTreeSet<_>>().len();
+        vec![
+            faint(row("Available packages", "›")),
+            faint(row("Installed packages", "›")),
+            faint(row("Updates", if updates > 0 { format!("{updates} ›") } else { "›".into() })),
+        ]
     }
 
     fn info(&self, at: Option<usize>) -> Vec<InfoLine> {
@@ -498,19 +417,13 @@ impl Page for Available {
             lines.push(head("Now"));
             lines.extend(said(&self.progress));
         }
-        let list = self.list();
-        if let Some(o) = at.and_then(|a| list.get(a)) {
-            lines.push(head(o.name()));
-            lines.extend(said(&o.value()));
-            if !o.offer.repository.is_empty() {
-                lines.extend(said(&format!("From {}", o.offer.repository)));
-            }
-            if o.off() {
-                lines.extend(said(&format!("Cannot be installed here: {}", why_not(&o.offer.version))));
-            }
-        }
         if lines.is_empty() {
-            lines.push(line(""));
+            lines.push(head("Package Manager"));
+            lines.extend(said(match at {
+                Some(1) => "What is installed, each package with its parts; uninstall from there.",
+                Some(2) => "What has a newer version in the repositories you have on.",
+                _ => "What the repositories you have on offer, to search and install, and an install from a .olib file.",
+            }));
         }
         lines
     }
@@ -523,14 +436,9 @@ impl Page for Available {
         }
     }
 
-    fn tools(&self, at: Option<usize>) -> Vec<Tool> {
+    fn tools(&self, _at: Option<usize>) -> Vec<Tool> {
         let busy = self.reading || self.active || self.active_install;
-        let list = self.list();
-        let action = at.and_then(|a| list.get(a)).and_then(Available::install_label);
-        let mut v = vec![Tool { label: "Refresh".into(), enabled: !busy, on: false, icon: 0 }];
-        if let Some(label) = action {
-            v.push(Tool { label: label.into(), enabled: !busy, on: false, icon: 0 });
-        }
+        let mut v = vec![];
         if !self.wanted.is_empty() {
             v.push(Tool { label: RESTORE.into(), enabled: !busy, on: false, icon: 0 });
         }
@@ -550,38 +458,14 @@ impl Page for Available {
             return;
         }
         if self.tools(at).get(i).is_some_and(|t| t.label == RESTORE) {
-            return self.ask_wanted(c);
+            self.ask_wanted(c);
         }
-        if i == 0 {
-            self.reset();
-        } else {
-            // The row under the cursor is installed or updated: asked first, and only when the answer confirms.
-            let Some(o) = at.and_then(|a| self.list().get(a).cloned()) else { return };
-            let Some(which) = Available::install_label(&o) else { return };
-            let mut message = String::new();
-            if !o.offer.repository.is_empty() {
-                message += &format!("It is offered by {}. ", o.offer.repository);
-            }
-            if o.offer.version.size > 0 {
-                message += &format!("It is {}. ", size_text(o.offer.version.size));
-            }
-            c.notice = Some((format!("{which} {} {}?", o.name(), o.offer.version.version), message, vec![which.into(), "Cancel".into()]));
-            self.asking = Some(Ask::Install(Box::new(o)));
-            return;
-        }
-        Available::read(c);
     }
 
     fn noticed(&mut self, choice: Option<usize>, c: &mut Ctx) {
         // Nothing until the answer confirms; Cancel, or the question closed, sends nothing.
         match (self.asking.take(), choice) {
             (Some(Ask::Upgrades), Some(0)) => c.go = Some(Go::Page(Id::Plugins)),
-            (Some(Ask::Install(o)), Some(0)) => {
-                self.naming = o.name().to_string();
-                let p = &o.offer.package;
-                let ctx = InstallCtx { source: o.offer.source.clone(), id: p.id.clone(), version: o.offer.version.version.clone(), publisher: p.publisher.clone(), publisher_key: p.publisher_key.clone(), replace: false, accept: false, locked: Value::Null, grant: Value::Null, optional: None };
-                self.install(ctx, c);
-            }
             (Some(Ask::Wanted(installs)), Some(0)) if !installs.is_empty() => {
                 self.said.clear();
                 self.failed_install.clear();
@@ -610,7 +494,14 @@ impl Page for Available {
         }
     }
 
-    fn press(&mut self, _at: usize, _c: &mut Ctx) {}
+    fn press(&mut self, at: usize, c: &mut Ctx) {
+        let view = match at {
+            1 => crate::library::INSTALLED,
+            2 => crate::library::UPDATES,
+            _ => crate::library::AVAILABLE,
+        };
+        c.go = Some(Go::Manager(view));
+    }
 }
 
 impl Available {

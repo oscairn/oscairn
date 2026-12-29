@@ -47,7 +47,7 @@ fn open_chooser(r: &mut Rig, dir: &std::path::Path) {
     r.c.set_files_dir(dir.to_path_buf());
     r.tool("Install");
     let (_, items) = r.c.take_menu().expect("the Install menu");
-    assert_eq!(items.iter().map(|i| i.label.as_str()).collect::<Vec<_>>(), ["Catalog", "File"], "exactly two ways");
+    assert_eq!(items.iter().map(|i| i.label.as_str()).collect::<Vec<_>>(), ["Package Manager", "File"], "exactly two ways");
     r.c.chosen(2);
 }
 

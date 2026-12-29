@@ -413,6 +413,20 @@ impl Library {
                 self.jobs.push((json!({"method": method, "params": p}), 0));
                 Ok(json!({"job": self.jobs.len()}))
             }
+            "packages.removal" => {
+                self.fields(p, &["id", "version"], &["id"])?;
+                Ok(json!({"dependents": [], "unused": []}))
+            }
+            "packages.uninstall" => {
+                // As the engine: only a package `packages.installed` lists by its own ID is removed, its parts with it.
+                self.fields(p, &["id", "version", "withData", "evenIfUsed", "withUnused"], &["id"])?;
+                let id = p["id"].as_str().unwrap_or_default();
+                if !self.installed_packages.iter().any(|x| x["id"] == id) {
+                    return Err(refused(-32602, &format!("no package {id} is installed")));
+                }
+                self.installed_packages.retain(|x| x["id"] != id);
+                Ok(json!({"removed": true}))
+            }
             "packages.removePart" => {
                 self.fields(p, &["id", "part"], &["id", "part"])?;
                 Ok(json!({"accepted": true, "warnings": [{"kind": "sound", "id": "s", "name": "Evening Strings"}]}))
@@ -549,7 +563,7 @@ impl Library {
                 }
                 let version = params["version"].as_str().map(String::from).unwrap_or_else(|| package["versions"][0]["version"].as_str().unwrap_or_default().to_string());
                 self.installed_packages.retain(|x| x["id"] != id_wanted);
-                self.installed_packages.push(json!({"id": id_wanted, "version": version, "kind": "plugin", "repository": source, "sha256": package["versions"][0]["sha256"], "signers": [], "otherBuild": false, "withdrawn": null, "dependency": false}));
+                self.installed_packages.push(json!({"id": id_wanted, "version": version, "kind": "plugin", "repository": source, "sha256": package["versions"].as_array().into_iter().flatten().find(|v| v["version"] == version.as_str()).map_or(Value::Null, |v| v["sha256"].clone()), "signers": [], "otherBuild": false, "withdrawn": null, "dependency": false}));
                 // What it brought is no longer missing.
                 for found in self.lookup.iter_mut().filter_map(|l| l["plugins"].as_array_mut()).flatten().filter(|x| x["candidates"][0]["package"] == id_wanted) {
                     found["status"] = json!("installed");

@@ -188,7 +188,7 @@ fn tap_menu(s: &mut Shelf, label: &str) {
 }
 
 // Pictures of the second cut's screens: the file chooser, the install choices with the warnings, the export choices, the
-// Libraries menu, the Catalog (reading, listed, a package) and the import choices, in the keyboard's window and, in the
+// Libraries menu, the Package Manager (listed, a tag, a package) and the import choices, in the keyboard's window and, in the
 // dark theme, the others.
 #[test]
 fn pictures_of_the_second_cut() {
@@ -264,17 +264,31 @@ fn pictures_of_the_second_cut() {
             s.serve();
             shoot(&mut s, "libraries");
             shell::act(Action::Cancel(None));
-            // The Catalog, being read and listed, a package, and the questions.
+            // The Package Manager, listed, a tag chosen, and a package in the panel (#991).
             super::library_shots::bar_do(&mut s, "Install");
-            tap_menu(&mut s, "Catalog");
+            tap_menu(&mut s, "Package Manager");
             shoot(&mut s, "catalog");
-            ui.global::<crate::LibraryState>().invoke_show_page(2);
-            shoot(&mut s, "catalog-plugins");
-            press(&mut s, "Invented Package 00  1.2.0");
-            shoot(&mut s, "package");
-            shell::act(Action::Cancel(None));
-            shell::act(Action::Cancel(None));
+            // The left knob walks the sidebar to the tag; a press chooses it.
+            for _ in 0..12 {
+                if ui.global::<crate::LibraryState>().get_side_rows().iter().any(|r| r.cursor && r.label.starts_with("demo")) {
+                    break;
+                }
+                shell::act(Action::Move { pane: Some(0), by: 1 });
+            }
+            shell::act(Action::Confirm(Some(0)));
             s.serve();
+            shoot(&mut s, "catalog-tag");
+            ui.global::<PartState>().invoke_tapped(0);
+            s.serve();
+            shoot(&mut s, "package");
+            // Exit, out of the sidebar and the Package Manager, to the list.
+            for _ in 0..4 {
+                if title(&ui) == "Library › Performances" {
+                    break;
+                }
+                shell::act(Action::Cancel(None));
+                s.serve();
+            }
             // The import choices.
             shell::act(Action::Move { pane: None, by: 1 });
             shell::act(Action::Move { pane: None, by: 2 });

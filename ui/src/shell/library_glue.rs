@@ -37,11 +37,28 @@ impl App {
         if self.library.take_scan() {
             self.library_scan();
         }
+        // The Package Manager's sidebar: the Settings app's Package repositories page, from the event loop.
+        if let Some(add) = self.library.take_repositories() {
+            let id = me();
+            slint::Timer::single_shot(std::time::Duration::ZERO, move || with_app(id, |a| a.open_repositories(add)));
+        }
         #[cfg(feature = "widgets")]
         if crate::widgets::take_installed() {
             self.check_widgets();
         }
         r
+    }
+
+    /// The Settings app's Package repositories page, from the Package Manager's sidebar: adding one (true), or as it is.
+    /// Not generic, so the hops between the Library and Settings do not instantiate each other without end.
+    fn open_repositories(&mut self, add: bool) {
+        self.go(Screen::Settings);
+        self.settings_act(|s| s.open_repositories(add));
+    }
+
+    /// The Package Manager on `view`, from the Settings app's Packages page; its Back goes back there.
+    pub(super) fn open_manager(&mut self, view: usize) {
+        self.library_for(Screen::Settings, |l| l.packages_for(view));
     }
 
     /// The installed widgets checked off the UI thread (src/widgets.rs `check_installed`, this program's widget check in a

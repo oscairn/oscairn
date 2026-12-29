@@ -225,326 +225,12 @@ fn keys() -> Rig {
     r
 }
 
-// ---- P: Installed ----
+// ---- P: Packages ----
 
 fn package(id: &str, name: &str, version: &str, kind: &str, repository: &str, signers: &[&str]) -> Value {
     json!({"id": id, "version": version, "kind": kind, "repository": repository, "sha256": "", "signers": signers, "otherBuild": false, "withdrawn": null, "dependency": false, "name": name})
 }
 
-/// A plugin package, an asset package, a library with no name of its own, a library both requests list and one only
-/// `library.libraries` does. The reverb is used and has a dependency nothing else uses.
-fn installed() -> Rig {
-    let mut e = Fake::new();
-    e.installed_packages = vec![
-        package("org.example.reverb", "Example Reverb", "1.0.0", "plugin", "https://packages.oscairn.org", &["6a2dd1acf4d4e23c"]),
-        package("lib-1", "Wicked Synths", "", "library", "", &[]),
-        package("org.example.strings", "example strings", "2.1.0", "asset", "", &[]),
-        package("org.example.a.WonderfullyLongPackageIdentifierForSomeSoundLibrary", "", "0.9.0", "library", "https://friend.example.org", &["89074b634c0de731"]),
-    ];
-    e.libraries = vec![("lib-1".into(), "Wicked Synths".into(), 12), ("lib-2".into(), "Field Recordings".into(), 34)];
-    e.removal = vec![(
-        "org.example.reverb".into(),
-        vec![
-            json!({"kind": "library", "id": "lib-1", "name": "Wicked Synths", "version": "", "items": 87}),
-            json!({"kind": "own", "id": "", "name": "", "version": "", "items": 3, "examples": ["Keys Split", "Pad", "Lead"]}),
-        ],
-        vec![json!({"id": "org.example.strings", "version": "2.1.0", "kind": "asset", "name": "example strings", "bytes": 1258291})],
-    )];
-    let mut r = Rig::new("installed", None, e);
-    r.page(Id::Installed);
-    r
-}
-
-const LONG: &str = "org.example.a.WonderfullyLongPackageIdentifierForSomeSoundLibrary";
-const ALL: [&str; 5] = ["Example Reverb", "example strings", "Field Recordings", LONG, "Wicked Synths"];
-
-// One list of everything installed, by name whatever the case, no heading rows: each row its name, the word for its
-// kind and its version; the count is of items; a long name is the row's to fit, whole on the panel, which also says
-// the publisher (the repository it came from) (P1).
-#[test]
-fn the_installed_is_one_list_by_name() {
-    let mut r = installed();
-    assert_eq!(r.e.methods(), ["packages.installed", "library.libraries"]);
-    assert_eq!(labels(r.ui()), ALL, "a library only library.libraries lists is a row too, and one with no name shows its id");
-    let values: Vec<String> = ALL.iter().map(|l| value_of(r.ui(), l)).collect();
-    assert_eq!(values, ["Plugin 1.0.0", "Samples 2.1.0", "Library", "Library 0.9.0", "Library"]);
-    assert_eq!(r.ui().global::<crate::PartState>().get_total(), 5, "the count is of items");
-    r.act(Action::Move { pane: None, by: 1 }); // the first move shows the cursor on the first row
-    r.act(Action::Move { pane: None, by: 3 });
-    let panel = info(r.ui());
-    assert!(panel.join("").contains(LONG), "the whole name, wrapped: {panel:?}");
-    assert!(panel.join(" ").contains("Publisher") && panel.join(" ").contains("https://friend.example.org"), "the publisher is the repository it came from");
-    r.act(Action::Move { pane: None, by: 1 });
-    let panel = info(r.ui());
-    assert!(panel.contains(&"Wicked Synths".to_string()) && panel.contains(&"12".to_string()) && panel.contains(&"lib-1".to_string()), "a library package has its item count: {panel:?}");
-    // Two of one name are told apart by id.
-    r.e.installed_packages.push(package("a.first", "wicked synths", "", "library", "", &[]));
-    r.page(Id::Appearance);
-    r.page(Id::Installed);
-    assert_eq!(labels(r.ui())[4..], ["wicked synths", "Wicked Synths"], "a.first before lib-1");
-}
-
-// Every row is reached by the cursor and the panel; nothing asks, and nothing is asked again, at rest (P1).
-#[test]
-fn every_installed_row_is_reached_and_nothing_at_rest() {
-    let mut r = installed();
-    assert!(r.delayed.is_empty(), "nothing is asked again: {:?}", r.delayed);
-    for _ in 0..5 {
-        r.act(Action::Move { pane: None, by: 1 });
-    }
-    assert!(info(r.ui()).contains(&"Wicked Synths".to_string()), "{:?}", info(r.ui()));
-    r.e.calls.clear();
-    for _ in 0..4 {
-        r.act(Action::Move { pane: None, by: -1 });
-    }
-    assert!(r.e.calls.is_empty(), "moving the cursor asks nothing: {:?}", r.e.methods());
-    assert!(r.delayed.is_empty(), "{:?}", r.delayed);
-}
-
-// A request refused, or a lost connection, is the app's usual failed row; what was read of the other side stays (P1).
-#[test]
-fn a_refused_installed_request_is_a_failed_row() {
-    let mut r = installed();
-    r.e.fail = vec![("packages.installed".into(), "the package store is not readable".into())];
-    r.page(Id::Appearance);
-    r.page(Id::Installed);
-    assert!(info(r.ui()).contains(&"The packages could not be read".to_string()), "{:?}", info(r.ui()));
-    assert!(r.danger_lines().contains(&"the package store is not readable".to_string()), "{:?}", r.danger_lines());
-    assert!(labels(r.ui()).contains(&"Field Recordings".to_string()), "the libraries were read");
-    r.e.fail = vec![("library.libraries".into(), "lost the connection to the engine".into())];
-    r.page(Id::Appearance);
-    r.page(Id::Installed);
-    assert!(info(r.ui()).contains(&"The libraries could not be read".to_string()), "{:?}", info(r.ui()));
-    assert!(r.danger_lines().contains(&"lost the connection to the engine".to_string()), "{:?}", r.danger_lines());
-    assert!(labels(r.ui()).contains(&"Example Reverb".to_string()), "what read before stays");
-}
-
-// Remove works on every row (P2): `packages.removal` is asked first; nothing uses this one and it has no
-// dependencies, so the plain question, then one `packages.uninstall` and the lists read again; every row is faint
-// while it runs.
-#[test]
-fn a_package_nothing_uses_is_removed_after_the_question() {
-    let mut r = installed();
-    for at in 0..5 {
-        r.act(Action::Move { pane: None, by: 1 });
-        assert!(r.c.bar_tools().into_iter().find(|t| t.label.starts_with("Remove")).unwrap().enabled, "row {at} is offered Remove");
-    }
-    r.e.calls.clear(); // the cursor is on Wicked Synths
-    r.tool("Remove");
-    assert_eq!(r.e.called("packages.removal"), [json!({"id": "lib-1"})]);
-    let (title, message, choices) = r.notice.clone().unwrap();
-    assert_eq!((title.as_str(), choices.as_slice()), ("Remove Wicked Synths?", ["Remove".to_string(), "Cancel".to_string()].as_slice()));
-    assert_eq!(message, "It is removed from this device.");
-    // Confirmed before the engine answers: the row says so, every row faint.
-    r.notice = None;
-    r.c.noticed(Some(0));
-    assert_eq!(r.said(), "Removing Wicked Synths...");
-    assert!(rows(r.ui()).iter().all(|x| x.off), "every row is faint while it runs");
-    r.settle();
-    assert!(r.notice.is_none(), "no dependencies, no second question");
-    assert_eq!(r.e.called("packages.uninstall"), [json!({"id": "lib-1"})]);
-    assert_eq!(r.e.methods(), ["packages.removal", "packages.uninstall", "packages.installed", "library.libraries"], "one uninstall, then the lists read again");
-    assert_eq!(labels(r.ui()), ALL[..4], "the list no longer has it");
-    assert!(rows(r.ui()).iter().all(|x| !x.off), "the rows are back");
-    assert!(r.delayed.is_empty(), "a package that is gone is not read for again: {:?}", r.delayed);
-}
-
-// What uses a package is named in the question, with Cancel and Remove anyway; then its dependencies nothing else
-// uses are listed with their sizes, to keep or remove too; then one `packages.uninstall` says all of it (P2).
-#[test]
-fn a_used_package_names_what_uses_it_and_offers_its_unused_dependencies() {
-    let mut r = installed();
-    r.act(Action::Move { pane: None, by: 1 }); // Example Reverb, a plugin package
-    r.e.calls.clear();
-    r.tool("Remove");
-    assert_eq!(r.e.called("packages.removal"), [json!({"id": "org.example.reverb", "version": "1.0.0"})], "a plugin package by its version");
-    let (title, message, choices) = r.notice.clone().unwrap();
-    assert_eq!((title.as_str(), choices.as_slice()), ("Remove Example Reverb?", ["Cancel".to_string(), "Remove anyway".to_string()].as_slice()));
-    assert_eq!(message, "Used by: Wicked Synths (87 items), 3 of your own. What uses it will not work until it is installed again.");
-    r.answer_notice("Remove anyway");
-    assert_eq!(r.e.methods(), ["packages.removal"], "nothing is removed before the second answer");
-    let (title, message, choices) = r.notice.clone().unwrap();
-    assert_eq!(title, "Also remove what nothing else uses?");
-    assert_eq!(message, "example strings (1.2 MB)");
-    assert_eq!(choices, ["Keep them", "Remove them too", "Cancel"]);
-    r.answer_notice("Remove them too");
-    assert_eq!(r.e.called("packages.uninstall"), [json!({"id": "org.example.reverb", "version": "1.0.0", "evenIfUsed": true, "withUnused": ["org.example.strings"]})]);
-    assert_eq!(labels(r.ui()), ["Field Recordings", LONG, "Wicked Synths"], "both are gone");
-    // Keep them: the package alone.
-    let mut r = installed();
-    r.act(Action::Move { pane: None, by: 1 });
-    r.tool("Remove");
-    r.answer_notice("Remove anyway");
-    r.answer_notice("Keep them");
-    assert_eq!(r.e.called("packages.uninstall"), [json!({"id": "org.example.reverb", "version": "1.0.0", "evenIfUsed": true})]);
-    assert_eq!(labels(r.ui()), ALL[1..], "its dependency stays");
-}
-
-// A package carrying an app (RFC 0022, #156): after the first question, whether its data goes too; kept unless that is
-// the answer.
-#[test]
-fn removing_an_app_asks_whether_its_data_goes_too() {
-    for (answer, data) in [("Keep its data", false), ("Remove its data too", true)] {
-        let mut e = Fake::new();
-        let mut gig = package("com.example.gig-package", "Gig", "1.0.0", "package", "", &[]);
-        gig["parts"] = json!([{"kind": "app", "role": "required", "id": "com.example.gig", "version": "1.0.0", "name": "Gig", "platform": "macos-arm64"}]);
-        e.installed_packages = vec![gig];
-        let mut r = Rig::new("installed-app", None, e);
-        r.page(Id::Installed);
-        r.act(Action::Move { pane: None, by: 1 });
-        r.tool("Remove");
-        r.answer_notice("Remove");
-        let (title, message, choices) = r.notice.clone().unwrap();
-        assert_eq!(title, "Remove its data too?");
-        assert_eq!(message, "Gig keeps its settings and files in a folder of its own, which stays unless it is removed too.");
-        assert_eq!(choices, ["Keep its data", "Remove its data too", "Cancel"]);
-        assert!(r.e.called("packages.uninstall").is_empty(), "nothing removed before the answer");
-        r.answer_notice(answer);
-        let mut params = json!({"id": "com.example.gig-package"});
-        if data {
-            params["withData"] = json!(true);
-        }
-        assert_eq!(r.e.called("packages.uninstall"), [params], "{answer}");
-    }
-}
-
-// What `packages.uninstall` removed may show a moment longer: the lists are read again, soon, until it is gone, every
-// row faint meanwhile, and not at all after (P2).
-#[test]
-fn a_removal_is_followed_until_the_package_is_gone() {
-    let mut r = installed();
-    r.e.uninstall_lag = 3;
-    r.act(Action::Move { pane: None, by: 1 });
-    r.act(Action::Move { pane: None, by: 4 }); // Wicked Synths
-    r.e.calls.clear();
-    r.tool("Remove");
-    r.answer_notice("Remove");
-    assert_eq!(r.e.methods(), ["packages.removal", "packages.uninstall", "packages.installed", "library.libraries"]);
-    let later = std::time::Duration::from_millis(200);
-    assert_eq!(r.delayed, [("packages.installed".to_string(), later), ("library.libraries".to_string(), later)], "still listed: read again later, not at once");
-    assert!(labels(r.ui()).contains(&"Wicked Synths".to_string()), "removed is not gone");
-    assert!(rows(r.ui()).iter().all(|x| x.off), "every row is faint until it is gone");
-    r.later_all();
-    assert_eq!(r.e.called("packages.installed").len(), 4, "three stale reads, then the one without it");
-    assert!(!labels(r.ui()).contains(&"Wicked Synths".to_string()));
-    assert!(rows(r.ui()).iter().all(|x| !x.off));
-    assert_eq!(r.delayed.len(), 6, "a later read of both lists for each stale answer and none after: {:?}", r.delayed);
-}
-
-// Cancel at either question leaves everything: nothing is asked but what removing it means, the rows stay.
-#[test]
-fn canceling_a_remove_removes_nothing() {
-    let mut r = installed();
-    r.act(Action::Move { pane: None, by: 1 }); // Example Reverb
-    r.e.calls.clear();
-    r.tool("Remove");
-    r.answer_notice("Cancel");
-    assert!(r.notice.is_none(), "no second question after Cancel");
-    r.tool("Remove");
-    r.answer_notice("Remove anyway");
-    r.answer_notice("Cancel");
-    assert_eq!(r.e.methods(), ["packages.removal", "packages.removal"], "Cancel removes nothing: {:?}", r.e.methods());
-    assert!(r.delayed.is_empty(), "{:?}", r.delayed);
-    assert_eq!(labels(r.ui()), ALL);
-    assert!(rows(r.ui()).iter().all(|x| !x.off), "the rows are not left faint");
-}
-
-// A removal the engine refuses says the reason in its words and the row stays; a refusal is not a change, so the list
-// is not read again (P2). So does a `packages.removal` it cannot answer, with no question asked.
-#[test]
-fn a_refused_removal_says_why_and_the_row_stays() {
-    let mut r = installed();
-    r.act(Action::Move { pane: None, by: 1 });
-    r.act(Action::Move { pane: None, by: 4 }); // Wicked Synths
-    r.e.fail = vec![("packages.uninstall".into(), "the open Performance uses Wicked Synths; remove it from the Performance or open another first".into())];
-    r.e.calls.clear();
-    r.tool("Remove");
-    r.answer_notice("Remove");
-    assert_eq!(r.e.methods(), ["packages.removal", "packages.uninstall"], "a refusal is not followed by a re-read");
-    assert!(r.danger_lines().join(" ").contains("the open Performance uses Wicked Synths"), "{:?}", r.danger_lines());
-    assert_eq!(labels(r.ui()), ALL, "the row stays");
-    assert!(rows(r.ui()).iter().all(|x| !x.off));
-    // The library only library.libraries lists is no package to the engine: its words, and no question.
-    r.act(Action::Move { pane: None, by: -2 }); // Field Recordings
-    r.e.fail.clear();
-    r.tool("Remove");
-    let (_, message, choices) = r.notice.take().unwrap();
-    assert!(message.starts_with("What uses it could not be read: ") && message.contains("no package lib-2 is installed") && choices == ["OK"], "the open question says so: {message} {choices:?}");
-    assert!(r.danger_lines().join(" ").contains("no package lib-2 is installed"), "{:?}", r.danger_lines());
-    r.c.noticed(Some(0));
-    r.settle();
-    assert_eq!(r.e.methods().iter().filter(|m| *m == "packages.uninstall").count(), 1, "OK removes nothing");
-}
-
-// Remove opens its question at once, saying it is checking, with only Cancel: what the engine answers fills it in
-// (P2); Cancel before the answer leaves it unasked.
-#[test]
-fn the_remove_question_opens_before_the_engine_answers() {
-    let mut r = installed();
-    r.act(Action::Move { pane: None, by: 1 }); // Example Reverb
-    r.e.calls.clear();
-    let at = r.c.bar_tools().iter().position(|t| t.label.starts_with("Remove")).unwrap();
-    r.c.tool(at);
-    assert_eq!(r.c.take_notice(), Some(("Remove Example Reverb?".to_string(), "Checking what uses it...".to_string(), vec!["Cancel".to_string()])), "the question is open before any answer");
-    assert!(r.e.calls.is_empty() && r.c.out.len() == 1 && r.c.out[0].call.method == "packages.removal");
-    r.settle();
-    let (_, message, choices) = r.notice.take().unwrap();
-    assert!(message.starts_with("Used by: Wicked Synths") && choices == ["Cancel", "Remove anyway"], "the answer fills it in: {message} {choices:?}");
-    r.c.noticed(Some(0));
-    // Canceled while checking: the answer that comes after asks nothing and the rows are back.
-    r.c.tool(at);
-    assert!(r.c.take_notice().is_some());
-    r.c.noticed(Some(0));
-    assert!(rows(r.ui()).iter().all(|x| !x.off), "the rows are back at once");
-    r.settle();
-    assert!(r.notice.is_none(), "no question after Cancel");
-    assert_eq!(r.e.methods(), ["packages.removal", "packages.removal"], "nothing removed");
-}
-
-// A row confirmed opens its detail: name, id, version, the publisher (the repository it came from), the key
-// fingerprint of what signed it, as the repositories page shows a root key's; the panel is
-// the detail until Back, reaching a package by the cursor and a press, and nothing is asked (P3).
-#[test]
-fn a_packages_detail_shows_what_the_engine_reports() {
-    let mut r = installed();
-    let base = r.e.calls.len();
-    r.press_index(0); // Example Reverb
-    assert_eq!(r.e.calls.len(), base, "a press asks nothing: {:?}", r.e.methods());
-    assert!(r.delayed.is_empty(), "{:?}", r.delayed);
-    assert_eq!(r.c.path(), ["Settings", "Installed", "Example Reverb"], "the bar names the package");
-    let panel = info(r.ui());
-    assert!(panel.contains(&"Plugin".to_string()) && panel.contains(&"org.example.reverb".to_string()), "{panel:?}");
-    assert!(panel.contains(&"1.0.0".to_string()), "{panel:?}");
-    assert!(panel.contains(&"https://packages.oscairn.org".to_string()), "the publisher is the repository it came from: {panel:?}");
-    assert!(panel.contains(&"Key fingerprint".to_string()) && panel.contains(&"6a2d d1ac f4d4 e23c".to_string()), "the key that signed it, in the reference's grouping: {panel:?}");
-    assert!(!panel.join(" ").contains("Trusted"), "the engine reports no trust flag: {panel:?}");
-    // A file's package, whose source is unknown: no fingerprint.
-    r.press_index(1); // example strings
-    assert_eq!(r.c.path(), ["Settings", "Installed", "example strings"], "the detail is the package confirmed");
-    let panel = info(r.ui()).join(" ");
-    assert!(panel.contains("Samples") && panel.contains("org.example.strings") && panel.contains("installed from a file"), "{panel}");
-    assert!(!panel.contains("Key fingerprint"), "{panel}");
-    assert_eq!(r.e.calls.len(), base, "another press asks nothing: {:?}", r.e.methods());
-    assert!(r.delayed.is_empty(), "{:?}", r.delayed);
-}
-
-// Back closes a package's detail and the list shows again with the cursor on the same row; nothing is asked (P3).
-#[test]
-fn back_closes_a_packages_detail_on_the_same_row() {
-    let mut r = installed();
-    r.press_index(1); // example strings
-    assert_eq!(r.c.path(), ["Settings", "Installed", "example strings"]);
-    let base = r.e.calls.len();
-    let o = r.c.back(); // the hardware Back, as the shell's go_back reaches the screen
-    assert_eq!(o, crate::settings_app::Outcome::Stay, "Back closes the detail, not the page: {o:?}");
-    r.settle();
-    assert_eq!(r.c.path(), ["Settings", "Installed"]);
-    assert_eq!(rows(r.ui())[1].label, "example strings", "the list shows again");
-    assert!(rows(r.ui())[1].cursor, "the cursor is back on the same row");
-    assert!(!info(r.ui()).join(" ").contains("Key fingerprint"), "the detail is closed: {:?}", info(r.ui()));
-    assert_eq!(r.e.calls.len(), base, "back asks nothing: {:?}", r.e.methods());
-    assert!(r.delayed.is_empty(), "{:?}", r.delayed);
-}
 
 // The keys are listed by name with their fingerprint; the row to make one ends the list; with none the page says so (K1).
 #[test]
@@ -899,7 +585,8 @@ fn offered(id: &str, name: &str, version: &str, types: Value) -> Value {
 }
 
 /// Two enabled repositories, one a needed key trusted, offering five packages: one installed at the offered version,
-/// one installed older, three not installed (P1). The list is read when the page is shown.
+/// one installed older, three not installed (P1). The listings are read when the Packages page is shown: its installs
+/// (a restored backup's, and the one the Plugins page brings) are taken from them.
 fn available() -> Rig {
     let mut e = Fake::new();
     e.trusted.push(FRIEND.into());
@@ -925,35 +612,12 @@ fn available() -> Rig {
     ];
     let mut r = Rig::new("available", None, e);
     r.e.calls.clear();
-    r.page(Id::Available);
+    r.page(Id::Packages);
     r.later_all();
     r
 }
 
-// One alphabetical list by name, each row its name, the word for its kind as the Installed page writes it, the newest
-// version offered, and a state word: "Installed" when that version is installed, "Update from X" when an older version
-// X is installed, nothing when it is not installed (P1).
-#[test]
-fn the_available_is_one_list_by_name_with_words() {
-    let mut r = available();
-    assert!(r.e.methods().iter().any(|m| m == "packages.repositories"), "the enabled repositories are read");
-    assert!(r.e.methods().iter().any(|m| m == "packages.list"), "each repository is listed");
-    assert_eq!(labels(r.ui()), ["Alpha Plugin", "Beta Pack", "Delta Pack", "Epsilon Pack", "Gamma Library"], "one list, by name");
-    assert_eq!(value_of(r.ui(), "Alpha Plugin"), "Plugin 1.2.0  ·  Installed", "its version is installed");
-    assert_eq!(value_of(r.ui(), "Beta Pack"), "Samples 2.5.0  ·  Update from 1.0.0", "an older version is installed");
-    assert_eq!(value_of(r.ui(), "Delta Pack"), "Samples 3.0.0", "an asset's word, not installed");
-    assert_eq!(value_of(r.ui(), "Epsilon Pack"), "Samples 1.0.0");
-    assert_eq!(value_of(r.ui(), "Gamma Library"), "Library 0.9.0", "a library's word, not installed");
-    assert_eq!(r.ui().global::<crate::PartState>().get_total(), 5, "the count is of offers");
-    r.e.calls.clear();
-    for _ in 0..5 {
-        r.act(Action::Move { pane: None, by: 1 });
-    }
-    assert!(info(r.ui()).contains(&"Gamma Library".to_string()), "{:?}", info(r.ui()));
-    assert!(r.e.calls.is_empty(), "moving the cursor asks nothing: {:?}", r.e.methods());
-}
-
-// A failed repository shows the app's usual failed row with the engine's words, and the rest still lists (P1).
+// A failed repository is said with the engine's words in the panel (P1).
 #[test]
 fn a_failed_repository_is_said_and_the_rest_lists() {
     let mut e = Fake::new();
@@ -966,105 +630,38 @@ fn a_failed_repository_is_said_and_the_rest_lists() {
     e.offers = vec![("https://friend.example.org".into(), vec![offered("org.gamma", "Gamma Library", "0.9.0", json!({}))])];
     let mut r = Rig::new("available-fail", None, e);
     r.e.calls.clear();
-    r.page(Id::Available);
+    r.page(Id::Packages);
     r.later_all();
     assert!(info(r.ui()).contains(&"Not read".to_string()), "{:?}", info(r.ui()));
     assert!(r.danger_lines().join(" ").contains("Could not connect to the server"), "the engine's words: {:?}", r.danger_lines());
-    assert!(labels(r.ui()).contains(&"Gamma Library".to_string()), "the friend's repository still lists");
     r.e.calls.clear();
     assert!(r.e.calls.is_empty(), "at rest nothing more is asked: {:?}", r.e.methods());
 }
 
-// Every row is reached by the cursor, and Refresh reads the repositories and the listings again (P1).
+/// An install as the Plugins page brings one (Go::Install), from `source`.
+fn bring(r: &mut Rig, source: &str, id: &str, version: &str, name: &str) {
+    let ctx = crate::library::InstallCtx { source: source.into(), id: id.into(), version: version.into(), publisher: String::new(), publisher_key: String::new(), replace: false, accept: false, locked: Value::Null, grant: Value::Null, optional: None };
+    r.c.bring(ctx, name);
+    r.settle();
+}
+
+// The Packages page: three rows, each the Package Manager on its view (#991); Updates says how many there are.
 #[test]
-fn refresh_reads_the_lists_again() {
+fn the_packages_page_opens_the_package_manager() {
     let mut r = available();
-    for at in 0..5 {
-        r.e.calls.clear();
-        r.act(Action::Move { pane: None, by: 1 });
-        assert_eq!(rows(r.ui()).iter().position(|x| x.cursor), Some(at), "row {at} is reached by the cursor");
-        assert!(r.e.calls.is_empty(), "moving the cursor asks nothing");
+    assert_eq!(labels(r.ui()), ["Available packages", "Installed packages", "Updates"]);
+    assert_eq!(value_of(r.ui(), "Updates"), "1 ›", "Beta Pack has an update");
+    for (label, view) in [("Available packages", crate::library::AVAILABLE), ("Installed packages", crate::library::INSTALLED), ("Updates", crate::library::UPDATES)] {
+        r.press_row(label);
+        assert_eq!(r.c.take_manager(), Some(view), "{label}");
     }
-    r.e.calls.clear();
-    r.delayed.clear();
-    r.tool("Refresh");
-    assert_eq!(r.e.methods().iter().filter(|m| *m == "packages.repositories").count(), 1, "refresh asks the repositories again");
-    assert_eq!(r.e.methods().iter().filter(|m| *m == "packages.installed").count(), 1, "refresh reads what is installed again");
-    r.later_all();
-    assert_eq!(r.e.methods().iter().filter(|m| *m == "packages.list").count(), 2, "both repositories are listed again");
-    assert_eq!(labels(r.ui()), ["Alpha Plugin", "Beta Pack", "Delta Pack", "Epsilon Pack", "Gamma Library"], "the list is the same after a refresh");
-}
-
-// The version shown is the one the engine would install, as the Catalog picks it: the newest stable one this device
-// can install, never a beta, a yanked, an incompatible or a withdrawn one; a package with none is faint and the panel
-// says why. The kind is what is installed says, else what the version holds: a library holding plugins is a library.
-#[test]
-fn the_available_version_is_the_one_the_engine_would_install() {
-    let version = |v: &str, channel: &str, yanked: &str, incompatible: &str, withdrawn: Value, types: Value| {
-        json!({"version": v, "channel": channel, "yanked": yanked, "incompatible": incompatible, "sha256": "", "size": 10, "installed": 0, "types": types, "dependencies": [], "withdrawn": withdrawn, "exports": []})
-    };
-    let package = |id: &str, name: &str, versions: Vec<Value>| json!({"id": id, "name": name, "summary": "", "license": "", "publisher": "", "publisherKey": "", "tags": [], "versions": versions});
-    let clap = json!({"clap": 1});
-    let mut e = Fake::new();
-    e.sources = vec![("https://packages.oscairn.org".into(), Reads::Done("Oscairn".into(), "6a7eceba0a34104fea44e99e8c904fc53f410b4ad7ee615bbb51bf6876630841".into()))];
-    e.offers = vec![(
-        "https://packages.oscairn.org".into(),
-        vec![
-            package("org.many", "Many Versions", vec![
-                version("2.0.0", "stable", "", "", Value::Null, clap.clone()),
-                version("3.0.0", "beta", "", "", Value::Null, clap.clone()),
-                version("2.5.0", "stable", "it crashes", "", Value::Null, clap.clone()),
-                version("4.0.0", "stable", "", "it needs a system update: Oscairn 9 or later", Value::Null, clap.clone()),
-                version("5.0.0", "stable", "", "", json!({"repository": "Oscairn", "reason": "a key was stolen", "date": "2026-11-01"}), clap.clone()),
-            ]),
-            package("org.none", "None Here", vec![version("1.0.0", "stable", "", "it has no build for this device (linux-arm64)", Value::Null, clap.clone())]),
-            package("org.songs", "Songs With Synths", vec![version("1.0.0", "stable", "", "", Value::Null, json!({"oscairn.performance": 4, "clap": 1}))]),
-            package("org.mine", "Mine Installed", vec![version("1.0.0", "stable", "", "", Value::Null, clap.clone())]),
-        ],
-    )];
-    e.installed_packages = vec![package_installed("org.mine", "Mine Installed", "1.0.0", "library")];
-    let mut r = Rig::new("available-versions", None, e);
-    r.page(Id::Available);
-    r.later_all();
-    assert_eq!(value_of(r.ui(), "Many Versions"), "Plugin 2.0.0", "the newest stable version this device can install");
-    assert_eq!(value_of(r.ui(), "Songs With Synths"), "Library 1.0.0", "a package holding more than plugins installs as a library");
-    assert_eq!(value_of(r.ui(), "Mine Installed"), "Library 1.0.0  ·  Installed", "what is installed says its kind");
-    let off: Vec<bool> = rows(r.ui()).iter().map(|x| x.off).collect();
-    assert_eq!(off, [false, false, true, false], "only the package with no version for this device is faint: {:?}", labels(r.ui()));
-    for _ in 0..3 {
-        r.act(Action::Move { pane: None, by: 1 });
-    }
-    assert!(info(r.ui()).iter().any(|l| l.contains("no build for this device")), "the panel says why: {:?}", info(r.ui()));
-}
-
-fn package_installed(id: &str, name: &str, version: &str, kind: &str) -> Value {
-    package(id, name, version, kind, "https://packages.oscairn.org", &[])
+    assert!(r.c.bar_tools().is_empty(), "no Refresh and no Install of its own: the Package Manager has them");
 }
 
 // ---- P1: Available, install and update (I2) ----
 
-// A row that is not installed gets Install, one with an older version installed gets Update, and one installed at the
-// newest version gets neither; the action is the bar's, on the row under the cursor, asked first with its size and the
-// repository's name (P).
-#[test]
-fn an_available_row_is_offered_install_or_update_by_its_state() {
-    let mut r = available();
-    r.e.calls.clear();
-    r.delayed.clear();
-    r.act(Action::Move { pane: None, by: 1 }); // Alpha Plugin: installed at the offered version
-    assert!(r.c.bar_tools().into_iter().all(|t| t.label != "Install" && t.label != "Update"), "installed at the newest version has no action: {:?}", r.c.bar_tools());
-    r.act(Action::Move { pane: None, by: 1 }); // Beta Pack: an older version is installed
-    assert!(r.c.bar_tools().into_iter().any(|t| t.label == "Update"), "an older version installed is offered Update: {:?}", r.c.bar_tools());
-    r.act(Action::Move { pane: None, by: 1 }); // Delta Pack: not installed
-    assert!(r.c.bar_tools().into_iter().any(|t| t.label == "Install"), "not installed is offered Install: {:?}", r.c.bar_tools());
-    r.act(Action::Move { pane: None, by: 2 }); // Gamma Library: not installed
-    assert!(r.c.bar_tools().into_iter().any(|t| t.label == "Install"));
-    assert!(r.e.calls.is_empty() && r.delayed.is_empty(), "offering the action asks nothing and schedules nothing: {:?}", (r.e.methods(), r.delayed));
-}
-
-// Confirmed, one `packages.install` is sent with the row's id, version and repository, and its job is asked about every
-// 100 ms until it ends; on success both lists are read again, what the job lists as installed is shown, and at rest
-// nothing is asked. The question names the version, its size and the repository (P).
+// One `packages.install` is sent with the id, version and repository, and its job is asked about every 100 ms until it
+// ends; on success both lists are read again, what the job lists as installed is shown, and at rest nothing is asked (P).
 #[test]
 fn an_update_is_installed_after_the_question_and_the_lists_read_again() {
     let mut r = available();
@@ -1073,18 +670,9 @@ fn an_update_is_installed_after_the_question_and_the_lists_read_again() {
         json!({"added": 1, "skipped": 0, "notes": ["It installed the samples it needs first"], "code": [], "dependencies": [{"id": "org.deps", "version": "1.0.0"}]}),
         package("org.beta", "Beta Pack", "2.5.0", "asset", "https://friend.example.org", &[]),
     )];
-    r.act(Action::Move { pane: None, by: 1 });
-    r.act(Action::Move { pane: None, by: 1 }); // Beta Pack, offered by A Friend's
     r.e.calls.clear();
     r.delayed.clear();
-    r.tool("Update");
-    let (title, message, choices) = r.notice.clone().unwrap();
-    assert_eq!(title, "Update Beta Pack 2.5.0?");
-    assert_eq!(choices, ["Update".to_string(), "Cancel".to_string()]);
-    assert!(message.contains("It is offered by A Friend's.") && message.contains("It is 1.2 KB."), "the repository's name and the size are the question's: {message:?}");
-    assert!(r.e.calls.is_empty(), "nothing is asked before the answer: {:?}", r.e.methods());
-    r.e.calls.clear();
-    r.answer_notice("Update");
+    bring(&mut r, "https://friend.example.org", "org.beta", "2.5.0", "Beta Pack");
     assert_eq!(r.e.called("packages.install"), [json!({"source": "https://friend.example.org", "id": "org.beta", "version": "2.5.0", "acceptUnsignedCode": false, "replace": false})], "one install, with the row's id, version and repository");
     assert_eq!(r.e.methods().iter().filter(|m| *m == "packages.install").count(), 1, "exactly one install");
     assert_eq!(r.said(), "Installing Beta Pack 2.5.0...", "the row says so while the job runs");
@@ -1096,7 +684,7 @@ fn an_update_is_installed_after_the_question_and_the_lists_read_again() {
     assert_eq!(r.e.methods().iter().filter(|m| *m == "packages.installed").count(), 1, "what is installed is read again");
     assert!(r.said().contains("org.beta 2.5.0 installed.") && r.said().contains("It installed the samples it needs first"), "what the job lists as installed, notes shown: {:?}", r.said());
     assert!(rows(r.ui()).iter().all(|x| !x.off), "the rows are back");
-    assert_eq!(value_of(r.ui(), "Beta Pack"), "Samples 2.5.0  ·  Installed", "the new version is the installed one");
+    assert_eq!(value_of(r.ui(), "Updates"), "›", "the update is installed");
     // At rest, and after a refresh, nothing more is asked.
     r.e.calls.clear();
     r.delayed.clear();
@@ -1104,34 +692,16 @@ fn an_update_is_installed_after_the_question_and_the_lists_read_again() {
     assert!(r.e.calls.is_empty() && r.delayed.is_empty(), "idle at rest: {:?}", (r.e.methods(), r.delayed));
 }
 
-// Cancel, or the question closed, sends nothing: the one install is not asked, the rows stay (P).
-#[test]
-fn canceling_an_install_asks_nothing() {
-    let mut r = available();
-    r.act(Action::Move { pane: None, by: 1 });
-    r.act(Action::Move { pane: None, by: 1 }); // Beta Pack
-    r.e.calls.clear();
-    r.tool("Update");
-    r.answer_notice("Cancel");
-    assert!(r.e.calls.is_empty(), "cancel sends nothing: {:?}", r.e.methods());
-    assert!(r.e.called("packages.install").is_empty(), "cancel sends nothing");
-    assert!(rows(r.ui()).iter().all(|x| !x.off), "the rows are not left faint");
-}
-
 // An install under way says the bytes as they arrive, and Cancel stops it: the rows come back, and it says so (RFC 0050).
 #[test]
 fn an_install_says_its_bytes_and_is_canceled() {
     let mut r = available();
     (r.e.progress, r.e.job_polls) = (Some((12 << 20, 340 << 20)), 3);
-    r.act(Action::Move { pane: None, by: 1 });
-    r.act(Action::Move { pane: None, by: 1 }); // Beta Pack
-    r.tool("Update");
-    r.answer_notice("Update");
+    r.e.calls.clear();
+    bring(&mut r, "https://friend.example.org", "org.beta", "2.5.0", "Beta Pack");
     assert!(r.c.bar_tools().iter().all(|t| t.label != "Cancel install"), "nothing to cancel before the job says so");
     r.later();
     assert_eq!(r.said(), "Installing Beta Pack 2.5.0... 12.0 MB of 340.0 MB");
-    r.tool("Refresh");
-    assert!(r.e.called("packages.cancel").is_empty(), "the other actions wait");
     r.tool("Cancel install");
     r.later_all();
     assert_eq!(r.e.called("packages.cancel").len(), 1);
@@ -1144,11 +714,8 @@ fn an_install_says_its_bytes_and_is_canceled() {
 fn a_failed_install_says_the_engines_words() {
     let mut r = available();
     r.e.fail = vec![("packages.job".into(), "the package needs an asset library this repository does not offer".into())];
-    r.act(Action::Move { pane: None, by: 1 });
-    r.act(Action::Move { pane: None, by: 1 }); // Beta Pack
     r.e.calls.clear();
-    r.tool("Update");
-    r.answer_notice("Update");
+    bring(&mut r, "https://friend.example.org", "org.beta", "2.5.0", "Beta Pack");
     assert_eq!(r.said(), "Installing Beta Pack 2.5.0...");
     r.later_all();
     assert!(r.danger_lines().join(" ").contains("the package needs an asset library this repository does not offer"), "{:?}", r.danger_lines());
@@ -1163,18 +730,15 @@ fn a_failed_install_says_the_engines_words() {
 fn an_install_a_job_already_runs_for_says_busy() {
     let mut r = available();
     r.e.install_busy = true;
-    r.act(Action::Move { pane: None, by: 1 });
-    r.act(Action::Move { pane: None, by: 1 }); // Beta Pack
     r.e.calls.clear();
-    r.tool("Update");
-    r.answer_notice("Update");
+    bring(&mut r, "https://friend.example.org", "org.beta", "2.5.0", "Beta Pack");
     assert_eq!(r.e.called("packages.install"), [json!({"source": "https://friend.example.org", "id": "org.beta", "version": "2.5.0", "acceptUnsignedCode": false, "replace": false})]);
     assert!(r.danger_lines().join(" ").contains("a package job is running; wait for it to finish"), "{:?}", r.danger_lines());
     assert!(rows(r.ui()).iter().all(|x| !x.off), "the rows come back");
     assert_eq!(r.e.methods().iter().filter(|m| *m == "packages.repositories").count(), 0, "a busy refusal is not a re-read");
 }
 
-// Plugin code this device does not trust: the install asks as the Library's Catalog asks (catalog_flow.rs
+// Plugin code this device does not trust: the install asks as the Library's Package Manager asks (catalog_flow.rs
 // `install_ended`, the same question), and "Trust and install" trusts the publisher's key for plugins beside what it
 // is trusted for (trust.list, then trust.set) and installs again; nothing is trusted or installed before the answer.
 #[test]
@@ -1195,14 +759,10 @@ fn untrusted_plugin_code_asks_and_trusting_installs() {
             p["publisherKey"] = json!("1234abcd5678ef90");
         }
     }
-    r.tool("Refresh");
-    r.later_all();
-    for _ in 0..3 {
-        r.act(Action::Move { pane: None, by: 1 });
-    }
-    assert!(info(r.ui()).contains(&"Delta Pack".to_string()), "Delta Pack, not installed: {:?}", info(r.ui()));
-    r.tool("Install");
-    r.answer_notice("Install");
+    // As the Package Manager brings it: the listing's publisher and key go with the install.
+    let ctx = crate::library::InstallCtx { source: "https://packages.oscairn.org".into(), id: "org.delta".into(), version: "3.0.0".into(), publisher: "Delta Audio".into(), publisher_key: "1234abcd5678ef90".into(), replace: false, accept: false, locked: Value::Null, grant: Value::Null, optional: None };
+    r.c.bring(ctx, "Delta Pack");
+    r.settle();
     r.e.calls.clear();
     r.later_all();
     let (title, _, choices) = r.notice.clone().expect("the code question");
@@ -1214,7 +774,6 @@ fn untrusted_plugin_code_asks_and_trusting_installs() {
     assert_eq!(r.e.called("trust.set"), [json!({"key": PUBLIC, "name": "Delta Audio", "scope": ["plugins"], "revoked": false})], "the publisher's key, for plugins");
     assert_eq!(r.e.called("packages.install"), [json!({"source": "https://packages.oscairn.org", "id": "org.delta", "version": "3.0.0", "acceptUnsignedCode": false, "replace": false})], "installed again, not accepting unsigned code");
     assert!(r.said().contains("org.delta 3.0.0 installed."), "{:?}", r.said());
-    assert_eq!(value_of(r.ui(), "Delta Pack"), "Samples 3.0.0  ·  Installed");
 }
 
 // An app asks before it installs (#710): the install prompt says who published it and what it may do in plain words,
@@ -1232,13 +791,7 @@ fn an_app_asks_what_it_may_do_before_it_installs() {
             json!({"added": 1, "skipped": 0, "notes": [], "code": [], "dependencies": []}),
             json!({"id": "org.delta", "version": "3.0.0", "kind": "package", "repository": "https://packages.oscairn.org", "sha256": "", "signers": [], "otherBuild": false, "withdrawn": null, "dependency": false, "name": "Delta Pack"}),
         )];
-        r.tool("Refresh");
-        r.later_all();
-        for _ in 0..3 {
-            r.act(Action::Move { pane: None, by: 1 });
-        }
-        r.tool("Install");
-        r.answer_notice("Install");
+        bring(&mut r, "https://packages.oscairn.org", "org.delta", "3.0.0", "Delta Pack");
         r.later_all();
         let (title, message, choices) = r.notice.clone().expect("the install prompt");
         assert_eq!(title, "Install Gig?");
@@ -1279,7 +832,8 @@ fn restored(named: &[(&str, &str, &str)]) -> Rig {
         brings("org.gamma", "0.9.0", FRIENDS, json!([{"id": "org.epsilon", "version": "1.0.0"}])),
         brings("org.epsilon", "1.0.0", FRIENDS, json!([])),
     ];
-    r.tool("Refresh");
+    r.page(Id::About); // away and back: the page is read again, the backup's list with it
+    r.page(Id::Packages);
     r.later_all();
     r.e.calls.clear();
     r
@@ -1298,7 +852,7 @@ fn a_restored_backups_packages_are_installed_from_where_they_came() {
     let mut r = restored(&[("org.gamma", "0.1.0", FRIENDS), ("org.epsilon", "1.0.0", FRIENDS), ("org.delta", "3.0.0", OFFICIAL), ("org.beta2", "1.0.0", FRIENDS), ("org.alpha2", "1.0.0", ""), ("org.stranger", "1.0.0", "https://off.example.org")]);
     // The same ID as one the backup had from the friend's, in the official one: not that package.
     r.e.offers[0].1.push(offered("org.beta2", "Not it", "1.0.0", json!({"clap": 1})));
-    r.tool("Refresh");
+    r.page(Id::Packages);
     r.later_all();
     r.e.calls.clear();
     r.tool("Restore packages");
@@ -1312,7 +866,6 @@ fn a_restored_backups_packages_are_installed_from_where_they_came() {
     assert_eq!(installed_ids(&r), [format!("org.gamma 0.9.0 {FRIENDS}"), format!("org.delta 3.0.0 {OFFICIAL}")], "Epsilon came with Gamma");
     assert!(r.said().contains("org.gamma 0.9.0 installed. org.delta 3.0.0 installed."), "{:?}", r.said());
     assert_eq!(r.e.methods().iter().filter(|m| *m == "packages.repositories").count(), 1, "the lists are read again once, at the end");
-    assert_eq!(value_of(r.ui(), "Delta Pack"), "Samples 3.0.0  ·  Installed");
 }
 
 // An older version the backup had is installed when its repository still has it, not when it is not recommended.
@@ -1324,7 +877,8 @@ fn a_restored_package_comes_back_at_its_own_version() {
         older["version"] = json!("2.0.0");
         older["yanked"] = json!(yanked);
         r.e.offers[0].1[1]["versions"].as_array_mut().unwrap().push(older);
-        r.tool("Refresh");
+        r.page(Id::About);
+        r.page(Id::Packages);
         r.later_all();
         r.tool("Restore packages");
         r.answer_notice("Install");
@@ -1396,13 +950,7 @@ fn a_dependencys_app_is_asked_about_and_both_yeses_go_with_the_install() {
         json!({"added": 1, "skipped": 0, "notes": [], "code": [], "dependencies": []}),
         json!({"id": "org.delta", "version": "3.0.0", "kind": "package", "repository": "https://packages.oscairn.org", "sha256": "", "signers": [], "otherBuild": false, "withdrawn": null, "dependency": false, "name": "Delta Pack"}),
     )];
-    r.tool("Refresh");
-    r.later_all();
-    for _ in 0..3 {
-        r.act(Action::Move { pane: None, by: 1 });
-    }
-    r.tool("Install");
-    r.answer_notice("Install");
+    bring(&mut r, "https://packages.oscairn.org", "org.delta", "3.0.0", "Delta Pack");
     r.later_all();
     let mut titles = vec![];
     for _ in 0..4 {

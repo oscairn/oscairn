@@ -76,7 +76,6 @@ mod settings_diagnostics;
 mod settings_keys;
 mod settings_licenses;
 mod settings_available;
-mod settings_installed;
 mod settings_look;
 mod settings_plugins;
 mod settings_repos;

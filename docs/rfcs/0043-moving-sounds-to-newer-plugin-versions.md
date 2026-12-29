@@ -265,16 +265,20 @@ Asked for by the owner in #893, which changes two rules this RFC first had: noth
 another version without an action, and no per-device choice over locked items. No player is left
 with silence and no way on, and no sound changes on stage without being asked for:
 
-- **The same sound plays on its own.** A node whose version is not installed is played by the
-  newest installed version that claims to open its state and has no `soundChanges`, or, since
-  #988, the newest installed version of the same major version that is not older (`0.1.5` plays
-  at `0.1.6` or `0.2.0`, `1.0.0` at `1.2.0`, never at `2.0.0` or `0.1.4`), both dotted numbers,
-  unless that version's own `opensStateFrom` is newer than the saved one or it names
-  `soundChanges`. The document is not touched; saving it writes the version that played. Where the
+- **A compatible newer version plays on its own.** A node whose version is not installed is played
+  by the newest installed (or bundled) version of the same major version that is not older
+  (`0.1.5` plays at `0.1.6` or `0.2.0`, `1.0.0` at `1.2.0`, never at `2.0.0` or `0.1.4`), both
+  dotted numbers, unless that version's own `opensStateFrom` is newer than the saved one (#988,
+  #996). Versions without `soundChanges` (claimed same-sound, same-line unchanged, or bundled) are
+  preferred over one carrying a cumulative `soundChanges` note when both are installed; when only
+  a newer compatible version with `soundChanges` is installed, it still plays rather than leaving
+  the part silent. The document is not touched; saving it writes the version that played. Where the
   newer version does not open the state after all, or its ports differ, the document opens as
   written, with a stand-in.
-- **A sound that may change waits.** With `soundChanges`, the node is a stand-in, and the Parts
-  view offers both ways on: **Use 0.4.6**, which says what changes first, and **Install 0.4.5**.
+- **Incompatible or cross-major changes wait.** When no same-line version opens the saved state
+  (e.g. a major-version jump or `opensStateFrom` above the saved version), the node is a stand-in,
+  and the Parts view offers both ways on: **Use 0.4.6**, which says what changes first, and
+  **Install 0.4.5**.
 - **All of them at once.** Settings' **Plugins** page groups the sounds by the version they were
   saved with, says what the newer one changes, and moves all of the player's own or those picked
   (`plugins.upgradeItems`: a kept move, so `versions.undo` takes it back), and removes the old

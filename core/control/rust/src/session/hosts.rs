@@ -162,25 +162,25 @@ pub(in crate::session) fn bundled_plugin_in(roots: &[PathBuf], format: &str, id:
     if valid.is_empty() {
         return None;
     }
-    oscairn_clap_host::discovery::find_binaries(&valid, ".clap").into_iter().find(|binary| plugin_ids(binary).iter().any(|d| d == id))
+    oscairn_clap_host::discovery::find_binaries(&valid, ".clap").into_iter().find(|binary| plugin_descriptors(binary).iter().any(|(d, _, _)| d == id))
 }
 
-/// The IDs of the plugins in `binary`, which is loaded to read them only when it is new or was written since.
-fn plugin_ids(binary: &Path) -> Vec<String> {
-    type Read = BTreeMap<PathBuf, (Option<SystemTime>, Vec<String>)>;
+/// The `(id, version, name)` descriptors of the plugins in `binary`, loaded only when the binary is new or written since.
+pub(in crate::session) fn plugin_descriptors(binary: &Path) -> Vec<(String, String, String)> {
+    type Read = BTreeMap<PathBuf, (Option<SystemTime>, Vec<(String, String, String)>)>;
     static READ: Mutex<Read> = Mutex::new(BTreeMap::new());
     let written = super::performance::newest(binary);
-    if let Some((_, ids)) = READ.lock().unwrap_or_else(PoisonError::into_inner).get(binary).filter(|(at, _)| written.is_some() && *at == written) {
-        return ids.clone();
+    if let Some((_, list)) = READ.lock().unwrap_or_else(PoisonError::into_inner).get(binary).filter(|(at, _)| written.is_some() && *at == written) {
+        return list.clone();
     }
     #[cfg(test)]
     BINARIES_LOADED.with(|n| n.set(n.get() + 1));
     let scan = oscairn_clap_host::discovery::inspect(binary, false, None);
-    let ids: Vec<String> = scan.plugins.into_iter().map(|d| d.id).collect();
+    let list: Vec<(String, String, String)> = scan.plugins.into_iter().map(|d| (d.id, d.version, d.name)).collect();
     if scan.failures.is_empty() {
-        READ.lock().unwrap_or_else(PoisonError::into_inner).insert(binary.to_path_buf(), (written, ids.clone()));
+        READ.lock().unwrap_or_else(PoisonError::into_inner).insert(binary.to_path_buf(), (written, list.clone()));
     }
-    ids
+    list
 }
 
 impl Session {

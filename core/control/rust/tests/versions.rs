@@ -2015,8 +2015,7 @@ fn an_older_or_breaking_or_declined_version_does_not_play_a_sound_whose_version_
     let cases = [
         ("older", "0.1.5", "0.1.4", None, ""),
         ("major", "1.0.0", "2.0.0", None, ""),
-        ("floor", "1.0.0", "1.2.0", Some("1.1"), ""),     // its publisher says it opens state from 1.1 on
-        ("changes", "1.0.0", "1.2.0", Some("1"), LOUDER), // its publisher says it may sound different
+        ("floor", "1.0.0", "1.2.0", Some("1.1"), ""), // its publisher says it opens state from 1.1 on
     ];
     for (tag, from, to, floor, changes) in cases {
         let Some((_home, mut s, lead, _)) = saved_at_then(&format!("line-not-{tag}"), from, to, floor, changes) else { return };
@@ -2028,6 +2027,63 @@ fn an_older_or_breaking_or_declined_version_does_not_play_a_sound_whose_version_
         let r = report(&mut s, "{}");
         assert!(matches!(list_of(&r, "plugins")[0].member("automatic"), Some(Value::Null)), "{tag}: nothing plays it on its own");
     }
+}
+
+#[test]
+fn a_newer_in_line_version_with_cumulative_sound_changes_still_plays_when_sole_candidate() {
+    // #996: real plugins carry a cumulative soundChanges string back to opensStateFrom; when no sound-unchanged
+    // newer version is installed, the newest in-line version whose opensStateFrom allows the saved version plays.
+    let Some((_home, mut s, lead, _)) = saved_at_then("line-changes", "1.0.0", "1.2.0", Some("1"), LOUDER) else { return };
+    let path = item_path(&mut s, &lead);
+    s.load_performance(path.to_str().unwrap(), true).unwrap();
+    let (version, silent, gain) = plays(&s);
+    assert!(version == "1.2.0" && silent.is_empty() && (gain - 0.8).abs() < 1e-9, "1.0.0 -> 1.2.0 with soundChanges plays: {version} {silent} {gain}");
+    assert!(no_plugin_missing(&mut s, &path) && !missing(&mut s, &lead), "not listed as missing");
+    let r = report(&mut s, "{}");
+    let g = &list_of(&r, "plugins")[0];
+    assert_eq!((str_of(g.member("status")), str_of(g.member("automatic")), str_of(g.member("soundChanges"))), ("upgradeable", "1.2.0", LOUDER));
+}
+
+#[test]
+fn a_newer_bundled_version_in_line_plays_a_sound_whose_version_is_not_here() {
+    // #996: bundled plugins (e.g. motion-sequencer, envelope-follower) are not in Plugins/<format>/, yet a newer
+    // in-line bundled build still plays sounds saved with an older version of the same major line.
+    let Some([_, _, sign, worker]) = real() else { return };
+    let Some((from, to)) = fixture_at("0.1.5").zip(fixture_at("0.1.6")) else {
+        eprintln!("kick-clap-fixture-at-0.1.5/0.1.6 not beside the v1 fixture: skipped");
+        return;
+    };
+    let home = TempHome::new("line-bundled");
+    make_key(&home.path.join("author.key")).unwrap();
+    let mut s = Session::new(48_000.0, 128).unwrap();
+    s.set_version_worker(worker);
+    install_synth(&mut s, &home, [&sign, &from], "author.key", "0.1.5", false, false);
+    let lead = save_synth_at(&mut s, "BundledLead", "0.1.5");
+    open_nothing(&mut s);
+    s.remove_plugin("clap", SYNTH, "0.1.5", "").unwrap();
+    let bundled_dir = home.path.join("bundled");
+    std::fs::create_dir_all(&bundled_dir).unwrap();
+    fn copy_any(src: &Path, dst: &Path) {
+        if src.is_dir() {
+            std::fs::create_dir_all(dst).unwrap();
+            for e in std::fs::read_dir(src).unwrap().flatten() {
+                copy_any(&e.path(), &dst.join(e.file_name()));
+            }
+        } else {
+            std::fs::copy(src, dst).unwrap();
+        }
+    }
+    let to_path = Path::new(&to);
+    copy_any(to_path, &bundled_dir.join(to_path.file_name().unwrap()));
+    s.set_bundled_plugins(vec![bundled_dir]);
+    let path = item_path(&mut s, &lead);
+    s.load_performance(path.to_str().unwrap(), true).unwrap();
+    let (version, silent, gain) = plays(&s);
+    assert!(version == "0.1.6" && silent.is_empty() && (gain - 0.8).abs() < 1e-9, "bundled 0.1.6 plays 0.1.5: {version} {silent} {gain}");
+    assert!(no_plugin_missing(&mut s, &path) && !missing(&mut s, &lead), "bundled auto-play is not listed as missing");
+    let r = report(&mut s, "{}");
+    let g = &list_of(&r, "plugins")[0];
+    assert_eq!((str_of(g.member("status")), str_of(g.member("automatic")), str_of(g.member("name"))), ("upgradeable", "0.1.6", "Synth"));
 }
 
 /// `saved_at_then` from 0.1.5 to 0.1.6, then 0.2.0 installed too (a claim to open state from `floor` on, saying `changes`).

@@ -158,6 +158,9 @@ extern "C" fn rescaled(view: &AnyObject, _: Sel) {
     };
     s.scale.set(scale.clamp(0.25, 8.));
     size_told(view, s);
+    // Ensure AppKit paints once moved into a host window (e.g. AUv2 / ViewBridge where attach precedes windowing, #1005).
+    // SAFETY: an NSView's method on the main thread.
+    unsafe { msg_send![view, setNeedsDisplay: Bool::YES] }
 }
 
 fn size_told(view: &AnyObject, s: &State) {
@@ -313,6 +316,8 @@ impl View {
             return Err("the editor's view could not be made".into());
         }
         set_state(view, state);
+        // Follow host container resizes (NSViewWidthSizable | NSViewHeightSizable, #1005).
+        let _: () = msg_send![view, setAutoresizingMask: 2usize | 16usize];
         // Moves and exits, while the window is the one used, of all that shows of the view.
         let tracking: *mut AnyObject = msg_send![class!(NSTrackingArea), alloc];
         let tracking: *mut AnyObject = msg_send![tracking, initWithRect: frame, options: 0x1usize | 0x2 | 0x40 | 0x200, owner: view, userInfo: std::ptr::null::<AnyObject>()];

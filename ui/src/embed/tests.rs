@@ -335,3 +335,35 @@ fn in_a_windows_window() {
         }
     }
 }
+
+/// AUv2 via clap-wrapper calls `set_parent` without ever calling `gui->show` (#1005): attaching to a host NSView
+/// must unhide the view and render frames unless the host explicitly called `show(false)` beforehand.
+#[cfg(target_os = "macos")]
+#[test]
+fn attach_without_show_renders_for_auv2_hosts() {
+    use objc2::runtime::{AnyObject, Bool};
+    use objc2::{class, msg_send};
+
+    // SAFETY: AppKit NSView created and released on this thread for testing attach().
+    unsafe {
+        let parent: *mut AnyObject = msg_send![class!(NSView), alloc];
+        let parent: *mut AnyObject = msg_send![parent, init];
+        let mut r = Rig::new(false);
+        let (w, h) = r.editor.size();
+        r.editor.attach(parent.cast()).unwrap();
+        assert!(r.editor.shared.visible.load(Relaxed), "attach without explicit hide makes editor visible");
+        r.shows(w, h);
+        // Explicit show(false) before attach is still respected.
+        let mut hidden = Rig::new(false);
+        hidden.editor.show(false);
+        hidden.editor.attach(parent.cast()).unwrap();
+        assert!(!hidden.editor.shared.visible.load(Relaxed), "explicit show(false) is respected across attach");
+        let subviews: *mut AnyObject = msg_send![parent, subviews];
+        let last: *mut AnyObject = msg_send![subviews, lastObject];
+        let is_hidden: Bool = msg_send![last, isHidden];
+        assert!(is_hidden.as_bool(), "explicitly hidden view stays hidden");
+        hidden.close();
+        r.close();
+        let _: () = msg_send![parent, release];
+    }
+}

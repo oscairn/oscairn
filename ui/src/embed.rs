@@ -186,6 +186,8 @@ pub struct Editor {
     view: Option<view::View>,
     size: (u32, u32),
     scale: f64,
+    /// True only when the host explicitly called `show(false)`; AUv2 via clap-wrapper calls `set_parent` without `show` (#1005).
+    explicitly_hidden: bool,
 }
 
 impl Editor {
@@ -214,7 +216,7 @@ impl Editor {
                 }
             })?;
         let scale = view::scale();
-        let mut editor = Editor { shared, ui, thread: Some(thread), view: None, size: (0, 0), scale };
+        let mut editor = Editor { shared, ui, thread: Some(thread), view: None, size: (0, 0), scale, explicitly_hidden: false };
         editor.resize(editor.units(FIRST.0), editor.units(FIRST.1));
         Ok(editor)
     }
@@ -275,6 +277,12 @@ impl Editor {
         }
         // SAFETY: the caller's.
         let view = unsafe { view::View::new(parent, self.size, self.scale, self.shared.clone(), self.ui.clone()) }?;
+        // AUv2 via clap-wrapper calls set_parent without calling gui->show (#1005): attaching to a host window
+        // makes the view visible unless the host explicitly called show(false) beforehand. Store BEFORE `ui.send`
+        // so the channel synchronizes-with edge guarantees the UI thread sees `visible == true` on wakeup.
+        if !self.explicitly_hidden {
+            self.shared.visible.store(true, Relaxed);
+        }
         let present = view.present();
         let _ = self.ui.send(Box::new(move |i| {
             i.present = Some(present);
@@ -286,6 +294,7 @@ impl Editor {
     }
 
     pub fn show(&mut self, visible: bool) {
+        self.explicitly_hidden = !visible;
         self.shared.visible.store(visible, Relaxed);
         if let Some(view) = &self.view {
             view.show(visible);

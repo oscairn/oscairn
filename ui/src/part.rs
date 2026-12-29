@@ -41,8 +41,6 @@ pub enum Outcome {
     /// The insert chain, and the sound chooser.
     Chain,
     Sound,
-    /// The on-screen playing keyboard for this input (empty: the built-in keys).
-    Keys(String),
     /// A press on the name: the on-screen keyboard, with this title and text; `entered` takes the result.
     Prompt(String, String),
 }
@@ -64,7 +62,6 @@ enum Item {
     MaxNotes,
     Reserve,
     Priority,
-    Keyboard,
     MidiChannel,
     Remove,
 }
@@ -131,8 +128,6 @@ pub struct Screen {
     scales: Vec<String>,
     /// Remove part was pressed once: the next press removes it.
     removing: bool,
-    /// The profile offers the on-screen playing keyboard ("Play on the screen keys").
-    pub keys: bool,
     /// What was said last (a refusal), for the PART page too.
     said: String,
     /// The octave the PART page's steppers last showed when one was pressed: a transpose reads as it and the semitones
@@ -152,18 +147,6 @@ pub struct Screen {
 }
 
 impl Screen {
-    /// The input that plays this part, for its keyboard: the first device rule that names a connected
-    /// input; else the built-in keys (empty).
-    fn keys_input(&self) -> String {
-        let named = self.part["input"]["devices"].as_array().into_iter().flatten().filter(|r| matches!(r["kind"].as_str(), Some("usbNamed" | "network" | "app")));
-        for rule in named {
-            if let Some(e) = self.inputs.iter().find(|e| e["name"].as_str().is_some_and(|n| crate::piano::rule_names(rule, n))) {
-                return e["name"].as_str().unwrap_or_default().to_string();
-            }
-        }
-        String::new()
-    }
-
     pub fn open(&mut self, id: u32) {
         self.id = id as u64;
         self.removing = false;
@@ -640,7 +623,6 @@ impl Screen {
             Item::Name => {
                 return Outcome::Prompt("Name of the part".into(), self.part["name"].as_str().unwrap_or_default().into());
             }
-            Item::Keyboard => return Outcome::Keys(self.keys_input()),
             Item::Remove if !self.removing => self.removing = true,
             Item::Remove => {
                 self.removing = false;

@@ -63,7 +63,8 @@ feedback (#963, `PressOverlay` in `ui/slint/theme.slint`): by default a transluc
 A panel has its title and Close, and a tap beside it closes it. Taking the screen, a window has neither: the top bar says
 its title and its Back closes it, as on any screen. EXIT (Escape) closes both forms, and the screen behind is as it was
 left. Either form ends at the bar of what the screen's knobs do. The on-screen keys stay along the foot in every class, as
-they need the screen's width.
+they need the screen's width; the playing keyboard is a drawer along the foot too, or a window of its own on a computer
+with windows (#992).
 
 ## Install and apply
 

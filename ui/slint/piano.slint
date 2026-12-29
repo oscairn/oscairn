@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-// The on-screen playing keyboard (src/piano.rs), the JUCE KeyboardWindow's job on the stage screen:
-// two octaves and the next C (15 white keys, each at least a touch target wide), a band per part
-// the input plays above the keys, and a header with the octave, Fixed, Sustain and Close.
+// The on-screen playing keyboard (src/piano.rs), the JUCE KeyboardWindow's job (#992): a drawer along
+// the foot of a single-window screen (two and a half octaves) or a computer's window of its own (five
+// octaves), a band per part the input plays above the keys, and a header with the parts it plays, the
+// octave, Fixed velocity, Sustain and Close.
 
 import { Theme, Button, Cursor } from "theme.slint";
 
@@ -31,8 +32,9 @@ export struct PianoControl {
 export global PianoState {
     in property <bool> open;
     in property <string> title;
-    in property <string> range; // "C3–C5"
-    in property <float> whites: 15; // the keys' width in white-key units
+    in property <string> range; // "C3–F5"
+    in property <string> parts; // the parts the keys play, by name
+    in property <float> whites: 18; // the keys' width in white-key units
     in property <[PianoKey]> keys;
     in property <[PianoBand]> bands;
     in property <[PianoControl]> controls; // Octave down, Octave up, Fixed velocity, Sustain, Close
@@ -54,6 +56,24 @@ export component Piano inherits Rectangle {
     property <length> key-gap: Theme.hair;
     background: Theme.surface;
     TouchArea { }
+    Rectangle {
+        height: Theme.hair;
+        y: 0;
+        background: Theme.track;
+    }
+    // The parts the keys play, between the octave and the toggles.
+    property <length> parts-x: root.width * 0.3 + Theme.touch * 4 + 3 * Theme.gap;
+    Text {
+        x: root.parts-x;
+        y: Theme.margin;
+        width: max(0px, root.width - Theme.margin - 3 * (Theme.touch * 2 + Theme.gap) - root.parts-x - Theme.gap);
+        height: Theme.touch;
+        text: PianoState.parts;
+        color: Theme.accent;
+        font-size: Theme.body;
+        overflow: elide;
+        vertical-alignment: center;
+    }
     Text {
         x: Theme.margin;
         y: Theme.margin;

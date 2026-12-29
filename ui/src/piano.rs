@@ -8,9 +8,10 @@
 //! part the input plays above the keys, the keys the input holds lit (`heldNotes`), and the keyboard
 //! closing when its input is unplugged, with its notes let go.
 //!
-//! Changed (the owner allows a better layout): two octaves and the next C, C3 to C5 at octave 0
-//! (15 white keys, 85 pixels each on the FANTOM-07's screen, where the JUCE one is 56 pixels over
-//! three octaves), the octave on the left knob, and a border cursor for use without touch: the
+//! Changed (the owner allows a better layout, #992): opened from the top bar's keys icon, a drawer
+//! along the foot of a single-window screen with two and a half octaves, C3 to F5 at octave 0
+//! (18 white keys), or on a computer with windows a window of its own with five octaves, C1 to C6
+//! (36 white keys); the octave on the left knob, and a border cursor for use without touch: the
 //! right knob or the dial steps it over the keys and then Octave down, Octave up, Fixed, Sustain and
 //! Close; a press plays the key under it (a short note) or does the control; Cancel drops the cursor,
 //! then closes.
@@ -24,8 +25,10 @@ use slint::{ComponentHandle, ModelRc, VecModel};
 use std::collections::{BTreeSet, HashMap};
 use std::rc::Rc;
 
-/// Keys shown: two octaves and the next C.
-const KEYS: usize = 25;
+/// The drawer's keys: two and a half octaves from C3 (C3–F5).
+pub const KEYS: usize = 30;
+/// The pop-out window's keys: five octaves and the next C from C1 (C1–C6).
+pub const WIDE: usize = 61;
 const TYPING: &str = "awsedftgyhujkolp;";
 const CONTROLS: [&str; 5] = ["−", "+", "Fixed", "Sustain", "Close"];
 const FIXED: f64 = 100. / 127.;
@@ -44,6 +47,9 @@ pub struct Piano {
     bands: Rc<VecModel<PianoBand>>,
     controls: Rc<VecModel<PianoControl>>,
     input: String,
+    /// How many keys show, and the lowest at octave 0.
+    keys: usize,
+    base: i32,
     octave: i32,
     fixed: bool,
     sustain: bool,
@@ -66,7 +72,8 @@ pub struct Piano {
 }
 
 impl Piano {
-    pub fn open(ui: &Shell, input: &str, status: &Value, graph: &Value) -> Piano {
+    /// Opens over `ui`: the drawer's range, or the pop-out window's five octaves when `wide`.
+    pub fn open(ui: &Shell, input: &str, status: &Value, graph: &Value, wide: bool) -> Piano {
         let state = ui.global::<PianoState>();
         let mut p = Piano {
             ui: ui.as_weak(),
@@ -74,6 +81,8 @@ impl Piano {
             bands: Rc::new(VecModel::default()),
             controls: Rc::new(VecModel::default()),
             input: input.into(),
+            keys: if wide { WIDE } else { KEYS },
+            base: if wide { 24 } else { 48 },
             octave: 0,
             fixed: false,
             sustain: false,
@@ -106,7 +115,7 @@ impl Piano {
     }
 
     pub fn lowest(&self) -> u8 {
-        (48 + 12 * self.octave).clamp(0, 127 - 24) as u8
+        (self.base + 12 * self.octave).clamp(0, 128 - self.keys as i32) as u8
     }
 
     fn velocity(&self, y: Option<f64>) -> f64 {
@@ -242,7 +251,7 @@ impl Piano {
     /// The cursor's press: a note for `TAP`, or a control.
     fn confirm(&mut self) -> Outcome {
         match self.cursor {
-            Some(i) if i < KEYS => {
+            Some(i) if i < self.keys => {
                 self.tap_end();
                 let note = self.lowest() + i as u8;
                 self.tap = Some(note);
@@ -250,7 +259,7 @@ impl Piano {
                 self.show();
                 Outcome::Open
             }
-            Some(i) => self.control(i - KEYS),
+            Some(i) => self.control(i - self.keys),
             None => Outcome::Open,
         }
     }
@@ -268,9 +277,10 @@ impl Piano {
     }
 
     pub fn act(&mut self, action: Action) -> Outcome {
-        let items = KEYS + CONTROLS.len();
-        // Where the cursor goes first: middle C.
-        let step = |c: Option<usize>, by: i64| Some(c.map_or(12, |c| (c as i64 + by).clamp(0, items as i64 - 1) as usize));
+        let items = self.keys + CONTROLS.len();
+        // Where the cursor goes first: middle C, or the key nearest it.
+        let middle = 60usize.saturating_sub(self.lowest() as usize).min(self.keys - 1);
+        let step = |c: Option<usize>, by: i64| Some(c.map_or(middle, |c| (c as i64 + by).clamp(0, items as i64 - 1) as usize));
         match action {
             Action::Move { pane: Some(0), by } => self.shift(by.signum()),
             Action::Move { by, .. } => self.cursor = step(self.cursor, by as i64),
@@ -358,12 +368,18 @@ impl Piano {
         if self.input.is_empty() { "On-screen keyboard".into() } else { self.input.clone() }
     }
 
+    /// The parts these keys play, by name: the active target the header shows.
+    fn parts(&self) -> String {
+        let names: Vec<&str> = self.zones.iter().map(|z| if z.0.is_empty() { "Part" } else { z.0.as_str() }).collect();
+        if names.is_empty() { "No part".into() } else { names.join(", ") }
+    }
+
     fn show(&self) {
         let Some(ui) = self.ui.upgrade() else { return };
         let low = self.lowest();
         let mut keys = vec![];
         let mut white = 0.;
-        for i in 0..KEYS {
+        for i in 0..self.keys {
             let note = low + i as u8;
             let black = matches!(note % 12, 1 | 3 | 6 | 8 | 10);
             let (x, w) = if black { (white - 0.3, 0.6) } else { (white, 1.) };
@@ -379,7 +395,7 @@ impl Piano {
             .take(6)
             .enumerate()
             .filter_map(|(row, (name, lo, hi))| {
-                let (lo, hi) = ((*lo).max(low as i64), (*hi).min((low + KEYS as u8 - 1) as i64));
+                let (lo, hi) = ((*lo).max(low as i64), (*hi).min((low + self.keys as u8 - 1) as i64));
                 (lo <= hi).then(|| {
                     let at = |n: i64| (low as i64..n).filter(|k| !matches!(k % 12, 1 | 3 | 6 | 8 | 10)).count() as f32;
                     PianoBand { x: at(lo), w: at(hi) + 1. - at(lo), row: row as i32, name: name.as_str().into() }
@@ -388,12 +404,13 @@ impl Piano {
             .collect();
         update(&self.bands, bands);
         let on = [false, false, self.fixed, self.sustain, false];
-        let controls: Vec<PianoControl> = CONTROLS.iter().enumerate().map(|(i, l)| PianoControl { label: (*l).into(), on: on[i], cursor: self.cursor == Some(KEYS + i) }).collect();
+        let controls: Vec<PianoControl> = CONTROLS.iter().enumerate().map(|(i, l)| PianoControl { label: (*l).into(), on: on[i], cursor: self.cursor == Some(self.keys + i) }).collect();
         update(&self.controls, controls);
         let state = ui.global::<PianoState>();
-        state.set_whites(15.);
+        state.set_whites(white);
         state.set_title(self.title().into());
-        state.set_range(format!("{}–{}", note_name(low as i64), note_name((low + KEYS as u8 - 1) as i64)).into());
+        state.set_parts(self.parts().into());
+        state.set_range(format!("{}–{}", note_name(low as i64), note_name((low + self.keys as u8 - 1) as i64)).into());
     }
 
     #[cfg(test)]
@@ -428,6 +445,8 @@ mod tests {
             bands: Rc::new(VecModel::default()),
             controls: Rc::new(VecModel::default()),
             input: input.into(),
+            keys: KEYS,
+            base: 48,
             octave: 0,
             fixed: false,
             sustain: false,
@@ -458,7 +477,7 @@ mod tests {
         p.octave = -4;
         assert_eq!(p.lowest(), 0, "four octaves down");
         p.octave = 8;
-        assert_eq!(p.lowest(), 103, "more than four octaves up clamps so the last key is under 128");
+        assert_eq!(p.lowest() as usize, 128 - KEYS, "more than four octaves up clamps so the last key is under 128");
         assert_eq!((p.lowest() as i64 + KEYS as i64 - 1), 127, "the top key is the 128th, note 127");
         p.octave = -8;
         assert_eq!(p.lowest(), 0, "more than four octaves down clamps to 0");

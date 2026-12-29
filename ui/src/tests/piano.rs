@@ -20,15 +20,16 @@ fn sent(p: &mut Piano) -> Vec<(bool, u64, Option<f64>, Option<String>)> {
 }
 
 fn open(s: &Screen, input: &str) -> Piano {
-    Piano::open(&s.ui, input, &json!({"midiInputs": [{"source": 3, "name": "Roland", "kind": "usb", "port": 0}], "heldNotes": []}), &super::part::part_graph())
+    Piano::open(&s.ui, input, &json!({"midiInputs": [{"source": 3, "name": "Roland", "kind": "usb", "port": 0}], "heldNotes": []}), &super::part::part_graph(), false)
 }
 
 #[test]
 fn touch_plays_as_the_input_with_fixed_velocity_and_sustain() {
     let s = Screen::new();
     let mut p = open(&s, "Roland");
-    assert_eq!(keys(&s.ui).len(), 25, "two octaves and the next C");
-    assert_eq!(s.ui.global::<PianoState>().get_range().as_str(), "C3–C5");
+    assert_eq!(keys(&s.ui).len(), 30, "the drawer's two and a half octaves");
+    assert_eq!(s.ui.global::<PianoState>().get_range().as_str(), "C3–F5");
+    assert_eq!(s.ui.global::<PianoState>().get_whites(), 18.);
     p.touch(0, true, 0.5);
     p.touch(0, false, 0.);
     assert_eq!(sent(&mut p), vec![(true, 48, Some(0.5), Some("Roland".into())), (false, 48, None, Some("Roland".into()))]);
@@ -78,9 +79,9 @@ fn knobs_and_cursor_without_touch() {
     let mut p = open(&s, "");
     // The left knob: the octave.
     assert_eq!(p.act(Action::Move { pane: Some(0), by: 3 }), Outcome::Open);
-    assert_eq!(s.ui.global::<PianoState>().get_range().as_str(), "C4–C6");
+    assert_eq!(s.ui.global::<PianoState>().get_range().as_str(), "C4–F6");
     p.act(Action::Move { pane: Some(0), by: -1 });
-    // The right knob and the dial: the cursor, first on middle C (note 60 of C3..C5).
+    // The right knob and the dial: the cursor, first on middle C (note 60 of C3..F5).
     p.act(Action::Move { pane: Some(1), by: 1 });
     assert_eq!(keys(&s.ui).iter().position(|k| k.cursor), Some(12));
     p.act(Action::Move { pane: None, by: 1 });
@@ -136,26 +137,25 @@ fn only_a_named_device_plays_its_own_parts() {
     graph["parts"][0]["input"]["devices"] = json!([{"kind": "usbNamed", "port": 0, "pattern": "Roland", "match": "contains"}]);
     graph["parts"][1]["input"]["devices"] = json!([{"kind": "builtIn", "port": 0, "pattern": "", "match": "contains"}]);
     let status = json!({"midiInputs": [{"source": 3, "name": "Roland A-88", "kind": "usb", "port": 0}], "heldNotes": []});
-    let names = |input: &str| Piano::open(&s.ui, input, &status, &graph).zone_names().into_iter().map(|z| z.0).collect::<Vec<_>>();
+    let names = |input: &str| Piano::open(&s.ui, input, &status, &graph, false).zone_names().into_iter().map(|z| z.0).collect::<Vec<_>>();
     assert_eq!(names("Roland A-88"), vec!["Keys"]);
     assert_eq!(names(""), vec!["Low"]);
 }
 
+// #992: the PART page no longer has a "Play on the screen keys" button; the top bar's keys icon opens the keyboard,
+// and the profile says where it is offered: not on a device with keys of its own (the FANTOM-0).
 #[test]
-fn the_part_screen_offers_it_where_the_profile_does() {
+fn the_part_page_has_no_screen_keys_button_and_the_profile_offers_the_keyboard() {
     let graph = super::part::part_graph();
-    // The layout file shows the button by this fact (parameter 96).
-    let offered = |part: &crate::part::Screen| part.page().1.into_iter().find(|v| v.0 == 96).map(|v| v.1);
-    let mut part = super::part::part_screen(&graph, 10);
-    assert_eq!(offered(&part), Some(1.));
-    part.keys = false;
-    assert_eq!(offered(&part), Some(0.), "hidden when onScreenKeyboard is false");
-    assert_eq!(offered(&super::part::part_screen(&graph, 12)), Some(0.), "a bus has no notes to play");
+    let part = super::part::part_screen(&graph, 10);
+    let (page, values, ..) = part.page();
+    assert!(!page.to_string().contains("screen keys"), "no Play on the screen keys");
+    assert!(values.iter().all(|v| v.0 != 17 && v.0 != 96), "its action and fact are gone");
     let layout: serde_json::Value = serde_json::from_str(crate::part::PAGE_LAYOUT).unwrap();
-    let button = layout["pages"].as_array().unwrap().iter().flat_map(|p| p["elements"].as_array().unwrap()).find(|e| e["parameter"]["id"] == 17).unwrap();
-    assert_eq!(button["visible"], json!({"parameter": {"id": 96}, "value": 1}));
+    assert!(layout["pages"].as_array().unwrap().iter().flat_map(|p| p["elements"].as_array().unwrap()).all(|e| e["parameter"]["id"] != 17), "the layout draws no such button");
     assert!(!crate::profile::Profile::load(Some("fantom-07")).unwrap().on_screen_keyboard);
     assert!(crate::profile::Profile::load(None).unwrap().on_screen_keyboard);
+    assert!(crate::profile::Profile::load(Some("kick")).unwrap().on_screen_keyboard);
     assert!(!crate::profile::Profile::parse(r#"{"format":"oscairn.profile","controls":[{"kind":"keys","role":"notes"}]}"#).unwrap().on_screen_keyboard);
     assert!(crate::profile::Profile::parse(r#"{"format":"oscairn.profile","onScreenKeyboard":true,"controls":[{"kind":"keys","role":"notes"}]}"#).unwrap().on_screen_keyboard);
 }
@@ -183,7 +183,7 @@ fn the_shell_sends_its_notes_and_closes_it() {
     assert_eq!(note(&mut f), json!({"on": false, "key": 60}));
     // Z on the computer's keyboard moves the octave; Cancel twice closes it.
     assert!(shell::key("z"));
-    assert_eq!(ui.global::<PianoState>().get_range().as_str(), "C2–C4");
+    assert_eq!(ui.global::<PianoState>().get_range().as_str(), "C2–F4");
     shell::act(Action::Cancel(None));
     shell::act(Action::Cancel(None));
     assert!(!ui.global::<PianoState>().get_open());
@@ -205,11 +205,11 @@ fn cursor_control(ui: &Shell) -> Option<usize> {
     ui.global::<PianoState>().get_controls().iter().position(|c| c.cursor)
 }
 
-// The no-touch walk: from Home by panel moves only, through the Performance tile, Play and the part to
-// the playing keyboard, then every stop its models declare is a dial stop and pressing it has its real
+// The no-touch walk: from Home by panel moves only, through the Performance tile, Play and the top bar's keys icon to
+// the playing keyboard's drawer, then every stop its models declare is a dial stop and pressing it has its real
 // effect — a key sounds with the part's input (notes.send, the note the range and the position give),
 // Octave down/up and the octave knob move the range, Fixed and Sustain light their controls, Close is
-// back on the Part screen. The cursor first lands on middle C, so the walk sweeps back to the first
+// back on Play. The cursor first lands on middle C, so the walk sweeps back to the first
 // key and then forward through every key and the header buttons.
 #[test]
 fn piano_walked_from_home_by_panel_moves_only() {
@@ -252,17 +252,20 @@ fn piano_walked_from_home_by_panel_moves_only() {
     nav(&mut f, "confirm", 1);
     settle(&mut f);
     assert_eq!(ui.get_screen(), 3, "the Performance tile opens Play");
-    // Play → the first part, pressed, opens the Part screen.
-    nav(&mut f, "move:1", 1);
-    nav(&mut f, "confirm:1", 1);
+    // Into the top bar and along it to the keys icon, pressed.
+    nav(&mut f, "move:2", 1);
+    for _ in 0..12 {
+        if ui.global::<crate::Bar>().get_keys_cursor() {
+            break;
+        }
+        nav(&mut f, "move:2", 1);
+    }
+    assert!(ui.global::<crate::Bar>().get_keys_cursor(), "the keys icon is a stop of the bar");
+    nav(&mut f, "confirm", 1);
     settle(&mut f);
-    assert_eq!(ui.get_screen(), 7, "the press on a part opens its PART page");
-    // The PART page: the Name's list, and its Play on the screen keys.
-    super::part_page::choose(&ui, "Play on the screen keys…", "", &mut |key, by| {
-        nav(&mut f, key, by);
-        settle(&mut f);
-    });
-    assert!(ui.global::<PianoState>().get_open(), "the Keyboard row opens the playing keyboard");
+    assert!(ui.global::<PianoState>().get_open(), "the keys icon opens the playing keyboard");
+    assert!(ui.global::<crate::Bar>().get_keys_open(), "lit while it is open");
+    assert!(!ui.global::<crate::Bar>().get_keys_cursor(), "the cursor leaves the bar for the keyboard");
     // What the screen offers, from its own models: the keys and the header buttons.
     let (keys_n, controls_n) = {
         let s = ui.global::<PianoState>();
@@ -348,7 +351,7 @@ fn piano_walked_from_home_by_panel_moves_only() {
             }
             _ => {
                 assert!(!ui.global::<PianoState>().get_open(), "Close ends the keyboard");
-                assert_eq!(ui.get_screen(), 7, "Close is back on the PART page");
+                assert_eq!(ui.get_screen(), 3, "Close is back on Play");
             }
         }
         stop.push(("control", c));
@@ -375,4 +378,65 @@ fn piano_draws_in_every_theme() {
         shot(&s, &format!("piano-{}", t.id));
     }
     at_fantom_scale(&mut s, "piano", || ());
+}
+
+// #992: the top bar's keys icon shows where the profile offers the keyboard: a computer and keyless touch hardware (the
+// Kick), not a device with keys of its own (the FANTOM-0).
+#[test]
+fn the_keys_icon_shows_by_the_profile() {
+    for (profile, shown) in [(None, true), (Some("kick"), true), (Some("fantom-07"), false)] {
+        let mut f = Fixture::on(&format!("keys-icon-{}", profile.unwrap_or("desktop")), profile);
+        f.engine.answer(); // session.hello
+        f.pump();
+        assert_eq!(f.screen.ui.global::<crate::Bar>().get_keys_button(), shown, "{profile:?}");
+    }
+}
+
+// #992: on one screen (keyless touch hardware) the keys icon toggles a drawer of two and a half octaves along the foot,
+// the screen above it in view; closing it lets every note go, the held and the sustained.
+#[test]
+fn the_keys_icon_toggles_a_drawer_on_one_screen_and_closing_it_lets_every_note_go() {
+    let graph = super::part::part_graph();
+    let mut f = Fixture::on("keys-drawer", Some("kick"));
+    f.engine.answer(); // session.hello
+    f.pump();
+    let ui = f.screen.ui.clone_strong();
+    let mut notes = vec![];
+    let mut settle = |f: &mut Fixture| {
+        while let Some(r) = f.engine.try_request(std::time::Duration::from_millis(12)) {
+            let result = match r["method"].as_str().unwrap_or_default() {
+                "graph.get" => graph.clone(),
+                "performance.info" => json!({"id": "p1", "name": "Grand", "unsaved": false}),
+                "session.status" => json!({"midiInputs": [], "midiOutputs": [], "failures": []}),
+                "notes.send" => {
+                    notes.push((r["params"]["on"].as_bool().unwrap(), r["params"]["key"].as_u64().unwrap()));
+                    json!({})
+                }
+                _ => json!({}),
+            };
+            f.reply(&r, json!({"result": result}));
+        }
+        notes.clone()
+    };
+    shell::goto(shell::Screen::Play);
+    settle(&mut f);
+    let bar = ui.global::<crate::Bar>();
+    bar.invoke_keys_tapped();
+    settle(&mut f);
+    let state = ui.global::<PianoState>();
+    assert!(state.get_open() && bar.get_keys_open());
+    assert_eq!((state.get_keys().iter().count(), state.get_range().to_string()), (30, "C3–F5".to_string()));
+    assert_eq!(ui.get_piano_y() + ui.get_piano_h(), ui.get_content_bottom(), "along the foot");
+    assert!(ui.get_piano_h() < (ui.get_content_bottom() - ui.get_content_top()) / 2.0, "the screen above it in view");
+    assert_eq!(ui.get_screen(), 3, "Play stays");
+    state.invoke_key_down(12, 0.5); // middle C
+    state.invoke_control(3); // Sustain
+    state.invoke_key_down(16, 0.5);
+    state.invoke_key_up(16);
+    assert_eq!(settle(&mut f), vec![(true, 60), (true, 64)]);
+    f.screen.frame();
+    png(&f.screen, "992-tablet");
+    bar.invoke_keys_tapped();
+    assert_eq!(settle(&mut f)[2..], [(false, 60), (false, 64)], "closing lets the held and the sustained go");
+    assert!(!state.get_open() && !bar.get_keys_open());
 }

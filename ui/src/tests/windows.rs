@@ -391,3 +391,49 @@ fn the_edit_menu_is_the_window_in_fronts() {
     windows::focused(1, &performance.as_weak(), false);
     assert!(!windows::offers_history(false), "none in front");
 }
+
+// #992: on a computer with windows the top bar's keys icon opens the playing keyboard in a wide window of its own, five
+// octaves (C1–C6), the window it was opened from left uncovered; closing it by its close box lets every note go, the held
+// and the sustained, and the icon opens the same window again and closes it.
+#[test]
+fn the_keys_icon_opens_a_keyboard_window_and_closing_it_lets_every_note_go() {
+    use crate::PianoState;
+    let mut d = Desk::new("win-keys");
+    d.tap("Performance");
+    let mut desktop = super::Screen::adopt(windows::window(1).unwrap(), W, H);
+    let play = windows::window(1).unwrap();
+    assert!(play.global::<Bar>().get_keys_button(), "a computer offers the keyboard");
+    play.global::<Bar>().invoke_keys_tapped();
+    d.serve();
+    let keys = shell::piano_window_in(1).expect("the keyboard's own window");
+    let mut pop = super::Screen::adopt(keys.clone_strong(), 1200, 280);
+    assert!(keys.get_piano_window() && keys.global::<PianoState>().get_open());
+    assert_eq!(keys.get_window_title().as_str(), "On-screen keyboard");
+    assert!(!play.global::<PianoState>().get_open(), "no drawer over the Performance's window");
+    assert!(play.global::<Bar>().get_keys_open(), "the icon is lit while it is open");
+    let state = keys.global::<PianoState>();
+    assert_eq!((state.get_keys().row_count(), state.get_range().to_string()), (61, "C1–C6".to_string()));
+    // Middle C held, E played and let go under Sustain.
+    state.invoke_key_down(36, 0.5);
+    state.invoke_control(3);
+    state.invoke_key_down(40, 0.5);
+    state.invoke_key_up(40);
+    d.serve();
+    desktop.frame();
+    png(&desktop, "992-desktop");
+    pop.frame();
+    png(&pop, "992-popout");
+    let notes = |d: &Desk| d.asked.iter().filter(|a| a.0 == "notes.send").map(|a| (a.1["on"].as_bool().unwrap(), a.1["key"].as_u64().unwrap())).collect::<Vec<_>>();
+    assert_eq!(notes(&d), vec![(true, 60), (true, 64)], "the sustained note keeps sounding");
+    keys.window().dispatch_event(slint::platform::WindowEvent::CloseRequested);
+    d.serve();
+    assert_eq!(notes(&d)[2..], [(false, 60), (false, 64)], "closing lets the held and the sustained go");
+    assert!(!keys.global::<PianoState>().get_open() && !play.global::<Bar>().get_keys_open());
+    // The icon again: the same window, and a second tap closes it.
+    play.global::<Bar>().invoke_keys_tapped();
+    d.serve();
+    assert!(keys.global::<PianoState>().get_open() && keys.window().is_visible());
+    play.global::<Bar>().invoke_keys_tapped();
+    d.serve();
+    assert!(!keys.global::<PianoState>().get_open() && !keys.window().is_visible());
+}

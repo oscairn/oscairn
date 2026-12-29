@@ -182,6 +182,31 @@ pub fn open(id: usize, screen: Option<Screen>) -> bool {
     true
 }
 
+/// The on-screen keyboard's window (#992) for window `owner`'s keyboard: a shell showing the playing keyboard alone, wide
+/// and short, resizable; none with one shell (a device, single-window mode, the tests that set nothing up), where the
+/// keyboard is a drawer instead. Its close box closes the keyboard, its notes let go.
+pub fn piano_window(owner: usize) -> Option<(Shell, slint::Timer)> {
+    let profile = SETUP.with(|s| s.borrow().as_ref().map(|s| s.profile.clone()))?;
+    let ui = Shell::new().map_err(|e| eprintln!("oscairn-ui: the keyboard window: {e}")).ok()?;
+    ui.set_window_title("On-screen keyboard".into());
+    ui.set_least_width(600.);
+    ui.set_least_height(200.);
+    ui.set_piano_window(true);
+    ui.window().set_size(slint::LogicalSize::new(1200., 280.));
+    let watch = themed(&ui, &profile);
+    shell::wire_piano_window(&ui, owner);
+    Some((ui, watch))
+}
+
+/// A window shown and brought forward (`on`), or hidden.
+pub fn show(ui: &Shell, on: bool) {
+    if !on {
+        let _ = ui.hide();
+    } else if !ui.window().is_visible() && ui.show().is_ok() {
+        focus(ui);
+    }
+}
+
 /// Opens an app's window by the app's id (the macOS menu's); false for an app with no window.
 #[cfg(any(target_os = "macos", test))]
 pub fn open_app(app: &str) -> bool {

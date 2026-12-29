@@ -751,7 +751,7 @@ from Routing. Back returns to the one it was opened from. The page is the parame
 file, `layouts/part.json`, and a parameter list the UI makes itself; there is no other list of a part's settings.
 
 - **Settings:** the name, power, Mute, Solo, the sound with Load and Save, Insert effects, Level, Pan, the key and
-  velocity ranges (or a lane for each zone), Transpose and Octave, the screen keys and Remove part (a second press
+  velocity ranges (or a lane for each zone), Transpose and Octave, and Remove part (a second press
   removes it); the devices and channel it plays from, its key input, what it receives and its pedals; where it plays to,
   its sends and MIDI out; its voices and its key. A bus or an audio part leaves out what is for notes.
 - **Without touch:** as every parameter page: the dial walks the settings, a press starts or ends a change, Cancel ends
@@ -890,7 +890,7 @@ panel; `Nav` turns an action into a press, a dial step, the right knob or back).
 
 ### Playing keyboard
 
-`src/piano.rs`, opened from the PART page's "Play on the screen keys" (not shown where the profile's `onScreenKeyboard` is false). It plays as the input that plays the part (`notes.send` with `input`; the built-in keys when none), keeps the JUCE KeyboardWindow's behaviors (computer keys from middle C, Z and X, Fixed, Sustain, bands per part, the input's held keys lit from `status`'s `heldNotes`, closing with its input) and lays out two octaves and the next C for the touch screen. Without touch: left knob the octave, right knob or dial the cursor over keys then the header buttons, press plays or acts, Cancel drops the cursor then closes. Multi-touch chords on the real display are unverified.
+`src/piano.rs`, opened and closed by the top bar's keys icon (#992), after the shortcuts, which shows only where the profile's `onScreenKeyboard` is true (not on the FANTOM-0, whose keys play), and by Routing (for an input) and Play's no-MIDI hint. On a computer with windows it is a resizable window of its own with five octaves (C1–C6); on one screen (a tablet, the Kick, single-window mode) a drawer of two and a half octaves (C3–F5) along the foot, the screen above it in view. Closing it, by its close box, Close, the icon or a screen change (the drawer only), lets every held and sustained note go. It plays as its input (`notes.send` with `input`; the built-in keys when none), names the parts it plays in its header, keeps the JUCE KeyboardWindow's behaviors (computer keys from middle C, Z and X, Fixed, Sustain, bands per part, the input's held keys lit from `status`'s `heldNotes`, closing with its input)  Without touch: left knob the octave, right knob or dial the cursor over keys then the header buttons, press plays or acts, Cancel drops the cursor then closes. Multi-touch chords on the real display are unverified.
 
 ### Text entry
 

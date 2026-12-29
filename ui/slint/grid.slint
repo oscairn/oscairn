@@ -875,35 +875,53 @@ component Tile inherits Rectangle {
             if (data.kind == 3 || data.kind == 4 || data.kind == 10 || data.kind == 15) { root.tap(root.index, -1); }
         }
     }
-    // A parameter whose value differs from its default: one edited mark in the padding at the left, clear of the name,
-    // the value and the control. The glyph is centered on its place and keeps its size where the padding is narrower
-    // (a compact tile's) (#511, #531, #905).
-    if data.default: EditedMark {
-        property <length> side: min(Theme.small, root.pad);
-        x: (root.pad - self.side) / 2;
-        y: (parent.height - self.side) / 2;
-        width: self.side;
-        height: self.side;
+    // Modulated indicator placement (RFC 0011 step 5, #1003): along the foot where the control leaves room,
+    // otherwise a clean corner ring beside the modified dot in the top-right corner — never colliding with
+    // each other or crowding the tile's label.
+    property <length> mod-used: data.kind == 1 ? root.control-y + root.knob-side + (root.stacked ? Theme.small * 1.5 : 0px) : data.kind == 0 || data.kind == 5 ? root.control-y + (root.control-h + 1.5 * Theme.thumb) / 2 : root.control-y + root.control-h;
+    property <length> mod-line-h: Theme.small * 1.3;
+    property <bool> mod-fits: !root.line && !root.upright && data.kind != 10 && data.kind != 12 && data.kind != 13 && root.height - self.mod-used >= (data.kind == 1 ? Theme.small * 0.9 : self.mod-line-h);
+    property <bool> mod-badge: data.modulated != "" && data.kind != 11 && !self.mod-fits;
+    property <length> badge-dot: 5px;
+    property <length> badge-ring: 6px;
+    property <length> badge-inset: Theme.pad-tight;
+    // A parameter whose value differs from its default: a clean filled dot in the top-right corner (#511, #1003).
+    if data.default: Rectangle {
+        x: parent.width - root.badge-inset - root.badge-dot;
+        y: root.badge-inset;
+        width: root.badge-dot;
+        height: root.badge-dot;
+        border-radius: root.badge-dot / 2;
+        background: Theme.edited-mark;
     }
-    // What modulates it (RFC 0011 step 5): along the foot where the control leaves the room, else a wave mark at the end of
-    // the name's line, and the names to a screen reader either way.
-    if data.modulated != "" && data.kind != 11: Rectangle {
-        property <length> used: data.kind == 1 ? root.control-y + root.knob-side + (root.stacked ? Theme.small * 1.5 : 0px) : data.kind == 0 || data.kind == 5 ? root.control-y + (root.control-h + 1.5 * Theme.thumb) / 2 : root.control-y + root.control-h; // a slider's bar is thinner than its touch box
-        property <bool> fits: !root.line && !root.upright && data.kind != 10 && data.kind != 12 && data.kind != 13 && root.height - self.used >= (data.kind == 1 ? Theme.small * 0.9 : self.line-h); // a round knob's last pixels leave the corner free
-        property <length> line-h: Theme.small * 1.3;
-        x: self.fits ? root.pad : 0px;
-        y: self.fits ? root.height - self.line-h - Theme.hair : Theme.pad-narrow;
-        width: self.fits ? root.width - 2 * root.pad : root.pad;
-        height: self.line-h;
+    // Modulated (compact): a clean hollow accent ring in the top-right gutter, stacked below the modified dot (#1003).
+    if root.mod-badge: Rectangle {
+        x: parent.width - root.badge-inset - root.badge-ring + 0.5px;
+        y: root.badge-inset + (data.default ? root.badge-dot + 3px : 0px);
+        width: root.badge-ring;
+        height: root.badge-ring;
+        border-radius: root.badge-ring / 2;
+        border-width: 1.5px;
+        border-color: Theme.accent;
+        background: transparent;
+        accessible-role: text;
+        accessible-label: data.name + ", modulated by " + data.modulated;
+    }
+    // Modulated (room along the foot): source name along the bottom, clear of the control.
+    if data.modulated != "" && data.kind != 11 && root.mod-fits: Rectangle {
+        x: root.pad;
+        y: root.height - root.mod-line-h - Theme.hair;
+        width: root.width - 2 * root.pad;
+        height: root.mod-line-h;
         accessible-role: text;
         accessible-label: data.name + ", modulated by " + data.modulated;
         Text {
             width: parent.width;
             height: parent.height;
-            text: parent.fits ? "~ " + data.modulated : "~";
+            text: "~ " + data.modulated;
             color: Theme.accent;
             font-size: Theme.small;
-            horizontal-alignment: parent.fits ? left : center;
+            horizontal-alignment: left;
             vertical-alignment: center;
             overflow: elide;
         }

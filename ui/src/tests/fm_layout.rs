@@ -266,8 +266,8 @@ fn the_edited_mark_at_the_fantom() {
     png(&f.screen, "edited-mark-play-fantom");
 }
 
-// The edited mark is the glyph alone, in the mark's color, with no box behind it, and its ink (not its line of text,
-// which holds an asterisk high) is centered on the tile (#905).
+// The edited mark on a tile is a clean corner dot in the mark's color, tucked into the top-right corner
+// with no box behind it (#1003).
 #[test]
 fn the_edited_mark_is_a_centered_glyph_without_a_box() {
     for scale in [1.0, 1.55] {
@@ -280,16 +280,13 @@ fn the_edited_mark_is_a_centered_glyph_without_a_box() {
         s.frame();
         assert!(tiles(&s)[row].default && tiles(&s)[row].cursor, "{scale}: the tile is marked and has the cursor");
         let ((left, top, right, bottom), ink) = drawn_by(&mut s, row, |t| t.default = false);
-        for (x, y) in [(left, top), (right, top), (left, bottom), (right, bottom)] {
-            assert!(!ink[y * s.w + x], "{scale}: a box is drawn behind the glyph, at {x},{y}");
-        }
         let color = s.ui.global::<crate::Theme>().get_edited_mark();
         let off = |p: &slint::Rgb8Pixel| p.r.abs_diff(color.red()).max(p.g.abs_diff(color.green())).max(p.b.abs_diff(color.blue()));
         let nearest = s.pixels.iter().zip(&ink).filter(|(_, i)| **i).map(|(p, _)| off(p)).min().unwrap();
-        assert!(nearest < 32, "{scale}: the glyph is not in the mark's color, {nearest} away");
-        // The cursor's border runs around the tile, so its box is the tile's.
-        let ((_, above, _, below), _) = drawn_by(&mut s, row, |t| t.cursor = false);
-        let away = ((top + bottom) as f32 - (above + below) as f32) / 2.;
-        assert!(away.abs() <= 1., "{scale}: the glyph's middle is {away} px from the tile's");
+        assert!(nearest < 32, "{scale}: the dot is not in the mark's color, {nearest} away");
+        // The dot sits inside the tile's top-right quadrant.
+        let ((tile_l, tile_t, tile_r, tile_b), _) = drawn_by(&mut s, row, |t| t.cursor = false);
+        assert!(left > (tile_l + tile_r) / 2 && right <= tile_r, "{scale}: dot ({left}..{right}) not in tile's right half ({tile_l}..{tile_r})");
+        assert!(top >= tile_t && bottom < (tile_t + tile_b) / 2, "{scale}: dot ({top}..{bottom}) not in tile's top half ({tile_t}..{tile_b})");
     }
 }

@@ -154,6 +154,10 @@ impl Screen {
                 Outcome::Stay
             }
             MenuFor::Library(menus) => self.library_chosen(menus, choice),
+            MenuFor::Parts(o) => {
+                self.part_chosen(*o, choice);
+                Outcome::Stay
+            }
             MenuFor::Answerer(id, offers) => {
                 if let Some(offer) = offers.get(choice) {
                     self.answerer_chosen(&id, offer.clone());
@@ -229,6 +233,16 @@ impl Screen {
             }
             Some(NoticeFor::Replace(o)) => {
                 self.replace_answer(*o, choice);
+                Outcome::Stay
+            }
+            Some(NoticeFor::InstallOffer(o)) => {
+                self.install_answer(*o, choice);
+                Outcome::Stay
+            }
+            // Cancel before the answer: the answer, when it comes, asks nothing.
+            Some(NoticeFor::Checking(_)) => Outcome::Stay,
+            Some(NoticeFor::Removal(a)) => {
+                self.removal_answer(*a, choice);
                 Outcome::Stay
             }
             Some(NoticeFor::Code(ctx, q)) => {

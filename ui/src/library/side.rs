@@ -23,6 +23,11 @@ pub(super) enum Side {
     Tag(usize),
     /// Said where there is nothing to choose.
     Empty,
+    /// The Package Manager's repository `n` of its sidebar (0 all of them), and its tag `n` (#991).
+    Repo(usize),
+    PkgTag(usize),
+    /// The Settings app's Package repositories page, adding one (true) or as it is.
+    Repos(bool),
 }
 
 impl Side {
@@ -70,12 +75,15 @@ pub(super) fn text_width(text: &str, size: f32) -> f32 {
 impl Screen {
     /// Whether the sidebar is at the left: with the kinds' list.
     pub(super) fn side_visible(&self) -> bool {
-        self.mode == Mode::List && !self.info_on
+        (self.mode == Mode::List && !self.info_on) || matches!(self.mode, Mode::Catalog(_))
     }
 
     /// The lines of the sidebar, each with what it is.
     pub(super) fn side_entries(&self) -> Vec<(Side, SettingData)> {
         let head = |n: usize, t: &str| (Side::Heading(n), SettingData { label: t.into(), kind: 4, fluid: true, value: if self.folded[n] { "closed" } else { "open" }.into(), ..Default::default() });
+        if let Mode::Catalog(c) = &self.mode {
+            return self.catalog_side(c, head);
+        }
         // A line: `count` is what the list shows, `bubble` the count shown after a bubble's name. `value` keeps the check
         // the list draws on a chosen line; `bubble` is a library's items (with the check when it is chosen), empty for the
         // Favorites, Recent and the tags, whose bubbles show no count.
@@ -112,6 +120,33 @@ impl Screen {
             if !self.folded[2] {
                 out.extend(templates.into_iter().map(tag_line));
             }
+        }
+        out
+    }
+
+    /// The Package Manager's sidebar (#991): the repositories (all of them, each on, then adding and managing them in the
+    /// Settings app), then the tags of what the view lists. Each with how many packages of the view it has.
+    fn catalog_side(&self, c: &catalog_flow::Catalog, head: impl Fn(usize, &str) -> (Side, SettingData)) -> Vec<(Side, SettingData)> {
+        let line = |side: Side, label: String, count: String, on: bool| {
+            let value = if on { format!("✓ {count}").trim_end().to_string() } else { count.clone() };
+            (side, SettingData { label: label.into(), value: value.into(), count: count.into(), kind: 2, on, fluid: true, ..Default::default() })
+        };
+        let mut out = vec![head(0, "Repositories")];
+        if !self.folded[0] {
+            for (i, (name, n)) in c.repo_counts().into_iter().enumerate() {
+                let label = if name.is_empty() { "All repositories".to_string() } else { crate::apps::prompt::clean(&name) };
+                out.push(line(Side::Repo(i), label, n.to_string(), name == c.repo));
+            }
+            out.push(line(Side::Repos(true), "+ Add repository...".into(), String::new(), false));
+            out.push(line(Side::Repos(false), "Manage repositories...".into(), String::new(), false));
+        }
+        out.push(head(1, "Tags"));
+        if !self.folded[1] {
+            let tags = c.tags();
+            if tags.is_empty() && !c.reading {
+                out.push((Side::Empty, SettingData { label: "No tags".into(), kind: 4, ..Default::default() }));
+            }
+            out.extend(tags.into_iter().enumerate().map(|(i, (t, n))| line(Side::PkgTag(i), crate::apps::prompt::clean(&t), n.to_string(), t == c.tag)));
         }
         out
     }
@@ -346,6 +381,27 @@ impl Screen {
                 return;
             }
             Side::Empty => return,
+            Side::Repo(i) => {
+                if let Mode::Catalog(c) = &mut self.mode {
+                    let Some((name, _)) = c.repo_counts().get(i).cloned() else { return };
+                    c.repo = name;
+                }
+                self.b.reset_cursor();
+                return;
+            }
+            Side::PkgTag(i) => {
+                if let Mode::Catalog(c) = &mut self.mode {
+                    let Some((tag, _)) = c.tags().get(i).cloned() else { return };
+                    // Choosing the tag chosen lets it go.
+                    c.tag = if c.tag == tag { String::new() } else { tag };
+                }
+                self.b.reset_cursor();
+                return;
+            }
+            Side::Repos(add) => {
+                self.repositories = Some(add);
+                return;
+            }
         }
         self.b.reset_cursor();
         self.query();

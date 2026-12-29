@@ -29,15 +29,17 @@ mod libraries;
 pub(crate) mod missing;
 mod open;
 mod pick;
+mod removal;
 pub(crate) mod setlist;
 mod side;
 pub(crate) mod version_plan;
 
 pub use filters::Installed;
-pub use catalog::{offers, older, why_not, CodeQuestion, Installed as InstalledPackage, Listing, Offer, Package};
+pub use catalog::{offers, older, CodeQuestion, Installed as InstalledPackage, Listing, Offer, Package};
 pub use catalog_flow::{install_ended, install_params, progress_text, trust_params, Ctx as InstallCtx, Ended, CANCELED};
 #[cfg(test)]
 pub use catalog_flow::AddPartCtx;
+pub use catalog_flow::{AVAILABLE, INSTALLED, UPDATES};
 pub use pick::Pick;
 pub use install::{describe_signer, fingerprint, Signer, Tap as PreinstallTap};
 pub use item::{count, empty_saying, library_line, wrap, Item, Kind, INFO_WIDTH};
@@ -175,10 +177,8 @@ enum Mode {
     ExportLibrary(export::Whole),
     /// Another Performance's parts and scenes to bring in (import.rs).
     Import(import::Import),
-    /// The packages the repositories offer (catalog_flow.rs).
+    /// The Package Manager: what the repositories offer and what is installed (catalog_flow.rs, #991).
     Catalog(Box<catalog_flow::Catalog>),
-    /// One package of the Catalog.
-    Package(Box<catalog::Offer>),
     /// The open Performance's missing plugins (missing.rs).
     Missing(Box<missing::Missing>),
 }
@@ -211,6 +211,8 @@ enum MenuFor {
     Library(libraries::Menus),
     /// Which app a Performance is added to a setlist with, where several take Performances (setlist.rs).
     Answerer(String, Vec<crate::apps::Offer>),
+    /// The optional parts of a package in the Package Manager (RFC 0050).
+    Parts(Box<catalog::Offer>),
 }
 
 /// What a question the screen asked for is about.
@@ -229,6 +231,12 @@ enum NoticeFor {
     RemovePart(String, String, String),
     /// A different build installed: the repository's is offered over it.
     Replace(Box<catalog::Offer>),
+    /// An install or update from the Package Manager, asked about first.
+    InstallOffer(Box<catalog::Offer>),
+    /// A package's removal, while what uses it is being checked (removal.rs).
+    Checking(removal::Item),
+    /// A package's removal, its questions (removal.rs).
+    Removal(Box<removal::Asking>),
     /// Code this device does not trust: the install and the question.
     Code(catalog_flow::Ctx, Box<catalog::CodeQuestion>),
     /// A missing plugin whose publisher does not recommend it is ticked (missing.rs).
@@ -271,6 +279,8 @@ struct Auditioning {
     kind: String,
     part: u32,
 }
+
+type TabsShown = (u8, usize, Option<usize>, String, bool, bool, Vec<String>, String);
 
 pub struct Screen {
     ui: slint::Weak<Shell>,
@@ -348,8 +358,11 @@ pub struct Screen {
     notice_for: Option<NoticeFor>,
     /// Whether this screen is the one shown: the list and the tabs are written only then.
     active: bool,
-    /// The row under the top bar as last written: the tabs set, which, the cursor, the search text, whether the list is the kinds'.
-    tabs_shown: Option<(u8, usize, Option<usize>, String, bool, bool)>,
+    /// The row under the top bar as last written: the tabs set, which, the cursor, the search text, whether the list is the
+    /// kinds', the tab names and the panel's button.
+    tabs_shown: Option<TabsShown>,
+    /// The Package Manager's sidebar asked for the Settings app's Package repositories page: adding one (true) or not.
+    repositories: Option<bool>,
     /// The Setlist app's state file, which says which setlist is open (setlist.rs).
     state_file: Option<std::path::PathBuf>,
     /// The apps and the musician's choice of which answers an action (RFC 0022 step 3), read when the screen opens.
@@ -453,6 +466,7 @@ impl Screen {
             notice_for: None,
             active: false,
             tabs_shown: None,
+            repositories: None,
             state_file: None,
             apps: Default::default(),
             to_apps: vec![],
@@ -714,14 +728,14 @@ impl Screen {
             Mode::List if self.pick.is_some() => self.pick.iter().map(|p| p.label.clone()).collect(),
             Mode::List if self.for_slot.is_some() => vec![self.kind.plural().to_string()],
             Mode::List => self.kinds().iter().map(|k| k.plural().to_string()).collect(),
-            Mode::Catalog(_) => catalog_flow::TABS.iter().map(|t| t.1.to_string()).collect(),
+            Mode::Catalog(c) => c.tab_names(),
             _ => vec![],
         }
     }
 
     fn tab_current(&self) -> usize {
         match &self.mode {
-            Mode::Catalog(c) => catalog_flow::TABS.iter().position(|t| t.0 == c.kind).unwrap_or(0),
+            Mode::Catalog(c) => c.view,
             _ if self.pick.is_some() || self.for_slot.is_some() => 0,
             _ => self.kinds().iter().position(|k| *k == self.kind).unwrap_or(0),
         }
@@ -748,8 +762,7 @@ impl Screen {
             Mode::Export(e) => path.extend([self.kind.plural().to_string(), format!("Export {}", if e.name.is_empty() { "Untitled" } else { &e.name })]),
             Mode::ExportLibrary(_) => path.extend([self.kind.plural().to_string(), "Export library".into()]),
             Mode::Import(i) => path.extend([self.kind.plural().to_string(), format!("Import from {}", if i.name.is_empty() { "Untitled" } else { &i.name })]),
-            Mode::Catalog(_) => path.push("Catalog".into()),
-            Mode::Package(o) => path.extend(["Catalog".to_string(), o.title().to_string()]),
+            Mode::Catalog(_) => path.push("Packages".into()),
             Mode::Missing(_) => path.push("Missing plugins".into()),
         }
         path
@@ -893,7 +906,6 @@ impl Screen {
             Mode::List => vec![],
             Mode::Import(i) => i.rows().into_iter().enumerate().map(|(k, r)| (Row::Page(k), r)).collect(),
             Mode::Catalog(c) => c.rows().into_iter().enumerate().map(|(i, r)| (Row::Page(i), r)).collect(),
-            Mode::Package(o) => Screen::package_rows(o).into_iter().enumerate().map(|(i, r)| (Row::Page(i), r.0)).collect(),
             Mode::Missing(m) => m.rows().into_iter().enumerate().map(|(k, r)| (Row::Page(k), r)).collect(),
             Mode::Files(f) => f.rows().into_iter().enumerate().map(|(i, r)| (Row::Page(i), r)).collect(),
             Mode::Export(e) => e.rows().into_iter().enumerate().map(|(k, r)| (Row::Page(k), r)).collect(),
@@ -946,7 +958,6 @@ impl Screen {
         match &self.mode {
             Mode::Import(i) => return i.info(),
             Mode::Catalog(c) => return c.info_at(self.b.cursor.at),
-            Mode::Package(o) => return self.package_info(o),
             Mode::Missing(m) => return m.info(),
             Mode::Files(f) => return f.info(),
             Mode::Export(e) => return e.info(),
@@ -1030,7 +1041,12 @@ impl Screen {
 
     /// How many stops the row under the top bar has for the cursor: each tab, the search box, and its cross when it has text.
     fn head_stops(&self) -> usize {
-        self.tab_names().len() + 1 + usize::from(!self.search_text().is_empty()) + if self.mode == Mode::List { 3 } else { 0 }
+        self.tab_names().len() + 1 + usize::from(!self.search_text().is_empty()) + if self.mode == Mode::List { 3 } else { usize::from(matches!(self.mode, Mode::Catalog(_))) }
+    }
+
+    /// The Package Manager's Install .olib... is the last stop of the row (#991).
+    fn olib_stop(&self) -> Option<usize> {
+        matches!(self.mode, Mode::Catalog(_)).then(|| self.head_stops() - 1)
     }
 
     /// The panel's button is the last stop of the row, in the kinds' list.
@@ -1082,13 +1098,19 @@ impl Screen {
         };
         let n = self.tab_names().len();
         let stop = self.tab_at.filter(|_| self.tabs_visible());
-        let state = (set, self.tab_current(), stop, self.search_text().to_string(), self.mode == Mode::List, self.info_on);
+        let catalog = matches!(self.mode, Mode::Catalog(_));
+        let action = self.offer_shown().and_then(|o| catalog_flow::action_of(&o)).unwrap_or_default().to_string();
+        let state = (set, self.tab_current(), stop, self.search_text().to_string(), self.mode == Mode::List, self.info_on, self.tab_names(), action);
         if self.tabs_shown.as_ref() == Some(&state) {
             return;
         }
         let was = self.tabs_shown.replace(state.clone());
         let lib = ui.global::<LibraryState>();
-        if was.map(|w| w.0) != Some(state.0) {
+        lib.set_side_on(state.4 || catalog);
+        lib.set_olib(catalog);
+        lib.set_olib_cursor(stop.is_some() && stop == self.olib_stop());
+        ui.global::<crate::PartState>().set_action(state.7.as_str().into());
+        if was.map(|w| (w.0, w.6)) != Some((state.0, state.6.clone())) {
             let names: Vec<String> = self.tab_names();
             let tabs::Abbreviated { heading, shorts } = tabs::abbreviate(&names);
             let labels: Vec<TabLabel> = shorts
@@ -1134,6 +1156,7 @@ impl Screen {
 
     /// The list, the tabs and the panel, each row set only when it changed.
     pub fn show(&mut self) {
+        self.keep_chosen();
         self.show_tabs();
         self.show_preinstall();
         if !self.active {
@@ -1156,7 +1179,6 @@ impl Screen {
             Mode::Files(_) => "Files",
             Mode::Import(_) => "Choices",
             Mode::Catalog(_) => "Packages",
-            Mode::Package(_) => "Details",
             Mode::Export(_) | Mode::ExportLibrary(_) | Mode::Missing(_) => "Choices",
         };
         let info = self.info();
@@ -1291,6 +1313,9 @@ impl Screen {
 
     /// The screen's actions on the top bar.
     pub fn bar_tools(&self) -> Vec<Tool> {
+        if matches!(self.mode, Mode::Catalog(_)) {
+            return self.catalog_acts();
+        }
         // A picker has no actions: nothing is auditioned, edited or installed from it.
         if self.mode != Mode::List || self.pick.is_some() || self.for_slot.is_some() || self.sourcing {
             return vec![];
@@ -1321,6 +1346,11 @@ impl Screen {
 
     /// Does bar action `i`.
     pub fn tool(&mut self, i: usize) -> Outcome {
+        if matches!(self.mode, Mode::Catalog(_)) {
+            self.catalog_tool(i);
+            self.show();
+            return Outcome::Stay;
+        }
         let Some(act) = self.acts().get(i).copied().filter(|_| self.pick.is_none() && self.for_slot.is_none() && !self.sourcing) else { return Outcome::Stay };
         match act {
             Act::Audition => self.audition_toggle(),
@@ -1425,10 +1455,17 @@ impl Screen {
                 false
             }
             Request::Plugins => {
-                if let Ok(r) = result {
+                if let Ok(r) = &result {
                     self.plugins = r["packages"].as_array().into_iter().flatten().filter(|p| p["kind"] == "plugin").count();
                 }
-                false
+                // Read again after a job: the Package Manager's rows follow what is installed now.
+                if let (Mode::Catalog(c), Ok(_)) = (&self.mode, &result) {
+                    let g = c.generation();
+                    self.pkg_reply(catalog_flow::Req::Installed(g), result);
+                    true
+                } else {
+                    false
+                }
             }
             Request::Setup => {
                 self.setup_read(result);
@@ -1584,7 +1621,7 @@ impl Screen {
             Row::Builtin => return Outcome::Picked(String::new(), String::new()),
             Row::Loading => {}
             Row::Item(i) => return self.item_pressed(i),
-            Row::Browse => self.catalog_for_kind(),
+            Row::Browse => self.catalog_open(catalog_flow::AVAILABLE),
             Row::Page(i) => return self.page_press(i),
             Row::EditName => return self.ask(Asking::EditName),
             Row::EditDescription => return self.ask(Asking::EditDescription),
@@ -1605,7 +1642,6 @@ impl Screen {
             Mode::Import(_) => self.import_press(at),
             Mode::Missing(_) => return self.missing_press(at),
             Mode::Catalog(_) => self.catalog_press(at),
-            Mode::Package(_) => self.package_press(at),
             Mode::Export(_) => self.export_press(at),
             Mode::ExportLibrary(_) => return self.export_library_press(at),
             _ => {}
@@ -1654,7 +1690,7 @@ impl Screen {
                 self.b.reset_cursor();
                 Outcome::Stay
             }
-            Mode::Files(_) | Mode::Export(_) | Mode::ExportLibrary(_) | Mode::Import(_) | Mode::Catalog(_) | Mode::Package(_) | Mode::Missing(_) => {
+            Mode::Files(_) | Mode::Export(_) | Mode::ExportLibrary(_) | Mode::Import(_) | Mode::Catalog(_) | Mode::Missing(_) => {
                 self.leave();
                 Outcome::Stay
             }
@@ -1703,6 +1739,9 @@ impl Screen {
             self.tab_at = Some(at);
         } else if at == n {
             return self.ask_search();
+        } else if Some(at) == self.olib_stop() {
+            self.tab_at = Some(at);
+            self.import_file();
         } else if Some(at) == self.info_stop() {
             self.toggle_info();
             self.tab_at = Some(at);
@@ -1794,6 +1833,8 @@ impl Screen {
         self.tab_at = None;
         self.side_focus = false;
         let nav = self.b.tap(row);
+        // In the Package Manager a tap shows the package in the panel; its button does the action.
+        let nav = if matches!(self.mode, Mode::Catalog(_)) { Nav::None } else { nav };
         self.handle(nav)
     }
 

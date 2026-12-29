@@ -112,7 +112,8 @@ fn light_theme_renders_the_later_screens() {
     s.f.screen.frame();
     check(&s.f.screen, "light-library-bubbles", 0.05);
 
-    // Settings' Installed page, and a question over it: the cursor on a row, then Remove's question.
+    // The Package Manager from Settings' Packages page (#991), and a question over it: the cursor on a row, then
+    // Uninstall's question.
     let mut e = super::settings_fake::Settings::new();
     let package = |id: &str, name: &str, version: &str, kind: &str| json!({"id": id, "version": version, "kind": kind, "repository": "https://packages.oscairn.org", "sha256": "", "signers": ["6a2dd1acf4d4e23c"], "otherBuild": false, "withdrawn": null, "dependency": false, "name": name});
     e.installed_packages = vec![
@@ -125,17 +126,26 @@ fn light_theme_renders_the_later_screens() {
     shell::goto(shell::Screen::Settings);
     s.serve();
     theme::apply(&ui, &light);
-    let installed = super::settings::tabs(&ui).iter().position(|t| t == "Installed").expect("the Installed page") as i32;
-    ui.global::<SettingsState>().invoke_show_page(installed);
+    let packages = super::settings::tabs(&ui).iter().position(|t| t == "Packages").expect("the Packages page") as i32;
+    ui.global::<SettingsState>().invoke_show_page(packages);
     s.serve();
+    let at = super::library::labels(&ui).iter().position(|l| l == "Installed packages").unwrap();
+    ui.global::<crate::PartState>().invoke_tapped(at as i32);
+    for _ in 0..20 {
+        if super::library::labels(&ui).len() == 2 {
+            break;
+        }
+        s.serve();
+    }
+    assert_eq!(super::library::labels(&ui).len(), 2, "both installed packages listed");
     let before = focus(&s.f.screen);
     shell::act(Action::Move { pane: None, by: 1 }); // the first move shows the cursor on the first row
     s.f.screen.frame();
     check(&s.f.screen, "light-settings-installed", 0.05);
     assert!(focus(&s.f.screen) > before + 800, "the Installed cursor's border appears ({} px, before {before})", focus(&s.f.screen));
-    settings_bar_do(&mut s, "Remove");
+    settings_bar_do(&mut s, "Uninstall");
     s.serve();
-    assert!(ui.global::<NoticeState>().get_open(), "Remove's question is over the screen");
+    assert!(ui.global::<NoticeState>().get_open(), "Uninstall's question is over the screen");
     s.f.screen.frame();
     check(&s.f.screen, "light-settings-question", 0.05);
 }

@@ -174,90 +174,73 @@ fn the_audio_and_controllers_pages_draw_light() {
     }
 }
 
-// The Installed page on the keyboard's window, dark: the one list, a package's detail, and Remove's two questions
-// for a package something uses that has dependencies nothing else does
-// (target/screens/settings-installed-{list,detail,used,unused}.png).
+// The Package Manager reached from Settings' Packages page (#991), at 1280x720 and 800x480, dark: the Available view with
+// an installed package that has an update, its parts listed under it in the panel; the Installed view, where its parts
+// are no rows of their own; and Uninstall's question (target/screens/package-manager-{desktop,small}-*.png).
 #[test]
-fn pictures_of_the_installed_page() {
+fn pictures_of_the_package_manager() {
     fit_to_window();
-    let mut s = Shelf::on("sp-installed", Some("fantom-07"), busy_engine());
-    let ui = s.ui();
-    shell::set_text_on_screen(false);
-    s.f.screen.resize(1280, 720);
-    s.f.screen.set_scale(1.55);
-    theme::apply(&ui, &theme::chosen(&theme::Places::default(), "oscairn-dark", ""));
-    shell::goto(shell::Screen::Home);
-    shell::goto(shell::Screen::Settings);
-    s.serve();
-    let at = crate::tests::settings::tabs(&ui).iter().position(|p| p == "Installed").unwrap() as i32;
-    ui.global::<crate::SettingsState>().invoke_show_page(at);
-    s.serve();
-    shell::act(Action::Move { pane: None, by: 1 });
-    shell::act(Action::Move { pane: None, by: 1 }); // Example Reverb
-    shoot(&mut s, "settings-installed-list");
-    shell::act(Action::Confirm(None));
-    shoot(&mut s, "settings-installed-detail");
-    shell::act(Action::Cancel(None));
-    bar_do(&mut s, "Remove");
-    s.serve();
-    shoot(&mut s, "settings-installed-used");
-    assert!(ui.global::<NoticeState>().get_open());
-    ui.global::<NoticeState>().invoke_tapped(1); // Remove anyway
-    s.serve();
-    shoot(&mut s, "settings-installed-unused");
-    assert!(ui.global::<NoticeState>().get_open(), "the second question");
-}
-
-// The Available page on the keyboard's window, dark and light: the list, Update's question, and the install running
-// (target/screens/settings-available-{THEME}-{list,question,running}.png).
-#[test]
-fn pictures_of_the_available_page() {
-    fit_to_window();
-    let version = |v: &str, channel: &str, incompatible: &str, size: u64, types: Value| json!({"version": v, "channel": channel, "yanked": "", "incompatible": incompatible, "sha256": "", "size": size, "installed": size * 2, "types": types, "dependencies": [], "withdrawn": null, "exports": []});
-    let package = |id: &str, name: &str, versions: Vec<Value>| json!({"id": id, "name": name, "summary": "", "license": "MIT", "publisher": "Oscairn", "publisherKey": "6a2dd1acf4d4e23c", "tags": [], "versions": versions});
-    for theme_name in ["dark", "light"] {
+    let version = |v: &str, size: u64, types: Value| json!({"version": v, "channel": "stable", "yanked": "", "incompatible": "", "sha256": "", "size": size, "installed": size * 2, "types": types, "dependencies": [], "withdrawn": null, "exports": []});
+    let package = |id: &str, name: &str, tags: &[&str], versions: Vec<Value>| json!({"id": id, "name": name, "summary": "An invented package for the pictures, its summary long enough to wrap in the panel.", "license": "CC0", "publisher": "Oscairn", "publisherKey": "6a2dd1acf4d4e23c", "tags": tags, "versions": versions});
+    let part = |id: &str, name: &str, role: &str| json!({"kind": "library", "role": role, "id": format!("org.example.organ.{id}"), "version": "1.1.0", "name": name, "items": 12, "size": 1_048_576, "installed": 2_097_152});
+    let mut organ = version("1.1.0", 48_000_000, json!({"oscairn.performance": 12}));
+    organ["parts"] = json!([part("init", "Organ Init", "required"), part("examples", "Organ Examples", "optional"), part("gospel", "Gospel Registrations", "optional")]);
+    for (window, (w, h)) in [("desktop", (1280, 720)), ("small", (800, 480))] {
         let mut e = busy_engine();
         e.sources = vec![("https://packages.oscairn.org".into(), super::settings_fake::Reads::Done("Oscairn".into(), "6a7eceba0a34104fea44e99e8c904fc53f410b4ad7ee615bbb51bf6876630841".into()))];
         e.offers = vec![(
             "https://packages.oscairn.org".into(),
             vec![
-                package("org.example.reverb", "Example Reverb", vec![version("1.0.0", "stable", "", 2_400_000, json!({"clap": 1})), version("1.2.0", "stable", "", 2_600_000, json!({"clap": 1})), version("2.0.0-beta", "beta", "", 2_700_000, json!({"clap": 1}))]),
-                package("org.example.strings", "example strings", vec![version("2.1.0", "stable", "", 310_000_000, json!({"oscairn.asset": 1}))]),
-                package("org.example.pianos", "Concert Grand Pianos From A Collection With A Very Long Name", vec![version("1.0.0", "stable", "", 1_200_000_000, json!({"oscairn.asset": 3}))]),
-                package("org.example.songs", "Songs for the Stage", vec![version("0.3.0", "stable", "", 52_000_000, json!({"oscairn.performance": 24, "clap": 1}))]),
-                package("org.example.fuzz", "Fuzz", vec![version("1.0.0", "stable", "it has no build for this device (linux-arm64)", 900_000, json!({"clap": 1}))]),
+                package("org.example.organ", "Classical Organ", &["organ", "keys"], vec![organ.clone()]),
+                package("org.example.reverb", "Example Reverb", &["effect"], vec![version("1.2.0", 2_600_000, json!({"clap": 1}))]),
+                package("org.example.pianos", "Concert Grand Pianos", &["piano", "keys"], vec![version("1.0.0", 1_200_000_000, json!({"oscairn.asset": 3}))]),
+                package("org.example.songs", "Songs for the Stage", &["performance"], vec![version("0.3.0", 52_000_000, json!({"oscairn.performance": 24}))]),
             ],
         )];
-        e.installs = vec![("https://packages.oscairn.org".into(), "org.example.reverb".into(), "1.2.0".into(), json!({"added": 1, "skipped": 0, "notes": [], "code": [], "dependencies": []}), json!({"id": "org.example.reverb", "version": "1.2.0", "kind": "plugin", "repository": "https://packages.oscairn.org", "sha256": "", "signers": [], "otherBuild": false, "withdrawn": null, "dependency": false, "name": "Example Reverb"}))];
-        let mut s = Shelf::on(&format!("sp-available-{theme_name}"), Some("fantom-07"), e);
+        let here = |id: &str, name: &str, version: &str, parts: Value| json!({"id": id, "version": version, "kind": "package", "repository": "https://packages.oscairn.org", "sha256": "", "signers": ["6a2dd1acf4d4e23c"], "otherBuild": false, "withdrawn": null, "dependency": false, "name": name, "parts": parts});
+        e.installed_packages = vec![
+            here("org.example.organ", "Classical Organ", "1.0.0", json!([{"kind": "library", "role": "required", "id": "org.example.organ.init", "version": "1.0.0", "name": "Organ Init"}, {"kind": "library", "role": "optional", "id": "org.example.organ.examples", "version": "1.0.0", "name": "Organ Examples"}])),
+            here("org.example.reverb", "Example Reverb", "1.2.0", json!([])),
+        ];
+        let mut s = Shelf::on(&format!("sp-pm-{window}"), None, e);
         let ui = s.ui();
         shell::set_text_on_screen(false);
-        s.f.screen.resize(1280, 720);
-        s.f.screen.set_scale(1.55);
-        theme::apply(&ui, &theme::chosen(&theme::Places::default(), &format!("oscairn-{theme_name}"), ""));
+        s.f.screen.resize(w, h);
+        s.f.screen.set_scale(1.);
+        theme::apply(&ui, &theme::chosen(&theme::Places::default(), "oscairn-dark", ""));
         shell::goto(shell::Screen::Home);
         shell::goto(shell::Screen::Settings);
         s.serve();
-        let at = crate::tests::settings::tabs(&ui).iter().position(|p| p == "Available").unwrap() as i32;
+        let at = crate::tests::settings::tabs(&ui).iter().position(|p| p == "Packages").unwrap() as i32;
         ui.global::<crate::SettingsState>().invoke_show_page(at);
         s.serve();
-        shell::act(Action::Move { pane: None, by: 1 });
-        shell::act(Action::Move { pane: None, by: 1 }); // Example Reverb, an update
-        let one = |what: &str| format!("settings-available-{theme_name}-{what}");
-        shoot(&mut s, &one("list"));
-        assert_eq!(labels(&ui).len(), 5, "every offer is a row");
-        bar_do(&mut s, "Update");
-        s.f.screen.frame();
-        s.f.screen.frame();
-        png(&s.f.screen, &one("question"));
-        assert!(ui.global::<NoticeState>().get_open());
-        ui.global::<NoticeState>().invoke_tapped(0); // Update
-        s.f.screen.frame(); // the install is asked; its job not yet answered
-        s.f.screen.frame();
-        png(&s.f.screen, &one("running"));
-        assert!(rows(&ui).iter().all(|r| r.off), "every row is faint while the job runs");
+        let at = labels(&ui).iter().position(|l| l == "Available packages").unwrap();
+        ui.global::<crate::PartState>().invoke_tapped(at as i32);
+        for _ in 0..20 {
+            if labels(&ui).len() == 4 {
+                break;
+            }
+            s.serve();
+        }
+        assert_eq!(labels(&ui), ["Classical Organ", "Concert Grand Pianos", "Example Reverb", "Songs for the Stage"]);
+        ui.global::<crate::PartState>().invoke_tapped(0);
         s.serve();
-        assert!(rows(&ui).iter().any(|r| !r.off), "the rows are back once it is installed");
+        let one = |what: &str| format!("package-manager-{window}-{what}");
+        shoot(&mut s, &one("available"));
+        let text = crate::tests::library::info(&ui).join(" ");
+        assert!(text.contains("Included parts") && text.contains("Organ Init"), "{text}");
+        ui.global::<crate::LibraryState>().invoke_show_page(1); // Installed
+        s.serve();
+        assert_eq!(labels(&ui), ["Classical Organ", "Example Reverb"], "the parts are no rows of their own");
+        ui.global::<crate::PartState>().invoke_tapped(0);
+        s.serve();
+        shoot(&mut s, &one("installed"));
+        bar_do(&mut s, "Uninstall");
+        s.serve();
+        assert!(ui.global::<NoticeState>().get_open());
+        shoot(&mut s, &one("uninstall"));
+        ui.global::<NoticeState>().invoke_tapped(1); // Cancel
+        s.serve();
     }
 }
 

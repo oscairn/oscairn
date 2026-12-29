@@ -122,11 +122,11 @@ impl Screen {
     // ---- Install... ----
 
     pub(super) fn install_menu(&mut self) {
-        self.menu = Some(("Install".into(), vec![menu::Item::choice("Catalog", 1), menu::Item::choice("File", 2)]));
+        self.menu = Some(("Install".into(), vec![menu::Item::choice("Package Manager", 1), menu::Item::choice("File", 2)]));
         self.menu_for = Some(MenuFor::Library(Menus::Install));
     }
 
-    fn import_file(&mut self) {
+    pub(super) fn import_file(&mut self) {
         self.files_open(Want::File, "olib", "", After::Install, "Install a library, an exported Performance or Sound, or a plugin package", false);
     }
 
@@ -434,7 +434,7 @@ impl Screen {
         match what {
             Menus::Install => {
                 match choice {
-                    1 => self.catalog_for_kind(),
+                    1 => self.catalog_open(super::catalog_flow::AVAILABLE),
                     _ => self.import_file(),
                 }
                 Outcome::Stay
@@ -495,9 +495,7 @@ impl Screen {
             }
             NoticeFor::Uninstall(id, name) if choice == Some(0) => self.start_job(JobKind::Uninstall(name), "library.uninstall", json!({"library": id}), "Uninstalling..."),
             NoticeFor::RemovePart(id, part, name) if choice == Some(0) => {
-                // The page closes as it does for an install: what it showed is no longer so.
-                self.leave();
-                self.leave();
+                // The Package Manager stays: the job's end reads what is installed again.
                 self.start_job(JobKind::RemovePart(name), "packages.removePart", json!({"id": id, "part": part}), "Removing...");
             }
             _ => {}

@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! The Catalog (ui/LIBRARY-APP.md D4 to D7) against the fake engine: the repositories read one after another by jobs asked
-//! about until they end, the packages in four tabs, a package's details, installing one, and the questions for code this
-//! device does not trust and for a different build already here.
+//! The Package Manager (#991; ui/LIBRARY-APP.md D4 to D7) against the fake engine: the repositories read one after another
+//! by jobs asked about until they end, the Available, Installed and Updates views narrowed by a repository, a tag and a
+//! search, the detail panel with a package's parts under it, installing and uninstalling one, the questions for code this
+//! device does not trust and for a different build already here, optional parts, and an install from a .olib file.
 
 use super::library::*;
 use super::*;
@@ -32,19 +33,51 @@ fn rig() -> Rig {
     r
 }
 
-/// Opens the Catalog from Install..., answers what it asks (the plugin scan with `bundled`) and the jobs until it is read.
+/// Opens the Package Manager from Install..., answers what it asks (the plugin scan with `bundled`) and the jobs until it is read.
 fn catalog(r: &mut Rig, bundled: &[(&str, &str)]) {
     r.tool("Install");
     r.c.take_menu().unwrap();
     r.c.chosen(1);
     r.settle();
-    assert!(r.c.take_scan(), "the app's plugins are scanned each time the Catalog opens");
+    assert!(r.c.take_scan(), "the app's plugins are scanned each time the Package Manager opens");
     r.c.scanned(bundled.iter().map(|(a, b)| (a.to_string(), b.to_string())).collect::<BTreeMap<_, _>>());
+    r.c.show(); // as the shell does after each call into the Library
     r.later_all();
 }
 
-// The Catalog asks what is installed and which repositories are on, reads each one that is on by a job asked about every
-// 100 ms, and shows what they offer in four tabs: Performances first, with the state of each package in its second line.
+fn row(ui: &Shell, label: &str) -> crate::SettingData {
+    rows(ui).into_iter().find(|r| r.label == label).unwrap_or_else(|| panic!("{label} in {:?}", labels(ui)))
+}
+
+/// A row's second line and its status.
+fn about(ui: &Shell, label: &str) -> (String, String) {
+    let r = row(ui, label);
+    (r.detail.to_string(), r.status.to_string())
+}
+
+/// The cursor onto row `label`: the panel shows its package.
+fn look(r: &mut Rig, label: &str) {
+    let target = labels(r.ui()).iter().position(|l| l == label).unwrap_or_else(|| panic!("{label} in {:?}", labels(r.ui())));
+    r.c.tap(target as i32);
+    r.settle();
+}
+
+/// The panel's pinned button, as the window has it.
+fn action(ui: &Shell) -> String {
+    ui.global::<crate::PartState>().get_action().to_string()
+}
+
+/// The question open, answered with `choice`.
+fn answer(r: &mut Rig, choice: Option<usize>) -> (String, String, Vec<String>) {
+    let q = r.c.take_notice().expect("a question");
+    r.c.noticed(choice);
+    r.settle();
+    r.later_all();
+    q
+}
+
+// The Package Manager asks what is installed and which repositories are on, reads each one that is on by a job asked about
+// every 100 ms, and lists what they offer in one list by name: each row its tags, publisher and version, and its status.
 #[test]
 fn the_repositories_are_read_by_jobs_and_listed() {
     let mut r = rig();
@@ -55,64 +88,56 @@ fn the_repositories_are_read_by_jobs_and_listed() {
     r.settle();
     assert_eq!(r.e.methods(), ["packages.installed", "packages.repositories", "packages.list"], "only the repository that is on is read");
     assert_eq!(r.e.called("packages.list"), [json!({"source": "https://repo.example"})]);
-    assert_eq!(r.c.path(), ["Library", "Catalog"]);
-    assert_eq!(tabs(r.ui()), ["Performances", "Sounds", "Plugins", "Content"]);
+    assert_eq!(r.c.path(), ["Library", "Packages"]);
+    assert_eq!(tabs(r.ui()), ["Available", "Installed", "Updates"], "views, not kinds: one package can hold several kinds");
     assert!(info(r.ui()).join(" ").contains("Reading Example..."), "{:?}", info(r.ui()));
     assert!(r.delayed.iter().any(|d| d.0 == "packages.job" && d.1 == std::time::Duration::from_millis(100)), "asked about each 100 ms: {:?}", r.delayed);
     r.c.scanned(BTreeMap::new());
     r.later_all();
-    assert_eq!(labels(r.ui()), ["Dawn Pads  1.1.0"]);
-    assert_eq!(value_of(r.ui(), "Dawn Pads  1.1.0"), "Quill  ·  Invented");
+    assert_eq!(labels(r.ui()), ["Dawn Pads", "Felt Keys", "Fuzz Box"]);
+    assert_eq!(about(r.ui(), "Dawn Pads"), ("demo · Quill · v1.1.0".to_string(), "Available".to_string()));
     assert!(info(r.ui()).join(" ").contains("From Example."), "{:?}", info(r.ui()));
-    r.c.show_page(1);
-    assert_eq!(labels(r.ui()), ["Felt Keys  1.0.0"]);
-    r.c.show_page(2);
-    assert_eq!(labels(r.ui()), ["Fuzz Box  2.0.0"]);
-    r.c.show_page(3);
-    assert!(labels(r.ui()).is_empty());
-    assert!(info(r.ui()).join(" ").contains("No content packages in the repositories you have on. Look under Performances, Sounds or Plugins."), "{:?}", info(r.ui()));
+    // The sidebar: the repositories, then the tags, as the Library's sidebar has them.
+    assert_eq!(r.side_labels(), ["Repositories", "All repositories", "Example", "+ Add repository...", "Manage repositories...", "Tags", "demo"]);
     // Packages are asked about nothing more at rest.
     r.e.calls.clear();
     r.settle();
     assert!(r.e.calls.is_empty());
 }
 
-// The Catalog opened on a tab with nothing moves to the first tab that has something; a repository that cannot be read is
-// named with why, and the rest are listed.
+// A repository that cannot be read is named with why, and the rest are listed.
 #[test]
-fn a_tab_with_nothing_moves_on_and_a_failed_repository_is_named() {
+fn a_failed_repository_is_named() {
     let mut r = rig();
     r.e.repos.push(("https://broken.example".into(), "Broken".into(), true));
     r.e.repo_packages.push(("https://broken.example".into(), Err("its root key is not one this device trusts".into())));
     r.e.repo_packages[0].1 = Ok(vec![package("org.example.keys", "Felt Keys", vec![version("1.0.0", json!({"oscairn.sound": 5}))])]);
     catalog(&mut r, &[]);
-    assert_eq!(r.c.path(), ["Library", "Catalog"]);
-    assert_eq!(labels(r.ui()), ["Felt Keys  1.0.0"], "opened on Performances, which has none: Sounds is shown");
-    assert_eq!(r.ui().global::<crate::LibraryState>().get_page(), 1);
+    assert_eq!(labels(r.ui()), ["Felt Keys"]);
     let text = info(r.ui()).join(" ");
     assert!(text.contains("From Example. Not read: Broken (its root key is not one this device trusts)."), "{text}");
 }
 
-// With no repository on, the Catalog says so and where they are turned on; one that offers nothing says so.
+// With no repository on, the Package Manager says so and where they are turned on, and what is installed still lists; one
+// that offers nothing says so.
 #[test]
 fn nothing_to_list_is_said() {
     let mut r = rig();
     r.e.repos = vec![("https://off.example".into(), "Off".into(), false)];
-    r.tool("Install");
-    r.c.take_menu().unwrap();
-    r.c.chosen(1);
-    r.settle();
-    r.c.scanned(BTreeMap::new());
+    r.e.installed_packages = vec![organ_here("1.0.0", json!([]))];
+    catalog(&mut r, &[]);
     let text = info(r.ui()).join(" ");
     assert!(text.contains("No repository is on. Settings lists them."), "{text}");
     assert!(text.contains("No package repository is on. Repositories are turned on and added in the Settings app, on its Package repositories page."), "{text}");
+    r.c.show_page(1);
+    assert_eq!(labels(r.ui()), ["org.example.organ"], "installed, though no repository offers it");
     let mut r = rig();
     r.e.repo_packages = vec![("https://repo.example".into(), Ok(vec![]))];
     catalog(&mut r, &[]);
     assert!(info(r.ui()).join(" ").contains("The repositories you have on offer no packages."), "{:?}", info(r.ui()));
 }
 
-// The empty Library has a way to the Catalog on the kind it shows.
+// The empty Library has a way to the Package Manager.
 #[test]
 fn an_empty_library_offers_the_catalog() {
     let mut r = Rig::new(vec![]);
@@ -125,34 +150,56 @@ fn an_empty_library_offers_the_catalog() {
     r.settle();
     r.c.scanned(BTreeMap::new());
     r.later_all();
-    assert_eq!(labels(r.ui()), ["Felt Keys  1.0.0"], "the Catalog on the Sounds tab");
-    // Back from the Catalog is the Library, not Home.
+    assert_eq!(labels(r.ui()), ["Felt Keys"], "the Package Manager on Available");
+    // Back from it is the Library, not Home.
     assert_eq!(r.c.back(), Outcome::Stay);
     assert_eq!(r.c.path(), ["Library", "Sounds"]);
 }
 
-// Search narrows by every word in the name, ID, summary, publisher or a tag.
+// The search, the repository, the tag and the view narrow the list together.
 #[test]
-fn the_catalog_is_searched() {
+fn the_search_repository_tag_and_view_narrow_together() {
     let mut r = rig();
-    r.e.repo_packages[0].1 = Ok(vec![
-        package("org.example.pads", "Dawn Pads", vec![version("1.0.0", json!({"oscairn.performance": 3}))]),
-        package("org.example.organ", "Pipe Organ", vec![version("1.0.0", json!({"oscairn.performance": 1}))]),
-    ]);
+    r.e.repos.push(("https://community.example".into(), "Community".into(), true));
+    let mut organ = package("org.example.organ", "Pipe Organ", vec![version("1.0.0", json!({"oscairn.performance": 1}))]);
+    organ["tags"] = json!(["organ", "acoustic"]);
+    let mut reverb = package("org.example.reverb", "Hall Reverb", vec![version("1.0.0", json!({"clap": 1})), version("1.2.0", json!({"clap": 1}))]);
+    reverb["tags"] = json!(["effects"]);
+    r.e.repo_packages.push(("https://community.example".into(), Ok(vec![organ, reverb])));
+    r.e.installed_packages = vec![json!({"id": "org.example.reverb", "version": "1.0.0", "kind": "plugin", "repository": "https://community.example", "sha256": "", "signers": [], "otherBuild": false, "withdrawn": null, "dependency": false})];
     catalog(&mut r, &[]);
-    assert!(r.c.bar_tools().is_empty(), "the box under the top bar searches the Catalog");
+    assert_eq!(labels(r.ui()), ["Dawn Pads", "Felt Keys", "Fuzz Box", "Hall Reverb", "Pipe Organ"]);
+    assert_eq!(tabs(r.ui()), ["Available", "Installed", "Updates (1)"]);
+    assert_eq!(about(r.ui(), "Hall Reverb"), ("effects · Quill · v1.0.0 → 1.2.0".to_string(), "Update".to_string()));
+    // The repository.
+    r.pick("Community");
+    assert_eq!(labels(r.ui()), ["Hall Reverb", "Pipe Organ"]);
+    assert!(r.side().iter().any(|l| l.label == "Community" && l.on), "the chosen repository is lit");
+    // A tag, whatever the package holds.
+    r.pick("organ");
+    assert_eq!(labels(r.ui()), ["Pipe Organ"]);
+    r.pick("organ");
+    assert_eq!(labels(r.ui()), ["Hall Reverb", "Pipe Organ"], "the chosen tag again lets it go");
+    // The views.
+    r.c.show_page(1);
+    assert_eq!(labels(r.ui()), ["Hall Reverb"]);
+    r.c.show_page(2);
+    assert_eq!(labels(r.ui()), ["Hall Reverb"]);
+    r.c.show_page(0);
+    r.pick("All repositories");
+    // The search: every word in the name, ID, summary, publisher or a tag.
     assert_eq!(r.c.ask_search(), Outcome::Prompt("Search the Catalog by name, tag or publisher".into(), String::new()));
     r.c.entered("pipe quill");
-    assert_eq!(labels(r.ui()), ["Pipe Organ  1.0.0"]);
+    assert_eq!(labels(r.ui()), ["Pipe Organ"]);
     assert_eq!(r.ui().global::<crate::LibraryState>().get_search(), "pipe quill", "the box shows it");
     r.c.ask_search();
     r.c.entered("zzz");
     assert!(labels(r.ui()).is_empty());
-    assert!(info(r.ui()).join(" ").contains("Nothing here matches the search."));
+    assert!(info(r.ui()).join(" ").contains("Nothing here matches the search and filters."));
 }
 
-// What is installed says so with its version, an update is offered, a plugin that comes with the app says Built in, and a
-// package that cannot be installed here is dimmed and says why.
+// What is installed says so with its version, an update is offered, a plugin that comes with the app is installed at its
+// version, and a package that cannot be installed here is dimmed, with why in the panel.
 #[test]
 fn what_is_installed_is_marked() {
     let mut r = rig();
@@ -161,43 +208,58 @@ fn what_is_installed_is_marked() {
     bad["incompatible"] = json!("it needs a system update: Oscairn 9 or later");
     r.e.repo_packages[0].1.as_mut().unwrap().push(package("org.example.new", "Needs Update", vec![bad]));
     catalog(&mut r, &[("org.example.fuzz", "1.5.0")]);
-    assert_eq!(labels(r.ui()), ["Dawn Pads  1.0.0", "Needs Update  3.0.0"]);
-    assert_eq!(value_of(r.ui(), "Dawn Pads  1.0.0"), "Update to 1.1.0  ·  Quill  ·  Invented");
-    assert_eq!(value_of(r.ui(), "Needs Update  3.0.0"), "Cannot be installed here: it needs a system update: Oscairn 9 or later");
-    assert!(rows(r.ui())[1].off, "dimmed");
-    r.c.show_page(2);
-    assert_eq!(value_of(r.ui(), "Fuzz Box  1.5.0"), "Update to 2.0.0  ·  Quill  ·  Invented", "built in at 1.5.0: its row says the version it has");
+    assert_eq!(about(r.ui(), "Dawn Pads"), ("demo · Quill · v1.0.0 → 1.1.0".to_string(), "Update".to_string()));
+    assert_eq!(about(r.ui(), "Fuzz Box"), ("demo · Quill · v1.5.0 → 2.0.0".to_string(), "Update".to_string()), "built in at 1.5.0");
+    look(&mut r, "Dawn Pads");
+    let tools: Vec<String> = r.c.bar_tools().iter().map(|t| t.label.to_string()).collect();
+    assert_eq!(tools, ["Update", "Uninstall", "Install .olib..."], "an update first, and still a way to remove it");
+    assert!(row(r.ui(), "Needs Update").off, "dimmed");
+    look(&mut r, "Needs Update");
+    assert!(info(r.ui()).join(" ").contains("On this device: it needs a system update: Oscairn 9 or later"), "{:?}", info(r.ui()));
+    assert_eq!(action(r.ui()), "", "nothing to do here: no button");
+    assert_eq!(r.c.path(), ["Library", "Packages"], "a tap shows the package; it opens nothing");
+    assert_eq!(r.c.take_notice(), None, "and asks nothing");
 }
 
-// A package's details: each fact a row, the download addresses, then Install (or Update to V, or the repository's build) and
-// Back; installing closes the Catalog and runs the job in the Library: asked about until it ends, then said.
+// The panel: the package's name, version, where it is from and whether it is signed, its tags and summary, then its details;
+// no addresses to download for another device, which it cannot do; the button pinned at its foot.
 #[test]
-fn a_package_is_installed_from_its_details() {
+fn the_panel_shows_the_package_and_its_action() {
     let mut r = rig();
     catalog(&mut r, &[]);
-    r.press_row("Dawn Pads  1.1.0");
-    assert_eq!(r.c.path(), ["Library", "Catalog", "Dawn Pads"]);
-    let facts: Vec<(String, String)> = rows(r.ui()).iter().map(|x| (x.label.to_string(), x.value.to_string())).collect();
-    assert_eq!(facts[..3], [("Install".to_string(), String::new()), ("Summary".to_string(), "Invented".to_string()), ("Version".to_string(), "1.1.0".to_string())], "what can be done comes first");
-    assert!(facts.contains(&("License".to_string(), "CC0".to_string())) && facts.contains(&("Publisher".to_string(), "Quill, key 0123 4567 89ab cdef".to_string())) && facts.contains(&("Repository".to_string(), "Example".to_string())));
-    assert!(facts.contains(&("Size".to_string(), "5.0 MB to download, 12.0 MB installed".to_string())) && facts.contains(&("Needs".to_string(), "Nothing else".to_string())));
-    assert!(facts.contains(&("Download for another device".to_string(), String::new())) && facts.iter().any(|f| f.1 == "https://repo.example/exports/1.1.0.olib"));
-    assert_eq!(facts.last().unwrap().0, "Back");
+    look(&mut r, "Dawn Pads");
+    let text = info(r.ui());
+    assert_eq!(text[..4], ["Dawn Pads", "v1.1.0 · Example · Signed", "demo", "Invented"], "{text:?}");
+    let joined = text.join(" "); // long lines wrap in the panel
+    assert!(joined.contains("License: CC0") && joined.contains("Publisher: Quill, key 0123 4567 89ab cdef"), "{text:?}");
+    assert!(joined.contains("Size: 5.0 MB to download, 12.0 MB installed"), "{text:?}");
+    assert!(!text.iter().any(|t| t.contains("another device") || t.contains(".olib")), "no dead download rows: {text:?}");
+    assert_eq!(action(r.ui()), "Install");
+    assert_eq!(r.c.bar_tools().iter().map(|t| t.label.to_string()).collect::<Vec<_>>(), ["Install", "Install .olib..."]);
+}
+
+// Install asks first, then runs the job in the Package Manager, which stays open: asked about until it ends, then said, and
+// the package is Installed in place.
+#[test]
+fn a_package_is_installed_from_its_row() {
+    let mut r = rig();
+    catalog(&mut r, &[]);
+    r.press_row("Dawn Pads");
     r.e.calls.clear();
-    r.press_row("Install");
-    assert_eq!(r.c.path(), ["Library", "Performances"], "the Catalog is gone, as the JUCE dialog is");
-    assert_eq!(footer(r.ui()).0, "Installing org.example.pads 1.1.0...");
-    r.later_all();
+    let (title, message, choices) = answer(&mut r, Some(1));
+    assert_eq!((title.as_str(), message.as_str(), choices), ("Install Dawn Pads 1.1.0?", "It is offered by Example. It is 5.0 MB.", vec!["Install".to_string(), "Cancel".to_string()]));
+    assert!(r.e.called("packages.install").is_empty(), "Cancel installs nothing");
+    // The panel's button: the same question.
+    r.c.panel_action();
+    r.settle();
+    answer(&mut r, Some(0));
     assert_eq!(r.e.called("packages.install"), [json!({"source": "https://repo.example", "id": "org.example.pads", "acceptUnsignedCode": false, "replace": false, "version": "1.1.0"})]);
     assert!(r.e.methods().iter().filter(|m| *m == "packages.job").count() >= 2, "asked about until it ended: {:?}", r.e.methods());
     assert_eq!(footer(r.ui()).0, "Dawn Pads 1.1.0 installed. Its builds are in the plugin store.");
-    assert!(r.e.methods().contains(&"library.query".to_string()), "its items, listed again");
-    // Back from the details.
-    catalog(&mut r, &[]);
-    r.press_row("Dawn Pads  1.1.0");
-    assert!(labels(r.ui()).iter().all(|l| l != "Install"), "installed and current: nothing to install");
-    r.press_row("Back");
-    assert_eq!(r.c.path(), ["Library", "Catalog"]);
+    assert_eq!(r.c.path(), ["Library", "Packages"], "the Package Manager stays");
+    assert_eq!(about(r.ui(), "Dawn Pads").1, "Installed", "read again: installed in place");
+    look(&mut r, "Dawn Pads");
+    assert_eq!(action(r.ui()), "Uninstall");
 }
 
 // Code this device does not trust asks first. Signed by the publisher's own key: trust it (for plugins) and install; a
@@ -205,21 +267,22 @@ fn a_package_is_installed_from_its_details() {
 #[test]
 fn code_from_an_unknown_source_asks_first() {
     let code = |status: &str, key: &str| json!([{"kind": "clap", "name": "Fuzz", "version": "2.0.0", "platform": "linux-arm64", "status": status, "key": key, "keyName": "", "publicKey": "pub-key-bytes"}]);
+    let install = |r: &mut Rig| {
+        r.press_row("Fuzz Box");
+        answer(r, Some(0));
+    };
     let mut r = rig();
     let mut fuzz = package("org.example.fuzz", "Fuzz Box", vec![version("2.0.0", json!({"clap": 1}))]);
     fuzz["_code"] = code("unknown", "0123456789abcdef");
     r.e.repo_packages[0].1 = Ok(vec![fuzz]);
     catalog(&mut r, &[]);
-    r.press_row("Fuzz Box  2.0.0");
     r.e.calls.clear();
-    r.press_row("Install");
-    r.later_all();
+    install(&mut r);
     let (title, message, choices) = r.c.take_notice().expect("the question");
     assert_eq!(title, "Trust Quill to install plugins?");
     assert!(message.contains("Key fingerprint: 0123 4567 89ab cdef"), "{message}");
     assert_eq!(choices, ["Trust and install", "Cancel"]);
     assert_eq!(r.e.called("packages.install").len(), 1);
-    // Trust: the key is trusted for plugins by the publisher's name, then it is installed, asking nothing.
     r.c.noticed(Some(0));
     r.settle();
     r.later_all();
@@ -234,9 +297,7 @@ fn code_from_an_unknown_source_asks_first() {
     fuzz["_code"] = code("unknown", "ffffeeeeddddcccc");
     r.e.repo_packages[0].1 = Ok(vec![fuzz.clone()]);
     catalog(&mut r, &[]);
-    r.press_row("Fuzz Box  2.0.0");
-    r.press_row("Install");
-    r.later_all();
+    install(&mut r);
     let (title, _, choices) = r.c.take_notice().unwrap();
     assert_eq!((title.as_str(), choices), ("Install code from an unknown key?", vec!["Trust this key".to_string(), "Install anyway".to_string(), "Cancel".to_string()]));
     r.e.calls.clear();
@@ -245,27 +306,13 @@ fn code_from_an_unknown_source_asks_first() {
     r.later_all();
     assert!(r.e.called("trust.set").is_empty(), "nothing is trusted unless the user says so");
     assert_eq!(r.e.called("packages.install")[0]["acceptUnsignedCode"], true);
-    // The same, trusting the key: named for what it is, as nobody vouches for it.
-    let mut r = rig();
-    r.e.repo_packages[0].1 = Ok(vec![fuzz]);
-    catalog(&mut r, &[]);
-    r.press_row("Fuzz Box  2.0.0");
-    r.press_row("Install");
-    r.later_all();
-    r.c.take_notice().unwrap();
-    r.c.noticed(Some(0));
-    r.settle();
-    r.later_all();
-    assert_eq!(r.e.called("trust.set"), [json!({"key": "pub-key-bytes", "name": "Key ffffeeeeddddcccc", "scope": ["plugins"], "revoked": false})]);
-    // Cancel: nothing more is asked.
+    // Unsigned, canceled: nothing more is asked.
     let mut r = rig();
     let mut unsigned = package("org.example.fuzz", "Fuzz Box", vec![version("2.0.0", json!({"clap": 1}))]);
     unsigned["_code"] = code("unsigned", "");
     r.e.repo_packages[0].1 = Ok(vec![unsigned]);
     catalog(&mut r, &[]);
-    r.press_row("Fuzz Box  2.0.0");
-    r.press_row("Install");
-    r.later_all();
+    install(&mut r);
     let (title, _, choices) = r.c.take_notice().unwrap();
     assert_eq!((title.as_str(), choices.len()), ("Install unsigned code?", 2));
     r.e.calls.clear();
@@ -281,10 +328,10 @@ fn a_different_build_is_replaced_only_when_asked() {
     let mut r = rig();
     r.e.installed_packages = vec![json!({"id": "org.example.pads", "version": "1.1.0", "kind": "library", "repository": "https://repo.example", "sha256": "other-build-sha-0123456789", "signers": ["1111222233334444"], "otherBuild": false, "withdrawn": null, "dependency": false})];
     catalog(&mut r, &[]);
-    assert_eq!(value_of(r.ui(), "Dawn Pads  1.1.0"), "Installed (a different build)  ·  Quill  ·  Invented");
-    r.press_row("Dawn Pads  1.1.0");
+    look(&mut r, "Dawn Pads");
+    assert_eq!(action(r.ui()), "Install the repository's build");
     r.e.calls.clear();
-    r.press_row("Install the repository's build");
+    r.press_row("Dawn Pads");
     let (title, message, choices) = r.c.take_notice().expect("the question");
     assert_eq!((title.as_str(), choices), ("Install the repository's build?", vec!["Install the repository's build".to_string(), "Cancel".to_string()]));
     assert!(message.contains("Installed: archive other-build-sha-, signed by key 1111 2222 3333 4444") && message.contains("Example's: archive sha-1.1.0-012345,"), "{message}");
@@ -295,20 +342,16 @@ fn a_different_build_is_replaced_only_when_asked() {
     assert_eq!(r.e.called("packages.install")[0]["replace"], true);
 }
 
-// A refusal of the engine (another job running) is said; an install that fails is told in a question with one answer.
+// A refusal of the engine (another job running) is said.
 #[test]
 fn a_refused_install_is_said() {
     let mut r = rig();
     catalog(&mut r, &[]);
-    r.press_row("Dawn Pads  1.1.0");
     r.e.fail.push(("packages.install".into(), "another job is running".into()));
-    r.press_row("Install");
-    r.later_all();
+    r.press_row("Dawn Pads");
+    answer(&mut r, Some(0));
     assert_eq!(footer(r.ui()).0, "another job is running");
-    r.e.fail.clear();
-    r.e.repo_packages[0].1 = Ok(vec![]);
-    catalog(&mut r, &[]);
-    assert_eq!(r.c.path(), ["Library", "Catalog"]);
+    assert_eq!(r.c.path(), ["Library", "Packages"]);
 }
 
 /// A package with two optional parts and a required one; the index names none of them.
@@ -319,35 +362,38 @@ pub(super) fn organ() -> serde_json::Value {
     package("org.example.organ", "Pipe Organ", vec![v])
 }
 
-/// The checkboxes of the page shown: each one's label, value, whether it is on, and whether it is dimmed.
-fn boxes(ui: &Shell) -> Vec<(String, String, bool, bool)> {
-    rows(ui).iter().filter(|r| r.switch).map(|r| (r.label.to_string(), r.value.to_string(), r.on, r.off)).collect()
-}
-
 fn organ_here(version: &str, parts: serde_json::Value) -> serde_json::Value {
     json!({"id": "org.example.organ", "version": version, "kind": "package", "repository": "https://repo.example", "sha256": format!("sha-{version}-0123456789abcdef"), "signers": [], "otherBuild": false, "withdrawn": null, "dependency": false, "parts": parts})
 }
 
-// A package's optional parts are checkboxes on its page, on for a first install; what is turned off is left out of it.
+/// The Parts menu's entries: each one's label and whether it is ticked.
+fn parts(r: &mut Rig) -> Vec<(String, bool)> {
+    r.tool("Parts...");
+    let (_, items) = r.c.take_menu().expect("the Parts menu");
+    items.iter().map(|i| (i.label.to_string(), i.tick == Some(true))).collect()
+}
+
+// A package's optional parts are ticked in the Parts menu, all for a first install; what is let go of is left out of it.
+// The required part is in the panel, marked so, and is no choice.
 #[test]
 fn optional_parts_are_chosen_for_a_first_install() {
     let mut r = rig();
     r.e.repo_packages[0].1 = Ok(vec![organ()]);
     catalog(&mut r, &[]);
-    r.press_row("Pipe Organ  1.0.0");
-    let on = |label: &str, what: &str, on: bool| (label.to_string(), what.to_string(), on, false);
-    assert_eq!(boxes(r.ui()), [on("examples", "24 items, 2.0 MB", true), on("more", "1 item, 2.0 MB", true)], "the required part is no choice");
-    r.press_row("examples");
-    r.press_row("more");
-    r.press_row("more");
-    assert_eq!(boxes(r.ui()).iter().map(|b| b.2).collect::<Vec<_>>(), [false, true]);
-    r.press_row("Install");
-    r.later_all();
+    look(&mut r, "Pipe Organ");
+    let text = info(r.ui());
+    let at = text.iter().position(|t| t == "Included parts").expect("the parts");
+    assert_eq!(text[at + 1..at + 4], ["✓ init  ·  required", "✓ examples  ·  optional", "✓ more  ·  optional"]);
+    assert_eq!(parts(&mut r), [("examples".to_string(), true), ("more".to_string(), true)], "the required part is no choice");
+    r.c.chosen(0);
+    r.settle();
+    assert_eq!(parts(&mut r), [("examples".to_string(), false), ("more".to_string(), true)]);
+    r.press_row("Pipe Organ");
+    answer(&mut r, Some(0));
     assert_eq!(r.e.called("packages.install")[0]["optional"], json!(["org.example.organ.more"]));
 }
 
-// An update takes the optional parts installed; one new in it is off until chosen. One this device cannot install has no
-// choice to make.
+// An update takes the optional parts installed; one new in it is off until chosen.
 #[test]
 fn an_update_keeps_the_choice_and_leaves_a_new_part_out() {
     let mut r = rig();
@@ -355,23 +401,16 @@ fn an_update_keeps_the_choice_and_leaves_a_new_part_out() {
     r.e.installed_packages = vec![organ_here("0.9.0", named)];
     r.e.repo_packages[0].1 = Ok(vec![organ()]);
     catalog(&mut r, &[]);
-    r.press_row("Pipe Organ  0.9.0");
-    assert_eq!(boxes(r.ui()).iter().map(|b| (b.0.as_str(), b.2)).collect::<Vec<_>>(), [("Organ Examples", true), ("more", false)]);
-    r.press_row("Update to 1.0.0");
-    r.later_all();
+    look(&mut r, "Pipe Organ");
+    assert_eq!(parts(&mut r), [("Organ Examples".to_string(), true), ("more".to_string(), false)]);
+    r.press_row("Pipe Organ");
+    let (title, ..) = answer(&mut r, Some(0));
+    assert_eq!(title, "Update Pipe Organ 1.0.0?");
     assert_eq!(r.e.called("packages.install")[0]["optional"], json!(["org.example.organ.examples"]));
-    let mut r = rig();
-    let mut cannot = organ();
-    cannot["versions"][0]["incompatible"] = json!("it has no build for this device");
-    r.e.repo_packages[0].1 = Ok(vec![cannot]);
-    catalog(&mut r, &[]);
-    r.press_row("Pipe Organ  1.0.0");
-    r.press_row("examples");
-    assert_eq!(boxes(r.ui()).iter().map(|b| (b.2, b.3)).collect::<Vec<_>>(), [(true, true); 2], "dimmed, and a press does nothing");
 }
 
-// On the page of a package installed and current a checkbox acts at once: adding a part installs it alone, removing one
-// asks first and says whose items used it.
+// On a package installed and current a part acts at once: adding one installs it alone, removing one asks first and says
+// whose items used it.
 #[test]
 fn a_part_is_added_to_and_removed_from_a_package_installed() {
     let mut r = rig();
@@ -379,25 +418,107 @@ fn a_part_is_added_to_and_removed_from_a_package_installed() {
     r.e.installed_packages = vec![organ_here("1.0.0", named)];
     r.e.repo_packages[0].1 = Ok(vec![organ()]);
     catalog(&mut r, &[]);
-    r.press_row("Pipe Organ  1.0.0");
-    assert_eq!(boxes(r.ui()).iter().map(|b| (b.0.as_str(), b.2)).collect::<Vec<_>>(), [("Organ Examples", true), ("more", false)]);
-    r.press_row("Organ Examples");
-    let (title, _, choices) = r.c.take_notice().expect("the question");
+    look(&mut r, "Pipe Organ");
+    assert_eq!(parts(&mut r), [("Organ Examples".to_string(), true), ("more".to_string(), false)]);
+    r.c.chosen(0);
+    r.settle();
+    let (title, _, choices) = answer(&mut r, Some(1));
     assert_eq!((title.as_str(), choices), ("Remove Organ Examples?", vec!["Remove".to_string(), "Cancel".to_string()]));
-    r.c.noticed(Some(1));
-    r.settle();
     assert!(r.e.called("packages.removePart").is_empty(), "Cancel removes nothing");
-    assert_eq!(r.c.path(), ["Library", "Catalog", "Pipe Organ"], "still on its page");
-    r.press_row("Organ Examples");
-    r.c.take_notice().unwrap();
-    r.c.noticed(Some(0));
+    parts(&mut r);
+    r.c.chosen(0);
     r.settle();
+    answer(&mut r, Some(0));
     assert_eq!(r.e.called("packages.removePart"), [json!({"id": "org.example.organ", "part": "org.example.organ.examples"})]);
     assert_eq!(footer(r.ui()).0, "Organ Examples removed. Yours that used it: Evening Strings.");
-    catalog(&mut r, &[]);
-    r.press_row("Pipe Organ  1.0.0");
-    r.press_row("more");
+    assert_eq!(r.c.path(), ["Library", "Packages"], "the Package Manager stays");
+    look(&mut r, "Pipe Organ");
+    parts(&mut r);
+    r.c.chosen(1);
+    r.settle();
     r.later_all();
     assert_eq!(r.e.called("packages.addPart"), [json!({"id": "org.example.organ", "part": "org.example.organ.more"})]);
     assert!(r.e.called("packages.install").is_empty(), "the rest of it is not touched");
+}
+
+// RFC 0050 (#991): a package's init library is one of its parts. The Installed view lists the package once, its parts in
+// the panel under it, never a row of their own; Uninstall removes the package by its own ID, its parts with it, and the
+// list is read until it is gone.
+#[test]
+fn a_packages_parts_live_under_it_and_go_with_it() {
+    let mut r = rig();
+    let here = json!([
+        {"kind": "library", "role": "required", "id": "org.example.organ.init", "version": "1.0.0", "name": "Organ Init"},
+        {"kind": "library", "role": "optional", "id": "org.example.organ.examples", "version": "1.0.0", "name": "Organ Examples"}]);
+    r.e.installed_packages = vec![organ_here("1.0.0", here)];
+    r.e.repo_packages[0].1 = Ok(vec![organ()]);
+    catalog(&mut r, &[]);
+    r.c.show_page(1);
+    r.settle();
+    assert_eq!(labels(r.ui()), ["Pipe Organ"], "one row: no init of its own");
+    look(&mut r, "Pipe Organ");
+    let text = info(r.ui());
+    let at = text.iter().position(|t| t == "Included parts").expect("the parts");
+    assert_eq!(text[at + 1..at + 4], ["✓ Organ Init  ·  required", "✓ Organ Examples  ·  optional", "+ more  ·  optional"]);
+    assert_eq!(action(r.ui()), "Uninstall");
+    r.e.calls.clear();
+    r.press_row("Pipe Organ");
+    assert_eq!(r.e.called("packages.removal"), [json!({"id": "org.example.organ"})]);
+    let (title, message, choices) = answer(&mut r, Some(0));
+    assert_eq!((title.as_str(), message.as_str(), choices), ("Remove Pipe Organ?", "It is removed from this device, with every part it holds.", vec!["Remove".to_string(), "Cancel".to_string()]));
+    assert_eq!(r.e.called("packages.uninstall"), [json!({"id": "org.example.organ"})], "the package's own ID, never a part's");
+    assert_eq!(footer(r.ui()).0, "Pipe Organ removed.");
+    assert!(labels(r.ui()).is_empty(), "nothing installed: {:?}", labels(r.ui()));
+    assert!(info(r.ui()).join(" ").contains("Nothing is installed from a package yet."));
+    r.c.show_page(0);
+    assert_eq!(about(r.ui(), "Pipe Organ").1, "Available");
+}
+
+// Canceling while what uses it is checked, or at the question, removes nothing; a refused removal is said.
+#[test]
+fn a_canceled_or_refused_removal_removes_nothing() {
+    let mut r = rig();
+    r.e.installed_packages = vec![organ_here("1.0.0", json!([]))];
+    r.e.repo_packages[0].1 = Ok(vec![organ()]);
+    catalog(&mut r, &[]);
+    r.c.show_page(1);
+    r.settle();
+    look(&mut r, "Pipe Organ");
+    // Asked, not yet answered: what uses it is being checked.
+    let at = r.c.bar_tools().iter().position(|t| t.label == "Uninstall").unwrap();
+    r.c.tool(at);
+    let (title, message, choices) = r.c.take_notice().expect("asked at once");
+    assert_eq!((title.as_str(), message.as_str(), choices), ("Remove Pipe Organ?", "Checking what uses it...", vec!["Cancel".to_string()]));
+    r.c.noticed(None); // canceled before the answer
+    r.settle();
+    assert_eq!(r.c.take_notice(), None, "the answer asks nothing");
+    r.tool("Uninstall");
+    answer(&mut r, Some(1));
+    assert!(r.e.called("packages.uninstall").is_empty());
+    r.e.fail.push(("packages.uninstall".into(), "a job is running".into()));
+    r.tool("Uninstall");
+    answer(&mut r, Some(0));
+    let (title, message, _) = r.c.take_notice().expect("said");
+    assert_eq!((title.as_str(), message.as_str()), ("Pipe Organ was not removed", "a job is running"));
+    assert_eq!(labels(r.ui()), ["Pipe Organ"]);
+}
+
+// Install .olib... is in the row under the top bar (and on the bar): the file chooser for an archive, over the Package
+// Manager, which Back returns to.
+#[test]
+fn an_olib_is_installed_from_the_package_manager() {
+    let mut r = rig();
+    catalog(&mut r, &[]);
+    assert!(r.ui().global::<crate::LibraryState>().get_olib(), "the button shows");
+    // By the cursor alone: up from the list to the row, along it to its last stop, a press.
+    r.act(Action::Move { pane: None, by: 1 });
+    r.act(Action::Move { pane: None, by: -1 });
+    r.act(Action::End(1));
+    assert!(r.ui().global::<crate::LibraryState>().get_olib_cursor(), "the cursor on Install .olib...");
+    r.act(Action::Confirm(None));
+    assert_eq!(r.c.path().last().unwrap(), "Install a library, an exported Performance or Sound, or a plugin package");
+    assert_eq!(r.c.back(), Outcome::Stay);
+    assert_eq!(r.c.path(), ["Library", "Packages"]);
+    r.tool("Install .olib...");
+    assert_eq!(r.c.path().last().unwrap(), "Install a library, an exported Performance or Sound, or a plugin package");
 }

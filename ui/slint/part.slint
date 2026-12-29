@@ -70,6 +70,9 @@ export global PartState {
     in property <bool> info-more;
     callback resized(); // the views' sizes changed (the window, or the theme's paddings and type): shown again
     callback info-scroll(int); // a view up (-1) or down (1)
+    // The detail panel's pinned primary action (the Package Manager's Install, Update or Uninstall, #991); none when empty.
+    in property <string> action;
+    callback action-pressed();
     callback tapped(int);
     callback step(int, int); // a row and -1 or 1
 }
@@ -362,6 +365,9 @@ export component Part inherits Rectangle {
     in property <bool> list-only;
     // The Library's slim status line instead of the full footer (#950): every Library view uses it.
     in property <bool> slim-footer;
+    // The panel's pinned action button is drawn (the Package Manager's, PartState.action).
+    in property <bool> action-on;
+    property <length> action-h: root.action-on && PartState.action != "" ? Theme.touch + Theme.pad-tight : 0px;
     // The sections' gap (none in a theme whose sections join); the read-only panel's line gap.
     // The Library's list may be compact (its rows' gap and the footer line, ui/LIBRARY-APP.md); the other screens' never are.
     property <bool> dense: root.list-only && PartState.compact;
@@ -405,7 +411,7 @@ export component Part inherits Rectangle {
     property <length> line: Theme.body + Theme.margin;
     // A lane's key range as the strip over the keyboard, over the panel's lines.
     property <length> strip-height: StripState.shown ? Theme.body + Theme.pad-narrow + Theme.touch + Theme.pad : 0px;
-    property <int> info-lines: max(1, floor((list-height - root.strip-height - 2 * Theme.pad-narrow) / line));
+    property <int> info-lines: max(1, floor((list-height - root.strip-height - root.action-h - 2 * Theme.pad-narrow) / line));
     changed per-view => { PartState.rows-per-view = per-view; PartState.resized(); }
     changed view => { PartState.rows-view = view; PartState.resized(); }
     changed info-lines => { PartState.info-per-view = info-lines; PartState.resized(); }
@@ -492,7 +498,7 @@ export component Part inherits Rectangle {
         }
         if PartState.info-more: Button {
             x: parent.width - 2 * Theme.touch - Theme.pad-narrow;
-            y: parent.height - Theme.touch - Theme.pad-tight;
+            y: parent.height - Theme.touch - Theme.pad-tight - root.action-h;
             width: Theme.touch;
             height: Theme.touch;
             text: "▲";
@@ -500,11 +506,21 @@ export component Part inherits Rectangle {
         }
         if PartState.info-more: Button {
             x: parent.width - Theme.touch - Theme.pad-tight;
-            y: parent.height - Theme.touch - Theme.pad-tight;
+            y: parent.height - Theme.touch - Theme.pad-tight - root.action-h;
             width: Theme.touch;
             height: Theme.touch;
             text: "▼";
             clicked => { PartState.info-scroll(1); }
+        }
+        // Pinned at the panel's foot, whatever the lines above it scroll to.
+        if root.action-h > 0px: Button {
+            x: Theme.pad-tight;
+            y: parent.height - Theme.touch - Theme.pad-tight;
+            width: parent.width - 2 * Theme.pad-tight;
+            height: Theme.touch;
+            text: PartState.action;
+            on: PartState.action != "Uninstall";
+            clicked => { PartState.action-pressed(); }
         }
     }
     count := Text {

@@ -51,6 +51,12 @@ export global LibraryState {
     in-out property <length> side-height: 0px;
     // The list with the sidebar at its left (the kinds), else the list as the other screens have it.
     in property <bool> list-only;
+    // The sidebar shows: with the kinds' list, and in the Package Manager (#991), whose list keeps its detail panel at the right.
+    in property <bool> side-on;
+    // The Package Manager's Install .olib... in the row under the top bar, and its cursor.
+    in property <bool> olib;
+    in property <bool> olib-cursor;
+    callback olib-pressed();
     // Open over the Setlist, for a slot's Performance: the shell draws it as a panel with the Setlist behind it.
     in property <bool> popup;
     callback closed();
@@ -198,8 +204,8 @@ export component Library inherits Rectangle {
     // The sidebar's and the list's top and the sidebar's height are the Part's (its rows, gap and footer).
     property <length> gap: Theme.dense(Theme.list-gap, LibraryState.compact);
     property <length> head: LibraryState.header ? Theme.touch + Theme.dense(Theme.gap, LibraryState.compact) : 0px;
-    out property <length> side-width: LibraryState.list-only ? (root.width - 3 * Theme.margin) * Theme.sidebar-share : 0px;
-    out property <length> content-x: LibraryState.list-only ? 2 * Theme.margin + root.side-width : Theme.margin;
+    out property <length> side-width: LibraryState.side-on ? (root.width - 3 * Theme.margin) * Theme.sidebar-share : 0px;
+    out property <length> content-x: LibraryState.side-on ? 2 * Theme.margin + root.side-width : Theme.margin;
     out property <length> content-y: Theme.margin + root.head;
     out property <length> content-width: max(0px, root.width - root.content-x - Theme.margin);
     out property <length> content-height: max(0px, root.height - root.content-y - Theme.margin);
@@ -222,7 +228,13 @@ export component Library inherits Rectangle {
     out property <length> search-x: Theme.margin + root.tabs-width + Theme.margin;
     // The buttons at the right end of the row: the sidebar's view, then the panel.
     property <length> tool: Theme.touch + Theme.margin;
-    property <length> tools: LibraryState.list-only ? 3 * root.tool : 0px;
+    property <length> tools: LibraryState.list-only ? 3 * root.tool : LibraryState.olib ? root.olib-width + Theme.margin : 0px;
+    property <length> olib-width: olib-measure.preferred-width + 2 * Theme.pad;
+    olib-measure := Text {
+        visible: false;
+        font-size: Theme.body;
+        text: "Install .olib...";
+    }
     out property <length> search-width: max(0px, root.width - root.search-x - Theme.margin - root.tools);
     property <length> line: Theme.body + Theme.margin;
 
@@ -256,7 +268,7 @@ export component Library inherits Rectangle {
             overflow: elide;
             font-size: Theme.body;
             color: LibraryState.search == "" ? Theme.muted : Theme.text;
-            text: LibraryState.search == "" ? "Search" : LibraryState.search;
+            text: LibraryState.search != "" ? LibraryState.search : LibraryState.olib ? "Search packages by name, tag or author" : "Search";
         }
         Cursor {
             corner: Theme.field-radius(parent.height);
@@ -289,6 +301,22 @@ export component Library inherits Rectangle {
                 shown: LibraryState.clear-cursor;
                 always: true;
             }
+        }
+    }
+    // The Package Manager's install from a file, at the right of the row.
+    if LibraryState.header && LibraryState.olib: Rectangle {
+        x: root.width - Theme.margin - root.olib-width;
+        y: Theme.margin;
+        width: root.olib-width;
+        height: Theme.touch;
+        Button {
+            text: "Install .olib...";
+            clicked => { LibraryState.olib-pressed(); }
+        }
+        Cursor {
+            corner: Theme.button-radius(parent.height);
+            shown: LibraryState.olib-cursor;
+            always: true;
         }
     }
     // The buttons at the right of the row: the sidebar as bubbles, and the panel in place of the sidebar (and back).
@@ -432,7 +460,7 @@ export component Library inherits Rectangle {
         }
     }
     side-bar := ScrollBar {
-        visible: root.side-long && LibraryState.list-only;
+        visible: root.side-long && LibraryState.side-on;
         x: Theme.margin + root.side-width - Theme.scroll-lane;
         y: root.content-y;
         width: Theme.scroll-lane;

@@ -107,6 +107,11 @@ impl App {
                 }
             });
         }
+        // The Packages page: the Library's Package Manager, opened from the event loop and closed back onto Settings (#991).
+        if let Some(view) = self.settings.take_manager() {
+            let id = me();
+            slint::Timer::single_shot(Duration::ZERO, move || with_app(id, |a| a.open_manager(view)));
+        }
         if let Some((title, items)) = self.settings.take_menu() {
             self.open_menu(Screen::Settings, &title, items);
         }

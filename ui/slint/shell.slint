@@ -242,6 +242,7 @@ export component Shell inherits Window {
     list := Part {
         list-only: root.screen == 13 && LibraryState.list-only;
         slim-footer: root.screen == 13;
+        action-on: root.screen == 13 && LibraryState.olib;
         x: root.screen == 14 ? settings.content-x - Theme.margin : root.screen == 13 ? library.x + library.content-x - Theme.margin : pane.x;
         y: root.content-top + (root.screen == 14 ? settings.content-y - Theme.margin : root.screen == 13 ? root.inset + library.content-y - Theme.margin : 0px);
         width: root.screen == 14 ? settings.content-width + 2 * Theme.margin : root.screen == 13 ? library.content-width + 2 * Theme.margin : pane.width;

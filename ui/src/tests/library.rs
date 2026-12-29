@@ -421,6 +421,7 @@ pub const INVENTED: &[&str] = &[
     "x",
     "",
     "Organ Examples",
+    "Organ Init",
 ];
 
 // The names the Library's fixtures put in an item, a publisher, a signer, a package or a summary come from the invented list:

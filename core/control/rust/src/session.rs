@@ -2681,7 +2681,7 @@ fn lets_go(event: &Event) -> bool {
         return false;
     }
     let (_, [status, a, b]) = event.midi_bytes();
-    matches!((status & 0xf0, a, b), (0x80, _, _) | (0x90, _, 0) | (0xb0, 64, 0..=63))
+    matches!((status & 0xf0, a, b), (0x80, _, _) | (0x90, _, 0) | (0xb0, 64 | 66 | 67, 0..=63))
 }
 /// Session::holdKeys (audio thread): a note entering the graph from a source, on or off in that source's keys; an
 /// untagged release (its input gone) lets go of the key on every source.

@@ -52,7 +52,7 @@ pub(super) const SPLIT_VISITS: usize = 4096; // Session::splitVisits
 pub const PEDAL_NAMES: [&str; 3] = ["sustain", "sostenuto", "soft"];
 pub const RECEIVE_NAMES: [&str; 3] = ["all", "none", "own"];
 pub const FUNCTION_NAMES: [&str; 7] = ["pitchBend", "modulation", "breath", "foot", "expression", "portamento", "aftertouch"];
-pub const DEVICE_RULE_KINDS: [&str; 7] = ["builtIn", "external", "all", "port", "usb", "usbNamed", "network"];
+pub const DEVICE_RULE_KINDS: [&str; 8] = ["builtIn", "external", "all", "port", "usb", "usbNamed", "network", "app"];
 pub const DEVICE_MATCHES: [&str; 3] = ["equals", "contains", "regex"];
 
 /// A zone on a note connection (note_zone.h's NoteZone): which notes pass, and how they change.
@@ -140,6 +140,7 @@ pub enum EndpointKind {
     Port,
     Usb,
     Network,
+    App,
 }
 
 /// A rule choosing MIDI inputs (parts.h's DeviceRule): `kind` and `matching` index DEVICE_RULE_KINDS and DEVICE_MATCHES.
@@ -187,6 +188,7 @@ const PORT: usize = 3;
 const USB: usize = 4;
 const USB_NAMED: usize = 5;
 const NETWORK: usize = 6;
+const APP: usize = 7;
 const EQUALS: usize = 0;
 const CONTAINS: usize = 1;
 const REGEX: usize = 2;
@@ -237,6 +239,7 @@ impl DeviceRule {
             USB => e.kind == EndpointKind::Usb,
             USB_NAMED => e.kind == EndpointKind::Usb && self.named(&e.name),
             NETWORK => e.kind == EndpointKind::Network && (self.pattern.is_empty() || self.named(&e.name)),
+            APP => e.kind == EndpointKind::App && (self.pattern.is_empty() || self.named(&e.name)),
             _ => false,
         }
     }
@@ -2505,6 +2508,12 @@ mod tests {
         assert_eq!(resolve_devices(&[rule(USB_NAMED, EQUALS, "keystep")], &endpoints), 1 << 3);
         assert_eq!(resolve_devices(&[DeviceRule { port: 1, ..rule(PORT, CONTAINS, "") }, rule(EXTERNAL, CONTAINS, "")], &endpoints), 1 << 3 | 1 << 5);
         assert_eq!(resolve_devices(&[rule(NETWORK, CONTAINS, "")], &endpoints), 0);
+        // An app's source (#985): every app's, or those its pattern names; USB rules never take it.
+        let app = |source, name: &str| MidiEndpoint { kind: EndpointKind::App, source, name: name.into(), port: 0 };
+        let endpoints = [usb("KeyStep"), app(63, "Groovebox"), app(62, "Looper")];
+        assert_eq!(resolve_devices(&[rule(APP, CONTAINS, "")], &endpoints), 1 << 63 | 1 << 62);
+        assert_eq!(resolve_devices(&[rule(APP, EQUALS, "groovebox")], &endpoints), 1 << 63);
+        assert_eq!(resolve_devices(&[rule(USB_NAMED, CONTAINS, "Groovebox")], &endpoints), 0);
     }
 
     #[test]

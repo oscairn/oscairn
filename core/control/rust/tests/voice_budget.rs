@@ -172,7 +172,7 @@ fn play(plugin: &str, n: u32, budget: f64, run: &mut Run) -> Res {
         let outs = [l.as_mut_ptr(), r.as_mut_ptr()];
         g.audio.begin_block();
         let recorder = &mut run.recorder;
-        let ok = forbid_allocation(|| g.audio.process_with_listener(&[], &outs, FRAMES as u32, None, &events, None, Some(recorder)));
+        let ok = forbid_allocation(|| g.audio.process_with_listener(&[], &outs, FRAMES as u32, None, &events, None, None, Some(recorder)));
         assert!(ok, "rendered");
         g.graph.service();
         run.recorder.drain(block);

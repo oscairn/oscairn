@@ -150,6 +150,13 @@ pub(super) fn call(session: &mut Session, client: &mut JsonRpc, relay: Option<&m
             session.app_front(app_id(p)?);
             Ok(r#"{"front":true}"#.to_owned())
         }
+        "apps.registerSource" => {
+            fields(p, &["name"])?;
+            let source_name = string(p.member("name"))?; // a name to show, spaces and all: not an app ID
+            let id = session.register_app_source(source_name).map_err(|e| Failure::new(-32005, e))?;
+            client.app_sources.push(source_name.to_owned());
+            Ok(format!(r#"{{"source":{id}}}"#))
+        }
         "apps.connect" | "apps.request" | "apps.answer" | "apps.pong" => {
             let Some(relay) = relay else { return Err(Failure::new(-32601, "Method not found")) };
             call_control_free(relay, method, p)

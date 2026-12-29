@@ -2409,7 +2409,7 @@ impl GraphAudio {
     /// Graph::process: `frames` of the plan playing into `outputs` (the graph's output channels, each `frames` long),
     /// `events` entering at the graph input, tagged with their sources. False: invalid arguments, outputs silenced.
     pub fn process(&mut self, outputs: &[*mut f32], frames: u32, transport: Option<&clap_event_transport>, events: &[Event], tags: Option<&[u8]>) -> bool {
-        let ok = self.process_with_listener(&[], outputs, frames, transport, events, tags, None);
+        let ok = self.process_with_listener(&[], outputs, frames, transport, events, tags, None, None);
         self.clear_midi_out(); // no one here takes the taps' MIDI
         ok
     }
@@ -2438,6 +2438,7 @@ impl GraphAudio {
 
     /// As `process`, with the layout's `inputs` (each `frames` long; fewer than the layout's: the rest silent), per-node
     /// incoming and emitted note events forwarded to `listener` when present, and the taps' MIDI kept for midi_out.
+    /// `targets`, beside `events`: the node each is for (0: every connection from the input hears it).
     #[allow(clippy::too_many_arguments)] // Graph::process's own
     pub fn process_with_listener(
         &mut self,
@@ -2447,6 +2448,7 @@ impl GraphAudio {
         transport: Option<&clap_event_transport>,
         events: &[Event],
         tags: Option<&[u8]>,
+        targets: Option<&[u32]>,
         listener: Option<&mut dyn Listener>,
     ) -> bool {
         let _flush = crate::flush::Flush::new();
@@ -2463,6 +2465,7 @@ impl GraphAudio {
             || (outputs.len() as u32) < self.output_channels
             || events.len() > 512
             || tags.is_some_and(|t| t.len() != events.len())
+            || targets.is_some_and(|t| t.len() != events.len())
             || outputs.iter().take(self.output_channels as usize).any(|o| o.is_null())
         {
             clear(outputs);
@@ -2607,6 +2610,7 @@ impl GraphAudio {
             events: events.as_ptr(),
             count: events.len() as u32,
             tags: tags.map_or(std::ptr::null(), <[u8]>::as_ptr),
+            targets: targets.map_or(std::ptr::null(), <[u32]>::as_ptr),
             params: self.params.as_ptr(),
             param_count: param_count as u32,
             beat: &beat,

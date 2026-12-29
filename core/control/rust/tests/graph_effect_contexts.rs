@@ -280,7 +280,7 @@ fn a_shared_send_equals_one_summed_input() -> Res {
         let mut out = [vec![0.0f32; FRAMES], vec![0.0f32; FRAMES]];
         let outs: Vec<*mut f32> = out.iter_mut().map(|c| c.as_mut_ptr()).collect();
         g.audio.begin_block();
-        assert!(g.audio.process_with_listener(&ins, &outs, FRAMES as u32, None, &[], None, None), "shared send render");
+        assert!(g.audio.process_with_listener(&ins, &outs, FRAMES as u32, None, &[], None, None, None), "shared send render");
         let twice: Vec<f32> = input.iter().map(|v| 2.0 * v).collect();
         let want = render(&summed, FRAMES, Some(&twice), &[], 2)?;
         assert!(out[0] == want[0] && out[1] == want[1], "shared send equals one summed input (block {k})");

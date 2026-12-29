@@ -1403,6 +1403,12 @@
                   "type": "string",
                   "minLength": 1,
                   "description": "A MIDI input's name in session.status midiInputs: the note enters as that input's, so parts' device selectors apply; omitted: the built-in source. A note on for a name not there is refused; a note off for it reaches every zone"
+                },
+                "part": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 4294967295,
+                  "description": "A part's ID: the note plays that part only, through its own wires from the input; omitted: every part and wire that hears the input. A part not in the Performance is refused"
                 }
               },
               "required": [
@@ -13314,7 +13320,8 @@
             "port",
             "usb",
             "usbNamed",
-            "network"
+            "network",
+            "app"
           ]
         },
         "port": {
@@ -13326,7 +13333,7 @@
         "pattern": {
           "type": "string",
           "maxLength": 256,
-          "description": "For usbNamed (required) and network (optional): the name to match"
+          "description": "For usbNamed (required), network and app (optional): the name to match"
         },
         "match": {
           "enum": [
@@ -13360,7 +13367,8 @@
             "builtIn",
             "port",
             "usb",
-            "network"
+            "network",
+            "app"
           ]
         },
         "port": {

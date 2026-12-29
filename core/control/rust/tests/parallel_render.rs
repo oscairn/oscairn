@@ -77,8 +77,8 @@ fn compare(transpose: &str, synth: &str, delay: &str, name: &str) -> Res {
         serial.audio.begin_block();
         parallel.audio.begin_block();
         let ok = forbid_allocation(|| {
-            let a = serial.audio.process_with_listener(&[], &xs, frames, None, &events[..count], None, Some(&mut seen_a));
-            let b = parallel.audio.process_with_listener(&[], &ys, frames, None, &events[..count], None, Some(&mut seen_b));
+            let a = serial.audio.process_with_listener(&[], &xs, frames, None, &events[..count], None, None, Some(&mut seen_a));
+            let b = parallel.audio.process_with_listener(&[], &ys, frames, None, &events[..count], None, None, Some(&mut seen_b));
             a & b
         });
         assert!(ok, "{name}: both render");

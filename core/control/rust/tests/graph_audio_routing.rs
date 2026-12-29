@@ -59,7 +59,7 @@ fn render_of(g: &mut GraphRig, frames: usize, values: [f32; 5]) -> Played {
     let mut out: [Vec<f32>; 5] = std::array::from_fn(|_| vec![-1.0; frames]);
     let outs: Vec<*mut f32> = out.iter_mut().map(|c| c.as_mut_ptr()).collect();
     g.audio.begin_block();
-    let ok = g.audio.process_with_listener(&ins, &outs, frames as u32, None, &[], None, None);
+    let ok = g.audio.process_with_listener(&ins, &outs, frames as u32, None, &[], None, None, None);
     Played { ok, out }
 }
 fn expect(p: &Played, values: [f32; 5]) {
@@ -198,20 +198,20 @@ fn a_missing_output_fails_the_block_and_aliased_or_absent_buffers_are_handled() 
     let mut out = [vec![7.0f32; 64], vec![7.0f32; 64]];
     let outs: Vec<*mut f32> = out.iter_mut().map(|c| c.as_mut_ptr()).collect();
     g.audio.begin_block();
-    assert!(!g.audio.process_with_listener(&ins, &outs, 64, None, &[], None, None), "missing cue outputs fail rather than reroute to master");
+    assert!(!g.audio.process_with_listener(&ins, &outs, 64, None, &[], None, None, None), "missing cue outputs fail rather than reroute to master");
     assert!(out[0].iter().all(|&v| v == 0.0), "failed output layout silences master");
     // The same buffers for capture and playback: the input is copied before the outputs are cleared.
     let mut shared: Vec<Vec<f32>> = VALUES.iter().map(|&v| vec![v; 64]).collect();
     let pointers: Vec<*mut f32> = shared.iter_mut().map(|c| c.as_mut_ptr()).collect();
     let ins: Vec<*const f32> = pointers.iter().map(|&p| p.cast_const()).collect();
     g.audio.begin_block();
-    assert!(g.audio.process_with_listener(&ins, &pointers, 64, None, &[], None, None), "aliased capture/playback");
+    assert!(g.audio.process_with_listener(&ins, &pointers, 64, None, &[], None, None, None), "aliased capture/playback");
     assert_eq!((shared[0][0], shared[1][0], shared[2][0]), (31.0, 62.0, 11.0), "input copy precedes output clearing");
     // No capture at all is silence in.
     let mut silent: [Vec<f32>; 5] = std::array::from_fn(|_| vec![5.0; 64]);
     let outs: Vec<*mut f32> = silent.iter_mut().map(|c| c.as_mut_ptr()).collect();
     g.audio.begin_block();
-    assert!(g.audio.process_with_listener(&[], &outs, 64, None, &[], None, None), "missing capture is silence");
+    assert!(g.audio.process_with_listener(&[], &outs, 64, None, &[], None, None, None), "missing capture is silence");
     assert!(silent.iter().all(|c| c.iter().all(|&v| v == 0.0)));
     Ok(())
 }
@@ -241,7 +241,7 @@ fn routes_edited_while_another_thread_renders_are_always_whole() -> Res {
                 let mut out: [Vec<f32>; 5] = std::array::from_fn(|_| vec![-1.0; 64]);
                 let outs: Vec<*mut f32> = out.iter_mut().map(|c| c.as_mut_ptr()).collect();
                 audio.begin_block();
-                let ok = audio.process_with_listener(&ins, &outs, 64, None, &[], None, None);
+                let ok = audio.process_with_listener(&ins, &outs, 64, None, &[], None, None, None);
                 let cue = (out[2][0], out[3][0]);
                 if !ok || out[0][0] != 31.0 || out[1][0] != 62.0 || !(cue == (11.0, 13.0) || cue == (12.0, 15.0)) {
                     valid.store(false, std::sync::atomic::Ordering::SeqCst);
@@ -344,7 +344,7 @@ fn a_changed_port_layout_after_a_rescan_fails_the_block_instead_of_redirecting_t
         let mut out: [Vec<f32>; 5] = std::array::from_fn(|_| vec![-1.0; 64]);
         let outs: Vec<*mut f32> = out.iter_mut().map(|c| c.as_mut_ptr()).collect();
         g.audio.begin_block();
-        (g.audio.process_with_listener(&ins, &outs, 64, None, &[], None, None), out)
+        (g.audio.process_with_listener(&ins, &outs, 64, None, &[], None, None, None), out)
     };
     assert!(block(&mut g).0, "initial layout before rescan");
     g.host(n).service();

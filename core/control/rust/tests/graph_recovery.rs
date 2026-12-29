@@ -429,7 +429,7 @@ fn a_delay_context_comes_back_with_its_values() -> Res {
     let play = |g: &mut oscairn_engine_core::graph::Graph, audio: &mut oscairn_engine_core::graph::GraphAudio, input: &[f32], l: &mut [f32], r: &mut [f32]| {
         std::thread::sleep(Duration::from_secs_f64(FRAMES as f64 / RATE));
         audio.begin_block();
-        audio.process_with_listener(&[input.as_ptr(), input.as_ptr()], &[l.as_mut_ptr(), r.as_mut_ptr()], FRAMES as u32, None, &[], None, None);
+        audio.process_with_listener(&[input.as_ptr(), input.as_ptr()], &[l.as_mut_ptr(), r.as_mut_ptr()], FRAMES as u32, None, &[], None, None, None);
         g.service();
     };
     let (mut l, mut r, mut rl, mut rr) = (vec![0f32; FRAMES], vec![0f32; FRAMES], vec![0f32; FRAMES], vec![0f32; FRAMES]);

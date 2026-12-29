@@ -71,7 +71,7 @@ pub fn block(audio: &mut GraphAudio, inputs: &[*const f32], out: &mut [Vec<f32>;
     let (start, cpu) = (steady_ns(), thread_cpu_ns());
     audio.set_callback_deadline(start + (period(RATE, FRAMES).as_nanos() as f64 * (1.0 - MIXING_RESERVE)) as i64);
     audio.begin_block();
-    audio.process_with_listener(inputs, &outputs, FRAMES, None, events, None, None);
+    audio.process_with_listener(inputs, &outputs, FRAMES, None, events, None, None, None);
     audio.clear_midi_out();
     audio.set_callback_deadline(0);
     let cpu = thread_cpu_ns() - cpu;

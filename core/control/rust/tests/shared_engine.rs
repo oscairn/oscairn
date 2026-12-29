@@ -60,7 +60,7 @@ fn render(g: &mut GraphRig, events: &[Event], heard: Option<&mut Heard>, out: &m
     let outs = [l.as_mut_ptr(), r.as_mut_ptr()];
     let listener = heard.map(|h| h as &mut dyn Listener);
     g.audio.begin_block();
-    let ok = forbid_allocation(|| g.audio.process_with_listener(&[], &outs, FRAMES as u32, None, events, None, listener));
+    let ok = forbid_allocation(|| g.audio.process_with_listener(&[], &outs, FRAMES as u32, None, events, None, None, listener));
     assert!(ok, "rendered");
     out.extend_from_slice(&l);
     out.extend_from_slice(&r);

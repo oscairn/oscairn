@@ -89,7 +89,7 @@ impl Player {
         let (base, ins) = (self.buffer.as_mut_ptr(), [self.input.as_ptr(), self.input[FRAMES..].as_ptr()]);
         let outs: Vec<*mut f32> = (0..4).map(|c| base.wrapping_add(c * FRAMES)).collect();
         self.audio.begin_block();
-        self.audio.process_with_listener(&ins, &outs, FRAMES as u32, None, events, None, Some(&mut self.log));
+        self.audio.process_with_listener(&ins, &outs, FRAMES as u32, None, events, None, None, Some(&mut self.log));
         self.graph.service();
     }
 }
@@ -495,7 +495,7 @@ impl Wide {
         self.audio.begin_block();
         // Paced: as a device's callback runs it, its deadline set (the engine's reserve kept), so a dead worker costs a block.
         self.audio.set_callback_deadline(if self.paced { steady_now() + (PERIOD.as_nanos() as f64 * 0.85) as i64 } else { 0 });
-        self.audio.process_with_listener(&ins, &outs, FRAMES as u32, None, events, None, None);
+        self.audio.process_with_listener(&ins, &outs, FRAMES as u32, None, events, None, None, None);
         self.audio.set_callback_deadline(0);
         if self.stopped > 0 {
             // Before the service, which would wait for the stopped worker until it counts as hung.

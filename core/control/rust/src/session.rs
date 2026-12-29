@@ -384,6 +384,7 @@ struct Shared {
     // The note queue: one producer (the control thread), one consumer (the audio thread); each event as its words.
     notes: Box<[[AtomicU64; 8]]>,
     note_sources: Box<[AtomicU8]>,
+    note_targets: Box<[AtomicU32]>,
     note_head: AtomicU64,
     note_tail: AtomicU64,
     panic: AtomicBool,
@@ -838,6 +839,7 @@ pub struct SessionAudio {
     ramp_taken: u32,
     merged: Box<[Event]>,
     merged_sources: Box<[u8]>,
+    merged_targets: Box<[u32]>,
     // fold_pressure's: each channel's keys' pressure, and the channel pressure last sent.
     key_pressure: [[u8; 128]; 16],
     pressure_sent: [u8; 16],
@@ -983,6 +985,7 @@ impl Session {
             status_bar: [AtomicF64::new(0.0), AtomicF64::new(4.0)],
             notes: (0..NOTE_QUEUE).map(|_| Default::default()).collect(),
             note_sources: (0..NOTE_QUEUE).map(|_| AtomicU8::new(0)).collect(),
+            note_targets: (0..NOTE_QUEUE).map(|_| AtomicU32::new(0)).collect(),
             note_head: AtomicU64::new(0),
             note_tail: AtomicU64::new(0),
             panic: AtomicBool::new(false),
@@ -1022,6 +1025,7 @@ impl Session {
             ramp_taken: 0,
             merged: vec![Event::default(); capacity].into_boxed_slice(),
             merged_sources: vec![0; capacity].into_boxed_slice(),
+            merged_targets: vec![0; capacity].into_boxed_slice(),
             key_pressure: [[0; 128]; 16],
             pressure_sent: [0; 16],
             midi_out: vec![MidiMessage { time: 0, ports: 0, size: 0, bytes: [0; 3] }; MAX_MIDI_OUT].into_boxed_slice(),
@@ -2420,6 +2424,34 @@ impl Session {
     }
     /// Session::note with an optional named MIDI input (session.cpp).
     pub fn note_from(&mut self, on: bool, key: i32, velocity: f64, channel: i32, input: &str) -> Result<bool, String> {
+        self.note_from_targeted(on, key, velocity, channel, input, 0)
+    }
+    /// As `note_from`, for one part only (`notes.send`'s `part`, #985; 0: every part and wire that hears the input): the
+    /// note goes to each node the part's own wires from the input reach, and no other connection from the input hears it.
+    pub fn note_to_part(&mut self, on: bool, key: i32, velocity: f64, channel: i32, input: &str, part: u32) -> Result<bool, String> {
+        if part == 0 {
+            return self.note_from_targeted(on, key, velocity, channel, input, 0);
+        }
+        let mut nodes: Vec<u32> = self
+            .wires
+            .iter()
+            .filter(|w| w.owner == WireOwner::Part && w.part == part && w.from == GRAPH_INPUT && w.kind == WireKind::Notes)
+            .map(|w| w.to)
+            .collect();
+        nodes.sort_unstable();
+        nodes.dedup();
+        if nodes.is_empty() {
+            return Err("that part takes no notes from the input".into());
+        }
+        for node in nodes {
+            if !self.note_from_targeted(on, key, velocity, channel, input, node)? {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    }
+    /// As `note_from`, the note for one node's connections from the input only (0: all of them).
+    fn note_from_targeted(&mut self, on: bool, key: i32, velocity: f64, channel: i32, input: &str, target: u32) -> Result<bool, String> {
         if !(0..=127).contains(&key) || !(0..=15).contains(&channel) || !velocity.is_finite() || !(0.0..=1.0).contains(&velocity) {
             return Err("invalid note key, channel or velocity".into());
         }
@@ -2433,7 +2465,7 @@ impl Session {
         } else {
             UNTAGGED_SOURCE // gone since its note on: the release reaches every zone
         };
-        Ok(self.enqueue(&Event::note(on, key as i16, velocity, 0, channel as i16, 0), source))
+        Ok(self.enqueue_targeted(&Event::note(on, key as i16, velocity, 0, channel as i16, 0), source, target))
     }
     /// MIDI inputs that went away (a controller unplugged mid-song) let go of the keys and pedals they held: their own
     /// releases will never come. A queue too full for them panics the input, which releases as well.
@@ -2451,7 +2483,32 @@ impl Session {
             }
         }
     }
+    /// An app's named virtual MIDI source (`apps.registerSource`, #985): a source number of its own, counted down from 63
+    /// so the host's inputs, numbered up from 1, keep theirs. Listed with the MIDI inputs, so parts' rules can choose it.
+    pub fn register_app_source(&mut self, name: &str) -> Result<u8, String> {
+        parts::check_name("an app's MIDI source", name)?;
+        if name.is_empty() {
+            return Err("an app's MIDI source needs a name".into());
+        }
+        if self.midi_inputs.iter().any(|e| e.name == name) {
+            return Err(format!("a MIDI input named {name} is already there"));
+        }
+        let used = self.midi_inputs.iter().filter(|e| usize::from(e.source) < MAX_SOURCES).fold(0u64, |m, e| m | 1 << e.source);
+        let id = (1..MAX_SOURCES as u8).rev().find(|&i| used >> i & 1 == 0).ok_or("no MIDI source number is free")?;
+        let mut inputs = self.midi_inputs.clone();
+        inputs.push(parts::MidiEndpoint { kind: parts::EndpointKind::App, source: id, name: name.into(), port: 0 });
+        self.replace_midi_inputs(inputs);
+        Ok(id)
+    }
+    /// An app's sources gone (it disconnected or crashed): the keys and pedals they held let go, as an input unplugged.
+    pub fn unregister_app_sources(&mut self, names: &[String]) {
+        let inputs = self.midi_inputs.iter().filter(|e| !(e.kind == parts::EndpointKind::App && names.contains(&e.name))).cloned().collect();
+        self.replace_midi_inputs(inputs);
+    }
     fn enqueue(&mut self, event: &Event, source: u8) -> bool {
+        self.enqueue_targeted(event, source, 0)
+    }
+    fn enqueue_targeted(&mut self, event: &Event, source: u8, target: u32) -> bool {
         let s = &self.shared;
         let head = s.note_head.load(Relaxed);
         if head - s.note_tail.load(Acquire) == NOTE_QUEUE as u64 {
@@ -2460,11 +2517,12 @@ impl Session {
             return false;
         }
         let at = (head % NOTE_QUEUE as u64) as usize;
-        if let (Some(slot), Some(src)) = (s.notes.get(at), s.note_sources.get(at)) {
+        if let (Some(slot), Some(src), Some(tgt)) = (s.notes.get(at), s.note_sources.get(at), s.note_targets.get(at)) {
             for (word, bytes) in slot.iter().zip(event.0.chunks_exact(8)) {
                 word.store(u64::from_ne_bytes(bytes.try_into().unwrap_or_default()), Relaxed);
             }
             src.store(source, Relaxed);
+            tgt.store(target, Relaxed);
         }
         s.note_head.store(head + 1, Release);
         true
@@ -2885,13 +2943,14 @@ impl SessionAudio {
         } else {
             while tail != head {
                 let at = (tail % NOTE_QUEUE as u64) as usize;
-                if let (Some(slot), Some(src), Some(to), Some(to_src)) =
-                    (s.notes.get(at), s.note_sources.get(at), self.merged.get_mut(count), self.merged_sources.get_mut(count))
+                if let (Some(slot), Some(src), Some(tgt), Some(to), Some(to_src), Some(to_tgt)) =
+                    (s.notes.get(at), s.note_sources.get(at), s.note_targets.get(at), self.merged.get_mut(count), self.merged_sources.get_mut(count), self.merged_targets.get_mut(count))
                 {
                     for (bytes, word) in to.0.chunks_exact_mut(8).zip(slot) {
                         bytes.copy_from_slice(&word.load(Relaxed).to_ne_bytes());
                     }
                     *to_src = src.load(Relaxed);
+                    *to_tgt = tgt.load(Relaxed);
                     count += 1;
                 }
                 tail += 1;
@@ -2907,8 +2966,8 @@ impl SessionAudio {
             if (source as usize) < MAX_SOURCES && ignored >> source & 1 != 0 && !lets_go(event) {
                 continue;
             }
-            if let (Some(to), Some(to_source)) = (self.merged.get_mut(count), self.merged_sources.get_mut(count)) {
-                (*to, *to_source) = (*event, source);
+            if let (Some(to), Some(to_source), Some(to_tgt)) = (self.merged.get_mut(count), self.merged_sources.get_mut(count), self.merged_targets.get_mut(count)) {
+                (*to, *to_source, *to_tgt) = (*event, source, 0);
                 count += 1;
             }
         }
@@ -2919,10 +2978,10 @@ impl SessionAudio {
             // input.aftertouch channel, only where the Performance says so (poly is the default)
             let mut kept = 0;
             for i in 0..count {
-                let (Some(mut e), Some(&source)) = (self.merged.get(i).copied(), self.merged_sources.get(i)) else { break };
+                let (Some(mut e), Some(&source), Some(&target)) = (self.merged.get(i).copied(), self.merged_sources.get(i), self.merged_targets.get(i)) else { break };
                 if Self::fold_pressure(&mut self.key_pressure, &mut self.pressure_sent, &mut e) {
-                    if let (Some(to), Some(to_source)) = (self.merged.get_mut(kept), self.merged_sources.get_mut(kept)) {
-                        (*to, *to_source) = (e, source);
+                    if let (Some(to), Some(to_source), Some(to_tgt)) = (self.merged.get_mut(kept), self.merged_sources.get_mut(kept), self.merged_targets.get_mut(kept)) {
+                        (*to, *to_source, *to_tgt) = (e, source, target);
                     }
                     kept += 1;
                 }
@@ -2944,7 +3003,8 @@ impl SessionAudio {
         let frames_before = s.frames_processed.load(Relaxed);
         self.recorder.begin(frames_before, &t);
         self.recorder.graph_events(events);
-        let ok = self.graph.process_with_listener(inputs, outputs, frames, Some(&t), events, tags, Some(&mut self.recorder));
+        let targets = self.merged_targets.get(..count);
+        let ok = self.graph.process_with_listener(inputs, outputs, frames, Some(&t), events, tags, targets, Some(&mut self.recorder));
         self.recorder.end(&self.graph, inputs, outputs, frames);
         // MIDI for hardware outputs: the taps', then the clock's, in time order, each source's own order kept (an
         // insertion sort: no allocation, nearly sorted).

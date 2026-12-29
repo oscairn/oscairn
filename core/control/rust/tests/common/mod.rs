@@ -464,7 +464,7 @@ impl GraphRig {
         let now = self.now();
         let ins: Vec<*const f32> = inputs.iter().map(|c| c.as_ptr()).collect();
         self.audio.begin_block();
-        let ok = self.audio.process_with_listener(&ins, &[l.as_mut_ptr(), r.as_mut_ptr()], frames as u32, now.as_ref(), &[], None, None);
+        let ok = self.audio.process_with_listener(&ins, &[l.as_mut_ptr(), r.as_mut_ptr()], frames as u32, now.as_ref(), &[], None, None, None);
         self.transport.advance(frames as u32);
         (ok, l, r)
     }
@@ -473,7 +473,7 @@ impl GraphRig {
         let (mut l, mut r) = (vec![0f32; frames], vec![0f32; frames]);
         let now = self.now();
         self.audio.begin_block();
-        let ok = self.audio.process_with_listener(&[], &[l.as_mut_ptr(), r.as_mut_ptr()], frames as u32, now.as_ref(), events, None, Some(listener));
+        let ok = self.audio.process_with_listener(&[], &[l.as_mut_ptr(), r.as_mut_ptr()], frames as u32, now.as_ref(), events, None, None, Some(listener));
         self.transport.advance(frames as u32);
         (ok, l, r)
     }
@@ -483,7 +483,7 @@ impl GraphRig {
         let now = self.now();
         self.audio.clear_midi_out();
         self.audio.begin_block();
-        assert!(self.audio.process_with_listener(&[], &[l.as_mut_ptr(), r.as_mut_ptr()], frames as u32, now.as_ref(), events, None, None));
+        assert!(self.audio.process_with_listener(&[], &[l.as_mut_ptr(), r.as_mut_ptr()], frames as u32, now.as_ref(), events, None, None, None));
         self.transport.advance(frames as u32);
         self.audio.midi_out().iter().map(|m| (m.bytes[0], m.ports)).collect()
     }

@@ -678,6 +678,7 @@ pub unsafe extern "C-unwind" fn rust_core_run_block(run: *mut Run, block: *const
             fade: b.fade,
             events: slice(b.events, b.count),
             tags: (!b.tags.is_null()).then(|| slice(b.tags, b.count)),
+            targets: (!b.targets.is_null()).then(|| slice(b.targets, b.count)),
             params: slice(b.params, b.param_count),
             beat: &*b.beat,
             panic_input: b.panic_input,

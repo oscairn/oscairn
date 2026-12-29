@@ -52,6 +52,8 @@ pub struct Block<'a> {
     pub fade: u32,
     pub events: &'a [Event],
     pub tags: Option<&'a [u8]>,
+    /// Each input event's node (0: every connection from the input hears it).
+    pub targets: Option<&'a [u32]>,
     pub params: &'a [Param],
     pub beat: &'a Event,
     pub panic_input: bool,
@@ -879,6 +881,11 @@ impl Run {
             }
             let list = if source.from < 0 { b.events } else { p.sent(source.from as usize) };
             for (i, e) in list.iter().enumerate().filter(|(_, e)| e.space() == CORE_SPACE && e.kind() != NOTE_END) {
+                // An input event for one node (#985's notes.send to a part) reaches no other connection from the input.
+                let target = if source.from < 0 { b.targets.and_then(|t| t.get(i).copied()).unwrap_or(0) } else { 0 };
+                if target != 0 && target != contexts.iter().find(|x| x.channel == source.channel).map_or(step.id, |x| x.id) {
+                    continue;
+                }
                 total += 1; // note ends belong to their destination
                 if keys.len() < capacity {
                     key(keys, e, e.time(), c as i16, if source.from < 0 { b.tags.map_or(UNTAGGED, |t| t[i]) } else { UNTAGGED }, false);
@@ -1297,6 +1304,7 @@ mod tests {
                 events: input.as_ptr(),
                 count: if b % 3 == 0 { 3 } else { 0 },
                 tags: std::ptr::null(),
+                targets: std::ptr::null(),
                 params: params.as_ptr(),
                 param_count: 2,
                 beat: &beat,
@@ -1625,6 +1633,7 @@ mod tests {
                 events: input.as_ptr(),
                 count: input.len() as u32,
                 tags: std::ptr::null(),
+                targets: std::ptr::null(),
                 params: std::ptr::null(),
                 param_count: 0,
                 beat: &beat,

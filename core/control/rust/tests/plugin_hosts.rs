@@ -208,7 +208,7 @@ fn killed(f: &Fixtures, worker: &str) {
         let start = Instant::now();
         p.audio.begin_block();
         p.audio.set_callback_deadline(steady_now() + (PERIOD.as_nanos() as f64 * 0.85) as i64);
-        p.audio.process_with_listener(&ins, &outs, FRAMES as u32, None, &[], None, None);
+        p.audio.process_with_listener(&ins, &outs, FRAMES as u32, None, &[], None, None, None);
         p.audio.set_callback_deadline(0);
         let ok = start.elapsed() <= PERIOD;
         p.graph.service();

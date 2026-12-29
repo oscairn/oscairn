@@ -146,6 +146,24 @@ fn an_app_gone_with_a_key_and_pedal_held_lets_go_and_its_source_goes() -> Res {
 }
 
 #[test]
+fn an_app_gone_in_the_tick_it_played_leaves_no_note() -> Res {
+    let Some([fixture]) = fixtures(["OSCAIRN_TEST_FIXTURE_V1"]) else { return Ok(()) };
+    let _home = Home::new("app-source-gone-same-tick")?;
+    place("", 0);
+    let mut s = session(FRAMES)?;
+    two_parts(&mut s, &fixture, PartInput::default())?;
+    let mut app = JsonRpc::new();
+    call(&mut app, &mut s, "apps.registerSource", r#"{"name":"Groovebox"}"#)?;
+    // The note still queued when the app goes: no block between them, so the next one takes both.
+    call(&mut app, &mut s, "notes.send", r#"{"on":true,"key":60,"input":"Groovebox"}"#)?;
+    app.let_go(&mut s);
+    assert!(near(heard(&mut s)?, 0.0), "the note queued before the app went never starts");
+    assert!(near(heard(&mut s)?, 0.0), "and nothing sounds later");
+    assert!(s.session_status().held_notes.is_empty(), "no key held: {:?}", s.session_status().held_notes);
+    Ok(())
+}
+
+#[test]
 fn a_part_let_go_leaves_another_parts_same_key_sounding() -> Res {
     let Some([fixture]) = fixtures(["OSCAIRN_TEST_FIXTURE_V1"]) else { return Ok(()) };
     let _home = Home::new("app-source-part-release")?;
@@ -183,6 +201,7 @@ fn an_apps_sources_are_capped_plainly_named_and_its_own() -> Res {
     }
     assert!(refused(&mut app, &mut s, "apps.registerSource", r#"{"name":"Source 8"}"#).is_some(), "a ninth source for one connection is refused");
     let mut other = JsonRpc::new();
+    other.restrict(1); // an app granted play
     assert!(refused(&mut other, &mut s, "apps.registerSource", r#"{"name":"Bell\u0007"}"#).is_some(), "a control character is refused");
     assert!(refused(&mut other, &mut s, "apps.registerSource", r#"{"name":"Two\nLines"}"#).is_some(), "a line break too");
     call(&mut other, &mut s, "apps.registerSource", r#"{"name":"Mine"}"#)?;
@@ -194,6 +213,12 @@ fn an_apps_sources_are_capped_plainly_named_and_its_own() -> Res {
     block(&mut s, FRAMES)?;
     let held = s.session_status().held_notes;
     assert_eq!(held.len(), 2, "each plays its own: {held:?}");
+    // The trusted shell (no permissions) auditions a Part wired to an app's source from its Part page Piano.
+    let mut shell = JsonRpc::new();
+    call(&mut shell, &mut s, "notes.send", r#"{"on":true,"key":50,"input":"Mine"}"#)?;
+    block(&mut s, FRAMES)?;
+    let keys: usize = s.session_status().held_notes.iter().map(|(_, k)| k.len()).sum();
+    assert_eq!(keys, 3, "the shell plays an app's source");
     Ok(())
 }
 

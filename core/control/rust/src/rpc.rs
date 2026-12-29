@@ -2714,9 +2714,10 @@ fn panel_lamps(session: &mut Session, p: &Value) -> Result<String> {
     Ok(format!(r#"{{"supported":{},"sent":{},"unknown":{}}}"#, r.supported, r.sent, join(&unknown)))
 }
 
-/// An app's own MIDI source (#985) plays only for the client that registered it: no app speaks as another.
+/// An app's own MIDI source (#985) plays only for the client that registered it: no app speaks as another. The trusted
+/// shell (no permissions) may: its Part page Piano auditions a Part wired to an app's source.
 fn own_input(session: &Session, client: &JsonRpc, input: &str) -> Result<()> {
-    if session.is_app_source(input) && !client.app_sources.iter().any(|s| s == input) {
+    if client.permissions.is_some() && session.is_app_source(input) && !client.app_sources.iter().any(|s| s == input) {
         return Err(invalid("That MIDI input is another app's"));
     }
     Ok(())

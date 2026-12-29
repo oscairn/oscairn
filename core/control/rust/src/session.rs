@@ -2950,13 +2950,30 @@ impl SessionAudio {
             }
         }
         s.note_tail.store(tail, Release);
-        self.graph.sources_gone(s.gone_sources.swap(0, AcqRel));
+        let gone = s.gone_sources.swap(0, AcqRel);
+        let from = |mask: u64, source: u8| (source as usize) < MAX_SOURCES && mask >> source & 1 != 0;
+        if gone != 0 {
+            // A source gone in the tick it played (#985): what it still had queued may not start a note nothing will release.
+            let mut kept = 0;
+            for i in 0..count {
+                let (Some(&e), Some(&source), Some(&target)) = (self.merged.get(i), self.merged_sources.get(i), self.merged_targets.get(i)) else { break };
+                if from(gone, source) && !lets_go(&e) {
+                    continue;
+                }
+                if let (Some(to), Some(to_source), Some(to_tgt)) = (self.merged.get_mut(kept), self.merged_sources.get_mut(kept), self.merged_targets.get_mut(kept)) {
+                    (*to, *to_source, *to_tgt) = (e, source, target);
+                }
+                kept += 1;
+            }
+            count = kept;
+        }
+        self.graph.sources_gone(gone);
         let ignored = s.ignored_sources.load(Acquire);
         for (i, event) in events.iter().enumerate() {
             let source = sources.get(i).copied().unwrap_or(UNTAGGED_SOURCE);
-            // A duplicate input's (RFC 0024). What lets go still passes: a key or pedal held when its input came to be
-            // ignored would never be released.
-            if (source as usize) < MAX_SOURCES && ignored >> source & 1 != 0 && !lets_go(event) {
+            // A duplicate input's (RFC 0024), or a gone one's. What lets go still passes: a key or pedal held when its
+            // input came to be ignored would never be released.
+            if from(ignored | gone, source) && !lets_go(event) {
                 continue;
             }
             if let (Some(to), Some(to_source), Some(to_tgt)) = (self.merged.get_mut(count), self.merged_sources.get_mut(count), self.merged_targets.get_mut(count)) {

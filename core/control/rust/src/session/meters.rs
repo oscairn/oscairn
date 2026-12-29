@@ -204,8 +204,10 @@ mod tests {
         // A meter tick with no new graph peaks decays the held values (0.99×).
         session.meter();
         let m = session.master_meter().unwrap();
-        assert!((m.channels[0] - 0.495).abs() < 1e-9, "decayed: {}", m.channels[0]);
-        assert!((m.channels[1] - 0.297).abs() < 1e-9, "decayed: {}", m.channels[1]);
+        assert_eq!(m.channels.len(), 2);
+        let (l, r) = (m.channels.first().copied().unwrap(), m.channels.get(1).copied().unwrap());
+        assert!((l - 0.495).abs() < 1e-9, "decayed: {l}");
+        assert!((r - 0.297).abs() < 1e-9, "decayed: {r}");
         // Cleared shared state: None again.
         *session.shared.meter_state.master.lock().unwrap() = vec![];
         assert!(session.master_meter().is_none());

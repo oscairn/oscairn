@@ -195,7 +195,9 @@ fn every_screen_gained_the_header_rows_height() {
         for ((name, then), (now_name, now)) in was.iter().zip(&now) {
             assert_eq!(name, now_name);
             if name.contains("height") {
-                assert!((now - then - header + knob_bar).abs() < 1., "{screen:?} {name}: {then} before, {now} now, and {header} more were the header's, less the knob bar's {knob_bar}");
+                // Routing also collapsed its empty detail panel when no node is selected (#999): touch + 2*pad-tight + gap = 56.
+                let extra = if screen == S::Routing { 56. } else { 0. };
+                assert!((now - then - header + knob_bar - extra).abs() < 1., "{screen:?} {name}: {then} before, {now} now, and {header} more were the header's, less the knob bar's {knob_bar}, plus {extra}");
             } else {
                 assert!(now >= then, "{screen:?} {name}: {then} before, {now} now");
             }

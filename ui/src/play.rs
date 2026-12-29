@@ -747,8 +747,9 @@ impl Screen {
         }
         let width = state.get_knob_width();
         let screen_w = state.get_layout().width;
-        self.row.set_wide(if screen_w > 0. { screen_w >= 960. } else { width >= 720. });
-        self.flush();
+        if ui.get_screen() == crate::shell::Screen::Play as i32 && self.row.set_wide(if screen_w > 0. { screen_w >= 960. } else { width >= 720. }) {
+            self.flush();
+        }
         let gap = crate::theme::section_gap(ui, ui.global::<crate::Theme>().get_gap());
         let want = self.row.tiles(width, state.get_knob_height(), gap, &self.parts, self.scene);
         update(&self.row_tiles, want);
@@ -1102,9 +1103,6 @@ impl Screen {
             self.show();
             return None;
         }
-        self.row.select(id);
-        self.flush();
-        self.show();
         Some(id)
     }
 

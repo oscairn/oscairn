@@ -227,12 +227,14 @@ impl Row {
     }
 
     /// When no hardware profile defines a knob group (desktop / tablet), show 8 knobs on wide screens and 4 on compact (#999).
-    pub fn set_wide(&mut self, wide: bool) {
+    pub fn set_wide(&mut self, wide: bool) -> bool {
         let count = if wide { 8 } else { 4 };
         if self.group.is_none() && self.fallback.count != count {
             self.fallback.count = count;
             self.resolve();
+            return true;
         }
+        false
     }
 
     /// Which part's controls the knobs currently follow (0 = Performance).

@@ -152,9 +152,10 @@ fn the_knobs_show_the_performances_controls_and_the_engine_is_told_what_they_fol
 fn a_part_has_its_banks_and_the_bank_arrows_page_them() {
     let mut rig = Rig::new();
     rig.asked();
-    // Opening the part (a tap on its strip) selects it and immediately switches knobs to its controls (#999 Idea 2).
-    let part = rig.play.tap_open(0);
-    assert_eq!(part, Some(10));
+    // Selecting a part strip (touching its fader) immediately switches knobs to its controls (#999 Idea 2).
+    rig.play.hold(0, true);
+    rig.play.hold(0, false);
+    assert_eq!(rig.play.tap_open(0), Some(10));
     let asked = rig.asked();
     assert_eq!(views(&asked), [json!({"part": 10, "positions": [{"group": screen_group(), "position": 0}]})]);
     let lists: Vec<u64> = asked.iter().filter_map(|a| if let Some(Request::List(n)) = &a.0 { Some(*n) } else { None }).collect();
@@ -248,7 +249,8 @@ fn desktop_shows_eight_knobs_and_bank_two_is_not_clobbered_by_overrides() {
 #[test]
 fn a_knob_is_turned_by_touch() {
     let mut rig = Rig::new();
-    rig.play.tap_open(0);
+    rig.play.hold(0, true);
+    rig.play.hold(0, false);
     rig.serve(&[(1, 7, 0.25), (1, 99, 40.)]);
     rig.asked();
     rig.play.knob_grab(1); // Tune: 0 to 100
@@ -283,7 +285,8 @@ fn a_knob_is_turned_by_touch() {
 #[test]
 fn the_knobs_are_reached_and_changed_without_touch() {
     let mut rig = Rig::new();
-    rig.play.tap_open(0);
+    rig.play.hold(0, true);
+    rig.play.hold(0, false);
     rig.serve(&[(1, 7, 0.25), (1, 99, 40.)]);
     rig.asked();
     // From the last scene (the + Scene tile is the third) the dial goes on into the row: the first stop is ‹.
@@ -440,8 +443,9 @@ fn the_row_reflows_and_is_drawn_in_every_theme() {
         s.frame();
         play.shown();
         play.graph(&graph());
-        // A part selected: the three buttons.
-        play.tap_open(0);
+        // A part selected: its knob banks.
+        play.hold(0, true);
+        play.hold(0, false);
         play.knob_button(1);
         answer(&mut play, &[(1, 7, 0.25), (1, 99, 40.)]);
         s.frame();
@@ -477,7 +481,8 @@ fn the_row_reflows_and_is_drawn_in_every_theme() {
 #[test]
 fn learn_and_the_cursor_are_drawn() {
     let mut rig = Rig::new();
-    rig.play.tap_open(0);
+    rig.play.hold(0, true);
+    rig.play.hold(0, false);
     rig.play.knob_button(1);
     rig.serve(&[(1, 7, 0.25), (1, 99, 40.)]);
     rig.play.learn_toggle();
@@ -539,7 +544,8 @@ fn play_divides_the_keyboards_screen_and_the_others_without_overlap() {
                 play.shown();
                 play.graph(&big_graph(parts));
                 if state != "plain" {
-                    play.tap_open(0);
+                    play.hold(0, true);
+                    play.hold(0, false);
                 }
                 if state == "part" {
                     play.knob_button(1);

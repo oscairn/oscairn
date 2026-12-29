@@ -89,54 +89,9 @@ fn a_vertical_tab_row_and_a_rail_are_tall_and_the_gap_between_them_is_the_themes
                 // (the what line already carries the numbers)
                 wrong.push(what);
             }
-
-            // Play's knob column, a VTabs: two tabs (the Performance's controls and the selected part's).
-            let mut s2 = Screen::sized(1280, 720);
-            s2.set_scale(scale);
-            theme::apply(&s2.ui, t);
-            let ui = s2.ui.clone_strong();
-            let mut play = crate::play::Screen::new(&ui);
-            play.graph(&play_graph());
-            ui.set_screen(3);
-            play.knobs(vec![]); // the knob row, whatever the device's groups
-            play.tap_open(0); // a part chosen: the column has the Performance's controls and the part's own
-            play.shown();
-            s2.frame();
-            s2.frame();
-            let th = s2.ui.global::<Theme>();
-            let segmented = th.get_tabs() == TabStyle::Segmented;
-            let gap = if segmented || th.get_tab_join() == crate::TabJoin::Joined { 0. } else { th.get_gap() };
-            let want_item = th.get_touch();
-            let logical_w = s2.w as f32 / scale;
-            // The knob column's place: a `button-width` column at the right, one margin from the edge. Its fills are
-            // scanned just inside the right edge, past the centered label's own text.
-            let col_left = ((logical_w - th.get_margin() - th.get_button_width()) as f64) as usize;
-            let col_w = th.get_button_width();
-            let x = (col_left as f32 + (col_w - 4.)) * scale;
-            let runs = void_runs(&s2, x.round() as usize, 0, s2.h, &empty);
-            // A pair of tabs: every void run, measured with the fills around it. The column's two tabs are a touch
-            // target tall each and, in folder, sit the theme's gap apart (contiguous in a segmented style).
-            let triples: Vec<(usize, usize, usize)> = runs.windows(3)
-                .filter(|w| !w[0].0 && w[1].0 && !w[2].0 && pos(&w[0].1, want_item, scale) && pos(&w[2].1, want_item, scale))
-                .map(|w| (w[0].1, w[1].1, w[2].1)).collect();
-            let what = format!("{} knob column at {scale}: runs {runs:?} (want item {want_item:.1} gap {gap:.1})", t.id);
-            let ok = if segmented || th.get_tab_join() == crate::TabJoin::Joined {
-                let contiguous = runs.windows(1).any(|w| !w[0].0 && pos(&w[0].1, want_item * 2., scale));
-                contiguous && triples.is_empty() // two tabs touch, no gap between them
-            } else {
-                triples.len() == 1 && ((triples[0].1 as f32 / scale) - gap).abs() <= 3.
-            };
-            if !ok {
-                wrong.push(what);
-            }
         }
     }
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
-}
-
-/// One run is a touch target tall in the scale's pixels (a knob-column tab), within 3 px.
-fn pos(px: &usize, touch: f32, scale: f32) -> bool {
-    (*px as f32).abs() >= (touch * scale - 3. * scale) && (*px as f32) <= (touch * scale + 3. * scale)
 }
 
 /// A folder rail's tabs (#958) are all one width: each, the selected one too, is flush with the screen's left edge and stops

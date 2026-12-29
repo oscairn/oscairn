@@ -127,6 +127,14 @@ impl Package {
     }
 }
 
+/// One part of an installed package (`packages.installed`).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct InstalledPart {
+    pub id: String,
+    pub name: String,
+    pub kind: String,
+}
+
 /// A package installed here (`packages.installed`).
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Installed {
@@ -139,8 +147,8 @@ pub struct Installed {
     pub other_build: bool,
     pub withdrawn: Option<Withdrawn>,
     pub dependency: bool,
-    /// The parts a package with parts holds here: each one's ID and name.
-    pub parts: Vec<(String, String)>,
+    /// The parts a package with parts holds here: each one's ID, name and kind.
+    pub parts: Vec<InstalledPart>,
     /// Its name, as the engine reports it; empty where it has none.
     pub name: String,
     /// How the engine judged the publisher of an app it carries: `unknown`, `unsigned`, else empty (#717).
@@ -162,7 +170,16 @@ impl Installed {
             other_build: x["otherBuild"] == true,
             withdrawn: Withdrawn::from_json(&x["withdrawn"]),
             dependency: x["dependency"] == true,
-            parts: x["parts"].as_array().into_iter().flatten().map(|q| (q["id"].as_str().unwrap_or_default().into(), q["name"].as_str().unwrap_or_default().into())).collect(),
+            parts: x["parts"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .map(|q| InstalledPart {
+                    id: q["id"].as_str().unwrap_or_default().into(),
+                    name: q["name"].as_str().unwrap_or_default().into(),
+                    kind: q["kind"].as_str().unwrap_or_default().into(),
+                })
+                .collect(),
             name: text("name"),
             app: x["parts"].as_array().into_iter().flatten().any(|q| q["kind"] == "app"),
             // The worst judgment of its apps' publishers: unknown, then unsigned.
@@ -231,7 +248,7 @@ impl Offer {
 
     /// Whether the part `id` is installed here.
     pub fn has_part(&self, id: &str) -> bool {
-        self.record.parts.iter().any(|q| q.0 == id)
+        !id.is_empty() && self.record.parts.iter().any(|q| q.id == id)
     }
 
     /// The optional parts an install from here takes; none said for a version without any.
@@ -242,7 +259,7 @@ impl Offer {
 
     /// An optional part's name: as installed, else (the index carries none) what its ID adds to the package's.
     pub fn part_name(&self, part: &Held) -> String {
-        let said = self.record.parts.iter().find(|q| q.0 == part.id).map_or(part.name.as_str(), |q| q.1.as_str());
+        let said = self.record.parts.iter().find(|q| !part.id.is_empty() && q.id == part.id).map_or(part.name.as_str(), |q| q.name.as_str());
         let id = part.id.strip_prefix(&format!("{}.", self.package.id)).unwrap_or(&part.id);
         crate::apps::prompt::clean(if said.is_empty() { id } else { said })
     }

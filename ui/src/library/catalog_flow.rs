@@ -302,14 +302,42 @@ pub fn detail(o: &Offer) -> Vec<InfoLine> {
     if !mark.is_empty() {
         lines.push(InfoLine { text: mark.into(), failed: true, ..Default::default() });
     }
-    // The parts (RFC 0050): what the index lists, else what is installed; never rows of their own.
-    let mut parts: Vec<(String, &str, bool)> = o.version.required.iter().map(|q| (o.part_name(q), "required", true)).collect();
-    parts.extend(o.version.parts.iter().map(|q| (o.part_name(q), "optional", q.ticked || o.has_part(&q.id))));
-    for (id, name) in &o.record.parts {
-        let listed = o.version.required.iter().chain(&o.version.parts).any(|q| q.id == *id);
-        if !listed {
-            let short = id.strip_prefix(&format!("{}.", o.package.id)).unwrap_or(id);
-            parts.push((clean(if name.is_empty() { short } else { name }), "installed", true));
+    // The parts (RFC 0050): what the index lists, else what is installed; never rows of their own (#995: unnamed internal
+    // parts fall back to their kind or are omitted, and duplicate labels are collapsed).
+    let mut parts: Vec<(String, &str, bool)> = Vec::new();
+    for q in &o.version.required {
+        let label = o.part_name(q);
+        if !label.is_empty() {
+            parts.push((label, "required", true));
+        }
+    }
+    for q in &o.version.parts {
+        let label = o.part_name(q);
+        if !label.is_empty() {
+            parts.push((label, "optional", q.ticked || o.has_part(&q.id)));
+        }
+    }
+    for p in &o.record.parts {
+        let listed = !p.id.is_empty() && o.version.required.iter().chain(&o.version.parts).any(|q| q.id == p.id);
+        if listed {
+            continue;
+        }
+        let cleaned_name = clean(&p.name);
+        let label = if !cleaned_name.is_empty() {
+            cleaned_name
+        } else if !p.id.is_empty() {
+            clean(p.id.strip_prefix(&format!("{}.", o.package.id)).unwrap_or(&p.id))
+        } else {
+            match p.kind.as_str() {
+                "build" | "plugin" => "Plugin".to_string(),
+                "app" => "App".to_string(),
+                "assets" | "asset" => "Assets".to_string(),
+                "library" => "Library".to_string(),
+                _ => String::new(),
+            }
+        };
+        if !label.is_empty() && !parts.iter().any(|(existing, _, _)| existing == &label) {
+            parts.push((label, "installed", true));
         }
     }
     if !parts.is_empty() {
@@ -1127,6 +1155,27 @@ mod tests {
         let parts = text.iter().position(|t| t == "Included parts").unwrap();
         assert_eq!(text[parts + 1..parts + 3], ["✓ Organ Init  ·  required", "+ pedals  ·  optional"]);
         assert!(!text.iter().any(|t| t.contains("another device")), "no dead download rows in the panel");
+    }
+
+    #[test]
+    fn unnamed_installed_parts_show_their_kind_once_and_never_blank() {
+        // #995: packages.installed includes unnamed internal parts (plugin builds, assets, licenses, type defs)
+        // with empty id and name; wire kinds are "build", "assets", "licenses", "type".
+        let r = json!({"packages": [{"id": "org.oscairn.sampler", "name": "Oscairn Sampler", "version": "0.15.3", "kind": "package", "parts": [
+            {"kind": "library", "role": "required", "id": "org.oscairn.sampler.init", "name": "Sampler Init"},
+            {"kind": "build", "role": "required", "id": "", "name": ""},
+            {"kind": "build", "role": "required", "id": "", "name": "\n\u{202e}"},
+            {"kind": "assets", "role": "required", "id": "", "name": ""},
+            {"kind": "licenses", "role": "required", "id": "", "name": ""},
+            {"kind": "type", "role": "required", "id": "", "name": ""}]}]});
+        let installed = installed_map(&r);
+        let mut o = at(offer("org.oscairn.sampler", "Oscairn Sampler", "plugin", "Sampler", &[]), "Oscairn", Some("0.15.3"));
+        o.version.required = vec![Held { kind: String::new(), id: "org.oscairn.sampler.init".into(), name: String::new(), ticked: true, part: String::new() }];
+        o.record = installed["org.oscairn.sampler"].clone();
+        let text: Vec<String> = detail(&o).iter().map(|l| l.text.to_string()).collect();
+        let parts = text.iter().position(|t| t == "Included parts").unwrap();
+        let end = text.iter().position(|t| t == "Details").unwrap();
+        assert_eq!(text[parts + 1..end], ["✓ Sampler Init  ·  required", "✓ Plugin  ·  installed", "✓ Assets  ·  installed"]);
     }
 
     #[test]

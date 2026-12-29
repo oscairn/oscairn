@@ -101,6 +101,11 @@ def macos(scratch):
     assert list(choices) == ["app", "clap", "vst3", "au"] == [line.get("choice") for line in distribution.find("choices-outline")]
     assert all(c.get("start_selected") == "true" for c in choices.values())
     assert [name for name, c in choices.items() if c.get("start_enabled") == "false"] == ["app"]
+    # Installer.app prompts to close a running Oscairn.app before replacing it (#998).
+    must_close = [a.get("id") for ref in distribution.findall("pkg-ref[@id='org.oscairn.installer.app']") for a in ref.findall("must-close/app")]
+    assert must_close == ["org.oscairn.test"], must_close
+    preinstall = expanded / "app.pkg/Scripts/preinstall"
+    assert preinstall.is_file() and os.access(preinstall, os.X_OK), "app preinstall script missing"
     # As the system's own installer reads it: valid, and every choice on.
     shown = subprocess.run(["installer", "-showChoicesXML", "-pkg", scratch / "full.pkg", "-target", "/"], check=True, capture_output=True).stdout
     items = plistlib.loads(shown[shown.index(b"<?xml"):])

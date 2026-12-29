@@ -58,6 +58,14 @@ impl App {
                 }
             });
         }
+        // The on-screen keyboard's switch: every window's bar follows, from the event loop, as the shortcuts do.
+        if let Some(on) = self.settings.take_screen_keys() {
+            slint::Timer::single_shot(Duration::ZERO, move || {
+                for w in 0..crate::windows::COUNT {
+                    with_app(w, |a| a.offer_screen_keys(on));
+                }
+            });
+        }
         // A theme chosen, the bar's meters, the control popup's switch or the Tab placement changed are shown from the event loop: putting a
         // theme in the window runs the handlers of the screens, which this cannot be inside of.
         let (theme, meters, popup, placement) = self.settings.take_look();

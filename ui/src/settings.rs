@@ -194,6 +194,21 @@ pub fn control_popup() -> bool {
     read("control-popup.txt").is_none_or(|t| t.trim() != "off")
 }
 
+/// Whether the on-screen keyboard is offered (#992): the line of on-screen-keyboard.txt, which the Settings' Start page
+/// keeps beside the control popup's; "on" or "off", anything else the profile's `default`.
+pub fn on_screen_keyboard(default: bool) -> bool {
+    parse_switch(read("on-screen-keyboard.txt").as_deref(), default)
+}
+
+/// A switch's file: "on" or "off", else (missing or unknown) `default`.
+pub fn parse_switch(text: Option<&str>, default: bool) -> bool {
+    match text.map(str::trim) {
+        Some("on") => true,
+        Some("off") => false,
+        _ => default,
+    }
+}
+
 /// The person's Tab placement (RFC 0051), as the Settings' Appearance page keeps it in tab-placement.txt and names it; the
 /// first, Automatic, is the default: the theme's placement, else the screen's context.
 pub const TAB_PLACEMENTS: [(crate::TabPlacement, &str, &str); 4] =

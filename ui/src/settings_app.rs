@@ -156,6 +156,8 @@ pub struct Ctx {
     pub shortcuts: Option<Vec<&'static str>>,
     /// The control popup turned on or off (the Start page's switch, issue #513), to show now.
     pub popup: Option<bool>,
+    /// The on-screen keyboard offered or not (the Start page's switch, #992), to show now.
+    pub screen_keys: Option<bool>,
     /// The person's Tab placement chosen (the Appearance page), to show now.
     pub placement: Option<crate::TabPlacement>,
     /// The last status the shell saw, so a page opened after it (the status does not repeat) still reads the MIDI outputs.
@@ -317,7 +319,7 @@ impl Screen {
             controllers: Controllers::default(),
             audio: Audio::default(),
             link: Default::default(),
-            start: Start::new(config),
+            start: Start::new(config, profile.on_screen_keyboard),
             repos: Repositories::default(),
             installed: Installed::default(),
             available: Available::default(),
@@ -466,6 +468,11 @@ impl Screen {
     /// theme in the window runs the screens' handlers, which the shell cannot be inside of.
     pub fn take_look(&mut self) -> (Option<crate::theme::Loaded>, Option<MeterSettings>, Option<bool>, Option<crate::TabPlacement>) {
         (self.ctx.theme.take(), self.ctx.meters.take(), self.ctx.popup.take(), self.ctx.placement.take())
+    }
+
+    /// The on-screen keyboard's switch turned over, to show.
+    pub fn take_screen_keys(&mut self) -> Option<bool> {
+        self.ctx.screen_keys.take()
     }
 
     /// The top bar's shortcuts chosen, to show.

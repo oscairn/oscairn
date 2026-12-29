@@ -831,6 +831,8 @@ pub fn start(id: usize, ui: &Shell, socket: PathBuf, profile: &Profile, post: im
     // The Setlist app's state file.
     let state = crate::settings::data_dir().map(|d| d.join("AppData/oscairn.setlist/state.json"));
     APPS.with(|a| {
+        // The person's choice (Settings, Start) over the profile's; the DAW plugin's editor keeps the profile's.
+        let screen_keys = if profile.embedded { profile.on_screen_keyboard } else { crate::settings::on_screen_keyboard(profile.on_screen_keyboard) };
         let mut app = App {
             id,
             ui: ui.as_weak(),
@@ -906,7 +908,7 @@ pub fn start(id: usize, ui: &Shell, socket: PathBuf, profile: &Profile, post: im
             scan_started: false,
             keyboard: None,
             piano: None,
-            screen_keys: profile.on_screen_keyboard,
+            screen_keys,
             piano_window: None,
             piano_popped: false,
             piano_tap: slint::Timer::default(),
@@ -956,11 +958,11 @@ pub fn start(id: usize, ui: &Shell, socket: PathBuf, profile: &Profile, post: im
             standalone: profile.standalone,
             open_plugin: profile.standalone,
         };
-        app.routing.offer_keyboard(profile.on_screen_keyboard);
+        app.routing.offer_keyboard(screen_keys);
         app.routing.offer_windows(!profile.on_device);
         app.chain.offer_windows(!profile.on_device);
         app.routing.set_collapsed(crate::settings::routing_collapsed());
-        app.play.offer_keyboard(profile.on_screen_keyboard, crate::settings::keyboard_hint_dismissed());
+        app.play.offer_keyboard(screen_keys, crate::settings::keyboard_hint_dismissed());
         app.play.knobs(profile.controls.clone());
         // The bar of what the screen's knobs do (issue #473): the profile's count and edge, and the
         // labels the first screen gives them.
@@ -3729,6 +3731,18 @@ impl App {
         }
         self.sync_piano_window();
         self.send(Request::Keys, "session.status", json!({}));
+        self.show_bar();
+    }
+
+    /// The on-screen keyboard offered or not (Settings, Start): off, its icon goes and an open one closes, its notes let go.
+    fn offer_screen_keys(&mut self, on: bool) {
+        if !on {
+            self.close_piano();
+        }
+        self.screen_keys = on;
+        self.bar_at = None; // the bar's stops changed
+        self.routing.offer_keyboard(on);
+        self.play.offer_keyboard(on, crate::settings::keyboard_hint_dismissed());
         self.show_bar();
     }
 

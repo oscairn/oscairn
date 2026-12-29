@@ -440,3 +440,55 @@ fn the_keys_icon_toggles_a_drawer_on_one_screen_and_closing_it_lets_every_note_g
     assert_eq!(settle(&mut f)[2..], [(false, 60), (false, 64)], "closing lets the held and the sustained go");
     assert!(!state.get_open() && !bar.get_keys_open());
 }
+
+// #992: the Settings' Start page switch "On-screen keyboard" (on-screen-keyboard.txt), the profile's choice by default. Off,
+// the top bar's keys icon goes at once and an open keyboard closes, its held notes let go; on, the icon is back; and a
+// shell started with it kept off has no icon.
+#[test]
+fn the_on_screen_keyboard_switch_hides_the_icon_closes_the_keyboard_and_is_kept() {
+    use crate::settings_app::Id;
+    let mut s = super::settings_shell::Shelf::on("keys-switch", Some("kick"), super::settings_fake::Settings::new());
+    let ui = s.ui();
+    let (bar, state) = (ui.global::<crate::Bar>(), ui.global::<PianoState>());
+    assert!(bar.get_keys_button(), "the Kick's profile offers it");
+    shell::goto(shell::Screen::Settings);
+    s.serve();
+    let start = shell::settings_pages().iter().position(|p| *p == Id::Start).unwrap();
+    ui.global::<crate::SettingsState>().invoke_show_page(start as i32);
+    s.serve();
+    assert_eq!(super::library::value_of(&ui, "On-screen keyboard"), "On", "the profile's choice");
+    bar.invoke_keys_tapped();
+    s.serve();
+    assert!(state.get_open() && bar.get_keys_open());
+    state.invoke_key_down(12, 0.5); // middle C, held
+    s.serve();
+    s.e.calls.clear();
+    ui.global::<crate::PartState>().invoke_tapped(2);
+    s.serve();
+    assert_eq!(super::library::value_of(&ui, "On-screen keyboard"), "Off");
+    assert!(!bar.get_keys_button() && !bar.get_keys_open() && !state.get_open(), "the icon gone, the keyboard closed");
+    assert_eq!(s.e.called("notes.send").iter().map(|n| (n["on"].as_bool(), n["key"].as_u64())).collect::<Vec<_>>(), [(Some(false), Some(60))], "its held note let go");
+    assert_eq!(std::fs::read_to_string(s.config.join("on-screen-keyboard.txt")).unwrap(), "off\n");
+    // The page shown again reads what is kept.
+    ui.global::<crate::SettingsState>().invoke_show_page(0);
+    s.serve();
+    ui.global::<crate::SettingsState>().invoke_show_page(start as i32);
+    s.serve();
+    assert_eq!(super::library::value_of(&ui, "On-screen keyboard"), "Off", "kept");
+    ui.global::<crate::PartState>().invoke_tapped(2);
+    s.serve();
+    assert!(bar.get_keys_button(), "on again, the icon is back");
+    assert_eq!(std::fs::read_to_string(s.config.join("on-screen-keyboard.txt")).unwrap(), "on\n");
+    drop(s);
+    // A shell started with it kept off (the tests' shared config, held as the popup's test holds it) has no icon.
+    let guard = super::ROUTING_FILE.lock().unwrap_or_else(|e| e.into_inner());
+    let config = crate::settings::config_dir().unwrap();
+    std::fs::create_dir_all(&config).unwrap();
+    std::fs::write(config.join("on-screen-keyboard.txt"), "off\n").unwrap();
+    let mut f = Fixture::on_held("keys-switch-start", Some("kick"));
+    let _ = std::fs::remove_file(config.join("on-screen-keyboard.txt"));
+    drop(guard);
+    f.engine.answer(); // session.hello
+    f.pump();
+    assert!(!f.screen.ui.global::<crate::Bar>().get_keys_button(), "kept off across a start");
+}

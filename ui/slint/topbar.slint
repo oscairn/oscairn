@@ -374,6 +374,11 @@ export global Bar {
     // Panic (#960): every note let go, on every screen, never folded into More; the cursor on it.
     in property <bool> panic-cursor;
     callback panic();
+    // The on-screen keyboard's icon (#992), where the profile offers it (`onScreenKeyboard`): lit while it is open.
+    in property <bool> keys-button;
+    in property <bool> keys-open;
+    in property <bool> keys-cursor;
+    callback keys-tapped();
     // The space between the bar's icons, from the device profile's `screens[].topBar.iconSpacing` (#961): a small
     // touchscreen spaces them wider so a finger hits the one it means. Never less than the bar's gap.
     in property <length> icon-spacing;
@@ -435,7 +440,7 @@ export component TopBar inherits Rectangle {
     out property <bool> clock-shown: Bar.clock != "" && actions-mode == 0 && room-for(w-full, res-full, rec-full) - clock-w - gap >= title-comfort;
     property <length> tempo-width: round(Theme.small * 5.8 / 1px) * 1px;
     // The items of the line: the left icons, the title (the rest), the actions, the recording mark, Panic, the tempo, the meters.
-    property <int> left-icons: 3 + Bar.shortcuts.length;
+    property <int> left-icons: 3 + Bar.shortcuts.length + (Bar.keys-button ? 1 : 0);
     property <int> items: 1 + 1 + (n-actions > 0 ? 1 : 0) + (Bar.recording ? 1 : 0) + 1 + (Bar.shift-pill != "" ? 1 : 0) + 1 + (any ? 1 : 0);
     // What the name has of the line when the actions take `actions` and the meters `meters`.
     pure function room-for(actions: length, meters: length, rec: length) -> length {
@@ -549,6 +554,13 @@ export component TopBar inherits Rectangle {
                 here: s.here;
                 cursor: s.cursor;
                 clicked => { Bar.shortcut(i); }
+            }
+            if Bar.keys-button: BarIcon {
+                icon: @image-url("../../hosts/standalone/icons/piano.svg");
+                label: "On-screen keyboard";
+                here: Bar.keys-open;
+                cursor: Bar.keys-cursor;
+                clicked => { Bar.keys-tapped(); }
             }
         }
         // The title: the path of what is open, as wide as what is left (at least `pill-min`); on Play the

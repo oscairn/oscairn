@@ -334,8 +334,14 @@ pub struct App {
     scan_started: bool,
     /// The on-screen keyboard, open for the screen that asked for text.
     keyboard: Option<(Screen, keyboard::Keyboard)>,
-    /// The on-screen playing keyboard (piano.rs), over whatever screen opened it.
+    /// The on-screen playing keyboard (piano.rs): a drawer over the foot of whatever screen opened it, or in its window.
     piano: Option<piano::Piano>,
+    /// The profile offers the playing keyboard (`onScreenKeyboard`): the top bar's keys icon shows (#992).
+    screen_keys: bool,
+    /// The desktop's keyboard window (#992), made the first time it opens and kept hidden after, with its theme's timer;
+    /// whether the open keyboard is in it rather than a drawer over the screen.
+    piano_window: Option<(Shell, slint::Timer)>,
+    piano_popped: bool,
     /// Ends a note the playing keyboard's cursor started.
     piano_tap: slint::Timer,
     /// The graph as last read, for the playing keyboard's bands.
@@ -611,6 +617,7 @@ pub fn start(id: usize, ui: &Shell, socket: PathBuf, profile: &Profile, post: im
     ui.global::<Bar>().on_panic(move || with_app(id, |a| a.panic()));
     ui.global::<Bar>().on_shift_pill_tapped(move || with_app(id, |a| if !a.touch_locked() { a.reset_shift() }));
     ui.global::<Bar>().on_apps_tapped(move || with_app(id, |a| if !a.touch_locked() { a.switch_apps() }));
+    ui.global::<Bar>().on_keys_tapped(move || with_app(id, |a| if !a.touch_locked() { a.toggle_piano() }));
     ui.on_key(move |text| key_in(id, &text));
     ui.on_shortcut(move |text, shift| {
         let mut taken = false;
@@ -830,6 +837,8 @@ pub fn start(id: usize, ui: &Shell, socket: PathBuf, profile: &Profile, post: im
     // The Setlist app's state file.
     let state = crate::settings::data_dir().map(|d| d.join("AppData/oscairn.setlist/state.json"));
     APPS.with(|a| {
+        // The person's choice (Settings, Start) over the profile's; the DAW plugin's editor keeps the profile's.
+        let screen_keys = if profile.embedded { profile.on_screen_keyboard } else { crate::settings::on_screen_keyboard(profile.on_screen_keyboard) };
         let mut app = App {
             id,
             ui: ui.as_weak(),
@@ -905,6 +914,9 @@ pub fn start(id: usize, ui: &Shell, socket: PathBuf, profile: &Profile, post: im
             scan_started: false,
             keyboard: None,
             piano: None,
+            screen_keys,
+            piano_window: None,
+            piano_popped: false,
             piano_tap: slint::Timer::default(),
             last_graph: Value::Null,
             popup_on: crate::settings::control_popup(),
@@ -952,12 +964,11 @@ pub fn start(id: usize, ui: &Shell, socket: PathBuf, profile: &Profile, post: im
             standalone: profile.standalone,
             open_plugin: profile.standalone,
         };
-        app.part.keys = profile.on_screen_keyboard;
-        app.routing.offer_keyboard(profile.on_screen_keyboard);
+        app.routing.offer_keyboard(screen_keys);
         app.routing.offer_windows(!profile.on_device);
         app.chain.offer_windows(!profile.on_device);
         app.routing.set_collapsed(crate::settings::routing_collapsed());
-        app.play.offer_keyboard(profile.on_screen_keyboard, crate::settings::keyboard_hint_dismissed());
+        app.play.offer_keyboard(screen_keys, crate::settings::keyboard_hint_dismissed());
         app.play.knobs(profile.controls.clone());
         // The bar of what the screen's knobs do (issue #473): the profile's count and edge, and the
         // labels the first screen gives them.
@@ -1072,7 +1083,8 @@ pub fn drop_apps_host() {
 #[cfg(feature = "embed")]
 pub fn stop(id: usize) {
     let app = APPS.try_with(|a| a.get(id).and_then(|a| a.try_borrow_mut().ok()?.take())).ok().flatten();
-    if let Some(app) = app {
+    if let Some(mut app) = app {
+        app.close_piano();
         app.client.stop();
     }
     if id == 0 {
@@ -1088,7 +1100,7 @@ pub fn stop(id: usize) {
 /// Whether window `id` takes every key now: text is typed, or the keys play the piano.
 #[cfg(feature = "embed")]
 pub fn typing(id: usize) -> bool {
-    APPS.with(|a| a[id].borrow().as_ref().is_some_and(|a| a.keyboard.is_some() || a.piano.is_some()))
+    APPS.with(|a| a[id].borrow().as_ref().is_some_and(|a| a.keyboard.is_some() || a.piano_over()))
 }
 
 /// App window `id` came to the front (brought forward, clicked): the engine is told its app is the one used last again, as
@@ -1115,6 +1127,37 @@ pub fn screen_in(id: usize) -> Option<Screen> {
 #[cfg(test)]
 pub fn key(text: &str) -> bool {
     key_in(0, text)
+}
+
+/// The desktop's keyboard window (windows.rs `piano_window`): what is played and pressed in it is window `owner`'s keyboard's.
+pub(crate) fn wire_piano_window(ui: &Shell, owner: usize) {
+    let keys = ui.global::<PianoState>();
+    keys.on_key_down(move |i, y| with_app(owner, |a| _ = a.on_piano(|p| p.touch(i.max(0) as usize, true, y as f64))));
+    keys.on_key_up(move |i| with_app(owner, |a| _ = a.on_piano(|p| p.touch(i.max(0) as usize, false, 0.))));
+    keys.on_control(move |i| with_app(owner, |a| a.piano_control(i.max(0) as usize)));
+    ui.on_key(move |text| {
+        let mut taken = false;
+        with_app(owner, |a| taken = a.piano_window_key(&text, true));
+        taken
+    });
+    ui.on_key_released(move |text| with_app(owner, |a| _ = a.piano_window_key(&text, false)));
+    ui.on_shortcut(move |text, shift| {
+        let close = !shift && text.eq_ignore_ascii_case("w");
+        if close {
+            with_app(owner, |a| a.close_piano());
+        }
+        close
+    });
+    ui.window().on_close_requested(move || {
+        with_app(owner, |a| a.close_piano());
+        slint::CloseRequestResponse::HideWindow
+    });
+}
+
+/// Tests: window `id`'s keyboard window, once made.
+#[cfg(test)]
+pub fn piano_window_in(id: usize) -> Option<Shell> {
+    APPS.with(|a| a[id].borrow().as_ref().and_then(|a| a.piano_window.as_ref().map(|w| w.0.clone_strong())))
 }
 
 /// A key typed in window `id`.
@@ -2013,7 +2056,7 @@ impl App {
         if self.keyboard.is_some() {
             return ["Keys", "Caret"];
         }
-        if self.piano.is_some() {
+        if self.piano_over() {
             return ["Octave", "Keys"];
         }
         if self.question.is_some() || self.menu.is_some() {
@@ -2192,7 +2235,7 @@ impl App {
     }
 
     fn key(&mut self, text: &str) -> bool {
-        if self.keyboard.is_none() && self.on_piano(|p| p.typed(text, true)) == Some(true) {
+        if self.keyboard.is_none() && !self.piano_popped && self.on_piano(|p| p.typed(text, true)) == Some(true) {
             return true;
         }
         if !self.text_on_screen && self.keyboard.is_some() {
@@ -2200,7 +2243,7 @@ impl App {
             self.keyboard_outcome(outcome);
             return true;
         }
-        if text == "\t" && self.keyboard.is_none() && self.piano.is_none() && self.switcher.is_none() {
+        if text == "\t" && self.keyboard.is_none() && !self.piano_over() && self.switcher.is_none() {
             // Tab: the top bar's actions have the cursor, and Tab again gives it back.
             if self.bar_at.take().is_some() {
                 self.show_bar();
@@ -2231,7 +2274,12 @@ impl App {
 
     /// Something lies over the screen and takes what is pressed.
     fn covered(&self) -> bool {
-        self.install_view.is_some() || self.preinstall_open() || self.app_in_front() || self.switcher.is_some() || self.keyboard.is_some() || self.piano.is_some() || self.question.is_some() || self.menu.is_some() || self.tempo.is_some()
+        self.install_view.is_some() || self.preinstall_open() || self.app_in_front() || self.switcher.is_some() || self.keyboard.is_some() || self.piano_over() || self.question.is_some() || self.menu.is_some() || self.tempo.is_some()
+    }
+
+    /// The playing keyboard is open as a drawer over this window's screen, taking what is pressed (not in a window of its own).
+    fn piano_over(&self) -> bool {
+        self.piano.is_some() && !self.piano_popped
     }
 
     /// BANK or a numbered button, on any screen (#21). A slot opened away from the Setlist and Play would lose unsaved edits
@@ -2281,7 +2329,7 @@ impl App {
         if self.keyboard.is_some() {
             return self.keyboard_act(action);
         }
-        if self.piano.is_some() {
+        if self.piano_over() {
             return self.piano_act(action);
         }
         if self.question.is_some() {
@@ -2651,7 +2699,7 @@ impl App {
                 return None; // docked along the foot, the screen above it
             }
             keys.get_title()
-        } else if self.piano.is_some() {
+        } else if self.piano_over() {
             return None;
         } else if self.question.is_some() {
             ui.global::<crate::NoticeState>().get_title()
@@ -2681,13 +2729,19 @@ impl App {
         self.shortcuts.iter().copied().filter(|id| self.home.offers(id))
     }
 
-    /// The bar's icons as stops: Back where there is somewhere to go back to, Home but on Home, the open apps and each
-    /// shortcut. A dimmed icon is no stop. In embedded mode: no Home or Apps icon.
+    /// The bar's icons as stops: Back where there is somewhere to go back to, Home but on Home, the open apps, each
+    /// shortcut and the keys icon. A dimmed icon is no stop. In embedded mode: no Home or Apps icon.
     fn bar_icons(&self) -> usize {
+        let keys = usize::from(self.screen_keys);
         if self.embedded {
-            return usize::from(self.back_shown()) + self.bar_shortcuts().count();
+            return usize::from(self.back_shown()) + self.bar_shortcuts().count() + keys;
         }
-        usize::from(self.back_shown()) + usize::from(self.screen != Screen::Home) + 1 + self.bar_shortcuts().count()
+        usize::from(self.back_shown()) + usize::from(self.screen != Screen::Home) + 1 + self.bar_shortcuts().count() + keys
+    }
+
+    /// The keys icon's stop, after the shortcuts (#992), where the profile offers the playing keyboard.
+    fn keys_stop(&self) -> Option<usize> {
+        self.screen_keys.then(|| self.bar_icons() - 1)
     }
 
     /// The stops before the actions: the icons, then the Performance's name.
@@ -2930,6 +2984,12 @@ impl App {
         if bar.get_shortcuts().iter().ne(shortcuts.iter().cloned()) {
             bar.set_shortcuts(slint::ModelRc::new(VecModel::from(shortcuts)));
         }
+        let keys = (self.screen_keys, self.piano.is_some(), self.bar_at.is_some() && self.bar_at == self.keys_stop());
+        if (bar.get_keys_button(), bar.get_keys_open(), bar.get_keys_cursor()) != keys {
+            bar.set_keys_button(keys.0);
+            bar.set_keys_open(keys.1);
+            bar.set_keys_cursor(keys.2);
+        }
         let on_pill = self.pill_shown() && self.bar_at == Some(self.bar_icons());
         if bar.get_pill_cursor() != on_pill {
             bar.set_pill_cursor(on_pill);
@@ -2957,6 +3017,12 @@ impl App {
             if let Some(id) = stop.checked_sub(back + home + 1).and_then(|i| self.bar_shortcuts().nth(i)) {
                 return self.open_shortcut(id);
             }
+        }
+        if Some(stop) == self.keys_stop() {
+            if self.piano.is_none() {
+                self.bar_at = None; // the keyboard opening takes the cursor
+            }
+            return self.toggle_piano();
         }
         if stop + 1 == self.bar_stops() {
             return self.quick_settings();
@@ -3106,6 +3172,7 @@ impl App {
     }
 
     fn quit_now(&mut self) {
+        self.close_piano();
         self.quit = Quit::Done;
         let _ = slint::quit_event_loop();
     }
@@ -3377,7 +3444,6 @@ impl App {
                 self.start_scan();
                 self.go(Screen::Chain);
             }
-            part::Outcome::Keys(input) => self.open_piano(&input),
             part::Outcome::Sound => {
                 self.sounds.open(self.part.id());
                 self.go(Screen::Sounds);
@@ -3637,29 +3703,104 @@ impl App {
         self.on_piano(piano::Piano::tap_end);
     }
 
-    /// The playing keyboard over the current screen, for `input` (empty: the built-in keys).
-    fn open_piano(&mut self, input: &str) {
-        let Some(ui) = self.ui() else { return };
-        if let Some(mut old) = self.piano.take() {
-            old.close();
+    /// The top bar's keys icon: the playing keyboard for the built-in keys opens, or closes with its notes let go.
+    fn toggle_piano(&mut self) {
+        if self.piano.is_some() {
+            self.close_piano();
+        } else {
+            self.open_piano("");
         }
-        let mut piano = piano::Piano::open(&ui, input, &Value::Null, &self.last_graph);
+    }
+
+    /// The playing keyboard for `input` (empty: the built-in keys): on a computer with windows in a wide window of its own,
+    /// else a drawer along the foot of the current screen.
+    fn open_piano(&mut self, input: &str) {
+        self.close_piano(); // the notes of one open for another input let go
+        if crate::windows::multi() && self.piano_window.is_none() {
+            // Made outside this app's turn: a new shell's first layout calls back into the apps.
+            let (id, input) = (self.id, input.to_string());
+            slint::Timer::single_shot(std::time::Duration::ZERO, move || {
+                let made = crate::windows::piano_window(id);
+                with_app(id, |a| {
+                    a.piano_window = a.piano_window.take().or(made);
+                    a.show_piano(&input);
+                });
+            });
+            return;
+        }
+        self.show_piano(input);
+    }
+
+    /// The playing keyboard shown: in its window when there is one, else as a drawer.
+    fn show_piano(&mut self, input: &str) {
+        let Some(ui) = self.ui() else { return };
+        self.close_piano();
+        self.piano_popped = self.piano_window.is_some();
+        let target = self.piano_window.as_ref().map_or(ui, |w| w.0.clone_strong());
+        let mut piano = piano::Piano::open(&target, input, &Value::Null, &self.last_graph, self.piano_popped);
         let out = std::mem::take(&mut piano.out);
         self.piano = Some(piano);
         for (method, params) in out {
             self.send(Request::Notes, method, params);
         }
+        self.sync_piano_window();
         self.send(Request::Keys, "session.status", json!({}));
+        self.show_bar();
     }
 
+    /// The on-screen keyboard offered or not (Settings, Start): off, its icon goes and an open one closes, its notes let go.
+    fn offer_screen_keys(&mut self, on: bool) {
+        if !on {
+            self.close_piano();
+        }
+        self.screen_keys = on;
+        self.bar_at = None; // the bar's stops changed
+        self.routing.offer_keyboard(on);
+        self.play.offer_keyboard(on, crate::settings::keyboard_hint_dismissed());
+        self.show_bar();
+    }
+
+    /// The playing keyboard closes, every note it holds or sustains let go first; its window hides.
     fn close_piano(&mut self) {
         if self.piano.is_some() {
             self.on_piano(piano::Piano::release);
         }
-        if let Some(mut p) = self.piano.take() {
-            p.close();
-        }
+        let was = self.piano.take().map(|mut p| p.close()).is_some();
         self.piano_tap.stop();
+        self.piano_popped = false;
+        self.sync_piano_window();
+        if was {
+            self.show_bar();
+        }
+    }
+
+    /// The keyboard's window shown while the keyboard is open in it, else hidden: after this app's turn, as a window's
+    /// events may call back into the apps, and as things then stand, so a close and an open in one turn leave it shown.
+    fn sync_piano_window(&self) {
+        if self.piano_window.is_none() {
+            return;
+        }
+        let id = self.id;
+        slint::Timer::single_shot(std::time::Duration::ZERO, move || {
+            let wanted = APPS.with(|a| a[id].try_borrow().ok().and_then(|a| a.as_ref().and_then(|a| a.piano_window.as_ref().map(|w| (w.0.clone_strong(), a.piano.is_some() && a.piano_popped)))));
+            if let Some((w, on)) = wanted {
+                crate::windows::show(&w, on);
+            }
+        });
+    }
+
+    /// A key typed in the keyboard's own window: a note of the typing row, else the cursor's (Escape closes it).
+    fn piano_window_key(&mut self, text: &str, down: bool) -> bool {
+        if self.on_piano(|p| p.typed(text, down)) == Some(true) {
+            return true;
+        }
+        match nav::from_key(text).filter(|_| down) {
+            Some(action) => {
+                self.piano_act(action);
+                true
+            }
+            None => false,
+        }
     }
 
     fn piano_act(&mut self, action: Action) {
@@ -4188,7 +4329,10 @@ impl App {
         if !picker && crate::windows::elsewhere(self.id, screen) {
             return;
         }
-        self.close_piano();
+        // A drawer goes with its screen; the keyboard's own window stays, unless its app window closes (Home hides it).
+        if !self.piano_popped || (self.id > 0 && screen == Screen::Home) {
+            self.close_piano();
+        }
         self.close_menu();
         self.close_notice();
         self.close_switcher();

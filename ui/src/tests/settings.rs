@@ -594,7 +594,7 @@ fn choosing_a_start_page_keeps_it() {
     r.act(Action::Confirm(None));
     assert_eq!(r.c.path(), ["Settings", "Start"]);
     r.act(Action::Move { pane: None, by: (last - start_at + 1) as i32 });
-    assert_eq!(labels(r.ui()), ["Opens to", "Control popup"]);
+    assert_eq!(labels(r.ui()), ["Opens to", "Control popup", "On-screen keyboard"]);
     assert_eq!(value_of(r.ui(), "Opens to"), "Home ›", "Home the default");
     r.press_row("Opens to");
     assert_eq!(r.menu_labels(), ("Start".to_string(), ["Home", "Setlist", "Performance", "Library"].map(String::from).to_vec()));

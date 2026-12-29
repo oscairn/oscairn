@@ -515,19 +515,23 @@ const OPTIONS: [crate::settings::StartPage; 4] = [crate::settings::StartPage::Ho
 
 /// What Oscairn opens to at start, as the Settings' Start page keeps it: the word in start.txt beside the theme,
 /// whole by `write_atomic`, which the shell reads when it starts (`settings::start_page`); and the control
-/// popup's on/off, in control-popup.txt beside it (`settings::control_popup`).
+/// popup's on/off, in control-popup.txt beside it (`settings::control_popup`); and the on-screen keyboard's (#992), in
+/// on-screen-keyboard.txt (`settings::on_screen_keyboard`), the profile's choice until one is kept.
 pub struct Start {
     folder: Option<PathBuf>,
     /// The choice, by `settings::StartPage`.
     at: crate::settings::StartPage,
     /// Whether the control popup shows (issue #513), off only when control-popup.txt says "off".
     popup: bool,
+    /// Whether the on-screen keyboard is offered, and the profile's choice when on-screen-keyboard.txt keeps none.
+    keys: bool,
+    keys_default: bool,
     failure: String,
 }
 
 impl Start {
-    pub fn new(folder: Option<PathBuf>) -> Start {
-        Start { folder, at: crate::settings::StartPage::Home, popup: true, failure: String::new() }
+    pub fn new(folder: Option<PathBuf>, keys_default: bool) -> Start {
+        Start { folder, at: crate::settings::StartPage::Home, popup: true, keys: keys_default, keys_default, failure: String::new() }
     }
 
     #[cfg(test)]
@@ -542,6 +546,16 @@ impl Start {
     fn popup_file(&self) -> Option<PathBuf> {
         self.folder.as_ref().map(|f| f.join("control-popup.txt"))
     }
+
+    fn keys_file(&self) -> Option<PathBuf> {
+        self.folder.as_ref().map(|f| f.join("on-screen-keyboard.txt"))
+    }
+
+    /// A switch turned over is stored whole at once, as the page writes start.txt.
+    fn keep(&mut self, file: Option<PathBuf>, on: bool) {
+        let saved = file.as_ref().is_some_and(|f| write_atomic(f, if on { "on\n" } else { "off\n" }).is_ok());
+        self.failure = if saved { String::new() } else { format!("Not saved: {} cannot be written.", file.map(|f| f.display().to_string()).unwrap_or_else(|| "the configuration folder".into())) };
+    }
 }
 
 impl Page for Start {
@@ -551,16 +565,21 @@ impl Page for Start {
         self.at = crate::settings::StartPage::parse(word.trim());
         let saved = self.popup_file().and_then(|f| std::fs::read_to_string(f).ok()).unwrap_or_default();
         self.popup = saved.trim() != "off";
+        self.keys = crate::settings::parse_switch(self.keys_file().and_then(|f| std::fs::read_to_string(f).ok()).as_deref(), self.keys_default);
     }
 
     fn rows(&self) -> Vec<SettingData> {
-        vec![choice("Opens to", self.at.name()), switch("Control popup", self.popup)]
+        vec![choice("Opens to", self.at.name()), switch("Control popup", self.popup), switch("On-screen keyboard", self.keys)]
     }
 
     fn info(&self, at: Option<usize>) -> Vec<InfoLine> {
         let mut lines = vec![head("Start")];
         lines.extend(said("What Oscairn opens to when it starts: Home, the Setlist, the Performance or the Library. The shell opens it after the splash."));
-        if at != Some(1) {
+        if at == Some(2) {
+            lines.push(head("On-screen keyboard"));
+            lines.extend(said("The keys icon on the top bar, which opens a playing keyboard on the screen. On by default where the device has no keys of its own."));
+            lines.push(line(&format!("Now {}", if self.keys { "on" } else { "off" })));
+        } else if at != Some(1) {
             if at.is_some() {
                 lines.push(head("Now"));
                 lines.push(line(&format!("Opens to {}", self.at.name())));
@@ -583,10 +602,13 @@ impl Page for Start {
             // The switch turns over at once, and is stored whole (control-popup.txt), as the Start page writes start.txt.
             1 => {
                 self.popup = !self.popup;
-                let text = if self.popup { "on\n" } else { "off\n" };
-                let saved = self.popup_file().is_some_and(|f| write_atomic(&f, text).is_ok());
-                self.failure = if saved { String::new() } else { format!("Not saved: {} cannot be written.", self.popup_file().map(|f| f.display().to_string()).unwrap_or_else(|| "the configuration folder".into())) };
+                self.keep(self.popup_file(), self.popup);
                 c.popup = Some(self.popup);
+            }
+            2 => {
+                self.keys = !self.keys;
+                self.keep(self.keys_file(), self.keys);
+                c.screen_keys = Some(self.keys);
             }
             _ => {}
         }

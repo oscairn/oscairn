@@ -34,6 +34,8 @@ export { Theme, ButtonStyle, EdgeStyle, DepthStyle, SliderStyle, TabStyle, TabPl
 export component Shell inherits Window {
     // A computer's window: its title and least size (windows.rs); a device's screen is its size, with neither set.
     in property <string> window-title: "Oscairn";
+    // The desktop's on-screen keyboard window (#992): this shell shows the playing keyboard alone, filling it.
+    in property <bool> piano-window;
     in property <length> least-width;
     in property <length> least-height;
     title: window-title;
@@ -347,10 +349,18 @@ export component Shell inherits Window {
             height: text-entry.inner-height;
         }
     }
-    if PianoState.open: Piano {
-        y: root.content-top;
-        width: parent.width;
-        height: parent.height - root.content-top;
+    // The playing keyboard as a drawer along the foot (#992), the screen above it still in view.
+    out property <length> piano-y: drawer.y;
+    out property <length> piano-h: drawer.height;
+    drawer := Rectangle {
+        visible: PianoState.open && !root.piano-window;
+        width: root.content-right;
+        height: min(root.content-bottom - root.content-top, 2 * Theme.margin + 3 * Theme.gap + 6 * 6px + 4 * Theme.touch); // the header, the bands, keys three touch targets tall
+        y: root.content-bottom - self.height;
+        if self.visible: Piano {
+            width: parent.width;
+            height: parent.height;
+        }
     }
     if MenuState.open: Menu {
         full: root.takes-screen(false);
@@ -400,6 +410,14 @@ export component Shell inherits Window {
     out property <length> popup-y: popup.y;
     out property <length> popup-w: popup.width;
     out property <length> popup-h: popup.height;
+    if root.piano-window: Rectangle {
+        background: Theme.background;
+        TouchArea { }
+        Piano {
+            width: parent.width;
+            height: parent.height;
+        }
+    }
     if root.engine != "": Section {
         x: Theme.margin;
         y: Theme.bar-height + Theme.gap;

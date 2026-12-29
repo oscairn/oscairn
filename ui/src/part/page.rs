@@ -40,11 +40,10 @@ const VELOCITY_LOW: u32 = 10;
 const VELOCITY_HIGH: u32 = 11;
 const TRANSPOSE: u32 = 12;
 const OCTAVE: u32 = 13;
-/// The actions: Load sound, Save as sound, Insert effects, Play on the screen keys, Remove part.
+/// The actions: Load sound, Save as sound, Insert effects, Remove part.
 const LOAD_SOUND: u32 = 14;
 const SAVE_SOUND: u32 = 15;
 const EFFECTS: u32 = 16;
-const SCREEN_KEYS: u32 = 17;
 const REMOVE: u32 = 18;
 const DEVICES: u32 = 20;
 const CHANNEL: u32 = 21;
@@ -78,8 +77,6 @@ const OWN_KEY: u32 = 93;
 const HAS_INSTRUMENT: u32 = 94;
 /// The part's own range shows: it has no zones, or it limits them.
 const OWN_RANGE: u32 = 95;
-/// The profile offers the on-screen playing keyboard, for a part that has notes to play.
-const KEYS_OFFERED: u32 = 96;
 
 /// What `parts.input`'s `receive` names, the pedals first, with the page's names (the pedals under a Pedals heading).
 const CLASSES: [(&str, &str); 10] = [
@@ -193,7 +190,7 @@ impl Screen {
         put(param(MUTE, "Mute", 0., 1., true), flag("mute") as u8 as f64, on_off());
         put(param(SOLO, "Solo", 0., 1., true), flag("solo") as u8 as f64, on_off());
         put(read_only(SOUND, "Sound"), 0., vec![self.sound_name()]);
-        for (id, name) in [(LOAD_SOUND, "Load sound…"), (SAVE_SOUND, "Save as sound…"), (EFFECTS, "Insert effects…"), (SCREEN_KEYS, "Play on the screen keys…")] {
+        for (id, name) in [(LOAD_SOUND, "Load sound…"), (SAVE_SOUND, "Save as sound…"), (EFFECTS, "Insert effects…")] {
             put(param(id, name, 0., 1., true), 0., vec![name.into(), name.into()]);
         }
         // Remove part waits for a second press: lit, and saying so, in between.
@@ -278,7 +275,7 @@ impl Screen {
             put(param(SEND + n, &name, 0., 1., false), fraction(level, 1.) as f64, vec![super::db(level)]);
             put(read_only(SEND_SHOWN + n, &format!("Send {n} shown")), bus.is_some() as u8 as f64, vec![]);
         }
-        for (id, name, on) in [(TAKES_NOTES, "Takes notes", notes), (NOT_BUS, "Not a bus", not_bus), (HAS_INPUT, "Has key input", !self.input_wires().is_empty()), (OWN_KEY, "Own key", self.part["key"].is_object()), (HAS_INSTRUMENT, "Has an instrument", self.instrument().is_some()), (OWN_RANGE, "Own range", notes && (zones.is_empty() || self.limited)), (KEYS_OFFERED, "Screen keys offered", self.keys && not_bus)] {
+        for (id, name, on) in [(TAKES_NOTES, "Takes notes", notes), (NOT_BUS, "Not a bus", not_bus), (HAS_INPUT, "Has key input", !self.input_wires().is_empty()), (OWN_KEY, "Own key", self.part["key"].is_object()), (HAS_INSTRUMENT, "Has an instrument", self.instrument().is_some()), (OWN_RANGE, "Own range", notes && (zones.is_empty() || self.limited))] {
             put(read_only(id, name), on as u8 as f64, vec![]);
         }
         (json!({"parameters": list}), values, texts)
@@ -295,7 +292,6 @@ impl Screen {
                 NAME if to == 1 => self.press(Item::Name),
                 LOAD_SOUND | SAVE_SOUND if to == 1 => Outcome::Sound, // the sound chooser, where saving is (sounds.rs)
                 EFFECTS if to == 1 => Outcome::Chain,                 // the chain screen: splits, presets, removing a plugin
-                SCREEN_KEYS if to == 1 => self.press(Item::Keyboard),
                 REMOVE => self.press(Item::Remove),
                 POWER if (to == 1) != self.plugin_on() => self.press(Item::PluginOn),
                 MUTE if (to == 1) != self.part["mute"].as_bool().unwrap_or(false) => self.press(Item::Mute),

@@ -24,10 +24,9 @@ pub fn part_graph() -> serde_json::Value {
     })
 }
 
-/// The settings of part `id` of `graph`, on a device that offers the on-screen playing keyboard.
+/// The settings of part `id` of `graph`.
 pub fn part_screen(graph: &serde_json::Value, id: u32) -> crate::part::Screen {
     let mut part = crate::part::Screen::default();
-    part.keys = true;
     part.graph(graph);
     part.open(id);
     part

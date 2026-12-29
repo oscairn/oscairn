@@ -796,7 +796,13 @@ fn install_synth(s: &mut Session, home: &TempHome, paths: [&str; 2], key: &str, 
 
 /// `install_synth`, its claim saying what may sound different (`changes`, empty for the same sound).
 #[allow(clippy::too_many_arguments)]
-fn install_synth_saying(s: &mut Session, home: &TempHome, [sign, fixture]: [&str; 2], key: &str, version: &str, claim: bool, trust: bool, changes: &str) {
+fn install_synth_saying(s: &mut Session, home: &TempHome, paths: [&str; 2], key: &str, version: &str, claim: bool, trust: bool, changes: &str) {
+    install_synth_from(s, home, paths, key, version, claim.then_some("1"), trust, changes);
+}
+
+/// `install_synth_saying`, its claim to open state from version `floor` on.
+#[allow(clippy::too_many_arguments)]
+fn install_synth_from(s: &mut Session, home: &TempHome, [sign, fixture]: [&str; 2], key: &str, version: &str, floor: Option<&str>, trust: bool, changes: &str) {
     static N: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
     let folder = home.path.join(format!("build-{version}-{}", N.fetch_add(1, std::sync::atomic::Ordering::SeqCst)));
     std::fs::create_dir_all(&folder).unwrap();
@@ -806,8 +812,8 @@ fn install_synth_saying(s: &mut Session, home: &TempHome, [sign, fixture]: [&str
     run_sign(sign, &["build".into(), key_file.clone(), "clap".into(), SYNTH.into(), version.into(), platform(), build_file.clone()]).unwrap();
     let mut args: Vec<String> = ["plugin-package", "--license", "MIT", "--key"].map(String::from).into();
     args.push(key_file);
-    if claim {
-        args.extend(["--opens-state-from".into(), SYNTH.into(), "1".into()]);
+    if let Some(floor) = floor {
+        args.extend(["--opens-state-from".into(), SYNTH.into(), floor.into()]);
     }
     if !changes.is_empty() {
         args.extend(["--sound-changes".into(), SYNTH.into(), changes.into()]);
@@ -826,7 +832,12 @@ fn install_synth_saying(s: &mut Session, home: &TempHome, [sign, fixture]: [&str
 
 /// A part playing version 1 at gain .8, saved as a Performance of the library.
 fn save_synth(s: &mut Session, name: &str) -> String {
-    let build = std::path::PathBuf::from(std::env::var_os("OSCAIRN_DATA_HOME").unwrap()).join("Plugins/clap").join(plugin_folder_name(SYNTH, "1")).join(platform()).join("Synth.clap");
+    save_synth_at(s, name, "1")
+}
+
+/// `save_synth` at the installed `version`.
+fn save_synth_at(s: &mut Session, name: &str, version: &str) -> String {
+    let build = stored_build(version);
     let mut t = Session::new(48_000.0, 128).unwrap();
     let node = t.add("synth", build.to_str().unwrap(), SYNTH).unwrap();
     let part = t.add_part(name, PartInput::default(), None).unwrap();
@@ -1934,4 +1945,85 @@ fn an_upgrade_is_refused_whole_for_what_it_cannot_do() {
     std::fs::write(&file, hostile).unwrap();
     let path = file.parent().unwrap().to_owned();
     assert!(s.load_performance(path.to_str().unwrap(), true).unwrap_err().contains("unknown or duplicate field"));
+}
+
+// ---- #988: a newer version of the same major plays a sound whose version is not here
+
+/// A Performance and a Sound saved with the synth at `from`, then `to` installed with no claim (or with a claim to open
+/// state from `floor` on, `changes` what it says sounds different, its key not trusted) and `from` removed.
+fn saved_at_then(tag: &str, from: &str, to: &str, floor: Option<&str>, changes: &str) -> Option<(TempHome, Session, String, String)> {
+    let [v1, _, sign, worker] = real()?;
+    let at = |version: &str| {
+        let build = Path::new(&v1).with_file_name(format!("kick-clap-fixture-at-{version}.clap"));
+        build.exists().then(|| build.to_string_lossy().into_owned())
+    };
+    let (Some(old), Some(new)) = (at(from), at(to)) else {
+        eprintln!("kick-clap-fixture-at-{from} or -{to} not beside the v1 fixture: skipped");
+        return None;
+    };
+    let home = TempHome::new(tag);
+    make_key(&home.path.join("author.key")).unwrap();
+    let mut s = Session::new(48_000.0, 128).unwrap();
+    s.set_version_worker(worker);
+    install_synth(&mut s, &home, [&sign, &old], "author.key", from, false, false);
+    let lead = save_synth_at(&mut s, "Lead", from);
+    let mut t = Session::new(48_000.0, 128).unwrap();
+    let node = t.add("synth", stored_build(from).to_str().unwrap(), SYNTH).unwrap();
+    let part = t.add_part("Pad", PartInput::default(), None).unwrap();
+    t.insert_into_part(part, 0, node, ChainPlace::default()).unwrap();
+    t.commit().unwrap();
+    let sound = t.save_part_as_sound(part, "Pad Sound", true).unwrap().id;
+    drop(t);
+    s.library_rescan().unwrap();
+    install_synth_from(&mut s, &home, [&sign, &new], "author.key", to, floor, false, changes);
+    let path = item_path(&mut s, &lead);
+    s.load_performance(path.to_str().unwrap(), true).unwrap();
+    assert_eq!(plays(&s).0, from, "the version it names plays while it is here");
+    open_nothing(&mut s);
+    s.remove_plugin("clap", SYNTH, from, "").unwrap();
+    assert!(!stored_build(from).exists());
+    Some((home, s, lead, sound))
+}
+
+#[test]
+fn a_newer_version_of_the_same_major_plays_a_sound_whose_version_is_not_here() {
+    for (from, to) in [("0.1.5", "0.1.6"), ("0.1.5", "0.2.0"), ("1.0.0", "1.2.0")] {
+        let Some((_home, mut s, lead, sound)) = saved_at_then(&format!("line-{to}"), from, to, None, "") else { return };
+        let path = item_path(&mut s, &lead);
+        let before = tree(&path);
+        s.load_performance(path.to_str().unwrap(), true).unwrap();
+        let (version, silent, gain) = plays(&s);
+        assert!(version == to && silent.is_empty() && (gain - 0.8).abs() < 1e-9, "{from} -> {to}: plays with its state: {version} {silent} {gain}");
+        assert_eq!(tree(&path), before, "opening changes no file");
+        assert!(s.session_status().notices.is_empty(), "nothing is said: {:?}", s.session_status().notices);
+        assert!(!missing(&mut s, &lead), "{from} -> {to}: the library does not list it as missing its plugin");
+        let r = report(&mut s, "{}");
+        let g = &list_of(&r, "plugins")[0];
+        assert_eq!((str_of(g.member("status")), str_of(g.member("automatic"))), ("upgradeable", to));
+        open_nothing(&mut s);
+        let part = s.add_part("Part", PartInput::default(), None).unwrap();
+        s.commit().unwrap();
+        s.load_sound(part, &sound).unwrap();
+        assert!(plays(&s).0 == to && plays(&s).1.is_empty(), "{from} -> {to}: a Sound: {:?}", plays(&s));
+    }
+}
+
+#[test]
+fn an_older_or_breaking_or_declined_version_does_not_play_a_sound_whose_version_is_not_here() {
+    let cases = [
+        ("older", "0.1.5", "0.1.4", None, ""),
+        ("major", "1.0.0", "2.0.0", None, ""),
+        ("floor", "1.0.0", "1.2.0", Some("1.1"), ""),     // its publisher says it opens state from 1.1 on
+        ("changes", "1.0.0", "1.2.0", Some("1"), LOUDER), // its publisher says it may sound different
+    ];
+    for (tag, from, to, floor, changes) in cases {
+        let Some((_home, mut s, lead, _)) = saved_at_then(&format!("line-not-{tag}"), from, to, floor, changes) else { return };
+        let path = item_path(&mut s, &lead);
+        s.load_performance(path.to_str().unwrap(), true).unwrap();
+        let (version, silent, _) = plays(&s);
+        assert!(version == from && silent.contains(&format!(" {from} is not here (")), "{tag}: it stands in, silent, as {from}: {version} {silent}");
+        assert!(missing(&mut s, &lead), "{tag}: the library lists it as missing its plugin");
+        let r = report(&mut s, "{}");
+        assert!(matches!(list_of(&r, "plugins")[0].member("automatic"), Some(Value::Null)), "{tag}: nothing plays it on its own");
+    }
 }

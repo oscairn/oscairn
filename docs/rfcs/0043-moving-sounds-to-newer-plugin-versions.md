@@ -266,9 +266,13 @@ another version without an action, and no per-device choice over locked items. N
 with silence and no way on, and no sound changes on stage without being asked for:
 
 - **The same sound plays on its own.** A node whose version is not installed is played by the
-  newest installed version that claims to open its state and has no `soundChanges`. The document
-  is not touched; saving it writes the version that played. Where the newer version does not open
-  the state after all, or its ports differ, the document opens as written, with a stand-in.
+  newest installed version that claims to open its state and has no `soundChanges`, or, since
+  #988, the newest installed version of the same major version that is not older (`0.1.5` plays
+  at `0.1.6` or `0.2.0`, `1.0.0` at `1.2.0`, never at `2.0.0` or `0.1.4`), both dotted numbers,
+  unless that version's own `opensStateFrom` is newer than the saved one or it names
+  `soundChanges`. The document is not touched; saving it writes the version that played. Where the
+  newer version does not open the state after all, or its ports differ, the document opens as
+  written, with a stand-in.
 - **A sound that may change waits.** With `soundChanges`, the node is a stand-in, and the Parts
   view offers both ways on: **Use 0.4.6**, which says what changes first, and **Install 0.4.5**.
 - **All of them at once.** Settings' **Plugins** page groups the sounds by the version they were
@@ -617,7 +621,8 @@ All before the first public release, so they break freely (the
 - **Moving on its own,** on install, on update or on open, at any level, even with a checked claim
   (the owner's rule; RFC 0031 [ruled out](0031-package-repository-and-distribution.md#ruled-out)).
   Still so for what is saved. Since #893 a version that is not here is played by a newer one that
-  claims the same sound, the item left as it is ([above](#when-the-version-is-not-here)).
+  claims the same sound, and since #988 by a newer one of the same major version, the item left as
+  it is ([above](#when-the-version-is-not-here)).
 - **Converting state between versions in Oscairn.** The plugin reads its own older state or it
   does not; Oscairn does not translate it ([RFC 0006](0006-packages-and-portability.md#state-portability-and-format-migration)).
 - **Picking a version by name or by "newest".** A move names the exact target, installed.

@@ -587,3 +587,66 @@ fn the_install_choices_fit_with_their_buttons_pinned() {
     assert!(!pre.get_open());
     assert_eq!(s.e.called("library.install"), [json!({"file": file, "asLibrary": false, "items": [], "acceptUnsignedCode": false})]);
 }
+
+/// The install choices of an archive of plugins built `n` times without a signature, open over the Library.
+fn choices_open_with_unsigned(name: &str, n: usize) -> Shelf {
+    let dir = super::library_install::folder(name);
+    std::fs::write(dir.join("synth.olib"), b"x").unwrap();
+    let code: Vec<serde_json::Value> = (0..n).map(|i| json!({"kind": "clap", "name": format!("Fuzz {i}"), "version": "1.2", "platform": "linux-arm64", "status": "unsigned", "key": "", "keyName": "", "publicKey": ""})).collect();
+    let mut s = Shelf::new(name);
+    let ui = s.ui();
+    shell::library_files_dir(dir.clone());
+    s.e.archives = vec![(dir.join("synth.olib").display().to_string(), json!({"id": "synth", "name": "Friend Pack", "kind": "library",
+        "items": [{"kind": "sound", "id": "x1", "name": "Warm Bass"}], "code": code,
+        "signer": {"kind": "archive", "status": "trusted", "key": "0123456789abcdef", "keyName": "Quill"}, "license": "CC0", "source": null}))];
+    shell::goto(shell::Screen::Library);
+    s.serve();
+    super::library_shots::bar_do(&mut s, "Install");
+    ui.global::<crate::MenuState>().invoke_tapped(1); // File
+    s.serve();
+    let at = labels(&ui).iter().position(|l| l == "synth.olib").expect("the file is listed");
+    ui.global::<PartState>().invoke_tapped(at as i32);
+    s.serve();
+    assert!(ui.global::<crate::PreinstallState>().get_open(), "the choices are open");
+    s
+}
+
+// #990: however many plugins are warned about, Cancel and Install stay inside the panel on a small screen; past two the
+// warning says how many more and the details name every one.
+#[test]
+fn many_unsigned_plugins_leave_the_buttons_in_view() {
+    fit_to_window();
+    let mut s = choices_open_with_unsigned("preinstall-unsigned", 25);
+    let ui = s.ui();
+    let warnings: Vec<String> = ui.global::<crate::PreinstallState>().get_warnings().iter().map(|l| l.text.to_string()).collect();
+    assert_eq!(warnings.last().map(String::as_str), Some("+23 more, listed below"), "{warnings:?}");
+    assert!(super::library::preinstall_text(&ui).contains("Fuzz 24 1.2 (linux-arm64)"), "the details name the last one");
+    s.f.screen.resize(800, 480);
+    s.f.screen.frame();
+    s.f.screen.frame();
+    let (y, panel, foot) = (ui.get_preinstall_panel_y(), ui.get_preinstall_panel_h(), ui.get_preinstall_footer_y());
+    let touch = ui.global::<crate::Theme>().get_touch();
+    assert!(y >= 0.0 && y + panel <= 480.5, "the panel {y}+{panel}");
+    assert!(foot > y && foot + touch <= y + panel + 0.5, "Cancel and Install {foot} inside the panel {y}+{panel}");
+    let (body, row) = (ui.get_preinstall_body_view_h(), ui.get_preinstall_row_h());
+    assert!(body >= 3.0 * row, "the warnings leave the list room: {body} for rows of {row}");
+}
+
+// #990: the choices go with the screen that held them: left for another screen, or the engine lost, they are not left
+// open over what shows next, and the Library opened again starts without them.
+#[test]
+fn the_install_choices_close_when_the_library_is_left_or_the_engine_lost() {
+    let mut s = choices_open_with_unsigned("preinstall-left", 1);
+    let ui = s.ui();
+    let pre = ui.global::<crate::PreinstallState>();
+    shell::goto(shell::Screen::Play);
+    s.serve();
+    assert!(!pre.get_open(), "left for Play");
+    shell::goto(shell::Screen::Library);
+    s.serve();
+    assert!(!pre.get_open(), "the Library opened again starts without them");
+    drop(s);
+    let s = choices_open_with_unsigned("preinstall-lost", 1);
+    shell::dispatch(Event::Lost("closed".into()));
+    assert!(!s.ui().global::<crate::PreinstallState>().get_open(), "the engine lost");
+}

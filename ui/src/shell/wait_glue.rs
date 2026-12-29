@@ -116,6 +116,9 @@ impl App {
         self.wait.busy = None;
         self.wait.loading = None;
         self.launcher_engine(lost.is_none());
+        if lost.is_some() {
+            self.library.drop_preinstall();
+        }
         self.wait.lost = lost;
         self.refresh_wait();
     }

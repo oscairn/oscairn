@@ -636,6 +636,7 @@ impl Screen {
     /// The screen opens: what it lists, which libraries are installed, what is installing.
     pub fn open(&mut self) {
         self.mode = Mode::List;
+        self.preinstall = None;
         self.stack.clear();
         self.tab_at = None;
         self.side_focus = false;
@@ -756,6 +757,7 @@ impl Screen {
 
     pub fn hidden(&mut self) {
         self.active = false;
+        self.drop_preinstall();
         self.b.hidden();
         self.tab_at = None;
         self.side_focus = false;
@@ -1217,6 +1219,12 @@ impl Screen {
         });
         state.set_first(i.first as i32);
         state.set_open(true);
+    }
+
+    /// The choices before an archive installs put away unanswered: the screen left or the engine lost (#990).
+    pub fn drop_preinstall(&mut self) {
+        self.preinstall = None;
+        self.show_preinstall();
     }
 
     /// The choices before an archive installs, while they are asked (#990).

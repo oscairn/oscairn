@@ -778,7 +778,7 @@ pub fn start(id: usize, ui: &Shell, socket: PathBuf, profile: &Profile, post: im
     ui.global::<crate::SettingsState>().on_show_page(move |i| with_app(id, |a| a.on_settings(|s| s.tap_page(i.max(0) as usize))));
     ui.global::<crate::InstallState>().on_cancel(move || with_app(id, |a| a.on_library(|l| l.cancel_install())));
     let pre = ui.global::<crate::PreinstallState>();
-    let tap = move |what: library::PreinstallTap| with_app(id, |a| a.library_act(|l| l.preinstall_tap(what)));
+    let tap = move |what: library::PreinstallTap| with_app(id, |a| if !a.touch_locked() { a.library_act(|l| l.preinstall_tap(what)) });
     pre.on_destination_chosen(move |own| tap(library::PreinstallTap::Own(own)));
     pre.on_row_tapped(move |k| tap(library::PreinstallTap::Row(k.max(0) as usize)));
     pre.on_cancel(move || tap(library::PreinstallTap::Cancel));

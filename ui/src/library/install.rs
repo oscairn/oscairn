@@ -133,6 +133,9 @@ impl Need {
 /// The most packages pinned under the list (#990).
 pub const PINNED: usize = 3;
 
+/// The plugins named in each warning kept in view above the list; the details name every one.
+const WARNED: usize = 2;
+
 /// The destination toggle's words (#990).
 pub const OWN: &str = "Import to My Library (editable)";
 pub const LOCKED: &str = "Install as Locked Pack";
@@ -377,7 +380,7 @@ impl Install {
                     at
                 }
             }
-            Action::Arrow { dy, .. } => {
+            Action::Arrow { dy, .. } if dy != 0 => {
                 let mut to = at + i64::from(dy.signum());
                 while pair(to) != 0 && pair(to) == pair(at) {
                     to += i64::from(dy.signum());
@@ -388,6 +391,7 @@ impl Install {
                 }
                 to
             }
+            Action::Arrow { .. } => at,
             Action::Page(by) => at + i64::from(by) * per_view.max(1) as i64,
             Action::End(by) => {
                 if by < 0 {
@@ -512,8 +516,11 @@ impl Install {
                 unknown.push(format!("{what}{}", if c.status == "unsigned" { ", unsigned".to_string() } else { format!(", signed by unknown key {}", c.key) }));
             }
         }
-        // Each plugin a bullet; the modal wraps them.
-        let bullets = |list: Vec<String>| list.into_iter().map(|u| warn(format!("• {u}")));
+        // Each plugin a bullet, the modal wraps them; past two the rest are named in the details, so the foot stays in view.
+        let bullets = |list: Vec<String>| {
+            let more = list.len().saturating_sub(WARNED);
+            list.into_iter().take(WARNED).map(|u| warn(format!("• {u}"))).chain((more > 0).then(|| warn(format!("+{more} more, listed below"))))
+        };
         if !unknown.is_empty() {
             lines.push(warn("These plugins run code from an unknown source:".into()));
             lines.extend(bullets(unknown));
@@ -1124,6 +1131,11 @@ mod tests {
         assert_eq!((i.focused(), i.first), (Some(Choice::Install), 5), "the right knob scrolls the body, the cursor stays");
         assert_eq!(i.act(Action::Cancel(None), 3, 9), Some(Choice::Cancel), "Back cancels");
         assert_eq!(i.act(Action::Confirm(None), 3, 9), Some(Choice::Install));
+        // An arrow that goes nowhere (a key or a pad that reports no direction) leaves the cursor on the foot, and returns.
+        i.act(Action::End(1), 3, 9);
+        let at = i.focused();
+        assert_eq!(i.act(arrow(0, 0), 3, 9), None);
+        assert_eq!(i.focused(), at, "no direction, no move");
     }
 
     // #990: what it brings and what it needs, each with its pill, and the foot's note.

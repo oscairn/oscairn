@@ -306,8 +306,10 @@ export component PreinstallModal inherits Rectangle {
         root.scroll();
     }
     background: Theme.scrim;
-    // Blocking: a tap outside the panel reaches nothing under it.
-    TouchArea { }
+    // Blocking: a tap or a scroll outside the panel reaches nothing under it.
+    TouchArea {
+        scroll-event(e) => { accept }
+    }
     panel := Rectangle {
         x: (root.width - self.width) / 2;
         y: (root.height - self.height) / 2;
@@ -370,11 +372,20 @@ export component PreinstallModal inherits Rectangle {
                     wrap: word-wrap;
                 }
             }
-            for line in PreinstallState.warnings: Text {
-                text: line.text;
-                color: Theme.danger;
-                font-size: Theme.small;
-                wrap: word-wrap;
+            // Bounded, so Cancel and Install stay in view however many plugins are warned about.
+            if PreinstallState.warnings.length > 0: warn-box := Flickable {
+                max-height: 4 * root.line-h;
+                preferred-height: warned.preferred-height;
+                vertical-stretch: 0;
+                warned := VerticalLayout {
+                    width: warn-box.width;
+                    for line in PreinstallState.warnings: Text {
+                        text: line.text;
+                        color: Theme.danger;
+                        font-size: Theme.small;
+                        wrap: word-wrap;
+                    }
+                }
             }
             body := Flickable {
                 min-height: root.head-h + root.row-h;

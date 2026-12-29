@@ -485,3 +485,52 @@ fn the_install_prompt_draws_a_hostile_name_flattened_with_everything_in_view() {
     assert!(s.pixels.iter().any(|p| p.r.abs_diff(d.red()) < 8 && p.g.abs_diff(d.green()) < 8 && p.b.abs_diff(d.blue()) < 8), "the unknown-publisher mark is drawn");
     png(&s, "apps-prompt-hostile-name-fantom");
 }
+
+/// The install modal (#986) with `n` steps, the third under way.
+fn install_modal(ui: &crate::Shell, n: usize) {
+    let state = ui.global::<crate::InstallState>();
+    let step = |i: usize| {
+        let (kind, label) = match i {
+            0 => ("plan", "Dependency plan"),
+            i if i + 1 == n => ("import", "264 Performances & 368 Sounds"),
+            _ => ("package", "A package with a long name that is cut"),
+        };
+        let state = if i < 2 { "done" } else if i == 2 { "active" } else { "pending" };
+        crate::InstallStep { kind: kind.into(), label: label.into(), detail: "1.0.0".into(), size: if i == 2 { "24.8 MB / 42.6 MB" } else { "42.6 MB" }.into(), state: state.into() }
+    };
+    let segments: Vec<crate::InstallSegment> = (0..n).map(|i| crate::InstallSegment { state: step(i).state, fill: if i == 2 { 0.58 } else { 1.0 } }).collect();
+    state.set_title("Installing a-factory-library-with-a-long-file-name.olib".into());
+    state.set_percent(41);
+    state.set_step_kind("package".into());
+    state.set_step_line(format!("Step 3 of {n} · A package with a long name that is cut").into());
+    state.set_bytes("24.8 MB / 42.6 MB".into());
+    state.set_steps(slint::ModelRc::new(slint::VecModel::from((0..n).map(step).collect::<Vec<_>>())));
+    state.set_segments(slint::ModelRc::new(slint::VecModel::from(segments)));
+    state.set_first(1);
+    state.set_open(true);
+}
+
+// #986: the install modal fits the small window and the FANTOM's at its scale, however many steps: the panel inside the
+// window, its steps scrolled in what height is left, nothing reaching an edge, Cancel under the cursor in the light theme.
+#[test]
+fn the_install_modal_fits_the_small_window_and_the_fantoms() {
+    for (w, h, scale, name) in [(800, 480, 1.0, "install-800x480"), (1280, 720, 1.55, "install-1280x720@1.55"), (1920, 1080, 1.0, "install-1920x1080")] {
+        for n in [3, 14] {
+            let mut s = Screen::sized(w, h);
+            light(&mut s);
+            let ui = s.ui.clone_strong();
+            s.set_scale(scale);
+            install_modal(&ui, n);
+            s.frame();
+            s.frame();
+            let (y, panel) = (ui.get_install_panel_y(), ui.get_install_panel_h());
+            let tall = h as f32 / scale;
+            assert!(y >= 0.0 && y + panel <= tall + 0.5, "{name}, {n} steps: the panel {y}+{panel} of {tall}");
+            holds_overlay(&s, &format!("{name}-{n}"));
+            png(&s, &format!("{name}-{n}"));
+            s.set_scale(1.0);
+            ui.global::<crate::InstallState>().set_open(false);
+            theme::apply(&ui, &theme::chosen(&theme::Places::default(), "", ""));
+        }
+    }
+}

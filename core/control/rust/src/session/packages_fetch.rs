@@ -28,6 +28,16 @@ pub(super) struct Download {
     pub cancel: std::sync::Arc<AtomicBool>,
     pub here: AtomicU64,
     pub total: AtomicU64,
+    /// An install's steps (#986), written by its job's thread and read by `packages.job`; never by the audio thread.
+    pub plan: Mutex<Plan>,
+}
+
+/// What an install job shows of itself (#986): its title, its steps, and `here` when the active step began.
+#[derive(Default)]
+pub(super) struct Plan {
+    pub title: String,
+    pub steps: Vec<super::packages_install::PackageJobStep>,
+    pub base: u64,
 }
 
 /// `blobs` (each SHA-256 once) into `cache`, each whole and checked as `<sha256>`; up to `Source::at_once` at a time,

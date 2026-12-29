@@ -71,15 +71,18 @@ impl Screen {
     /// An answer. True when the Performance changed under the screen.
     pub(super) fn job_reply(&mut self, mut job: Job, mut result: Result<Value, Error>) -> bool {
         if let Kind::InstallPoll(n) = job.kind {
-            self.installing = None;
             let busy = result.as_ref().is_err_and(|e| e.code == BUSY);
             if busy || result.as_ref().is_ok_and(|state| state["state"] == "running") {
                 if let Ok(state) = &result {
+                    self.installing = None;
                     self.progress("what it needs", n, state);
                 }
                 self.poll_install(job, n);
                 return false;
             }
+            // Ended: the modal closes, and what it came to is said.
+            self.installing = None;
+            self.install_progress = None;
             result = result.and_then(|state| job_ended(&state));
             if result.as_ref().is_err_and(|e| e.data["reason"] == "canceled") {
                 self.say(catalog_flow::CANCELED);

@@ -330,6 +330,40 @@ fn a_package_is_chosen_installed_and_canceled_by_the_dial() {
     assert_eq!(s.e.called("packages.cancel").len(), 1);
     assert_eq!(footer(&ui).0, "Canceled. Nothing was installed.");
     assert!(bar().iter().all(|a| a.0 != "Cancel install"), "gone with the install: {:?}", bar());
+
+    // #986: an engine that says the install's steps has them shown over everything, the dial scrolling them and its
+    // press the modal's Cancel; nothing under it is reached meanwhile, and the modal goes with the install.
+    let modal = || ui.global::<crate::InstallState>();
+    let mb = 1u64 << 20;
+    let package = |label: &str, state: &str, done: u64| json!({"kind": "package", "id": label, "label": label, "version": "1.0.0", "detail": "", "totalBytes": 40 * mb, "doneBytes": done, "state": state});
+    s.e.steps = Some(json!({"title": "Pipe Organ", "percent": 41, "currentStep": 3, "totalSteps": 5, "audioPaused": true, "steps": [
+        {"kind": "plan", "id": "", "label": "Dependency plan", "version": "", "detail": "3 packages", "totalBytes": 0, "doneBytes": 0, "state": "done"},
+        package("Tonewheels", "done", 40 * mb), package("Pipe Organ", "active", 10 * mb), package("Leslie", "pending", 0),
+        {"kind": "import", "id": "", "label": "Library contents", "version": "", "detail": "", "totalBytes": mb, "doneBytes": 0, "state": "pending"},
+    ]}));
+    s.e.job_polls = 0; // the listing at once
+    bar_press("Install...");
+    press();
+    s.serve();
+    row_press("Pipe Organ  1.0.0");
+    s.serve();
+    s.e.job_polls = 1000; // the install's, not the listing's
+    row_press("Install");
+    s.serve_until(|_| modal().get_open());
+    assert_eq!((modal().get_title().to_string(), modal().get_percent()), ("Installing Pipe Organ".to_string(), 41));
+    assert_eq!((modal().get_step_line().to_string(), modal().get_bytes().to_string()), ("Step 3 of 5 · Pipe Organ".to_string(), "10.0 MB / 40.0 MB".to_string()));
+    assert_eq!((modal().get_step_kind().to_string(), modal().get_steps().row_count(), modal().get_segments().row_count()), ("package".to_string(), 5, 5));
+    assert_eq!(modal().get_first(), 1, "the active step in view, one before it");
+    let (under, under_rows) = (title(&ui), labels(&ui));
+    step(1);
+    assert_eq!(modal().get_first(), 2, "the dial scrolls the steps");
+    step(-9);
+    assert_eq!(modal().get_first(), 0);
+    assert!(s.e.called("packages.cancel").len() == 1 && title(&ui) == under && labels(&ui) == under_rows, "a move reaches nothing under it");
+    press();
+    s.serve_until(|_| !modal().get_open());
+    assert_eq!(s.e.called("packages.cancel").len(), 2, "the press is the modal's Cancel");
+    assert_eq!(footer(&ui).0, "Canceled. Nothing was installed.");
 }
 
 // The options of a Performance and of a tag that are not the first, with only what the FANTOM's panel can send (#856).

@@ -125,6 +125,8 @@ pub struct Library {
     pub job_polls: u32,
     /// The bytes downloaded and in all that an install says while it runs, and the jobs canceled.
     pub progress: Option<(u64, u64)>,
+    /// What a running install's `packages.job` says of its steps (#986): `title`, `steps`, `currentStep`, `percent`.
+    pub steps: Option<Value>,
     pub canceled: Vec<u64>,
     /// The jobs started: what each is, and how many questions it has had.
     jobs: Vec<(Value, u32)>,
@@ -165,6 +167,7 @@ impl Library {
             compat: None,
             job_polls: 1,
             progress: None,
+            steps: None,
             canceled: vec![],
             jobs: vec![],
             installed_packages: vec![],
@@ -455,6 +458,11 @@ impl Library {
                 if asked <= self.job_polls {
                     if let (Some((here, total)), true) = (self.progress, what["method"] != "packages.list") {
                         doc["progress"] = json!({"downloaded": here, "total": total});
+                    }
+                    if let (Some(Value::Object(steps)), true) = (&self.steps, what["method"] != "packages.list") {
+                        for (k, v) in steps {
+                            doc[k.as_str()] = v.clone();
+                        }
                     }
                     return Ok(doc);
                 }

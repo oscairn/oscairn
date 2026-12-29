@@ -10,7 +10,7 @@
 use super::assets::{library_name, register_library};
 use super::install_undo::{recover_installs, InstallUndo};
 use super::export::{assets_of, content_ref, resolve_asset, with_build_names};
-use super::packages_fetch::{fetch_all, reuse, Download, CANCELED};
+use super::packages_fetch::{fetch_all, reuse, Download, Plan, CANCELED};
 use super::packages_choose;
 use super::packages_read::{
     app_folder, app_record, app_versions, asset_installed_libraries, asset_library_root, asset_library_version, bad, make_tree_writable, open_library, present,
@@ -182,6 +182,228 @@ pub struct PackageJob {
     pub progress: Option<(u64, u64)>,
     /// What `packages.lookup` found, for its jobs only.
     pub lookup: Option<super::Lookup>,
+    /// An install's steps (#986), none for a listing or a lookup: its dependency plan, each package it fetches, and an
+    /// archive's import last.
+    pub steps: Vec<PackageJobStep>,
+    /// The step under way, from 1 (the last when all are done), of `total_steps`.
+    pub current_step: u32,
+    pub total_steps: u32,
+    /// The whole install's share done, 0 to 100 (100 only once every step is done).
+    pub percent: u8,
+    /// What is installing: the archive's file name, or the package's name.
+    pub title: String,
+    /// The audio is paused while it runs.
+    pub audio_paused: bool,
+}
+
+/// One step of an install job (#986).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct PackageJobStep {
+    /// `plan` (what it needs found), `package` (one fetched) or `import` (an archive's own items going in).
+    pub kind: String,
+    /// The package's ID; empty for `plan` and `import`.
+    pub id: String,
+    pub label: String,
+    pub version: String,
+    /// The plan's count of packages.
+    pub detail: String,
+    /// Bytes to download (a package) or the archive's size (an import); 0 when not known.
+    pub total_bytes: u64,
+    pub done_bytes: u64,
+    /// `pending`, `active`, `done` or `failed`.
+    pub state: String,
+}
+
+impl PackageJobStep {
+    fn new(kind: &str, label: String) -> Self {
+        Self { kind: kind.to_owned(), label, state: "pending".to_owned(), ..Self::default() }
+    }
+
+    fn package(p: &repository::Package, v: &repository::Version) -> Self {
+        let label = if p.name.is_empty() { p.id.clone() } else { p.name.clone() };
+        Self { id: p.id.clone(), version: v.version.clone(), total_bytes: v.size, ..Self::new("package", label) }
+    }
+}
+
+fn lock_plan(d: &Download) -> std::sync::MutexGuard<'_, Plan> {
+    d.plan.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+/// An install job's first steps: the plan under way, and for an archive its import, waiting.
+fn plan_begins(d: &Download, title: String, import: Option<PackageJobStep>) {
+    let mut plan = lock_plan(d);
+    plan.title = title;
+    plan.steps = vec![PackageJobStep { state: "active".to_owned(), ..PackageJobStep::new("plan", "Dependency plan".to_owned()) }];
+    plan.steps.extend(import);
+}
+
+/// The plan is made: its packages go in after it, before an import.
+fn planned(d: &Download, packages: Vec<PackageJobStep>) {
+    let mut plan = lock_plan(d);
+    if let Some(first) = plan.steps.first_mut() {
+        first.state = "done".to_owned();
+    }
+    let at = plan.steps.len().min(1);
+    plan.steps.splice(at..at, packages);
+    count_packages(&mut plan.steps);
+}
+
+/// The plan's detail: how many packages come.
+fn count_packages(steps: &mut [PackageJobStep]) {
+    let n = steps.iter().filter(|s| s.kind == "package").count();
+    if let Some(first) = steps.first_mut().filter(|s| s.kind == "plan") {
+        first.detail = match n {
+            0 => "No extra packages".to_owned(),
+            1 => "1 package".to_owned(),
+            _ => format!("{n} packages"),
+        };
+    }
+}
+
+/// A package's fetch begins: its planned step, or one added after the last begun for a package a fetched manifest named
+/// that its index entry did not, so the steps stay in the order fetched.
+fn step_begins(d: &Download, p: &repository::Package, v: &repository::Version) {
+    let mut plan = lock_plan(d);
+    if plan.steps.is_empty() {
+        return; // not an install with a plan
+    }
+    let at = match plan.steps.iter().position(|s| s.kind == "package" && s.id == p.id && s.state == "pending") {
+        Some(at) => at,
+        None => {
+            let at = plan.steps.iter().rposition(|s| s.state != "pending").map_or(0, |i| i + 1);
+            plan.steps.insert(at, PackageJobStep::package(p, v));
+            count_packages(&mut plan.steps);
+            at
+        }
+    };
+    plan.base = d.here.load(Ordering::Relaxed);
+    if let Some(step) = plan.steps.get_mut(at) {
+        step.version.clone_from(&v.version);
+        step.state = "active".to_owned();
+    }
+}
+
+/// The active step ends: done with all its bytes, or failed with those it had.
+fn step_ends(d: &Download, ok: bool) {
+    let mut plan = lock_plan(d);
+    let got = d.here.load(Ordering::Relaxed).saturating_sub(plan.base);
+    if let Some(step) = plan.steps.iter_mut().find(|s| s.state == "active") {
+        if ok {
+            step.total_bytes = step.total_bytes.max(got);
+            step.done_bytes = step.total_bytes;
+            step.state = "done".to_owned();
+        } else {
+            step.done_bytes = got;
+            step.state = "failed".to_owned();
+        }
+    }
+}
+
+/// The fetching ends: a failure fails the step under way; else the packages planned that were not needed after all go.
+fn plan_ends(d: &Download, ok: bool) {
+    if !ok {
+        return step_ends(d, false);
+    }
+    let mut plan = lock_plan(d);
+    plan.steps.retain(|s| s.kind != "package" || s.state != "pending");
+    count_packages(&mut plan.steps);
+}
+
+/// The import of an archive ends.
+fn import_ends(d: &Download, ok: bool) {
+    let mut plan = lock_plan(d);
+    if let Some(step) = plan.steps.iter_mut().find(|s| s.kind == "import") {
+        step.state = if ok { "done" } else { "failed" }.to_owned();
+        if ok {
+            step.done_bytes = step.total_bytes;
+        }
+    }
+}
+
+/// The step under way, from 1: the first not done, else the last.
+fn current_step(steps: &[PackageJobStep]) -> u32 {
+    let at = steps.iter().position(|s| s.state != "done").map_or(steps.len(), |i| i + 1);
+    u32::try_from(at).unwrap_or(u32::MAX)
+}
+
+/// The share done, each step counting alike and the one under way by its bytes; 100 only when every step is done.
+fn percent_done(steps: &[PackageJobStep]) -> u8 {
+    if steps.is_empty() {
+        return 0;
+    }
+    if steps.iter().all(|s| s.state == "done") {
+        return 100;
+    }
+    let mut thousandths: u64 = 0;
+    for s in steps {
+        thousandths += match s.state.as_str() {
+            "done" => 1000,
+            "active" if s.total_bytes > 0 => s.done_bytes.min(s.total_bytes).saturating_mul(1000) / s.total_bytes,
+            _ => 0,
+        };
+    }
+    let share = thousandths / 10 / steps.len() as u64;
+    u8::try_from(share.min(99)).unwrap_or(99)
+}
+
+/// What `packages.job` shows of an install's plan: the steps, the active one's bytes so far, and where it is.
+fn show_plan(job: &mut PackageJob, d: &Download, paused: bool) {
+    let plan = lock_plan(d);
+    if plan.steps.is_empty() {
+        return;
+    }
+    let here = d.here.load(Ordering::Relaxed);
+    job.title.clone_from(&plan.title);
+    job.steps.clone_from(&plan.steps);
+    for s in job.steps.iter_mut().filter(|s| s.state == "active" && s.kind == "package") {
+        let got = here.saturating_sub(plan.base);
+        s.done_bytes = if s.total_bytes > 0 { got.min(s.total_bytes) } else { got };
+    }
+    job.total_steps = u32::try_from(job.steps.len()).unwrap_or(u32::MAX);
+    job.current_step = current_step(&job.steps);
+    job.percent = percent_done(&job.steps);
+    job.audio_paused = paused;
+}
+
+/// The packages `needs` come to by the index alone, each not here and not planned yet, after what needs it: the order
+/// they are fetched in (#986).
+fn plan_needs(
+    index: &Index,
+    lists: &Lists,
+    this_platform: &str,
+    have: &[InstalledPackage],
+    needs: &[(String, String)],
+    seen: &mut BTreeSet<String>,
+    out: &mut Vec<PackageJobStep>,
+) {
+    for (id, least) in needs {
+        if seen.len() > 64 || seen.contains(id) || have.iter().any(|h| satisfies(h, id, least, "")) {
+            continue;
+        }
+        let Some(p) = index.packages.iter().find(|p| &p.id == id) else { continue };
+        let Some(v) = newest_version(p, least, "", lists, this_platform) else { continue };
+        seen.insert(id.clone());
+        out.push(PackageJobStep::package(p, v));
+        plan_needs(index, lists, this_platform, have, &v.dependencies, seen, out);
+    }
+}
+
+/// An archive's import step: what it holds, by its Performances and Sounds, and the file's size.
+fn import_step(file: &str, manifest: &Manifest) -> PackageJobStep {
+    let label = import_label(manifest.parts.iter().flat_map(|q| &q.items).map(|i| i.kind.as_str()));
+    PackageJobStep { total_bytes: fs::metadata(file).map(|m| m.len()).unwrap_or(0), ..PackageJobStep::new("import", label) }
+}
+
+/// "264 Performances & 368 Sounds" of the kinds of an archive's items; "Library contents" when it has neither.
+fn import_label<'a>(kinds: impl Iterator<Item = &'a str> + Clone) -> String {
+    let count = |kind: &str| kinds.clone().filter(|k| *k == kind).count();
+    let say = |n: usize, one: &str, many: &str| format!("{n} {}", if n == 1 { one } else { many });
+    match (count("performance"), count("sound")) {
+        (0, 0) => "Library contents".to_owned(),
+        (p, 0) => say(p, "Performance", "Performances"),
+        (0, n) => say(n, "Sound", "Sounds"),
+        (p, n) => format!("{} & {}", say(p, "Performance", "Performances"), say(n, "Sound", "Sounds")),
+    }
 }
 
 /// Failure starting a package job (`packages.list`, and in slice 7b `packages.install` / `addPart`).
@@ -251,6 +473,8 @@ struct PackageWork {
     consent: BTreeMap<String, AppConsent>,
     replace: bool,
     thread: Option<JoinHandle<()>>,
+    /// An install holds the audio paused until it ends (#986).
+    pause: Option<super::InstallPause>,
 }
 
 impl Drop for PackageWork {
@@ -1725,7 +1949,10 @@ impl ResolveCtx<'_> {
         let into = staging_folder("install")?;
         self.staging_dirs.push(into.clone());
         let locked = if self.fetched.is_empty() { self.locked } else { &[] };
-        let got = restore4(self.from, p, v, &into, &picked, self.held, self.asset_versions, self.lists, self.download, locked)?;
+        step_begins(self.download, p, v);
+        let got = restore4(self.from, p, v, &into, &picked, self.held, self.asset_versions, self.lists, self.download, locked);
+        step_ends(self.download, got.is_ok());
+        let got = got?;
         if got.manifest_sha256 != v.manifest_sha256 || got.manifest.id != p.id || got.manifest.release != v.version {
             return Err(format!("refused: the package file for {} {} is not the release the index names", p.id, v.version));
         }
@@ -1900,29 +2127,42 @@ fn fetch_needs(n: &Needs, download: &Download) -> Result<(Vec<Staged4>, Vec<Stri
     let official_name = n.start.known.first().map(|r| r.name.as_str()).unwrap_or_default();
     let this_platform = platform();
     let mut types = known_types()?;
-    let mut planned = BTreeMap::new();
+    let mut planned_versions = BTreeMap::new();
     let mut out: Vec<Staged4> = Vec::new();
     let (mut unread, mut why) = (Vec::new(), BTreeMap::new());
     let mut wanted: Vec<&Dependency> = n.wanted.iter().collect();
+    let from_here = |r: &Repository, d: &Dependency| {
+        let named = packages::address_of(&d.repository);
+        named == r.address || !on.iter().any(|x| x.address == named)
+    };
+    // Every repository it may take one from is read first, so the whole plan is known before anything is fetched (#986).
+    let mut read_ones = Vec::new();
     for r in &on {
-        let from_here = |d: &Dependency| {
-            let named = packages::address_of(&d.repository);
-            named == r.address || !on.iter().any(|x| x.address == named)
-        };
-        if download.cancel.load(Ordering::Relaxed) || !wanted.iter().any(|d| from_here(d)) {
+        if download.cancel.load(Ordering::Relaxed) || !wanted.iter().any(|d| from_here(r, d)) {
             continue;
         }
         let keys = RootKeys { trusted: n.start.trusted.clone(), revoked: n.start.revoked.clone(), expected: vec![r.key.clone()] };
         let read = read_repository(&r.address, &download.cancel, &keys, &n.start.known, &mut Seen::default())
             .and_then(|(from, index)| if index.format == 2 { Ok((from, index)) } else { Err("its index is of an older format".to_owned()) })
             .and_then(|(from, index)| lists_of(&index, &r.name, official_name).map(|lists| (from, index, lists)));
-        let (mut from, index, lists) = match read {
-            Ok(x) => x,
-            Err(e) => {
-                unread.push(format!("{} could not be read: {e}", r.name));
-                continue;
-            }
-        };
+        match read {
+            Ok((from, index, lists)) => read_ones.push((*r, from, index, lists)),
+            Err(e) => unread.push(format!("{} could not be read: {e}", r.name)),
+        }
+    }
+    let mut steps = Vec::new();
+    let (mut seen, mut left) = (BTreeSet::from([n.archive.clone()]), wanted.clone());
+    for (r, _, index, lists) in &read_ones {
+        let (here, rest): (Vec<&Dependency>, Vec<&Dependency>) = left.into_iter().partition(|d| from_here(r, d) && index.packages.iter().any(|p| p.id == d.id));
+        left = rest;
+        let needs: Vec<(String, String)> = here.iter().map(|d| (d.id.clone(), d.version.clone())).collect();
+        plan_needs(index, lists, &this_platform, &n.have, &needs, &mut seen, &mut steps);
+    }
+    planned(download, steps);
+    for (r, mut from, index, lists) in read_ones {
+        if download.cancel.load(Ordering::Relaxed) || !wanted.iter().any(|d| from_here(r, d)) {
+            continue;
+        }
         let mut ctx = ResolveCtx {
             from: &mut *from,
             index: &index,
@@ -1938,10 +2178,10 @@ fn fetch_needs(n: &Needs, download: &Download) -> Result<(Vec<Staged4>, Vec<Stri
             staging_dirs: Vec::new(),
             order: Vec::new(),
             chain: vec![n.archive.clone()],
-            planned: std::mem::take(&mut planned),
+            planned: std::mem::take(&mut planned_versions),
         };
         wanted.retain(|d| {
-            if !from_here(d) {
+            if !from_here(r, d) {
                 return true;
             }
             let (before, mut declared) = (ctx.planned.clone(), types.clone());
@@ -1961,7 +2201,7 @@ fn fetch_needs(n: &Needs, download: &Download) -> Result<(Vec<Staged4>, Vec<Stri
                 }
             }
         });
-        planned = std::mem::take(&mut ctx.planned);
+        planned_versions = std::mem::take(&mut ctx.planned);
         ctx.staging_dirs.retain(|dir| !out.iter().any(|x| x.into == *dir));
         ctx.cleanup();
     }
@@ -3696,6 +3936,7 @@ impl Session {
             consent: BTreeMap::new(),
             replace: false,
             thread: Some(handle),
+            pause: None,
         });
         id
     }
@@ -3729,6 +3970,8 @@ impl Session {
         self.packages_install.package_jobs += 1;
         let id = self.packages_install.package_jobs;
         let download = Arc::new(Download { at_once: self.packages_install.downloads_at_once, ..Download::default() });
+        let title = Path::new(file).file_name().map_or_else(|| file.to_owned(), |n| n.to_string_lossy().into_owned());
+        plan_begins(&download, title, Some(import_step(file, &manifest)));
         let shared = Arc::new(Mutex::new(PackageWorkShared {
             job: PackageJob { id, state: "running".to_owned(), package: manifest.id, version: manifest.release, ..PackageJob::default() },
             unpacked: false,
@@ -3739,8 +3982,13 @@ impl Session {
         }));
         let (download_bg, shared_bg) = (Arc::clone(&download), Arc::clone(&shared));
         self.packages_install.package_work = None;
+        let pause_bg = super::InstallPause::new(Arc::clone(&self.shared));
         let handle = thread::spawn(move || {
-            let (parts, notes) = fetch_needs(&needs, &download_bg).unwrap_or_else(|e| (Vec::new(), vec![e]));
+            let _pause = pause_bg; // dropped as the thread ends, even by a panic
+            let fetched = fetch_needs(&needs, &download_bg);
+            let fetched_ok = fetched.is_ok();
+            let (parts, notes) = fetched.unwrap_or_else(|e| (Vec::new(), vec![e]));
+            plan_ends(&download_bg, fetched_ok && !download_bg.cancel.load(Ordering::Relaxed));
             archive.notes = notes;
             let mut guard = shared_bg.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             guard.parts = parts;
@@ -3751,7 +3999,8 @@ impl Session {
             }
         });
         let consent = self.packages_install.app_consent.clone();
-        self.packages_install.package_work = Some(PackageWork { id, download, install: true, shared, accept_unsigned, consent, replace: false, thread: Some(handle) });
+        let pause = Some(super::InstallPause::new(Arc::clone(&self.shared)));
+        self.packages_install.package_work = Some(PackageWork { id, download, install: true, shared, accept_unsigned, consent, replace: false, thread: Some(handle), pause });
         Ok(Some(id))
     }
 
@@ -3815,6 +4064,7 @@ impl Session {
         self.packages_install.package_jobs += 1;
         let job_id = self.packages_install.package_jobs;
         let download = Arc::new(Download { at_once: self.packages_install.downloads_at_once, ..Download::default() });
+        plan_begins(&download, id.to_owned(), None);
         let shared = Arc::new(Mutex::new(PackageWorkShared {
             job: PackageJob { id: job_id, state: "running".to_owned(), ..PackageJob::default() },
             unpacked: false,
@@ -3832,7 +4082,9 @@ impl Session {
         let shared_bg = Arc::clone(&shared);
 
         self.packages_install.package_work = None;
+        let pause_bg = super::InstallPause::new(Arc::clone(&self.shared));
         let handle = thread::spawn(move || {
+            let _pause = pause_bg; // dropped as the thread ends, even by a panic
             let mut root_key = String::new();
             let mut chosen = String::new();
             let mut models_for_in_repo = false;
@@ -3894,6 +4146,11 @@ impl Session {
                 if index.format != 2 {
                     return Err("not a usable Oscairn archive: format 3 archives are not supported".to_owned());
                 }
+                lock_plan(&download_bg).title = PackageJobStep::package(package, pick).label;
+                let mut steps = vec![PackageJobStep::package(package, pick)];
+                let mut seen = BTreeSet::from([id_owned.clone()]);
+                plan_needs(&index, &lists, &this_platform, &have, &pick.dependencies, &mut seen, &mut steps);
+                planned(&download_bg, steps);
                 let mut ctx = ResolveCtx {
                     from: &mut *from,
                     index: &index,
@@ -3933,6 +4190,7 @@ impl Session {
                 }
                 res
             })();
+            plan_ends(&download_bg, outcome.is_ok() && !download_bg.cancel.load(Ordering::Relaxed));
 
             let mut guard = shared_bg.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             guard.job.root_key = root_key;
@@ -3969,6 +4227,7 @@ impl Session {
             consent,
             replace,
             thread: Some(handle),
+            pause: Some(super::InstallPause::new(Arc::clone(&self.shared))),
         });
         Ok(job_id)
     }
@@ -4005,6 +4264,7 @@ impl Session {
             was
         };
         if unpacked {
+            let _pause = work.pause.take(); // the audio plays again when this ends, even by a panic
             if let Some(handle) = work.thread.take() {
                 let _ = handle.join();
             }
@@ -4017,6 +4277,7 @@ impl Session {
                 (std::mem::take(&mut guard.parts), guard.archive.take(), guard.job.name.clone(), guard.models_for_in_repo)
             };
             let mut done = PackageJob { state: "done".to_owned(), ..PackageJob::default() };
+            let mut failed_id = String::new();
             let record_err = |done: &mut PackageJob, err: InstallError| {
                 done.state = "failed".to_owned();
                 match err {
@@ -4030,8 +4291,12 @@ impl Session {
                     }
                 }
             };
+            let download = Arc::clone(&work.download);
             if let Some(archive) = archive {
-                match self.finish_archive(archive, parts, accept_unsigned, consent) {
+                lock_plan(&download).steps.iter_mut().filter(|s| s.kind == "import").for_each(|s| s.state = "active".to_owned());
+                let result = self.finish_archive(archive, parts, accept_unsigned, consent);
+                import_ends(&download, result.is_ok());
+                match result {
                     Ok(installed) => {
                         done.installed = installed;
                         clear_downloads();
@@ -4060,6 +4325,7 @@ impl Session {
                             false,
                         ) {
                             record_err(&mut done, err);
+                            failed_id.clone_from(&x.package.manifest.id);
                         }
                     }
                 }
@@ -4100,26 +4366,43 @@ impl Session {
                                     }
                                 }
                             }
-                            Err(err) => record_err(&mut done, err),
+                            Err(err) => {
+                                record_err(&mut done, err);
+                                failed_id.clone_from(&x.package.manifest.id);
+                            }
                         }
                     }
                     let _ = fs::remove_dir_all(&x.into);
                 }
                 if done.state == "done" {
                     clear_downloads();
+                } else {
+                    // The package that failed to go in is the step shown failed (else the last), not every step done.
+                    let mut plan = lock_plan(&download);
+                    let at = plan.steps.iter().position(|s| s.kind == "package" && s.id == failed_id).or_else(|| plan.steps.iter().rposition(|s| s.kind == "package"));
+                    if let Some(step) = at.and_then(|i| plan.steps.get_mut(i)) {
+                        step.state = "failed".to_owned();
+                    }
                 }
             }
-            let mut guard = shared.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-            guard.job.state = done.state;
-            guard.job.error = done.error;
-            guard.job.reason = done.reason;
-            guard.job.installed = done.installed;
-            return Ok(guard.job.clone());
+            let mut job = {
+                let mut guard = shared.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+                guard.job.state = done.state;
+                guard.job.error = done.error;
+                guard.job.reason = done.reason;
+                guard.job.installed = done.installed;
+                guard.job.clone()
+            };
+            show_plan(&mut job, &download, false);
+            return Ok(job);
         }
         let mut job = work.shared.lock().unwrap_or_else(std::sync::PoisonError::into_inner).job.clone();
         if work.install && job.state == "running" {
             job.progress = Some((work.download.here.load(Ordering::Relaxed), work.download.total.load(Ordering::Relaxed)));
+        } else {
+            work.pause = None; // ended: the audio plays again
         }
+        show_plan(&mut job, &work.download, work.pause.is_some());
         Ok(job)
     }
 
@@ -4137,8 +4420,31 @@ impl Session {
         work.download.cancel.store(true, Ordering::Relaxed);
         if guard.unpacked {
             guard.end_canceled(); // its thread is done; else the thread ends it
+            plan_ends(&work.download, false);
         }
+        work.pause = None; // its thread holds its own until it stops
         Ok(())
+    }
+
+    /// From `service`: a job's thread that ended with nothing left to install, polled or not, holds no pause; one that
+    /// panicked is failed (#986).
+    pub(super) fn reap_package_work(&mut self) {
+        let Some(work) = self.packages_install.package_work.as_mut() else { return };
+        if work.pause.is_none() || !work.thread.as_ref().is_some_and(JoinHandle::is_finished) {
+            return;
+        }
+        let mut guard = work.shared.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        if guard.unpacked {
+            return; // `packages.job` installs what it fetched
+        }
+        let panicked = work.thread.take().is_some_and(|h| h.join().is_err());
+        if panicked && guard.job.state == "running" {
+            guard.job.state = "failed".to_owned();
+            guard.job.error = "the install stopped unexpectedly".to_owned();
+            plan_ends(&work.download, false);
+        }
+        drop(guard);
+        work.pause = None;
     }
 
     /// RFC 0052: describes a model package's soft `modelsFor` relation: whether the target package
@@ -4232,6 +4538,114 @@ fn cached_index_has(file: &Path, id: &str, least: &str) -> bool {
 #[allow(clippy::unwrap_used, clippy::indexing_slicing)]
 mod tests {
     use super::*;
+
+    fn listed(id: &str, name: &str, version: &str, size: u64) -> (repository::Package, repository::Version) {
+        let v = repository::Version { version: version.to_owned(), size, ..repository::Version::default() };
+        (repository::Package { id: id.to_owned(), name: name.to_owned(), ..repository::Package::default() }, v)
+    }
+
+    fn states(d: &Download) -> Vec<String> {
+        lock_plan(d).steps.iter().map(|s| format!("{} {} {}", s.kind, s.label, s.state)).collect()
+    }
+
+    // #986: the plan first, its packages after it and before the import, each active in turn with its bytes, and a
+    // package a manifest named beyond the index added before the import; one planned but not fetched goes at the end.
+    #[test]
+    fn an_install_plan_goes_step_by_step() {
+        let d = Download::default();
+        plan_begins(&d, "factory.olib".to_owned(), Some(PackageJobStep { total_bytes: 400, ..PackageJobStep::new("import", "2 Sounds".to_owned()) }));
+        let mut job = PackageJob::default();
+        show_plan(&mut job, &d, true);
+        assert_eq!((job.title.as_str(), job.current_step, job.total_steps, job.percent, job.audio_paused), ("factory.olib", 1, 2, 0, true));
+        let ((fm, fm_v), (arp, arp_v), (spare, spare_v)) = (listed("org.fm", "FM", "1.0.0", 1000), listed("org.arp", "", "0.3.2", 0), listed("org.spare", "Spare", "1.0.0", 5));
+        planned(&d, vec![PackageJobStep::package(&fm, &fm_v), PackageJobStep::package(&spare, &spare_v)]);
+        assert_eq!(states(&d), ["plan Dependency plan done", "package FM pending", "package Spare pending", "import 2 Sounds pending"]);
+        assert_eq!(lock_plan(&d).steps[0].detail, "2 packages");
+
+        d.here.store(50, Ordering::Relaxed);
+        step_begins(&d, &fm, &fm_v);
+        d.here.store(550, Ordering::Relaxed);
+        let mut job = PackageJob::default();
+        show_plan(&mut job, &d, true);
+        assert_eq!((job.steps[1].state.as_str(), job.steps[1].done_bytes, job.current_step), ("active", 500, 2));
+        assert_eq!(job.percent, 37, "1 of 4 steps and half of one: 37.5%");
+        step_ends(&d, true);
+        step_begins(&d, &arp, &arp_v);
+        assert_eq!(states(&d)[2], "package org.arp active", "named by its ID when the index gives no name, after the last begun");
+        step_ends(&d, true);
+        plan_ends(&d, true);
+        assert_eq!(states(&d), ["plan Dependency plan done", "package FM done", "package org.arp done", "import 2 Sounds pending"], "Spare was not needed");
+        assert_eq!(lock_plan(&d).steps[0].detail, "2 packages", "the count follows what came");
+        import_ends(&d, true);
+        let mut job = PackageJob::default();
+        show_plan(&mut job, &d, false);
+        assert_eq!((job.current_step, job.total_steps, job.percent, job.audio_paused), (4, 4, 100, false));
+        assert_eq!((job.steps[1].done_bytes, job.steps[3].done_bytes), (1000, 400));
+    }
+
+    // A failure or a cancel fails the step under way and leaves the rest as they were; a job with no plan shows none.
+    #[test]
+    fn a_failed_step_is_marked_and_a_listing_has_no_steps() {
+        let d = Download::default();
+        plan_begins(&d, "x".to_owned(), None);
+        plan_ends(&d, false);
+        assert_eq!(states(&d), ["plan Dependency plan failed"]);
+        let d = Download::default();
+        plan_begins(&d, "x".to_owned(), None);
+        let (p, v) = listed("org.p", "P", "1.0.0", 100);
+        planned(&d, vec![PackageJobStep::package(&p, &v)]);
+        step_begins(&d, &p, &v);
+        d.here.store(30, Ordering::Relaxed);
+        plan_ends(&d, false);
+        let mut job = PackageJob::default();
+        show_plan(&mut job, &d, false);
+        assert_eq!((job.steps[1].state.as_str(), job.steps[1].done_bytes, job.current_step, job.percent), ("failed", 30, 2, 50));
+
+        let none = Download::default();
+        step_begins(&none, &p, &v);
+        let mut job = PackageJob::default();
+        show_plan(&mut job, &none, true);
+        assert!(job.steps.is_empty() && !job.audio_paused && job.total_steps == 0, "a listing has no plan");
+        assert_eq!(percent_done(&[]), 0);
+    }
+
+    // The plan by the index alone: each package not here, after what needs it, once, at its newest version.
+    #[test]
+    fn a_plan_walks_the_index_in_fetch_order() {
+        let release = |id: &str, version: &str, needs: &[(&str, &str)]| {
+            let (mut p, mut v) = listed(id, &id.to_uppercase(), version, 10);
+            v.dependencies = needs.iter().map(|(i, l)| ((*i).to_owned(), (*l).to_owned())).collect();
+            p.versions.push(v);
+            p
+        };
+        let index = Index {
+            packages: vec![
+                release("a", "1.0.0", &[("b", "1.0.0"), ("c", "1.0.0")]),
+                release("b", "2.0.0", &[("c", "1.0.0"), ("here", "1.0.0")]),
+                release("c", "1.0.0", &[("a", "1.0.0")]),
+                release("here", "1.0.0", &[]),
+                release("old", "1.0.0", &[]),
+            ],
+            ..Index::default()
+        };
+        let have = [InstalledPackage { id: "here".to_owned(), version: "1.0.0".to_owned(), ..InstalledPackage::default() }];
+        let (mut seen, mut out) = (BTreeSet::from(["root".to_owned()]), Vec::new());
+        let needs = [("a".to_owned(), "1.0.0".to_owned()), ("old".to_owned(), "2.0.0".to_owned()), ("gone".to_owned(), String::new())];
+        plan_needs(&index, &Lists::default(), &platform(), &have, &needs, &mut seen, &mut out);
+        let got: Vec<String> = out.iter().map(|s| format!("{} {} {}", s.label, s.version, s.total_bytes)).collect();
+        assert_eq!(got, ["A 1.0.0 10", "B 2.0.0 10", "C 1.0.0 10"], "a cycle, one too old and one not listed are left to the fetch to name");
+    }
+
+    // The import names what the archive holds.
+    #[test]
+    fn an_import_says_what_it_holds() {
+        let label = |kinds: &[&str]| import_label(kinds.iter().copied());
+        assert_eq!(label(&[]), "Library contents");
+        assert_eq!(label(&["setlist"]), "Library contents");
+        assert_eq!(label(&["performance", "sound", "sound", "setlist"]), "1 Performance & 2 Sounds");
+        assert_eq!(label(&["sound", "sound"]), "2 Sounds");
+        assert_eq!(label(&["performance", "performance"]), "2 Performances");
+    }
 
     struct NoFiles;
     impl repository::Source for NoFiles {

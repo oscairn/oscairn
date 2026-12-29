@@ -776,6 +776,9 @@ fn packages_install_and_add_part_local_repo() -> Result<(), String> {
     let r1 = poll_job(&mut rpc, &mut session, j1)?;
     assert_eq!(as_str(r1.member("state"))?, "failed", "r1={r1:?}");
     assert_eq!(as_str(r1.member("reason"))?, "permissions");
+    // #986: the package refused is the step shown failed, and the install is not shown all done.
+    assert_eq!(steps_of(&r1)?, ["plan Dependency plan 2 packages done", "package Main Pack failed", "package Dep Pack done"], "r1={r1:?}");
+    assert!(as_u64(r1.member("percent"))? < 100, "r1={r1:?}");
     let installed0 = call(&mut rpc, &mut session, "packages.installed", "{}")?;
     assert_eq!(as_array(installed0.member("result").and_then(|r| r.member("packages")))?.len(), 0);
 
@@ -1372,6 +1375,50 @@ fn start_install(rpc: &mut JsonRpc, session: &mut Session, id: &str) -> Result<u
     as_u64(reply.member("result").and_then(|r| r.member("job"))).map_err(|e| format!("{e}: {reply:?}"))
 }
 
+/// Waits for an install's audio pause to end with no `packages.job` asked, servicing the session if `service`.
+fn until_unpaused(session: &mut Session, service: bool) -> Result<(), String> {
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while session.install_audio_paused() {
+        if Instant::now() > deadline {
+            return Err("the audio stayed paused".to_owned());
+        }
+        if service {
+            session.service()?;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    Ok(())
+}
+
+/// #986: an install whose thread fails lets the audio play again at the next service, though nothing polls it.
+#[test]
+fn a_failed_install_unpauses_without_a_poll() -> Result<(), String> {
+    let _guard = ENV_LOCK.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let home = TempHome::new("unpause-failed")?;
+    let mut session = Session::new(48000.0, 256)?;
+    let mut rpc = JsonRpc::new();
+    let at = json::quote(&home.path.join("nowhere").to_string_lossy());
+    let reply = call(&mut rpc, &mut session, "packages.install", &format!(r#"{{"source":{at},"id":"org.example.gone"}}"#))?;
+    let job = as_u64(reply.member("result").and_then(|r| r.member("job"))).map_err(|e| format!("{e}: {reply:?}"))?;
+    assert!(session.install_audio_paused(), "an install pauses the audio");
+    until_unpaused(&mut session, true)?;
+    let ended = finish(&mut rpc, &mut session, job)?;
+    assert_eq!(as_str(ended.member("state"))?, "failed", "{ended:?}");
+    assert_eq!(steps_of(&ended)?, ["plan Dependency plan failed"], "{ended:?}");
+    Ok(())
+}
+
+/// An install job's steps (#986), each "kind label [detail] state".
+fn steps_of(job: &Value) -> Result<Vec<String>, String> {
+    let mut out = Vec::new();
+    for s in as_array(job.member("steps"))? {
+        let detail = as_str(s.member("detail"))?;
+        let detail = if detail.is_empty() { String::new() } else { format!(" {detail}") };
+        out.push(format!("{} {}{detail} {}", as_str(s.member("kind"))?, as_str(s.member("label"))?, as_str(s.member("state"))?));
+    }
+    Ok(out)
+}
+
 fn finish(rpc: &mut JsonRpc, session: &mut Session, job: u64) -> Result<Value, String> {
     let deadline = Instant::now() + Duration::from_secs(60); // debug builds hash slowly
     loop {
@@ -1454,6 +1501,15 @@ fn downloads_run_at_once_are_counted_reused_canceled_and_resumed() -> Result<(),
     host.until_waiting(4)?;
     let running = call(&mut rpc, &mut session, "packages.job", &format!(r#"{{"job":{job}}}"#))?;
     let progress = running.member("result").and_then(|r| r.member("progress")).ok_or("no progress")?.clone();
+    // #986: the plan made, the package under way with its bytes so far, and the audio paused while it runs.
+    let r = running.member("result").ok_or("no result")?;
+    assert_eq!(steps_of(r)?, ["plan Dependency plan 1 package done", "package Samples active"], "{r:?}");
+    let got = as_u64(as_array(r.member("steps"))?.get(1).and_then(|s| s.member("doneBytes")))?;
+    assert!(got > 0, "the bytes here so far: {r:?}");
+    assert_eq!((as_u64(r.member("currentStep"))?, as_u64(r.member("totalSteps"))?), (2, 2));
+    assert!(as_u64(r.member("percent"))? >= 50 && as_u64(r.member("percent"))? < 100, "{r:?}");
+    assert_eq!(r.member("audioPaused"), Some(&Value::Bool(true)));
+    assert!(session.install_audio_paused());
     let (here, total) = (as_u64(progress.member("downloaded"))?, as_u64(progress.member("total"))?);
     let blobs = (3 * mib + 3 + long.len()) as u64;
     assert!(total > blobs && total < blobs + 4096, "every blob and the listing: {total} of {blobs}");
@@ -1462,9 +1518,14 @@ fn downloads_run_at_once_are_counted_reused_canceled_and_resumed() -> Result<(),
     // Canceled: nothing installed, nothing kept.
     call(&mut rpc, &mut session, "packages.cancel", &format!(r#"{{"job":{job}}}"#))?;
     host.release();
+    // #986: the audio plays again once its thread stops, though nothing asks how the job went.
+    until_unpaused(&mut session, false)?;
     let ended = finish(&mut rpc, &mut session, job)?;
     assert_eq!((as_str(ended.member("state"))?, as_str(ended.member("reason"))?), ("failed", "canceled"), "{ended:?}");
     assert!(ended.member("progress").is_none(), "only a running install has progress");
+    assert_eq!(steps_of(&ended)?, ["plan Dependency plan 1 package done", "package Samples failed"], "{ended:?}");
+    assert_eq!(ended.member("audioPaused"), Some(&Value::Bool(false)));
+    assert!(!session.install_audio_paused(), "a canceled install lets the audio play again");
     assert!(!downloads.exists(), "a canceled install's downloads are removed");
     assert_eq!(host.state.lock().map_err(|e| e.to_string())?.most_at_once, 4, "never more than 4");
     assert_eq!(call(&mut rpc, &mut session, "packages.cancel", r#"{"job":99}"#).and_then(|r| err_code(&r).map(String::from))?, "-32602");
@@ -2479,6 +2540,17 @@ fn an_archive_brings_what_it_needs_from_the_repositories() -> Result<(), String>
     let done = s.install_file(&factory, "")?;
     assert_eq!(as_str(done.member("state"))?, "done", "{done:?}");
     assert_eq!((as_str(done.member("package"))?, as_str(done.member("version"))?), (FACTORY, "0.2.0"));
+    // #986: the plan, each package in the order fetched, and the archive's import, all done. This index names no package's
+    // needs, so the two the model pack's manifest names join the plan as they are fetched.
+    let ids: Vec<String> = as_array(done.member("steps"))?.iter().map(|x| as_str(x.member("id")).map(str::to_owned)).collect::<Result<_, _>>()?;
+    assert_eq!(ids, ["", "org.example.fm.yamaha", "org.oscairn.sample-types", "org.example.fm", "org.example.arp", ""], "{done:?}");
+    let steps = steps_of(&done)?;
+    assert_eq!((steps.first().map(String::as_str), steps.last().map(String::as_str)), (Some("plan Dependency plan 4 packages done"), Some("import Library contents done")), "{steps:?}");
+    assert!(steps.iter().all(|x| x.ends_with(" done")), "{steps:?}");
+    assert_eq!((as_u64(done.member("percent"))?, as_u64(done.member("currentStep"))?, as_u64(done.member("totalSteps"))?), (100, 6, 6));
+    assert_eq!(as_str(done.member("title"))?, factory.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default());
+    assert_eq!(done.member("audioPaused"), Some(&Value::Bool(false)));
+    assert!(!s.session.install_audio_paused(), "the audio plays again once it is in");
     assert_eq!(first_and_notes(&done)?, (FIRST.map(str::to_owned).to_vec(), String::new()));
     assert_eq!(s.installed()?, FRESH);
     let record = fs::read_to_string(s.home.path.join("packages.json")).map_err(|e| e.to_string())?;
@@ -2544,6 +2616,8 @@ fn an_archive_installs_without_its_repositories_and_says_what_it_needs() -> Resu
     }
     let refused = s.install_file(&factory, "")?;
     assert_eq!(as_str(refused.member("state"))?, "failed", "{refused:?}");
+    assert_eq!(steps_of(&refused)?, ["plan Dependency plan No extra packages done", "import Library contents failed"], "#986: {refused:?}");
+    assert!(!s.session.install_audio_paused(), "a failed install lets the audio play again");
     let error = as_str(refused.member("error"))?;
     assert!(error.contains("org.example.fm.yamaha 1.0.0 or later, org.example.arp 0.3.2 or later") && error.contains("Shelf could not be read"), "{error}");
     assert_eq!(s.installed()?, ["org.example.mine 1.0.0"]);

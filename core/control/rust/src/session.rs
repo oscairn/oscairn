@@ -395,6 +395,7 @@ struct Shared {
     block_frames: AtomicU32, // the audio thread's last block (Session::blockFrames_)
     pause_held: AtomicBool,   // Session::pause_ (AudioPause): control thread wants whole callbacks paused
     pause_inside: AtomicBool, // audio thread is currently inside SessionAudio::process_with
+    install_pauses: AtomicU32, // package install pauses held (#986): every block is silent while any is
     // The Performance's input (input.get/set): poly aftertouch (the default) passes key pressure per note, channel (false)
     // folds it (SessionAudio::fold_pressure); controls off, assignable controls play nothing.
     poly_aftertouch: AtomicBool,
@@ -434,6 +435,28 @@ impl PauseHold {
 impl Drop for PauseHold {
     fn drop(&mut self) {
         self.shared.pause_held.store(false, SeqCst);
+    }
+}
+
+/// Audio paused while a package install job runs (#986): held notes are let go, and every block is silent until every
+/// one held drops. The job and its thread each hold one, so a thread that ends or panics, or a cancel, lets the audio go.
+/// Unlike `PauseHold` it never waits for the audio thread, and a `PauseHold` taken during the install leaves it in place.
+pub(super) struct InstallPause {
+    shared: Arc<Shared>,
+}
+
+impl InstallPause {
+    fn new(shared: Arc<Shared>) -> Self {
+        if shared.install_pauses.fetch_add(1, SeqCst) == 0 {
+            all_notes_off(&shared);
+        }
+        Self { shared }
+    }
+}
+
+impl Drop for InstallPause {
+    fn drop(&mut self) {
+        self.shared.install_pauses.fetch_sub(1, SeqCst);
     }
 }
 
@@ -997,6 +1020,7 @@ impl Session {
             block_frames: AtomicU32::new(0),
             pause_held: AtomicBool::new(false),
             pause_inside: AtomicBool::new(false),
+            install_pauses: AtomicU32::new(0),
             poly_aftertouch: AtomicBool::new(true),
             input_controls: AtomicBool::new(true),
             clock_ports: AtomicU64::new(0),
@@ -1834,6 +1858,7 @@ impl Session {
         self.tend_performance(); // instances kept warm, the last Performance ringing out, its sounds beside
         self.tend_residents();
         self.guard_load();
+        self.reap_package_work();
         if !self.staged {
             self.record(); // changes that need no commit (scenes, pads) are steps too
         }
@@ -2240,6 +2265,10 @@ impl Session {
     pub fn set_playing(&mut self, playing: bool) {
         set_playing(&self.shared, playing);
         self.tell_link(playing);
+    }
+    /// A package install job holds the audio paused (#986).
+    pub fn install_audio_paused(&self) -> bool {
+        self.shared.install_pauses.load(SeqCst) > 0
     }
     pub fn set_clock_source(&mut self, source: ClockSource) {
         self.shared.clock_source.store(u8::from(source == ClockSource::MidiClock), SeqCst);
@@ -2858,6 +2887,10 @@ impl SessionAudio {
         if !_pause.entered {
             self.graph.silence(outputs, frames);
             return true; // Session::setSampleRate is reactivating the plugins.
+        }
+        if self.shared.install_pauses.load(Relaxed) > 0 {
+            self.graph.silence(outputs, frames);
+            return true;
         }
         #[cfg(test)]
         #[allow(clippy::panic)]
@@ -3503,6 +3536,29 @@ mod tests {
         assert!(rendered);
         assert_eq!(audio.transport.current().song_pos_beats, beat, "a paused block advanced the transport");
         assert_eq!(session.shared.frames_processed.load(Relaxed), frames, "a paused block advanced the frame counter");
+    }
+
+    // #986: while an install job holds the audio paused, a block is silent and moves nothing on; it plays again after.
+    #[test]
+    fn an_install_pause_silences_blocks_until_it_ends() {
+        let mut session = Session::new(48_000.0, 64).unwrap();
+        let mut audio = session.take_audio().unwrap();
+        session.set_playing(true);
+        let (mut left, mut right) = ([0.0f32; 64], [0.0f32; 64]);
+        let outs = [left.as_mut_ptr(), right.as_mut_ptr()];
+        assert!(audio.process(&outs, 64));
+        let frames = session.shared.frames_processed.load(Relaxed);
+        let pause = InstallPause::new(session.shared.clone());
+        assert!(session.install_audio_paused());
+        left.fill(1.0);
+        let outs = [left.as_mut_ptr(), right.as_mut_ptr()];
+        assert!(audio.process(&outs, 64));
+        assert!(left.iter().all(|x| *x == 0.0), "a paused block is silent");
+        assert_eq!(session.shared.frames_processed.load(Relaxed), frames, "a paused block advanced the frame counter");
+        drop(pause);
+        assert!(!session.install_audio_paused());
+        assert!(audio.process(&outs, 64));
+        assert!(session.shared.frames_processed.load(Relaxed) > frames, "the audio plays again");
     }
 
     /// A block that panics part-way leaves its outputs silent and sends no MIDI, not what was there before (as the hosts call it).

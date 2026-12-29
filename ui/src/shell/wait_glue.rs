@@ -17,9 +17,12 @@ use super::*;
 /// and half as long again is something the player should be told is not usual.
 pub(super) const LONG_WAIT: Duration = Duration::from_secs(30);
 
-/// A request nothing explains (it is no load, no install) with no answer after this long: the engine answers in 100 ms, a
-/// busy one within milliseconds.
-pub(super) const NO_ANSWER: Duration = Duration::from_secs(2);
+/// A request nothing explains (it is no load, no install) with no answer after this long: give brief disk I/O or
+/// plugin work room before alarming the player (#1007).
+pub(super) const NO_ANSWER: Duration = Duration::from_secs(5);
+
+/// Grace window before a startup race or brief reconnect escalates from a calm chip to a red fault banner (#1007).
+pub(super) const LOST_GRACE: Duration = Duration::from_secs(4);
 
 /// A busy answer's `engine.busy` that never came is forgotten after this long, so the chip cannot stay for ever.
 const BUSY_STALE: Duration = Duration::from_secs(120);
@@ -32,9 +35,11 @@ pub(super) struct Wait {
     busy: Option<(String, Instant)>,
     /// The Performance the engine says it is opening.
     loading: Option<Loading>,
-    /// Why the connection is lost, until it is made again.
-    lost: Option<String>,
-    /// Tests: the two limits, shortened so a test need not wait 30 s.
+    /// Why the connection is lost and when it dropped, until it is made again (#1007).
+    lost: Option<(String, Instant)>,
+    /// True once this UI has connected to the engine at least once (distinguishes startup from reconnect, #1007).
+    ever_connected: bool,
+    /// Tests: the limits (`long`, `no_answer`, also used for `lost_grace`), shortened so a test need not wait.
     limits: Option<(Duration, Duration)>,
 }
 
@@ -61,6 +66,10 @@ impl Wait {
 
     fn no_answer(&self) -> Duration {
         self.limits.map_or(NO_ANSWER, |l| l.1)
+    }
+
+    fn lost_grace(&self) -> Duration {
+        self.limits.map_or(LOST_GRACE, |l| l.1)
     }
 
     pub(super) fn forget_busy(&mut self) {
@@ -119,12 +128,25 @@ impl App {
         if lost.is_some() {
             self.library.drop_preinstall();
         }
-        self.wait.lost = lost;
+        if let Some(why) = lost {
+            // Preserve the first drop timestamp across reconnect retries so the grace window is bounded (#1007).
+            let since = self.wait.lost.as_ref().map_or_else(Instant::now, |(_, t)| *t);
+            self.wait.lost = Some((why, since));
+        } else {
+            self.wait.ever_connected = true;
+            self.wait.lost = None;
+        }
         self.refresh_wait();
     }
 
     /// What the player waits on for what was expected: the chip's words, and the banner's subject if it lasts too long.
     fn expected_wait(&self) -> Option<(String, String)> {
+        if let Some((_, since)) = &self.wait.lost {
+            if since.elapsed() < self.wait.lost_grace() {
+                let chip = if self.wait.ever_connected { "Reconnecting…" } else { "Starting sound engine…" };
+                return Some((chip.into(), "Connecting to the sound engine".into()));
+            }
+        }
         let named = |n: String| Some((format!("Loading {n}"), format!("Opening {n}")));
         if let Some(n) = self.setlist.opening_name() {
             return named(n);
@@ -158,15 +180,17 @@ impl App {
         if crate::desktop::given_up() {
             return "The sound engine stopped and would not stay up (four stops within a minute). Quit Oscairn and open it again; what it last said is in Settings, Diagnostics.".into();
         }
-        if let Some(why) = &self.wait.lost {
-            return format!("Lost contact with the sound engine ({why}). Trying again; if this stays, restart the instrument.");
+        if let Some((why, since)) = &self.wait.lost {
+            if since.elapsed() >= self.wait.lost_grace() {
+                return format!("Lost contact with the sound engine ({why}). Trying again; if this stays, restart the instrument.");
+            }
         }
         if let (Some((_, subject)), Some(since)) = (expected, self.wait.since) {
             if since.elapsed() >= self.wait.long() {
                 return format!("{subject} is taking much longer than usual. Wait for it, or restart the instrument if it never ends.");
             }
         }
-        if self.client.waiting(|r| r.waited_on() && !r.expected()).is_some_and(|out| out >= self.wait.no_answer()) {
+        if expected.is_none() && self.client.waiting(|r| r.waited_on() && !r.expected()).is_some_and(|out| out >= self.wait.no_answer()) {
             return "The sound engine is slow to answer. This screen catches up when it does; restart the instrument if it never does.".into();
         }
         self.failed_banner()
@@ -202,8 +226,8 @@ impl App {
                 ui.set_engine(banner.as_str().into());
             }
         }
-        // The watchdog ticks only while something is out or being waited on, so the shell does not wake at rest.
-        let needed = expected.is_some() || self.client.waiting(Request::waited_on).is_some();
+        // The watchdog ticks only while something is out, waited on, or in reconnect grace, so the shell does not wake at rest.
+        let needed = expected.is_some() || self.wait.lost.is_some() || self.client.waiting(Request::waited_on).is_some();
         if needed && !self.watchdog.running() {
             self.watchdog.start(slint::TimerMode::Repeated, Duration::from_millis(250), later(|a| a.watch()));
         } else if !needed && self.watchdog.running() {

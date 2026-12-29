@@ -115,9 +115,14 @@ impl<R: Send + 'static> Client<R> {
     }
 
     fn run(&self, path: PathBuf, on_event: impl Fn(Event<R>)) {
+        // Fast initial reconnect backoff (100ms -> 250ms -> 500ms -> 1s) so startup socket races recover before the
+        // calm grace window ends (#1007).
+        const BACKOFF_MS: [u64; 4] = [100, 250, 500, 1000];
+        let mut misses: usize = 0;
         while !self.stopping.load(Ordering::SeqCst) {
             match crate::apps::connect(&path).and_then(|s| Ok((s.try_clone()?, s.try_clone()?, s))) {
                 Ok((read, mut write, stream)) => {
+                    misses = 0;
                     *lock(&self.stream) = Some(stream);
                     // Stopped as it connected: `stop` may have looked for the connection before it was there.
                     if self.stopping.load(Ordering::SeqCst) {
@@ -154,7 +159,9 @@ impl<R: Send + 'static> Client<R> {
                 Err(e) => on_event(Event::Lost(format!("cannot connect to {}: {e}", path.display()))),
             }
             if !self.stopping.load(Ordering::SeqCst) {
-                std::thread::park_timeout(Duration::from_secs(1));
+                let wait = Duration::from_millis(BACKOFF_MS[misses.min(BACKOFF_MS.len() - 1)]);
+                misses = misses.saturating_add(1);
+                std::thread::park_timeout(wait);
             }
         }
     }

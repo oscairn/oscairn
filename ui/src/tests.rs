@@ -493,10 +493,16 @@ fn the_top_bar_follows_the_engine() {
     assert_eq!(lines, ["Grand Piano: play or edit it", "24 Performances · 1 Sound", "Songs in order, for the stage", "Takes and captures", "No audio device (--audio null)"]);
     f.screen.frame();
     f.screen.save("topbar-engine");
+    shell::wait_limits(std::time::Duration::from_secs(30), std::time::Duration::from_millis(300));
     f.engine.writer.shutdown(std::net::Shutdown::Both).unwrap();
     f.pump(); // the subscribe and memory.shell still out, failed
     f.pump();
     f.pump();
+    // During the reconnect grace window (#1007): calm chip, no red fault banner yet.
+    assert_eq!(f.screen.ui.get_engine().as_str(), "", "no red banner during reconnect grace");
+    assert_eq!(f.screen.ui.global::<Bar>().get_loading().as_str(), "Reconnecting…");
+    std::thread::sleep(std::time::Duration::from_millis(500));
+    slint::platform::update_timers_and_animations();
     assert!(f.screen.ui.get_engine().starts_with("Lost contact with the sound engine"), "{}", f.screen.ui.get_engine());
 }
 

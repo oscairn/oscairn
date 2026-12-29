@@ -3004,9 +3004,9 @@ impl SessionAudio {
         let ignored = s.ignored_sources.load(Acquire);
         for (i, event) in events.iter().enumerate() {
             let source = sources.get(i).copied().unwrap_or(UNTAGGED_SOURCE);
-            // A duplicate input's (RFC 0024), or a gone one's. What lets go still passes: a key or pedal held when its
+            // A duplicate input's (RFC 0024). What lets go still passes: a key or pedal held when its
             // input came to be ignored would never be released.
-            if from(ignored | gone, source) && !lets_go(event) {
+            if from(ignored, source) && !lets_go(event) {
                 continue;
             }
             if let (Some(to), Some(to_source), Some(to_tgt)) = (self.merged.get_mut(count), self.merged_sources.get_mut(count), self.merged_targets.get_mut(count)) {

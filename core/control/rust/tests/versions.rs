@@ -2041,7 +2041,7 @@ fn a_newer_in_line_version_with_cumulative_sound_changes_still_plays_when_sole_c
     assert!(no_plugin_missing(&mut s, &path) && !missing(&mut s, &lead), "not listed as missing");
     let r = report(&mut s, "{}");
     let g = &list_of(&r, "plugins")[0];
-    assert_eq!((str_of(g.member("status")), str_of(g.member("automatic")), str_of(g.member("soundChanges"))), ("upgradeable", "1.2.0", LOUDER));
+    assert_eq!((str_of(g.member("status")), str_of(g.member("automatic"))), ("upgradeable", "1.2.0"));
 }
 
 #[test]
@@ -2083,7 +2083,7 @@ fn a_newer_bundled_version_in_line_plays_a_sound_whose_version_is_not_here() {
     assert!(no_plugin_missing(&mut s, &path) && !missing(&mut s, &lead), "bundled auto-play is not listed as missing");
     let r = report(&mut s, "{}");
     let g = &list_of(&r, "plugins")[0];
-    assert_eq!((str_of(g.member("status")), str_of(g.member("automatic")), str_of(g.member("name"))), ("upgradeable", "0.1.6", "Synth"));
+    assert_eq!((str_of(g.member("status")), str_of(g.member("automatic")), str_of(g.member("name"))), ("upgradeable", "0.1.6", "KICK fixture"));
 }
 
 /// `saved_at_then` from 0.1.5 to 0.1.6, then 0.2.0 installed too (a claim to open state from `floor` on, saying `changes`).

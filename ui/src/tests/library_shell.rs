@@ -403,14 +403,18 @@ fn a_setlist_is_imported_through_the_librarys_flow() {
     s.e.archives = vec![(dir.join("gig.olib").display().to_string(), json!({"id": "gig", "name": "Gig", "kind": "package",
         "items": [{"kind": "setlist", "id": "l9", "name": "Gig"}, {"kind": "performance", "id": "p9", "name": "Dawn Pad"}], "programs": [],
         "code": [], "signer": {"status": "unsigned"}, "license": "", "source": null}))];
+    // A row of the list, or a stop of the install's choices (#990) where they are open over it.
     let press = |s: &mut Shelf, label: &str| {
         let ui = s.ui();
         for _ in 0..20 {
-            if rows(&ui).iter().any(|r| r.cursor && r.label.as_str() == label) {
+            let modal = ui.global::<crate::PreinstallState>().get_open();
+            let toward = if modal { super::library::stops(&ui).iter().position(|l| l == label).map_or(1, |t| t as i32 - super::library::stop_at(&ui) as i32) } else { 1 };
+            let there = if modal { toward == 0 } else { rows(&ui).iter().any(|r| r.cursor && r.label.as_str() == label) };
+            if there {
                 shell::act(Action::Confirm(None));
                 return s.serve();
             }
-            shell::act(Action::Move { pane: None, by: 1 });
+            shell::act(Action::Move { pane: None, by: toward.signum() });
         }
         panic!("{label} not reached in {:?}", labels(&ui));
     };
@@ -516,4 +520,70 @@ fn a_new_performance_left_unanswered_does_not_hold_the_next() {
         assert!(!notice.get_open());
     }
     assert!(s.e.called("performance.new").is_empty());
+}
+
+// #990: the choices before an archive installs are a modal over the Library with rows of the Library's own height, the
+// destination a toggle above the list, the packages it needs with their pills, and Cancel and Install pinned at its foot
+// however long the list is: inside the window on the desktop, the keyboard and a small screen, reached by the dial and
+// by touch. Drawn to target/screens/preinstall-WINDOW.png.
+#[test]
+fn the_install_choices_fit_with_their_buttons_pinned() {
+    fit_to_window();
+    let dir = super::library_install::folder("preinstall-shots");
+    std::fs::write(dir.join("baroque-organ.olib"), b"x").unwrap();
+    let file = dir.join("baroque-organ.olib").display().to_string();
+    let items: Vec<serde_json::Value> = (0..120).map(|i| json!({"kind": if i < 40 { "performance" } else { "sound" }, "id": format!("x{i}"), "name": format!("Pipe Organ {i:03}")})).collect();
+    let mut s = Shelf::new("preinstall-shots");
+    let ui = s.ui();
+    shell::library_files_dir(dir.clone());
+    s.e.archives = vec![(file.clone(), json!({"id": "baroque", "name": "Baroque Pipe Organ", "kind": "library", "items": items, "code": [],
+        "signer": {"kind": "archive", "status": "trusted", "key": "0123456789abcdef", "keyName": "Quill"}, "license": "CC-BY-4.0", "source": null,
+        "parts": [{"kind": "build", "role": "required", "id": "", "name": "PipeOrgan DSP", "version": "1.4.0", "here": true}],
+        "needs": [{"id": "org.example.reverb", "version": "2.1.0", "state": "installed"}, {"id": "org.example.cathedral-ir", "version": "1.2.0", "state": "download"}]}))];
+    shell::goto(shell::Screen::Library);
+    s.serve();
+    super::library_shots::bar_do(&mut s, "Install");
+    ui.global::<crate::MenuState>().invoke_tapped(1); // File
+    s.serve();
+    let at = labels(&ui).iter().position(|l| l == "baroque-organ.olib").expect("the file is listed");
+    ui.global::<PartState>().invoke_tapped(at as i32);
+    s.serve();
+    let pre = ui.global::<crate::PreinstallState>();
+    assert!(pre.get_open(), "the choices are open over the list");
+    let needs: Vec<(String, String)> = pre.get_needs().iter().map(|n| (n.name.to_string(), n.badge.to_string())).collect();
+    assert_eq!(needs, [("org.example.cathedral-ir", "Will download"), ("org.example.reverb", "Installed"), ("PipeOrgan DSP", "Included")].map(|(a, b)| (a.to_string(), b.to_string())));
+    assert_eq!(pre.get_note().as_str(), "1 package it needs is downloaded first.");
+    let theme = ui.global::<crate::Theme>();
+    for (window, w, h, scale) in [("desktop", 1280, 720, 1.0f32), ("keyboard", 1280, 720, 1.55), ("hw", 800, 480, 1.0)] {
+        s.f.screen.resize(w, h);
+        s.f.screen.set_scale(scale);
+        s.f.screen.frame();
+        s.f.screen.frame();
+        let tall = h as f32 / scale;
+        let (y, panel, foot) = (ui.get_preinstall_panel_y(), ui.get_preinstall_panel_h(), ui.get_preinstall_footer_y());
+        assert!(y >= 0.0 && y + panel <= tall + 0.5, "{window}: the panel {y}+{panel} of {tall}");
+        assert!(foot > y && foot + theme.get_touch() <= y + panel + 0.5, "{window}: Cancel and Install {foot} inside the panel {y}+{panel}");
+        assert_eq!(ui.get_preinstall_row_h(), theme.get_list_row(), "{window}: the Library's own row height");
+        assert!(pre.get_per_view() >= 1 && pre.get_most_first() > 0, "{window}: the list scrolls under the pinned foot");
+        png(&s.f.screen, &format!("preinstall-{window}"));
+    }
+    // The dial: from Install up to the last item, which comes into view; the foot stays where it was.
+    let foot = ui.get_preinstall_footer_y();
+    assert_eq!(pre.get_cursor(), 4, "the cursor starts on Install");
+    shell::act(Action::Arrow { dx: -1, dy: 0 });
+    assert_eq!(pre.get_cursor(), 3, "left to Cancel");
+    shell::act(Action::Arrow { dx: 0, dy: -1 });
+    s.f.screen.frame();
+    assert_eq!(pre.get_cursor(), 2);
+    assert_eq!(pre.get_rows().iter().position(|r| r.cursor), Some(119), "the last item");
+    assert_eq!(pre.get_first() as usize, 120 - pre.get_per_view() as usize, "in view");
+    assert_eq!(ui.get_preinstall_footer_y(), foot, "the foot does not move");
+    // Touch: the toggle, then Install.
+    pre.invoke_destination_chosen(true);
+    assert!(pre.get_own());
+    s.e.calls.clear();
+    pre.invoke_install();
+    s.serve();
+    assert!(!pre.get_open());
+    assert_eq!(s.e.called("library.install"), [json!({"file": file, "asLibrary": false, "items": [], "acceptUnsignedCode": false})]);
 }

@@ -4,9 +4,12 @@
 //! own Sounds and Performances to edit, or as a locked library), which items, the plugin builds it adds with who
 //! signed each, its license and where its source is, and a warning for builds from an unknown source or a revoked
 //! key (RFC 0006). Install (or "Install anyway" where unknown code would be accepted) sends `library.install`.
+//! The choices are a modal over the Library (#990, install.slint `PreinstallModal`): where it goes is a toggle above the
+//! list, the packages it needs are listed with whether they are here, and Cancel and Install stay at its foot.
 
 use super::*;
 use crate::apps::prompt::clean;
+use crate::nav::Action;
 
 /// Who signed a build, or the archive (`library.contents`' `signer` and each `code` entry).
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -70,6 +73,17 @@ pub enum Choice {
     Cancel,
 }
 
+/// What a touch on the modal reached (install.slint `PreinstallState`'s callbacks).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Tap {
+    /// The destination toggle: the user's own (true) or locked.
+    Own(bool),
+    /// Row `k` of the list.
+    Row(usize),
+    Cancel,
+    Install,
+}
+
 /// Soft relation to the plugin package a model package belongs to (`library.contents`' `modelsFor`, RFC 0052).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ModelsFor {
@@ -95,6 +109,33 @@ impl ModelsFor {
         })
     }
 }
+
+/// A package the archive needs or brings (#990): `included` (a part it holds), `installed`, `download` or `missing`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Need {
+    pub name: String,
+    pub detail: String,
+    pub state: String,
+}
+
+impl Need {
+    /// The words of its pill.
+    pub fn badge(&self) -> &'static str {
+        match self.state.as_str() {
+            "included" => "Included",
+            "installed" => "Installed",
+            "download" => "Will download",
+            _ => "Not available",
+        }
+    }
+}
+
+/// The most packages pinned under the list (#990).
+pub const PINNED: usize = 3;
+
+/// The destination toggle's words (#990).
+pub const OWN: &str = "Import to My Library (editable)";
+pub const LOCKED: &str = "Install as Locked Pack";
 
 impl Held {
     /// An optional part (RFC 0050): its item count and size for its kind, on until the user says otherwise.
@@ -127,6 +168,14 @@ pub struct Install {
     pub own: bool,
     /// Installing says yes to code from an unknown source.
     pub asks: bool,
+    /// The packages it brings and needs (#990).
+    pub needs: Vec<Need>,
+    /// The choice under the dial's cursor, by its place in `choices`.
+    pub focus: usize,
+    /// The modal's body's first row in view.
+    pub first: usize,
+    /// Why Install did nothing ("Choose at least one item."), said at its foot.
+    pub message: String,
 }
 
 impl Install {
@@ -154,7 +203,25 @@ impl Install {
             let text = |x: &Value, k: &str| x[k].as_str().unwrap_or_default().to_string();
             l.iter().map(|x| Held { kind: if x["kind"] == "app" { "App" } else { "Plugin" }.into(), id: text(x, "id"), name: text(x, "name"), ticked: true, part: String::new() }).collect()
         });
-        Install {
+        let text = |x: &Value, k: &str| clean(x[k].as_str().unwrap_or_default());
+        // What it holds beside its items (a plugin build, an asset library, an app), then the packages it names.
+        let mut needs: Vec<Need> = v["parts"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|q| q["role"] == "required" && q["here"] != false && matches!(q["kind"].as_str(), Some("build" | "assets" | "app")))
+            .map(|q| {
+                let what = match q["kind"].as_str() {
+                    Some("build") => "Plugin builds",
+                    Some("assets") => "Samples",
+                    _ => "App",
+                };
+                let name = text(q, "name");
+                Need { name: if name.is_empty() { what.to_string() } else { name }, detail: text(q, "version"), state: "included".into() }
+            })
+            .collect();
+        needs.extend(v["needs"].as_array().into_iter().flatten().map(|n| Need { name: text(n, "id"), detail: text(n, "version"), state: text(n, "state") }));
+        let mut install = Install {
             file,
             programs,
             name: v["name"].as_str().unwrap_or_default().into(),
@@ -168,7 +235,14 @@ impl Install {
             source: v["source"].as_object().map(|s| (s.get("url").and_then(|v| v.as_str()).unwrap_or_default().to_string(), s.get("revision").and_then(|v| v.as_str()).unwrap_or_default().to_string())),
             models_for: ModelsFor::from_json(&v["modelsFor"]),
             asks,
-        }
+            needs,
+            focus: 0,
+            first: 0,
+            message: String::new(),
+        };
+        // The cursor starts on Install, or on Cancel where Install says yes to unknown code.
+        install.focus = install.choices().len() - if asks { 2 } else { 1 };
+        install
     }
 
     /// A plugin or asset package holds no items, so offers no choice of how: its builds go into the store either way.
@@ -185,17 +259,160 @@ impl Install {
         self.items.iter().chain(self.programs()).chain(&self.parts).all(|x| x.ticked)
     }
 
-    /// The rows in their order: how it goes in, the optional parts, everything or not, the plugins and apps, the items.
-    fn choices(&self) -> Vec<Choice> {
+    /// The dial's stops in their order: how it goes in (the toggle), the rows, then Cancel and Install at the foot.
+    pub fn choices(&self) -> Vec<Choice> {
         let mut rows = if self.package() { vec![] } else { vec![Choice::Own, Choice::Locked] };
-        rows.extend((0..self.parts.len()).map(Choice::Part));
+        rows.extend(self.content());
+        rows.extend([Choice::Cancel, Choice::Install]);
+        rows
+    }
+
+    /// The list's rows: the optional parts, everything or not, the plugins and apps, the items.
+    pub fn content(&self) -> Vec<Choice> {
+        let mut rows: Vec<Choice> = (0..self.parts.len()).map(Choice::Part).collect();
         if self.programs.is_some() {
             rows.push(Choice::Everything);
         }
         rows.extend((0..self.programs().len()).map(Choice::Program));
         rows.extend((0..self.items.len()).map(Choice::Item));
-        rows.extend([Choice::Install, Choice::Cancel]);
         rows
+    }
+
+    /// The choice under the cursor.
+    pub fn focused(&self) -> Option<Choice> {
+        self.choices().get(self.focus).copied()
+    }
+
+    /// The Install button's words.
+    pub fn install_label(&self) -> &'static str {
+        if self.asks {
+            "Install anyway"
+        } else {
+            "Install"
+        }
+    }
+
+    /// The line under the toggle: what the chosen destination does.
+    pub fn helper(&self) -> &'static str {
+        if self.own {
+            "Copies its Performances and Sounds into your own, to edit, rename and tag freely."
+        } else {
+            "Installs it as a library of its own, locked: Save does not change it, and it is removed whole."
+        }
+    }
+
+    /// "Contents: 2 Performances · 1 Sound".
+    pub fn contents_head(&self) -> String {
+        let mut counts: Vec<(String, usize)> = Vec::new();
+        for i in &self.items {
+            match counts.iter_mut().find(|(k, _)| *k == i.kind) {
+                Some((_, n)) => *n += 1,
+                None => counts.push((i.kind.clone(), 1)),
+            }
+        }
+        let said: Vec<String> = counts
+            .iter()
+            .map(|(k, n)| {
+                let name = super::item::Kind::from_key(k).map_or_else(|| clean(k), |k| if *n == 1 { k.singular() } else { k.plural() }.to_string());
+                format!("{n} {name}")
+            })
+            .collect();
+        if said.is_empty() {
+            "Contents".into()
+        } else {
+            format!("Contents: {}", said.join(" · "))
+        }
+    }
+
+    /// The packages pinned under the list: the most pressing first (missing, to download, installed, included), at most
+    /// `PINNED`; past that, the details list all of them.
+    pub fn needs_shown(&self) -> Vec<&Need> {
+        let rank = |n: &Need| ["missing", "download", "installed", "included"].iter().position(|s| *s == n.state).unwrap_or(0);
+        let mut shown: Vec<&Need> = self.needs.iter().collect();
+        shown.sort_by_key(|n| rank(n));
+        shown.truncate(PINNED);
+        shown
+    }
+
+    /// The line at the foot: why Install did nothing, else what installing fetches first or cannot find.
+    pub fn note(&self) -> (String, bool) {
+        if !self.message.is_empty() {
+            return (self.message.clone(), true);
+        }
+        let count = |state: &str| self.needs.iter().filter(|n| n.state == state).count();
+        let packages = |n: usize| if n == 1 { "1 package it needs is".to_string() } else { format!("{n} packages it needs are") };
+        match (count("download"), count("missing")) {
+            (0, 0) => (String::new(), false),
+            (d, 0) => (format!("{} downloaded first.", packages(d)), false),
+            (_, m) => (format!("{} not here, and no repository is on to download them from.", packages(m)), true),
+        }
+    }
+
+    /// The dial, the knobs and the keys over the modal: a move walks the stops (left and right within the toggle or the
+    /// foot, up and down past them), Home and End go to the first and last, a page goes a view of rows, the right knob
+    /// scrolls the body, a press presses the stop and Back cancels. What was pressed, for the caller.
+    pub fn act(&mut self, action: Action, per_view: usize, most_first: usize) -> Option<Choice> {
+        let stops = self.choices();
+        let last = stops.len() as i64 - 1;
+        let pair = |at: i64| match stops.get(at as usize) {
+            Some(Choice::Own | Choice::Locked) => 1,
+            Some(Choice::Cancel | Choice::Install) => 2,
+            _ => 0,
+        };
+        let at = self.focus as i64;
+        let to = match action {
+            Action::Confirm(_) => return self.press(self.focus),
+            Action::Cancel(_) => return Some(Choice::Cancel),
+            Action::Reset => return None,
+            Action::Move { pane: Some(1), by } => {
+                self.first = (self.first as i64 + i64::from(by)).clamp(0, most_first as i64) as usize;
+                return None;
+            }
+            Action::Move { by, .. } => at + i64::from(by),
+            Action::Arrow { dx, .. } if dx != 0 => {
+                let to = at + i64::from(dx.signum());
+                if pair(at) != 0 && pair(to) == pair(at) {
+                    to
+                } else {
+                    at
+                }
+            }
+            Action::Arrow { dy, .. } => {
+                let mut to = at + i64::from(dy.signum());
+                while pair(to) != 0 && pair(to) == pair(at) {
+                    to += i64::from(dy.signum());
+                }
+                // Up into the toggle lands on the destination chosen.
+                if pair(to) == 1 {
+                    to = if self.own { 0 } else { 1 };
+                }
+                to
+            }
+            Action::Page(by) => at + i64::from(by) * per_view.max(1) as i64,
+            Action::End(by) => {
+                if by < 0 {
+                    0
+                } else {
+                    last
+                }
+            }
+        };
+        self.focus = to.clamp(0, last) as usize;
+        let content = self.content();
+        let row = stops.get(self.focus).and_then(|c| content.iter().position(|x| x == c));
+        if let Some(k) = row {
+            if k < self.first {
+                self.first = k;
+            } else if k >= self.first + per_view.max(1) {
+                self.first = k + 1 - per_view.max(1);
+            }
+        } else if pair(self.focus as i64) == 2 && pair(at) != 2 {
+            // Onto the foot: the body shows its end, the packages it needs and the license.
+            self.first = most_first;
+        } else if pair(self.focus as i64) == 1 {
+            self.first = 0;
+        }
+        None
     }
 
     pub fn rows(&self) -> Vec<SettingData> {
@@ -205,11 +422,12 @@ impl Install {
             SettingData { label: if name.is_empty() { "Untitled".into() } else { name.into() }, value: what.into(), kind: 1, on, switch: true, ..Default::default() }
         };
         let row = |label: &str| SettingData { label: label.into(), value: String::new().into(), kind: 2, ..Default::default() };
-        self.choices()
+        let focused = self.focused();
+        self.content()
             .into_iter()
-            .map(|c| match c {
-                Choice::Own => radio("Into my own, to edit", self.own),
-                Choice::Locked => radio("As a locked library", !self.own),
+            .map(|c| (c, match c {
+                Choice::Own => radio(OWN, self.own),
+                Choice::Locked => radio(LOCKED, !self.own),
                 // Its name, then its item count and size (Held.kind).
                 Choice::Part(q) => SettingData { label: clean(&self.parts[q].name).into(), ..tick("", &self.parts[q].kind, self.parts[q].ticked) },
                 Choice::Everything => tick("Everything", "", self.everything()),
@@ -219,15 +437,18 @@ impl Install {
                     let what = super::item::Kind::from_key(&i.kind).map_or(i.kind.clone(), |k| k.singular().to_string());
                     tick(&i.name, &what, i.ticked)
                 }
-                Choice::Install => row(if self.asks { "Install anyway" } else { "Install" }),
+                Choice::Install => row(self.install_label()),
                 Choice::Cancel => row("Cancel"),
-            })
+            }))
+            .map(|(c, data)| SettingData { cursor: focused == Some(c), ..data })
             .collect()
     }
 
-    /// Row `at` pressed: a choice is made here, Install and Cancel are the caller's.
+    /// Stop `at` pressed: a choice is made here, Install and Cancel are the caller's. The cursor goes where it was pressed.
     pub fn press(&mut self, at: usize) -> Option<Choice> {
         let choice = self.choices().get(at).copied()?;
+        self.focus = at;
+        self.message.clear();
         match choice {
             Choice::Own => self.own = true,
             Choice::Locked => self.own = false,
@@ -258,29 +479,28 @@ impl Install {
         Some(choice)
     }
 
-    pub fn info(&self) -> Vec<InfoLine> {
-        let head = |t: &str| InfoLine { head: true, text: t.into(), ..Default::default() };
-        let line = |t: String| InfoLine { head: false, text: t.into(), ..Default::default() };
-        let warn = |t: String| InfoLine { text: t.into(), failed: true, ..Default::default() };
+    /// The modal's title: "Install Friend Pack".
+    pub fn title(&self) -> String {
         let name = clean(&self.name);
-        let mut lines = vec![head(&format!("Install {}", if name.is_empty() { "an archive" } else { &name }))];
-        lines.extend(wrap(&describe_signer(&self.signer), INFO_WIDTH).into_iter().map(line));
+        format!("Install {}", if name.is_empty() { "an archive" } else { &name })
+    }
+
+    /// Under the title: the file and who signed it.
+    pub fn subtitle(&self) -> String {
+        let file = self.file.file_name().map_or_else(|| self.file.display().to_string(), |n| n.to_string_lossy().into_owned());
+        format!("{}  ·  {}", clean(&file), describe_signer(&self.signer))
+    }
+
+    /// What is kept in view above the list: the missing plugin a model package is for, code from an unknown source and
+    /// code signed by a revoked key.
+    pub fn warnings(&self) -> Vec<InfoLine> {
+        let warn = |t: String| InfoLine { text: t.into(), failed: true, ..Default::default() };
+        let mut lines = Vec::new();
         if let Some(mf) = self.models_for.as_ref().filter(|m| !m.installed) {
             let text = clean(&mf.warning);
             if !text.is_empty() {
-                lines.extend(wrap(&text, INFO_WIDTH).into_iter().map(warn));
+                lines.push(warn(text));
             }
-            let repo = clean(&mf.repository);
-            if !repo.is_empty() {
-                let link = format!("Plugin package: {} ({repo})", clean(&mf.id));
-                lines.extend(wrap(&link, INFO_WIDTH).into_iter().map(line));
-            }
-        }
-        if !self.package() {
-            lines.extend(wrap("Into my own: your own Sounds and Performances, to edit. As a locked library: a library of its own, which Save does not change.", INFO_WIDTH).into_iter().map(line));
-        }
-        if self.programs.is_some() {
-            lines.extend(wrap("Untick Everything to choose. What you choose brings what it needs: a setlist its Performances, a Performance or a Sound its plugins and samples.", INFO_WIDTH).into_iter().map(line));
         }
         let mut unknown = Vec::new();
         let mut revoked = Vec::new();
@@ -292,15 +512,37 @@ impl Install {
                 unknown.push(format!("{what}{}", if c.status == "unsigned" { ", unsigned".to_string() } else { format!(", signed by unknown key {}", c.key) }));
             }
         }
-        // Each plugin a bullet, wrapped (the reference indents its lines by two spaces).
-        let bullets = |list: Vec<String>| -> Vec<InfoLine> { list.iter().flat_map(|u| wrap(u, INFO_WIDTH - 2).into_iter().enumerate().map(|(i, l)| warn(if i == 0 { format!("• {l}") } else { l }))).collect() };
+        // Each plugin a bullet; the modal wraps them.
+        let bullets = |list: Vec<String>| list.into_iter().map(|u| warn(format!("• {u}")));
         if !unknown.is_empty() {
-            lines.extend(wrap("These plugins run code from an unknown source:", INFO_WIDTH).into_iter().map(warn));
+            lines.push(warn("These plugins run code from an unknown source:".into()));
             lines.extend(bullets(unknown));
         }
         if !revoked.is_empty() {
-            lines.extend(wrap("Signed by a revoked key, so not installed:", INFO_WIDTH).into_iter().map(warn));
+            lines.push(warn("Signed by a revoked key, so not installed:".into()));
             lines.extend(bullets(revoked));
+        }
+        lines
+    }
+
+    /// The body's end, under the packages: where a model package's plugin is published, how choosing works, the plugins
+    /// with who signed each, the license and the source.
+    pub fn details(&self) -> Vec<InfoLine> {
+        let head = |t: &str| InfoLine { head: true, text: t.into(), ..Default::default() };
+        let line = |t: String| InfoLine { head: false, text: t.into(), ..Default::default() };
+        let mut lines = Vec::new();
+        if let Some(mf) = self.models_for.as_ref().filter(|m| !m.installed) {
+            let repo = clean(&mf.repository);
+            if !repo.is_empty() {
+                lines.extend(wrap(&format!("Plugin package: {} ({repo})", clean(&mf.id)), INFO_WIDTH).into_iter().map(line));
+            }
+        }
+        if self.needs.len() > PINNED {
+            lines.push(head("Dependencies"));
+            lines.extend(self.needs.iter().map(|n| line(format!("{} {}: {}", n.name, n.detail, n.badge()))));
+        }
+        if self.programs.is_some() {
+            lines.extend(wrap("Untick Everything to choose. What you choose brings what it needs: a setlist its Performances, a Performance or a Sound its plugins and samples.", INFO_WIDTH).into_iter().map(line));
         }
         if !self.code.is_empty() {
             lines.push(head("Plugins"));
@@ -632,31 +874,31 @@ mod tests {
             {"kind": "sound", "name": ""}, {"kind": "sound", "name": "Kick"},
         ]}));
         let labels: Vec<String> = i.rows().iter().map(|r| r.label.to_string()).collect();
-        assert_eq!(labels, ["Into my own, to edit", "As a locked library", "Untitled", "Kick", "Install", "Cancel"]);
-        assert!(i.rows()[0].on, "the user's own is chosen for a non-library");
-        assert!(!i.rows()[1].on);
-        assert!(i.rows()[3].on, "an item is ticked until the user unticks it");
+        assert_eq!(labels, ["Untitled", "Kick"], "the list holds the items alone: where it goes and the buttons are outside it");
+        assert_eq!(i.choices(), [Choice::Own, Choice::Locked, Choice::Item(0), Choice::Item(1), Choice::Cancel, Choice::Install]);
+        assert!(i.own, "the user's own is chosen for a non-library");
+        assert!(i.rows()[1].on, "an item is ticked until the user unticks it");
     }
 
     #[test]
     fn a_package_has_no_choice_of_where_and_unknown_code_renames_install() {
         let p = Install::from_json("f".into(), &json!({"kind": "plugin", "code": [{"status": "unknown", "key": "aa11", "name": "One", "version": "1.0", "platform": "F"}]}));
-        let labels: Vec<String> = p.rows().iter().map(|r| r.label.to_string()).collect();
-        assert_eq!(labels, ["Install anyway", "Cancel"], "no radio row for a package; unknown code says Install anyway");
+        assert_eq!(p.choices(), [Choice::Cancel, Choice::Install], "no destination for a package and no rows");
+        assert_eq!(p.install_label(), "Install anyway", "unknown code says Install anyway");
+        assert_eq!(p.focused(), Some(Choice::Cancel), "with unknown code the cursor starts on Cancel");
         let known = Install::from_json("f".into(), &json!({"kind": "plugin", "code": [{"status": "trusted"}]}));
-        let known_labels: Vec<String> = known.rows().iter().map(|r| r.label.to_string()).collect();
-        assert_eq!(known_labels, ["Install", "Cancel"]);
+        assert_eq!(known.install_label(), "Install");
+        assert_eq!(known.focused(), Some(Choice::Install), "else on Install");
     }
 
     #[test]
     fn info_says_not_signed_and_names_the_archive_when_it_has_one() {
-        let anon = Install::from_json("a.olib".into(), &json!({}));
-        let anon_info = anon.info();
-        assert_eq!(anon_info[0].text, "Install an archive");
-        assert!(anon_info.iter().any(|l| l.text.as_str() == "Not signed"), "no signer says Not signed");
-        assert!(!anon_info.iter().any(|l| l.text.as_str() == "Plugins"), "no code, no Plugins head");
+        let anon = Install::from_json("/x/a.olib".into(), &json!({}));
+        assert_eq!(anon.title(), "Install an archive");
+        assert_eq!(anon.subtitle(), "a.olib  ·  Not signed", "the file and no signer");
+        assert!(!anon.details().iter().any(|l| l.text.as_str() == "Plugins"), "no code, no Plugins head");
         let named = Install::from_json("a.olib".into(), &json!({"name": "Hero Pack"}));
-        assert_eq!(named.info()[0].text, "Install Hero Pack");
+        assert_eq!(named.title(), "Install Hero Pack");
     }
 
     #[test]
@@ -670,9 +912,10 @@ mod tests {
             ],
             "license": "MIT",
         }));
-        let info = i.info();
+        let info: Vec<InfoLine> = i.warnings().into_iter().chain(i.details()).collect();
         let texts: Vec<&str> = info.iter().map(|l| l.text.as_str()).collect();
-        assert!(texts.iter().any(|t| t.contains("a key you trust")), "the signer is described as trusted");
+        assert!(i.subtitle().contains("a key you trust"), "the signer is described as trusted");
+        assert!(i.warnings().iter().all(|l| l.failed) && i.warnings().len() == 5, "the two warnings and their three builds stay in view: {:?}", i.warnings());
         assert!(texts.iter().any(|t| t.starts_with("These plugins")), "the unknown source is warned");
         assert!(texts.iter().any(|t| t.contains("One 1.0 (FANTOM)")), "the unknown build is named");
         assert!(texts.iter().any(|t| t.contains("unknown key aa11")), "the unknown build names its key");
@@ -714,9 +957,9 @@ mod tests {
         assert!(!i.own, "its libraries go in locked by default");
         assert_eq!(i.parts.len(), 1, "only the optional parts the archive holds are offered");
         let rows = i.rows();
-        assert_eq!(rows[2].label.to_string(), "Examples");
-        assert!(rows[2].on && rows[2].switch, "on by default, as a checkbox");
-        assert!(rows[2].value.to_string().starts_with("24 items, "), "with its item count and size: {}", rows[2].value);
+        assert_eq!(rows[0].label.to_string(), "Examples");
+        assert!(rows[0].on && rows[0].switch, "on by default, as a checkbox");
+        assert!(rows[0].value.to_string().starts_with("24 items, "), "with its item count and size: {}", rows[0].value);
         assert_eq!(i.request().unwrap()["optional"], json!(["o.examples"]));
         i.parts[0].ticked = false;
         assert_eq!(i.request().unwrap()["optional"], json!([]), "unticked, none is sent");
@@ -755,10 +998,10 @@ mod tests {
             "code": [{"status": "unknown", "key": "aa11", "name": "Plug\n\u{202E}In\u{3164}", "version": "1.0", "platform": "linux-arm64"}]
         }));
         let rows = i.rows();
-        assert_eq!(rows[2].label.to_string(), "Part One");
-        assert_eq!(rows[3].label.to_string(), "Bass Fake");
-        let info: Vec<String> = i.info().into_iter().map(|l| l.text.to_string()).collect();
-        assert_eq!(info[0], "Install Pack Evil");
+        assert_eq!(rows[0].label.to_string(), "Part One");
+        assert_eq!(rows[1].label.to_string(), "Bass Fake");
+        assert_eq!(i.title(), "Install Pack Evil");
+        let info: Vec<String> = i.warnings().into_iter().chain(i.details()).map(|l| l.text.to_string()).collect();
         assert!(info.iter().any(|t| t.contains("Plug In 1.0")), "{info:?}");
         assert!(info.iter().all(|t| !t.contains('\u{202E}') && !t.contains('\u{E0041}') && !t.contains('\u{3164}') && !t.contains('\n')), "{info:?}");
     }
@@ -777,9 +1020,10 @@ mod tests {
                 "repositoryName": "Oscairn"
             }
         }));
-        let info = missing.info();
+        let info = missing.warnings();
         assert!(info.iter().any(|l| l.failed && l.text.contains("org.oscairn.organ")), "missing plugin warning shown: {info:?}");
-        assert!(info.iter().any(|l| !l.failed && l.text.contains("https://packages.oscairn.org")), "repository link shown: {info:?}");
+        let link = missing.details();
+        assert!(link.iter().any(|l| !l.failed && l.text.contains("https://packages.oscairn.org")), "repository link shown: {link:?}");
 
         let present = Install::from_json("hammond.olib".into(), &json!({
             "kind": "package",
@@ -793,7 +1037,7 @@ mod tests {
                 "repositoryName": ""
             }
         }));
-        let info_ok = present.info();
+        let info_ok: Vec<InfoLine> = present.warnings().into_iter().chain(present.details()).collect();
         assert!(info_ok.iter().all(|l| !l.failed), "no warning when plugin is already installed: {info_ok:?}");
     }
 
@@ -806,7 +1050,9 @@ mod tests {
     }
 
     fn press(i: &mut Install, label: &str) {
-        let at = i.rows().iter().position(|r| r.label.as_str() == label).unwrap_or_else(|| panic!("no row {label}"));
+        let k = i.rows().iter().position(|r| r.label.as_str() == label).unwrap_or_else(|| panic!("no row {label}"));
+        let row = i.content()[k];
+        let at = i.choices().iter().position(|c| *c == row).unwrap();
         let _ = i.press(at);
     }
 
@@ -814,7 +1060,7 @@ mod tests {
     fn plugins_and_apps_are_chosen_beside_the_items() {
         let mut i = chooser();
         let labels: Vec<String> = i.rows().iter().map(|r| r.label.to_string()).collect();
-        assert_eq!(labels, ["Into my own, to edit", "As a locked library", "Extra", "Everything", "Synth", "App", "Dawn", "Bass", "Extra 1", "Extra 2", "Install", "Cancel"]);
+        assert_eq!(labels, ["Extra", "Everything", "Synth", "App", "Dawn", "Bass", "Extra 1", "Extra 2"]);
         let all = i.request().unwrap();
         assert!(all.get("programs").is_none() && all["items"] == json!([]), "everything is asked for as before: {all}");
         // One plugin alone.
@@ -840,5 +1086,71 @@ mod tests {
         press(&mut i, "Extra 2");
         let r = i.request().unwrap();
         assert_eq!((&r["items"], &r["optional"]), (&json!(["p", "s", "x2"]), &json!(["o.extra"])), "one of them brings the part and not the other");
+    }
+
+    // #990: the dial walks the toggle, the rows and the foot; left and right stay within the toggle or the foot, up and
+    // down pass them; the view follows the cursor and shows the body's end at the foot.
+    #[test]
+    fn the_toggle_rows_and_foot_are_walked_without_touch() {
+        let mut i = chooser();
+        let arrow = |dx: i32, dy: i32| Action::Arrow { dx, dy };
+        assert_eq!(i.focused(), Some(Choice::Install), "the cursor starts on Install");
+        assert_eq!(i.act(arrow(-1, 0), 3, 9), None);
+        assert_eq!(i.focused(), Some(Choice::Cancel));
+        i.act(arrow(-1, 0), 3, 9);
+        assert_eq!(i.focused(), Some(Choice::Cancel), "left stops at the foot's first");
+        i.act(arrow(0, -1), 3, 9);
+        assert_eq!(i.focused(), Some(Choice::Item(3)), "up leaves the foot for the last row");
+        assert_eq!(i.first, 5, "the last row is in a view of three");
+        assert!(i.rows()[7].cursor && i.rows().iter().filter(|r| r.cursor).count() == 1, "the row draws the cursor");
+        i.act(Action::End(-1), 3, 9);
+        assert_eq!((i.focused(), i.first), (Some(Choice::Own), 0));
+        i.act(arrow(1, 0), 3, 9);
+        assert_eq!(i.focused(), Some(Choice::Locked));
+        assert_eq!(i.act(Action::Confirm(None), 3, 9), Some(Choice::Locked));
+        assert!(!i.own, "a press chooses it");
+        i.act(arrow(0, 1), 3, 9);
+        assert_eq!(i.focused(), Some(Choice::Part(0)), "down leaves the toggle for the first row");
+        i.act(arrow(0, -1), 3, 9);
+        assert_eq!(i.focused(), Some(Choice::Locked), "and up goes back to the toggle, on the destination chosen");
+        i.act(Action::Move { pane: None, by: -1 }, 3, 9);
+        i.act(Action::Move { pane: None, by: 2 }, 3, 9);
+        assert_eq!(i.focused(), Some(Choice::Part(0)), "the dial steps through both of the toggle");
+        assert_eq!(i.act(Action::Confirm(None), 3, 9), Some(Choice::Part(0)));
+        assert!(!i.parts[0].ticked, "a press ticks or unticks the row");
+        i.act(Action::End(1), 3, 9);
+        assert_eq!((i.focused(), i.first), (Some(Choice::Install), 9), "onto the foot the body shows its end");
+        i.act(Action::Move { pane: Some(1), by: -4 }, 3, 9);
+        assert_eq!((i.focused(), i.first), (Some(Choice::Install), 5), "the right knob scrolls the body, the cursor stays");
+        assert_eq!(i.act(Action::Cancel(None), 3, 9), Some(Choice::Cancel), "Back cancels");
+        assert_eq!(i.act(Action::Confirm(None), 3, 9), Some(Choice::Install));
+    }
+
+    // #990: what it brings and what it needs, each with its pill, and the foot's note.
+    #[test]
+    fn needs_are_included_installed_or_downloaded() {
+        let mut i = Install::from_json("organ.olib".into(), &json!({"kind": "package", "items": [{"kind": "sound", "id": "a", "name": "A"}], "parts": [
+            {"kind": "build", "role": "required", "id": "", "name": "", "version": "1.4.0", "here": true},
+            {"kind": "build", "role": "required", "id": "", "name": "Other", "version": "1.4.0", "here": false},
+            {"kind": "library", "role": "required", "id": "o", "name": "Organ", "here": true},
+            {"kind": "assets", "role": "required", "id": "o.ir", "name": "Impulses", "version": "2.0.0", "here": true},
+        ], "needs": [
+            {"id": "org.reverb", "version": "2.1.0", "state": "installed"},
+            {"id": "org.cathedral", "version": "1.2.0", "state": "download"},
+        ]}));
+        let seen: Vec<(&str, &str, &str)> = i.needs.iter().map(|n| (n.name.as_str(), n.detail.as_str(), n.badge())).collect();
+        assert_eq!(seen, [("Plugin builds", "1.4.0", "Included"), ("Impulses", "2.0.0", "Included"), ("org.reverb", "2.1.0", "Installed"), ("org.cathedral", "1.2.0", "Will download")]);
+        assert_eq!(i.note(), ("1 package it needs is downloaded first.".into(), false));
+        i.needs.push(Need { name: "x".into(), detail: String::new(), state: "missing".into() });
+        assert_eq!(i.needs[4].badge(), "Not available");
+        assert_eq!(i.note(), ("1 package it needs is not here, and no repository is on to download them from.".into(), true));
+        i.message = "Choose at least one item.".into();
+        assert_eq!(i.note(), ("Choose at least one item.".into(), true), "why Install did nothing comes first");
+        assert_eq!(i.contents_head(), "Contents: 1 Sound");
+        let pinned: Vec<&str> = i.needs_shown().iter().map(|n| n.name.as_str()).collect();
+        assert_eq!(pinned, ["x", "org.cathedral", "org.reverb"], "the most pressing three pinned");
+        let listed: Vec<String> = i.details().iter().map(|l| l.text.to_string()).collect();
+        assert!(listed.contains(&"Dependencies".to_string()) && listed.contains(&"Plugin builds 1.4.0: Included".to_string()), "past three, all listed at the end: {listed:?}");
+        assert!(Install::from_json("f".into(), &json!({})).needs.is_empty(), "an engine without needs lists none");
     }
 }

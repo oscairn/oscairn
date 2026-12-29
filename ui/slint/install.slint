@@ -4,7 +4,8 @@
 // steps as cards (each kind its icon), and Cancel. Nothing under it is reached until it closes. Cancel is under the border
 // cursor from the start: a press of the dial or Enter, or Cancel, ends the install; the dial and the arrows scroll the steps.
 
-import { Theme, Button, Cursor } from "theme.slint";
+import { Theme, Button, Cursor, Field } from "theme.slint";
+import { Row, SettingData, InfoLine } from "part.slint";
 
 export struct InstallStep {
     kind: string, // plan, package or import
@@ -209,6 +210,269 @@ export component InstallModal inherits Rectangle {
                         shown: true;
                         always: true;
                         corner: Theme.button-radius(parent.height);
+                    }
+                }
+            }
+        }
+    }
+}
+
+// A package an archive needs (#990): its name, version and what installing does about it.
+export struct PreinstallNeed {
+    name: string,
+    detail: string,
+    state: string, // included, installed, download or missing
+    badge: string, // the pill's words
+}
+
+// The choices before an archive installs (src/library/install.rs `Install`, #990): who signed it; where it goes (a toggle
+// of two, outside the list, with a line on the one chosen); warnings for code from an unknown source, kept in view; the
+// items, plugins and parts as rows of the Library's own height, ticked by the dial; the packages it needs with whether
+// they are here; the plugins' signers and the license; and Cancel and Install pinned at the foot, never scrolled away.
+export global PreinstallState {
+    in property <bool> open;
+    in property <string> title;
+    in property <string> subtitle;
+    in property <bool> destination;
+    in property <bool> own;
+    in property <string> helper;
+    in property <[InfoLine]> warnings;
+    in property <string> contents-head;
+    in property <[SettingData]> rows;
+    in property <string> needs-head;
+    in property <[PreinstallNeed]> needs;
+    in property <[InfoLine]> details;
+    in property <string> note;
+    in property <bool> note-warn;
+    in property <string> install-label;
+    // Where the dial's cursor is: 0 the first destination, 1 the second, 2 a row (its own `cursor`), 3 Cancel, 4 Install.
+    in property <int> cursor: -1;
+    // The body's first line in view, in rows, as the dial leaves it; how many rows the body holds and the most `first` shows.
+    in property <int> first;
+    in-out property <int> per-view: 1;
+    in-out property <int> most-first: 0;
+    callback destination-chosen(bool);
+    callback row-tapped(int);
+    callback cancel();
+    callback install();
+}
+
+// The cursor's ring just outside a control, so it shows on an accent fill too: as large as the control and `out` more
+// each way (the use sets its size).
+component Ring inherits Cursor {
+    in property <bool> on;
+    out property <length> out: Theme.cursor-width + Theme.hair;
+    x: -self.out;
+    y: -self.out;
+    shown: self.on;
+    always: true;
+    corner: Theme.button-radius(self.height - 2 * self.out) + self.out;
+}
+
+component Heading inherits Text {
+    color: Theme.muted;
+    font-size: Theme.small;
+    font-weight: 700;
+    vertical-alignment: center;
+    overflow: elide;
+}
+
+export component PreinstallModal inherits Rectangle {
+    property <length> gap: Theme.gap-between(Theme.gap);
+    // The Library's own list row and gap (part.slint's Part with `list-only`).
+    out property <length> row-h: Theme.list-row;
+    property <length> pitch: root.row-h + Theme.list-gap;
+    property <length> head-h: Theme.small + 2 * Theme.pad-tight;
+    property <length> line-h: Theme.body + Theme.pad-tight;
+    property <length> rows-h: PreinstallState.rows.length * root.pitch;
+    property <length> details-y: root.head-h + root.rows-h;
+    property <length> body-h: max(root.row-h, root.details-y + PreinstallState.details.length * root.line-h);
+    property <length> panel-w: min(1.6 * Theme.overlay-width, root.width - 2 * Theme.margin);
+    out property <length> panel-y: panel.y;
+    out property <length> panel-h: panel.height;
+    out property <length> footer-y: panel.y + foot.y;
+    out property <length> body-view-h: body.height;
+    // The dial's row put in view; a finger flicks the body freely and the next move starts from the dial's row again.
+    property <int> first: PreinstallState.first;
+    property <int> per-view: max(1, floor((body.height - root.head-h + Theme.list-gap) / root.pitch));
+    property <int> most-first: max(0, ceil((root.body-h - body.height) / root.pitch));
+    function scroll() { body.content-y = -min(max(0px, root.body-h - body.height), root.first * root.pitch); }
+    changed first => { root.scroll(); }
+    changed per-view => { PreinstallState.per-view = root.per-view; }
+    changed most-first => { PreinstallState.most-first = root.most-first; }
+    init => {
+        PreinstallState.per-view = root.per-view;
+        PreinstallState.most-first = root.most-first;
+        root.scroll();
+    }
+    background: Theme.scrim;
+    // Blocking: a tap outside the panel reaches nothing under it.
+    TouchArea { }
+    panel := Rectangle {
+        x: (root.width - self.width) / 2;
+        y: (root.height - self.height) / 2;
+        width: root.panel-w;
+        height: min(root.height - 2 * Theme.margin, layout.preferred-height);
+        background: Theme.raised;
+        border-radius: Theme.section-radius;
+        border-width: Theme.edge-width;
+        border-color: Theme.edge-color;
+        layout := VerticalLayout {
+            padding: Theme.pad;
+            spacing: root.gap;
+            VerticalLayout {
+                Text {
+                    text: PreinstallState.title;
+                    color: Theme.text;
+                    font-size: Theme.body;
+                    font-weight: 700;
+                    overflow: elide;
+                }
+                Text {
+                    text: PreinstallState.subtitle;
+                    color: Theme.muted;
+                    font-size: Theme.small;
+                    overflow: elide;
+                }
+            }
+            if PreinstallState.destination: VerticalLayout {
+                spacing: Theme.pad-tight;
+                Field {
+                    height: Theme.touch;
+                    HorizontalLayout {
+                        padding: Theme.pad-tight;
+                        spacing: Theme.pad-tight;
+                        for choice[i] in [{ label: "Import to My Library (editable)", own: true }, { label: "Install as Locked Pack", own: false }]: Rectangle {
+                            horizontal-stretch: 1;
+                            accessible-role: radio-button;
+                            accessible-label: choice.label;
+                            accessible-checkable: true;
+                            accessible-checked: PreinstallState.own == choice.own;
+                            Button {
+                                text: choice.label;
+                                on: PreinstallState.own == choice.own;
+                                bold: PreinstallState.own == choice.own;
+                                size: Theme.small;
+                                clicked => { PreinstallState.destination-chosen(choice.own); }
+                            }
+                            Ring {
+                                on: PreinstallState.cursor == i;
+                                width: parent.width + 2 * self.out;
+                                height: parent.height + 2 * self.out;
+                            }
+                        }
+                    }
+                }
+                Text {
+                    text: PreinstallState.helper;
+                    color: Theme.muted;
+                    font-size: Theme.small;
+                    wrap: word-wrap;
+                }
+            }
+            for line in PreinstallState.warnings: Text {
+                text: line.text;
+                color: Theme.danger;
+                font-size: Theme.small;
+                wrap: word-wrap;
+            }
+            body := Flickable {
+                min-height: root.head-h + root.row-h;
+                preferred-height: root.body-h;
+                vertical-stretch: 1;
+                content-height: root.body-h;
+                Heading {
+                    y: 0px;
+                    height: root.head-h;
+                    width: body.width;
+                    text: PreinstallState.contents-head;
+                }
+                for row[i] in PreinstallState.rows: Row {
+                    y: root.head-h + i * root.pitch;
+                    width: body.width;
+                    height: root.row-h;
+                    data: row;
+                    tapped => { PreinstallState.row-tapped(i); }
+                }
+                for line[i] in PreinstallState.details: Text {
+                    x: 0px;
+                    y: root.details-y + i * root.line-h;
+                    width: body.width;
+                    height: root.line-h;
+                    text: line.text;
+                    color: line.head ? Theme.muted : line.failed ? Theme.danger : Theme.text;
+                    font-size: Theme.small;
+                    font-weight: line.head ? 700 : 400;
+                    vertical-alignment: center;
+                    overflow: elide;
+                }
+            }
+            // The packages it needs, pinned under the list: one line each, the most pressing first.
+            if PreinstallState.needs.length > 0: VerticalLayout {
+                Heading {
+                    height: root.head-h;
+                    text: PreinstallState.needs-head;
+                }
+                for need in PreinstallState.needs: Rectangle {
+                    height: root.line-h;
+                    accessible-role: text;
+                    accessible-label: need.name + ", " + need.badge;
+                    property <color> ink: need.state == "download" ? Theme.accent : need.state == "missing" ? Theme.danger : Theme.positive;
+                    Text {
+                        x: 0px;
+                        width: parent.width - Theme.pad - badge.width;
+                        vertical-alignment: center;
+                        overflow: elide;
+                        color: Theme.text;
+                        font-size: Theme.small;
+                        text: need.detail == "" ? need.name : need.name + "  " + need.detail;
+                    }
+                    badge := Rectangle {
+                        x: parent.width - self.width;
+                        y: (parent.height - self.height) / 2;
+                        width: words.preferred-width + 2 * Theme.pad-tight;
+                        height: Theme.small + Theme.pad-tight;
+                        border-radius: self.height / 2;
+                        border-width: Theme.hair;
+                        border-color: parent.ink;
+                        background: parent.ink.with-alpha(0.15);
+                        words := Text {
+                            text: need.badge;
+                            color: badge.border-color;
+                            font-size: Theme.small;
+                            font-weight: 700;
+                            vertical-alignment: center;
+                            horizontal-alignment: center;
+                        }
+                    }
+                }
+            }
+            foot := HorizontalLayout {
+                spacing: root.gap;
+                Text {
+                    text: PreinstallState.note;
+                    color: PreinstallState.note-warn ? Theme.danger : Theme.muted;
+                    font-size: Theme.small;
+                    vertical-alignment: center;
+                    wrap: word-wrap;
+                    horizontal-stretch: 1;
+                }
+                for b[i] in [{ label: "Cancel", primary: false }, { label: PreinstallState.install-label, primary: true }]: Rectangle {
+                    width: max(Theme.button-width, measure.preferred-width + 2 * Theme.pad);
+                    height: Theme.touch;
+                    horizontal-stretch: 0;
+                    measure := Text { visible: false; text: b.label; font-size: Theme.button; font-weight: 700; }
+                    Button {
+                        text: b.label;
+                        on: b.primary;
+                        clicked => {
+                            if (b.primary) { PreinstallState.install(); } else { PreinstallState.cancel(); }
+                        }
+                    }
+                    Ring {
+                        on: PreinstallState.cursor == 3 + i;
+                        width: parent.width + 2 * self.out;
+                        height: parent.height + 2 * self.out;
                     }
                 }
             }

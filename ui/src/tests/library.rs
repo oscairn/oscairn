@@ -21,6 +21,42 @@ pub fn value_of(ui: &Shell, label: &str) -> String {
     rows(ui).into_iter().find(|r| r.label == label).unwrap_or_else(|| panic!("{label} in {:?}", labels(ui))).value.to_string()
 }
 
+/// The choices before an archive installs (#990) as the modal shows them: its stops' words in the dial's order (the
+/// destination toggle, the rows, Cancel and Install).
+pub fn stops(ui: &Shell) -> Vec<String> {
+    let s = ui.global::<crate::PreinstallState>();
+    assert!(s.get_open(), "the choices are open");
+    let mut out: Vec<String> = if s.get_destination() { vec!["Import to My Library (editable)".into(), "Install as Locked Pack".into()] } else { vec![] };
+    out.extend(s.get_rows().iter().map(|r| r.label.to_string()));
+    out.extend(["Cancel".to_string(), s.get_install_label().to_string()]);
+    out
+}
+
+/// The stop under the modal's cursor, by its place in `stops`.
+pub fn stop_at(ui: &Shell) -> usize {
+    let s = ui.global::<crate::PreinstallState>();
+    let lead = if s.get_destination() { 2 } else { 0 };
+    let rows = s.get_rows().iter().count();
+    match s.get_cursor() {
+        0 => 0,
+        1 => 1,
+        3 => lead + rows,
+        4 => lead + rows + 1,
+        _ => lead + s.get_rows().iter().position(|r| r.cursor).expect("a row has the cursor"),
+    }
+}
+
+/// All the modal says, as one text: title, signer, warnings, the packages it needs with their pills, details, its note.
+pub fn preinstall_text(ui: &Shell) -> String {
+    let s = ui.global::<crate::PreinstallState>();
+    let mut out = vec![s.get_title().to_string(), s.get_subtitle().to_string()];
+    out.extend(s.get_warnings().iter().map(|l| l.text.to_string()));
+    out.extend(s.get_needs().iter().map(|n| format!("{} {} {}", n.name, n.detail, n.badge)));
+    out.extend(s.get_details().iter().map(|l| l.text.to_string()));
+    out.push(s.get_note().to_string());
+    out.join(" ")
+}
+
 pub fn info(ui: &Shell) -> Vec<String> {
     ui.global::<PartState>().get_info().iter().map(|l| l.text.to_string()).collect()
 }
@@ -143,6 +179,17 @@ impl Rig {
         if target as i32 != now {
             self.act(Action::Move { pane: None, by: target as i32 - now });
         }
+        self.act(Action::Confirm(None))
+    }
+
+    /// The modal's cursor onto stop `label` by the dial, and a press (#990).
+    pub fn press_choice(&mut self, label: &str) -> Outcome {
+        let target = stops(self.ui()).iter().position(|l| l == label).unwrap_or_else(|| panic!("{label} in {:?}", stops(self.ui())));
+        let by = target as i32 - stop_at(self.ui()) as i32;
+        if by != 0 {
+            self.act(Action::Move { pane: None, by });
+        }
+        assert_eq!(stops(self.ui())[stop_at(self.ui())], label, "the cursor is on it");
         self.act(Action::Confirm(None))
     }
 
@@ -324,10 +371,12 @@ fn init_tags_are_folded_into_a_section_of_their_own() {
 /// or a company's (the repository is public). A new fixture name is added here on purpose.
 pub const INVENTED: &[&str] = &[
     "An invented package with a summary long enough that it has to be cut",
+    "Baroque Pipe Organ",
     "Big and bright",
     "Brass Corner",
     "Gig",
     "Gig Setlist",
+    "PipeOrgan DSP",
     "Brass Hall",
     "Bus A",
     "Chorus",

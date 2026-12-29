@@ -25,11 +25,11 @@ import { Piano, PianoState, PianoKey, PianoBand, PianoControl } from "piano.slin
 import { Library, LibraryState, SideGeo } from "library.slint";
 import { Settings, SettingsState } from "settings.slint";
 import { Notice, NoticeState } from "notice.slint";
-import { InstallModal, InstallState, InstallStep, InstallSegment } from "install.slint";
+import { InstallModal, InstallState, InstallStep, InstallSegment, PreinstallModal, PreinstallState, PreinstallNeed } from "install.slint";
 import { ControlPopup, ControlPopupState } from "popup.slint";
 import { EditColumn, EditState, EditTile } from "partedit.slint";
 import { WidgetProbe, WidgetSlot, WidgetState } from "@oscairn-widgets/slot.slint";
-export { Theme, ButtonStyle, EdgeStyle, DepthStyle, SliderStyle, TabStyle, TabPlacement, TabLabel, TouchFeedback, ReorderControl, MarkStyle, SectionStyle, RowStyle, Bar, BarAction, BarShortcut, HomeState, TileData, CardData, CardAction, SetlistState, SlotData, BarStop, SetlistPanelState, PanelButton, PlayState, SceneData, StripData, KnobButton, PlayLayout, PartState, SettingData, InfoLine, PartsState, PartRowData, ChipData, SendData, ToolData, MixerState, MixStrip, ControlsState, ControlRowData, TableRowData, TableCellData, ControlToolData, MenuState, MenuRow, SubWindows, TempoState, SwitcherState, AppRow, RoutingState, RoutingBox, RoutingWire, RoutingLink, PanelCellData, PanelRowData, KeyboardState, KeyData, StripState, StripKey, PianoState, PianoKey, PianoBand, PianoControl, GridState, GridTile, GridCard, GridHeading, GridPanel, GridPoint, LibraryState, SideGeo, NoticeState, InstallState, InstallStep, InstallSegment, SettingsState, KnobEdge, ScreenKnobs, ControlPopupState, EditState, EditTile, WidgetProbe, WidgetState }
+export { Theme, ButtonStyle, EdgeStyle, DepthStyle, SliderStyle, TabStyle, TabPlacement, TabLabel, TouchFeedback, ReorderControl, MarkStyle, SectionStyle, RowStyle, Bar, BarAction, BarShortcut, HomeState, TileData, CardData, CardAction, SetlistState, SlotData, BarStop, SetlistPanelState, PanelButton, PlayState, SceneData, StripData, KnobButton, PlayLayout, PartState, SettingData, InfoLine, PartsState, PartRowData, ChipData, SendData, ToolData, MixerState, MixStrip, ControlsState, ControlRowData, TableRowData, TableCellData, ControlToolData, MenuState, MenuRow, SubWindows, TempoState, SwitcherState, AppRow, RoutingState, RoutingBox, RoutingWire, RoutingLink, PanelCellData, PanelRowData, KeyboardState, KeyData, StripState, StripKey, PianoState, PianoKey, PianoBand, PianoControl, GridState, GridTile, GridCard, GridHeading, GridPanel, GridPoint, LibraryState, SideGeo, NoticeState, InstallState, InstallStep, InstallSegment, PreinstallState, PreinstallNeed, SettingsState, KnobEdge, ScreenKnobs, ControlPopupState, EditState, EditTile, WidgetProbe, WidgetState }
 
 export component Shell inherits Window {
     // A computer's window: its title and least size (windows.rs); a device's screen is its size, with neither set.
@@ -365,6 +365,16 @@ export component Shell inherits Window {
         width: root.content-right;
         height: root.content-bottom - root.content-top;
     }
+    // The choices before an archive installs (#990): over everything, the top bar too, until Install or Cancel.
+    preinstall-modal := PreinstallModal {
+        visible: PreinstallState.open;
+        width: parent.width;
+        height: parent.height;
+    }
+    out property <length> preinstall-panel-y: preinstall-modal.panel-y;
+    out property <length> preinstall-panel-h: preinstall-modal.panel-h;
+    out property <length> preinstall-footer-y: preinstall-modal.footer-y;
+    out property <length> preinstall-row-h: preinstall-modal.row-h;
     // An install job running (#986): over everything, the top bar too, until it ends.
     install-modal := InstallModal {
         visible: InstallState.open;

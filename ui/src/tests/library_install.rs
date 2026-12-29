@@ -34,11 +34,6 @@ fn archive(kind: &str, items: &[(&str, &str, &str)], code: serde_json::Value) ->
         "license": "CC0", "source": {"url": "https://example.org/pack", "revision": "v1"}})
 }
 
-/// A panel's lines as one text per line.
-fn rows_text(lines: &[String]) -> Vec<String> {
-    lines.to_vec()
-}
-
 /// The menu entry that exports an item (actions.rs).
 const EXPORT: usize = 8;
 
@@ -68,19 +63,26 @@ fn a_file_is_chosen_and_its_contents_asked_about() {
     r.press_row("pack.olib");
     assert_eq!(r.e.methods(), ["library.contents"]);
     assert_eq!(r.e.called("library.contents"), [json!({"file": dir.join("pack.olib").display().to_string()})]);
-    // A library archive is installed locked by default; Performances first, then Sounds.
-    assert_eq!(labels(r.ui()), ["Into my own, to edit", "As a locked library", "Dawn Pad", "Dusk Lead", "Warm Bass", "Install", "Cancel"]);
-    let on: Vec<bool> = rows(r.ui()).iter().map(|x| x.on).collect();
-    assert_eq!(on, [false, true, true, true, true, false, false]);
-    assert_eq!(rows(r.ui())[2].value.to_string(), "Performance");
-    let lines = info(r.ui());
-    assert_eq!(lines[0], "Install Friend Pack");
-    let text = lines.join(" ");
-    assert!(text.contains("Signed by Quill (0123 4567 89ab cdef), a key you trust"), "{text}");
+    // The choices are a modal over the list (#990): the destination a toggle outside its rows, a library archive
+    // locked by default; Performances first, then Sounds; Cancel and Install at its foot, the cursor on Install.
+    let ui = r.ui().clone_strong();
+    let pre = ui.global::<crate::PreinstallState>();
+    assert_eq!(stops(r.ui()), ["Import to My Library (editable)", "Install as Locked Pack", "Dawn Pad", "Dusk Lead", "Warm Bass", "Cancel", "Install"]);
+    assert!(!pre.get_own(), "a library archive goes in locked");
+    assert_eq!(pre.get_cursor(), 4, "the cursor starts on Install");
+    let items: Vec<crate::SettingData> = pre.get_rows().iter().collect();
+    assert!(items.iter().all(|x| x.on && x.switch), "every item ticked, as a checkbox");
+    assert_eq!(items[0].value.to_string(), "Performance");
+    assert_eq!(pre.get_contents_head().as_str(), "Contents: 2 Performances · 1 Sound");
+    assert_eq!(pre.get_title().as_str(), "Install Friend Pack");
+    let text = preinstall_text(r.ui());
+    assert!(text.contains("pack.olib  ·  Signed by Quill (0123 4567 89ab cdef), a key you trust"), "{text}");
     assert!(text.contains("CC0") && text.contains("Source: https://example.org/pack at v1"), "{text}");
-    // Everything ticked is all of it: an empty list.
+    assert_eq!(r.c.path(), ["Library", "Performances"], "the list stays under it");
+    // Everything ticked is all of it: an empty list. A press goes to Install, where the cursor starts.
     r.e.calls.clear();
-    r.press_row("Install");
+    r.act(Action::Confirm(None));
+    assert!(!pre.get_open(), "the modal closes as the install goes");
     assert_eq!(r.e.called("library.install"), [json!({"file": dir.join("pack.olib").display().to_string(), "asLibrary": true, "items": [], "acceptUnsignedCode": false})]);
     assert_eq!(footer(r.ui()).0, "Installed 3.");
     assert_eq!(r.c.path(), ["Library", "Performances"], "back on the list");
@@ -97,34 +99,43 @@ fn the_choices_make_the_request() {
     r.e.archives = vec![(dir.join("pack.olib").display().to_string(), archive("performance", &[("performance", "x1", "Dawn Pad"), ("performance", "p4", "Brass Corner"), ("sound", "x2", "Warm Bass")], json!([])))];
     open_chooser(&mut r, &dir);
     r.press_row("pack.olib");
-    // An exported item is installed as the user's own by default.
-    assert_eq!(rows(r.ui()).iter().map(|x| x.on).collect::<Vec<_>>()[..2], [true, false]);
-    r.press_row("As a locked library");
-    assert_eq!(rows(r.ui()).iter().map(|x| x.on).collect::<Vec<_>>()[..2], [false, true]);
-    r.press_row("Into my own, to edit");
+    // An exported item is installed as the user's own by default; the toggle says what each does.
+    let ui = r.ui().clone_strong();
+    let pre = ui.global::<crate::PreinstallState>();
+    assert!(pre.get_own());
+    assert!(pre.get_helper().contains("to edit"), "{}", pre.get_helper());
+    r.press_choice("Install as Locked Pack");
+    assert!(!pre.get_own() && pre.get_helper().contains("locked"), "{}", pre.get_helper());
+    r.press_choice("Import to My Library (editable)");
     // Untick two: one is asked for.
-    r.press_row("Brass Corner");
-    r.press_row("Warm Bass");
+    r.press_choice("Brass Corner");
+    r.press_choice("Warm Bass");
     r.e.calls.clear();
-    r.press_row("Install");
+    r.press_choice("Install");
     assert_eq!(r.e.called("library.install")[0]["items"], json!(["x1"]));
     assert_eq!(r.e.called("library.install")[0]["asLibrary"], false);
     // None ticked.
     open_chooser(&mut r, &dir);
     r.press_row("pack.olib");
     for name in ["Dawn Pad", "Brass Corner", "Warm Bass"] {
-        r.press_row(name);
+        r.press_choice(name);
     }
     r.e.calls.clear();
-    r.press_row("Install");
+    r.press_choice("Install");
     assert!(r.e.calls.is_empty());
-    assert_eq!(footer(r.ui()).0, "Choose at least one item.");
-    r.press_row("Cancel");
+    assert_eq!((pre.get_note().as_str(), pre.get_note_warn()), ("Choose at least one item.", true), "said at the modal's foot");
+    r.press_choice("Cancel");
+    assert!(!pre.get_open());
     assert_eq!(r.c.path(), ["Library", "Performances"], "Cancel closes the choices, as the JUCE dialog's does");
+    // Back cancels too.
+    open_chooser(&mut r, &dir);
+    r.press_row("pack.olib");
+    r.act(Action::Cancel(None));
+    assert!(!pre.get_open() && r.e.called("library.install").is_empty());
     // The ones already here are counted.
     open_chooser(&mut r, &dir);
     r.press_row("pack.olib");
-    r.press_row("Install");
+    r.press_choice("Install");
     assert!(footer(r.ui()).0.starts_with("Installed 1, 2 already here."), "{}", footer(r.ui()).0);
 }
 
@@ -143,18 +154,21 @@ fn code_from_an_unknown_source_is_warned_about() {
     r.e.archives = vec![(dir.join("synth.olib").display().to_string(), archive("plugin", &[], code))];
     open_chooser(&mut r, &dir);
     r.press_row("synth.olib");
-    assert_eq!(labels(r.ui()), ["Install anyway", "Cancel"], "a plugin package has no choice of how and no items");
-    let lines = rows_text(&info(r.ui()));
-    let text = lines.join(" ");
+    assert_eq!(stops(r.ui()), ["Cancel", "Install anyway"], "a plugin package has no choice of how and no items");
+    let ui = r.ui().clone_strong();
+    let pre = ui.global::<crate::PreinstallState>();
+    assert_eq!(pre.get_cursor(), 3, "with unknown code the cursor starts on Cancel");
+    let warnings: Vec<String> = pre.get_warnings().iter().map(|l| l.text.to_string()).collect();
+    assert_eq!(warnings[0], "These plugins run code from an unknown source:", "kept in view above the list");
+    let text = preinstall_text(r.ui());
     assert!(text.contains("These plugins run code from an unknown source:"), "{text}");
     assert!(text.contains("• Fuzz 1.2 (linux-arm64), signed by unknown key aaaabbbbccccdddd"), "{text}");
     assert!(text.contains("• Hiss 0.1 (macos-arm64), unsigned"), "{text}");
     assert!(text.contains("Signed by a revoked key, so not installed: • Old 3 (linux-arm64)"), "{text}");
     assert!(text.contains("Old 3 (linux-arm64): Signed by Pebble (1111 2222 3333 4444), which is revoked, not installed"), "{text}");
     assert!(!text.contains("• Fine"), "a trusted build is not warned about");
-    assert_eq!(rows(r.ui()).len(), 2);
     r.e.calls.clear();
-    r.press_row("Install anyway");
+    r.press_choice("Install anyway");
     assert_eq!(r.e.called("library.install"), [json!({"file": dir.join("synth.olib").display().to_string(), "asLibrary": false, "items": [], "acceptUnsignedCode": true})]);
 }
 
@@ -172,7 +186,7 @@ fn an_app_in_an_archive_asks_what_it_may_do() {
         open_chooser(&mut r, &dir);
         r.press_row("gig.olib");
         r.e.calls.clear();
-        r.press_row("Install");
+        r.press_choice("Install");
         let (title, message, choices) = r.c.take_notice().expect("the install prompt");
         assert_eq!((title.as_str(), choices.as_slice()), ("Install Gig?", ["Install".to_string(), "Cancel".to_string()].as_slice()));
         assert!(message.contains("Signed by Quill (0123 4567 89ab cdef), a key you trust") && message.contains("• Library: read and change your library") && message.contains("• Network: "), "{message}");
@@ -207,7 +221,7 @@ fn an_install_refusal_reads_the_reason_not_the_words() {
     r.e.archives = vec![(path.clone(), archive("package", &[], json!([app])))];
     open_chooser(&mut r, &dir);
     r.press_row("pack.olib");
-    r.press_row("Install");
+    r.press_choice("Install");
     let (title, _, choices) = r.c.take_notice().expect("the install prompt");
     assert_eq!((title.as_str(), choices.as_slice()), ("Install unknown source?", ["Install".to_string(), "Cancel".to_string()].as_slice()));
     r.c.noticed(Some(1));
@@ -219,7 +233,7 @@ fn an_install_refusal_reads_the_reason_not_the_words() {
     r.e.install_error = Some(Error { code: -32005, message: "it runs code from an unknown source: confirm what it may do 1.0 (macos-arm64) unsigned; install it accepting unsigned code to go ahead".into(), data: json!({"reason": "unknown-source", "code": [named]}) });
     open_chooser(&mut r, &dir);
     r.press_row("pack.olib");
-    r.press_row("Install");
+    r.press_choice("Install");
     assert!(r.c.take_notice().is_none(), "an unknown-source refusal is not the app permissions prompt");
     assert!(footer(r.ui()).0.contains("unknown source"), "{:?}", footer(r.ui()));
 }
@@ -429,7 +443,7 @@ fn an_archive_that_brings_packages_is_followed_to_its_end() {
         (r.e.fetches, r.e.progress) = (true, Some((12 << 20, 340 << 20)));
         open_chooser(&mut r, &dir);
         r.press_row("pack.olib");
-        r.press_row("Install");
+        r.press_choice("Install");
         r
     };
     let mut r = start(json!([]));

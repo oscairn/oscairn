@@ -226,7 +226,7 @@ impl Screen {
             Ok(r) => {
                 self.say("");
                 self.leave(); // the file chooser
-                self.enter(Mode::Install(Box::new(Install::from_json(file, &r))));
+                self.preinstall = Some(Box::new(Install::from_json(file, &r)));
             }
             Err(e) => {
                 self.say("");
@@ -235,19 +235,16 @@ impl Screen {
         }
     }
 
-    pub(super) fn install_press(&mut self, at: usize) {
-        let Mode::Install(install) = &mut self.mode else { return };
-        match install.press(at) {
-            Some(install::Choice::Install) => match install.request() {
-                Ok(params) => {
-                    self.asker = false; // what came of it is said here
-                    self.start_job(JobKind::Install, "library.install", params, "Installing...");
-                    self.leave();
-                }
-                Err(why) => self.say(why),
-            },
-            Some(install::Choice::Cancel) => self.leave(),
-            _ => {}
+    /// Install pressed on the choices: the request goes, or why not is said at the modal's foot.
+    pub(super) fn install_chosen(&mut self) {
+        let Some(install) = self.preinstall.as_mut() else { return };
+        match install.request() {
+            Ok(params) => {
+                self.preinstall = None;
+                self.asker = false; // what came of it is said here
+                self.start_job(JobKind::Install, "library.install", params, "Installing...");
+            }
+            Err(why) => install.message = why.into(),
         }
     }
 

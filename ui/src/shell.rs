@@ -777,6 +777,12 @@ pub fn start(id: usize, ui: &Shell, socket: PathBuf, profile: &Profile, post: im
     ui.global::<crate::LibraryState>().on_side_resized(move || with_app(id, |a| a.on_library(|l| l.show())));
     ui.global::<crate::SettingsState>().on_show_page(move |i| with_app(id, |a| a.on_settings(|s| s.tap_page(i.max(0) as usize))));
     ui.global::<crate::InstallState>().on_cancel(move || with_app(id, |a| a.on_library(|l| l.cancel_install())));
+    let pre = ui.global::<crate::PreinstallState>();
+    let tap = move |what: library::PreinstallTap| with_app(id, |a| a.library_act(|l| l.preinstall_tap(what)));
+    pre.on_destination_chosen(move |own| tap(library::PreinstallTap::Own(own)));
+    pre.on_row_tapped(move |k| tap(library::PreinstallTap::Row(k.max(0) as usize)));
+    pre.on_cancel(move || tap(library::PreinstallTap::Cancel));
+    pre.on_install(move || tap(library::PreinstallTap::Install));
     let notice = ui.global::<crate::NoticeState>();
     notice.on_tapped(move |i| with_app(id, |a| a.notice_tap(i.max(0) as usize)));
     notice.on_pressed(move || with_app(id, |a| a.notice_press()));
@@ -2218,9 +2224,14 @@ impl App {
         matches!(self.screen, Screen::Setlist | Screen::Play)
     }
 
+    /// The choices before an archive installs are over the Library (#990).
+    fn preinstall_open(&self) -> bool {
+        self.screen == Screen::Library && self.library.preinstall().is_some()
+    }
+
     /// Something lies over the screen and takes what is pressed.
     fn covered(&self) -> bool {
-        self.install_view.is_some() || self.app_in_front() || self.switcher.is_some() || self.keyboard.is_some() || self.piano.is_some() || self.question.is_some() || self.menu.is_some() || self.tempo.is_some()
+        self.install_view.is_some() || self.preinstall_open() || self.app_in_front() || self.switcher.is_some() || self.keyboard.is_some() || self.piano.is_some() || self.question.is_some() || self.menu.is_some() || self.tempo.is_some()
     }
 
     /// BANK or a numbered button, on any screen (#21). A slot opened away from the Setlist and Play would lose unsaved edits
@@ -2263,6 +2274,9 @@ impl App {
         }
         if self.install_view.is_some() {
             return self.install_act(action);
+        }
+        if self.preinstall_open() {
+            return self.library_act(|l| l.act(action));
         }
         if self.keyboard.is_some() {
             return self.keyboard_act(action);

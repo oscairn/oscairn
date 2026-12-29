@@ -36,10 +36,16 @@ pub(super) fn signer_json(s: &Signer) -> String {
     )
 }
 
-pub(super) fn library_contents(session: &Session, p: &Value) -> Result<String> {
+pub(super) fn library_contents(session: &mut Session, p: &Value) -> Result<String> {
     fields(p, &["file"])?;
     let file = string(p.member("file"))?;
     let a = session.archive_contents(file).map_err(|e| Failure::new(-32005, e))?;
+    let needs: Vec<String> = session
+        .archive_needs(file)
+        .map_err(|e| Failure::new(-32005, e))?
+        .iter()
+        .map(|(d, state)| format!(r#"{{"id":{},"version":{},"state":{}}}"#, quote(&d.id), quote(&d.version), quote(state)))
+        .collect();
     let items: Vec<String> = a
         .items
         .iter()
@@ -67,7 +73,7 @@ pub(super) fn library_contents(session: &Session, p: &Value) -> Result<String> {
         format!(r#","programs":{}"#, join(&list))
     };
     Ok(format!(
-        r#"{{"id":{},"name":{},"kind":{},"items":{},"code":{},"signer":{},"license":{},"source":{source},"format":{},"release":{},"parts":{}{mf}{programs}}}"#,
+        r#"{{"id":{},"name":{},"kind":{},"items":{},"code":{},"signer":{},"license":{},"source":{source},"format":{},"release":{},"parts":{},"needs":{}{mf}{programs}}}"#,
         quote(&a.id),
         quote(&a.name),
         quote(&a.kind),
@@ -78,6 +84,7 @@ pub(super) fn library_contents(session: &Session, p: &Value) -> Result<String> {
         a.format,
         quote(&a.release),
         parts_json(&a.parts),
+        join(&needs),
     ))
 }
 

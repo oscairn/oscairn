@@ -1746,6 +1746,11 @@ or a plugin package (`kind` `plugin`: plugin builds and no items).
   beside its items. It is there only when items and programs come to two or more, and its presence
   says that `library.install` takes `programs`. An item in an optional part carries that part's ID
   as `part`.
+  `needs` (#990) is each package the archive's manifest names as a
+  [dependency](library-archive.md#package-dependencies), `{id,version,state}`: `version` the least it
+  works with, `state` `installed` (a package here satisfies it), `download` (not here, and a
+  repository is on, so installing the whole archive fetches it) or `missing` (not here and no
+  repository on); an empty list when it names none.
   A plugin's `id` or `version` that is empty or holds whitespace or a control character is refused
   ([the index builder's rule](rfcs/0031-package-repository-and-distribution.md), #505).
 - `library.install` takes `{file}` and optional `asLibrary`, `items` (IDs; absent or empty

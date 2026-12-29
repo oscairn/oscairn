@@ -3944,6 +3944,31 @@ impl Session {
     /// `library.install` of a whole archive that needs packages this device lacks (#892): a job that fetches them from the
     /// repositories that are on, then installs them and the archive. None when it lacks none, or no repository is on: the
     /// archive installs at once.
+    /// The packages an archive needs (#990), each with how an install of the whole archive gets it: `installed` when
+    /// a package here satisfies it, `download` when a repository is on to fetch it from, else `missing`.
+    pub fn archive_needs(&mut self, file: &str) -> Result<Vec<(Dependency, &'static str)>, String> {
+        let Ok(Some(OpenedPackage4 { manifest, .. })) = open_package4(Path::new(file)) else { return Ok(Vec::new()) };
+        if manifest.dependencies.is_empty() {
+            return Ok(Vec::new());
+        }
+        let have = self.installed_packages()?;
+        let fetch = self.repositories().map_err(|e| e.to_string())?.iter().any(|r| r.enabled);
+        Ok(manifest
+            .dependencies
+            .into_iter()
+            .map(|d| {
+                let state = if have.iter().any(|h| satisfies(h, &d.id, &d.version, &d.max_version)) {
+                    "installed"
+                } else if fetch {
+                    "download"
+                } else {
+                    "missing"
+                };
+                (d, state)
+            })
+            .collect())
+    }
+
     pub fn install_archive_with_needs(&mut self, file: &str, as_library: bool, accept_unsigned: bool, optional: Option<&[String]>) -> Result<Option<u64>, PackageJobError> {
         // What is wrong with the file, its install says.
         let Ok(Some(OpenedPackage4 { manifest, .. })) = open_package4(Path::new(file)) else { return Ok(None) };

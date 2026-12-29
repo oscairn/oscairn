@@ -767,6 +767,18 @@ fn packages_install_and_add_part_local_repo() -> Result<(), String> {
         .join(&plat);
     write_file(&store_plat.join("synth.clap"), b"older-different-binary")?;
 
+    // #990: library.contents names each package the archive needs and whether one here satisfies it.
+    let main_q = json::quote(&main_olib.to_string_lossy());
+    let need_state = |rpc: &mut JsonRpc, session: &mut Session| -> Result<Vec<(String, String, String)>, String> {
+        let c = call(rpc, session, "library.contents", &format!(r#"{{"file":{main_q}}}"#))?;
+        as_array(c.member("result").and_then(|r| r.member("needs")))?
+            .iter()
+            .map(|n| Ok((as_str(n.member("id"))?.to_owned(), as_str(n.member("version"))?.to_owned(), as_str(n.member("state"))?.to_owned())))
+            .collect()
+    };
+    let before = need_state(&mut rpc, &mut session)?;
+    assert!(matches!(before.as_slice(), [(id, v, state)] if id == "org.example.dep" && v == "1.0.0" && state != "installed"), "{before:?}");
+
     // Missing app grant fails with #719 reason "permissions" and installs neither dependency nor main.
     let j1 = as_u64(
         call(&mut rpc, &mut session, "packages.install", &format!(r#"{{"source":{repo_q},"id":"org.example.main","optional":[],"replace":true}}"#))?
@@ -808,6 +820,7 @@ fn packages_install_and_add_part_local_repo() -> Result<(), String> {
     assert!(home.path.join("Libraries/org.example.dep").is_dir());
     assert!(home.path.join("Libraries/org.example.main").is_dir());
     assert!(!home.path.join("Libraries/org.example.main.extras").exists());
+    assert_eq!(need_state(&mut rpc, &mut session)?, [("org.example.dep".to_owned(), "1.0.0".to_owned(), "installed".to_owned())]);
 
     // #718: remove the installed app folder so addPart must reinstall the app anew.
     let installed_app = home.path.join("Apps/com.example.mainapp@1.0.0");

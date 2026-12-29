@@ -1443,7 +1443,10 @@ impl App {
                 apps_glue::STOPPED => self.app_stopped(&params),
                 apps_glue::OFFER => self.app_offered(&params),
                 "engine.busy" => self.busy_over(),
-                "performance.loading" => self.loading(&params),
+                "performance.loading" => {
+                    self.hide_popup();
+                    self.loading(&params);
+                }
                 "record" => {
                     self.on_recorder(recorder::Screen::changed);
                     let takes = topbar::recording(&params);

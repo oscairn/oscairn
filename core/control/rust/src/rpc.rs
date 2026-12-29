@@ -2893,6 +2893,7 @@ pub struct JsonRpc {
     values: bool,
     last_values: Option<u64>,
     values_sent: Option<crate::session::LiveValues>, // Session::liveValues as controls.changed last sent them
+    values_revision: u64,                            // Session::revision when values_sent was recorded (#1006)
     controllers: bool,
     last_controllers: Option<u64>,
     last_controllers_value: String,
@@ -3188,25 +3189,35 @@ impl JsonRpc {
         // second: what the views show and devices get back, with no graph read.
         if self.values && due(self.last_values) {
             let v = session.live_values();
-            let was = self.values_sent.as_ref();
-            let controls: Vec<String> =
-                v.0.iter()
-                    .filter(|c| was.is_none_or(|w| !w.0.contains(c)))
-                    .map(|(id, value)| format!(r#"{{"control":{id},"value":{}}}"#, encode(*value)))
-                    .collect();
-            let parts: Vec<String> =
-                v.1.iter()
-                    .filter(|f| was.is_none_or(|w| !w.1.contains(f)))
-                    .map(|(part, level, mute, pan)| format!(r#"{{"part":{part},"level":{},"mute":{mute},"pan":{}}}"#, encode(*level), encode(*pan)))
-                    .collect();
-            let master = was.is_none_or(|w| w.2 != v.2 || w.3 != v.3);
-            // The interval runs from the last one sent, so a move after a pause goes at the next poll.
-            if !controls.is_empty() || !parts.is_empty() || master {
-                let master = if master { format!(r#","master":{{"level":{},"pan":{}}}"#, encode(v.2), encode(v.3)) } else { String::new() };
-                send("controls.changed", &format!(r#"{{"controls":{},"parts":{}{master}}}"#, join(&controls), join(&parts)));
-                self.last_values = Some(now);
+            let rev = session.revision();
+            // A structural graph change (such as opening a new Performance, #1006) replaces controls and parts
+            // wholesale; `graph.changed` tells clients to re-read `graph.get`, so resync `values_sent` here
+            // without emitting a spurious `controls.changed` that pops up the knob HUD.
+            if self.graph && self.values_sent.is_some() && rev != self.values_revision {
+                self.values_sent = Some(v);
+                self.values_revision = rev;
+            } else {
+                let was = self.values_sent.as_ref();
+                let controls: Vec<String> =
+                    v.0.iter()
+                        .filter(|c| was.is_none_or(|w| !w.0.contains(c)))
+                        .map(|(id, value)| format!(r#"{{"control":{id},"value":{}}}"#, encode(*value)))
+                        .collect();
+                let parts: Vec<String> =
+                    v.1.iter()
+                        .filter(|f| was.is_none_or(|w| !w.1.contains(f)))
+                        .map(|(part, level, mute, pan)| format!(r#"{{"part":{part},"level":{},"mute":{mute},"pan":{}}}"#, encode(*level), encode(*pan)))
+                        .collect();
+                let master = was.is_none_or(|w| w.2 != v.2 || w.3 != v.3);
+                // The interval runs from the last one sent, so a move after a pause goes at the next poll.
+                if !controls.is_empty() || !parts.is_empty() || master {
+                    let master = if master { format!(r#","master":{{"level":{},"pan":{}}}"#, encode(v.2), encode(v.3)) } else { String::new() };
+                    send("controls.changed", &format!(r#"{{"controls":{},"parts":{}{master}}}"#, join(&controls), join(&parts)));
+                    self.last_values = Some(now);
+                }
+                self.values_sent = Some(v);
+                self.values_revision = rev;
             }
-            self.values_sent = Some(v);
         }
         // Controllers (RFC 0011's instant controls): positions and the control moved last, for learn.
         if self.controllers && due(self.last_controllers) {
@@ -3654,5 +3665,37 @@ mod tests {
         let made = session.parts().last().unwrap();
         assert_eq!(loaded, format!(r#"{{"jsonrpc":"2.0","id":2,"result":{{"part":{}}}}}"#, made.id));
         assert_eq!((made.from.sound.as_str(), made.from.name.as_str()), (id.as_str(), "Check"), "the Sound asked for");
+    }
+
+    #[test]
+    fn performance_load_does_not_emit_spurious_controls_changed() {
+        let mut session = Session::new(48_000.0, 128).unwrap();
+        let mut rpc = JsonRpc::new();
+        let _ = rpc.dispatch(&mut session, br#"{"jsonrpc":"2.0","id":1,"method":"subscribe","params":{"topics":["graph.changed","controls.changed"]}}"#);
+        let first = rpc.notifications(&mut session, 1_000_000_000);
+        assert!(first.iter().any(|n| n.contains(r#""method":"controls.changed""#)), "initial snapshot on subscribe: {first:?}");
+
+        // Opening a new Performance (and adding a control) bumps session.revision(); graph.changed fires,
+        // NOT a spurious controls.changed that pops up the knob HUD (#1006).
+        let _ = rpc.dispatch(&mut session, br#"{"jsonrpc":"2.0","id":2,"method":"performance.new","params":{}}"#);
+        let ctrl = rpc.dispatch(&mut session, br#"{"jsonrpc":"2.0","id":3,"method":"controls.add","params":{"name":"Cutoff"}}"#).unwrap();
+        let id = json::parse(ctrl.as_bytes())
+            .unwrap()
+            .member("result")
+            .and_then(|r| r.member("control"))
+            .and_then(|v| match v {
+                Value::Number(n) => n.parse::<u64>().ok(),
+                _ => None,
+            })
+            .unwrap();
+        let after_load = rpc.notifications(&mut session, 2_000_000_000);
+        assert!(after_load.iter().any(|n| n.contains(r#""method":"graph.changed""#)), "graph.changed emitted: {after_load:?}");
+        assert!(!after_load.iter().any(|n| n.contains(r#""method":"controls.changed""#)), "no spurious controls.changed on load: {after_load:?}");
+
+        // The very next genuine knob move immediately emits controls.changed without being swallowed.
+        let set_req = format!(r#"{{"jsonrpc":"2.0","id":4,"method":"controls.set","params":{{"control":{id},"value":0.75}}}}"#);
+        let _ = rpc.dispatch(&mut session, set_req.as_bytes());
+        let after_move = rpc.notifications(&mut session, 3_000_000_000);
+        assert!(after_move.iter().any(|n| n.contains(r#""method":"controls.changed""#) && n.contains("0.75")), "real knob move emits controls.changed: {after_move:?}");
     }
 }

@@ -354,7 +354,9 @@ fn the_install_prompt_holds_an_apps_install_and_its_wider_update_until_the_perso
         c.chosen(2);
         serve(c);
         press(c, file);
-        press(c, "Install");
+        assert!(s.ui.global::<crate::PreinstallState>().get_open(), "the pre-install modal opens for {file}");
+        c.act(Action::Confirm(None));
+        serve(c);
         c.take_notice().unwrap_or_else(|| panic!("the install prompt; said {:?}; the engine's log:\n{}", footer(&s.ui), engine.log()))
     };
 

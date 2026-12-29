@@ -2061,8 +2061,18 @@ fn a_newer_bundled_version_in_line_plays_a_sound_whose_version_is_not_here() {
     let lead = save_synth_at(&mut s, "BundledLead", "0.1.5");
     open_nothing(&mut s);
     s.remove_plugin("clap", SYNTH, "0.1.5", "").unwrap();
-    let bundled_dir = home.path.join("bundled");
+    // Place bundled_dir outside OSCAIRN_DATA_HOME (like /usr/lib/oscairn/plugins or Oscairn.app/Contents/MacOS/plugins)
+    // so the Linux Landlock worker sandbox (#648) can read it.
+    let bundled_dir = std::env::temp_dir().join(format!("oscairn-s6-bundled-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&bundled_dir);
     std::fs::create_dir_all(&bundled_dir).unwrap();
+    struct RemoveDir(PathBuf);
+    impl Drop for RemoveDir {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+    let _clean_bundled = RemoveDir(bundled_dir.clone());
     fn copy_any(src: &Path, dst: &Path) {
         if src.is_dir() {
             std::fs::create_dir_all(dst).unwrap();

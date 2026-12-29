@@ -172,7 +172,7 @@ fn press(s: &mut Shelf, label: &str) {
 }
 
 /// A menu's choice by its label, tapped, the menu's view turned to it when it is not in the first.
-fn tap_menu(s: &mut Shelf, label: &str) {
+pub(super) fn tap_menu(s: &mut Shelf, label: &str) {
     s.f.screen.frame();
     let ui = s.ui();
     for _ in 0..6 {

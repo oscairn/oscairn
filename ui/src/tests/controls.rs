@@ -28,7 +28,7 @@ fn target(kind: &str, extra: serde_json::Value) -> serde_json::Value {
 }
 
 /// The Parts list's Performance with two controls, two scenes and the nodes' parameter revisions.
-fn graph() -> serde_json::Value {
+pub(super) fn graph() -> serde_json::Value {
     let mut g = parts_graph();
     for n in g["nodes"].as_array_mut().unwrap() {
         n["parameterRevision"] = json!(1);
@@ -47,7 +47,7 @@ fn graph() -> serde_json::Value {
     g
 }
 
-fn controls_screen(s: &mut Screen, graph: &serde_json::Value) -> Controls {
+pub(super) fn controls_screen(s: &mut Screen, graph: &serde_json::Value) -> Controls {
     let mut c = Controls::new(&s.ui);
     s.ui.set_screen(11);
     s.frame();
@@ -67,7 +67,7 @@ fn list_reply() -> serde_json::Value {
 
 /// Answers what the page asked as it was shown, as the engine would: the same parameters for every node,
 /// and the Performance's controls playing (the default).
-fn answer(c: &mut Controls) {
+pub(super) fn answer(c: &mut Controls) {
     for (request, method, params) in std::mem::take(&mut c.out) {
         match (&request, method) {
             (Request::List(node), "params.list") => {

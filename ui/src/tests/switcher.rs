@@ -21,7 +21,7 @@ fn press() {
     shell::act(Action::Confirm(None));
 }
 
-fn on(name: &str, screen: S) -> Fixture {
+pub(super) fn on(name: &str, screen: S) -> Fixture {
     let mut f = Fixture::new(name);
     f.engine.answer(); // session.hello
     f.pump();
@@ -29,7 +29,7 @@ fn on(name: &str, screen: S) -> Fixture {
     f
 }
 
-fn open(f: &Fixture) -> bool {
+pub(super) fn open(f: &Fixture) -> bool {
     f.screen.ui.global::<SwitcherState>().get_open()
 }
 
@@ -43,7 +43,7 @@ fn cursor(f: &Fixture) -> Option<(String, i32)> {
 }
 
 /// Answers everything asked, memory.state with `state`; what was asked of memory.* besides, in order.
-fn serve(f: &mut Fixture, state: &Value) -> Vec<(String, Value)> {
+pub(super) fn serve(f: &mut Fixture, state: &Value) -> Vec<(String, Value)> {
     let mut asked = vec![];
     f.drain();
     while let Some(r) = f.engine.try_request(std::time::Duration::from_millis(60)) {

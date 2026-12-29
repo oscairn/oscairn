@@ -150,6 +150,10 @@ export component Home inherits Rectangle {
         width: root.width;
         height: root.view-h + Theme.hair; // a joined section's last line
         clip: true;
+        // A wheel or a trackpad over the tiles or between them scrolls the grid (#989).
+        TouchArea {
+            scroll-event(e) => { if (bar.wheel(e.delta-y, root.dz-pitch)) { return accept; } reject }
+        }
         for tile[i] in HomeState.tiles: box := Section {
                 x: Theme.margin + mod(i, root.columns) * (root.tile-width + gap);
             y: floor(i / root.columns) * (root.tile-height + gap) - HomeState.offset * (root.tile-height + gap) / 1000;

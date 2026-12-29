@@ -184,6 +184,7 @@ export component EditColumn inherits Rectangle {
                     EditState.scrolled(self.from-offset + round((self.from-y - self.mouse-y) / root.pitch * 1000));
                 }
             }
+            scroll-event(e) => { if (bar.wheel(e.delta-y, root.pitch)) { return accept; } reject }
         }
     }
     bar := ScrollBar {

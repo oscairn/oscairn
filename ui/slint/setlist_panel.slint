@@ -85,6 +85,7 @@ export component SetlistPanel inherits Rectangle {
             DragGap {
                 drag-move(dy) => { root.drag(dy); }
                 drag-end() => { root.dragging = false; SetlistPanelState.held = false; }
+                scroll-event(e) => { if (bar.wheel(e.delta-y, root.pitch)) { return accept; } reject }
             }
             for row[i] in SetlistPanelState.items: Row {
                 x: 0px;
@@ -97,7 +98,7 @@ export component SetlistPanel inherits Rectangle {
                 drag-end() => { root.dragging = false; SetlistPanelState.held = false; }
             }
         }
-        ScrollBar {
+        bar := ScrollBar {
             visible: root.long;
             x: Theme.margin + root.half - Theme.scroll-lane;
             y: Theme.margin;

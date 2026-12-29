@@ -309,6 +309,19 @@ export component ScrollBar inherits Rectangle {
             root.scrolled(to);
         }
     }
+    // A mouse wheel or a trackpad's two-finger scroll over the list (#989): `dy` (a scroll event's delta-y, pixels for a
+    // trackpad and a wheel's ticks alike) moves the view as a finger drag of that length would, `pitch` the length of one unit
+    // of `total` (a row, or 1px), held to the list's ends. False while the list fits or the scroll is sideways: not taken.
+    public function wheel(dy: length, pitch: length) -> bool {
+        if (root.total * 1000 <= root.view || dy == 0px || pitch <= 0px) {
+            return false;
+        }
+        let to = max(0, min(root.total * 1000 - root.view, root.offset - round(dy / pitch * 1000)));
+        if (to != root.offset) {
+            root.scrolled(to);
+        }
+        true
+    }
     Rectangle {
         x: 0px;
         width: root.width;
@@ -426,6 +439,7 @@ export component Part inherits Rectangle {
         DragGap {
             drag-move(dy) => { root.dz-move(dy); }
             drag-end() => { root.dz-end(); }
+            scroll-event(e) => { if (bar.wheel(e.delta-y, root.pitch)) { return accept; } reject }
         }
         for row[i] in PartState.rows: Row {
             x: 0px;

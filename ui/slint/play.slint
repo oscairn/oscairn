@@ -31,6 +31,7 @@ export struct StripData {
     channels: int, // meter bars: 0 none, 1 or 2
     peak-a: float, // each 0..1 along -60..+6 dB
     peak-b: float,
+    selected: bool, // strip whose controls the knob row currently follows (#999)
 }
 
 // A button of the knob row's header: what the knobs follow (the Performance's controls, the selected part's own) and the bank.
@@ -96,10 +97,6 @@ export global PlayState {
     in property <string> knob-bank;
     in property <[GridTile]> knobs;
     in property <[KnobButton]> knob-buttons;
-    // The buttons that choose what the knobs follow, as tabs: their names, the one on and the one the cursor is on (-1 none).
-    in property <[string]> column-names;
-    in property <int> column-current: -1;
-    in property <int> column-cursor: -1;
     in property <length> knob-tile: 120px; // the grid's knob tile height (grid::KNOB_ROW)
     in-out property <length> knob-width: 300px; // the row's area, set by the screen: what the tiles are laid out for
     in-out property <length> knob-height: 120px;
@@ -172,6 +169,8 @@ component Strip inherits Section {
     callback solo-tapped();
     callback level(float);
     callback held(bool);
+    border-width: data.selected ? Theme.cursor-width : (Theme.sections == SectionStyle.joined ? 0px : Theme.edge-width);
+    border-color: data.selected ? Theme.accent : Theme.edge-color;
     // The strip's insides: the fader beside its meters (each a thin bar), the marks under them.
     property <length> fader-width: Theme.touch;
     property <length> meter-width: Theme.meter-width;
@@ -191,7 +190,7 @@ component Strip inherits Section {
             width: parent.width - 2 * Theme.pad;
             height: Theme.body + Theme.pad-tight;
             text: data.name;
-            ink: Theme.text;
+            ink: data.selected ? Theme.accent : Theme.text;
             size: Theme.body;
             bold: true;
             align: left;
@@ -206,7 +205,7 @@ component Strip inherits Section {
             size: Theme.small;
             align: left;
         }
-        if !root.is-master: TouchArea {
+        TouchArea {
             height: root.top - Theme.pad-tight;
             clicked => { root.open-tapped(); }
         }
@@ -392,23 +391,15 @@ export component Play inherits Rectangle {
     // The line offering the on-screen keyboard when no MIDI device is connected, over the strips.
     property <length> hint-y: Theme.margin + scenes-height + Theme.gap;
     property <length> hint-height: PlayState.hint ? Theme.touch + Theme.gap : 0px;
-    // The knob row, as PlayView.cpp gives it: a quarter of the screen (the grid's tile height at most, 70% of it at
-    // least), the tiles side by side and the buttons that choose what they follow in a column at the right.
+    // The knob row: a quarter of the screen (the grid's tile height at most, 70% of it at least),
+    // full width with compact ‹ / › edge arrows flanking the tiles when there are multiple banks (#999).
     property <length> knobs-y: hint-y + hint-height;
     property <length> knob-row: PlayState.has-knobs ? min(PlayState.knob-tile, max(PlayState.knob-tile * 0.7, self.height / 4)) : 0px;
     property <int> buttons: PlayState.knob-buttons.length;
-    property <bool> has-bank: buttons > 0 && PlayState.knob-buttons[buttons - 1].bank;
-    property <bool> has-column: buttons - (has-bank ? 1 : 0) > 0;
-    property <length> column-width: Theme.button-width;
-    // A vertical column of the tab family: neighbor tabs sit the theme's gap apart (none in a segmented style), and the
-    // column is that much taller than the tabs (ui/TABS.md).
-    property <length> knob-gap: Theme.tabs == TabStyle.segmented ? 0px : Theme.gap;
-    property <length> bank-width: Theme.button-width * 0.8;
-    property <length> column-x: self.width - Theme.margin - column-width;
-    property <length> bank-x: (has-column ? column-x - gap : self.width - Theme.margin) - bank-width;
-    property <length> side-width: (has-column ? column-width + gap : 0px) + (has-bank ? bank-width + gap : 0px);
-    property <length> knob-w: self.width - 2 * Theme.margin - side-width;
-    property <length> pair-height: min(Theme.touch, (knob-row - gap) / 2);
+    property <bool> has-bank: buttons >= 2 && PlayState.knob-buttons[0].bank;
+    property <length> bank-width: Theme.touch;
+    property <length> knob-x: Theme.margin + (has-bank ? bank-width + gap : 0px);
+    property <length> knob-w: self.width - 2 * Theme.margin - (has-bank ? 2 * (bank-width + gap) : 0px);
     // Learn's line, over the strips, while it waits for a target.
     property <length> banner-y: knobs-y + knob-row + (PlayState.has-knobs ? Theme.gap : 0px);
     property <length> banner-height: PlayState.learning ? Theme.touch + Theme.gap : 0px;
@@ -421,7 +412,7 @@ export component Play inherits Rectangle {
     property <length> strip-top: Theme.pad-narrow + Theme.body + Theme.pad-tight + Theme.small + Theme.pad-tight;
     property <length> marks: strips-height >= 4 * Theme.touch + 2 * Theme.pad ? Theme.touch : Theme.touch * 0.75;
     property <length> fader-travel: max(0px, strips-height - strip-top - marks - Theme.pad-narrow - Theme.pad-tight - Theme.thumb);
-    property <length> step-width: PlayState.can-step ? Theme.button-width + Theme.gap : 0px;
+    property <length> step-width: PlayState.can-step ? Theme.touch + Theme.gap : 0px;
     property <length> scene-width: (self.width - 2 * Theme.margin - 2 * step-width - 7 * gap) / 8;
     property <PlayLayout> layout: {
         width: self.width,
@@ -468,17 +459,17 @@ export component Play inherits Rectangle {
     if PlayState.can-step: Button {
         x: Theme.margin;
         y: Theme.margin;
-        width: Theme.button-width;
+        width: Theme.touch;
         height: root.scenes-height;
-        text: "Previous";
+        text: "‹";
         clicked => { PlayState.step(-1); }
     }
     if PlayState.can-step: Button {
-        x: root.width - Theme.margin - Theme.button-width;
+        x: root.width - Theme.margin - Theme.touch;
         y: Theme.margin;
-        width: Theme.button-width;
+        width: Theme.touch;
         height: root.scenes-height;
-        text: "Next";
+        text: "›";
         clicked => { PlayState.step(1); }
     }
     // The scenes: the one playing an accent wash and edge, a filled one a section, an empty one an outline.
@@ -546,36 +537,33 @@ export component Play inherits Rectangle {
         }
     }
 
-    // The knob row: a tile for each knob, and at the right what they follow (the Performance's controls or the selected
-    // part's own: two tabs, one column of the shell's tab family) and the bank's button beside.
-    if PlayState.has-knobs && root.has-column: TabBar {
-        x: root.column-x;
-        y: root.knobs-y + (root.knob-row - self.height) / 2;
-        width: root.column-width;
-        height: PlayState.column-names.length * root.pair-height + max(0px, (PlayState.column-names.length - 1) * root.knob-gap);
-        vertical: true;
-        item: root.pair-height;
-        names: PlayState.column-names;
-        current: PlayState.column-current;
-        cursor: PlayState.column-cursor;
-        picked(i) => { PlayState.knob-button(i); }
-    }
-    for b[i] in PlayState.knob-buttons: Button {
-        visible: b.bank;
-        x: root.bank-x;
-        y: root.knobs-y + (root.knob-row - self.height) / 2;
+    // The knob row: full width, with compact ‹ (left) and › + page indicator (right) edge arrows when banks > 1 (#999).
+    if PlayState.has-knobs && root.has-bank: Button {
+        x: Theme.margin;
+        y: root.knobs-y;
         width: root.bank-width;
-        height: min(Theme.touch, root.knob-row);
-        text: b.text;
-        on: b.on;
-        clicked => { PlayState.knob-button(i); }
+        height: root.knob-row;
+        text: "‹";
+        clicked => { PlayState.knob-button(0); }
         Cursor {
-            shown: b.cursor;
+            shown: PlayState.knob-buttons[0].cursor;
+            corner: Theme.button-radius(parent.height);
+        }
+    }
+    if PlayState.has-knobs && root.has-bank: Button {
+        x: root.width - Theme.margin - root.bank-width;
+        y: root.knobs-y;
+        width: root.bank-width;
+        height: root.knob-row;
+        text: "›\n" + PlayState.knob-buttons[1].text;
+        clicked => { PlayState.knob-button(1); }
+        Cursor {
+            shown: PlayState.knob-buttons[1].cursor;
             corner: Theme.button-radius(parent.height);
         }
     }
     if PlayState.has-knobs: TileRow {
-        x: Theme.margin;
+        x: root.knob-x;
         y: root.knobs-y;
         width: root.knob-w;
         height: root.knob-row;
@@ -652,6 +640,7 @@ export component Play inherits Rectangle {
         top: root.strip-top;
         marks: root.marks;
         data: PlayState.master;
+        open-tapped => { PlayState.part-tapped(-1); }
         level(f) => { PlayState.level(-1, f); }
         held(down) => { PlayState.held(-1, down); }
     }

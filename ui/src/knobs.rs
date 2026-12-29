@@ -546,21 +546,29 @@ impl Source {
         let Some(g) = groups.get(which).filter(|g| matches!(g.role, Role::Screen | Role::Assign) && g.is_knobs()) else { return vec![] };
         let screen = g.role == Role::Screen;
         let mut b = blank("", BankKind::Assign, g.count.max(1));
+        let first_assign_bank;
         if !g.functions.is_empty() {
             // Passed through: nothing until assigned.
+            first_assign_bank = true;
         } else if !g.rows.is_empty() {
             // A hardware row: its bank, the Nth of its kind for the Nth row naming that kind.
             let row = position % g.rows.len();
             let index = g.rows[..row].iter().filter(|r| r.1 == g.rows[row].1).count();
             b = self.bank_of(part, g.count, g.rows[row].1, index);
             b.name = g.rows[row].0.clone();
+            first_assign_bank = g.rows[row].1 == BankKind::Assign && index == 0;
         } else {
             let banks = self.knob_banks(part, g.count);
             if !banks.is_empty() {
-                b = banks[position % banks.len()].clone();
+                let idx = position % banks.len();
+                b = banks[idx].clone();
+                first_assign_bank = idx == 0;
+            } else {
+                first_assign_bank = true;
             }
         }
         // Controls are numbered by identity across groups: assign knobs and encoders "knob:N".
+        // Overrides apply to the primary Assign bank (Bank 1), not Bank 2+, so paging actually reveals later banks (#999).
         let before: usize = groups[..which].iter().filter(|o| o.role == Role::Assign && o.is_knobs()).map(|o| o.count).sum();
         (0..g.count)
             .map(|i| {
@@ -571,7 +579,7 @@ impl Source {
                 if i < g.functions.len() {
                     slot.label = g.functions[i].clone();
                 }
-                if !screen {
+                if !screen && first_assign_bank {
                     self.overridden(&mut slot, &format!("knob:{}", before + i + 1), part, !g.functions.is_empty());
                 }
                 slot

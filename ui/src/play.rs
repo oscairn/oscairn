@@ -667,6 +667,7 @@ impl Screen {
         update(&self.tiles, tiles);
         let first = self.part_cursor.first;
         let end = self.parts.len().min(first + per_view);
+        let selected_part = self.row.selected_part();
         let rows: Vec<StripData> = (first..end)
             .map(|i| {
                 let p = &self.parts[i];
@@ -683,6 +684,7 @@ impl Screen {
                     channels: p.channels,
                     peak_a: p.peaks.0,
                     peak_b: p.peaks.1,
+                    selected: selected_part != 0 && p.id == selected_part,
                 }
             })
             .collect();
@@ -743,17 +745,16 @@ impl Screen {
         if !self.row_on {
             return;
         }
-        let gap = crate::theme::section_gap(ui, crate::grid::SECTION_GAP);
-        let want = self.row.tiles(state.get_knob_width(), state.get_knob_height(), gap, &self.parts, self.scene);
+        let width = state.get_knob_width();
+        let screen_w = state.get_layout().width;
+        self.row.set_wide(if screen_w > 0. { screen_w >= 960. } else { width >= 720. });
+        self.flush();
+        let gap = crate::theme::section_gap(ui, ui.global::<crate::Theme>().get_gap());
+        let want = self.row.tiles(width, state.get_knob_height(), gap, &self.parts, self.scene);
         update(&self.row_tiles, want);
         let cursor = self.row.cursor;
         let shown = self.row.buttons(&self.parts);
-        // What the knobs follow is a column of tabs (they come before the bank's button, whose place is the last).
-        let column: Vec<&(Stop, String, bool)> = shown.iter().filter(|b| b.0 != Stop::Page).collect();
-        state.set_column_names(ModelRc::new(VecModel::from(column.iter().map(|b| b.1.as_str().into()).collect::<Vec<slint::SharedString>>())));
-        state.set_column_current(column.iter().position(|b| b.2).map_or(-1, |i| i as i32));
-        state.set_column_cursor(column.iter().position(|b| cursor == Some(b.0)).map_or(-1, |i| i as i32));
-        let buttons: Vec<KnobButton> = shown.iter().map(|(stop, text, on)| KnobButton { text: text.as_str().into(), on: *on, cursor: cursor == Some(*stop), bank: *stop == Stop::Page }).collect();
+        let buttons: Vec<KnobButton> = shown.iter().map(|(stop, text, on)| KnobButton { text: text.as_str().into(), on: *on, cursor: cursor == Some(*stop), bank: matches!(stop, Stop::PrevPage | Stop::NextPage) }).collect();
         update(&self.row_buttons, buttons);
         state.set_knob_bank(self.row.bank().into());
         state.set_learning(self.row.learning());
@@ -1020,7 +1021,11 @@ impl Screen {
                 }
                 _ if self.hint_at.is_some() => return self.hint_press(self.hint_at.unwrap_or(0)),
                 _ if self.controls.cursor.at.is_some() => return self.press_cell(self.controls.cursor.at.unwrap_or(0)),
-                _ if self.master_cursor => self.master_editing = !self.master_editing, // a press, then the dial
+                _ if self.master_cursor => {
+                    self.master_editing = !self.master_editing; // a press, then the dial
+                    self.row.select(0);
+                    self.flush();
+                }
                 _ => {
                     if let Some(id) = self.part_cursor.at.and_then(|at| self.parts.get(at)).map(|p| p.id) {
                         if self.row.learning_from() {
@@ -1081,8 +1086,15 @@ impl Screen {
         self.show();
     }
 
-    /// A tap on a strip's name: that part selected, its Part screen; with Learn waiting for a target, its level is it.
+    /// A tap on a strip's name: that part selected, its Part screen; row < 0 is Master (returns knobs to Performance, #999).
+    /// With Learn waiting for a target, a part's level is it.
     pub fn tap_open(&mut self, row: i32) -> Option<u32> {
+        if row < 0 {
+            self.row.select(0);
+            self.flush();
+            self.show();
+            return None;
+        }
         let id = self.parts.get(self.at(row)).map(|p| p.id)?;
         if self.row.learning_from() {
             self.row.learn_target(Target::PartLevel(id));
@@ -1092,6 +1104,7 @@ impl Screen {
         }
         self.row.select(id);
         self.flush();
+        self.show();
         Some(id)
     }
 
@@ -1138,9 +1151,15 @@ impl Screen {
     pub fn hold(&mut self, row: i32, down: bool) {
         self.held = down.then(|| if row < 0 { -1 } else { self.parts.get(self.at(row)).map_or(-2, |p| p.id as i64) });
         if down {
-            // A finger on a fader takes over from the cursor, as a tap drops the cursors.
+            // A finger on a fader takes over from the cursor, as a tap drops the cursors, and selects that strip's knobs (#999).
             self.master_cursor = false;
             self.master_editing = false;
+            let select = if row < 0 { Some(0) } else { self.parts.get(self.at(row)).map(|p| p.id) };
+            if let Some(id) = select {
+                self.row.select(id);
+                self.flush();
+                self.show();
+            }
         }
     }
 

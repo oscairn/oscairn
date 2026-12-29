@@ -412,11 +412,11 @@ export component Routing inherits Rectangle {
     // The drawing above, the panel for what is chosen below it. The panel takes the rows it has, a view of at
     // least two rows (the cap is two fifths of what is left, at most 60%); the drawing the rest.
     property <length> row-pitch: Theme.touch + gap;
-    property <length> panel-need: max(1, RoutingState.panel-need) * row-pitch - gap + 2 * Theme.pad-tight;
+    property <length> panel-need: RoutingState.panel-need > 0 ? RoutingState.panel-need * row-pitch - gap + 2 * Theme.pad-tight : 0px;
     property <length> panel-cap: min(body-height * 0.6, max(2 * row-pitch - gap + 2 * Theme.pad-tight, body-height * 0.4));
-    property <length> panel-height: min(panel-cap, panel-need);
+    property <length> panel-height: RoutingState.panel-need > 0 ? min(panel-cap, panel-need) : 0px;
     property <length> canvas-y: body-y;
-    property <length> canvas-outer: max(0px, body-height - panel-height - gap);
+    property <length> canvas-outer: max(0px, body-height - panel-height - (panel-height > 0px ? gap : 0px));
     property <length> inset: Theme.pad-narrow;
     property <length> canvas-w: max(0px, self.width - 2 * Theme.margin - 2 * inset);
     property <length> canvas-h: max(0px, canvas-outer - 2 * inset);
@@ -537,7 +537,7 @@ export component Routing inherits Rectangle {
         ZoomButton { label: "Fit"; cursor: RoutingState.zoom-cursor == 3; clicked => { RoutingState.zoom-press(2); } }
     }
     // What is chosen: its words and the cells a row of them holds, a view of rows at a time.
-    Section {
+    if root.panel-height > 0px: Section {
         x: Theme.margin;
         y: root.panel-y;
         width: root.width - 2 * Theme.margin;

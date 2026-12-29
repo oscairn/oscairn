@@ -142,7 +142,7 @@ fn the_page_draws_boxes_wires_chips_and_control_lines() {
     assert!(w.alpha > 0.5 && w.width > 0.);
     assert!(state.get_scale() > 0.3 && state.get_scale() <= 1.);
     assert_eq!(r.bar_tools().iter().map(|t| (t.label.to_string(), t.on)).collect::<Vec<_>>(), [("+ Plugin".into(), false), ("Parts collapsed".into(), true), ("Meters".into(), false)]);
-    assert_eq!(panel(&s.ui), [("Select a plugin to wire it, or to set the level of each source into it.".to_string(), vec![])]);
+    assert!(panel(&s.ui).is_empty(), "no placeholder panel when nothing is selected");
 }
 
 // Choosing a plugin (a tap, or a press on the cursor) shows its panel and keeps what its wires reach bright, the
@@ -468,7 +468,7 @@ fn a_plugin_is_turned_off_removed_or_opened_in_its_part() {
     assert_eq!(sent[0].1, "graph.remove");
     assert_eq!(sent[0].2, json!({"node": 8, "userWires": "reconnect"}));
     assert_eq!(sent[1].1, "graph.commit");
-    assert_eq!(panel(&ui)[0].0, "Select a plugin to wire it, or to set the level of each source into it.", "what was removed is not chosen");
+    assert!(panel(&ui).is_empty(), "what was removed is not chosen");
     // Expanded, a part's plugin: Edit opens it in Part Edit, Part settings the part's page; no Remove.
     let _file = super::ROUTING_FILE.lock().unwrap_or_else(|e| e.into_inner()); // whoever rewrites routing-view.txt holds this
     r.tap_tool(1);
@@ -527,7 +527,7 @@ fn parts_collapse_and_expand_and_the_choice_is_kept() {
     // A frame chosen by its head shows the part, and again lets go of it.
     r.tap_chevron(1, at(&ui, "Keys"));
     r.tap(0, 0);
-    assert_eq!(panel(&ui)[0].0, "Select a plugin to wire it, or to set the level of each source into it.", "Keys was chosen: this lets go");
+    assert!(panel(&ui).is_empty(), "Keys was chosen: this lets go");
     r.tap(0, 0);
     assert_eq!(panel(&ui)[0].0, "Keys");
     r.tap_chevron(0, 0);
@@ -878,7 +878,7 @@ fn routing_opens_from_the_parts_list_and_its_actions_reach_the_engine() {
     want(&mut f, "graph.get", &none, &shared);
     f.screen.frame();
     assert!(boxes(&ui).contains(&"Master FX".to_string()));
-    assert_eq!(panel(&ui)[0].0, "Select a plugin to wire it, or to set the level of each source into it.");
+    assert!(panel(&ui).is_empty());
     // A press with the cursor chooses a plugin and a connect reaches the engine (menus over the page take the keys).
     ui.global::<RoutingState>().invoke_tapped(1, at(&ui, "Master FX"));
     assert_eq!(panel(&ui)[0].0, "Master FX");
@@ -1384,8 +1384,8 @@ fn routing_reachable_from_home_by_panel_moves() {
             // No panel cell under the cursor: the panel is empty (the press removed the node) or the
             // cursor is still on the canvas. The chosen node is picked again by the dial, or entered.
             stable = 0;
-            let chosen = panel(&ui)[0].0.clone();
-            if chosen != "Select a plugin to wire it, or to set the level of each source into it." {
+            let chosen = panel(&ui).first().map(|r| r.0.clone()).unwrap_or_default();
+            if !chosen.is_empty() {
                 walk_nav(&mut f, &mut total, "move:1", 1); // the node is chosen: into its panel
                 walk_settle(&mut f, &shared);
                 panel_moves += 1;

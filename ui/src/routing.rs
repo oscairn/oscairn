@@ -993,7 +993,6 @@ impl Screen {
             return rows;
         }
         let Some((node, port)) = self.routed else {
-            rows.push(PRow { kind: 0, text: "Select a plugin to wire it, or to set the level of each source into it.".into(), cells: vec![] });
             return rows;
         };
         let routing = self.routing_nodes();

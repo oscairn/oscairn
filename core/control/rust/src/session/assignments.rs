@@ -875,6 +875,7 @@ pub fn resolve_controls(s: &AssignmentSource, groups: &[ControlGroup], part: u32
             b.layer = Layer::Convention;
         };
         let kind = group.kind.as_str();
+        let mut apply_overrides = true;
         if screen && !s.screen.params.is_empty() {
             // An editor page shown: its top parameters by priority.
             for (i, a) in s.screen.params.iter().enumerate().take(group.count as usize) {
@@ -921,12 +922,22 @@ pub fn resolve_controls(s: &AssignmentSource, groups: &[ControlGroup], part: u32
             let index = group.rows.iter().take(place).filter(|r| r.bank == row.bank).count() as u32;
             b = bank_of(s, part, group.count, row.bank, index);
             b.name.clone_from(&row.name);
+            if kind == "knobs" || kind == "encoders" {
+                apply_overrides = row.bank == BankKind::Assign && index == 0;
+            }
         } else if s.knob_bank != KnobBank::Assign && group.paged {
             b = knob_bank_override(s, part, group.count, &order);
+            if kind == "knobs" || kind == "encoders" {
+                apply_overrides = false;
+            }
         } else {
             let banks = knob_banks(s, part, group.count);
-            if let Some(bank) = banks.get(at as usize % banks.len().max(1)) {
+            let idx = at as usize % banks.len().max(1);
+            if let Some(bank) = banks.get(idx) {
                 b = bank.clone();
+                if kind == "knobs" || kind == "encoders" {
+                    apply_overrides = idx == 0;
+                }
             }
         }
         for i in 0..group.count {
@@ -972,8 +983,8 @@ pub fn resolve_controls(s: &AssignmentSource, groups: &[ControlGroup], part: u32
             if r.target.kind != AssignmentKind::None {
                 r.layer = b.layer;
             }
-            if !screen {
-                overridden(&mut r); // screen knobs play what the screen shows
+            if !screen && apply_overrides {
+                overridden(&mut r); // screen knobs play what the screen shows; Bank 2+ / non-Assign rows keep their bank (#999)
             }
             out.push(r);
         }

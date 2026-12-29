@@ -35,15 +35,13 @@ pub enum Request {
 
 pub type Out = (Request, &'static str, Value);
 
-/// What the cursor can be on: the row's buttons, a knob's tile, Learn's.
+/// What the cursor can be on: the row's bank arrows, a knob's tile, Learn's.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Stop {
-    /// The knobs follow the Performance's controls.
-    Performance,
-    /// The knobs follow the selected part's own.
-    PartControls,
-    /// The next bank (or row).
-    Page,
+    /// Previous bank (or row), left edge arrow.
+    PrevPage,
+    /// Next bank (or row), right edge arrow.
+    NextPage,
     Tile(usize),
     /// Learn: back to what the knob plays by default.
     Default,
@@ -228,11 +226,26 @@ impl Row {
         &self.learn_from
     }
 
-    /// A part chosen (opened): the knobs may follow its own controls.
+    /// When no hardware profile defines a knob group (desktop / tablet), show 8 knobs on wide screens and 4 on compact (#999).
+    pub fn set_wide(&mut self, wide: bool) {
+        let count = if wide { 8 } else { 4 };
+        if self.group.is_none() && self.fallback.count != count {
+            self.fallback.count = count;
+            self.resolve();
+        }
+    }
+
+    /// Which part's controls the knobs currently follow (0 = Performance).
+    pub fn selected_part(&self) -> u32 {
+        self.owner()
+    }
+
+    /// A part chosen (0 = Master / Performance): strip selection directly drives whose knobs show (#999).
     pub fn select(&mut self, part: u32) {
-        if part != self.selected {
+        let want_part = part != 0;
+        if part != self.selected || self.part_controls != want_part {
             self.selected = part;
-            self.part_controls = false;
+            self.part_controls = want_part;
             self.page = 0;
             self.chosen();
         }
@@ -620,31 +633,31 @@ impl Row {
         self.slots.iter().map(|s| s.bank.as_str()).find(|b| !b.is_empty()).map(String::from).unwrap_or_else(|| "Knobs".into())
     }
 
-    /// The row's buttons, in order: the Performance's controls and the selected part's (while a part is
-    /// selected), the bank (when there are several), as their stops and labels.
-    pub fn buttons(&self, parts: &[Part]) -> Vec<(Stop, String, bool)> {
-        let mut out = Vec::new();
-        if self.learning {
-            return out; // Learn's line takes the buttons' place
+    /// The row's bank pager buttons (left ‹ and right › edge arrows) when there are several banks (#999).
+    pub fn buttons(&self, _parts: &[Part]) -> Vec<(Stop, String, bool)> {
+        if self.learning || self.banks <= 1 {
+            return Vec::new();
         }
-        if self.selected != 0 {
-            let name = parts.iter().find(|p| p.id == self.selected).map(|p| p.name.clone()).unwrap_or_default();
-            out.push((Stop::Performance, "Performance".to_string(), self.owner() == 0));
-            out.push((Stop::PartControls, name, self.owner() != 0));
-        }
-        if self.banks > 1 {
-            let (groups, which) = self.shown();
-            let g = &groups[which];
-            let text = if g.rows.is_empty() { format!("Bank {}/{}", self.page % self.banks + 1, self.banks) } else { g.rows[self.page % g.rows.len()].0.clone() };
-            out.push((Stop::Page, text, false));
-        }
-        out
+        let (groups, which) = self.shown();
+        let g = &groups[which];
+        let label = if g.rows.is_empty() {
+            format!("{}/{}", self.page % self.banks + 1, self.banks)
+        } else {
+            g.rows[self.page % g.rows.len()].0.clone()
+        };
+        vec![(Stop::PrevPage, "‹".to_string(), false), (Stop::NextPage, label, false)]
     }
 
-    /// The stops the cursor visits, in order: the buttons, the knobs that play something, Learn's two.
-    pub fn stops(&self, parts: &[Part]) -> Vec<Stop> {
-        let mut out: Vec<Stop> = self.buttons(parts).into_iter().map(|b| b.0).collect();
+    /// The stops the cursor visits, in left-to-right order: ‹, the knobs that play something, ›, Learn's two.
+    pub fn stops(&self, _parts: &[Part]) -> Vec<Stop> {
+        let mut out = Vec::new();
+        if !self.learning && self.banks > 1 {
+            out.push(Stop::PrevPage);
+        }
         out.extend(self.slots.iter().enumerate().filter(|(_, s)| s.target != Target::None).map(|(i, _)| Stop::Tile(i)));
+        if !self.learning && self.banks > 1 {
+            out.push(Stop::NextPage);
+        }
         if self.learning {
             if self.learning_from() {
                 out.push(Stop::Default);
@@ -837,13 +850,12 @@ impl Row {
     pub fn press_stop(&mut self, stop: Stop, parts: &[Part], scene: u64) {
         let _ = scene;
         match stop {
-            Stop::Performance | Stop::PartControls => {
-                self.part_controls = stop == Stop::PartControls;
-                self.page = 0;
+            Stop::PrevPage => {
+                self.page = (self.page % self.banks + self.banks - 1) % self.banks;
                 self.chosen();
             }
-            Stop::Page => {
-                self.page = (self.page % self.banks) + 1;
+            Stop::NextPage => {
+                self.page = (self.page % self.banks + 1) % self.banks;
                 self.chosen();
             }
             Stop::Tile(i) => {

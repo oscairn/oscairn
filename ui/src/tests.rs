@@ -1810,6 +1810,11 @@ fn play_by_panes_touch_and_meters() {
             f.reply(&r, json!({"result": {"undo": "Keys level", "redo": ""}}));
             continue;
         }
+        if matches!(r["method"].as_str(), Some("params.list" | "controllers.view")) {
+            // Touching a part strip's fader selects its knobs (#999 Idea 2).
+            f.reply(&r, json!({"result": {"parameters": []}}));
+            continue;
+        }
         if r["method"] != "graph.commit" {
             break r;
         }

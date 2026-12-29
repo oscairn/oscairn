@@ -149,16 +149,12 @@ fn the_knobs_show_the_performances_controls_and_the_engine_is_told_what_they_fol
 // banks page by the bank button (Assign from the sound's first parameters, then the effects), each change is
 // published, and the parameters' values and the plugin's own text are what the tiles say.
 #[test]
-fn a_part_has_its_banks_and_the_bank_button_pages_them() {
+fn a_part_has_its_banks_and_the_bank_arrows_page_them() {
     let mut rig = Rig::new();
     rig.asked();
-    // Opening the part (a tap on its strip) selects it.
+    // Opening the part (a tap on its strip) selects it and immediately switches knobs to its controls (#999 Idea 2).
     let part = rig.play.tap_open(0);
     assert_eq!(part, Some(10));
-    rig.frame();
-    assert_eq!(rig.buttons(), [("Performance".into(), true), ("Keys".into(), false)]);
-    rig.s.frame();
-    rig.play.knob_button(1); // the part's own controls
     let asked = rig.asked();
     assert_eq!(views(&asked), [json!({"part": 10, "positions": [{"group": screen_group(), "position": 0}]})]);
     let lists: Vec<u64> = asked.iter().filter_map(|a| if let Some(Request::List(n)) = &a.0 { Some(*n) } else { None }).collect();
@@ -171,78 +167,79 @@ fn a_part_has_its_banks_and_the_bank_button_pages_them() {
     let tiles = rig.tiles();
     assert_eq!((tiles[0].name.as_str(), tiles[0].value.as_str(), tiles[1].name.as_str(), tiles[1].value.as_str()), ("Gain", "0.25", "Tune", "40.00"));
     assert_eq!(rig.s.ui.global::<crate::PlayState>().get_knob_bank().as_str(), "Assign 1\u{2013}6");
-    assert_eq!(rig.buttons(), [("Performance".into(), false), ("Keys".into(), true), ("Bank 1/2".into(), false)]);
-    // The next bank: the chorus's main control, the first that is not the stepped Mode.
-    rig.play.knob_button(2);
+    assert_eq!(rig.buttons(), [("‹".into(), false), ("1/2".into(), false)]);
+    // The next bank (right edge arrow): the chorus's main control, the first that is not the stepped Mode.
+    rig.play.knob_button(1);
     let asked = rig.asked();
     assert_eq!(views(&asked), [json!({"part": 10, "positions": [{"group": screen_group(), "position": 1}]})]);
     rig.frame();
     assert_eq!((rig.tiles()[0].name.as_str(), rig.s.ui.global::<crate::PlayState>().get_knob_bank().as_str()), ("Depth", "Effects 1\u{2013}6"));
-    assert_eq!(rig.buttons()[2].0, "Bank 2/2");
-    // Back to the Performance's controls: part 0, page 0.
+    assert_eq!(rig.buttons()[1].0, "2/2");
+    // Previous bank (left edge arrow): wraps cleanly back to 1/2.
     rig.play.knob_button(0);
+    rig.asked();
+    rig.frame();
+    assert_eq!(rig.buttons()[1].0, "1/2");
+    // Back to the Performance's controls: tapping Master (row -1) selects part 0, page 0.
+    assert_eq!(rig.play.tap_open(-1), None);
     assert_eq!(views(&rig.asked()), [json!({"part": 0, "positions": [{"group": screen_group(), "position": 0}]})]);
     rig.frame();
     assert_eq!(rig.tiles()[0].name.as_str(), "Super");
 }
 
-// What the knobs follow, the Performance's controls or the selected part's own, is a column of two tabs of the
-// shell's tab family (the bank's button is not one: it cycles); the one followed has the selected fill, the stop
-// the cursor is on the ring, a tap on the other follows it.
+// Strip selection drives whose knobs show (#999 Idea 2): touching a Part strip selects its knobs and highlights its
+// strip; touching Master returns knobs to the Performance's controls.
 #[test]
-fn what_the_knobs_follow_is_a_column_of_tabs() {
+fn strip_selection_drives_knobs_and_master_returns_to_performance() {
     let mut rig = Rig::new();
-    rig.play.tap_open(0);
-    rig.frame();
     let ui = rig.s.ui.clone_strong();
     let state = ui.global::<crate::PlayState>();
-    let names = || state.get_column_names().iter().map(|n| n.to_string()).collect::<Vec<_>>();
-    assert_eq!((names(), state.get_column_current(), state.get_column_cursor()), (vec!["Performance".to_string(), "Keys".to_string()], 0, -1));
-    rig.play.knob_button(1);
     rig.frame();
-    assert_eq!((state.get_column_current(), state.get_column_cursor()), (1, -1), "a tap follows the part's controls");
+    assert!(!state.get_strips().row_data(0).unwrap().selected, "starts on Performance");
+    rig.play.hold(0, true);
     rig.serve(&[(1, 7, 0.25), (1, 99, 40.)]);
-    // The bank's button, a second stop here, is not in the column.
-    assert_eq!(names().len(), 2);
-    assert_eq!(rig.buttons().len(), 3);
-    // The cursor on the first of the stops (the Performance's tab): a ring, and the selected fill is on the part's tab.
-    rig.play.act(Action::Move { pane: Some(0), by: 1 });
-    rig.play.act(Action::Move { pane: Some(0), by: 5 });
-    rig.play.act(Action::Move { pane: Some(0), by: 1 });
     rig.frame();
-    assert_eq!((state.get_column_current(), state.get_column_cursor()), (1, 0));
-    // Painted: the selected tab's fill is in the column's place at the right of the knob row, and the other tab's.
-    let theme = ui.global::<crate::Theme>();
-    let (on, off) = (theme.get_tab_on(), theme.get_tab_off());
-    let count = |c: slint::Color| rig.s.pixels.iter().filter(|p| (p.r, p.g, p.b) == (c.red(), c.green(), c.blue())).count();
-    assert!(count(on) > 800 && count(off) > 800, "{} pixels of the selected fill, {} of the other's", count(on), count(off));
-    // A press on the stop under the cursor follows it.
-    rig.play.act(Action::Confirm(None));
+    assert!(state.get_strips().row_data(0).unwrap().selected, "touching a part strip selects it");
+    assert_eq!(rig.tiles()[0].name.as_str(), "Gain");
+    assert_eq!(rig.buttons(), [("‹".into(), false), ("1/2".into(), false)]);
+    // Touching Master returns to Performance knobs.
+    rig.play.hold(-1, true);
     rig.frame();
-    assert_eq!(state.get_column_current(), 0);
+    assert!(!state.get_strips().row_data(0).unwrap().selected);
+    assert_eq!(rig.tiles()[0].name.as_str(), "Super");
+    // Hardware-only (no touch): selecting Part, then navigating to Master and pressing Confirm returns to Performance (#999).
+    rig.play.hold(0, true);
+    rig.frame();
+    assert!(state.get_strips().row_data(0).unwrap().selected);
+    rig.play.act(Action::Move { pane: Some(1), by: 1 }); // enters part 0
+    rig.play.act(Action::Move { pane: Some(1), by: 1 }); // moves to part 1 (last part)
+    rig.play.act(Action::Move { pane: Some(1), by: 1 }); // moves onto Master
+    rig.play.act(Action::Confirm(Some(1)));
+    rig.frame();
+    assert!(!state.get_strips().row_data(0).unwrap().selected, "Confirm on Master returns knobs to Performance without touch");
+    assert_eq!(rig.tiles()[0].name.as_str(), "Super");
 }
 
-// Pictures for a look by eye: Play with a part selected, so the column of two tabs shows, in every theme, both tab
-// styles, at 1 and at the keyboard's 1.55: target/theme-shots/play-tabs-THEME-STYLE@SCALE.png.
+// Desktop wide fallback shows 8 knobs, compact shows 4, and Bank 2+ is never clobbered by Bank 1 overrides (#999).
 #[test]
-fn the_column_of_tabs_draws_in_every_theme() {
-    let mut rig = Rig::new();
-    rig.play.tap_open(0);
-    rig.play.knob_button(1);
-    rig.serve(&[(1, 7, 0.25), (1, 99, 40.)]);
-    rig.play.act(Action::Move { pane: Some(0), by: 1 });
-    rig.play.act(Action::Move { pane: Some(0), by: 6 });
-    for scale in [1., 1.55] {
-        rig.s.set_scale(scale);
-        for t in &all_themes() {
-            for (style, label) in [(crate::TabStyle::Folder, "folder"), (crate::TabStyle::Segmented, "segmented")] {
-                theme::apply(&rig.s.ui, t);
-                rig.s.ui.global::<crate::Theme>().set_tabs(style);
-                rig.frame();
-                shot(&rig.s, &format!("play-tabs-{}-{label}@{scale}", t.id));
-            }
-        }
-    }
+fn desktop_shows_eight_knobs_and_bank_two_is_not_clobbered_by_overrides() {
+    let mut row = crate::row::Row::new(vec![]); // no hardware profile -> desktop fallback
+    let controls: Vec<serde_json::Value> = (1..=12).map(|i| json!({"id": i, "name": format!("Macro {i}"), "value": 0.5})).collect();
+    let assignments: Vec<serde_json::Value> = (1..=8).map(|i| json!({"control": format!("knob:{i}"), "kind": "control", "id": i, "part": 0})).collect();
+    let g = json!({"nodes": [], "parts": [], "scenes": [], "controls": controls});
+    row.graph(&g, true);
+    row.reply(Request::Assignments, Ok(json!({"assignments": assignments, "unlinked": [], "physicalControls": {}})));
+    row.set_wide(false);
+    assert_eq!(row.tiles(600., 120., 8., &[], 0).len(), 4, "compact fallback shows 4 knobs");
+    row.set_wide(true);
+    let bank1 = row.tiles(1000., 120., 8., &[], 0);
+    assert_eq!(bank1.len(), 8, "wide desktop fallback shows 8 knobs");
+    assert!(bank1[0].name.starts_with("Macro 1"), "bank 1 has Macro 1: {}", bank1[0].name);
+    assert_eq!(row.buttons(&[]), vec![(crate::row::Stop::PrevPage, "‹".into(), false), (crate::row::Stop::NextPage, "1/2".into(), false)]);
+    row.press_stop(crate::row::Stop::NextPage, &[], 0);
+    let bank2 = row.tiles(1000., 120., 8., &[], 0);
+    assert_eq!(bank2[0].name.as_str(), "Macro 9", "bank 2 shows Macro 9 instead of being clobbered by knob:1 override");
+    assert_eq!(row.buttons(&[])[1].1, "2/2");
 }
 
 // A value by touch: a finger on a knob begins a gesture, each drag sets the parameter across its range (a
@@ -252,7 +249,6 @@ fn the_column_of_tabs_draws_in_every_theme() {
 fn a_knob_is_turned_by_touch() {
     let mut rig = Rig::new();
     rig.play.tap_open(0);
-    rig.play.knob_button(1);
     rig.serve(&[(1, 7, 0.25), (1, 99, 40.)]);
     rig.asked();
     rig.play.knob_grab(1); // Tune: 0 to 100
@@ -270,8 +266,8 @@ fn a_knob_is_turned_by_touch() {
         ]
     );
     rig.frame();
-    // A Performance control.
-    rig.play.knob_button(0);
+    // A Performance control (tapping Master selects part 0).
+    rig.play.tap_open(-1);
     rig.frame();
     rig.asked();
     rig.play.knob_grab(0);
@@ -281,17 +277,16 @@ fn a_knob_is_turned_by_touch() {
     assert_eq!(asked, [("controls.set", json!({"control": 20, "value": 0.3}))]);
 }
 
-// By the buttons and the dial: the cursor goes from the last scene into the row (buttons first, then the knobs
-// that play something), a press takes a knob and the dial changes it, Cancel ends that, then the cursor, and the
-// dial leaves the row downward to the parts and upward to the scenes.
+// By the buttons and the dial: the cursor goes from the last scene into the row (left ‹ arrow, then the knobs
+// that play something, then right › arrow), a press takes a knob and the dial changes it, Cancel ends that, then the
+// cursor, and the dial leaves the row downward to the parts and upward to the scenes.
 #[test]
 fn the_knobs_are_reached_and_changed_without_touch() {
     let mut rig = Rig::new();
     rig.play.tap_open(0);
-    rig.play.knob_button(1);
     rig.serve(&[(1, 7, 0.25), (1, 99, 40.)]);
     rig.asked();
-    // From the last scene (the + Scene tile is the third) the dial goes on into the row: the first stop is a button.
+    // From the last scene (the + Scene tile is the third) the dial goes on into the row: the first stop is ‹.
     rig.play.act(Action::Move { pane: Some(0), by: 1 });
     rig.play.act(Action::Move { pane: Some(0), by: 5 });
     rig.play.act(Action::Move { pane: Some(0), by: 1 });
@@ -300,10 +295,10 @@ fn the_knobs_are_reached_and_changed_without_touch() {
         (state.get_knob_buttons().iter().position(|b| b.cursor), state.get_knobs().iter().position(|t| t.cursor), state.get_scenes().iter().position(|t| t.cursor))
     };
     rig.frame();
-    assert_eq!(cursors(&rig), (Some(0), None, None), "the Performance button");
-    rig.play.act(Action::Move { pane: None, by: 3 });
+    assert_eq!(cursors(&rig), (Some(0), None, None), "the left ‹ bank arrow");
+    rig.play.act(Action::Move { pane: None, by: 1 });
     rig.frame();
-    assert_eq!(cursors(&rig), (None, Some(0), None), "past the three buttons, the first knob");
+    assert_eq!(cursors(&rig), (None, Some(0), None), "past the left arrow, the first knob");
     // A press takes it; the dial moves Gain by a hundredth of its range a click.
     rig.play.act(Action::Confirm(None));
     rig.asked();
@@ -315,14 +310,15 @@ fn the_knobs_are_reached_and_changed_without_touch() {
     assert_eq!(ended.last().map(|a| (a.1, a.2.clone())), Some(("params.gesture", json!({"node": 1, "param": 7, "begin": false}))));
     rig.frame();
     assert_eq!(cursors(&rig).1, Some(0), "the cursor stays on it");
-    // Down past the last knob goes to the first part, up past the first button back to the last scene.
-    rig.play.act(Action::Move { pane: None, by: 1 });
-    rig.play.act(Action::Move { pane: None, by: 1 });
+    // Down past the last knob and right › arrow goes to the first part, up back into the row at ›.
+    rig.play.act(Action::Move { pane: None, by: 1 }); // Tile(1)
+    rig.play.act(Action::Move { pane: None, by: 1 }); // NextPage (›)
+    rig.play.act(Action::Move { pane: None, by: 1 }); // first part
     rig.frame();
     assert_eq!(rig.s.ui.global::<crate::PlayState>().get_strips().iter().position(|s| s.cursor), Some(0));
     rig.play.act(Action::Move { pane: None, by: -1 });
     rig.frame();
-    assert_eq!(cursors(&rig).1, Some(1), "back up into the row at its last knob");
+    assert_eq!(cursors(&rig).0, Some(1), "back up into the row at its right › arrow");
     rig.play.act(Action::Cancel(None));
     assert_eq!(cursors(&rig), (None, None, None), "Cancel drops the cursor");
 }
@@ -670,13 +666,12 @@ fn a_ui_started_again_takes_the_part_and_page_the_engine_kept() {
     rig.frame();
     assert!(views(&sent).is_empty(), "nothing is published over what the engine kept");
     let buttons = rig.buttons();
-    assert!(buttons.contains(&("Keys".to_string(), true)), "the part's own controls: {buttons:?}");
-    assert!(buttons.iter().any(|b| b.0.starts_with("Bank 2/")), "on its second page: {buttons:?}");
+    assert!(rig.s.ui.global::<crate::PlayState>().get_strips().row_data(0).unwrap().selected, "the part's own controls are selected");
+    assert!(buttons.iter().any(|b| b.0.starts_with("2/")), "on its second page: {buttons:?}");
     // What is said later in the connection is the row's own doing, not taken again; a page turned by the person is published.
     rig.play.controllers(&kept(0, 0));
-    assert!(rig.buttons().contains(&("Keys".to_string(), true)));
-    let page = rig.buttons().iter().position(|b| b.0.starts_with("Bank")).unwrap();
-    rig.play.knob_button(page as i32);
+    assert!(rig.s.ui.global::<crate::PlayState>().get_strips().row_data(0).unwrap().selected);
+    rig.play.knob_button(1);
     let told = rig.asked();
     let told = views(&told);
     assert!(told.len() == 1 && told[0]["part"] == 10 && told[0]["positions"][0]["position"] != 1, "{told:?}");

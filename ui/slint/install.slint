@@ -4,7 +4,7 @@
 // steps as cards (each kind its icon), and Cancel. Nothing under it is reached until it closes. Cancel is under the border
 // cursor from the start: a press of the dial or Enter, or Cancel, ends the install; the dial and the arrows scroll the steps.
 
-import { Theme, Button, Cursor, Field } from "theme.slint";
+import { Theme, Button, Cursor, Field, TabBar } from "theme.slint";
 import { Row, SettingData, InfoLine } from "part.slint";
 
 export struct InstallStep {
@@ -339,31 +339,13 @@ export component PreinstallModal inherits Rectangle {
             }
             if PreinstallState.destination: VerticalLayout {
                 spacing: Theme.pad-tight;
-                Field {
+                TabBar {
                     height: Theme.touch;
-                    HorizontalLayout {
-                        padding: Theme.pad-tight;
-                        spacing: Theme.pad-tight;
-                        for choice[i] in [{ label: "Import to My Library (editable)", own: true }, { label: "Install as Locked Pack", own: false }]: Rectangle {
-                            horizontal-stretch: 1;
-                            accessible-role: radio-button;
-                            accessible-label: choice.label;
-                            accessible-checkable: true;
-                            accessible-checked: PreinstallState.own == choice.own;
-                            Button {
-                                text: choice.label;
-                                on: PreinstallState.own == choice.own;
-                                bold: PreinstallState.own == choice.own;
-                                size: Theme.small;
-                                clicked => { PreinstallState.destination-chosen(choice.own); }
-                            }
-                            Ring {
-                                on: PreinstallState.cursor == i;
-                                width: parent.width + 2 * self.out;
-                                height: parent.height + 2 * self.out;
-                            }
-                        }
-                    }
+                    fill: true;
+                    names: ["Import to My Library (editable)", "Install as Locked Pack"];
+                    current: PreinstallState.own ? 0 : 1;
+                    cursor: PreinstallState.cursor >= 0 && PreinstallState.cursor < 2 ? PreinstallState.cursor : -1;
+                    picked(i) => { PreinstallState.destination-chosen(i == 0); }
                 }
                 Text {
                     text: PreinstallState.helper;

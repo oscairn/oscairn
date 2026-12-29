@@ -1129,6 +1129,7 @@ export component Grid inherits Rectangle {
                 GridState.scrolled(self.last - self.mouse-y);
                 self.last = self.mouse-y;
             }
+            scroll-event(e) => { if (page-bar.wheel(e.delta-y, 1px)) { return accept; } reject }
         }
         for h in GridState.headings: Text {
             x: h.x;
@@ -1373,6 +1374,7 @@ export component Grid inherits Rectangle {
             DragGap {
                 drag-move(dy) => { root.dz-list(dy); }
                 drag-end() => { root.dz-on = false; }
+                scroll-event(e) => { if (bar.wheel(e.delta-y, root.list-pitch)) { return accept; } reject }
             }
             for v[k] in GridState.list: Section {
                 property <bool> head: k < GridState.list-heads.length && GridState.list-heads[k];

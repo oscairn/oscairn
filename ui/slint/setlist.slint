@@ -193,6 +193,10 @@ export component Setlist inherits Rectangle {
         height: root.slots-height + Theme.hair; // a joined section's last line
         clip: true;
         slots-area := Rectangle { }
+        // A wheel or a trackpad over the slots or between them scrolls them (#989).
+        TouchArea {
+            scroll-event(e) => { if (bar.wheel(e.delta-y, root.pitch)) { return accept; } reject }
+        }
         for slot[i] in SetlistState.slots: slot-box := Section {
             property <bool> reorders: SetlistState.editing && !slot.empty;
             property <length> tools: self.reorders && !SetlistState.grid ? root.tools : 0px;

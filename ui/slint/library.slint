@@ -429,6 +429,7 @@ export component Library inherits Rectangle {
                     LibraryState.side-scrolled(self.from-offset + round((self.from-y - self.mouse-y) / 1px * 1000));
                 }
             }
+            scroll-event(e) => { if (side-bar.wheel(e.delta-y, 1px)) { return accept; } reject }
         }
     }
     side-bar := ScrollBar {

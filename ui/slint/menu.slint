@@ -201,6 +201,7 @@ export component Menu inherits SubWindow {
         DragGap {
             drag-move(dy) => { root.dz-move(dy); }
             drag-end() => { root.dz-end(); }
+            scroll-event(e) => { if (bar.wheel(e.delta-y, root.pitch)) { return accept; } reject }
         }
         for row[i] in MenuState.rows: Entry {
             x: 0px;

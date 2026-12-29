@@ -515,6 +515,10 @@ export component Parts inherits Rectangle {
         width: root.width - 2 * Theme.margin - root.lane + Theme.hair;
         height: root.list-height + Theme.hair;
         clip: true;
+        // A wheel or a trackpad over the rows or between them scrolls the list (#989).
+        TouchArea {
+            scroll-event(e) => { if (bar.wheel(e.delta-y, 1px)) { return accept; } reject }
+        }
         VerticalLayout {
             x: 0px;
             width: parent.width - Theme.hair;

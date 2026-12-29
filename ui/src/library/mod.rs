@@ -385,6 +385,8 @@ pub struct Screen {
     trusting_left: usize,
     /// The job of the package install under way, while it can be canceled.
     installing: Option<u64>,
+    /// Its steps, for the modal over the screen while it runs (#986).
+    install_progress: Option<install::Progress>,
     /// The lookups of missing plugins asked for so far (missing.rs).
     lookups: u64,
     /// The Performance whose parts and scenes are being read: its name and folder.
@@ -469,6 +471,7 @@ impl Screen {
             want_scan: false,
             trusting_left: 0,
             installing: None,
+            install_progress: None,
             lookups: 0,
             importing: None,
             upgrades: vec![],
@@ -1793,6 +1796,11 @@ impl Screen {
     /// The menu the screen has ready, to open over it.
     pub fn take_menu(&mut self) -> Option<(String, Vec<menu::Item>)> {
         self.menu.take()
+    }
+
+    /// The install job under way that the modal over the screen shows (#986), until it ends.
+    pub fn install_progress(&self) -> Option<&install::Progress> {
+        self.install_progress.as_ref()
     }
 
     /// The question the screen has ready, to open over it: title, message and choices.

@@ -2050,7 +2050,20 @@ or a plugin package (`kind` `plugin`: plugin builds and no items).
   saying why; `reason` is `unknown-source` or `permissions` when `state` is `failed` for its code, `canceled` when
   `packages.cancel` ended it, `other-build` when it is not the build asked for (`locked`), empty otherwise. `progress` is `{downloaded,total}` in bytes: those of the blobs here so far
   (a resumed blob's earlier bytes counted) and of all to download as far as known yet. `total` is 0 until the first
-  listings are read and grows as they, and each package it needs, name more; both stay 0 for a version 3 release. `rootKey` is the repository's root key once read. `name` is this device's name for
+  listings are read and grows as they, and each package it needs, name more; both stay 0 for a version 3 release.
+  An install (`packages.install`, or `library.install` of an archive that fetches what it needs) also has `title`,
+  `steps`, `currentStep`, `totalSteps`, `percent` and `audioPaused`, while it runs and once it ends (#986); a listing
+  or a lookup has none of them. `title` is the archive's file name or the package's name. `steps` are each
+  `{kind,id,label,version,detail,totalBytes,doneBytes,state}`: first `plan` (`label` `Dependency plan`, `detail`
+  `N packages`, `1 package` or `No extra packages` once the repositories' indexes are read), then a `package` for each
+  package fetched in the order fetched (`id`, `label` its name, `version`, `totalBytes` its download size from the
+  index, `doneBytes` those here so far), and last, for an archive, `import` (`label` what it holds, as `264
+  Performances & 368 Sounds` or `Library contents`, `totalBytes` the file's size). The plan comes from the indexes:
+  a package a fetched manifest names beyond them is added as it is fetched, and one planned but not needed after all
+  is dropped when fetching ends. `state` is `pending`, `active`, `done` or `failed`. `currentStep` (from 1) is the
+  first step not done, else the last; `percent` (0 to 100) counts each step alike and the active one by its bytes,
+  100 only once every step is done. `audioPaused` is true while the install holds the audio paused: from its start
+  until it ends, fails or is canceled, every block is silent and held notes are let go. `rootKey` is the repository's root key once read. `name` is this device's name for
   the repository read, as `packages.repositories` gives it: the one at `source`'s address, or for
   a folder the one with the verified root key; empty when the device knows none. Show a
   repository by `name` alone. `claimedName` is the name its root gives itself, once its

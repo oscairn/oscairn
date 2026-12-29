@@ -1,0 +1,217 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// The modal over every screen while a package or library install job runs (src/library/install.rs `Progress`, #986): what is
+// installing and how far, that the audio is paused, the step under way with its bytes, a bar of one segment a step, the
+// steps as cards (each kind its icon), and Cancel. Nothing under it is reached until it closes. Cancel is under the border
+// cursor from the start: a press of the dial or Enter, or Cancel, ends the install; the dial and the arrows scroll the steps.
+
+import { Theme, Button, Cursor } from "theme.slint";
+
+export struct InstallStep {
+    kind: string, // plan, package or import
+    label: string,
+    detail: string,
+    size: string,
+    state: string, // pending, active, done or failed
+}
+
+export struct InstallSegment {
+    state: string,
+    fill: float,
+}
+
+export global InstallState {
+    in property <bool> open;
+    in property <string> title;
+    in property <int> percent;
+    in property <string> step-kind;
+    in property <string> step-line;
+    in property <string> bytes;
+    in property <[InstallSegment]> segments;
+    in property <[InstallStep]> steps;
+    // The first step row shown, as the dial or the active step leaves it.
+    in property <int> first;
+    callback cancel();
+}
+
+component KindIcon inherits Image {
+    in property <string> kind;
+    width: Theme.icon * 0.8;
+    height: self.width;
+    source: root.kind == "plan" ? @image-url("../../hosts/standalone/icons/git-branch.svg")
+        : root.kind == "import" ? @image-url("../../hosts/standalone/icons/folder-down.svg")
+        : @image-url("../../hosts/standalone/icons/download.svg");
+}
+
+export component InstallModal inherits Rectangle {
+    property <length> gap: Theme.gap-between(Theme.gap);
+    property <length> pitch: Theme.touch + root.gap;
+    // The panel: centered, as wide as a wide question, never past the screen; the steps take what height is left.
+    property <length> panel-w: min(1.6 * Theme.overlay-width, root.width - 2 * Theme.margin);
+    property <length> list-h: max(Theme.touch, InstallState.steps.length * root.pitch - root.gap);
+    out property <length> panel-y: panel.y;
+    out property <length> panel-h: panel.height;
+    // The dial's row, put in view; a finger flicks the list freely and the next move starts from the dial's row again.
+    property <int> first: InstallState.first;
+    function scroll() { list.content-y = -min(max(0px, root.list-h - list.height), root.first * root.pitch); }
+    changed first => { root.scroll(); }
+    init => { root.scroll(); }
+    background: Theme.scrim;
+    // Blocking: a tap anywhere but Cancel reaches nothing under it.
+    TouchArea { }
+    panel := Rectangle {
+        x: (root.width - self.width) / 2;
+        y: (root.height - self.height) / 2;
+        width: root.panel-w;
+        height: min(root.height - 2 * Theme.margin, layout.preferred-height);
+        background: Theme.raised;
+        border-radius: Theme.section-radius;
+        border-width: Theme.edge-width;
+        border-color: Theme.edge-color;
+        layout := VerticalLayout {
+            padding: Theme.pad;
+            spacing: root.gap;
+            HorizontalLayout {
+                spacing: root.gap;
+                Text {
+                    text: InstallState.title;
+                    color: Theme.text;
+                    font-size: Theme.body;
+                    font-weight: 700;
+                    overflow: elide;
+                    horizontal-stretch: 1;
+                }
+                Text {
+                    text: InstallState.percent + "%";
+                    color: Theme.accent;
+                    font-size: Theme.body;
+                    font-weight: 700;
+                    horizontal-stretch: 0;
+                }
+            }
+            Text {
+                text: "Audio is paused while packages and library files install.";
+                color: Theme.muted;
+                font-size: Theme.small;
+                wrap: word-wrap;
+            }
+            HorizontalLayout {
+                spacing: root.gap;
+                KindIcon {
+                    kind: InstallState.step-kind;
+                    colorize: Theme.accent;
+                    y: (parent.height - self.height) / 2;
+                }
+                Text {
+                    text: InstallState.step-line;
+                    color: Theme.text;
+                    font-size: Theme.small;
+                    vertical-alignment: center;
+                    overflow: elide;
+                    horizontal-stretch: 1;
+                }
+                Text {
+                    text: InstallState.bytes;
+                    color: Theme.muted;
+                    font-size: Theme.small;
+                    vertical-alignment: center;
+                    horizontal-stretch: 0;
+                }
+            }
+            HorizontalLayout {
+                height: 2 * Theme.loading-bar;
+                spacing: Theme.gap / 2;
+                for segment in InstallState.segments: Rectangle {
+                    horizontal-stretch: 1;
+                    border-radius: self.height / 2;
+                    background: segment.state == "done" ? Theme.positive : segment.state == "failed" ? Theme.danger : Theme.track;
+                    clip: true;
+                    if segment.state == "active": Rectangle {
+                        x: 0px;
+                        width: parent.width * max(0.0, min(1.0, segment.fill));
+                        background: Theme.accent;
+                        border-radius: parent.border-radius;
+                    }
+                }
+            }
+            list := Flickable {
+                min-height: Theme.touch;
+                preferred-height: root.list-h;
+                vertical-stretch: 1;
+                content-height: root.list-h;
+                for step[i] in InstallState.steps: Rectangle {
+                    y: i * root.pitch;
+                    width: list.width;
+                    height: Theme.touch;
+                    background: Theme.surface;
+                    border-radius: Theme.section-radius;
+                    border-width: step.state == "active" ? Theme.cursor-width : Theme.edge-width;
+                    border-color: step.state == "active" ? Theme.accent : Theme.edge-color;
+                    KindIcon {
+                        kind: step.kind;
+                        x: Theme.pad;
+                        colorize: step.state == "pending" ? Theme.muted : Theme.text;
+                    }
+                    Text {
+                        x: Theme.pad + Theme.icon + Theme.gap;
+                        width: parent.width * 0.6 - self.x;
+                        text: step.detail == "" ? step.label : step.label + "  " + step.detail;
+                        color: step.state == "pending" ? Theme.muted : Theme.text;
+                        font-size: Theme.small;
+                        vertical-alignment: center;
+                        overflow: elide;
+                    }
+                    Text {
+                        x: parent.width * 0.6;
+                        width: parent.width * 0.4 - 2 * Theme.pad - Theme.icon;
+                        text: step.size;
+                        color: Theme.muted;
+                        font-size: Theme.small;
+                        horizontal-alignment: right;
+                        vertical-alignment: center;
+                        overflow: elide;
+                    }
+                    if step.state == "done": Image {
+                        x: parent.width - Theme.pad - self.width;
+                        width: Theme.icon * 0.8;
+                        height: self.width;
+                        source: @image-url("../../hosts/standalone/icons/check.svg");
+                        colorize: Theme.positive;
+                    }
+                    if step.state == "active" || step.state == "failed": Rectangle {
+                        x: parent.width - Theme.pad - (Theme.icon * 0.8 + self.width) / 2;
+                        width: Theme.small * 0.7;
+                        height: self.width;
+                        border-radius: self.width / 2;
+                        background: step.state == "active" ? Theme.accent : Theme.danger;
+                    }
+                }
+            }
+            HorizontalLayout {
+                spacing: root.gap;
+                Text {
+                    text: "Safe to cancel at any time";
+                    color: Theme.muted;
+                    font-size: Theme.small;
+                    vertical-alignment: center;
+                    overflow: elide;
+                    horizontal-stretch: 1;
+                }
+                Rectangle {
+                    width: Theme.button-width;
+                    height: Theme.touch;
+                    horizontal-stretch: 0;
+                    Button {
+                        text: "Cancel";
+                        clicked => { InstallState.cancel(); }
+                    }
+                    // The only control: under the cursor while it is open, so a press or Enter cancels without touch.
+                    Cursor {
+                        shown: true;
+                        always: true;
+                        corner: Theme.button-radius(parent.height);
+                    }
+                }
+            }
+        }
+    }
+}

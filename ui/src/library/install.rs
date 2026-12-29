@@ -344,9 +344,175 @@ impl Install {
     }
 }
 
+/// One row of the install modal (#986): a step of the install job.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ProgressStep {
+    /// `plan`, `package` or `import`: its icon.
+    pub kind: String,
+    pub label: String,
+    /// A package's version, or the plan's count of packages.
+    pub detail: String,
+    /// Its size ("12.0 MB"), the bytes so far while it runs ("4.0 MB / 12.0 MB"), or nothing when not known.
+    pub size: String,
+    /// `pending`, `active`, `done` or `failed`.
+    pub state: String,
+}
+
+/// The most segments the bar is drawn in: past it, each stands for several steps.
+pub const MOST_SEGMENTS: usize = 24;
+
+/// What the modal over the screen shows while an install job runs (#986), from its `packages.job` answer.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Progress {
+    pub job: u64,
+    /// "Installing factory.olib".
+    pub title: String,
+    pub percent: u8,
+    /// The step under way: its kind (the icon), "Step 2 of 5 · FM", and its bytes so far when known.
+    pub step_kind: String,
+    pub step_line: String,
+    pub bytes: String,
+    /// The bar: each segment's state and how full it is (0 to 1).
+    pub segments: Vec<(String, f32)>,
+    pub steps: Vec<ProgressStep>,
+}
+
+/// "4.0 MB / 12.0 MB", "4.0 MB" with no total known, or nothing before any byte.
+fn bytes_text(done: u64, total: u64) -> String {
+    let size = super::files::size_text;
+    match (done, total) {
+        (_, t) if t > 0 => format!("{} / {}", size(done.min(t)), size(t)),
+        (0, _) => String::new(),
+        (d, _) => size(d),
+    }
+}
+
+impl Progress {
+    /// None for a job with no steps (a listing, a lookup, an engine without #986).
+    pub fn from_job(job: u64, state: &Value) -> Option<Progress> {
+        let list = state["steps"].as_array().filter(|l| !l.is_empty())?;
+        let text = |v: &Value, k: &str| clean(v[k].as_str().unwrap_or_default());
+        let number = |v: &Value, k: &str| v[k].as_u64().unwrap_or(0);
+        let steps: Vec<ProgressStep> = list
+            .iter()
+            .map(|v| {
+                let (state, done, total) = (text(v, "state"), number(v, "doneBytes"), number(v, "totalBytes"));
+                let size = match state.as_str() {
+                    "active" | "failed" => bytes_text(done, total),
+                    _ if total > 0 => super::files::size_text(total),
+                    _ => String::new(),
+                };
+                let detail = if v["kind"] == "plan" { text(v, "detail") } else { text(v, "version") };
+                ProgressStep { kind: text(v, "kind"), label: text(v, "label"), detail, size, state }
+            })
+            .collect();
+        let n = steps.len();
+        let at = usize::try_from(number(state, "currentStep")).unwrap_or(n).clamp(1, n);
+        let current = list.get(at - 1).unwrap_or(&Value::Null);
+        let step = steps.get(at - 1);
+        let segments = segments(list);
+        let title = text(state, "title");
+        Some(Progress {
+            job,
+            title: if title.is_empty() { "Installing".into() } else { format!("Installing {title}") },
+            percent: u8::try_from(number(state, "percent").min(100)).unwrap_or(100),
+            step_kind: step.map(|s| s.kind.clone()).unwrap_or_default(),
+            step_line: format!("Step {at} of {n} · {}", step.map(|s| s.label.as_str()).unwrap_or_default()),
+            bytes: if current["state"] == "active" { bytes_text(number(current, "doneBytes"), number(current, "totalBytes")) } else { String::new() },
+            segments,
+            steps,
+        })
+    }
+}
+
+/// The bar's segments: one a step, or up to `MOST_SEGMENTS` each standing for a run of steps, done when all are, active
+/// when one is, failed when one failed; filled by the share of its steps done.
+fn segments(list: &[Value]) -> Vec<(String, f32)> {
+    let fill = |v: &Value| match v["state"].as_str() {
+        Some("done") => 1.0,
+        Some("active") => {
+            let (done, total) = (v["doneBytes"].as_u64().unwrap_or(0), v["totalBytes"].as_u64().unwrap_or(0));
+            if total > 0 { done.min(total) as f32 / total as f32 } else { 0.0 }
+        }
+        _ => 0.0,
+    };
+    let per = list.len().div_ceil(MOST_SEGMENTS).max(1);
+    list.chunks(per)
+        .map(|run| {
+            let has = |s: &str| run.iter().any(|v| v["state"] == s);
+            let state = if run.iter().all(|v| v["state"] == "done") {
+                "done"
+            } else if has("failed") {
+                "failed"
+            } else if has("active") {
+                "active"
+            } else {
+                "pending"
+            };
+            (state.to_string(), run.iter().map(fill).sum::<f32>() / run.len() as f32)
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn a_job() -> Value {
+        const MB: u64 = 1 << 20;
+        json!({"state": "running", "title": "factory.olib", "percent": 41, "currentStep": 3, "totalSteps": 4, "audioPaused": true, "steps": [
+            {"kind": "plan", "label": "Dependency plan", "version": "", "detail": "2 packages", "totalBytes": 0, "doneBytes": 0, "state": "done"},
+            {"kind": "package", "label": "FM", "version": "0.4.1", "detail": "", "totalBytes": 12 * MB, "doneBytes": 12 * MB, "state": "done"},
+            {"kind": "package", "label": "Pianos", "version": "1.0.0", "detail": "", "totalBytes": 40 * MB, "doneBytes": 10 * MB, "state": "active"},
+            {"kind": "import", "label": "2 Performances & 3 Sounds", "version": "", "detail": "", "totalBytes": 2 * MB, "doneBytes": 0, "state": "pending"},
+        ]})
+    }
+
+    // #986: the header, the step under way with its bytes, each row's detail and size, and the bar's segments.
+    #[test]
+    fn an_install_job_shows_its_steps_and_bytes() {
+        let p = Progress::from_job(7, &a_job()).unwrap();
+        assert_eq!((p.job, p.title.as_str(), p.percent), (7, "Installing factory.olib", 41));
+        assert_eq!((p.step_kind.as_str(), p.step_line.as_str(), p.bytes.as_str()), ("package", "Step 3 of 4 · Pianos", "10.0 MB / 40.0 MB"));
+        let rows: Vec<String> = p.steps.iter().map(|s| format!("{} {}|{}|{}|{}", s.kind, s.label, s.detail, s.size, s.state)).collect();
+        assert_eq!(
+            rows,
+            [
+                "plan Dependency plan|2 packages||done",
+                "package FM|0.4.1|12.0 MB|done",
+                "package Pianos|1.0.0|10.0 MB / 40.0 MB|active",
+                "import 2 Performances & 3 Sounds||2.0 MB|pending"
+            ]
+        );
+        assert_eq!(p.segments, [("done".to_string(), 1.0), ("done".to_string(), 1.0), ("active".to_string(), 0.25), ("pending".to_string(), 0.0)]);
+    }
+
+    // A listing has no steps; an unknown total says the bytes alone, none before the first; odd numbers stay in range.
+    #[test]
+    fn a_job_without_steps_or_with_odd_numbers_is_shown_safely() {
+        assert_eq!(Progress::from_job(1, &json!({"state": "running", "progress": {"downloaded": 5, "total": 9}})), None);
+        assert_eq!(Progress::from_job(1, &json!({"steps": []})), None);
+        assert_eq!((bytes_text(0, 0), bytes_text(3 << 20, 0), bytes_text(9 << 20, 2 << 20)), (String::new(), "3.0 MB".to_string(), "2.0 MB / 2.0 MB".to_string()));
+        let odd = json!({"percent": 900, "currentStep": 99, "title": "", "steps": [{"kind": "plan", "label": "Dependency plan\u{0007}", "state": "active"}]});
+        let p = Progress::from_job(1, &odd).unwrap();
+        assert_eq!((p.title.as_str(), p.percent, p.step_line.as_str(), p.bytes.as_str()), ("Installing", 100, "Step 1 of 1 · Dependency plan", ""));
+    }
+
+    // Many steps share the bar's segments: a run is done when all of it is, active when one is.
+    #[test]
+    fn many_steps_share_the_segments() {
+        let step = |state: &str| json!({"kind": "package", "label": "P", "state": state, "totalBytes": 10, "doneBytes": 5});
+        let mut list: Vec<Value> = (0..30).map(|_| step("done")).collect();
+        list.extend((0..30).map(|_| step("pending")));
+        list[31] = step("active");
+        let segments = segments(&list);
+        assert_eq!(segments.len(), 20, "60 steps, 3 a segment");
+        assert_eq!(segments[9], ("done".to_string(), 1.0));
+        assert_eq!(segments[10].0, "active");
+        assert!((segments[10].1 - 0.5 / 3.0).abs() < 1e-6, "{:?}", segments[10]);
+        assert_eq!(segments[19], ("pending".to_string(), 0.0));
+        assert!(segments.len() <= MOST_SEGMENTS && super::segments(&list[..24]).len() == 24);
+    }
 
     #[test]
     fn a_key_is_read_in_groups_of_four() {

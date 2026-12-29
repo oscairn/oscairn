@@ -95,7 +95,11 @@ authoritative.
   `star.svg` `ebc8483f1006df4cc16551ccbefc511e3cca2e17c7f3a727842e422fdac7a9b0`,
   `plus.svg` `bf6084d1cb578acf5b8fa48831ecba8ae8f860957b9289ba81ab562f22604df6`,
   `grip-vertical.svg` `9c04a1e5b778804ffa8fc23fe6277b9f56806e08607537ded7c956db38aba0a4`,
-  `chevron-up.svg` `6bb0adce788c3338278172e7a19937707e98ebb06284554a1fa28dc86e78f505`.
+  `chevron-up.svg` `6bb0adce788c3338278172e7a19937707e98ebb06284554a1fa28dc86e78f505`,
+  `git-branch.svg` `3f27f87e3fcfa927f88a8bf0c0b257e5ba457b952932fa3f33a3161ddddc55b7`,
+  `download.svg` `cdda733743d5c37fe1ab67dcbd7092c6402adf27dc59f15a8fa41880916f6243`,
+  `folder-down.svg` `e44439fc2ae5aab87a5631f9a48d676cccc85c291013dc8a8675dba3bcc5736d`,
+  `check.svg` `03c8e362a064c4a094016be85e63289825cf3ecbccb73714138df2b7df2d5026`.
   [ui/slint/icons](ui/slint/icons) carries one more, unmodified from the same package:
   `flame.svg` `bf6ad66347ac9072436062b9722eaf801ee10f9c205fb95aa341982bc2621a04`.
 

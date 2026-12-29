@@ -339,8 +339,39 @@ pub(super) fn packages_job(session: &mut Session, p: &Value) -> Result<String> {
     let mf = models_for_json(j.installed.models_for.as_ref());
     let missing = if j.installed.missing_items.is_empty() { String::new() } else { format!(r#","missingItems":{}"#, item_refs_json(&j.installed.missing_items)) };
     let progress = j.progress.map_or_else(String::new, |(here, total)| format!(r#","progress":{{"downloaded":{here},"total":{total}}}"#));
+    // An install's steps (#986), none for a listing or a lookup.
+    let plan = if j.steps.is_empty() {
+        String::new()
+    } else {
+        let steps: Vec<String> = j
+            .steps
+            .iter()
+            .map(|s| {
+                format!(
+                    r#"{{"kind":{},"id":{},"label":{},"version":{},"detail":{},"totalBytes":{},"doneBytes":{},"state":{}}}"#,
+                    quote(&s.kind),
+                    quote(&s.id),
+                    quote(&s.label),
+                    quote(&s.version),
+                    quote(&s.detail),
+                    s.total_bytes,
+                    s.done_bytes,
+                    quote(&s.state),
+                )
+            })
+            .collect();
+        format!(
+            r#","title":{},"steps":{},"currentStep":{},"totalSteps":{},"percent":{},"audioPaused":{}"#,
+            quote(&j.title),
+            join(&steps),
+            j.current_step,
+            j.total_steps,
+            j.percent,
+            j.audio_paused,
+        )
+    };
     Ok(format!(
-        r#"{{"job":{},"state":{},"error":{},"reason":{},"repository":{},"name":{},"claimedName":{},"rootKey":{},"serial":{},"packages":{},"package":{},"version":{},"installed":{{"added":{},"skipped":{},"notes":{},"code":{},"dependencies":{}{missing}{mf}}}{progress}{}}}"#,
+        r#"{{"job":{},"state":{},"error":{},"reason":{},"repository":{},"name":{},"claimedName":{},"rootKey":{},"serial":{},"packages":{},"package":{},"version":{},"installed":{{"added":{},"skipped":{},"notes":{},"code":{},"dependencies":{}{missing}{mf}}}{progress}{plan}{}}}"#,
         j.id,
         quote(&j.state),
         quote(&j.error),

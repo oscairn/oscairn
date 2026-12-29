@@ -493,6 +493,7 @@ impl Screen {
 
     fn add_part_poll(&mut self, ctx: AddPartCtx, job: u64, result: Result<Value, Error>) -> bool {
         self.installing = None;
+        self.install_progress = None;
         let state = match &result {
             Ok(r) => r.clone(),
             Err(e) => {
@@ -537,13 +538,17 @@ impl Screen {
         if state["progress"].is_object() {
             self.installing = Some(job);
         }
+        self.install_progress = super::install::Progress::from_job(job, state);
+        if self.install_progress.is_some() {
+            self.installing = Some(job); // Cancel from the first answer, the plan included
+        }
         if let Some(text) = progress_text(state) {
             self.say(format!("Installing {what}... {text}"));
         }
     }
 
     /// The top bar's Cancel: the job ends as canceled, which its next answer says.
-    pub(super) fn cancel_install(&mut self) {
+    pub fn cancel_install(&mut self) {
         if let Some(job) = self.installing {
             self.push(Request::Pkg(Req::Cancel), "packages.cancel", json!({"job": job}));
         }
@@ -551,6 +556,7 @@ impl Screen {
 
     fn install_poll(&mut self, ctx: Ctx, job: u64, result: Result<Value, Error>) -> bool {
         self.installing = None;
+        self.install_progress = None;
         let state = match &result {
             Ok(r) => r.clone(),
             Err(e) => {

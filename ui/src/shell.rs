@@ -319,6 +319,8 @@ pub struct App {
     recorder: recorder::Screen,
     /// A question over the screen that asked it (notice.rs).
     question: Option<(Screen, notice::Notice)>,
+    /// The install modal is open (#986): the active step it last followed, the first row the dial left it on.
+    install_view: Option<(usize, i32)>,
     /// The question up is "Reload fresh?".
     reload_asking: bool,
     /// The screen that opened the Library for one thing, which its Back goes to.
@@ -774,6 +776,7 @@ pub fn start(id: usize, ui: &Shell, socket: PathBuf, profile: &Profile, post: im
     ui.global::<crate::LibraryState>().on_side_scrolled(move |first| with_app(id, |a| a.on_library(|l| l.side_scroll_to(first))));
     ui.global::<crate::LibraryState>().on_side_resized(move || with_app(id, |a| a.on_library(|l| l.show())));
     ui.global::<crate::SettingsState>().on_show_page(move |i| with_app(id, |a| a.on_settings(|s| s.tap_page(i.max(0) as usize))));
+    ui.global::<crate::InstallState>().on_cancel(move || with_app(id, |a| a.on_library(|l| l.cancel_install())));
     let notice = ui.global::<crate::NoticeState>();
     notice.on_tapped(move |i| with_app(id, |a| a.notice_tap(i.max(0) as usize)));
     notice.on_pressed(move || with_app(id, |a| a.notice_press()));
@@ -887,6 +890,7 @@ pub fn start(id: usize, ui: &Shell, socket: PathBuf, profile: &Profile, post: im
             settings: settings_app::Screen::new(ui, profile),
             recorder: recorder::Screen::new(ui),
             question: None,
+            install_view: None,
             app_offers: Default::default(),
             app_offer_asking: false,
             reload_asking: false,
@@ -2216,7 +2220,7 @@ impl App {
 
     /// Something lies over the screen and takes what is pressed.
     fn covered(&self) -> bool {
-        self.app_in_front() || self.switcher.is_some() || self.keyboard.is_some() || self.piano.is_some() || self.question.is_some() || self.menu.is_some() || self.tempo.is_some()
+        self.install_view.is_some() || self.app_in_front() || self.switcher.is_some() || self.keyboard.is_some() || self.piano.is_some() || self.question.is_some() || self.menu.is_some() || self.tempo.is_some()
     }
 
     /// BANK or a numbered button, on any screen (#21). A slot opened away from the Setlist and Play would lose unsaved edits
@@ -2256,6 +2260,9 @@ impl App {
         #[cfg(unix)]
         if self.app_in_front() && !self.own_shown() {
             return self.compositor.act(action);
+        }
+        if self.install_view.is_some() {
+            return self.install_act(action);
         }
         if self.keyboard.is_some() {
             return self.keyboard_act(action);

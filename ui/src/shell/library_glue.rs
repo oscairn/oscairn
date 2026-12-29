@@ -29,6 +29,7 @@ impl App {
             let warning = self.library.take_notice_warning();
             self.notice_warning(&warning);
         }
+        self.show_install();
         if self.screen == Screen::Library {
             self.show_bar();
         }
@@ -144,6 +145,59 @@ impl App {
     }
 
     /// A question over `screen`, which gets the answer.
+    /// The install modal (#986) follows the Library's install job: open while it runs, its steps as they go, the active
+    /// one in view until the dial moves the list; gone when the job ends.
+    pub(super) fn show_install(&mut self) {
+        let Some(ui) = self.ui() else { return };
+        let state = ui.global::<crate::InstallState>();
+        let Some(p) = self.library.install_progress() else {
+            if self.install_view.take().is_some() {
+                state.set_open(false);
+            }
+            return;
+        };
+        let active = p.steps.iter().position(|s| s.state != "done").unwrap_or(p.steps.len().saturating_sub(1));
+        let first = match self.install_view {
+            Some((at, first)) if at == active => first,
+            _ => active.saturating_sub(1) as i32,
+        };
+        self.install_view = Some((active, first));
+        let steps: Vec<crate::InstallStep> = p
+            .steps
+            .iter()
+            .map(|s| crate::InstallStep { kind: s.kind.as_str().into(), label: s.label.as_str().into(), detail: s.detail.as_str().into(), size: s.size.as_str().into(), state: s.state.as_str().into() })
+            .collect();
+        let segments: Vec<crate::InstallSegment> = p.segments.iter().map(|(s, fill)| crate::InstallSegment { state: s.as_str().into(), fill: *fill }).collect();
+        state.set_title(p.title.as_str().into());
+        state.set_percent(i32::from(p.percent));
+        state.set_step_kind(p.step_kind.as_str().into());
+        state.set_step_line(p.step_line.as_str().into());
+        state.set_bytes(p.bytes.as_str().into());
+        state.set_steps(slint::ModelRc::new(slint::VecModel::from(steps)));
+        state.set_segments(slint::ModelRc::new(slint::VecModel::from(segments)));
+        state.set_first(first);
+        state.set_open(true);
+    }
+
+    /// The dial, the knobs and the arrows over the install modal: a move scrolls its steps; a press, Enter or Cancel
+    /// cancels the install (its Cancel is the only control, under the cursor). Nothing else is reached under it.
+    pub(super) fn install_act(&mut self, action: Action) {
+        let Some((at, first)) = self.install_view else { return };
+        let by = match action {
+            Action::Move { by, .. } | Action::Arrow { dy: by, .. } => by,
+            Action::Page(by) => 4 * by,
+            Action::End(by) => by * i32::MAX / 2,
+            Action::Confirm(_) | Action::Cancel(_) => return self.on_library(|l| l.cancel_install()),
+            Action::Reset => return,
+        };
+        let rows = self.library.install_progress().map_or(0, |p| p.steps.len()) as i32;
+        let first = first.saturating_add(by).clamp(0, (rows - 1).max(0));
+        self.install_view = Some((at, first));
+        if let Some(ui) = self.ui() {
+            ui.global::<crate::InstallState>().set_first(first);
+        }
+    }
+
     pub(super) fn open_notice(&mut self, screen: Screen, title: &str, message: &str, choices: &[&str]) {
         if let Some(ui) = self.ui() {
             self.question_gone(); // what the new one asks, its caller says after this

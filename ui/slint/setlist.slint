@@ -212,22 +212,16 @@ export component Setlist inherits Rectangle {
             y: floor(i / root.across) * root.pitch - mod(SetlistState.offset, 1000) * root.pitch / 1000;
             width: root.cell-width;
             height: root.cell-height;
+            clip: !self.divider;
             fill: slot.empty ? Theme.background : slot.placeholder ? self.phfill : slot.tinted ? slot.tint : Theme.row-base(self.base, self.odd);
-            // The slot playing: an edge on its left (the accent; on a colored box its ink, which no color hides), its number
-            // on a filled chip on a colored box, and its name bold. The cursor: a focus border round it.
-            if slot.playing && !slot.tinted: Rectangle {
-                x: 0;
-                width: Theme.mark;
-                background: Theme.accent;
-                border-radius: Theme.section-radius;
-            }
-            // On a colored box the edge is a bar of its ink set inside it (inside the cursor's lines), the color round it.
-            if slot.playing && slot.tinted: Rectangle {
+            // The slot playing: an accent/ink bar inset cleanly inside rounded corners (never poking past section-radius),
+            // and its name bold. The cursor: a focus border round it.
+            if slot.playing: Rectangle {
                 x: Theme.cursor-width + Theme.hair;
                 y: self.x;
                 width: Theme.mark;
                 height: parent.height - 2 * self.y;
-                background: slot.ink;
+                background: slot.tinted ? slot.ink : Theme.accent;
                 border-radius: Theme.inner(self.x);
             }
             if !slot.empty && SetlistState.grid: slot-number := Text {
@@ -270,28 +264,23 @@ export component Setlist inherits Rectangle {
                 width: parent.width - 2 * Theme.pad;
                 height: parent.height - 2 * Theme.pad-tight;
                 nm := Text { visible: false; text: slot.number; font-size: Theme.small; font-weight: 700; }
-                // Narrowed (both sides alike) when the name wraps at the display size, or its one line would reach the number or
-                // the warm icon's corner: then the sizes below are measured at that width, so the step chosen fits two lines there.
-                fw := Text { visible: false; width: parent.width; wrap: word-wrap; text: slot.title; font-size: root.s0; font-weight: 700; }
-                property <bool> narrow: fw.preferred-height > 1.5 * root.lh0 || (parent.height + root.lh0) / 2 > parent.height - Theme.pad - nm.preferred-height || (parent.height - root.lh0) / 2 < Theme.icon + Theme.pad;
+                // Narrowed (both sides alike) when the name wraps at the uniform tile size, or its one line would reach
+                // the number or the warm icon's corner.
+                fw := Text { visible: false; width: parent.width; wrap: word-wrap; text: slot.title; font-size: root.s1; font-weight: 700; }
+                property <bool> narrow: fw.preferred-height > 1.5 * root.lh1 || (parent.height + root.lh1) / 2 > parent.height - Theme.pad - nm.preferred-height || (parent.height - root.lh1) / 2 < Theme.icon + Theme.pad;
                 property <length> inset: self.narrow ? self.side - Theme.pad : 0px;
                 property <length> room: self.width - 2 * self.inset;
-                f0 := Text { visible: false; width: parent.room; wrap: word-wrap; text: slot.title; font-size: root.s0; font-weight: 700; }
                 f1 := Text { visible: false; width: parent.room; wrap: word-wrap; text: slot.title; font-size: root.s1; font-weight: 700; }
-                f2 := Text { visible: false; width: parent.room; wrap: word-wrap; text: slot.title; font-size: root.s2; font-weight: 700; }
-                // What the name needs at the size chosen; a size is a step smaller when the name does not fit the tile's
-                // height or two lines there; the text shows up to two of its wrapped lines, cut after that.
-                property <length> need: self.step == 0 ? f0.preferred-height : self.step == 1 ? f1.preferred-height : f2.preferred-height;
-                property <int> step: f0.preferred-height <= min(self.height, 2 * root.lh0) + Theme.hair ? 0 : f1.preferred-height <= min(self.height, 2 * root.lh1) + Theme.hair ? 1 : 2;
-                property <length> lh: self.step == 0 ? root.lh0 : self.step == 1 ? root.lh1 : root.lh2;
+                // Uniform font size across all grid tiles (up to two wrapped lines, then elided) so short and long
+                // song names look consistent across the grid.
                 tile-name := Text {
                     y: (parent.height - self.height) / 2;
                     x: parent.inset;
                     width: parent.room;
-                    height: min(parent.need, min(parent.height, 2 * parent.lh * 1.1));
+                    height: min(f1.preferred-height, min(parent.height, 2 * root.lh1 * 1.1));
                     text: slot.title;
                     color: parent.ink;
-                    font-size: parent.step == 0 ? root.s0 : parent.step == 1 ? root.s1 : root.s2;
+                    font-size: root.s1;
                     font-weight: slot.playing ? 700 : 500;
                     wrap: word-wrap;
                     overflow: elide;

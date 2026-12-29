@@ -20,6 +20,7 @@ pub trait AppRelay {
 const PLAIN_ERR: &str = "An app's ID and version are 1 to 64 letters, digits, dots, hyphens and underscores, beginning with a letter or digit and not ending in a dot";
 const NAME_ERR: &str = "An app or action is named with 1 to 128 letters, digits, dots, hyphens and underscores";
 const APP_ID_ERR: &str = "An app's ID is 1 to 64 letters, digits, dots, hyphens and underscores, beginning with a letter or digit and not ending in a dot";
+const MAX_APP_SOURCES: usize = 8; // apps.registerSource: one connection cannot take every source number
 
 fn is_ident_byte(b: u8) -> bool {
     b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b'_')
@@ -153,6 +154,9 @@ pub(super) fn call(session: &mut Session, client: &mut JsonRpc, relay: Option<&m
         "apps.registerSource" => {
             fields(p, &["name"])?;
             let source_name = string(p.member("name"))?; // a name to show, spaces and all: not an app ID
+            if client.app_sources.len() >= MAX_APP_SOURCES {
+                return Err(Failure::new(-32005, format!("at most {MAX_APP_SOURCES} MIDI sources for one connection")));
+            }
             let id = session.register_app_source(source_name).map_err(|e| Failure::new(-32005, e))?;
             client.app_sources.push(source_name.to_owned());
             Ok(format!(r#"{{"source":{id}}}"#))

@@ -336,6 +336,7 @@ impl Piano {
                 (Some("usb"), Some(e)) => e["kind"] == "usb",
                 (Some("usbNamed"), Some(e)) => e["kind"] == "usb" && named(e),
                 (Some("network"), Some(e)) => e["kind"] == "network" && (r["pattern"].as_str().unwrap_or_default().is_empty() || named(e)),
+                (Some("app"), Some(e)) => e["kind"] == "app" && (r["pattern"].as_str().unwrap_or_default().is_empty() || named(e)),
                 _ => false,
             }
         })
@@ -526,6 +527,7 @@ mod tests {
             json!({"name": "Roland", "source": 3, "kind": "usb", "port": 2}),
             json!({"name": "Midi", "source": 5, "kind": "port", "port": 1}),
             json!({"name": "net1", "source": 9, "kind": "network", "port": 0}),
+            json!({"name": "Groovebox", "source": 63, "kind": "app", "port": 0}),
         ];
         assert!(p.plays(&json!([])), "no rules plays everything");
         assert!(p.plays(&json!([{"kind": "all"}])), "all plays anything");
@@ -546,6 +548,10 @@ mod tests {
         assert!(p.plays(&json!([{"kind": "network", "pattern": ""}])), "an unnamed network rule plays any network");
         assert!(p.plays(&json!([{"kind": "network", "pattern": "net1"}])), "the network name");
         assert!(!p.plays(&json!([{"kind": "usbNamed", "pattern": "net1"}])), "usbNamed skips a network");
+        p.input = "Groovebox".into();
+        assert!(p.plays(&json!([{"kind": "app", "pattern": ""}])), "an unnamed app rule plays any app's source");
+        assert!(p.plays(&json!([{"kind": "app", "pattern": "Groovebox"}])), "the app source's name");
+        assert!(!p.plays(&json!([{"kind": "usbNamed", "pattern": "Groovebox"}])), "usbNamed skips an app's source");
         p.input = "Missing".into();
         assert!(!p.plays(&json!([{"kind": "external"}])), "a plugged device that is gone plays no external rule");
     }

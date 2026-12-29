@@ -441,10 +441,14 @@ pub struct oscairn_harmony_source {
     pub root: u8,
     pub scale: u16,
     pub last: *mut oscairn_harmony,
+    /// Its part's ID and its nodes: an input event for one part (#985) reaches only that part's.
+    pub key: u32,
+    pub node_count: u32,
+    pub nodes: *const u32,
 }
 #[allow(clippy::unnecessary_operation, clippy::identity_op)]
 const _: () = {
-    ["Size of oscairn_harmony_source"][::core::mem::size_of::<oscairn_harmony_source>() - 32usize];
+    ["Size of oscairn_harmony_source"][::core::mem::size_of::<oscairn_harmony_source>() - 48usize];
     ["Alignment of oscairn_harmony_source"][::core::mem::align_of::<oscairn_harmony_source>() - 8usize];
     ["Offset of field: oscairn_harmony_source::route"][::core::mem::offset_of!(oscairn_harmony_source, route) - 0usize];
     ["Offset of field: oscairn_harmony_source::zones"][::core::mem::offset_of!(oscairn_harmony_source, zones) - 8usize];
@@ -452,6 +456,9 @@ const _: () = {
     ["Offset of field: oscairn_harmony_source::root"][::core::mem::offset_of!(oscairn_harmony_source, root) - 17usize];
     ["Offset of field: oscairn_harmony_source::scale"][::core::mem::offset_of!(oscairn_harmony_source, scale) - 18usize];
     ["Offset of field: oscairn_harmony_source::last"][::core::mem::offset_of!(oscairn_harmony_source, last) - 24usize];
+    ["Offset of field: oscairn_harmony_source::key"][::core::mem::offset_of!(oscairn_harmony_source, key) - 32usize];
+    ["Offset of field: oscairn_harmony_source::node_count"][::core::mem::offset_of!(oscairn_harmony_source, node_count) - 36usize];
+    ["Offset of field: oscairn_harmony_source::nodes"][::core::mem::offset_of!(oscairn_harmony_source, nodes) - 40usize];
 };
 /// A MIDI tap (Graph::setMidiTaps): from a step's notes (-1: the input), its ledger and zones, ports and channel.
 #[repr(C)]
@@ -462,6 +469,8 @@ pub struct oscairn_tap {
     pub zones: *const oscairn_zones,
     pub ports: u64,
     pub channel: u8,
+    /// Its part's ID: an input event for another part (#985) is not sent.
+    pub key: u32,
 }
 #[allow(clippy::unnecessary_operation, clippy::identity_op)]
 const _: () = {
@@ -472,6 +481,7 @@ const _: () = {
     ["Offset of field: oscairn_tap::zones"][::core::mem::offset_of!(oscairn_tap, zones) - 16usize];
     ["Offset of field: oscairn_tap::ports"][::core::mem::offset_of!(oscairn_tap, ports) - 24usize];
     ["Offset of field: oscairn_tap::channel"][::core::mem::offset_of!(oscairn_tap, channel) - 32usize];
+    ["Offset of field: oscairn_tap::key"][::core::mem::offset_of!(oscairn_tap, key) - 36usize];
 };
 /// Graph::MidiMessage
 #[repr(C)]

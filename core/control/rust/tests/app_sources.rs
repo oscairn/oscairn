@@ -6,7 +6,7 @@
 mod common;
 use common::*;
 use oscairn_control::json::Value;
-use oscairn_control::session::{ChainPlace, DeviceRule, DEVICE_RULE_KINDS, EndpointKind, MidiEndpoint, PartInput};
+use oscairn_control::session::{ChainPlace, DeviceRule, DEVICE_RULE_KINDS, EndpointKind, MidiEndpoint, PartInput, PartMidiOut};
 use oscairn_control::JsonRpc;
 
 const GAIN: u32 = 7;
@@ -142,5 +142,88 @@ fn an_app_gone_with_a_key_and_pedal_held_lets_go_and_its_source_goes() -> Res {
     assert!(app_inputs(&s).is_empty(), "its source is gone from the inputs");
     let mut again = JsonRpc::new();
     assert_eq!(number(&call(&mut again, &mut s, "apps.registerSource", r#"{"name":"Groovebox"}"#)?, "source")?, 63.0, "its name and number are free again");
+    Ok(())
+}
+
+#[test]
+fn a_part_let_go_leaves_another_parts_same_key_sounding() -> Res {
+    let Some([fixture]) = fixtures(["OSCAIRN_TEST_FIXTURE_V1"]) else { return Ok(()) };
+    let _home = Home::new("app-source-part-release")?;
+    place("", 0);
+    let mut s = session(FRAMES)?;
+    let (bass, pad) = two_parts(&mut s, &fixture, PartInput::default())?;
+    // One client, the same key to both parts: releasing it in one leaves the other's.
+    let mut one = JsonRpc::new();
+    call(&mut one, &mut s, "notes.send", &format!(r#"{{"on":true,"key":48,"part":{bass}}}"#))?;
+    call(&mut one, &mut s, "notes.send", &format!(r#"{{"on":true,"key":48,"part":{pad}}}"#))?;
+    assert!(near(heard(&mut s)?, 0.75), "both parts hold 48");
+    call(&mut one, &mut s, "notes.send", &format!(r#"{{"on":false,"key":48,"part":{bass}}}"#))?;
+    assert!(near(heard(&mut s)?, 0.25), "the bass let go, the pad still holds 48");
+    one.let_go(&mut s);
+    assert!(near(heard(&mut s)?, 0.0), "the client gone, the pad's 48 it still held lets go");
+    // Two clients, the same key to each's part: one gone lets go of its own only.
+    let (mut a, mut b) = (JsonRpc::new(), JsonRpc::new());
+    call(&mut a, &mut s, "notes.send", &format!(r#"{{"on":true,"key":50,"part":{bass}}}"#))?;
+    call(&mut b, &mut s, "notes.send", &format!(r#"{{"on":true,"key":50,"part":{pad}}}"#))?;
+    assert!(near(heard(&mut s)?, 0.75), "both parts hold 50");
+    a.let_go(&mut s);
+    assert!(near(heard(&mut s)?, 0.25), "the bass's client gone, the pad's 50 sounds on");
+    b.let_go(&mut s);
+    assert!(near(heard(&mut s)?, 0.0), "and goes with its own client");
+    Ok(())
+}
+
+#[test]
+fn an_apps_sources_are_capped_plainly_named_and_its_own() -> Res {
+    let _home = Home::new("app-source-limits")?;
+    let mut s = session(FRAMES)?;
+    let mut app = JsonRpc::new();
+    for i in 0..8 {
+        call(&mut app, &mut s, "apps.registerSource", &format!(r#"{{"name":"Source {i}"}}"#))?;
+    }
+    assert!(refused(&mut app, &mut s, "apps.registerSource", r#"{"name":"Source 8"}"#).is_some(), "a ninth source for one connection is refused");
+    let mut other = JsonRpc::new();
+    assert!(refused(&mut other, &mut s, "apps.registerSource", r#"{"name":"Bell\u0007"}"#).is_some(), "a control character is refused");
+    assert!(refused(&mut other, &mut s, "apps.registerSource", r#"{"name":"Two\nLines"}"#).is_some(), "a line break too");
+    call(&mut other, &mut s, "apps.registerSource", r#"{"name":"Mine"}"#)?;
+    for (method, params) in [("notes.send", r#"{"on":true,"key":48,"input":"Source 0"}"#), ("notes.controller", r#"{"controller":64,"value":127,"input":"Source 0"}"#)] {
+        assert_eq!(refused(&mut other, &mut s, method, params).as_deref(), Some(r#"Number("-32602")"#), "{method} as another app's source is refused");
+    }
+    call(&mut other, &mut s, "notes.send", r#"{"on":true,"key":48,"input":"Mine"}"#)?;
+    call(&mut app, &mut s, "notes.send", r#"{"on":true,"key":48,"input":"Source 0"}"#)?;
+    block(&mut s, FRAMES)?;
+    let held = s.session_status().held_notes;
+    assert_eq!(held.len(), 2, "each plays its own: {held:?}");
+    Ok(())
+}
+
+#[test]
+fn a_note_sent_to_a_part_reaches_only_its_midi_out() -> Res {
+    let Some([fixture]) = fixtures(["OSCAIRN_TEST_FIXTURE_V1"]) else { return Ok(()) };
+    let _home = Home::new("app-source-part-midi-out")?;
+    place("", 0);
+    let mut s = session(FRAMES)?;
+    let (bass, pad) = two_parts(&mut s, &fixture, PartInput::default())?;
+    let usb = |source: u8, name: &str| MidiEndpoint { kind: EndpointKind::Usb, source, name: name.into(), port: 0 };
+    s.set_midi_outputs(vec![usb(3, "Bass Synth"), usb(4, "Pad Synth")]);
+    let device = |name: &str| {
+        let mut rule = DeviceRule::default();
+        (rule.kind, rule.pattern) = (DEVICE_RULE_KINDS.iter().position(|k| *k == "usbNamed").unwrap_or(usize::MAX), name.into());
+        PartMidiOut { devices: vec![rule], channel: 0 }
+    };
+    s.set_part_midi_out(bass, device("Bass Synth"))?;
+    s.set_part_midi_out(pad, device("Pad Synth"))?;
+    s.commit()?;
+    heard(&mut s)?;
+    let sent = |s: &mut Rig, params: String| -> Res<Vec<(u8, u64)>> {
+        let mut app = JsonRpc::new();
+        call(&mut app, s, "notes.send", &params)?;
+        block(s, FRAMES)?;
+        Ok(s.audio.midi_output().iter().filter(|m| m.bytes[0] & 0xe0 == 0x80).map(|m| (m.bytes[0], m.ports)).collect())
+    };
+    assert_eq!(sent(&mut s, format!(r#"{{"on":true,"key":48,"part":{bass}}}"#))?, vec![(0x90, 1 << 3)], "the bass's device only");
+    assert_eq!(sent(&mut s, format!(r#"{{"on":false,"key":48,"part":{bass}}}"#))?, vec![(0x80, 1 << 3)], "its release too");
+    let both = sent(&mut s, r#"{"on":true,"key":50}"#.to_owned())?;
+    assert_eq!(both.len(), 2, "a note for no part reaches both: {both:?}");
     Ok(())
 }

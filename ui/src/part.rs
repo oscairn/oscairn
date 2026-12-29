@@ -155,7 +155,7 @@ impl Screen {
     /// The input that plays this part, for its keyboard: the first device rule that names a connected
     /// input; else the built-in keys (empty).
     fn keys_input(&self) -> String {
-        let named = self.part["input"]["devices"].as_array().into_iter().flatten().filter(|r| matches!(r["kind"].as_str(), Some("usbNamed" | "network")));
+        let named = self.part["input"]["devices"].as_array().into_iter().flatten().filter(|r| matches!(r["kind"].as_str(), Some("usbNamed" | "network" | "app")));
         for rule in named {
             if let Some(e) = self.inputs.iter().find(|e| e["name"].as_str().is_some_and(|n| crate::piano::rule_names(rule, n))) {
                 return e["name"].as_str().unwrap_or_default().to_string();
@@ -261,6 +261,7 @@ impl Screen {
                 Some("builtIn") => rule("builtIn", 0, "", "contains"),
                 Some("port") => rule("port", e["port"].as_i64().unwrap_or(0), "", "contains"),
                 Some("network") => rule("network", 0, name, "equals"),
+                Some("app") => rule("app", 0, name, "equals"),
                 _ => rule("usbNamed", 0, name, "equals"),
             };
             if options.iter().any(|(_, o)| o.as_ref() == Some(&r)) {

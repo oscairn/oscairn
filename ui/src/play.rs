@@ -117,6 +117,8 @@ pub(crate) fn devices_name(rules: &Value) -> String {
                 Some("usbNamed") => matched(pattern.into()),
                 Some("network") if pattern.is_empty() => "Network".into(),
                 Some("network") => format!("Network {}", matched(pattern.into())),
+                Some("app") if pattern.is_empty() => "Apps".into(),
+                Some("app") => matched(pattern.into()),
                 _ => String::new(),
             }
         })
@@ -1340,6 +1342,8 @@ mod tests {
         assert_eq!(devices_name(&json!([{"kind": "network"}])), "Network");
         assert_eq!(devices_name(&json!([{"kind": "network", "pattern": "Op"}])), "Network Op");
         assert_eq!(devices_name(&json!([{"kind": "network", "pattern": "Op", "match": "regex"}])), "Network /Op/");
+        assert_eq!(devices_name(&json!([{"kind": "app"}])), "Apps");
+        assert_eq!(devices_name(&json!([{"kind": "app", "pattern": "Groovebox"}])), "Groovebox");
         assert_eq!(devices_name(&json!([{"kind": "external"}, {"kind": "builtIn"}])), "All external + Built in");
     }
 

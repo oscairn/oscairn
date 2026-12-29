@@ -523,7 +523,7 @@ fn run(held: u32, reports: bool, admit: bool, measured: u32) -> Times {
                 .collect();
             let mut overflow = false;
             let at = Instant::now();
-            let (n, lost) = notes.route(&mut Routes(()), s, &mut keys, FRAMES, &mut id, &mut merged, None, overflow, 0);
+            let (n, lost) = notes.route(&mut Routes(()), s, &mut keys, FRAMES, &mut id, &mut merged, None, overflow, 0, 0);
             overflow = lost;
             let _ = overflow;
             let limit = notes.voice_limit(&Routes(()), s, inst[s].sounding(), &mut []);

@@ -353,7 +353,7 @@ pub unsafe extern "C" fn rust_core_notes_route(
             heard.as_mut().map(|h| std::slice::from_raw_parts_mut(h, capacity as usize)),
         )
     };
-    let (n, lost) = notes.route(&mut Routes(()), step as usize, keys, frames, next_id, merged, heard, *overflow, 0);
+    let (n, lost) = notes.route(&mut Routes(()), step as usize, keys, frames, next_id, merged, heard, *overflow, 0, 0);
     *overflow = lost;
     n as u32
 }
@@ -613,10 +613,12 @@ pub unsafe extern "C" fn rust_core_run_new(
                 root: h.root,
                 scale: h.scale,
                 last: Mut(NonNull::new(h.last).expect("a harmony")),
+                key: h.key,
+                nodes: slice(h.nodes, h.node_count).to_vec(),
             })
             .collect();
         let taps =
-            slice(taps, tap_count).iter().map(|t| Tap { step: t.step, route: route(t.route), zones: *t.zones, ports: t.ports, channel: t.channel }).collect();
+            slice(taps, tap_count).iter().map(|t| Tap { step: t.step, route: route(t.route), zones: *t.zones, ports: t.ports, channel: t.channel, key: t.key }).collect();
         let controls =
             slice(controls, control_count)
                 .iter()

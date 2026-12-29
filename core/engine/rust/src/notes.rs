@@ -313,6 +313,7 @@ impl Notes {
         heard: Option<&mut [i16]>,
         mut overflow: bool,
         note_shift: i16,
+        unshifted: u64,
     ) -> (usize, bool) {
         let Notes { steps, budget, timing, .. } = self;
         if frames != 0 && timing.period > 0.0 {
@@ -349,7 +350,8 @@ impl Notes {
                 m.channel = source.filter(|_| !k.after_notes).map_or(-1, |s| s.channel);
                 let sent = match source {
                     Some(source) if k.time < frames => {
-                        let ns = if source.from < 0 && k.tag != 0 { note_shift } else { 0 };
+                        // The keybed's shift, not an app's own source's (#985).
+                        let ns = if source.from < 0 && k.tag != 0 && (k.tag >= 64 || unshifted >> k.tag & 1 == 0) { note_shift } else { 0 };
                         let mut cx = if k.after_notes {
                             Context { zones: None, source: UNTAGGED, draining: false, peers: &[], budget: None, note_shift: 0 }
                         } else {
@@ -778,7 +780,7 @@ mod tests {
                 let mut sorted: [Key; 32] =
                     std::array::from_fn(|i| Key { time: 0, order: i as u32, event: Shared::new(&events[i]), source: 0, tag: UNTAGGED, after_notes: false });
                 let mut out = [Event::default(); 256];
-                let (sent, overflow) = self.notes.route(rs, s, &mut sorted[..n], 128, &mut self.next_id, &mut out, None, false, 0);
+                let (sent, overflow) = self.notes.route(rs, s, &mut sorted[..n], 128, &mut self.next_id, &mut out, None, false, 0, 0);
                 assert!(!overflow);
                 for e in out[..sent].iter().filter(|e| e.space() == CORE_SPACE && e.kind() == NOTE_CHOKE) {
                     ends[s][ended[s]] = *e;
@@ -845,6 +847,21 @@ mod tests {
 
     /// Ten notes held, eight struck at once: 740 us once they sound, within the lane's 906, but 1,540 as they start. Just
     /// the notes that bring the block in go, none of them struck in it, and it is not lost.
+    /// #985: Octave/Transpose shifts the keybed's notes, not those of an app's own source.
+    #[test]
+    fn an_apps_source_is_not_shifted() {
+        let mut rig = Rig::new(1, 0, false);
+        let rs = &mut Routes(());
+        let events = [Event::note(true, 60, 0.8, 0, 0, 0), Event::note(true, 62, 0.8, 0, 0, 0)];
+        let mut keys: [Key; 2] =
+            std::array::from_fn(|i| Key { time: 0, order: i as u32, event: Shared::new(&events[i]), source: 0, tag: [1, 63][i], after_notes: false });
+        let mut out = [Event::default(); 16];
+        let (n, overflow) = rig.notes.route(rs, 0, &mut keys, 128, &mut rig.next_id, &mut out, None, false, 12, 1 << 63);
+        assert!(!overflow);
+        let ons: Vec<i16> = out[..n].iter().filter(|e| e.space() == CORE_SPACE && e.kind() == crate::event::NOTE_ON).map(|e| e.address(crate::event::NOTE_ID).3).collect();
+        assert_eq!(ons, [72, 62], "the keybed's 60 sounds 72; the app's 62 stays 62");
+    }
+
     #[test]
     fn a_burst_loses_no_block() {
         let mut rig = Rig::new(1, 0, false);

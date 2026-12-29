@@ -1547,6 +1547,8 @@ impl Session {
         let gone: Vec<u8> = self.midi_inputs.iter().map(|e| e.source).filter(|s| !inputs.iter().any(|e| e.source == *s)).collect();
         self.shared.gone_sources.fetch_or(gone.iter().filter(|s| **s < 64).fold(0, |mask, s| mask | 1 << s), Release);
         self.midi_inputs = inputs;
+        let apps = self.midi_inputs.iter().filter(|e| e.kind == EndpointKind::App && e.source < 64).fold(0u64, |m, e| m | 1 << e.source);
+        self.shared.unshifted.store(apps, Release);
         self.release_sources(&gone);
         self.apply_ignored();
         if self.parts.iter().any(|p| !p.input.devices.is_empty() || !p.midi_out.devices.is_empty()) {

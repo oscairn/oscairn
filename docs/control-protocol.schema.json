@@ -30,6 +30,21 @@
     }
   ],
   "$defs": {
+    "AppSource": {
+      "type": "object",
+      "description": "apps.registerSource: the source number given, counted down from 63",
+      "properties": {
+        "source": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 63
+        }
+      },
+      "required": [
+        "source"
+      ],
+      "additionalProperties": false
+    },
     "ControlGroup": {
       "type": "object",
       "description": "A control group as the app resolves it from a profile (RFC 0024)",
@@ -4268,6 +4283,42 @@
               "type": "object",
               "properties": {},
               "required": [],
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "jsonrpc",
+            "method",
+            "params"
+          ],
+          "additionalProperties": true
+        },
+        {
+          "type": "object",
+          "properties": {
+            "jsonrpc": {
+              "const": "2.0"
+            },
+            "id": {
+              "$ref": "#/$defs/Id"
+            },
+            "method": {
+              "const": "apps.registerSource",
+              "description": "A named virtual MIDI source of the app's own, listed in session.status midiInputs with kind app, so parts' device rules can choose it and notes.send and notes.controller can name it as input. Another connection's source is refused as input. At most 8 a connection; let go, with what it holds, when the connection ends. Needs play"
+            },
+            "params": {
+              "type": "object",
+              "properties": {
+                "name": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 256,
+                  "description": "The name to show: no control characters, and no MIDI input already of that name"
+                }
+              },
+              "required": [
+                "name"
+              ],
               "additionalProperties": false
             }
           },
@@ -10004,6 +10055,9 @@
                 },
                 {
                   "$ref": "#/$defs/LinkState"
+                },
+                {
+                  "$ref": "#/$defs/AppSource"
                 }
               ]
             }

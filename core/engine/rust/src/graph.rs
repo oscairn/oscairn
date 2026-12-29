@@ -450,6 +450,8 @@ pub struct GraphAudio {
     parallel: bool,          // RFC 0034: a wave's workers started together (OSCAIRN_GRAPH_SERIAL measures without)
     callback_deadline: i64, // realtime.h's callbackDeadline: steady_clock ns no wait on a worker goes past; 0 none
     pub note_shift: i16,
+    /// Sources Octave/Transpose leaves alone (#985: apps' own), a bit each.
+    pub unshifted: u64,
 }
 // SAFETY: the plan it plays is its own (Exchange's contract); the rest is plain data.
 unsafe impl Send for GraphAudio {}
@@ -542,6 +544,7 @@ impl Graph {
             parallel: env("OSCAIRN_GRAPH_SERIAL").is_none_or(|v| v.starts_with('0')),
             callback_deadline: 0,
             note_shift: 0,
+            unshifted: 0,
         };
         let graph = Graph {
             rate,
@@ -1946,7 +1949,17 @@ impl Graph {
         let harmonies: Vec<oscairn_harmony_source> = harmony_list
             .iter()
             .zip(&harmony_zones)
-            .map(|(h, z)| oscairn_harmony_source { route: h.ledger, zones: z, input: h.input, root: h.root, scale: h.scale, last: h.last.cast() })
+            .map(|(h, z)| oscairn_harmony_source {
+                route: h.ledger,
+                zones: z,
+                input: h.input,
+                root: h.root,
+                scale: h.scale,
+                last: h.last.cast(),
+                key: h.key,
+                node_count: h.node_count,
+                nodes: h.nodes,
+            })
             .collect();
         // The taps to hardware MIDI outputs, each reading the step of the node it leaves.
         // SAFETY: each tap's zones, alive with the table.
@@ -1954,7 +1967,7 @@ impl Graph {
         let mut taps = Vec::with_capacity(out.taps.len());
         for &(tap, step) in &out.taps {
             let (t, zones) = tap_list.get(tap as usize).zip(tap_zones.get(tap as usize)).ok_or(Refused(plan::Fail::Range.message()))?;
-            taps.push(oscairn_tap { step, route: t.ledger, zones, ports: t.ports, channel: t.channel });
+            taps.push(oscairn_tap { step, route: t.ledger, zones, ports: t.ports, channel: t.channel, key: t.key });
         }
         let mut budgeted = vec![false; core_steps.len()];
         // SAFETY: the arrays above, read during the calls; the routes and activities they name live as long as the plan.
@@ -2651,6 +2664,7 @@ impl GraphAudio {
         // SAFETY: the plan playing, this thread's; the block's arrays and the calls' context alive for the call.
         let ok = unsafe {
             (*(*self.current).run).note_shift = self.note_shift;
+            (*(*self.current).run).unshifted = self.unshifted;
             crate::rust_core_run_block((*self.current).run, &block, &plugins)
         };
         // Output peaks: each channel's largest finite magnitude this block, for the master meter.

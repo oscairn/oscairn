@@ -404,6 +404,7 @@ struct Shared {
     gone_sources: AtomicU64, // inputs that went away, which the next block takes: their wheels go back to rest
     // Keyboard octave/transpose (#982): the combined shift in semitones, written by the control thread.
     note_shift: AtomicI8,
+    unshifted: AtomicU64, // apps' own sources (#985), a bit each: Octave/Transpose leaves them alone
     // The keys held on each source (Session::heldKeys_), two words a source: the audio thread's holdKeys writes them.
     held_keys: [AtomicU64; MAX_SOURCES * 2],
     /// Each source's pedals down (CC 64, 66, 67), a bit a channel: what a source that goes away is made to let go.
@@ -1002,6 +1003,7 @@ impl Session {
             ignored_sources: AtomicU64::new(0),
             gone_sources: AtomicU64::new(0),
             note_shift: AtomicI8::new(0),
+            unshifted: AtomicU64::new(0),
             held_keys: std::array::from_fn(|_| AtomicU64::new(0)),
             held_pedals: std::array::from_fn(|_| AtomicU64::new(0)),
             live_input: live_input::LiveInput::new(),
@@ -2426,31 +2428,15 @@ impl Session {
     pub fn note_from(&mut self, on: bool, key: i32, velocity: f64, channel: i32, input: &str) -> Result<bool, String> {
         self.note_from_targeted(on, key, velocity, channel, input, 0)
     }
-    /// As `note_from`, for one part only (`notes.send`'s `part`, #985; 0: every part and wire that hears the input): the
-    /// note goes to each node the part's own wires from the input reach, and no other connection from the input hears it.
+    /// As `note_from`, for one part only (`notes.send`'s `part`, #985; 0: every part and wire that hears the input): one
+    /// event, which only that part's connections, harmony and MIDI out from the input hear.
     pub fn note_to_part(&mut self, on: bool, key: i32, velocity: f64, channel: i32, input: &str, part: u32) -> Result<bool, String> {
-        if part == 0 {
-            return self.note_from_targeted(on, key, velocity, channel, input, 0);
-        }
-        let mut nodes: Vec<u32> = self
-            .wires
-            .iter()
-            .filter(|w| w.owner == WireOwner::Part && w.part == part && w.from == GRAPH_INPUT && w.kind == WireKind::Notes)
-            .map(|w| w.to)
-            .collect();
-        nodes.sort_unstable();
-        nodes.dedup();
-        if nodes.is_empty() {
+        if part != 0 && !self.wires.iter().any(|w| w.owner == WireOwner::Part && w.part == part && w.from == GRAPH_INPUT && w.kind == WireKind::Notes) {
             return Err("that part takes no notes from the input".into());
         }
-        for node in nodes {
-            if !self.note_from_targeted(on, key, velocity, channel, input, node)? {
-                return Ok(false);
-            }
-        }
-        Ok(true)
+        self.note_from_targeted(on, key, velocity, channel, input, part)
     }
-    /// As `note_from`, the note for one node's connections from the input only (0: all of them).
+    /// As `note_from`, the note for one part's connections from the input only (0: all of them).
     fn note_from_targeted(&mut self, on: bool, key: i32, velocity: f64, channel: i32, input: &str, target: u32) -> Result<bool, String> {
         if !(0..=127).contains(&key) || !(0..=15).contains(&channel) || !velocity.is_finite() || !(0.0..=1.0).contains(&velocity) {
             return Err("invalid note key, channel or velocity".into());
@@ -2490,6 +2476,9 @@ impl Session {
         if name.is_empty() {
             return Err("an app's MIDI source needs a name".into());
         }
+        if name.chars().any(char::is_control) {
+            return Err("an app's MIDI source's name has no control characters".into());
+        }
         if self.midi_inputs.iter().any(|e| e.name == name) {
             return Err(format!("a MIDI input named {name} is already there"));
         }
@@ -2499,6 +2488,10 @@ impl Session {
         inputs.push(parts::MidiEndpoint { kind: parts::EndpointKind::App, source: id, name: name.into(), port: 0 });
         self.replace_midi_inputs(inputs);
         Ok(id)
+    }
+    /// Whether a MIDI input of that name is an app's own source (#985).
+    pub fn is_app_source(&self, name: &str) -> bool {
+        self.midi_inputs.iter().any(|e| e.kind == parts::EndpointKind::App && e.name == name)
     }
     /// An app's sources gone (it disconnected or crashed): the keys and pedals they held let go, as an input unplugged.
     pub fn unregister_app_sources(&mut self, names: &[String]) {
@@ -2974,6 +2967,7 @@ impl SessionAudio {
         // Octave/transpose (#982): the combined semitone shift, applied in the route layer after
         // zone acceptance so split boundaries stay on the physical keybed.
         self.graph.note_shift = i16::from(s.note_shift.load(Acquire));
+        self.graph.unshifted = s.unshifted.load(Acquire);
         if !s.poly_aftertouch.load(Relaxed) {
             // input.aftertouch channel, only where the Performance says so (poly is the default)
             let mut kept = 0;

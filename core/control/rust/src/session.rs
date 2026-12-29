@@ -394,7 +394,7 @@ struct Shared {
     block_frames: AtomicU32, // the audio thread's last block (Session::blockFrames_)
     pause_held: AtomicBool,   // Session::pause_ (AudioPause): control thread wants whole callbacks paused
     pause_inside: AtomicBool, // audio thread is currently inside SessionAudio::process_with
-    install_paused: AtomicBool, // a package install job runs (#986): every block is silent until it ends
+    install_pauses: AtomicU32, // package install pauses held (#986): every block is silent while any is
     // The Performance's input (input.get/set): poly aftertouch (the default) passes key pressure per note, channel (false)
     // folds it (SessionAudio::fold_pressure); controls off, assignable controls play nothing.
     poly_aftertouch: AtomicBool,
@@ -436,7 +436,8 @@ impl Drop for PauseHold {
     }
 }
 
-/// Audio paused while a package install job runs (#986): held notes are let go, and every block is silent until it drops.
+/// Audio paused while a package install job runs (#986): held notes are let go, and every block is silent until every
+/// one held drops. The job and its thread each hold one, so a thread that ends or panics, or a cancel, lets the audio go.
 /// Unlike `PauseHold` it never waits for the audio thread, and a `PauseHold` taken during the install leaves it in place.
 pub(super) struct InstallPause {
     shared: Arc<Shared>,
@@ -444,15 +445,16 @@ pub(super) struct InstallPause {
 
 impl InstallPause {
     fn new(shared: Arc<Shared>) -> Self {
-        all_notes_off(&shared);
-        shared.install_paused.store(true, SeqCst);
+        if shared.install_pauses.fetch_add(1, SeqCst) == 0 {
+            all_notes_off(&shared);
+        }
         Self { shared }
     }
 }
 
 impl Drop for InstallPause {
     fn drop(&mut self) {
-        self.shared.install_paused.store(false, SeqCst);
+        self.shared.install_pauses.fetch_sub(1, SeqCst);
     }
 }
 
@@ -1014,7 +1016,7 @@ impl Session {
             block_frames: AtomicU32::new(0),
             pause_held: AtomicBool::new(false),
             pause_inside: AtomicBool::new(false),
-            install_paused: AtomicBool::new(false),
+            install_pauses: AtomicU32::new(0),
             poly_aftertouch: AtomicBool::new(true),
             input_controls: AtomicBool::new(true),
             clock_ports: AtomicU64::new(0),
@@ -1850,6 +1852,7 @@ impl Session {
         self.tend_performance(); // instances kept warm, the last Performance ringing out, its sounds beside
         self.tend_residents();
         self.guard_load();
+        self.reap_package_work();
         if !self.staged {
             self.record(); // changes that need no commit (scenes, pads) are steps too
         }
@@ -2259,7 +2262,7 @@ impl Session {
     }
     /// A package install job holds the audio paused (#986).
     pub fn install_audio_paused(&self) -> bool {
-        self.shared.install_paused.load(SeqCst)
+        self.shared.install_pauses.load(SeqCst) > 0
     }
     pub fn set_clock_source(&mut self, source: ClockSource) {
         self.shared.clock_source.store(u8::from(source == ClockSource::MidiClock), SeqCst);
@@ -2834,7 +2837,7 @@ impl SessionAudio {
             self.graph.silence(outputs, frames);
             return true; // Session::setSampleRate is reactivating the plugins.
         }
-        if self.shared.install_paused.load(Relaxed) {
+        if self.shared.install_pauses.load(Relaxed) > 0 {
             self.graph.silence(outputs, frames);
             return true;
         }

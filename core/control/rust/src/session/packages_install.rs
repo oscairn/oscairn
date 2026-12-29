@@ -3982,9 +3982,13 @@ impl Session {
         }));
         let (download_bg, shared_bg) = (Arc::clone(&download), Arc::clone(&shared));
         self.packages_install.package_work = None;
+        let pause_bg = super::InstallPause::new(Arc::clone(&self.shared));
         let handle = thread::spawn(move || {
-            let (parts, notes) = fetch_needs(&needs, &download_bg).unwrap_or_else(|e| (Vec::new(), vec![e]));
-            plan_ends(&download_bg, !download_bg.cancel.load(Ordering::Relaxed));
+            let _pause = pause_bg; // dropped as the thread ends, even by a panic
+            let fetched = fetch_needs(&needs, &download_bg);
+            let fetched_ok = fetched.is_ok();
+            let (parts, notes) = fetched.unwrap_or_else(|e| (Vec::new(), vec![e]));
+            plan_ends(&download_bg, fetched_ok && !download_bg.cancel.load(Ordering::Relaxed));
             archive.notes = notes;
             let mut guard = shared_bg.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             guard.parts = parts;
@@ -4078,7 +4082,9 @@ impl Session {
         let shared_bg = Arc::clone(&shared);
 
         self.packages_install.package_work = None;
+        let pause_bg = super::InstallPause::new(Arc::clone(&self.shared));
         let handle = thread::spawn(move || {
+            let _pause = pause_bg; // dropped as the thread ends, even by a panic
             let mut root_key = String::new();
             let mut chosen = String::new();
             let mut models_for_in_repo = false;
@@ -4258,6 +4264,7 @@ impl Session {
             was
         };
         if unpacked {
+            let _pause = work.pause.take(); // the audio plays again when this ends, even by a panic
             if let Some(handle) = work.thread.take() {
                 let _ = handle.join();
             }
@@ -4270,6 +4277,7 @@ impl Session {
                 (std::mem::take(&mut guard.parts), guard.archive.take(), guard.job.name.clone(), guard.models_for_in_repo)
             };
             let mut done = PackageJob { state: "done".to_owned(), ..PackageJob::default() };
+            let mut failed_id = String::new();
             let record_err = |done: &mut PackageJob, err: InstallError| {
                 done.state = "failed".to_owned();
                 match err {
@@ -4317,6 +4325,7 @@ impl Session {
                             false,
                         ) {
                             record_err(&mut done, err);
+                            failed_id.clone_from(&x.package.manifest.id);
                         }
                     }
                 }
@@ -4357,13 +4366,23 @@ impl Session {
                                     }
                                 }
                             }
-                            Err(err) => record_err(&mut done, err),
+                            Err(err) => {
+                                record_err(&mut done, err);
+                                failed_id.clone_from(&x.package.manifest.id);
+                            }
                         }
                     }
                     let _ = fs::remove_dir_all(&x.into);
                 }
                 if done.state == "done" {
                     clear_downloads();
+                } else {
+                    // The package that failed to go in is the step shown failed (else the last), not every step done.
+                    let mut plan = lock_plan(&download);
+                    let at = plan.steps.iter().position(|s| s.kind == "package" && s.id == failed_id).or_else(|| plan.steps.iter().rposition(|s| s.kind == "package"));
+                    if let Some(step) = at.and_then(|i| plan.steps.get_mut(i)) {
+                        step.state = "failed".to_owned();
+                    }
                 }
             }
             let mut job = {
@@ -4374,9 +4393,6 @@ impl Session {
                 guard.job.installed = done.installed;
                 guard.job.clone()
             };
-            if let Some(work) = self.packages_install.package_work.as_mut().filter(|w| w.id == id) {
-                work.pause = None;
-            }
             show_plan(&mut job, &download, false);
             return Ok(job);
         }
@@ -4405,9 +4421,30 @@ impl Session {
         if guard.unpacked {
             guard.end_canceled(); // its thread is done; else the thread ends it
             plan_ends(&work.download, false);
-            work.pause = None;
         }
+        work.pause = None; // its thread holds its own until it stops
         Ok(())
+    }
+
+    /// From `service`: a job's thread that ended with nothing left to install, polled or not, holds no pause; one that
+    /// panicked is failed (#986).
+    pub(super) fn reap_package_work(&mut self) {
+        let Some(work) = self.packages_install.package_work.as_mut() else { return };
+        if work.pause.is_none() || !work.thread.as_ref().is_some_and(JoinHandle::is_finished) {
+            return;
+        }
+        let mut guard = work.shared.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        if guard.unpacked {
+            return; // `packages.job` installs what it fetched
+        }
+        let panicked = work.thread.take().is_some_and(|h| h.join().is_err());
+        if panicked && guard.job.state == "running" {
+            guard.job.state = "failed".to_owned();
+            guard.job.error = "the install stopped unexpectedly".to_owned();
+            plan_ends(&work.download, false);
+        }
+        drop(guard);
+        work.pause = None;
     }
 
     /// RFC 0052: describes a model package's soft `modelsFor` relation: whether the target package

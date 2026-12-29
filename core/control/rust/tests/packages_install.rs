@@ -776,6 +776,9 @@ fn packages_install_and_add_part_local_repo() -> Result<(), String> {
     let r1 = poll_job(&mut rpc, &mut session, j1)?;
     assert_eq!(as_str(r1.member("state"))?, "failed", "r1={r1:?}");
     assert_eq!(as_str(r1.member("reason"))?, "permissions");
+    // #986: the package refused is the step shown failed, and the install is not shown all done.
+    assert_eq!(steps_of(&r1)?, ["plan Dependency plan 2 packages done", "package Main Pack failed", "package Dep Pack done"], "r1={r1:?}");
+    assert!(as_u64(r1.member("percent"))? < 100, "r1={r1:?}");
     let installed0 = call(&mut rpc, &mut session, "packages.installed", "{}")?;
     assert_eq!(as_array(installed0.member("result").and_then(|r| r.member("packages")))?.len(), 0);
 
@@ -1372,6 +1375,39 @@ fn start_install(rpc: &mut JsonRpc, session: &mut Session, id: &str) -> Result<u
     as_u64(reply.member("result").and_then(|r| r.member("job"))).map_err(|e| format!("{e}: {reply:?}"))
 }
 
+/// Waits for an install's audio pause to end with no `packages.job` asked, servicing the session if `service`.
+fn until_unpaused(session: &mut Session, service: bool) -> Result<(), String> {
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while session.install_audio_paused() {
+        if Instant::now() > deadline {
+            return Err("the audio stayed paused".to_owned());
+        }
+        if service {
+            session.service()?;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    Ok(())
+}
+
+/// #986: an install whose thread fails lets the audio play again at the next service, though nothing polls it.
+#[test]
+fn a_failed_install_unpauses_without_a_poll() -> Result<(), String> {
+    let _guard = ENV_LOCK.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let home = TempHome::new("unpause-failed")?;
+    let mut session = Session::new(48000.0, 256)?;
+    let mut rpc = JsonRpc::new();
+    let at = json::quote(&home.path.join("nowhere").to_string_lossy());
+    let reply = call(&mut rpc, &mut session, "packages.install", &format!(r#"{{"source":{at},"id":"org.example.gone"}}"#))?;
+    let job = as_u64(reply.member("result").and_then(|r| r.member("job"))).map_err(|e| format!("{e}: {reply:?}"))?;
+    assert!(session.install_audio_paused(), "an install pauses the audio");
+    until_unpaused(&mut session, true)?;
+    let ended = finish(&mut rpc, &mut session, job)?;
+    assert_eq!(as_str(ended.member("state"))?, "failed", "{ended:?}");
+    assert_eq!(steps_of(&ended)?, ["plan Dependency plan failed"], "{ended:?}");
+    Ok(())
+}
+
 /// An install job's steps (#986), each "kind label [detail] state".
 fn steps_of(job: &Value) -> Result<Vec<String>, String> {
     let mut out = Vec::new();
@@ -1482,6 +1518,8 @@ fn downloads_run_at_once_are_counted_reused_canceled_and_resumed() -> Result<(),
     // Canceled: nothing installed, nothing kept.
     call(&mut rpc, &mut session, "packages.cancel", &format!(r#"{{"job":{job}}}"#))?;
     host.release();
+    // #986: the audio plays again once its thread stops, though nothing asks how the job went.
+    until_unpaused(&mut session, false)?;
     let ended = finish(&mut rpc, &mut session, job)?;
     assert_eq!((as_str(ended.member("state"))?, as_str(ended.member("reason"))?), ("failed", "canceled"), "{ended:?}");
     assert!(ended.member("progress").is_none(), "only a running install has progress");

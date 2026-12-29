@@ -361,6 +361,9 @@ pub struct ProgressStep {
 /// The most segments the bar is drawn in: past it, each stands for several steps.
 pub const MOST_SEGMENTS: usize = 24;
 
+/// The most steps a job's answer is taken to have: a hostile one draws no more rows than this.
+const MOST_STEPS: usize = 128;
+
 /// What the modal over the screen shows while an install job runs (#986), from its `packages.job` answer.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Progress {
@@ -395,6 +398,7 @@ impl Progress {
         let number = |v: &Value, k: &str| v[k].as_u64().unwrap_or(0);
         let steps: Vec<ProgressStep> = list
             .iter()
+            .take(MOST_STEPS)
             .map(|v| {
                 let (state, done, total) = (text(v, "state"), number(v, "doneBytes"), number(v, "totalBytes"));
                 let size = match state.as_str() {
@@ -496,6 +500,8 @@ mod tests {
         let odd = json!({"percent": 900, "currentStep": 99, "title": "", "steps": [{"kind": "plan", "label": "Dependency plan\u{0007}", "state": "active"}]});
         let p = Progress::from_job(1, &odd).unwrap();
         assert_eq!((p.title.as_str(), p.percent, p.step_line.as_str(), p.bytes.as_str()), ("Installing", 100, "Step 1 of 1 · Dependency plan", ""));
+        let many = json!({"steps": vec![json!({"kind": "package", "label": "P", "state": "pending"}); 10_000]});
+        assert_eq!(Progress::from_job(1, &many).map(|p| p.steps.len()), Some(MOST_STEPS), "a hostile answer's rows are bounded");
     }
 
     // Many steps share the bar's segments: a run is done when all of it is, active when one is.

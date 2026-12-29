@@ -163,7 +163,7 @@ fn library_of(at: &Path) -> String {
     inside().unwrap_or_default()
 }
 
-/// The installed versions of `plugin` newer than it, newest first.
+/// The installed versions of `plugin` newer than it with a build for this platform, newest first.
 fn newer_installed(plugin: &PluginVersion) -> Vec<String> {
     let Some(store) = data_home().ok().map(|h| h.join("Plugins").join(&plugin.format)) else { return Vec::new() };
     let prefix = oscairn_package::rules::plugin_folder_name(&plugin.id, "");
@@ -173,7 +173,7 @@ fn newer_installed(plugin: &PluginVersion) -> Vec<String> {
         .flatten()
         .filter(|e| e.file_name().to_string_lossy().starts_with(&prefix))
         .map(|e| (e.path(), stored_identity(&e.path())))
-        .filter(|(at, p)| p.id == plugin.id && p.format == plugin.format && store_folder(&p.format, &p.id, &p.version).is_ok_and(|f| f == *at))
+        .filter(|(at, p)| p.id == plugin.id && p.format == plugin.format && store_folder(&p.format, &p.id, &p.version).is_ok_and(|f| f == *at) && Session::stored_plugin(&p.format, &p.id, &p.version).is_some())
         .map(|(_, p)| p.version)
         .filter(|v| older(&plugin.version, v))
         .collect();
@@ -272,6 +272,13 @@ impl Session {
         // The candidate first: whether the version is bundled is asked by opening each bundled plugin.
         let to = self.newest_automatic(&plugin)?;
         (!self.version_here(key, hint)).then_some(to)
+    }
+
+    /// Whether another installed version plays a node saved with `key` in the folder `root` (`version_played`).
+    pub(super) fn played_by_another(&self, key: &PluginKey, hint: &str, root: &Path) -> bool {
+        let library = library_of(root);
+        let chosen = if library.is_empty() { Vec::new() } else { overrides() };
+        self.version_played(key, hint, &library, &chosen).is_some()
     }
 
     fn version_played_once(&self, key: &PluginKey, hint: &str, library: &str, chosen: &[Override], known: &mut Played) -> Option<String> {
@@ -411,7 +418,7 @@ impl Session {
                 (false, false) => "missing",
             };
             let name = |version: &str| store_folder(&key.0, &key.1, version).map(|f| stored_identity(&f)).ok().filter(|p| p.id == key.1).map(|p| p.name);
-            group.name = group.to.as_ref().and_then(|(v, _)| name(v)).or_else(|| name(&key.2)).filter(|n| !n.is_empty()).unwrap_or_else(|| key.1.clone());
+            group.name = group.to.as_ref().and_then(|(v, _)| name(v)).or_else(|| (!group.automatic.is_empty()).then(|| name(&group.automatic)).flatten()).or_else(|| name(&key.2)).filter(|n| !n.is_empty()).unwrap_or_else(|| key.1.clone());
             group.plugin = plugin;
             report.plugins.push(group);
         }

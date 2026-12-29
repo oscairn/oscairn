@@ -58,7 +58,7 @@ impl Session {
         for node in array(field(&doc, "nodes")?, 256)? {
             let (name, plugin) = (text(node.member("name"))?, field(node, "plugin")?);
             let of = |k: &str| text(plugin.member(k));
-            let reason = if open { failed.get(name).cloned() } else { self.no_build(of("format")?, of("id")?, of("version")?, of("pathHint")?) };
+            let reason = if open { failed.get(name).cloned() } else { self.no_build(of("format")?, of("id")?, of("version")?, of("pathHint")?, directory) };
             if let Some(reason) = reason {
                 add(Missing { kind: "plugin".into(), id: of("id")?.to_owned(), version: of("version")?.to_owned(), name: name.to_owned(), reason });
             }
@@ -91,10 +91,13 @@ impl Session {
         Ok(out.into_values().map(counted).collect())
     }
 
-    /// Why no build of a saved node's plugin would be tried; None: there is one.
-    fn no_build(&self, format: &str, id: &str, version: &str, hint: &str) -> Option<String> {
+    /// Why no build of a saved node's plugin would be tried; None: there is one, or another version plays it (#988).
+    fn no_build(&self, format: &str, id: &str, version: &str, hint: &str, directory: &str) -> Option<String> {
         let saved = self.saved_build(hint).filter(|p| p.exists());
-        let here = saved.is_some() || Session::stored_plugin(format, id, version).is_some() || self.bundled_plugin(format, id).is_some();
+        let here = saved.is_some()
+            || Session::stored_plugin(format, id, version).is_some()
+            || self.bundled_plugin(format, id).is_some()
+            || self.played_by_another(&(format.to_owned(), id.to_owned(), version.to_owned()), hint, Path::new(directory));
         (!here).then(|| self.not_installed(hint, saved.as_deref()))
     }
 }

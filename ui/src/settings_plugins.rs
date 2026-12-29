@@ -134,6 +134,7 @@ impl Group {
     fn value(&self) -> String {
         let n = self.sounds.len();
         let state = match (self.to.is_empty(), self.changes.is_empty()) {
+            (true, _) if !self.automatic.is_empty() => format!("Plays on {}", self.automatic),
             (true, _) => "Not installed".to_string(),
             (false, true) => "Sound unchanged".into(),
             (false, false) => "May sound different".into(),

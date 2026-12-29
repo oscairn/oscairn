@@ -79,6 +79,16 @@ fn each_version_is_a_row_that_says_what_it_would_change() {
 }
 
 #[test]
+fn a_missing_version_another_plays_on_its_own_says_which() {
+    let mut lined = group("ep", "1.0.0", "upgradeable", Value::Null, "", vec![item("x", "Lost", "sound", "")]);
+    lined["automatic"] = json!("1.2.0");
+    let mut r = page("plugins-automatic", vec![lined]);
+    assert_eq!(value_of(r.ui(), "EP 1.0.0"), "1  ·  Plays on 1.2.0 ›");
+    r.act(Action::Move { pane: None, by: 1 });
+    assert!(panel(&r).contains("Version 1.2.0 plays these sounds in its place."), "{}", panel(&r));
+}
+
+#[test]
 fn nothing_to_do_and_an_engine_that_cannot_say_are_calm_and_plain() {
     let r = page("plugins-none", vec![]);
     assert_eq!(labels(r.ui()), ["Every sound has its plugin"]);

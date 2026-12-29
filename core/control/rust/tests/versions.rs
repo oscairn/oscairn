@@ -1949,15 +1949,17 @@ fn an_upgrade_is_refused_whole_for_what_it_cannot_do() {
 
 // ---- #988: a newer version of the same major plays a sound whose version is not here
 
+/// The synth fixture whose descriptor says `version`, beside the v1 fixture; None where CMake did not build it.
+fn fixture_at(version: &str) -> Option<String> {
+    let build = Path::new(&real()?[0]).with_file_name(format!("kick-clap-fixture-at-{version}.clap"));
+    build.exists().then(|| build.to_string_lossy().into_owned())
+}
+
 /// A Performance and a Sound saved with the synth at `from`, then `to` installed with no claim (or with a claim to open
 /// state from `floor` on, `changes` what it says sounds different, its key not trusted) and `from` removed.
 fn saved_at_then(tag: &str, from: &str, to: &str, floor: Option<&str>, changes: &str) -> Option<(TempHome, Session, String, String)> {
-    let [v1, _, sign, worker] = real()?;
-    let at = |version: &str| {
-        let build = Path::new(&v1).with_file_name(format!("kick-clap-fixture-at-{version}.clap"));
-        build.exists().then(|| build.to_string_lossy().into_owned())
-    };
-    let (Some(old), Some(new)) = (at(from), at(to)) else {
+    let [_, _, sign, worker] = real()?;
+    let (Some(old), Some(new)) = (fixture_at(from), fixture_at(to)) else {
         eprintln!("kick-clap-fixture-at-{from} or -{to} not beside the v1 fixture: skipped");
         return None;
     };
@@ -2026,4 +2028,54 @@ fn an_older_or_breaking_or_declined_version_does_not_play_a_sound_whose_version_
         let r = report(&mut s, "{}");
         assert!(matches!(list_of(&r, "plugins")[0].member("automatic"), Some(Value::Null)), "{tag}: nothing plays it on its own");
     }
+}
+
+/// `saved_at_then` from 0.1.5 to 0.1.6, then 0.2.0 installed too (a claim to open state from `floor` on, saying `changes`).
+fn saved_then_two(tag: &str, floor: Option<&str>, changes: &str) -> Option<(TempHome, Session, String)> {
+    let Some(newest) = fixture_at("0.2.0") else {
+        eprintln!("kick-clap-fixture-at-0.2.0 not beside the v1 fixture: skipped");
+        return None;
+    };
+    let (home, mut s, lead, _) = saved_at_then(tag, "0.1.5", "0.1.6", None, "")?;
+    let sign = real()?[2].clone();
+    install_synth_from(&mut s, &home, [&sign, &newest], "author.key", "0.2.0", floor, false, changes);
+    Some((home, s, lead))
+}
+
+fn no_plugin_missing(s: &mut Session, path: &Path) -> bool {
+    s.missing_in(path.to_str().unwrap(), false).unwrap().iter().all(|m| m.kind != "plugin")
+}
+
+#[test]
+fn the_newest_of_several_in_line_plays_and_one_that_declines_is_passed_over_and_kept() {
+    let Some((_home, mut s, lead)) = saved_then_two("line-two", None, "") else { return };
+    let path = item_path(&mut s, &lead);
+    s.load_performance(path.to_str().unwrap(), true).unwrap();
+    assert!(plays(&s).0 == "0.2.0" && plays(&s).1.is_empty(), "0.1.6 and 0.2.0: the newest plays: {:?}", plays(&s));
+    drop((_home, s));
+
+    let Some((_home, mut s, lead)) = saved_then_two("line-two-declined", Some("0.1"), LOUDER) else { return };
+    let path = item_path(&mut s, &lead);
+    s.load_performance(path.to_str().unwrap(), true).unwrap();
+    assert!(plays(&s).0 == "0.1.6" && plays(&s).1.is_empty(), "0.2.0 says it may sound different: 0.1.6 plays: {:?}", plays(&s));
+    assert!(no_plugin_missing(&mut s, &path) && !missing(&mut s, &lead), "nothing lists it as missing its plugin");
+    open_nothing(&mut s);
+    let offered = s.remove_unused_plugins(&[]).unwrap();
+    assert!(!offered.iter().any(|p| p.version == "0.1.6"), "the version that plays it is not offered for removal: {offered:?}");
+    assert!(stored_build("0.1.6").exists());
+}
+
+#[test]
+fn a_newer_version_with_no_build_for_this_platform_is_passed_over() {
+    let Some((_home, mut s, lead)) = saved_then_two("line-other-platform", None, "") else { return };
+    let here = stored_build("0.2.0").parent().unwrap().to_owned();
+    let other = if platform() == "linux-arm64" { "windows-x86_64" } else { "linux-arm64" };
+    std::fs::rename(&here, here.with_file_name(other)).unwrap();
+    let path = item_path(&mut s, &lead);
+    s.load_performance(path.to_str().unwrap(), true).unwrap();
+    assert!(plays(&s).0 == "0.1.6" && plays(&s).1.is_empty(), "0.2.0 only for {other}: 0.1.6 plays: {:?}", plays(&s));
+    assert!(no_plugin_missing(&mut s, &path) && !missing(&mut s, &lead), "nothing lists it as missing its plugin");
+    let r = report(&mut s, "{}");
+    let g = &list_of(&r, "plugins")[0];
+    assert_eq!((str_of(g.member("automatic")), str_of(g.member("name"))), ("0.1.6", "Synth"), "named as the version that plays it says");
 }

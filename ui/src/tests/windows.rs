@@ -437,3 +437,28 @@ fn the_keys_icon_opens_a_keyboard_window_and_closing_it_lets_every_note_go() {
     d.serve();
     assert!(!keys.global::<PianoState>().get_open() && !keys.window().is_visible());
 }
+
+// #992: closing the app window a pop-out keyboard was opened from closes the keyboard too, its held and sustained notes
+// let go.
+#[test]
+fn closing_its_app_window_closes_the_keyboard_window() {
+    use crate::PianoState;
+    let mut d = Desk::new("win-keys-owner");
+    d.tap("Performance");
+    let play = windows::window(1).unwrap();
+    play.global::<Bar>().invoke_keys_tapped();
+    d.serve();
+    let keys = shell::piano_window_in(1).expect("the keyboard's own window");
+    let state = keys.global::<PianoState>();
+    state.invoke_key_down(36, 0.5);
+    state.invoke_control(3);
+    state.invoke_key_down(40, 0.5);
+    state.invoke_key_up(40);
+    d.serve();
+    let notes = |d: &Desk| d.asked.iter().filter(|a| a.0 == "notes.send").map(|a| (a.1["on"].as_bool().unwrap(), a.1["key"].as_u64().unwrap())).collect::<Vec<_>>();
+    assert_eq!(notes(&d), vec![(true, 60), (true, 64)]);
+    play.window().dispatch_event(slint::platform::WindowEvent::CloseRequested);
+    d.serve();
+    assert_eq!(notes(&d)[2..], [(false, 60), (false, 64)], "closing the owner lets the held and the sustained go");
+    assert!(!keys.global::<PianoState>().get_open() && !keys.window().is_visible(), "the pop-out hides with it");
+}

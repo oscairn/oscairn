@@ -219,7 +219,9 @@ impl Piano {
         for n in all {
             self.send(false, n, 0.);
         }
-        self.octave = (self.octave + by).clamp(-4, 4);
+        // Only octaves that move the keys, so a press past an end leaves no dead press to undo.
+        let (low, high) = (-self.base.div_euclid(12), (128 - self.keys as i32 - self.base).div_euclid(12));
+        self.octave = (self.octave + by).clamp(low.max(-4), high.min(4));
         self.show();
     }
 
@@ -481,6 +483,21 @@ mod tests {
         assert_eq!((p.lowest() as i64 + KEYS as i64 - 1), 127, "the top key is the 128th, note 127");
         p.octave = -8;
         assert_eq!(p.lowest(), 0, "more than four octaves down clamps to 0");
+    }
+
+    #[test]
+    fn octave_moves_stop_where_the_keys_stop() {
+        let mut p = piano("");
+        (0..6).for_each(|_| p.shift(-1));
+        assert_eq!(p.octave, -4, "the drawer goes down to C-1");
+        (p.keys, p.base, p.octave) = (WIDE, 24, 0);
+        (0..6).for_each(|_| p.shift(-1));
+        assert_eq!((p.octave, p.lowest()), (-2, 0), "the pop-out's C1 reaches note 0 two octaves down");
+        p.shift(1);
+        assert_eq!(p.lowest(), 12, "one press up moves the keys at once");
+        (0..6).for_each(|_| p.shift(1));
+        assert_eq!(p.octave, 3, "the top stops where the last key stays under 128");
+        assert!(p.lowest() as usize + WIDE <= 128);
     }
 
     #[test]

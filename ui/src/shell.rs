@@ -1075,7 +1075,8 @@ pub fn drop_apps_host() {
 #[cfg(feature = "embed")]
 pub fn stop(id: usize) {
     let app = APPS.try_with(|a| a.get(id).and_then(|a| a.try_borrow_mut().ok()?.take())).ok().flatten();
-    if let Some(app) = app {
+    if let Some(mut app) = app {
+        app.close_piano();
         app.client.stop();
     }
     if id == 0 {
@@ -1091,7 +1092,7 @@ pub fn stop(id: usize) {
 /// Whether window `id` takes every key now: text is typed, or the keys play the piano.
 #[cfg(feature = "embed")]
 pub fn typing(id: usize) -> bool {
-    APPS.with(|a| a[id].borrow().as_ref().is_some_and(|a| a.keyboard.is_some() || a.piano.is_some()))
+    APPS.with(|a| a[id].borrow().as_ref().is_some_and(|a| a.keyboard.is_some() || a.piano_over()))
 }
 
 /// App window `id` came to the front (brought forward, clicked): the engine is told its app is the one used last again, as
@@ -1132,6 +1133,13 @@ pub(crate) fn wire_piano_window(ui: &Shell, owner: usize) {
         taken
     });
     ui.on_key_released(move |text| with_app(owner, |a| _ = a.piano_window_key(&text, false)));
+    ui.on_shortcut(move |text, shift| {
+        let close = !shift && text.eq_ignore_ascii_case("w");
+        if close {
+            with_app(owner, |a| a.close_piano());
+        }
+        close
+    });
     ui.window().on_close_requested(move || {
         with_app(owner, |a| a.close_piano());
         slint::CloseRequestResponse::HideWindow
@@ -3148,6 +3156,7 @@ impl App {
     }
 
     fn quit_now(&mut self) {
+        self.close_piano();
         self.quit = Quit::Done;
         let _ = slint::quit_event_loop();
     }
@@ -4292,8 +4301,9 @@ impl App {
         if !picker && crate::windows::elsewhere(self.id, screen) {
             return;
         }
-        if !self.piano_popped {
-            self.close_piano(); // a drawer goes with its screen; the keyboard's own window stays
+        // A drawer goes with its screen; the keyboard's own window stays, unless its app window closes (Home hides it).
+        if !self.piano_popped || (self.id > 0 && screen == Screen::Home) {
+            self.close_piano();
         }
         self.close_menu();
         self.close_notice();

@@ -2937,8 +2937,8 @@ pub struct JsonRpc {
     gestures: Vec<(u32, u32)>,
     /// Virtual MIDI sources this client registered (`apps.registerSource`): unregistered when it disconnects.
     app_sources: Vec<String>,
-    /// Virtual App audio input ports this client registered (`apps.registerAudio`): unregistered when it disconnects.
-    app_audio_ports: Vec<u32>,
+    /// Virtual App audio input ports `(port, seq)` this client registered (`apps.registerAudio`): unregistered when it disconnects.
+    app_audio_ports: Vec<(u32, u64)>,
 }
 
 impl JsonRpc {

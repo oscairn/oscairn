@@ -704,9 +704,9 @@ pub struct Session {
     input_names: Vec<String>,
     output_names: Vec<String>,
     app_audio_ports: Vec<AppAudioEntry>,
+    app_audio_pending_clears: Vec<(usize, Arc<crate::app_audio::AppAudioRing>)>,
     app_audio_retired: Vec<(u64, Arc<crate::app_audio::AppAudioRing>)>,
     app_audio_gen: u64,
-    app_audio_seq: u64,
     audio: Option<SessionAudio>,
     shared: Arc<Shared>,
     nodes: BTreeMap<u32, String>,
@@ -1089,9 +1089,9 @@ impl Session {
             input_names,
             output_names,
             app_audio_ports: Vec::new(),
+            app_audio_pending_clears: Vec::new(),
             app_audio_retired: Vec::new(),
             app_audio_gen: 0,
-            app_audio_seq: 0,
             audio: Some(audio),
             shared,
             nodes: BTreeMap::new(),
@@ -2553,15 +2553,28 @@ impl Session {
         self.replace_midi_inputs(inputs);
     }
 
-    /// Reclaim retired app audio shared-memory rings once the audio thread has acknowledged the slot update.
+    /// Retry any un-enqueued slot clears, then reclaim retired app audio shared-memory rings
+    /// once the audio thread has acknowledged the slot update (never dropping the last Arc on RT).
     fn reap_app_audio(&mut self) {
+        use crate::app_audio::SlotCommand;
+        while let Some((slot, _)) = self.app_audio_pending_clears.first() {
+            let slot = *slot;
+            let next_gen = self.app_audio_gen.wrapping_add(1);
+            if self.shared.app_audio.commands.push(SlotCommand { slot, ring: None, generation: next_gen }).is_ok() {
+                self.app_audio_gen = next_gen;
+                let (_, ring) = self.app_audio_pending_clears.remove(0);
+                self.app_audio_retired.push((next_gen, ring));
+            } else {
+                break;
+            }
+        }
         let ack = self.shared.app_audio.ack.load(Acquire);
         self.app_audio_retired.retain(|(g, _)| *g > ack);
     }
 
     /// Register a named virtual App audio input port backed by a shared-memory lock-free ring buffer (#985 Slice 2).
     pub fn register_app_audio(&mut self, name: &str, channels: u32, capacity_frames: u32) -> Result<crate::app_audio::AppAudioInfo, String> {
-        use crate::app_audio::{AppAudioInfo, AppAudioRing, SlotCommand, APP_AUDIO_PORT_BASE, MAX_APP_AUDIO_SLOTS};
+        use crate::app_audio::{next_shm_seq, AppAudioInfo, AppAudioRing, SlotCommand, APP_AUDIO_PORT_BASE, MAX_APP_AUDIO_SLOTS};
         parts::check_name("an app's audio input", name)?;
         if name.is_empty() {
             return Err("an app's audio input needs a name".into());
@@ -2573,8 +2586,9 @@ impl Session {
             return Err(format!("an audio input named {name} is already there"));
         }
         self.reap_app_audio();
+        // Refuse to reuse any slot that is still active or still awaiting an un-enqueued clear command.
         let slot = (0..MAX_APP_AUDIO_SLOTS)
-            .find(|&s| !self.app_audio_ports.iter().any(|e| e.slot == s))
+            .find(|&s| !self.app_audio_ports.iter().any(|e| e.slot == s) && !self.app_audio_pending_clears.iter().any(|(ps, _)| *ps == s))
             .ok_or("no app audio port slot is free")?;
         let port = APP_AUDIO_PORT_BASE + slot as u32;
         if self.graph.input_channels().saturating_add(channels) > oscairn_engine_core::graph::MAX_AUDIO_CHANNELS {
@@ -2582,8 +2596,8 @@ impl Session {
         }
         let dir = crate::files::data_home().unwrap_or_else(|_| std::env::temp_dir()).join("runtime");
         let _ = std::fs::create_dir_all(&dir);
-        self.app_audio_seq = self.app_audio_seq.wrapping_add(1);
-        let shm_path = dir.join(format!("app-audio-{}-{}-{slot}.shm", std::process::id(), self.app_audio_seq));
+        let seq = next_shm_seq();
+        let shm_path = dir.join(format!("app-audio-{}-{seq}-{slot}.shm", std::process::id()));
         let sample_rate = self.rate.round().clamp(1.0, u32::MAX as f64) as u32;
         let ring = Arc::new(AppAudioRing::create(shm_path.clone(), channels, capacity_frames, sample_rate)?);
         self.graph.add_input_port(oscairn_engine_core::graph::Port { id: port, channels }).map_err(|r| r.0.to_owned())?;
@@ -2594,8 +2608,8 @@ impl Session {
         if let Some(m) = self.shared.app_audio.mutes.get(slot) {
             m.store(false, Relaxed);
         }
-        self.app_audio_gen = self.app_audio_gen.wrapping_add(1);
-        let cmd = SlotCommand { slot, ring: Some(ring.clone()), generation: self.app_audio_gen };
+        let next_gen = self.app_audio_gen.wrapping_add(1);
+        let cmd = SlotCommand { slot, ring: Some(ring.clone()), generation: next_gen };
         if self.shared.app_audio.commands.push(cmd).is_err() {
             if let Some(idx) = self.graph.input_ports().iter().position(|p| p.id == port) {
                 if idx < self.input_names.len() {
@@ -2605,8 +2619,10 @@ impl Session {
             self.graph.remove_input_port(port);
             return Err("app audio command queue is full".into());
         }
+        self.app_audio_gen = next_gen;
         let info = AppAudioInfo {
             port,
+            seq,
             name: name.to_owned(),
             channels,
             capacity_frames,
@@ -2621,13 +2637,23 @@ impl Session {
         Ok(info)
     }
 
-    /// Unregister a virtual App audio input port, removing any wires from it and retiring its shared memory cleanly.
+    /// Unregister a virtual App audio input port, resetting any Part using it as audio input,
+    /// removing any wires from it, and retiring its shared memory cleanly.
     pub fn unregister_app_audio(&mut self, port: u32) -> Result<(), String> {
         use crate::app_audio::SlotCommand;
         let Some(pos) = self.app_audio_ports.iter().position(|e| e.info.port == port) else {
             return Err(format!("no app audio port {port}"));
         };
         let entry = self.app_audio_ports.remove(pos);
+        // Reset any Part whose audio input pointed at this port so future edits never fail with UNKNOWN_PORT.
+        let mut part_reset = false;
+        for part in &mut self.parts {
+            if part.input.kind == parts::InputKind::Audio && part.input.port == port {
+                part.input.kind = parts::InputKind::None;
+                part.input.port = 0;
+                part_reset = true;
+            }
+        }
         self.wires.retain(|w| !(w.kind == WireKind::Audio && w.from == GRAPH_INPUT && w.from_port == port));
         if let Some(idx) = self.graph.input_ports().iter().position(|p| p.id == port) {
             if idx < self.input_names.len() {
@@ -2635,23 +2661,38 @@ impl Session {
             }
         }
         self.graph.remove_input_port(port);
+        if part_reset {
+            let _ = self.build_parts();
+        }
         let _ = self.graph.commit(false);
-        self.app_audio_gen = self.app_audio_gen.wrapping_add(1);
-        let generation = self.app_audio_gen;
-        let _ = self.shared.app_audio.commands.push(SlotCommand { slot: entry.slot, ring: None, generation });
-        // Keep the Arc alive on the control thread until the audio thread acknowledges the slot clear.
-        self.app_audio_retired.push((generation, entry.ring));
+        let next_gen = self.app_audio_gen.wrapping_add(1);
+        if self.shared.app_audio.commands.push(SlotCommand { slot: entry.slot, ring: None, generation: next_gen }).is_ok() {
+            self.app_audio_gen = next_gen;
+            // Keep the Arc alive on the control thread until the audio thread acknowledges the slot clear.
+            self.app_audio_retired.push((next_gen, entry.ring));
+        } else {
+            // Queue is full: hold the ring and retry the clear command on future service/register calls.
+            self.app_audio_pending_clears.push((entry.slot, entry.ring));
+        }
         self.reap_app_audio();
         self.revision += 1;
         self.publish(ChangeKind::Graph, 0, 0, 0.0, false);
         Ok(())
     }
 
-    /// Unregister all virtual App audio input ports owned by a disconnecting client.
-    pub fn unregister_app_audio_ports(&mut self, ports: &[u32]) {
-        for &port in ports {
-            let _ = self.unregister_app_audio(port);
+    /// Unregister all virtual App audio input ports owned by a disconnecting client,
+    /// matching each `(port, seq)` token so a stale handle can never unregister a reused port.
+    pub fn unregister_app_audio_ports(&mut self, ports: &[(u32, u64)]) {
+        for &(port, seq) in ports {
+            if self.app_audio_ports.iter().any(|e| e.info.port == port && e.info.seq == seq) {
+                let _ = self.unregister_app_audio(port);
+            }
         }
+    }
+
+    /// Current registration sequence token for an active App audio port, if registered.
+    pub(crate) fn app_audio_seq(&self, port: u32) -> Option<u64> {
+        self.app_audio_ports.iter().find(|e| e.info.port == port).map(|e| e.info.seq)
     }
 
     /// Update per-app direct-to-Main level (0.0..=1.0) and/or mute for a registered App audio input port.

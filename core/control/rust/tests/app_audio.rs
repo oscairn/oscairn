@@ -8,6 +8,7 @@ mod common;
 use common::*;
 use oscairn_control::app_audio::{AppAudioRing, APP_AUDIO_PORT_BASE, HEADER_BYTES, MAX_APP_AUDIO_PER_CLIENT};
 use oscairn_control::json::Value;
+use oscairn_control::session::{InputKind, PartInput};
 use oscairn_control::JsonRpc;
 use std::path::PathBuf;
 
@@ -238,12 +239,13 @@ fn hostile_samples_corrupted_indices_caps_and_permissions() -> Res {
     let (port, _shm_path, ring) = register_audio(&mut app, &mut s, r#"{"name":"Hostile"}"#)?;
     let mut bad_samples = Vec::with_capacity(FRAMES * 2);
     for i in 0..FRAMES {
-        let v = match i % 5 {
+        let v = match i % 6 {
             0 => f32::NAN,
             1 => f32::INFINITY,
             2 => f32::NEG_INFINITY,
             3 => 1000.0,
-            _ => -1000.0,
+            4 => -1000.0,
+            _ => f32::from_bits(1), // subnormal
         };
         bad_samples.push(v);
         bad_samples.push(v);
@@ -291,6 +293,64 @@ fn hostile_samples_corrupted_indices_caps_and_permissions() -> Res {
         refused(&mut client3, &mut s, "apps.registerAudio", r#"{"name":"Global Overflow"}"#).is_some(),
         "17th port across all clients refused"
     );
+
+    Ok(())
+}
+
+#[test]
+fn part_with_app_audio_input_resets_cleanly_on_disconnect() -> Res {
+    let _home = Home::new("app-audio-part-reset")?;
+    let mut s = session(FRAMES)?;
+    let mut app = JsonRpc::new();
+
+    let (port, _shm_path, _ring) = register_audio(&mut app, &mut s, r#"{"name":"Synth App"}"#)?;
+    let part = s.add_part("App FX", PartInput { kind: InputKind::Audio, port, ..PartInput::default() }, None)?;
+    s.commit()?;
+
+    // App disconnects: the Part's audio input must reset to InputKind::None so future edits never fail with UNKNOWN_PORT.
+    app.let_go(&mut s);
+    let p = s.parts().iter().find(|p| p.id == part).ok_or("part missing")?;
+    assert_eq!(p.input.kind, InputKind::None, "part audio input reset to None on app disconnect");
+    assert_eq!(p.input.port, 0, "part audio port reset to 0 on app disconnect");
+
+    // Subsequent part edit + commit succeeds cleanly.
+    s.set_part_level(part, 0.75, false)?;
+    s.commit()?;
+    block(&mut s, FRAMES)?;
+    Ok(())
+}
+
+#[test]
+fn stale_client_disconnect_cannot_steal_reused_port() -> Res {
+    let _home = Home::new("app-audio-no-theft")?;
+    let mut s = session(FRAMES)?;
+
+    let mut client_a = JsonRpc::new();
+    client_a.restrict(1); // PLAY
+    let (port_a, _path_a, _ring_a) = register_audio(&mut client_a, &mut s, r#"{"name":"App A"}"#)?;
+
+    // Trusted shell unregisters client A's port while client A is still connected.
+    let mut shell = JsonRpc::new();
+    call(&mut shell, &mut s, "apps.unregisterAudio", &format!(r#"{{"port":{port_a}}}"#))?;
+    block(&mut s, FRAMES)?;
+    s.service()?;
+
+    // Client B registers a new port and reuses the same port ID with a fresh monotonic seq token.
+    let mut client_b = JsonRpc::new();
+    client_b.restrict(1); // PLAY
+    let (port_b, _path_b, ring_b) = register_audio(&mut client_b, &mut s, r#"{"name":"App B"}"#)?;
+    assert_eq!(port_b, port_a, "slot and port ID were reused");
+
+    // Stale Client A cannot modify or unregister Client B's port.
+    assert!(refused(&mut client_a, &mut s, "apps.setAudio", &format!(r#"{{"port":{port_b},"mute":true}}"#)).is_some());
+    assert!(refused(&mut client_a, &mut s, "apps.unregisterAudio", &format!(r#"{{"port":{port_b}}}"#)).is_some());
+
+    // Client A disconnects: Client B's port must survive and keep playing audio.
+    client_a.let_go(&mut s);
+    assert!(s.is_app_audio_port(port_b), "client B's reused port survives client A's disconnect");
+    fill_stereo(&ring_b, FRAMES * 2, 0.35, -0.35);
+    let (l, r) = block(&mut s, FRAMES)?;
+    assert!(near(l[FRAMES - 1], 0.35) && near(r[FRAMES - 1], -0.35), "client B's audio keeps playing: L={} R={}", l[FRAMES - 1], r[FRAMES - 1]);
 
     Ok(())
 }

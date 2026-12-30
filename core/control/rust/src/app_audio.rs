@@ -22,10 +22,19 @@ pub const MIN_CAPACITY_FRAMES: u32 = 256;
 pub const MAX_CAPACITY_FRAMES: u32 = 65536;
 /// Fixed header size in bytes (three 64-byte cache lines: metadata, write_pos, read_pos).
 pub const HEADER_BYTES: usize = 192;
+/// Maximum allowed shared-memory file size in bytes (header + max stereo capacity).
+pub const MAX_SHM_BYTES: usize = HEADER_BYTES + (MAX_CAPACITY_FRAMES as usize) * 2 * 4;
 /// Header magic `"OSCA"` (`0x4F534341`).
 pub const MAGIC: u32 = 0x4F53_4341;
 /// Shared-memory header layout version.
 pub const VERSION: u32 = 1;
+
+static NEXT_SHM_SEQ: AtomicU64 = AtomicU64::new(1);
+
+/// Process-wide monotonic sequence number for App audio SHM file names and port ownership tokens.
+pub fn next_shm_seq() -> u64 {
+    NEXT_SHM_SEQ.fetch_add(1, Relaxed)
+}
 
 // Byte offsets inside the 192-byte header.
 const OFF_MAGIC: usize = 0;
@@ -37,14 +46,14 @@ const OFF_FLAGS: usize = 20;
 const OFF_WRITE_POS: usize = 64;
 const OFF_READ_POS: usize = 128;
 
-/// Maximum sample magnitude accepted from an untrusted App; NaN, Inf, or values beyond this become 0.0
-/// (matching USB audio's guard in `hosts/audio/rust/src/audio_host/usb.rs`).
+/// Maximum sample magnitude accepted from an untrusted App; NaN, Inf, subnormals, or values beyond
+/// this become 0.0 (matching USB audio's guard in `hosts/audio/rust/src/audio_host/usb.rs`).
 const MAX_SAMPLE_ABS: f32 = 16.0;
 
 #[inline]
 fn sanitize(bits: u32) -> f32 {
     let s = f32::from_bits(bits);
-    if s.is_finite() && s.abs() <= MAX_SAMPLE_ABS {
+    if s.is_normal() && s.abs() <= MAX_SAMPLE_ABS {
         s
     } else {
         0.0
@@ -91,8 +100,11 @@ impl AppAudioRing {
     }
 
     /// Open an existing shared-memory ring buffer (used by Apps and tests).
+    /// Note: file-backed `mmap` trusts that `play`-granted peers do not `ftruncate` an active
+    /// mapping (which could raise `SIGBUS`); the engine creates the file `0600` (`O_EXCL`) and
+    /// caps the mapped length to `MAX_SHM_BYTES` before mapping.
     pub fn open(path: &Path) -> Result<Self, String> {
-        let shm = SharedMemory::open(path, HEADER_BYTES).map_err(|e| format!("could not open app audio shared memory: {e}"))?;
+        let shm = SharedMemory::open(path, HEADER_BYTES, MAX_SHM_BYTES).map_err(|e| format!("could not open app audio shared memory: {e}"))?;
         let read_u32 = |off: usize| -> Result<u32, String> { Ok(shm.atomic_u32_at(off).ok_or("shared memory header out of bounds")?.load(Acquire)) };
         if read_u32(OFF_MAGIC)? != MAGIC {
             return Err("invalid app audio shared memory magic".into());
@@ -416,6 +428,7 @@ impl AppAudioPlayer {
 #[derive(Clone, Debug)]
 pub struct AppAudioInfo {
     pub port: u32,
+    pub seq: u64,
     pub name: String,
     pub channels: u32,
     pub capacity_frames: u32,

@@ -207,7 +207,7 @@ pub(super) fn call(session: &mut Session, client: &mut JsonRpc, relay: Option<&m
                 return Err(Failure::new(-32005, format!("at most {MAX_APP_AUDIO_PER_CLIENT} audio inputs for one connection")));
             }
             let info = session.register_app_audio(port_name, channels, capacity_frames).map_err(|e| Failure::new(-32005, e))?;
-            client.app_audio_ports.push(info.port);
+            client.app_audio_ports.push((info.port, info.seq));
             Ok(format!(
                 r#"{{"port":{},"name":{},"channels":{},"capacityFrames":{},"sampleRate":{},"shmPath":{},"headerBytes":{HEADER_BYTES},"level":{},"mute":{}}}"#,
                 info.port,
@@ -223,11 +223,14 @@ pub(super) fn call(session: &mut Session, client: &mut JsonRpc, relay: Option<&m
         "apps.unregisterAudio" => {
             fields(p, &["port"])?;
             let port = integer(p.member("port"), u32::MAX)?;
-            if client.permissions.is_some() && !client.app_audio_ports.contains(&port) {
-                return Err(invalid("cannot unregister another connection's audio port"));
+            if client.permissions.is_some() {
+                let owns = session.app_audio_seq(port).is_some_and(|seq| client.app_audio_ports.contains(&(port, seq)));
+                if !owns {
+                    return Err(invalid("cannot unregister another connection's audio port"));
+                }
             }
             session.unregister_app_audio(port).map_err(|e| Failure::new(-32005, e))?;
-            client.app_audio_ports.retain(|&p| p != port);
+            client.app_audio_ports.retain(|&(p, _)| p != port);
             Ok(r#"{"unregistered":true}"#.to_owned())
         }
         "apps.setAudio" => {
@@ -243,8 +246,11 @@ pub(super) fn call(session: &mut Session, client: &mut JsonRpc, relay: Option<&m
                 None
             };
             let mute = p.member("mute").map(|v| boolean(Some(v))).transpose()?;
-            if client.permissions.is_some_and(|m| m & EDIT == 0) && !client.app_audio_ports.contains(&port) {
-                return Err(invalid("cannot change another connection's audio port"));
+            if client.permissions.is_some_and(|m| m & EDIT == 0) {
+                let owns = session.app_audio_seq(port).is_some_and(|seq| client.app_audio_ports.contains(&(port, seq)));
+                if !owns {
+                    return Err(invalid("cannot change another connection's audio port"));
+                }
             }
             let (level, mute) = session.set_app_audio(port, level, mute).map_err(|e| Failure::new(-32005, e))?;
             Ok(format!(r#"{{"port":{port},"level":{},"mute":{mute}}}"#, encode(f64::from(level))))

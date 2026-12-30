@@ -1149,14 +1149,14 @@ impl SharedMemory {
         Ok(SharedMemory { ptr: ptr.cast(), len, path, unlink_on_drop: true })
     }
 
-    /// Open an existing shared-memory file at `path` and map at least `min_len` bytes read/write.
+    /// Open an existing shared-memory file at `path` and map its bytes read/write, enforcing `min_len..=max_len`.
     #[cfg(unix)]
-    pub fn open(path: &std::path::Path, min_len: usize) -> std::io::Result<Self> {
+    pub fn open(path: &std::path::Path, min_len: usize, max_len: usize) -> std::io::Result<Self> {
         use std::os::unix::io::AsRawFd;
         let file = std::fs::OpenOptions::new().read(true).write(true).open(path)?;
         let len = usize::try_from(file.metadata()?.len()).map_err(|_| std::io::Error::new(std::io::ErrorKind::InvalidData, "file too large"))?;
-        if len == 0 || len < min_len {
-            return Err(std::io::Error::new(std::io::ErrorKind::InvalidData, "shared memory file too small"));
+        if len == 0 || len < min_len || len > max_len {
+            return Err(std::io::Error::new(std::io::ErrorKind::InvalidData, "shared memory file size out of range"));
         }
         // SAFETY: `file` is an open file descriptor of length `len`; mapping `len` bytes MAP_SHARED is valid.
         let ptr = unsafe { libc::mmap(std::ptr::null_mut(), len, libc::PROT_READ | libc::PROT_WRITE, libc::MAP_SHARED, file.as_raw_fd(), 0) };
@@ -1168,13 +1168,20 @@ impl SharedMemory {
 
     #[cfg(windows)]
     pub fn create(path: std::path::PathBuf, len: usize) -> std::io::Result<Self> {
+        use std::os::windows::fs::OpenOptionsExt;
         use std::os::windows::io::AsRawHandle;
         use windows_sys::Win32::Foundation::{CloseHandle, INVALID_HANDLE_VALUE};
+        use windows_sys::Win32::Storage::FileSystem::{FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE};
         use windows_sys::Win32::System::Memory::{CreateFileMappingW, MapViewOfFile, FILE_MAP_ALL_ACCESS, PAGE_READWRITE};
         if len == 0 {
             return Err(std::io::Error::new(std::io::ErrorKind::InvalidInput, "shared memory size must be positive"));
         }
-        let file = std::fs::OpenOptions::new().read(true).write(true).create_new(true).open(&path)?;
+        let file = std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create_new(true)
+            .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE)
+            .open(&path)?;
         if let Err(e) = file.set_len(len as u64) {
             let _ = std::fs::remove_file(&path);
             return Err(e);
@@ -1191,6 +1198,7 @@ impl SharedMemory {
         let view = unsafe { MapViewOfFile(mapping, FILE_MAP_ALL_ACCESS, 0, 0, len) };
         if view.Value.is_null() {
             let err = std::io::Error::last_os_error();
+            // SAFETY: `mapping` was returned by `CreateFileMappingW` and has not been closed.
             unsafe { CloseHandle(mapping) };
             let _ = std::fs::remove_file(&path);
             return Err(err);
@@ -1199,14 +1207,20 @@ impl SharedMemory {
     }
 
     #[cfg(windows)]
-    pub fn open(path: &std::path::Path, min_len: usize) -> std::io::Result<Self> {
+    pub fn open(path: &std::path::Path, min_len: usize, max_len: usize) -> std::io::Result<Self> {
+        use std::os::windows::fs::OpenOptionsExt;
         use std::os::windows::io::AsRawHandle;
         use windows_sys::Win32::Foundation::{CloseHandle, INVALID_HANDLE_VALUE};
+        use windows_sys::Win32::Storage::FileSystem::{FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE};
         use windows_sys::Win32::System::Memory::{CreateFileMappingW, MapViewOfFile, FILE_MAP_ALL_ACCESS, PAGE_READWRITE};
-        let file = std::fs::OpenOptions::new().read(true).write(true).open(path)?;
+        let file = std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE)
+            .open(path)?;
         let len = usize::try_from(file.metadata()?.len()).map_err(|_| std::io::Error::new(std::io::ErrorKind::InvalidData, "file too large"))?;
-        if len == 0 || len < min_len {
-            return Err(std::io::Error::new(std::io::ErrorKind::InvalidData, "shared memory file too small"));
+        if len == 0 || len < min_len || len > max_len {
+            return Err(std::io::Error::new(std::io::ErrorKind::InvalidData, "shared memory file size out of range"));
         }
         let size = len as u64;
         // SAFETY: `file` is a valid file handle sized to `len`.
@@ -1218,6 +1232,7 @@ impl SharedMemory {
         let view = unsafe { MapViewOfFile(mapping, FILE_MAP_ALL_ACCESS, 0, 0, len) };
         if view.Value.is_null() {
             let err = std::io::Error::last_os_error();
+            // SAFETY: `mapping` was returned by `CreateFileMappingW` and has not been closed.
             unsafe { CloseHandle(mapping) };
             return Err(err);
         }
@@ -1295,7 +1310,7 @@ unsafe impl<T: Send, const N: usize> Sync for SpscQueue<T, N> {}
 
 impl<T, const N: usize> SpscQueue<T, N> {
     pub fn new() -> Self {
-        assert!(N.is_power_of_two(), "SpscQueue capacity must be a power of two");
+        const { assert!(N.is_power_of_two(), "SpscQueue capacity must be a power of two"); }
         SpscQueue {
             slots: std::array::from_fn(|_| std::cell::UnsafeCell::new(std::mem::MaybeUninit::uninit())),
             head: std::sync::atomic::AtomicUsize::new(0),

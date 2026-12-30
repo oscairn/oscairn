@@ -5,7 +5,7 @@ import { Knob, Meter, Section, Label, Tokens, Params } from "@oscairn/elements.s
 export { Tokens, Params }
 
 export component ReactiveSineUi inherits Window {
-    title: "Reactive Sine";
+    title: Params.title != "" ? Params.title : "Reactive Sine";
     preferred-width: 480px;
     preferred-height: 380px;
     background: Tokens.background;

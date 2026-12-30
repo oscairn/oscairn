@@ -494,17 +494,21 @@ const MODULE_QUEUE: usize = 256;
 /// The wire, one line each way, numbers as Rust prints and parses an `f64`: the module asks `list` (answered with a
 /// `param <id> <min> <max> <0|1 stepped> <name>` line a parameter, then `end`), `get <id>...` (a `value <id> <value>`
 /// each), `set <id> <value>` (stored, then its `value`), `gesture <id> <0|1>` and `text <id> <value>` (`text <id>
-/// <text>`); `value` lines also come when a value changes. A line that is not one of these is passed over; one longer
-/// than 4096 bytes ends the module. What it writes to its standard error goes to the host's log.
+/// <text>`); `value` lines also come when a value changes, and `title <text>` when the host suggests a window title. A
+/// line that is not one of these is passed over; one longer than 4096 bytes ends the module. What it writes to its
+/// standard error goes to the host's log.
 pub struct Module {
     program: PathBuf,
     controls: Controls,
+    size: (u32, u32),
+    title: Option<String>,
     running: Option<Running>,
 }
 
 struct Running {
     child: Arc<Mutex<Child>>,
     stop: Arc<AtomicBool>,
+    to_tx: SyncSender<String>,
     serve: JoinHandle<()>,
 }
 
@@ -517,7 +521,13 @@ enum From {
 
 impl Module {
     pub fn new(program: impl Into<PathBuf>, controls: Controls) -> Module {
-        Module { program: program.into(), controls, running: None }
+        Module { program: program.into(), controls, size: MODULE_SIZE, title: None, running: None }
+    }
+
+    /// Sets the preferred size reported by [`Editor::size`] (clamped to `1..=MAX_SIDE` by the FFI layer).
+    pub fn with_size(mut self, width: u32, height: u32) -> Module {
+        self.size = (width, height);
+        self
     }
 
     fn start(&mut self) -> Result<(), String> {
@@ -537,9 +547,12 @@ impl Module {
         };
         let (from_tx, from_rx) = sync_channel(MODULE_QUEUE);
         let (to_tx, to_rx) = sync_channel::<String>(MODULE_QUEUE);
+        if let Some(title) = self.title.as_deref() {
+            let _ = to_tx.try_send(format!("title {title}\n"));
+        }
         let (stop, controls) = (Arc::new(AtomicBool::new(false)), self.controls.clone());
         let child = Arc::new(Mutex::new(child));
-        let (s, c) = (stop.clone(), child.clone());
+        let (s, c, serve_tx) = (stop.clone(), child.clone(), to_tx.clone());
         let started = (|| {
             // These three touch nothing of the plugin's, so they may outlive it (a module whose children keep its pipes).
             std::thread::Builder::new().name("oscairn-module-out".into()).spawn(read_lines(out, From::Out, from_tx.clone(), true))?;
@@ -553,7 +566,7 @@ impl Module {
                 }
             })?;
             std::thread::Builder::new().name("oscairn-module".into()).spawn(move || {
-                serve(&controls, &from_rx, &to_tx, &s);
+                serve(&controls, &from_rx, &serve_tx, &s);
                 end(&c);
                 controls.end_gestures();
                 if !s.load(Relaxed) {
@@ -563,7 +576,7 @@ impl Module {
         })();
         match started {
             Ok(serve) => {
-                self.running = Some(Running { child, stop, serve });
+                self.running = Some(Running { child, stop, to_tx, serve });
                 Ok(())
             }
             Err(e) => {
@@ -648,7 +661,7 @@ fn write_stdin_nosigpipe(stream: &mut ModuleStdin, bytes: &[u8]) -> bool {
 
 impl Editor for Module {
     fn size(&self) -> (u32, u32) {
-        MODULE_SIZE
+        self.size
     }
     fn attach(&mut self, _: Parent) -> Result<(), String> {
         Err("a UI module's window floats".into())
@@ -671,6 +684,13 @@ impl Editor for Module {
                 false
             }
         }
+    }
+    fn set_title(&mut self, title: &str) {
+        let clean = one_line(title, 256);
+        if let Some(r) = self.running.as_ref() {
+            let _ = r.to_tx.try_send(format!("title {clean}\n"));
+        }
+        self.title = if clean.is_empty() { None } else { Some(clean) };
     }
 }
 

@@ -180,6 +180,7 @@ pub trait Ui: slint::ComponentHandle + 'static {
     fn set_slots(&self, slots: &[ParamSlot]);
     fn set_slot(&self, index: usize, slot: &ParamSlot);
     fn set_levels(&self, levels: &[f32]);
+    fn set_title(&self, _title: &str) {}
     fn on_set(&self, f: Box<dyn Fn(i32, f32)>);
     fn on_gesture(&self, f: Box<dyn Fn(i32, bool)>);
     fn on_send(&self, f: Box<dyn Fn(i32, Vec<f32>)>);
@@ -261,6 +262,9 @@ macro_rules! bind {
             fn set_levels(&self, levels: &[f32]) {
                 $crate::slint::ComponentHandle::global::<Params>(self).set_levels($crate::slint::ModelRc::new($crate::slint::VecModel::from(levels.to_vec())));
             }
+            fn set_title(&self, title: &str) {
+                $crate::slint::ComponentHandle::global::<Params>(self).set_title(title.into());
+            }
             fn on_set(&self, f: Box<dyn Fn(i32, f32)>) {
                 $crate::slint::ComponentHandle::global::<Params>(self).on_set(move |i, v| f(i, v));
             }
@@ -281,12 +285,15 @@ pub struct Options {
     /// The node's id (0 over standard input and output, which reach one plugin).
     pub node: u32,
     pub theme: Option<PathBuf>,
+    /// Optional window title override (`--title <text>`).
+    pub title: Option<String>,
 }
 
 impl Options {
-    /// `--socket <path> --node <id> [--theme <file>]` or `--stdio [--theme <file>]`, after the program's name.
+    /// `--socket <path> --node <id> [--theme <file>] [--title <text>]` or `--stdio [--theme <file>] [--title <text>]`,
+    /// after the program's name.
     pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Options, String> {
-        let (mut socket, mut node, mut theme, mut stdio) = (None, None, None, false);
+        let (mut socket, mut node, mut theme, mut title, mut stdio) = (None, None, None, None, false);
         let mut args = args.into_iter();
         while let Some(arg) = args.next() {
             let mut value = || args.next().ok_or(format!("{arg} needs a value"));
@@ -294,17 +301,18 @@ impl Options {
                 "--socket" => socket = Some(PathBuf::from(value()?)),
                 "--node" => node = Some(value()?.parse::<u32>().map_err(|_| "--node is a node's id, a whole number")?),
                 "--theme" => theme = Some(PathBuf::from(value()?)),
+                "--title" => title = Some(value()?.chars().take(256).collect()),
                 "--stdio" => stdio = true,
                 _ => return Err(format!("unknown argument {arg}")),
             }
         }
         if stdio {
             return match (socket, node) {
-                (None, None) => Ok(Options { socket: None, node: 0, theme }),
+                (None, None) => Ok(Options { socket: None, node: 0, theme, title }),
                 _ => Err("--stdio reaches its plugin alone: no --socket or --node".into()),
             };
         }
-        Ok(Options { socket: Some(socket.ok_or("--socket is needed")?), node: node.ok_or("--node is needed")?, theme })
+        Ok(Options { socket: Some(socket.ok_or("--socket is needed")?), node: node.ok_or("--node is needed")?, theme, title })
     }
 }
 
@@ -318,7 +326,9 @@ pub fn run<U: Ui>(make: impl FnOnce() -> Result<U, slint::PlatformError>, module
     let options = match Options::parse(std::env::args().skip(1)) {
         Ok(o) => o,
         Err(e) => {
-            eprintln!("{e}\nusage: --socket <engine.sock> --node <id> [--theme <theme.json>], or --stdio [--theme <theme.json>]");
+            eprintln!(
+                "{e}\nusage: --socket <engine.sock> --node <id> [--theme <theme.json>] [--title <text>], or --stdio [--theme <theme.json>] [--title <text>]"
+            );
             return 2;
         }
     };
@@ -405,6 +415,7 @@ impl Driver {
                     ui.set_performance(&self.perf);
                 }
             }
+            Event::Title(title) => ui.set_title(&title),
             Event::Refused { method, message } => eprintln!("the engine refused {method}: {message}"),
             Event::Resync => {
                 self.perf.cursor = None;
@@ -462,6 +473,9 @@ pub fn run_with<U: Ui>(options: &Options, make: impl FnOnce() -> Result<U, slint
     ui.set_slots(&driver.borrow().slots);
     ui.set_levels(&driver.borrow().levels);
     ui.set_performance(&driver.borrow().perf);
+    if let Some(title) = &options.title {
+        ui.set_title(title);
+    }
 
     let weak = ui.as_weak();
     let d = driver.clone();
@@ -578,8 +592,11 @@ mod tests {
 
     #[test]
     fn arguments() {
-        assert_eq!(parse(&["--node", "3", "--socket", "/s"]).unwrap(), Options { socket: Some("/s".into()), node: 3, theme: None });
-        assert_eq!(parse(&["--stdio", "--theme", "/t"]).unwrap(), Options { socket: None, node: 0, theme: Some("/t".into()) });
+        assert_eq!(parse(&["--node", "3", "--socket", "/s"]).unwrap(), Options { socket: Some("/s".into()), node: 3, theme: None, title: None });
+        assert_eq!(
+            parse(&["--stdio", "--theme", "/t", "--title", "My Synth"]).unwrap(),
+            Options { socket: None, node: 0, theme: Some("/t".into()), title: Some("My Synth".into()) }
+        );
         assert_eq!(parse(&["--socket", "/s", "--node", "3", "--theme", "/t"]).unwrap().theme, Some("/t".into()));
         for wrong in [
             &["--socket", "/s"][..],
@@ -588,6 +605,7 @@ mod tests {
             &["--stdio", "--socket", "/s"],
             &["--socket", "/s", "--node", "-1"],
             &["--socket"],
+            &["--stdio", "--title"],
             &["--socket", "/s", "--node", "3", "--size", "2"],
         ] {
             assert!(parse(wrong).is_err(), "{wrong:?}");

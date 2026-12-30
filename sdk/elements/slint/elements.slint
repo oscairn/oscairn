@@ -49,6 +49,7 @@ export struct Slot { name: string, value: float, text: string, steps: int, known
 export global Params {
     in property <[Slot]> slots;
     in property <[float]> levels;
+    in property <string> title;
     callback set(int, float);
     callback gesture(int, bool);
     callback send(int, [float]);

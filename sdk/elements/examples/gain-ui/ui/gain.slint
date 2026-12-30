@@ -2,7 +2,7 @@ import { Knob, Fader, Section, Label, Tokens, Params } from "@oscairn/elements.s
 export { Tokens, Params }
 
 export component GainUi inherits Window {
-    title: "Gain";
+    title: Params.title != "" ? Params.title : "Gain";
     preferred-width: 360px;
     preferred-height: 320px;
     background: Tokens.background;

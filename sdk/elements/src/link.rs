@@ -89,6 +89,8 @@ pub enum Event {
     Message { channel: String, floats: Vec<f32> },
     /// Read-only performance input for the node's part (`ui.performance`).
     Performance(PerformanceUpdate),
+    /// The host's suggested title for a floating window (SDK line wire).
+    Title(String),
     /// The engine refused a request.
     Refused { method: String, message: String },
     /// The engine's values may have been missed (`session.resync`): read them again.
@@ -332,8 +334,8 @@ fn checked(id: u32, name: &str, minimum: f64, maximum: f64, stepped: bool) -> Op
 }
 
 /// Reads the SDK's lines until `input` ends or a line is longer than [`MAX_LINE`]: `param <id> <min> <max> <0|1>
-/// <name>` lines then `end` give the parameters, `value <id> <value>` a value and `text <id> <text>` its text; other
-/// lines are passed over.
+/// <name>` lines then `end` give the parameters, `value <id> <value>` a value, `text <id> <text>` its text, and
+/// `title <text>` a suggested window title; other lines are passed over.
 fn read_lines(input: impl Read, on_event: &impl Fn(Event)) {
     let mut reader = BufReader::new(input);
     let mut list = Vec::new();
@@ -371,6 +373,7 @@ fn read_lines(input: impl Read, on_event: &impl Fn(Event)) {
                 id.parse().ok().map(|id| Event::Text { id, text: text.into() })
             }
             "perf" => parse_perf_line(rest).map(Event::Performance),
+            "title" => Some(Event::Title(rest.chars().take(256).collect())),
             _ => None,
         };
         if let Some(event) = event {
@@ -620,6 +623,7 @@ mod tests {
             "value x 1\n",
             "value 2\n",
             "text 1 -6.00 dB\n",
+            "title Reactive Sine\n",
             "\u{1}junk\n",
             "\n",
             &long,
@@ -628,9 +632,18 @@ mod tests {
         for line in script {
             let _ = plugin_out.write_all(line.as_bytes()); // after the long line, the link may have stopped reading
         }
-        let got: Vec<Event> = events.iter().take(4).collect();
+        let got: Vec<Event> = events.iter().take(5).collect();
         let mode = Info { id: 2, name: "Mode".into(), minimum: 0., maximum: 3., stepped: true };
         let gain = Info { name: "Gain dB".into(), ..gain() };
-        assert_eq!(got, [Event::Params(vec![gain, mode]), Event::Value { id: 1, value: -6. }, Event::Text { id: 1, text: "-6.00 dB".into() }, Event::Closed]);
+        assert_eq!(
+            got,
+            [
+                Event::Params(vec![gain, mode]),
+                Event::Value { id: 1, value: -6. },
+                Event::Text { id: 1, text: "-6.00 dB".into() },
+                Event::Title("Reactive Sine".into()),
+                Event::Closed,
+            ]
+        );
     }
 }

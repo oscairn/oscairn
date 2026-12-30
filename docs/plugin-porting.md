@@ -1431,11 +1431,14 @@ implementation is `sdk/rust/examples/reactive-sine` (the plugin) and `sdk/elemen
 module). The pattern:
 
 1. **The plugin declares `GUI` and returns `gui::Module` as its editor.** `const GUI: gui::Gui = gui::Gui { embedded:
-   false, floating: true }` tells the CLAP host that the plugin has a floating-only window. `main_thread()` returns an
-   `Arc<dyn MainThread>` whose `editor()` builds a `gui::Module`: the UI module's program path
-   (`oscairn_plugin::plugin_path()?.parent()?.join("my-ui")`) and the `gui::Controls` the host gave it. In Oscairn's host
-   the UI module runs directly against the control protocol; in CLAP export the `gui::Module` runs it as a child process
-   on `--stdio` and speaks a line wire protocol (`sdk/rust/oscairn-plugin/src/gui.rs`).
+   false, floating: true }` tells the CLAP host that the plugin has a floating-only window (the recorded fallback for
+   exported UI modules on macOS and Linux, keeping the plugin binary free of Slint and avoiding in-process toolkit
+   conflicts inside a DAW). `main_thread()` returns an `Arc<dyn MainThread>` whose `editor()` builds a `gui::Module`:
+   the UI module's program path (`oscairn_plugin::plugin_path()?.parent()?.join("my-ui")`) and the `gui::Controls` the
+   host gave it, with `.with_size(w, h)` to match the Slint window's preferred size. In Oscairn's host the UI module
+   runs directly against the control protocol; in CLAP/VST3/AU export the `gui::Module` runs it as a child process on
+   `--stdio` and speaks a line wire protocol (`sdk/rust/oscairn-plugin/src/gui.rs`), forwarding `suggest_title` as
+   `title <text>` to `Params.title`.
 
 2. **The UI module binds to the plugin's parameters and channels.** `sdk/elements` provides the `bind!` macro, the
    `run()` function, and a `Module` mapping: params as `&[u32]` (slot indices to CLAP parameter IDs) and channels as
@@ -2106,16 +2109,18 @@ page:
     connection or a timer with the host (`clap.posix-fd-support`, `clap.timer-support`) for its events, as
     [the plugin's window](#the-plugins-window) says. Oscairn's own DAW plugin embeds its whole UI into the same
     three APIs (`hosts/plugin-clap`, ctest's `plugin-clap-gui`), without the SDK.
-  - **A UI module as the editor:** a UI built from [the Oscairn elements](elements.md) (`sdk/elements`) is the same
-    program on Oscairn and in another host. Ship the module's program beside the plugin, set
-    `GUI = Gui { embedded: false, floating: true }`, and return `gui::Module::new(<the program's path>, controls)`
-    from `editor` (`plugin_path()` finds the folder). Shown, the editor runs `<program> --stdio` as a process of its
-    own, in its own window; hidden or destroyed, it kills it; a module that exits (its window closed) is reported to
-    the host as closed, and the next show starts it again. The two speak a line wire over the module's standard input
-    and output (the table, values, texts, sets and gestures, documented on `gui::Module`); the module's standard error
-    goes to the host's log. A module's lines are checked: unknown ids, values that are not finite and other lines are
-    passed over, and a line over 4096 bytes ends it. Not yet: embedding the module in the host's window, UI channels
-    (meters stay at 0) and the theme. `tests/module.rs` runs its own program as the module.
+  - **A UI module as the editor (floating-window fallback):** a UI built from [the Oscairn elements](elements.md)
+    (`sdk/elements`) is the same program on Oscairn and in another host. Ship the module's program beside the plugin,
+    set `GUI = Gui { embedded: false, floating: true }`, and return
+    `gui::Module::new(<the program's path>, controls).with_size(w, h)` from `editor` (`plugin_path()` finds the
+    folder). Shown, the editor runs `<program> --stdio` as a process of its own, in a floating window on macOS and
+    Linux; hidden or destroyed, it kills it; a module that exits (its window closed) is reported to the host as closed,
+    and the next show starts it again. The two speak a line wire over the module's standard input and output (the
+    table, values, texts, sets, gestures and `title` from `suggest_title`, documented on `gui::Module`); the module's
+    standard error goes to the host's log. A module's lines are checked: unknown ids, values that are not finite and
+    other lines are passed over, and a line over 4096 bytes ends it. Not yet: embedding the module in the host's
+    window, UI channels (meters stay at 0) and the theme. `tests/module.rs` and
+    `examples/reactive-sine/tests/clap_gui.rs` test the full floating `clap.gui` lifecycle.
 - **Two examples** are built and checked with every build: `sdk/rust/examples/gain` (an effect with a layout file)
   and `sdk/rust/examples/sine` (an instrument on `notes`, with the voice budget). ctest's
   `control-plugin-check-rust-effect` and `control-plugin-check-rust-instrument` run `oscairn-plugin-check` on them,

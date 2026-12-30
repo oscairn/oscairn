@@ -67,7 +67,7 @@ struct Main;
 impl MainThread for Main {
     fn editor(&self, _floating: bool, controls: gui::Controls) -> Option<Box<dyn gui::Editor>> {
         let program = oscairn_plugin::plugin_path()?.parent()?.join(format!("oscairn-example-reactive-sine-ui{}", std::env::consts::EXE_SUFFIX));
-        Some(Box::new(gui::Module::new(program, controls)))
+        Some(Box::new(gui::Module::new(program, controls).with_size(480, 380)))
     }
 }
 

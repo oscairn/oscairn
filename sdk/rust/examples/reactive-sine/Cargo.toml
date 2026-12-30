@@ -10,3 +10,7 @@ crate-type = ["cdylib", "rlib"]
 
 [dependencies]
 oscairn-plugin = { path = "../../oscairn-plugin" }
+
+[[test]]
+name = "clap_gui"
+harness = false

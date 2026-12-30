@@ -116,7 +116,7 @@ fn the_runner_edits_follows_and_ends_with_the_engine() {
     let module = Module { params: &[1], channels: &["level"], inputs: &[] };
 
     // No engine yet: the runner says so and opens nothing.
-    let options = Options { socket: Some(socket.clone()), node: NODE, theme: Some(theme_file.clone()) };
+    let options = Options { socket: Some(socket.clone()), node: NODE, theme: Some(theme_file.clone()), title: Some("Gain — Track 1".into()) };
     let refused = oscairn_elements::run_with(&options, Runner::new, module).unwrap_err();
     assert!(refused.contains("cannot reach the engine"), "{refused}");
 
@@ -130,10 +130,10 @@ fn the_runner_edits_follows_and_ends_with_the_engine() {
         std::thread::spawn(move || engine(stream, seen_tx));
         let ui: slint::Weak<Runner> = weak_rx.recv_timeout(WAIT).unwrap();
 
-        // The parameter, its value (-6 of -60 to 12) and the plugin's text for it.
+        // The parameter, its value (-6 of -60 to 12), the plugin's text for it, and the window title override.
         until(&ui, "the gain at -6 dB", |ui| {
             let s = slot(ui);
-            s.known && s.name == "Gain" && s.value == 0.75 && s.text == "-6.0 dB"
+            s.known && s.name == "Gain" && s.value == 0.75 && s.text == "-6.0 dB" && ui.global::<Params>().get_title() == "Gain — Track 1"
         });
         assert_eq!(request(&seen, "subscribe"), json!({"topics": ["params.changed"]}));
 

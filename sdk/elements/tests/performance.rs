@@ -86,7 +86,7 @@ fn a_test_ui_lights_keys_and_updates_from_played_notes_wheels_pedals_controls_an
     std::fs::create_dir_all(&folder).unwrap();
     let socket = folder.join("engine.sock");
     let module = Module { params: &[], channels: &[], inputs: &["notes", "pedals", "wheels", "controls", "transport"] };
-    let options = Options { socket: Some(socket.clone()), node: NODE, theme: None };
+    let options = Options { socket: Some(socket.clone()), node: NODE, theme: None, title: None };
 
     let listener = UnixListener::bind(&socket).unwrap();
     let stage = Arc::new(AtomicU64::new(0));

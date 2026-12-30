@@ -143,6 +143,9 @@ impl Run {
         let f = if visible { self.gui.show } else { self.gui.hide };
         unsafe { f.unwrap()(self.h.plugin()) }
     }
+    fn suggest_title(&self, title: &std::ffi::CStr) {
+        unsafe { self.gui.suggest_title.unwrap()(self.h.plugin(), title.as_ptr()) };
+    }
     fn starts(&self) -> usize {
         log_of(&self.log).iter().filter(|l| *l == "started").count()
     }
@@ -169,6 +172,7 @@ fn param(id: u32, value: f64) -> Sent {
 /// is rounded, the host's automation reaches it, and hide, show and the editor's end end and start its process.
 fn edits_and_life(folder: &Path) {
     let mut run = Run::new("edit", &folder.join("edit.log"));
+    run.suggest_title(c"Moduled — Track 1");
     assert!(run.show(true));
     assert!(run.show(true), "shown twice: one module");
     let gesture = |begin| Sent::Gesture { time: 0, id: 1, begin };
@@ -185,11 +189,14 @@ fn edits_and_life(folder: &Path) {
     assert_eq!(run.h.sent(), [param(2, 1.0)], "the next edit alone");
     wait("the answers", || log_of(&run.log).iter().any(|l| l == "value 2 3"));
     let log = log_of(&run.log);
-    assert_eq!(&log[..4], ["started", "param 1 -60 12 0 Gain", "param 2 0 3 1 Mode", "end"], "{log:?}");
-    for line in ["value 1 0", "value 2 0", "text 1 -6.00 dB", "value 1 -6"] {
+    assert!(log.iter().any(|l| l == "title Moduled — Track 1"), "initial suggested title in {log:?}");
+    for line in ["param 1 -60 12 0 Gain", "param 2 0 3 1 Mode", "end", "value 1 0", "value 2 0", "text 1 -6.00 dB", "value 1 -6"] {
         assert!(log.iter().any(|l| l == line), "{line} in {log:?}");
     }
     assert_eq!(log.iter().filter(|l| *l == "value 1 -6").count(), 1, "set must not echo a duplicate value: {log:?}");
+    // Live title update while shown.
+    run.suggest_title(c"Moduled — Lead\nLine2");
+    wait("the updated title", || log_of(&run.log).iter().any(|l| l == "title Moduled — Lead Line2"));
     // The host automates: the module hears it.
     run.h.process(&mut [], &mut [vec![0.0; 64], vec![0.0; 64]], &[In::Param { time: 0, id: 1, value: 6.5 }]);
     wait("the host's value", || log_of(&run.log).iter().any(|l| l == "value 1 6.5"));
@@ -197,6 +204,7 @@ fn edits_and_life(folder: &Path) {
     assert!(run.show(false));
     assert!(run.show(true));
     wait("a second start", || run.starts() == 2);
+    wait("title re-sent on restart", || log_of(&run.log).iter().filter(|l| *l == "title Moduled — Lead Line2").count() == 2);
     run.destroy();
     run.destroy(); // twice: nothing left to end
     std::thread::sleep(Duration::from_millis(300));

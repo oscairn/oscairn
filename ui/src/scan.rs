@@ -313,7 +313,7 @@ fn newer_version(candidate: &str, current: &str) -> bool {
 
 /// Oscairn's own CLAP plugin ID: never offer to host Oscairn inside itself (#1018).
 fn is_self_plugin(id: &str) -> bool {
-    id == "org.oscairn.oscairn"
+    id.eq_ignore_ascii_case("org.oscairn.oscairn")
 }
 
 /// Every plugin across `folders` the helper describes, deduplicated by plugin ID keeping the newest version (#1008).
@@ -705,6 +705,7 @@ pub mod tests {
         std::fs::write(dir.join("plugins/bundle.clap"), "").unwrap();
         let blob = encode(&[
             ("/p/bundle.clap", "org.oscairn.oscairn", "Oscairn", "Oscairn", &["instrument"]),
+            ("/p/bundle.clap", "Org.Oscairn.Oscairn", "Oscairn Upper", "Oscairn", &["instrument"]),
             ("/p/bundle.clap", "org.oscairn.basic-synth", "Oscairn Basic Synth", "Oscairn", &["instrument"]),
         ]);
         let helper = fake_helper(&dir, &blob, "");

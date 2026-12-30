@@ -40,7 +40,7 @@ impl Session {
 
     /// add_instance's plugin loaded as a node, not yet held to the budget.
     pub(super) fn load_instance(&mut self, name: &str, path: &str, plugin_id: &str) -> Result<u32, String> {
-        if plugin_id == super::SELF_PLUGIN_ID {
+        if super::is_self_plugin(plugin_id) {
             return Err(super::SELF_PLUGIN_ERROR.into());
         }
         if !name.is_empty() && self.nodes.values().any(|n| n == name) {

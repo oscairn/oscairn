@@ -1604,10 +1604,19 @@ pub fn load(s: H, path: &str, id: &CStr, rate: f64, frames: u32) -> R<()> {
     }
     // SAFETY: as above.
     let chosen = unsafe { &*chosen };
-    s.info.set(describe(&library.path, chosen));
+    let info = describe(&library.path, chosen);
+    check_not_self(&info)?;
+    s.info.set(info);
     // SAFETY: as above; the host's own clap_host, which outlives the plugin.
     s.plugin.set(unsafe { factory.create_plugin.unwrap()(factory, &s.host, chosen.id) });
     initialize(s, rate, frames)
+}
+
+fn check_not_self(info: &Descriptor) -> R<()> {
+    if info.id.to_bytes().eq_ignore_ascii_case(b"org.oscairn.oscairn") {
+        return Err("Oscairn cannot load itself as a plugin".into());
+    }
+    Ok(())
 }
 
 /// detail::describe.
@@ -3657,5 +3666,13 @@ mod preset_tests {
         assert_eq!(s.message.with(|m| m.clone()), "");
         // SAFETY: Host::create's, its last use.
         drop(unsafe { Box::from_raw(s.ptr()) });
+    }
+
+    #[test]
+    fn host_refuses_oscairn_self_plugin_case_insensitively() {
+        let make = |id: &str| Descriptor { id: CString::new(id).unwrap(), ..Descriptor::default() };
+        assert_eq!(check_not_self(&make("org.oscairn.oscairn")).unwrap_err(), "Oscairn cannot load itself as a plugin");
+        assert_eq!(check_not_self(&make("Org.Oscairn.Oscairn")).unwrap_err(), "Oscairn cannot load itself as a plugin");
+        assert!(check_not_self(&make("org.oscairn.basic-synth")).is_ok());
     }
 }

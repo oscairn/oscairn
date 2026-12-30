@@ -2509,7 +2509,7 @@ impl Session {
                         }
                     }
                     // Loaded afresh: the build at its saved path, else the store's.
-                    if id == crate::session::SELF_PLUGIN_ID {
+                    if crate::session::is_self_plugin(id) {
                         return Err(crate::session::SELF_PLUGIN_ERROR.into());
                     }
                     let version = text(plugin.member("version"))?;

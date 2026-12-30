@@ -23,6 +23,9 @@ use std::sync::Arc;
 /// Oscairn's own CLAP plugin ID: refused everywhere so Oscairn cannot host itself (#1018).
 pub(crate) const SELF_PLUGIN_ID: &str = "org.oscairn.oscairn";
 pub(crate) const SELF_PLUGIN_ERROR: &str = "Oscairn cannot load itself as a plugin";
+pub(crate) fn is_self_plugin(id: &str) -> bool {
+    id.eq_ignore_ascii_case(SELF_PLUGIN_ID)
+}
 mod assets;
 mod samples;
 pub(crate) use samples::{adopt_pack, install_waveforms};
@@ -1280,7 +1283,7 @@ impl Session {
 
     /// Session::add: share an eligible instance when OSCAIRN_SHARING requests it, else add a new one.
     pub fn add(&mut self, name: &str, path: &str, plugin_id: &str) -> Result<u32, String> {
-        if plugin_id == SELF_PLUGIN_ID {
+        if is_self_plugin(plugin_id) {
             return Err(SELF_PLUGIN_ERROR.into());
         }
         Self::added_build(path);
@@ -2983,7 +2986,7 @@ impl Session {
         if path.is_empty() || plugin_id.is_empty() {
             return Err(ReplaceError::Invalid("Plugin replacement requires an installation path and stable plugin ID".into()));
         }
-        if plugin_id == SELF_PLUGIN_ID {
+        if is_self_plugin(plugin_id) {
             return Err(ReplaceError::Invalid(SELF_PLUGIN_ERROR.into()));
         }
         if self.graph.mappings().iter().any(|m| m.source == node || m.target == node) {

@@ -33,14 +33,8 @@ fn call(rpc: &mut JsonRpc, s: &mut Session, method: &str, params: &str) -> Res<V
     result(method, &reply)
 }
 
-fn rss_kib() -> Option<u64> {
-    let pid = std::process::id().to_string();
-    let out = std::process::Command::new("ps").args(["-o", "rss=", "-p", &pid]).output().ok()?;
-    String::from_utf8_lossy(&out.stdout).trim().parse::<u64>().ok()
-}
-
 fn rss_mib() -> f64 {
-    rss_kib().map_or(0.0, |k| k as f64 / 1024.0)
+    oscairn_control::resident_bytes(std::process::id()) as f64 / (1024.0 * 1024.0)
 }
 
 fn live_mib() -> f64 {
@@ -419,16 +413,20 @@ fn multi_part_dense_stage_workload_zero_rt_allocs_and_clean_panic() -> Res {
         assert!(ok, "block {step} failed to render");
     }
 
-    // Panic + reset: stop feeding App Audio, issue notes.panic, drain rings and verify silence & no stuck keys/pedals.
+    // Panic + reset: stop feeding App Audio, issue notes.panic, drain rings and plugin tails (up to 2.0s) and verify silence & no stuck keys/pedals.
     call(&mut app_rpc, &mut s, "apps.setAudio", &format!(r#"{{"port":{direct_port},"mute":true}}"#))?;
     call(&mut app_rpc, &mut s, "apps.setAudio", &format!(r#"{{"port":{routed_port},"mute":true}}"#))?;
     call(&mut rpc, &mut s, "notes.panic", "{}")?;
-    for _ in 0..32 {
+    let mut post_panic_peak = f32::MAX;
+    for drain in 0..750usize {
         s.service()?;
         let ok = render_block_rt(&mut audio, &mut out_l, &mut out_r, BLOCK_FRAMES as u32, &[], &[], &mut stats);
         assert!(ok, "post-panic drain block failed");
+        post_panic_peak = peak_of(&out_l).max(peak_of(&out_r));
+        if drain >= 16 && post_panic_peak < 1e-3 {
+            break;
+        }
     }
-    let post_panic_peak = peak_of(&out_l).max(peak_of(&out_r));
     assert!(post_panic_peak < 1e-3, "expected silence after notes.panic and ring drain, got peak {post_panic_peak}");
     if let Some(&node) = setup.plugin_nodes.first() {
         let perf = call(&mut rpc, &mut s, "ui.performance", &format!(r#"{{"node":{node},"inputs":["notes","pedals"]}}"#))?;
@@ -520,6 +518,20 @@ fn rapid_performance_switching_under_active_audio_and_rpc_subscriptions() -> Res
         }
     });
 
+    struct StopGuard {
+        stop: Arc<AtomicBool>,
+        handle: Option<std::thread::JoinHandle<()>>,
+    }
+    impl Drop for StopGuard {
+        fn drop(&mut self) {
+            self.stop.store(true, Ordering::Release);
+            if let Some(h) = self.handle.take() {
+                let _ = h.join();
+            }
+        }
+    }
+    let mut audio_guard = StopGuard { stop: stop.clone(), handle: Some(audio_thread) };
+
     // Warm up 4 switches so caches/history reach steady state before measuring growth.
     for dir in &perf_dirs {
         call(&mut rpc, &mut s, "performance.load", &format!(r#"{{"directory":"{}"}}"#, in_json(dir)))?;
@@ -532,11 +544,13 @@ fn rapid_performance_switching_under_active_audio_and_rpc_subscriptions() -> Res
     let live_start = live_mib();
     let wall_start = Instant::now();
 
-    const SWITCHES: usize = 108;
+    // Cap switch count under out-of-process worker placement to avoid spawning ~700 workers in CTest.
+    let worker_mode = std::env::var("OSCAIRN_PLUGIN_WORKER").is_ok_and(|v| !v.is_empty());
+    let switches: usize = if worker_mode { 24 } else { 108 };
     let mut spurious_controls_changed = 0u64;
     let mut graph_changed_seen = 0u64;
 
-    for i in 0..SWITCHES {
+    for i in 0..switches {
         if i % 9 == 0 {
             // Switch to a brand new blank Performance, add a part, and commit.
             call(&mut rpc, &mut s, "performance.new", "{}")?;
@@ -580,7 +594,10 @@ fn rapid_performance_switching_under_active_audio_and_rpc_subscriptions() -> Res
     }
 
     stop.store(true, Ordering::Release);
-    audio_thread.join().map_err(|_| "audio thread panicked".to_owned())?;
+    if let Some(h) = audio_guard.handle.take() {
+        h.join().map_err(|_| "audio thread panicked".to_owned())?;
+    }
+    s.service()?;
 
     let rss_end = rss_mib();
     let live_end = live_mib();
@@ -590,7 +607,7 @@ fn rapid_performance_switching_under_active_audio_and_rpc_subscriptions() -> Res
     let bad_done = bad_samples.load(Ordering::Relaxed);
 
     eprintln!(
-        "[rapid_switch_108] switches={SWITCHES} concurrent_blocks={blocks_done} wall={:.2}s graph_changed={graph_changed_seen} spurious_controls_changed={spurious_controls_changed} rt_allocs={allocs_done} bad_samples={bad_done} rss={rss_start:.2}->{rss_end:.2}MiB live={live_start:.2}->{live_end:.2}MiB",
+        "[rapid_switch_{switches}] switches={switches} concurrent_blocks={blocks_done} wall={:.2}s graph_changed={graph_changed_seen} spurious_controls_changed={spurious_controls_changed} rt_allocs={allocs_done} bad_samples={bad_done} rss={rss_start:.2}->{rss_end:.2}MiB live={live_start:.2}->{live_end:.2}MiB",
         wall.as_secs_f64()
     );
 
@@ -601,7 +618,7 @@ fn rapid_performance_switching_under_active_audio_and_rpc_subscriptions() -> Res
     assert_eq!(bad_done, 0, "concurrent audio thread produced {bad_done} NaN/Inf/subnormal samples");
     assert!(
         (live_end - live_start) < 16.0,
-        "Rust heap grew too much across {SWITCHES} rapid switches: {live_start:.2} -> {live_end:.2} MiB"
+        "Rust heap grew too much across {switches} rapid switches: {live_start:.2} -> {live_end:.2} MiB"
     );
     Ok(())
 }

@@ -4,7 +4,7 @@
   "id": "modx-m",
   "name": "Yamaha MODX M",
   "platform": { "os": "linux", "cpu": "arm64", "runtime": "oscairn-buildroot-2026.08", "board": "unknown" },
-  "compute": { "cores": 4, "realtimeCores": 1, "memory": 2048, "storage": 16384 },
+  "compute": { "cores": 4, "realtimeCores": 1, "memory": 2048, "storage": 16384, "maxStreamRings": 256 },
   "audio": { "inputs": 2, "outputs": 2, "rates": [44100], "block": 128, "headphones": true },
   "controls": [
     { "kind": "keys", "count": 61, "role": "notes" },

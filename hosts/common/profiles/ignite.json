@@ -4,7 +4,7 @@
   "id": "ignite",
   "name": "Ignite (BE 0716-AAF)",
   "platform": { "os": "linux", "cpu": "arm64", "runtime": "oscairn-buildroot-2026.08", "board": "imx8mm" },
-  "compute": { "cores": 4, "realtimeCores": 1, "memory": 2048, "storage": 16384 },
+  "compute": { "cores": 4, "realtimeCores": 1, "memory": 2048, "storage": 16384, "maxStreamRings": 256 },
   "audio": { "inputs": 2, "outputs": 2, "rates": [48000], "block": 128, "headphones": true },
   "controls": [
     { "kind": "encoders", "count": 8, "role": "fixed", "functions": ["release", "cutoff", "resonance", "volume", "reverb", "chorus", "eqHigh", "eqLow"] },

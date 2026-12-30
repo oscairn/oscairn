@@ -144,6 +144,11 @@ An illustrative profile (the values are an example, not a real product's):
   available (Linux's MemAvailable less CmaFree); below it plugin instances kept warm for the next change are let
   go, oldest and largest first ([RFC 0045](0045-audio-scheduling-on-small-devices.md#resident-instances-the-agreed-resident-engines)).
   Nothing is prepared ahead into it. Omitted or 0: not watched. The FANTOM-07's is 100.
+
+  Optional `maxStreamRings` (added 2026-12-29, whole number `0..=65536`): cap on the number of
+  streaming ring buffers allocated by plugins in each worker (or in-process plugin). Omitted or `0`:
+  uncapped (desktop/macOS default). Embedded Linux profiles set `256`. It reaches the engine and
+  spawned plugin workers as `OSCAIRN_MAX_STREAM_RINGS`.
 - **`audio`:** its interface, the sample rates and the block size it runs at, headphones (a cue
   bus). Optional `usbInput` (added 2026-12-24, #438): the input a connected computer's USB audio
   arrives on, named as `device`'s `name` is. Optional `usbOutput` (added 2026-12-27, #435): the

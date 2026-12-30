@@ -115,6 +115,7 @@ pub fn apply_device_profile(audio: &mut AudioConfiguration, profile: &Profile, p
         ("OSCAIRN_WORKER_EXTRA_BLOCK", c.worker_extra_block.clone()),
         ("OSCAIRN_ENGINE_AUDIO_CORES", join(&c.engine_audio_cores)),
         ("OSCAIRN_WORKER_AUDIO_CORES", join(&c.worker_audio_cores)),
+        ("OSCAIRN_MAX_STREAM_RINGS", if c.max_stream_rings != 0 { c.max_stream_rings.to_string() } else { String::new() }),
     ] {
         if !value.is_empty() && std::env::var_os(name).is_none() {
             // set_var panics on a NUL, which a name in ownHost may hold: cut there, as C's setenv does.

@@ -7,7 +7,7 @@ use oscairn_hosts_common::profile::Profile;
 use oscairn_hosts_common::session_setup::apply_device_profile;
 use std::path::Path;
 
-const ENVIRONMENT: [(&str, &str); 12] = [
+const ENVIRONMENT: [(&str, &str); 13] = [
     ("RELIABILITY", "pass-through"),
     ("AUDIO_THREAD_CORES", "1,2"),
     ("WORKER_BUDGET_US", "2000"),
@@ -20,6 +20,7 @@ const ENVIRONMENT: [(&str, &str); 12] = [
     ("WORKER_EXTRA_BLOCK", "org.a,org.b"),
     ("ENGINE_AUDIO_CORES", "3"),
     ("WORKER_AUDIO_CORES", "0,1"),
+    ("MAX_STREAM_RINGS", "256"),
 ];
 
 #[test]
@@ -55,9 +56,16 @@ fn the_engine_takes_the_profiles_options_and_environment_but_keeps_its_own() {
     assert_eq!((audio.output_device.as_str(), audio.buffer_frames, audio.device_channels), ("mine", 256, 0));
     assert_eq!([&environment()[7], &environment()[8]], ["", "mine"]);
 
+    // Uncapped (0) leaves OSCAIRN_MAX_STREAM_RINGS unset.
+    clear();
+    let mut uncapped = profile.clone();
+    uncapped.compute.max_stream_rings = 0;
+    applied(&uncapped, &[]);
+    assert_eq!(std::env::var_os("OSCAIRN_MAX_STREAM_RINGS"), None);
+
     // A device image passes all of this itself.
     clear();
     profile.platform.runtime = "image".into();
     assert_eq!(applied(&profile, &[]).buffer_frames, 0);
-    assert_eq!(environment(), [""; 12]);
+    assert_eq!(environment(), [""; 13]);
 }

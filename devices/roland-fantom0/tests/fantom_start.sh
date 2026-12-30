@@ -178,6 +178,13 @@ out=$("$bundle/oscairn-fantom-start" --dry-run --engine-only 2>&1)
 check "or from the profile's file" "echo \"\$out\" | grep -q 'OSCAIRN_PLUGIN_HOSTS=3 OSCAIRN_DEADLINE_SLACK_US=900 OSCAIRN_WORKER_REST=0 oscairn-engine-run'"
 out=$(OSCAIRN_DEADLINE_SLACK_US=700 "$bundle/oscairn-fantom-start" --dry-run --engine-only 2>&1)
 check "the environment's first" "echo \"\$out\" | grep -q 'OSCAIRN_PLUGIN_HOSTS=3 OSCAIRN_DEADLINE_SLACK_US=700 OSCAIRN_WORKER_REST=0 oscairn-engine-run'"
+out=$(OSCAIRN_MAX_STREAM_RINGS=128 "$bundle/oscairn-fantom-start" --dry-run --engine-only 2>&1)
+check "OSCAIRN_MAX_STREAM_RINGS from the environment, handed to the engine" "echo \"\$out\" | grep -q 'OSCAIRN_WORKER_REST=0 OSCAIRN_MAX_STREAM_RINGS=128 oscairn-engine-run'"
+echo "OSCAIRN_MAX_STREAM_RINGS='256'" >> "$bundle/etc/default/oscairn-engine"
+out=$("$bundle/oscairn-fantom-start" --dry-run --engine-only 2>&1)
+check "OSCAIRN_MAX_STREAM_RINGS from the profile's file" "echo \"\$out\" | grep -q 'OSCAIRN_WORKER_REST=0 OSCAIRN_MAX_STREAM_RINGS=256 oscairn-engine-run'"
+out=$(OSCAIRN_MAX_STREAM_RINGS=128 "$bundle/oscairn-fantom-start" --dry-run --engine-only 2>&1)
+check "OSCAIRN_MAX_STREAM_RINGS from the environment wins over the file" "echo \"\$out\" | grep -q 'OSCAIRN_WORKER_REST=0 OSCAIRN_MAX_STREAM_RINGS=128 oscairn-engine-run'"
 echo "OSCAIRN_ENGINE_ARGS='--output-device hw:1,0 --device-channels 6 --keyboard-device /dev/ttyGS0'" > "$bundle/etc/default/oscairn-engine"
 
 # The first-party plugins' device settings: OSCAIRN_SAMPLER_*, _ANALOG_*, _FM_*, _ARPEGGIATOR_*, _EFFECTS_*.

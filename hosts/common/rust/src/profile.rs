@@ -101,6 +101,8 @@ pub struct Compute {
     pub engine_audio_cores: Vec<i32>,
     pub worker_audio_cores: Vec<i32>,
     pub reserved_app_memory: i32,
+    /// Cap on streaming ring buffers per plugin worker (0: uncapped).
+    pub max_stream_rings: u32,
 }
 
 impl Default for Compute {
@@ -127,6 +129,7 @@ impl Default for Compute {
             engine_audio_cores: Vec::new(),
             worker_audio_cores: Vec::new(),
             reserved_app_memory: 0,
+            max_stream_rings: 0,
         }
     }
 }
@@ -493,6 +496,7 @@ fn compute(v: &Value) -> Result<Compute, String> {
         "engineAudioCores",
         "workerAudioCores",
         "reservedAppMemory",
+        "maxStreamRings",
     ];
     fields(v, FIELDS, "compute")?;
     let c = Compute {
@@ -517,6 +521,7 @@ fn compute(v: &Value) -> Result<Compute, String> {
         worker_extra_block: text(v, "workerExtraBlock", false)?,
         engine_audio_cores: numbers(v, "engineAudioCores", 63)?,
         worker_audio_cores: numbers(v, "workerAudioCores", 63)?,
+        max_stream_rings: u32::try_from(count(v, "maxStreamRings", 65_536)?).unwrap_or(0),
     };
     one_of(&c.workers, &["", "plugin", "chain", "pool"], "workers is plugin, chain or pool")?;
     let within = |list: &[i32]| list.iter().all(|core| *core < c.cores);

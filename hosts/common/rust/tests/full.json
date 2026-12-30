@@ -3,7 +3,7 @@
   "compute": { "cores": 4, "realtimeCores": 2, "memory": 4096, "storage": 8, "osMemory": 300, "performanceMemory": 900, "audioThreadCores": [1, 2],
     "workerAllowance": 2000, "workerSpin": 200, "workerDeadline": true, "deadlineSlack": 50, "pluginHosts": 3, "ownHost": ["org.a", "org.b"], "captureSeconds": 45,
     "captureBufferMax": 90, "availableMemory": 200, "workers": "pool", "workerExtraBlock": "org.a,org.b", "engineAudioCores": [3], "workerAudioCores": [0, 1],
-    "reservedAppMemory": 500 },
+    "reservedAppMemory": 500, "maxStreamRings": 256 },
   "audio": { "inputs": 2, "outputs": 6, "rates": [44100, 48000], "block": 64, "headphones": true, "device": { "name": "hw:2", "channels": 8, "rate": 96000,
     "outputs": { "cue": [4, 5], "main": [1, 0], "sub": [2] }, "inputs": { "main": [6, 7] } } },
   "controls": [ { "kind": "pads", "count": 4, "role": "notes", "sensing": "s" },

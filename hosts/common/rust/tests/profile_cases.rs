@@ -167,3 +167,18 @@ fn a_profile_lowers_the_downloads_at_once_to_one_at_least() {
         assert!(with(&format!("{{ \"downloads\": {bad} }}")).is_err(), "{bad} is read");
     }
 }
+
+#[test]
+fn max_stream_rings_is_optional_and_validated() {
+    assert_eq!(Profile::parse(FANTOM).unwrap().compute.max_stream_rings, 256);
+    assert_eq!(oscairn_hosts_common::desktop_profile::desktop_profile().compute.max_stream_rings, 0);
+    let without = changed(", \"maxStreamRings\": 256", "");
+    assert_eq!(Profile::parse(&without).unwrap().compute.max_stream_rings, 0);
+    let with = |value: &str| Profile::parse(&changed("\"maxStreamRings\": 256", &format!("\"maxStreamRings\": {value}")));
+    assert_eq!(with("0").unwrap().compute.max_stream_rings, 0);
+    assert_eq!(with("128").unwrap().compute.max_stream_rings, 128);
+    assert_eq!(with("65536").unwrap().compute.max_stream_rings, 65_536);
+    for bad in ["-1", "65537", "1.5", "\"256\"", "true", "{}"] {
+        assert!(with(bad).is_err(), "{bad} is read");
+    }
+}

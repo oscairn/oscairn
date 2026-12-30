@@ -120,6 +120,8 @@ export OSCAIRN_RELIABILITY="${OSCAIRN_RELIABILITY:-desktop}"
 [ -n "${OSCAIRN_AUDIO_THREAD_CORES:-}" ] && export OSCAIRN_AUDIO_THREAD_CORES
 # Each plugin worker's allowance per block (the profile's compute.workerAllowance).
 [ -n "${OSCAIRN_WORKER_BUDGET_US:-}" ] && export OSCAIRN_WORKER_BUDGET_US
+# Each plugin worker's cap on streaming ring buffers (the profile's compute.maxStreamRings).
+[ -n "${OSCAIRN_MAX_STREAM_RINGS:-}" ] && export OSCAIRN_MAX_STREAM_RINGS
 # sink NAME SOURCE: makes ready and sets $sink, what the program NAME writes to. read_log NAME SOURCE
 # PID: reads it, once the program is started (each waits for the other to open the fifo). Whatever
 # becomes of the reader the cat reads on: a full pipe would stall the engine, a closed one end it.

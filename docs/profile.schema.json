@@ -156,6 +156,12 @@
           "description": "RFC 0025: the floor for Performances, committed memory no app launch may take; with osMemory or not at all",
           "minimum": 0,
           "maximum": 16777216
+        },
+        "maxStreamRings": {
+          "type": "integer",
+          "description": "Cap on the number of streaming ring buffers per plugin worker (and in-process plugins); omitted or 0: uncapped (desktop/macOS default). Reaches the engine and spawned plugin workers as OSCAIRN_MAX_STREAM_RINGS.",
+          "minimum": 0,
+          "maximum": 65536
         }
       },
       "dependentRequired": {

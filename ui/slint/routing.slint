@@ -524,28 +524,6 @@ component PanelCell inherits Rectangle {
     }
 }
 
-// A zoom button over the canvas: Zoom in, Zoom out or Fit, with the focus border when the cursor is on it.
-component ZoomButton inherits Rectangle {
-    in property <string> label;
-    in property <bool> icon-text: false;
-    in property <bool> cursor;
-    callback clicked();
-    width: Theme.touch;
-    height: Theme.touch;
-    Button {
-        width: parent.width;
-        height: parent.height;
-        text: root.label;
-        size: root.icon-text ? Theme.title : Theme.small;
-        bold: true;
-        clicked => { root.clicked(); }
-    }
-    Cursor {
-        shown: root.cursor;
-        corner: Theme.button-radius(self.height);
-    }
-}
-
 export component Routing inherits Rectangle {
     // The sections' gap (none in a theme whose sections join).
     property <length> gap: Theme.gap-between(Theme.gap);
@@ -717,18 +695,113 @@ export component Routing inherits Rectangle {
             tapped => { RoutingState.tapped(2, i); }
         }
     }
-    // The zoom buttons, floating over the canvas at its bottom-right, outside the scrolling view: a press (or the
-    // cursor's Confirm on one) shrinks or grows the drawing, or fits it. Explicit width keeps it anchored right.
-    property <length> zoom-w: 3 * Theme.touch + 2 * Theme.gap;
+    // The zoom controls, floating over the canvas at its top-right so opening the bottom context bar never
+    // shifts them: linked +/- segmented pill (maps style) beside Fit. Explicit width keeps it anchored right.
+    property <length> zoom-w: 3 * Theme.touch + Theme.gap;
     zoom := HorizontalLayout {
         x: max(Theme.margin + root.inset, Theme.margin + root.inset + root.canvas-w - root.zoom-w - Theme.pad-narrow);
-        y: max(root.canvas-y + root.inset, root.canvas-y + root.inset + root.canvas-h - Theme.touch - Theme.pad-narrow);
+        y: root.canvas-y + root.inset + Theme.pad-narrow;
         width: root.zoom-w;
         height: Theme.touch;
         spacing: Theme.gap;
-        ZoomButton { label: "+"; icon-text: true; cursor: RoutingState.zoom-cursor == 1; clicked => { RoutingState.zoom-press(0); } }
-        ZoomButton { label: "−"; icon-text: true; cursor: RoutingState.zoom-cursor == 2; clicked => { RoutingState.zoom-press(1); } }
-        ZoomButton { label: "Fit"; cursor: RoutingState.zoom-cursor == 3; clicked => { RoutingState.zoom-press(2); } }
+        Rectangle {
+            width: 2 * Theme.touch;
+            height: Theme.touch;
+            background: Theme.raised;
+            border-width: Theme.hair;
+            border-color: Theme.border;
+            border-radius: Theme.button-radius(Theme.touch);
+            clip: true;
+            // Left half: Zoom in (+)
+            Rectangle {
+                x: 0;
+                y: 0;
+                width: Theme.touch;
+                height: parent.height;
+                background: zoom-in-touch.pressed ? Theme.accent.with-alpha(Theme.wash) : transparent;
+                Text {
+                    text: "+";
+                    color: Theme.text;
+                    font-size: Theme.title;
+                    font-weight: 700;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+                zoom-in-touch := TouchArea {
+                    accessible-role: button;
+                    accessible-label: "Zoom in";
+                    clicked => { RoutingState.zoom-press(0); }
+                }
+                Cursor {
+                    shown: RoutingState.zoom-cursor == 1;
+                    corner: Theme.button-radius(Theme.touch);
+                }
+            }
+            // Hairline divider between + and −
+            Rectangle {
+                x: Theme.touch - Theme.hair / 2;
+                y: 0;
+                width: Theme.hair;
+                height: parent.height;
+                background: Theme.border;
+            }
+            // Right half: Zoom out (−)
+            Rectangle {
+                x: Theme.touch;
+                y: 0;
+                width: Theme.touch;
+                height: parent.height;
+                background: zoom-out-touch.pressed ? Theme.accent.with-alpha(Theme.wash) : transparent;
+                Text {
+                    text: "−";
+                    color: Theme.text;
+                    font-size: Theme.title;
+                    font-weight: 700;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+                zoom-out-touch := TouchArea {
+                    accessible-role: button;
+                    accessible-label: "Zoom out";
+                    clicked => { RoutingState.zoom-press(1); }
+                }
+                Cursor {
+                    shown: RoutingState.zoom-cursor == 2;
+                    corner: Theme.button-radius(Theme.touch);
+                }
+            }
+        }
+        // Fit-to-view button with crisp four-corner frame icon
+        Rectangle {
+            width: Theme.touch;
+            height: Theme.touch;
+            background: zoom-fit-touch.pressed ? Theme.accent.with-alpha(Theme.wash) : Theme.raised;
+            border-width: Theme.hair;
+            border-color: Theme.border;
+            border-radius: Theme.button-radius(Theme.touch);
+            Path {
+                x: (parent.width - self.width) / 2;
+                y: (parent.height - self.height) / 2;
+                width: Theme.touch * 0.44;
+                height: Theme.touch * 0.44;
+                viewbox-width: 16;
+                viewbox-height: 16;
+                stroke: Theme.text;
+                stroke-width: 2px;
+                stroke-line-cap: round;
+                stroke-line-join: round;
+                commands: "M 2 6 L 2 2 L 6 2 M 10 2 L 14 2 L 14 6 M 14 10 L 14 14 L 10 14 M 6 14 L 2 14 L 2 10";
+            }
+            zoom-fit-touch := TouchArea {
+                accessible-role: button;
+                accessible-label: "Fit to view";
+                clicked => { RoutingState.zoom-press(2); }
+            }
+            Cursor {
+                shown: RoutingState.zoom-cursor == 3;
+                corner: Theme.button-radius(Theme.touch);
+            }
+        }
     }
     // What is chosen: its words and the cells a row of them holds, a view of rows at a time.
     if root.panel-height > 0px: Section {

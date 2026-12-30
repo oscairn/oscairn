@@ -365,13 +365,13 @@ fn the_zoom_bar_covers_no_box_at_fit() {
     let state = ui.global::<RoutingState>();
     r.zoom_press(2); // Fit: the whole graph visible, centered, pan 0
     let t = ui.global::<crate::Theme>();
-    let bar_w = 3. * f64::from(t.get_touch()) + 2. * f64::from(t.get_gap()); // three buttons and the gaps between
+    let bar_w = 3. * f64::from(t.get_touch()) + f64::from(t.get_gap()); // linked +/- pill + gap + Fit
     let touch = f64::from(t.get_touch());
     let pad = f64::from(t.get_pad_narrow());
     let (cx, cy) = (f64::from(state.get_canvas_x()), f64::from(state.get_canvas_y()));
-    let (cw, ch) = (f64::from(state.get_canvas_width()), f64::from(state.get_canvas_height()));
-    let bx = cx + cw - bar_w - pad; // bottom-right of canvas with pad-narrow inset
-    let by = cy + ch - touch - pad;
+    let cw = f64::from(state.get_canvas_width());
+    let bx = cx + cw - bar_w - pad; // top-right of canvas with pad-narrow inset
+    let by = cy + pad;
     for b in state.get_boxes().iter() {
         let (x0, y0) = (cx + f64::from(b.x), cy + f64::from(b.y));
         let (x1, y1) = (x0 + f64::from(b.w), y0 + f64::from(b.h));
@@ -1658,7 +1658,10 @@ fn icon_only_buttons_have_accessible_labels() {
     let found = buttons(&ui);
     named("collapsed", &found);
     let labels: Vec<String> = found.iter().map(|(_, l)| l.as_deref().unwrap().to_string()).collect();
-    assert!(labels.iter().filter(|l| !["Back", "Home", "Open apps", "Panic", "Quick settings"].contains(&l.as_str())).all(|l| l == "Expand part"), "collapsed: the labels are {labels:?}");
+    for z in ["Zoom in", "Zoom out", "Fit to view"] {
+        assert!(labels.contains(&z.to_string()), "collapsed: missing {z} in {labels:?}");
+    }
+    assert!(labels.iter().filter(|l| !["Back", "Home", "Open apps", "Panic", "Quick settings", "Zoom in", "Zoom out", "Fit to view"].contains(&l.as_str())).all(|l| l == "Expand part"), "collapsed: the labels are {labels:?}");
     // Expanded: the part's frame offers collapsing it.
     r.tap_chevron(1, at(&ui, "Bass"));
     s.frame();

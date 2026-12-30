@@ -145,6 +145,7 @@
    "midiPortList": 0,
    "mixedVersions": [],
    "notices": [],
+   "outputMode": "stereo",
    "refusal": "",
    "refusedLoads": 0,
    "ringOut": {

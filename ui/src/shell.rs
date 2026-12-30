@@ -247,8 +247,6 @@ pub struct App {
     front: Option<&'static str>,
     /// The last status that was acted on, by what the bar and the screens read of it: an identical one costs nothing.
     last_status: Option<Value>,
-    /// Global Main Out folding mode from `status` (`"stereo"`, `"mono-sum"`, `"left-only"`, #1013).
-    output_mode: String,
     /// A changed status whose meters wait for the next METER_INTERVAL.
     pending_status: Option<Value>,
     /// The last status without its load: what changed in it besides the figure the bar shows.
@@ -268,6 +266,8 @@ pub struct App {
     /// Quick settings (quick_glue.rs): what each choice of its menu does while it is open, and the touch lock,
     /// which lasts until it is ended or the UI is.
     quick: Vec<quick_glue::Quick>,
+    /// True when Screen::Play's open menu is the Master strip Output Mode picker (#1013) rather than Play view.
+    play_output_menu: bool,
     locked: bool,
     /// The plugins that failed and that the Parts list has not been opened for, by node and name: the banner's.
     failed: Vec<(u64, String)>,
@@ -692,10 +692,14 @@ pub fn start(id: usize, ui: &Shell, socket: PathBuf, profile: &Profile, post: im
     play.on_learn_done(move || with_app(id, |a| a.on_play(|p| p.learn_button(crate::row::Stop::Done))));
     play.on_part_tapped(move |i| {
         with_app(id, |a| {
-            let mut id = None;
-            a.on_play(|p| id = p.tap_open(i));
-            if let Some(id) = id {
-                a.open_part(id);
+            let mut part_id = None;
+            a.on_play(|p| part_id = p.tap_open(i));
+            if let Some(part_id) = part_id {
+                a.open_part(part_id);
+            } else if i < 0 {
+                let items = a.play.output_mode_items();
+                a.play_output_menu = true;
+                a.open_menu(Screen::Play, "Output mode", items);
             }
         })
     });
@@ -867,7 +871,6 @@ pub fn start(id: usize, ui: &Shell, socket: PathBuf, profile: &Profile, post: im
             view_unknown: false,
             front: None,
             last_status: None,
-            output_mode: "stereo".into(),
             pending_status: None,
             last_other: None,
             state_stale: false,
@@ -877,6 +880,7 @@ pub fn start(id: usize, ui: &Shell, socket: PathBuf, profile: &Profile, post: im
             playing: false,
             midi_clock: false,
             quick: vec![],
+            play_output_menu: false,
             locked: false,
             failed: vec![],
             clock_source: profile.clock,
@@ -1630,20 +1634,9 @@ impl App {
         Value::Object(key)
     }
 
-    /// Current global output mode (`"stereo"`, `"mono-sum"`, or `"left-only"`, #1013).
-    #[allow(dead_code)]
-    pub(crate) fn output_mode(&self) -> &str {
-        &self.output_mode
-    }
-
     /// A status. One that says what the last said costs nothing (nothing is asked, no screen is touched, no frame
     /// follows); one that changed goes to the screens, and its meters follow at most every METER_INTERVAL.
     fn status(&mut self, status: &Value) {
-        if let Some(mode) = status["outputMode"].as_str() {
-            if self.output_mode != mode {
-                self.output_mode = mode.to_string();
-            }
-        }
         let key = App::status_key(status);
         if self.last_status.as_ref() != Some(&key) {
             if self.last_status.is_none() {
@@ -3120,6 +3113,7 @@ impl App {
                 let graph = &self.last_graph;
                 let name = |node: u64| graph["nodes"].as_array()?.iter().find(|n| n["id"].as_u64() == Some(node))?["name"].as_str().map(String::from);
                 let items = self.play.view_items(&name);
+                self.play_output_menu = false;
                 self.open_menu(Screen::Play, "Play view", items);
             }
             topbar::Do::Edit => self.go(Screen::Parts),
@@ -3646,11 +3640,15 @@ impl App {
                     return self.edit_add(id);
                 }
                 if screen == Some(Screen::Play) {
-                    let mut page = None;
-                    self.on_play(|p| page = p.choose_view(id));
-                    if let Some((node, page)) = page {
-                        if self.play_open_node(node) {
-                            self.on_params(|p| p.want_page(&page));
+                    if std::mem::take(&mut self.play_output_menu) {
+                        self.on_play(|p| p.choose_output_mode(id));
+                    } else {
+                        let mut page = None;
+                        self.on_play(|p| page = p.choose_view(id));
+                        if let Some((node, page)) = page {
+                            if self.play_open_node(node) {
+                                self.on_params(|p| p.want_page(&page));
+                            }
                         }
                     }
                 }

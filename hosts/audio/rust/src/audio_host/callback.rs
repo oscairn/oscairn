@@ -422,15 +422,16 @@ impl Player {
             if let Some(usb) = usb.as_mut() {
                 usb.play_direct(outs, session.hears_input(USB_PORT), usb_level, rate);
             }
-            // Single-channel hardware output fallback (#1013): fold stereo Main Out so channel 0 gets
-            // 0.5 * (L + R) instead of dropping R (or L if LeftOnly is selected).
-            if no == 1 && outs.len() >= 2 {
-                let effective = match OutputMode::from_u8(shared.output_mode.load(Relaxed)) {
-                    OutputMode::Stereo => OutputMode::MonoSum,
-                    other => other,
-                };
-                let (first, rest) = outs.split_at_mut(1);
-                apply_output_mode(first[0], rest[0], effective);
+            // Global Main Out folding + single-channel hardware output fallback (#1013):
+            // fold stereo Main Out (including direct-to-Main USB audio) on all channel counts when a mono
+            // mode is active, and automatically fold Stereo -> MonoSum on 1-channel output devices.
+            if outs.len() >= 2 {
+                let mode = OutputMode::from_u8(shared.output_mode.load(Relaxed));
+                let effective = if no == 1 && mode == OutputMode::Stereo { OutputMode::MonoSum } else { mode };
+                if effective != OutputMode::Stereo {
+                    let (first, rest) = outs.split_at_mut(1);
+                    apply_output_mode(first[0], rest[0], effective);
+                }
             }
             // The last check before the device: a device input or a played recording passes no plugin's output guard.
             for channel in outs.iter_mut() {
@@ -522,6 +523,16 @@ mod tests {
         player.shared.set_output_mode(OutputMode::LeftOnly);
         player.process(&inputs, &mut mono_out, 128);
         assert!((mono_out[0][127] - 0.8).abs() < 1e-5, "expected L=0.8, got {}", mono_out[0][127]);
+
+        // Stereo (2-ch) device with MonoSum and LeftOnly: folds Main Out without double-attenuating.
+        let mut stereo_out = [vec![0.0f32; 128], vec![0.0f32; 128]];
+        player.shared.set_output_mode(OutputMode::MonoSum);
+        player.process(&inputs, &mut stereo_out, 128);
+        assert!((stereo_out[0][127] - 0.5).abs() < 1e-5 && (stereo_out[1][127] - 0.5).abs() < 1e-5, "2-ch MonoSum: L={} R={}", stereo_out[0][127], stereo_out[1][127]);
+
+        player.shared.set_output_mode(OutputMode::LeftOnly);
+        player.process(&inputs, &mut stereo_out, 128);
+        assert!((stereo_out[0][127] - 0.8).abs() < 1e-5 && (stereo_out[1][127] - 0.8).abs() < 1e-5, "2-ch LeftOnly: L={} R={}", stereo_out[0][127], stereo_out[1][127]);
         Ok(())
     }
 

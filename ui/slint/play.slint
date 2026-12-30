@@ -32,6 +32,7 @@ export struct StripData {
     peak-a: float, // each 0..1 along -60..+6 dB
     peak-b: float,
     selected: bool, // strip whose controls the knob row currently follows (#999)
+    badge: string,  // compact accent badge on Master when non-stereo output mode is active (#1013)
 }
 
 // A button of the knob row's header: what the knobs follow (the Performance's controls, the selected part's own) and the bank.
@@ -164,7 +165,7 @@ component Strip inherits Section {
             bold: true;
             align: left;
         }
-        FitText {
+        if data.badge == "": FitText {
             x: Theme.pad;
             y: Theme.pad-narrow + Theme.body + Theme.pad-tight;
             width: parent.width - 2 * Theme.pad;
@@ -173,6 +174,26 @@ component Strip inherits Section {
             ink: Theme.muted;
             size: Theme.small;
             align: left;
+        }
+        if data.badge != "": Rectangle {
+            x: Theme.pad;
+            y: Theme.pad-narrow + Theme.body + Theme.pad-tight;
+            width: min(parent.width - 2 * Theme.pad, badge-text.preferred-width + 2 * Theme.pad-narrow);
+            height: Theme.small + Theme.pad-tight;
+            background: Theme.accent;
+            border-radius: Theme.scaled-radius(self.height);
+            badge-text := Text {
+                x: Theme.pad-narrow;
+                width: parent.width - 2 * Theme.pad-narrow;
+                height: parent.height;
+                text: data.badge;
+                color: Theme.on-accent;
+                font-size: Theme.small;
+                font-weight: 700;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+                overflow: elide;
+            }
         }
         TouchArea {
             height: root.top - Theme.pad-tight;

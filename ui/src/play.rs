@@ -53,6 +53,8 @@ pub enum Request {
     PagesSet,
     /// Something of the knob row's (row.rs).
     Knobs(row::Request),
+    /// audio.outputMode: global Main Out folding mode (#1013).
+    OutputMode,
 }
 
 pub type Out = (Request, &'static str, Value);
@@ -223,6 +225,8 @@ pub struct Screen {
     master: Option<(f64, f64)>, // level, pan
     master_peaks: (f32, f32),
     master_channels: i32,
+    /// Global Main Out folding mode ("stereo", "mono-sum", "left-only", #1013).
+    output_mode: String,
     scene_cursor: Cursor,       // pane 0
     part_cursor: Cursor,        // pane 1, a view of the parts at a time
     /// Pane 1's cursor is on the master, after the last part; once pressed the dial changes its level.
@@ -300,6 +304,7 @@ impl Screen {
             master: None,
             master_peaks: (0., 0.),
             master_channels: 0,
+            output_mode: "stereo".into(),
             scene_cursor: Cursor::new(0, SCENES),
             part_cursor: Cursor::new(0, 1),
             master_cursor: false,
@@ -399,6 +404,35 @@ impl Screen {
 
     /// The bar's Play view: the three, the one shown ticked, then the plugin pages the Performance offers whose plugin
     /// `name` finds, each "page · plugin".
+    /// Items for the Master strip quick Output Mode menu (#1013).
+    pub fn output_mode_items(&self) -> Vec<crate::menu::Item> {
+        crate::settings_audio::OUTPUT_MODES
+            .iter()
+            .enumerate()
+            .map(|(i, &(id, label))| crate::menu::Item::ticked(label, i, id == self.output_mode))
+            .collect()
+    }
+
+    /// Applies the chosen Output Mode from the Master strip quick menu (#1013).
+    pub fn choose_output_mode(&mut self, id: usize) {
+        let Some(&(mode, _)) = crate::settings_audio::OUTPUT_MODES.get(id) else { return };
+        if self.output_mode == mode {
+            return;
+        }
+        self.output_mode = mode.to_string();
+        self.out.push((Request::OutputMode, "audio.outputMode", json!({"mode": mode})));
+        self.show();
+    }
+
+    /// Compact accent badge for the Master strip when non-stereo output mode is active (#1013).
+    pub fn output_mode_badge(&self) -> &'static str {
+        match self.output_mode.as_str() {
+            "mono-sum" => "MONO",
+            "left-only" => "L→L+R",
+            _ => "",
+        }
+    }
+
     pub fn view_items(&self, name: &dyn Fn(u64) -> Option<String>) -> Vec<crate::menu::Item> {
         let views = View::ALL.iter().enumerate().map(|(i, (v, _, name))| crate::menu::Item::ticked(*name, i, *v == self.controls.view()));
         let pages = self.controls.pages.iter().enumerate().filter_map(|(k, (node, page))| Some(crate::menu::Item::choice(format!("{page} · {}", name(*node)?), View::ALL.len() + k)));
@@ -557,9 +591,19 @@ impl Screen {
     /// session.status (its notification): whether a MIDI input besides the built-in one is connected
     /// (PlayView::showHint).
     pub fn status(&mut self, status: &Value) {
+        let mut changed = false;
         if let Some(inputs) = status["midiInputs"].as_array() {
             self.midi_known = true;
             self.midi_connected = inputs.iter().any(|m| m["kind"] != "builtIn");
+            changed = true;
+        }
+        if let Some(mode) = status["outputMode"].as_str() {
+            if self.output_mode != mode {
+                self.output_mode = mode.to_string();
+                changed = true;
+            }
+        }
+        if changed {
             self.show();
         }
     }
@@ -613,6 +657,18 @@ impl Screen {
             }
             (Request::Pages, Err(_)) => self.toggling = None,
             (Request::Edit | Request::Scenes | Request::Show, Err(e)) if e.code != 0 => {
+                self.say(crate::client::refusal(&e));
+                self.show();
+            }
+            (Request::OutputMode, Ok(r)) => {
+                if let Some(mode) = r["mode"].as_str() {
+                    if self.output_mode != mode {
+                        self.output_mode = mode.to_string();
+                        self.show();
+                    }
+                }
+            }
+            (Request::OutputMode, Err(e)) if e.code != 0 => {
                 self.say(crate::client::refusal(&e));
                 self.show();
             }
@@ -685,6 +741,7 @@ impl Screen {
                     peak_a: p.peaks.0,
                     peak_b: p.peaks.1,
                     selected: selected_part != 0 && p.id == selected_part,
+                    badge: SharedString::default(),
                 }
             })
             .collect();
@@ -693,7 +750,7 @@ impl Screen {
         let master = self.master.filter(|_| !self.parts.is_empty());
         state.set_has_master(master.is_some());
         if let Some((level, _)) = master {
-            state.set_master(StripData { name: "Master".into(), detail: "Performance".into(), fraction: fraction(level, 2.), cursor: self.master_cursor, editing: self.master_editing, channels: self.master_channels, peak_a: self.master_peaks.0, peak_b: self.master_peaks.1, ..Default::default() });
+            state.set_master(StripData { name: "Master".into(), detail: "Performance".into(), fraction: fraction(level, 2.), cursor: self.master_cursor, editing: self.master_editing, channels: self.master_channels, peak_a: self.master_peaks.0, peak_b: self.master_peaks.1, badge: self.output_mode_badge().into(), ..Default::default() });
         }
         state.set_can_step(self.follow);
         // Said only when some parts are out of view: the strips already show how many there are.
@@ -1320,6 +1377,29 @@ mod tests {
         assert_eq!(state.get_master().channels, 1, "mono");
         play.meters(&json!({"meters": []}));
         assert_eq!((state.get_master().channels, state.get_master().peak_a, state.get_master().peak_b), (0, 0., 0.), "cleared when master omitted");
+    }
+
+    #[test]
+    fn master_strip_shows_output_mode_badge_and_quick_menu_sends_rpc() {
+        let s = crate::tests::Screen::new();
+        let mut play = Screen::new(&s.ui);
+        play.graph(&graph());
+        let state = s.ui.global::<PlayState>();
+        assert_eq!(state.get_master().badge.as_str(), "", "stereo shows no badge");
+        play.status(&json!({"outputMode": "mono-sum"}));
+        assert_eq!(state.get_master().badge.as_str(), "MONO");
+        play.status(&json!({"outputMode": "left-only"}));
+        assert_eq!(state.get_master().badge.as_str(), "L→L+R");
+        let items = play.output_mode_items();
+        assert_eq!(items.len(), 3);
+        assert_eq!(items[2].tick, Some(true), "left-only ticked");
+        play.out.clear();
+        play.choose_output_mode(1);
+        assert_eq!(state.get_master().badge.as_str(), "MONO");
+        assert_eq!(play.out, vec![(Request::OutputMode, "audio.outputMode", json!({"mode": "mono-sum"}))]);
+        play.out.clear();
+        play.choose_output_mode(1);
+        assert!(play.out.is_empty(), "choosing the active mode sends nothing");
     }
 
     #[test]

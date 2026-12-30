@@ -427,7 +427,7 @@ impl Audio {
                 self.output_mode = Some(r["mode"].as_str().unwrap_or("stereo").to_string());
             }
             (Step::OutputMode, Err(_)) => {
-                self.output_mode = Some("stereo".to_string());
+                self.output_mode.get_or_insert_with(|| "stereo".into());
             }
             (Step::SetOutputMode, Ok(r)) => {
                 self.busy = false;

@@ -9708,6 +9708,42 @@
               "$ref": "#/$defs/Id"
             },
             "method": {
+              "const": "audio.outputMode",
+              "description": "Global Main Out folding mode for mono venues: stereo, mono-sum, or left-only; with `mode` it saves and applies it, without one it answers the current mode"
+            },
+            "params": {
+              "type": "object",
+              "properties": {
+                "mode": {
+                  "type": "string",
+                  "enum": [
+                    "stereo",
+                    "mono-sum",
+                    "left-only"
+                  ]
+                }
+              },
+              "required": [],
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "jsonrpc",
+            "method",
+            "params"
+          ],
+          "additionalProperties": true
+        },
+        {
+          "type": "object",
+          "properties": {
+            "jsonrpc": {
+              "const": "2.0"
+            },
+            "id": {
+              "$ref": "#/$defs/Id"
+            },
+            "method": {
               "const": "controls.add"
             },
             "params": {
@@ -11128,6 +11164,14 @@
         "audioDevice": {
           "type": "string"
         },
+        "outputMode": {
+          "type": "string",
+          "enum": [
+            "stereo",
+            "mono-sum",
+            "left-only"
+          ]
+        },
         "midiInputs": {
           "type": "array",
           "items": {
@@ -11340,6 +11384,7 @@
       },
       "required": [
         "audioDevice",
+        "outputMode",
         "midiInputs",
         "midiOutputs",
         "sampleRate",

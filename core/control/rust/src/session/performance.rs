@@ -198,9 +198,15 @@ pub(super) fn saved_usb_output() -> u32 {
 /// The global output mode the last engine saved (#1013); Stereo when none was, or what was is not valid JSON/mode.
 pub(super) fn saved_output_mode() -> oscairn_engine_core::graph::OutputMode {
     use oscairn_engine_core::graph::OutputMode;
-    let Ok(text) = crate::files::data_home().and_then(|h| std::fs::read_to_string(h.join("output-mode.json")).map_err(|e| e.to_string())) else {
+    use std::io::Read;
+    let Ok(path) = crate::files::data_home().map(|h| h.join("output-mode.json")) else {
         return OutputMode::Stereo;
     };
+    let Ok(file) = std::fs::File::open(path) else { return OutputMode::Stereo };
+    let mut text = String::new();
+    if file.take(4096).read_to_string(&mut text).is_err() {
+        return OutputMode::Stereo;
+    }
     let Some(v) = json::parse(text.as_bytes()) else { return OutputMode::Stereo };
     match v.member("mode") {
         Some(json::Value::String(s)) => OutputMode::parse(s).unwrap_or(OutputMode::Stereo),

@@ -2562,6 +2562,29 @@ impl GraphAudio {
     pub fn output_channels(&self) -> u32 {
         self.output_channels
     }
+    /// Current global Main Out folding mode (#1013), read atomically on the audio thread.
+    pub fn output_mode(&self) -> OutputMode {
+        OutputMode::from_u8(self.exchange.output_mode.load(Relaxed))
+    }
+    /// Applies the active `OutputMode` to `outputs[0..2]` (`frames` long) when non-Stereo (#1013).
+    /// Linearly idempotent on already-folded Main Out, so calling it after direct-to-Main mixing
+    /// folds the mixed signal without double-attenuation.
+    pub fn fold_outputs(&self, outputs: &[*mut f32], frames: u32) {
+        if self.output_channels < 2 || frames == 0 || outputs.len() < 2 {
+            return;
+        }
+        let mode = self.output_mode();
+        if mode != OutputMode::Stereo && !outputs[0].is_null() && !outputs[1].is_null() && outputs[0] != outputs[1] {
+            // SAFETY: validated above as non-null, distinct, and `frames` long.
+            let (left, right) = unsafe {
+                (
+                    std::slice::from_raw_parts_mut(outputs[0], frames as usize),
+                    std::slice::from_raw_parts_mut(outputs[1], frames as usize),
+                )
+            };
+            apply_output_mode(left, right, mode);
+        }
+    }
     /// The non-null of `outputs` silenced for `frames` (a refused block's), each at least `frames` long.
     pub fn silence(&self, outputs: &[*mut f32], frames: u32) {
         for &o in outputs.iter().filter(|o| !o.is_null()) {

@@ -3308,6 +3308,9 @@ impl SessionAudio {
         // Performance is mixed straight into Main Output with its per-app level/mute and 5 ms ramp.
         if ok {
             self.app_audio.mix_direct(outputs, frames as usize, rate, &self.shared.app_audio, |port| self.graph.hears_input(port));
+            // Fold Main Out again if direct-to-Main app audio was mixed in (#1013). Linearly idempotent
+            // on already-folded graph Main Out, so no double-attenuation and recorder/USB-out match.
+            self.graph.fold_outputs(outputs, frames);
         }
         self.recorder.end(&self.graph, graph_inputs, outputs, frames);
         // MIDI for hardware outputs: the taps', then the clock's, in time order, each source's own order kept (an

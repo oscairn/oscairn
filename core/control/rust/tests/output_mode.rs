@@ -76,3 +76,74 @@ fn output_mode_rpc_persists_validates_and_broadcasts_status() -> Res {
     }
     Ok(())
 }
+
+/// Direct-to-Main App audio AND graph Main Out are both folded under MonoSum and LeftOnly
+/// on a stereo (2-ch) output without double-attenuating the graph's Main Out (#1013).
+#[test]
+fn direct_to_main_app_audio_folds_with_graph_main_out_without_double_attenuation() -> Res {
+    let _home = Home::new("output-mode-direct-app")?;
+    let mut s = Session::with_layout(
+        48000.0,
+        FRAMES as u32,
+        vec![oscairn_engine_core::graph::Port { id: 0, channels: 2 }],
+        vec![oscairn_engine_core::graph::Port { id: 0, channels: 2 }],
+    )?;
+    let mut rpc = JsonRpc::new();
+
+    // Wire hardware input (L=0.4, R=0.0) directly to Main Out through the graph.
+    let g = call(&mut s, &mut rpc, "graph.get", "{}")?;
+    let input_node = match g.member("result").and_then(|r| r.member("input")) {
+        Some(Value::Number(n)) => n.parse::<u32>().map_err(|e| e.to_string())?,
+        _ => return Err("missing input node".into()),
+    };
+    let output_node = match g.member("result").and_then(|r| r.member("output")) {
+        Some(Value::Number(n)) => n.parse::<u32>().map_err(|e| e.to_string())?,
+        _ => return Err("missing output node".into()),
+    };
+    call(
+        &mut s,
+        &mut rpc,
+        "graph.connect",
+        &format!(r#"{{"kind":"audio","from":{input_node},"to":{output_node},"fromPort":0,"fromChannel":0,"toPort":0,"toChannel":0,"channels":2,"gain":1.0}}"#),
+    )?;
+    call(&mut s, &mut rpc, "graph.commit", "{}")?;
+
+    // Register an unrouted stereo App audio port (direct-to-Main: L=0.0, R=0.6).
+    let info = s.register_app_audio("DirectApp", 2, 2048)?;
+    let ring = oscairn_control::app_audio::AppAudioRing::open(&info.shm_path)?;
+    let mut interleaved = Vec::with_capacity(FRAMES * 8 * 2);
+    for _ in 0..(FRAMES * 8) {
+        interleaved.push(0.0f32); // L
+        interleaved.push(0.6f32); // R
+    }
+    assert_eq!(ring.write_interleaved(&interleaved), FRAMES * 8);
+
+    let mut audio = s.take_audio().ok_or("no audio half")?;
+    let in_l = vec![0.4f32; FRAMES];
+    let in_r = vec![0.0f32; FRAMES];
+    let ins = [in_l.as_ptr(), in_r.as_ptr()];
+    let mut run = |mode: OutputMode, s: &mut Session| -> Res<(f32, f32)> {
+        s.set_output_mode(mode)?;
+        let mut out_l = vec![0.0f32; FRAMES];
+        let mut out_r = vec![0.0f32; FRAMES];
+        let outs = [out_l.as_mut_ptr(), out_r.as_mut_ptr()];
+        assert!(audio.process_with(&ins, &outs, FRAMES as u32, &[], &[], &[]));
+        Ok((out_l[FRAMES - 1], out_r[FRAMES - 1]))
+    };
+
+    // Stereo: graph Main Out (0.4, 0.0) + direct App (0.0, 0.6) = (0.4, 0.6).
+    let (l, r) = run(OutputMode::Stereo, &mut s)?;
+    assert!((l - 0.4).abs() < 1e-5 && (r - 0.6).abs() < 1e-5, "Stereo: L={l} R={r}");
+
+    // MonoSum: graph folds (0.4, 0.0) -> (0.2, 0.2), then direct App adds (0.0, 0.6) -> (0.2, 0.8),
+    // then post-direct fold gives 0.5*(0.2+0.8) = 0.5 on both L and R — exact 0.5*((0.4+0.0)+(0.0+0.6)),
+    // with ZERO double-attenuation of the graph Main Out!
+    let (l, r) = run(OutputMode::MonoSum, &mut s)?;
+    assert!((l - 0.5).abs() < 1e-5 && (r - 0.5).abs() < 1e-5, "MonoSum: L={l} R={r}");
+
+    // LeftOnly: graph folds (0.4, 0.0) -> (0.4, 0.4), direct App adds (0.0, 0.6) -> (0.4, 1.0),
+    // post-direct fold mirrors L -> (0.4, 0.4).
+    let (l, r) = run(OutputMode::LeftOnly, &mut s)?;
+    assert!((l - 0.4).abs() < 1e-5 && (r - 0.4).abs() < 1e-5, "LeftOnly: L={l} R={r}");
+    Ok(())
+}

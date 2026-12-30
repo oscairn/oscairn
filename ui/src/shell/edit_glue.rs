@@ -222,7 +222,7 @@ impl App {
             Some(BarTool::Sidechain) => self.edit_sidechain_menu(),
             Some(BarTool::OpenWindow) => {
                 if let Some(t) = self.edit.chosen().filter(|t| t.moves()).cloned() {
-                    self.send(Request::Chain(chain::Request::Edit), "window.show", json!({"node": t.node, "show": true, "title": t.name}));
+                    self.send(Request::ShowWindow, "window.show", json!({"node": t.node, "show": true, "title": t.name}));
                 }
             }
             Some(BarTool::Remove) => {

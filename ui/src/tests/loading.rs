@@ -243,6 +243,39 @@ fn an_in_flight_library_query_shows_calm_loading_not_slow_banner() {
     assert!(banner(&f).starts_with("Lost contact with the sound engine"), "real disconnect still warns: {}", banner(&f));
 }
 
+// #1021: When ONLY a Library query is in flight (no concurrent setlists.get), the watchdog still starts:
+// after NO_ANSWER it shows the calm "Loading library…" chip with no fault banner, escalates to the long-wait
+// banner if it genuinely stalls past LONG_WAIT, and clears once answered.
+#[test]
+fn library_query_alone_shows_calm_chip_then_escalates_on_long_stall() {
+    let mut f = on_setlist("loading-library-alone");
+    shell::wait_limits(Duration::from_millis(350), Duration::from_millis(200));
+    shell::goto(shell::Screen::Library);
+    let mut lib_reqs = Vec::new();
+    while let Some(r) = f.engine.try_request(Duration::from_millis(40)) {
+        lib_reqs.push(r);
+    }
+    assert!(lib_reqs.iter().any(|r| r["method"] == "library.query"), "Library query in flight: {lib_reqs:?}");
+
+    // Past NO_ANSWER (200 ms): calm chip, no fault banner.
+    std::thread::sleep(Duration::from_millis(300));
+    slint::platform::update_timers_and_animations();
+    assert_eq!(banner(&f), "", "no fault banner while Library query is within LONG_WAIT");
+    assert_eq!(loading(&f), "Loading library…", "watchdog started for standalone Library query");
+
+    // Past LONG_WAIT (350 ms after chip began): genuine stall escalates calmly.
+    std::thread::sleep(Duration::from_millis(450));
+    slint::platform::update_timers_and_animations();
+    assert_eq!(banner(&f), "Loading the library is taking much longer than usual. Wait for it, or restart the instrument if it never ends.");
+    assert_eq!(loading(&f), "", "chip steps aside once the long-wait banner takes over");
+
+    // Answering the queries clears everything.
+    for r in &lib_reqs {
+        f.reply(r, json!({"result": {}}));
+    }
+    assert_eq!((loading(&f), banner(&f)), (String::new(), String::new()));
+}
+
 // Another client's load, named by the engine's busy answers and ended by `engine.busy`: "Loading a Performance" while
 // no `performance.loading` names it (the C++ Session tells none); any other long request is "Working".
 #[test]
@@ -528,6 +561,9 @@ fn a_long_name_is_cut_and_moves_nothing() {
     f.engine.answer();
     f.pump();
     f.reopened();
+    while let Some(r) = f.engine.try_request(Duration::from_millis(20)) {
+        f.reply(&r, ok());
+    }
     shell::goto(shell::Screen::Play);
     let ui = f.screen.ui.clone_strong();
     let bar = ui.global::<Bar>();
@@ -561,6 +597,9 @@ fn the_chip_s_text_is_centered_in_the_pill() {
     f.engine.answer();
     f.pump();
     f.reopened();
+    while let Some(r) = f.engine.try_request(Duration::from_millis(20)) {
+        f.reply(&r, ok());
+    }
     shell::goto(shell::Screen::Play);
     f.screen.frame(); // the shell settles: the setlist's view changes once as the bar takes its room, and its resized asks the screen to show again
     let ui = f.screen.ui.clone_strong();

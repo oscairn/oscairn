@@ -110,6 +110,8 @@ pub enum Request {
     Notes,
     /// panel.lamps, from `light`.
     Lamps,
+    /// window.show from Part Edit (#1020): surface any refusal on the visible bar notice.
+    ShowWindow,
     Setlist(setlist::Request),
     Play(play::Request),
     Part(part::Request),
@@ -1340,7 +1342,7 @@ impl App {
         if wakes_meters(method) {
             self.wake_meters();
         }
-        let waited = request.waited_on();
+        let waited = request.waited_on() || request.is_library_query();
         let sent = self.client.send(request, method, params);
         if sent && waited {
             self.refresh_wait();
@@ -1745,6 +1747,14 @@ impl App {
         }
         let request = match request {
             Request::Lamps => return self.lamps.answered(result.as_ref().map_err(|_| ())),
+            Request::ShowWindow => {
+                if let Err(e) = result {
+                    if e.code != 0 {
+                        self.say(&crate::client::refusal(&e));
+                    }
+                }
+                return;
+            }
             Request::Setlist(r) => return self.on_setlist(|s| s.reply(r, result)),
             Request::Play(r) => {
                 let pages_set_ok = r == play::Request::PagesSet && result.is_ok();
@@ -2078,7 +2088,7 @@ impl App {
                 let total = r["total"].as_u64();
                 self.show(|s| *if sounds { &mut s.sounds } else { &mut s.performances } = total)
             }
-            Request::Subscribe | Request::Quick | Request::Tempo(_) | Request::Popup(_) | Request::Shell | Request::Front | Request::View | Request::Notes | Request::Lamps | Request::Setlist(_) | Request::Play(_) | Request::Part(_) | Request::Parts(_) | Request::Mixer(_) | Request::Controls(_) | Request::Routing(_) | Request::Chain(_) | Request::Sounds(_) | Request::Params(_) | Request::Scene(_) | Request::Panel(_) | Request::LibraryApp(_) | Request::SettingsApp(_) | Request::RecorderApp(_) => {}
+            Request::Subscribe | Request::Quick | Request::Tempo(_) | Request::Popup(_) | Request::Shell | Request::Front | Request::View | Request::Notes | Request::Lamps | Request::ShowWindow | Request::Setlist(_) | Request::Play(_) | Request::Part(_) | Request::Parts(_) | Request::Mixer(_) | Request::Controls(_) | Request::Routing(_) | Request::Chain(_) | Request::Sounds(_) | Request::Params(_) | Request::Scene(_) | Request::Panel(_) | Request::LibraryApp(_) | Request::SettingsApp(_) | Request::RecorderApp(_) => {}
         }
     }
 

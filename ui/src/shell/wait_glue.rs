@@ -259,7 +259,7 @@ impl App {
             }
         }
         // The watchdog ticks only while something is out, waited on, or in reconnect grace, so the shell does not wake at rest.
-        let needed = expected.is_some() || self.wait.lost.is_some() || self.client.waiting(Request::waited_on).is_some();
+        let needed = expected.is_some() || self.wait.lost.is_some() || self.client.waiting(|r| r.waited_on() || r.is_library_query()).is_some();
         if needed && !self.watchdog.running() {
             self.watchdog.start(slint::TimerMode::Repeated, Duration::from_millis(250), later(|a| a.watch()));
         } else if !needed && self.watchdog.running() {

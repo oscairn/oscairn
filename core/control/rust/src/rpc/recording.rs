@@ -140,6 +140,15 @@ fn dir_regular_bytes(root: &Path) -> u64 {
     total
 }
 
+fn check_export_destination(from: &Path, into: &Path) -> Result<()> {
+    let real_from = fs::canonicalize(from).map_err(|_| Failure::new(-32602, "no such take"))?;
+    let real_into = fs::canonicalize(into).map_err(|_| Failure::new(-32602, "folder is not a folder that is there"))?;
+    if real_into.starts_with(&real_from) {
+        return Err(Failure::new(-32602, "cannot export a take into itself"));
+    }
+    Ok(())
+}
+
 fn copy_tree(job: &ExportJob, from: &Path, hidden: &Path, delay: Duration) -> std::result::Result<(), String> {
     fs::create_dir(hidden).map_err(|e| e.to_string())?;
     let mut chunk = vec![0_u8; EXPORT_CHUNK_BYTES];
@@ -155,6 +164,9 @@ fn copy_tree(job: &ExportJob, from: &Path, hidden: &Path, delay: Duration) -> st
             if ft.is_dir() {
                 fs::create_dir_all(&target).map_err(|e| e.to_string())?;
                 stack.push(path);
+                continue;
+            }
+            if !ft.is_file() {
                 continue;
             }
             let mut input = fs::File::open(&path).map_err(|e| e.to_string())?;
@@ -412,6 +424,7 @@ pub(super) fn recording(session: &mut Session, method: &str, p: &Value) -> Resul
                 return Err(Failure::new(-32602, "folder is not a folder that is there"));
             }
             let from = PathBuf::from(&found.folder);
+            check_export_destination(&from, &into)?;
             let file_name = from.file_name().ok_or_else(|| Failure::new(-32602, "no such take"))?;
             let to = into.join(file_name);
             if to.exists() {
@@ -472,5 +485,75 @@ pub(super) fn recording(session: &mut Session, method: &str, p: &Value) -> Resul
             Ok(ACCEPTED.to_owned())
         }
         _ => Err(Failure::new(-32601, "Method not found")),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn scratch(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("oscairn-record-export-{name}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).expect("create scratch dir");
+        dir
+    }
+
+    #[test]
+    fn export_rejects_self_or_descendant_destination() {
+        let root = scratch("self-copy");
+        let take = root.join("Take 1");
+        let sub = take.join("sub");
+        let outside = root.join("outside");
+        fs::create_dir_all(&sub).unwrap();
+        fs::create_dir_all(&outside).unwrap();
+
+        assert!(check_export_destination(&take, &take).is_err());
+        assert!(check_export_destination(&take, &sub).is_err());
+        assert!(check_export_destination(&take, &outside).is_ok());
+
+        #[cfg(unix)]
+        {
+            let link = root.join("link-to-take");
+            std::os::unix::fs::symlink(&sub, &link).unwrap();
+            assert!(check_export_destination(&take, &link).is_err());
+        }
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn copy_tree_skips_symlinks_and_fifos() {
+        let root = scratch("non-regular");
+        let from = root.join("from");
+        let hidden = root.join("hidden");
+        let outside = root.join("secret.txt");
+        fs::create_dir_all(from.join("nested")).unwrap();
+        fs::write(from.join("Main.wav"), b"audio").unwrap();
+        fs::write(from.join("nested/note.txt"), b"ok").unwrap();
+        fs::write(&outside, b"do not copy").unwrap();
+        std::os::unix::fs::symlink(&outside, from.join("link.txt")).unwrap();
+        std::os::unix::fs::symlink(&root, from.join("dir-link")).unwrap();
+        let fifo = from.join("hang.fifo");
+        let status = std::process::Command::new("mkfifo").arg(&fifo).status().expect("run mkfifo");
+        assert!(status.success());
+
+        let job = ExportJob {
+            take: 1,
+            cancel: AtomicBool::new(false),
+            copied: AtomicU64::new(0),
+            total: AtomicU64::new(0),
+            inner: Mutex::new(ExportJobState { state: "running".to_owned(), error: String::new(), folder: String::new() }),
+            worker: Mutex::new(None),
+        };
+        copy_tree(&job, &from, &hidden, Duration::ZERO).expect("copy_tree should skip non-regular entries without hanging");
+        assert_eq!(fs::read(hidden.join("Main.wav")).unwrap(), b"audio");
+        assert_eq!(fs::read(hidden.join("nested/note.txt")).unwrap(), b"ok");
+        assert!(!hidden.join("link.txt").exists());
+        assert!(!hidden.join("dir-link").exists());
+        assert!(!hidden.join("hang.fifo").exists());
+
+        let _ = fs::remove_dir_all(&root);
     }
 }

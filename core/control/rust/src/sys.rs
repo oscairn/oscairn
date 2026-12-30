@@ -1125,6 +1125,20 @@ unsafe impl Send for SharedMemory {}
 unsafe impl Sync for SharedMemory {}
 
 impl SharedMemory {
+    /// Write `len` zero bytes before `mmap` so backing blocks are allocated and `ENOSPC` returns `Err` instead of `SIGBUS`.
+    #[cfg(unix)]
+    fn write_zeroes(file: &mut std::fs::File, len: usize) -> std::io::Result<()> {
+        use std::io::Write;
+        let zeroes = [0u8; 8192];
+        let mut remaining = len;
+        while remaining > 0 {
+            let n = remaining.min(zeroes.len());
+            file.write_all(&zeroes[..n])?;
+            remaining -= n;
+        }
+        Ok(())
+    }
+
     /// Create a new private (0600) file at `path`, size it to `len` zeroed bytes, and map it read/write.
     /// Fails if `path` already exists (`O_EXCL`), preventing symlink or pre-existing-file attacks.
     #[cfg(unix)]
@@ -1134,8 +1148,8 @@ impl SharedMemory {
         if len == 0 {
             return Err(std::io::Error::new(std::io::ErrorKind::InvalidInput, "shared memory size must be positive"));
         }
-        let file = std::fs::OpenOptions::new().read(true).write(true).create_new(true).mode(0o600).open(&path)?;
-        if let Err(e) = file.set_len(len as u64) {
+        let mut file = std::fs::OpenOptions::new().read(true).write(true).create_new(true).mode(0o600).open(&path)?;
+        if let Err(e) = Self::write_zeroes(&mut file, len) {
             let _ = std::fs::remove_file(&path);
             return Err(e);
         }
@@ -1415,5 +1429,21 @@ mod tests {
         assert_eq!(super::elf_code_bytes(file(4), 4096), Some(4 * 4096));
         assert_eq!(super::elf_code_bytes(file(5), 4096), None, "a table past the end of the file");
         assert_eq!(super::elf_code_bytes(std::io::Cursor::new(b"#!/bin/sh".repeat(20)), 4096), None);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn shared_memory_create_preallocates_backing_blocks() {
+        use std::os::unix::fs::MetadataExt;
+        let path = std::env::temp_dir().join(format!("oscairn-shm-prealloc-test-{}.bin", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        let len = 16 * 1024;
+        let shm = super::SharedMemory::create(path.clone(), len).expect("create shared memory");
+        let meta = std::fs::metadata(&path).expect("metadata");
+        assert_eq!(meta.len(), len as u64);
+        assert!(meta.blocks() > 0, "backing blocks should be allocated before mmap");
+        assert_eq!(shm.atomic_u32_at(len - 4).unwrap().load(std::sync::atomic::Ordering::Relaxed), 0);
+        drop(shm);
+        assert!(!path.exists(), "shared memory file should be unlinked on drop");
     }
 }

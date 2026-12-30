@@ -68,6 +68,9 @@ fn serve(mut to: TcpStream, log: &Log) -> std::io::Result<()> {
                 std::thread::sleep(Duration::from_millis(100));
             }
         }
+        "/truncated" => {
+            send("200 OK", 1000, b"partial")?;
+        }
         to if to.starts_with("/to/") => send(&format!("302 Found\r\nLocation: {}", &to[4..]), 0, b"")?,
         _ => {
             let left: u32 = path.strip_prefix("/hop/").and_then(|n| n.parse().ok()).unwrap_or(0);
@@ -349,4 +352,11 @@ fn a_server_that_never_answers_the_tls_handshake_does_not_hold_the_fetch() {
     let got = limited(&server.base.replace("http:", "https:"), 0, &Limits { idle: 1, ..LIMITS });
     assert!(got.0.is_err() && got.1 == 0, "{got:?}");
     assert!(start.elapsed() < Duration::from_secs(10), "{:?}", start.elapsed());
+}
+
+#[test]
+fn a_mid_stream_disconnect_returns_an_error() {
+    let server = server();
+    let got = limited(&format!("{}/truncated", server.base), 0, &LIMITS);
+    assert!(got.0.is_err(), "expected transport error on truncated response, got {got:?}");
 }

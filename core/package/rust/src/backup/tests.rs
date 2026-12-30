@@ -969,3 +969,11 @@ fn the_packages_a_backup_names_are_wanted_until_they_are_here_or_forgotten() {
     put(&b, WANTED, "not json");
     assert!(ids(wanted(&b, false).unwrap()).is_empty());
 }
+
+#[test]
+fn runtime_folder_is_not_reported_as_left_out() {
+    let w = World::new();
+    put(&w.at("a"), "runtime/app-audio-0.ring", "transient");
+    let left_out = w.backup("a", &w.at("drive"), None).unwrap()["leftOut"].to_string();
+    assert!(!left_out.contains("runtime"), "unexpected leftOut: {left_out}");
+}

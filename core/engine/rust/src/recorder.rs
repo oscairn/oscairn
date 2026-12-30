@@ -850,19 +850,7 @@ fn writer_main(a: &Active, x: &WriterContext) {
                 notes.drain(from..from + (torn as usize));
                 dropped = dropped.saturating_add(torn);
             }
-            for n in &notes[from..] {
-                if n.frame < start && n.size == 0 {
-                    quarter = (u32::from(n.bytes[0]) << 16) | (u32::from(n.bytes[1]) << 8) | u32::from(n.bytes[2]);
-                }
-            }
-            let mut idx = from;
-            while idx < notes.len() {
-                if notes[idx].frame < start {
-                    notes.remove(idx);
-                } else {
-                    idx += 1;
-                }
-            }
+            prune_notes_before(&mut notes, from, start, &mut quarter);
             moved = moved || notes.len() > from;
         }
 
@@ -949,6 +937,24 @@ fn writer_main(a: &Active, x: &WriterContext) {
     status.behind = false;
     write_sidecar(a, sample_rate, &status, first_note);
     *lock_unpoisoned(&a.status) = status;
+}
+
+/// Remove newly drained notes earlier than `start` in a single O(N) pass, keeping the latest
+/// tempo meta-event (`size == 0`) seen before `start` and preserving relative order.
+fn prune_notes_before(notes: &mut Vec<Note>, from: usize, start: u64, quarter: &mut u32) {
+    let mut write = from;
+    for read in from..notes.len() {
+        let note = notes[read];
+        if note.frame < start {
+            if note.size == 0 {
+                *quarter = (u32::from(note.bytes[0]) << 16) | (u32::from(note.bytes[1]) << 8) | u32::from(note.bytes[2]);
+            }
+        } else {
+            notes[write] = note;
+            write += 1;
+        }
+    }
+    notes.truncate(write);
 }
 
 /// Read a 32-bit float WAV or RF64 file (any chunk order) safely without panicking on hostile input.
@@ -2335,5 +2341,43 @@ mod tests {
         let mut left = [0.5_f32; 128];
         ra.begin(0, &tr);
         ra.end(&ga, &[], &[left.as_mut_ptr()], 128);
+    }
+
+    #[test]
+    fn prune_notes_before_compacts_large_batch_in_order() {
+        let mut notes = Vec::with_capacity(65_545);
+        // Existing prefix before `from` must remain untouched.
+        for i in 0..5_u64 {
+            notes.push(Note { frame: i, track: 0, size: 3, bytes: [0x90, i as u8, 100] });
+        }
+        let from = notes.len();
+        let start = 65_535_u64;
+        for i in 0..65_540_u64 {
+            if i == 10_000 {
+                // Tempo meta-event before `start`: 500_000 us = 0x07A120
+                notes.push(Note { frame: i, track: 0, size: 0, bytes: [0x07, 0xA1, 0x20] });
+            } else if i == 65_534 {
+                // Later tempo meta-event before `start`: 400_000 us = 0x061A80
+                notes.push(Note { frame: i, track: 0, size: 0, bytes: [0x06, 0x1A, 0x80] });
+            } else {
+                notes.push(Note { frame: i, track: (i % 4) as u16, size: 3, bytes: [0x90, (i % 128) as u8, 64] });
+            }
+        }
+        let mut quarter = 0_u32;
+        let t0 = Instant::now();
+        prune_notes_before(&mut notes, from, start, &mut quarter);
+        let elapsed = t0.elapsed();
+        assert!(elapsed < Duration::from_millis(100), "pruning 65,535 notes took {elapsed:?}");
+        assert_eq!(quarter, 400_000);
+        assert_eq!(notes.len(), from + 5);
+        for i in 0..5_u64 {
+            assert_eq!(notes[i as usize].frame, i);
+        }
+        for (offset, n) in notes[from..].iter().enumerate() {
+            let expected_frame = start + offset as u64;
+            assert_eq!(n.frame, expected_frame);
+            assert_eq!(n.track, (expected_frame % 4) as u16);
+            assert_eq!(n.bytes[1], (expected_frame % 128) as u8);
+        }
     }
 }

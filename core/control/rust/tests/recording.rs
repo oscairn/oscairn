@@ -752,6 +752,7 @@ fn the_record_protocol_start_status_notifications_takes_and_export() -> Res {
     }
     assert!(Path::new(&t.folder).exists(), "the take stays where it was");
     assert!(call(&mut rpc, &mut r.s, "record.export", &format!(r#"{{"take":1,"folder":{}}}"#, folder_arg(&drive))).contains(r#""code":-32005"#), "an export never writes over a folder");
+    assert!(call(&mut rpc, &mut r.s, "record.export", &format!(r#"{{"take":1,"folder":{}}}"#, folder_arg(Path::new(&t.folder)))).contains(r#""code":-32602"#), "exporting a take into itself is refused");
     assert!(call(&mut rpc, &mut r.s, "record.export", &format!(r#"{{"take":999,"folder":{}}}"#, folder_arg(&drive))).contains(r#""code":-32602"#), "no such take is -32602");
     assert!(call(&mut rpc, &mut r.s, "record.export", r#"{"take":1,"folder":"relative"}"#).contains(r#""code":-32602"#), "a folder that is not there is -32602");
     assert!(call(&mut rpc, &mut r.s, "record.exportJob", r#"{"job":999}"#).contains(r#""code":-32602"#), "no such export is -32602");

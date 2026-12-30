@@ -361,9 +361,7 @@ impl AppAudioPlayer {
                 slot.was_active = true;
             } else if slot.was_active {
                 for ch in &mut slot.out {
-                    if let Some(buf) = ch.get_mut(..frames) {
-                        buf.fill(0.0);
-                    }
+                    ch.fill(0.0);
                 }
                 slot.was_active = false;
             }

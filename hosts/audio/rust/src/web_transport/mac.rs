@@ -320,7 +320,12 @@ pub(super) fn fetch(url: &str, address: &CStr, from: u64, sink: &mut dyn FnMut(i
                     (state.status, chunk)
                 }
                 None if waited.timed_out() => (state.status, Vec::new()), // the sink is asked whether to go on
-                None => break,
+                None => {
+                    if !state.error.is_empty() {
+                        return Err(format!("cannot reach {url}: {}", state.error));
+                    }
+                    break;
+                }
             }
         };
         fetch.changed.notify_all();

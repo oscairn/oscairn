@@ -188,6 +188,61 @@ fn a_request_nothing_explains_gets_the_slow_to_answer_banner() {
     assert_eq!(banner(&f), "");
 }
 
+// #1021: A legitimate Library / Package query in flight on the engine's control thread (e.g. a large collection)
+// does not flash the alarming "slow to answer" banner — even if a non-expected waited request like `setlists.get`
+// is queued behind it. Instead it shows a calm loading chip, clears once answered, and still escalates on a real
+// disconnect or genuine extended stall.
+#[test]
+fn an_in_flight_library_query_shows_calm_loading_not_slow_banner() {
+    let mut f = on_setlist("loading-library-query");
+    shell::wait_limits(Duration::from_secs(30), Duration::from_millis(250));
+    // Start a `setlists.get` (waited_on && !expected), then open Library so synchronous Library/Package queries are in flight.
+    f.screen.ui.global::<SetlistState>().invoke_tapped_stop(0);
+    f.screen.ui.global::<crate::SetlistPanelState>().invoke_tapped(1);
+    let get = f.engine.request();
+    assert_eq!(get["method"], "setlists.get");
+    shell::goto(shell::Screen::Library);
+    let mut lib_reqs = Vec::new();
+    while let Some(r) = f.engine.try_request(Duration::from_millis(50)) {
+        lib_reqs.push(r);
+    }
+    assert!(lib_reqs.iter().any(|r| r["method"] == "library.query"), "Library query in flight: {lib_reqs:?}");
+
+    // Wait past NO_ANSWER (250 ms): must NOT flash the alarming slow-to-answer banner; shows calm loading chip instead.
+    std::thread::sleep(Duration::from_millis(450));
+    slint::platform::update_timers_and_animations();
+    assert_eq!(banner(&f), "", "in-flight Library query must not trigger slow-to-answer fault banner");
+    assert_eq!(loading(&f), "Loading library…", "calm loading chip shown while Library query runs");
+
+    // Once the Library queries and setlists.get answer, both chip and banner are clear.
+    for r in &lib_reqs {
+        let result = match r["method"].as_str().unwrap_or_default() {
+            "library.query" => json!({"items": [], "total": 0}),
+            "library.libraries" => json!({"libraries": []}),
+            "packages.installed" => json!({"packages": []}),
+            "packages.preinstalled" => json!({"packages": []}),
+            "plugins.compatibilityReport" => json!({"items": []}),
+            _ => json!({}),
+        };
+        f.reply(r, json!({"result": result}));
+    }
+    let doc = content()["setlist"].clone();
+    f.reply(&get, json!({"result": {"setlist": doc}}));
+    assert_eq!((loading(&f), banner(&f)), (String::new(), String::new()));
+
+    // A genuine disconnect while on Library still raises the lost-contact banner after LOST_GRACE.
+    f.engine.writer.shutdown(std::net::Shutdown::Both).unwrap();
+    // Drain any in-flight request failures plus Event::Lost.
+    while loading(&f) != "Reconnecting…" && banner(&f).is_empty() {
+        f.pump();
+    }
+    assert_eq!(banner(&f), "", "calm chip during reconnect grace");
+    assert_eq!(loading(&f), "Reconnecting…");
+    std::thread::sleep(Duration::from_millis(450));
+    slint::platform::update_timers_and_animations();
+    assert!(banner(&f).starts_with("Lost contact with the sound engine"), "real disconnect still warns: {}", banner(&f));
+}
+
 // Another client's load, named by the engine's busy answers and ended by `engine.busy`: "Loading a Performance" while
 // no `performance.loading` names it (the C++ Session tells none); any other long request is "Working".
 #[test]

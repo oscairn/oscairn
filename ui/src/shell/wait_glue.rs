@@ -57,6 +57,27 @@ impl Request {
     pub(super) fn expected(&self) -> bool {
         self.waited_on() && !matches!(self, Request::Setlist(setlist::Request::Get(_)))
     }
+
+    /// A synchronous Library or Package read/scan query (`library.query`, `library.libraries`,
+    /// `packages.installed`, `packages.preinstalled`, `plugins.compatibilityReport`, catalog/library reads)
+    /// that can legitimately take several seconds on large collections (#1021).
+    pub(super) fn is_library_query(&self) -> bool {
+        matches!(
+            self,
+            Request::Library(_)
+                | Request::LibraryApp(
+                    library::Request::Query(_)
+                        | library::Request::Tags(_)
+                        | library::Request::Inactive
+                        | library::Request::Libraries
+                        | library::Request::Plugins
+                        | library::Request::Setup
+                        | library::Request::Compat
+                        | library::Request::Pkg(_)
+                        | library::Request::Lib(_)
+                )
+        )
+    }
 }
 
 impl Wait {
@@ -172,7 +193,18 @@ impl App {
         if self.client.waiting(|r| matches!(r, Request::Chain(r) if r.waited()) || matches!(r, Request::Routing(routing::Request::Add))).is_some() {
             return Some(("Loading the plugin".into(), "Loading the plugin".into()));
         }
-        self.client.waiting(Request::expected).map(|_| ("Working".into(), "What the engine is doing".into()))
+        if let Some(wait) = self.client.waiting(Request::expected).map(|_| ("Working".into(), "What the engine is doing".into())) {
+            return Some(wait);
+        }
+        // Legitimate Library / Package queries on large collections can block the engine's control thread for
+        // several seconds: once past the short no-answer window, show a calm loading chip rather than flashing
+        // the alarming "slow to answer" fault banner (#1021). Real stalls still escalate after LONG_WAIT.
+        if self.client.waiting(Request::is_library_query).is_some()
+            && self.client.waiting(|r| r.is_library_query() || (r.waited_on() && !r.expected())).is_some_and(|out| out >= self.wait.no_answer())
+        {
+            return Some(("Loading library…".into(), "Loading the library".into()));
+        }
+        None
     }
 
     /// The banner: the connection lost, a wait far past its usual, a request no answer comes to, or a plugin that failed.

@@ -1463,6 +1463,9 @@ unsafe fn shown<P: Plugin, R>(p: *const clap_plugin, fallback: R, f: impl FnOnce
     let Some(gui) = slot.as_mut() else { return fallback };
     catch_unwind(AssertUnwindSafe(|| f(gui))).unwrap_or_else(|_| {
         let _ = catch_unwind(AssertUnwindSafe(|| drop(slot.take())));
+        if s.edits.end_gestures() {
+            s.host.request_flush();
+        }
         fallback
     })
 }
@@ -1509,9 +1512,12 @@ unsafe extern "C" fn gui_destroy<P: Plugin>(p: *const clap_plugin) {
     let s = unsafe { Instance::<P>::of(p) };
     let editor = s.gui.try_lock().ok().and_then(|mut slot| slot.take());
     let _ = catch_unwind(AssertUnwindSafe(|| drop(editor))); // its windows and processes close here
+    if s.edits.end_gestures() {
+        s.host.request_flush();
+    }
 }
 unsafe extern "C" fn gui_set_scale<P: Plugin>(p: *const clap_plugin, scale: f64) -> bool {
-    let fine = scale.is_finite() && (0.25..=16.0).contains(&scale);
+    let fine = scale.is_finite() && (0.25..=8.0).contains(&scale);
     // SAFETY: as shown.
     fine && unsafe { shown::<P, _>(p, false, |g| g.editor.set_scale(scale)) }
 }
@@ -1649,8 +1655,17 @@ unsafe extern "C" fn gui_show<P: Plugin>(p: *const clap_plugin) -> bool {
     unsafe { shown::<P, _>(p, false, |g| (g.floating || g.attached) && g.editor.show(true)) }
 }
 unsafe extern "C" fn gui_hide<P: Plugin>(p: *const clap_plugin) -> bool {
+    if p.is_null() {
+        return false;
+    }
     // SAFETY: as shown.
-    unsafe { shown::<P, _>(p, false, |g| g.editor.show(false)) }
+    let hid = unsafe { shown::<P, _>(p, false, |g| g.editor.show(false)) };
+    // SAFETY: as init.
+    let s = unsafe { Instance::<P>::of(p) };
+    if s.edits.end_gestures() {
+        s.host.request_flush();
+    }
+    hid
 }
 
 unsafe extern "C" fn sounds_capacity<P: Plugin>(p: *const clap_plugin) -> u32 {

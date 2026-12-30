@@ -191,6 +191,28 @@ fn events_reach_the_screens() {
     r.close();
 }
 
+/// A key accepted on Down always delivers its Up to Slint even if `typing` flips false while it is held, while unheld
+/// DAW keys still pass through.
+#[test]
+fn held_key_release_reaches_ui_after_typing_ends() {
+    let shared = Shared::default();
+    let (ui, rx) = channel::<Task>();
+    shared.typing.store(true, Relaxed);
+    assert!(key(&shared, &ui, "a".into(), Stroke::Down));
+    assert!(rx.try_recv().is_ok());
+
+    shared.typing.store(false, Relaxed);
+    assert!(key(&shared, &ui, "a".into(), Stroke::Again), "repeat of a held key stays with the UI");
+    assert!(rx.try_recv().is_ok());
+    assert!(key(&shared, &ui, "a".into(), Stroke::Up), "release of a held key reaches Slint");
+    assert!(rx.try_recv().is_ok());
+
+    assert!(!key(&shared, &ui, "a".into(), Stroke::Up), "a second release is no longer held");
+    assert!(rx.try_recv().is_err());
+    assert!(!key(&shared, &ui, " ".into(), Stroke::Up), "an unheld DAW key passes through");
+    assert!(rx.try_recv().is_err());
+}
+
 /// The first screen shows before the engine is found: what it lists is asked for once it is.
 #[test]
 fn the_library_is_asked_for_though_the_engine_comes_late() {

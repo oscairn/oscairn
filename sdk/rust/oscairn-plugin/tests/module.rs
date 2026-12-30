@@ -189,6 +189,7 @@ fn edits_and_life(folder: &Path) {
     for line in ["value 1 0", "value 2 0", "text 1 -6.00 dB", "value 1 -6"] {
         assert!(log.iter().any(|l| l == line), "{line} in {log:?}");
     }
+    assert_eq!(log.iter().filter(|l| *l == "value 1 -6").count(), 1, "set must not echo a duplicate value: {log:?}");
     // The host automates: the module hears it.
     run.h.process(&mut [], &mut [vec![0.0; 64], vec![0.0; 64]], &[In::Param { time: 0, id: 1, value: 6.5 }]);
     wait("the host's value", || log_of(&run.log).iter().any(|l| l == "value 1 6.5"));

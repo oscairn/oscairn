@@ -7,8 +7,8 @@
 #![allow(clippy::undocumented_unsafe_blocks)]
 use oscairn_plugin::clap_sys::ext::gui::*;
 use oscairn_plugin::clap_sys::plugin::clap_plugin;
-use oscairn_plugin::gui::{Editor, Gui, Hints, Parent, MAX_SIDE};
-use oscairn_plugin::testing::Harness;
+use oscairn_plugin::gui::{Controls, Editor, Gui, Hints, Parent, MAX_SIDE};
+use oscairn_plugin::testing::{Harness, Sent};
 use oscairn_plugin::*;
 use std::ffi::{c_void, CStr};
 use std::ptr::{null, null_mut};
@@ -22,6 +22,8 @@ static PANIC: AtomicBool = AtomicBool::new(false);
 
 /// What the editors were asked, in order.
 static CALLS: Mutex<Vec<String>> = Mutex::new(Vec::new());
+/// The last editor's controls, for gesture tests.
+static LAST_CONTROLS: Mutex<Option<Controls>> = Mutex::new(None);
 fn log(call: String) {
     if PANIC.swap(false, SeqCst) {
         panic!("an editor's bug");
@@ -72,8 +74,9 @@ impl Drop for Recorder {
 
 struct Side;
 impl MainThread for Side {
-    fn editor(&self, floating: bool, _: oscairn_plugin::gui::Controls) -> Option<Box<dyn Editor>> {
+    fn editor(&self, floating: bool, controls: Controls) -> Option<Box<dyn Editor>> {
         MADE.fetch_add(1, SeqCst);
+        *LAST_CONTROLS.lock().unwrap() = Some(controls);
         // A floating editor reports a size out of bounds, as a buggy one might.
         Some(Box::new(Recorder { size: if floating { (0, u32::MAX) } else { (800, 600) }, floating }))
     }
@@ -84,6 +87,7 @@ macro_rules! plugin {
         struct $name;
         impl Plugin for $name {
             const DESCRIPTOR: Descriptor = Descriptor { id: $id, name: $id, ..Descriptor::DEFAULT };
+            const PARAMS: &'static [Param] = &[Param::new(1, "Gain", 0.0, 1.0, 0.5)];
             const GUI: Gui = $gui;
             fn new(_: Host) -> Self {
                 $name
@@ -187,7 +191,7 @@ fn embedded_life() {
     assert!(!unsafe { g.set_size.unwrap()(p, 1000, 1000) }, "a size adjust_size would change");
     assert!(unsafe { g.set_size.unwrap()(p, 1000, 750) });
     assert_eq!(size(&g, p), Some((1000, 750)));
-    assert!(!unsafe { g.set_scale.unwrap()(p, f64::NAN) } && !unsafe { g.set_scale.unwrap()(p, 0.0) } && !unsafe { g.set_scale.unwrap()(p, 1e9) });
+    assert!(!unsafe { g.set_scale.unwrap()(p, f64::NAN) } && !unsafe { g.set_scale.unwrap()(p, 0.0) } && !unsafe { g.set_scale.unwrap()(p, 8.5) } && !unsafe { g.set_scale.unwrap()(p, 1e9) });
     assert!(unsafe { g.set_scale.unwrap()(p, 2.0) });
 
     // Not shown before it has a window; then only this system's window, not null, and once.
@@ -276,6 +280,44 @@ fn wayland_alone_floats() {
     assert_eq!(preferred(&g, p), None, "no display at all");
 }
 
+/// Leaked gestures left open by an editor are ended when the host hides, destroys, or trips a panic in the editor.
+fn leaked_gestures_end_on_hide_destroy_and_panic() {
+    let mut h = Harness::new(&clap_entry, c"test.floating", 48000.0, 64).unwrap();
+    let g = gui(&h);
+    let gp = |h: &Harness, f: Option<unsafe extern "C" fn(*const clap_plugin) -> bool>| unsafe { f.unwrap()(h.plugin()) };
+    let drain = |h: &mut Harness| -> Vec<Sent> {
+        h.process(&mut [], &mut [vec![0.0; 64], vec![0.0; 64]], &[]);
+        h.sent().to_vec()
+    };
+
+    // Hide ends a leaked gesture.
+    assert!(unsafe { g.create.unwrap()(h.plugin(), null(), true) });
+    assert!(gp(&h, g.show));
+    let controls = LAST_CONTROLS.lock().unwrap().clone().unwrap();
+    assert!(controls.gesture(1, true));
+    assert!(drain(&mut h).contains(&Sent::Gesture { time: 0, id: 1, begin: true }));
+    assert!(gp(&h, g.hide));
+    assert!(drain(&mut h).contains(&Sent::Gesture { time: 0, id: 1, begin: false }), "hide must end leaked gesture");
+
+    // Destroy ends a leaked gesture.
+    assert!(gp(&h, g.show));
+    assert!(controls.gesture(1, true));
+    assert!(drain(&mut h).contains(&Sent::Gesture { time: 0, id: 1, begin: true }));
+    unsafe { g.destroy.unwrap()(h.plugin()) };
+    assert!(drain(&mut h).contains(&Sent::Gesture { time: 0, id: 1, begin: false }), "destroy must end leaked gesture");
+
+    // Panic in an editor callback ends a leaked gesture.
+    assert!(unsafe { g.create.unwrap()(h.plugin(), null(), true) });
+    assert!(gp(&h, g.show));
+    let controls = LAST_CONTROLS.lock().unwrap().clone().unwrap();
+    assert!(controls.gesture(1, true));
+    assert!(drain(&mut h).contains(&Sent::Gesture { time: 0, id: 1, begin: true }));
+    PANIC.store(true, SeqCst);
+    assert!(!gp(&h, g.show));
+    assert!(drain(&mut h).contains(&Sent::Gesture { time: 0, id: 1, begin: false }), "panic must end leaked gesture");
+    let _ = calls();
+}
+
 /// One test: the Linux cases change the environment the plugin reads, which no other thread may read meanwhile.
 #[test]
 fn gui_lifecycle_and_hostile_host() {
@@ -284,6 +326,7 @@ fn gui_lifecycle_and_hostile_host() {
     embedded_life();
     floating_life();
     offered_only_with_a_gui();
+    leaked_gestures_end_on_hide_destroy_and_panic();
     #[cfg(not(any(target_os = "macos", target_os = "windows")))]
     wayland_alone_floats();
     let made = MADE.load(SeqCst);

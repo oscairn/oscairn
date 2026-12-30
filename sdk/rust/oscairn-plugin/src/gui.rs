@@ -575,12 +575,12 @@ impl Module {
     }
 
     fn stop(&mut self) {
-        self.controls.edits.closed.store(false, Relaxed);
         if let Some(r) = self.running.take() {
             r.stop.store(true, Relaxed);
             end(&r.child);
             let _ = r.serve.join();
         }
+        self.controls.edits.closed.store(false, Relaxed);
         self.controls.end_gestures();
     }
 }
@@ -718,9 +718,13 @@ fn serve(controls: &Controls, from: &Receiver<From>, to: &SyncSender<String>, st
         match from.recv_timeout(MODULE_POLL) {
             Ok(From::Out(line)) => {
                 answer.clear();
-                respond(controls, &line, &mut answer);
-                if !answer.is_empty() {
-                    let _ = to.try_send(std::mem::take(&mut answer));
+                let updated = respond(controls, &line, &mut answer);
+                if !answer.is_empty() && to.try_send(std::mem::take(&mut answer)).is_ok() {
+                    if let Some((i, bits)) = updated {
+                        if let Some(slot) = seen.get_mut(i) {
+                            *slot = Some(bits);
+                        }
+                    }
                 }
             }
             Ok(From::Err(line)) => controls.host.log(clap_sys::ext::log::CLAP_LOG_INFO, &line),
@@ -748,7 +752,8 @@ fn one_line(text: &str, max: usize) -> String {
 }
 
 /// Writes the answer to the module's `line` to `out` (nothing for a line that is not a request).
-pub(crate) fn respond(controls: &Controls, line: &str, out: &mut String) {
+/// Returns `(index, bits)` when a `"set"` already emitted the parameter's latest value, so the caller can mark it seen.
+pub(crate) fn respond(controls: &Controls, line: &str, out: &mut String) -> Option<(usize, u64)> {
     let mut words = line.split_ascii_whitespace();
     let id = |w: Option<&str>| w.and_then(|w| w.parse::<u32>().ok()).filter(|id| controls.params.index(*id).is_some());
     let number = |w: Option<&str>| w.and_then(|w| w.parse::<f64>().ok()).filter(|v| v.is_finite());
@@ -764,7 +769,9 @@ pub(crate) fn respond(controls: &Controls, line: &str, out: &mut String) {
         Some("set") => {
             if let (Some(id), Some(v)) = (id(words.next()), number(words.next())) {
                 controls.edit(id, v);
-                value(out, id);
+                let now = controls.params.get(id);
+                *out += &format!("value {id} {now}\n");
+                return controls.params.index(id).map(|i| (i, now.to_bits()));
             }
         }
         Some("gesture") => {
@@ -805,6 +812,7 @@ pub(crate) fn respond(controls: &Controls, line: &str, out: &mut String) {
         }
         _ => {}
     }
+    None
 }
 
 #[cfg(test)]

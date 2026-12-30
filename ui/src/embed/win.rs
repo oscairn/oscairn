@@ -8,7 +8,7 @@ use std::ffi::c_void;
 use std::sync::mpsc::Sender;
 use std::sync::{Arc, OnceLock};
 use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
-use windows_sys::Win32::Graphics::Gdi::{BeginPaint, EndPaint, InvalidateRect, ScreenToClient, SetDIBitsToDevice, BITMAPINFO, BITMAPINFOHEADER, BI_RGB, DIB_RGB_COLORS, PAINTSTRUCT};
+use windows_sys::Win32::Graphics::Gdi::{BeginPaint, EndPaint, InvalidateRect, PatBlt, ScreenToClient, SetDIBitsToDevice, BITMAPINFO, BITMAPINFOHEADER, BI_RGB, BLACKNESS, DIB_RGB_COLORS, PAINTSTRUCT};
 use windows_sys::Win32::System::LibraryLoader::{GetModuleHandleExW, GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS, GET_MODULE_HANDLE_EX_FLAG_PIN};
 use windows_sys::Win32::UI::HiDpi::GetDpiForSystem;
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::*;
@@ -23,6 +23,8 @@ struct State {
     ui: Sender<Task>,
     /// The leave of the pointer is asked for.
     inside: Cell<bool>,
+    /// Capture is held by our own button press (cleared before we call ReleaseCapture).
+    captured: Cell<bool>,
     /// The character each key held gave, by scan code: a key's release has none.
     held: RefCell<[Option<char>; 256]>,
 }
@@ -76,7 +78,13 @@ fn special(key: usize) -> Option<Key> {
         VK_ESCAPE => Key::Escape,
         VK_BACK => Key::Backspace,
         VK_DELETE => Key::Delete,
-        VK_TAB => Key::Tab,
+        VK_TAB => {
+            if held(VK_SHIFT) {
+                Key::Backtab
+            } else {
+                Key::Tab
+            }
+        }
         _ => return None,
     })
 }
@@ -96,15 +104,28 @@ fn paint(window: HWND, s: &State) {
         let cut = |n: i32| n.max(0) as u32;
         let frame = s.shared.frame();
         let ((x, y, w, h), _) = frame.rows((cut(left), cut(top), cut(right - left), cut(bottom - top)));
-        if let Some(bits) = frame.pixels.get(y as usize * frame.width as usize..).filter(|_| !to.is_null() && w > 0 && h > 0) {
-            let mut info: BITMAPINFO = std::mem::zeroed();
-            info.bmiHeader.biSize = std::mem::size_of::<BITMAPINFOHEADER>() as u32;
-            info.bmiHeader.biWidth = frame.width as i32;
-            info.bmiHeader.biHeight = -(h as i32); // from the top
-            info.bmiHeader.biPlanes = 1;
-            info.bmiHeader.biBitCount = 32;
-            info.bmiHeader.biCompression = BI_RGB;
-            SetDIBitsToDevice(to, x as i32, y as i32, w, h, x as i32, 0, 0, h, bits.as_ptr().cast(), &info, DIB_RGB_COLORS);
+        if !to.is_null() {
+            if let Some(bits) = frame.pixels.get(y as usize * frame.width as usize..).filter(|_| w > 0 && h > 0) {
+                let mut info: BITMAPINFO = std::mem::zeroed();
+                info.bmiHeader.biSize = std::mem::size_of::<BITMAPINFOHEADER>() as u32;
+                info.bmiHeader.biWidth = frame.width as i32;
+                info.bmiHeader.biHeight = -(h as i32); // from the top
+                info.bmiHeader.biPlanes = 1;
+                info.bmiHeader.biBitCount = 32;
+                info.bmiHeader.biCompression = BI_RGB;
+                SetDIBitsToDevice(to, x as i32, y as i32, w, h, x as i32, 0, 0, h, bits.as_ptr().cast(), &info, DIB_RGB_COLORS);
+                // Fill any uncovered strips to the right or bottom of the frame (e.g. during a resize).
+                let fw = (x + w) as i32;
+                let fh = (y + h) as i32;
+                if right > fw {
+                    PatBlt(to, fw, top, right - fw, bottom - top, BLACKNESS);
+                }
+                if bottom > fh {
+                    PatBlt(to, left, fh, fw.min(right) - left, bottom - fh, BLACKNESS);
+                }
+            } else if right > left && bottom > top {
+                PatBlt(to, left, top, right - left, bottom - top, BLACKNESS);
+            }
         }
         drop(frame);
         EndPaint(window, &paint);
@@ -119,7 +140,9 @@ fn typed(s: &State, message: u32, w: WPARAM, l: LPARAM) -> bool {
         WM_CHAR => {
             // Control's characters are the keys below, or the DAW's shortcuts.
             // shortcut: a character past U+FFFF comes in halves and is dropped, take both if a name needs one.
-            let Some(c) = char::from_u32(w as u32).filter(|c| !c.is_control()) else { return special(w).is_some() };
+            let Some(c) = char::from_u32(w as u32).filter(|c| !c.is_control()) else {
+                return !held(VK_CONTROL) && special(w).is_some();
+            };
             if let Some(held) = s.held.borrow_mut().get_mut(scan) {
                 *held = Some(c);
             }
@@ -127,11 +150,14 @@ fn typed(s: &State, message: u32, w: WPARAM, l: LPARAM) -> bool {
         }
         WM_KEYDOWN => {
             let Some(k) = special(w).filter(|_| !held(VK_CONTROL)) else { return false };
+            if let Some(slot) = s.held.borrow_mut().get_mut(scan) {
+                *slot = Some(char::from(k));
+            }
             key(&s.shared, &s.ui, char::from(k).into(), if again { Stroke::Again } else { Stroke::Down })
         }
         _ => {
             let character = s.held.borrow_mut().get_mut(scan).and_then(Option::take);
-            let Some(c) = special(w).map(char::from).or(character) else { return false };
+            let Some(c) = character.or_else(|| special(w).map(char::from)) else { return false };
             key(&s.shared, &s.ui, c.into(), Stroke::Up)
         }
     }
@@ -162,6 +188,7 @@ unsafe extern "system" fn procedure(window: HWND, message: u32, w: WPARAM, l: LP
                 at(Pointer::Exit);
             }
             WM_LBUTTONDOWN | WM_RBUTTONDOWN => {
+                s.captured.set(true);
                 SetFocus(window);
                 SetCapture(window); // a drag goes on outside the window
                 at(Pointer::Down(if message == WM_LBUTTONDOWN { PointerEventButton::Left } else { PointerEventButton::Right }));
@@ -170,7 +197,14 @@ unsafe extern "system" fn procedure(window: HWND, message: u32, w: WPARAM, l: LP
                 at(Pointer::Up(if message == WM_LBUTTONUP { PointerEventButton::Left } else { PointerEventButton::Right }));
                 if w & 3 == 0 {
                     // neither button is down (MK_LBUTTON, MK_RBUTTON)
+                    s.captured.set(false);
                     ReleaseCapture();
+                }
+            }
+            WM_CAPTURECHANGED => {
+                if s.captured.replace(false) {
+                    s.inside.set(false);
+                    at(Pointer::Exit);
                 }
             }
             WM_MOUSEWHEEL | WM_MOUSEHWHEEL => {
@@ -208,7 +242,7 @@ impl View {
             return Err(format!("the editor's window could not be made: {}", std::io::Error::last_os_error()));
         }
         tell_size(&ui, width, height, scale);
-        let state = Box::into_raw(Box::new(State { shared, ui, inside: Cell::new(false), held: RefCell::new([None; 256]) }));
+        let state = Box::into_raw(Box::new(State { shared, ui, inside: Cell::new(false), captured: Cell::new(false), held: RefCell::new([None; 256]) }));
         SetWindowLongPtrW(window, GWLP_USERDATA, state as isize);
         Ok(View { window, state })
     }

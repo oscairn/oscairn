@@ -89,6 +89,8 @@ struct Shared {
     visible: AtomicBool,
     /// The UI takes text now: a name or a search is typed, or the keys play.
     typing: AtomicBool,
+    /// Keys accepted on Down that have not yet been released, so Up always reaches Slint even if `typing` turns false.
+    held_keys: Mutex<Vec<String>>,
 }
 impl Shared {
     fn frame(&self) -> MutexGuard<'_, Frame> {
@@ -136,10 +138,31 @@ enum Stroke {
     Up,
 }
 /// A key by Slint's text for it, where the UI takes it; false for one that is the DAW's: the space bar that starts it, its
-/// own shortcuts. The keys that move through lists are the UI's, and all of them while text is typed.
+/// own shortcuts. The keys that move through lists are the UI's, and all of them while text is typed. A key accepted on
+/// Down is always accepted on Up so Slint never keeps a key or note stuck if `typing` turns false while it is held.
 fn key(shared: &Shared, ui: &Sender<Task>, text: String, stroke: Stroke) -> bool {
+    if text.is_empty() {
+        return false;
+    }
     let is = |k: Key| text == String::from(char::from(k));
-    let ours = !text.is_empty() && (shared.typing.load(Relaxed) || crate::nav::from_key(&text).is_some() || is(Key::Tab) || is(Key::Backtab));
+    let mut held = shared.held_keys.lock().unwrap_or_else(PoisonError::into_inner);
+    let was_held = match stroke {
+        Stroke::Down => false,
+        Stroke::Again => held.iter().any(|k| k == &text),
+        Stroke::Up => {
+            if let Some(i) = held.iter().position(|k| k == &text) {
+                held.swap_remove(i);
+                true
+            } else {
+                false
+            }
+        }
+    };
+    let ours = was_held || shared.typing.load(Relaxed) || crate::nav::from_key(&text).is_some() || is(Key::Tab) || is(Key::Backtab);
+    if ours && matches!(stroke, Stroke::Down) && held.len() < 64 && !held.iter().any(|k| k == &text) {
+        held.push(text.clone());
+    }
+    drop(held);
     if ours {
         let _ = ui.send(Box::new(move |i| {
             let text = text.into();
@@ -233,13 +256,14 @@ impl Editor {
             return false;
         }
         let by = scale / self.scale;
-        self.scale = scale;
         let (w, h) = self.size;
-        if self.view.is_none() {
-            self.resize((f64::from(w) * by).round() as u32, (f64::from(h) * by).round() as u32);
+        let (w, h) = if self.view.is_none() {
+            (((f64::from(w) * by).round() as u32).clamp(1, MOST), ((f64::from(h) * by).round() as u32).clamp(1, MOST))
         } else {
-            self.resize(w, h);
-        }
+            (w, h)
+        };
+        self.scale = scale;
+        self.resize(w, h);
         true
     }
 
@@ -435,7 +459,8 @@ fn run(tasks: &Receiver<Task>, to_ui: Sender<Task>, shared: &Shared, socket: Pat
     while !inside.stopping {
         let due = last.map_or(Duration::ZERO, |l| FRAME.saturating_sub(l.elapsed()));
         let timer = slint::platform::duration_until_next_timer_update().unwrap_or(Duration::from_secs(3600));
-        let next = if waiting || ui.window().has_active_animations() { due } else { timer };
+        let visible = shared.visible.load(Relaxed);
+        let next = if waiting || (visible && ui.window().has_active_animations()) { due } else { timer };
         match tasks.recv_timeout(next) {
             Ok(task) => {
                 task(&mut inside);

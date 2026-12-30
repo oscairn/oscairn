@@ -70,6 +70,8 @@ pub enum Outcome {
     Keys(String),
     /// The Controls page (a control's pill was chosen).
     Controls,
+    /// Open the universal plugin picker (#1010) to add a plugin outside the parts.
+    AddPlugin,
 }
 
 /// What a button, toggle or slider of the panel does.
@@ -135,7 +137,6 @@ pub enum Stop {
 #[derive(Clone, Debug, PartialEq)]
 enum Choice {
     Connect(u64, u64, bool),
-    Plugin(usize),
     LaneControl(u64, u64, u64),
     LaneParam(u64, u64, u64, u64),
 }
@@ -1158,19 +1159,12 @@ impl Screen {
         Some((if notes { "Connect notes to" } else { "Connect audio to" }.into(), items))
     }
 
-    /// The plugins there are to add outside the parts (`addLooseMenu`).
-    fn plugin_menu(&mut self) -> Option<(String, Vec<Item>)> {
-        self.choices.clear();
-        let mut items = vec![];
-        if self.plugins.is_empty() {
-            items.push(Item::choice(if self.scanning { "Finding plugins..." } else { "No plugins found" }, 0).off());
-        }
-        // Split and Join belong to splits: they are not plugins of their own.
-        for (i, p) in self.plugins.iter().enumerate().filter(|(_, p)| p.id != "org.oscairn.split" && p.id != "org.oscairn.join") {
-            self.choices.push(Choice::Plugin(i));
-            items.push(Item::choice(p.name.clone(), self.choices.len() - 1));
-        }
-        Some(("Add a plugin outside the parts".into(), items))
+    /// Adds a plugin outside the parts, named uniquely, via `graph.add` (committed when the engine replies).
+    pub fn add_plugin(&mut self, p: &Plugin) {
+        let names: Vec<&str> = self.g.nodes.iter().map(|n| n.name.as_str()).collect();
+        let name = (1..).map(|n| if n > 1 { format!("{} {n}", p.name) } else { p.name.clone() }).find(|n| !names.contains(&n.as_str())).unwrap_or_default();
+        self.said.clear();
+        self.out.push((Request::Add, "graph.add", json!({"name": name, "path": p.path, "pluginId": p.id})));
     }
 
     /// A lane of the chosen plugin to a control (one already there, or a new one) or to another plugin's
@@ -1234,14 +1228,6 @@ impl Screen {
         let Some(choice) = self.choices.get(id).cloned() else { return };
         match choice {
             Choice::Connect(from, to, notes) => self.edit("graph.connect", json!({"kind": if notes { "notes" } else { "audio" }, "from": from, "to": to})),
-            Choice::Plugin(i) => {
-                if let Some(p) = self.plugins.get(i).cloned() {
-                    let names: Vec<&str> = self.g.nodes.iter().map(|n| n.name.as_str()).collect();
-                    let name = (1..).map(|n| if n > 1 { format!("{} {n}", p.name) } else { p.name.clone() }).find(|n| !names.contains(&n.as_str())).unwrap_or_default();
-                    self.said.clear();
-                    self.out.push((Request::Add, "graph.add", json!({"name": name, "path": p.path, "pluginId": p.id})));
-                }
-            }
             Choice::LaneControl(node, lane, control) => {
                 if control != 0 {
                     self.lane_source(node, lane, control);
@@ -1449,9 +1435,9 @@ impl Screen {
         self.dirty = true;
     }
 
-    fn press_tool(&mut self, t: usize) {
+    fn press_tool(&mut self, t: usize) -> Outcome {
         match t {
-            0 => self.ready_menu = self.plugin_menu(),
+            0 => return Outcome::AddPlugin,
             1 => {
                 self.collapsed = !self.collapsed;
                 self.expanded.clear();
@@ -1463,6 +1449,7 @@ impl Screen {
                 self.peaks.clear();
             }
         }
+        Outcome::Stay
     }
 
     /// What a press on `stop` does.
@@ -1715,10 +1702,11 @@ impl Screen {
         self.show();
     }
 
-    pub fn tap_tool(&mut self, i: i32) {
+    pub fn tap_tool(&mut self, i: i32) -> Outcome {
         self.touched();
-        self.press_tool(i.max(0) as usize);
+        let outcome = self.press_tool(i.max(0) as usize);
         self.show();
+        outcome
     }
 
     fn panel_row_of(&self, row: i32) -> usize {

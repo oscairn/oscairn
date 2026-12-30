@@ -110,7 +110,7 @@ impl App {
     fn edit_add_menu(&mut self) {
         self.start_scan();
         self.edit_shown();
-        let (items, adds) = self.edit.add_menu(&self.last_graph, self.chain.found(), &self.recent_plugins);
+        let (items, adds) = self.edit.add_menu(&self.last_graph);
         self.open_menu(self.screen, "Add", items);
         self.edit_adds = adds;
     }
@@ -128,17 +128,11 @@ impl App {
         let Some(add) = std::mem::take(&mut self.edit_adds).into_iter().nth(id) else { return };
         let part = self.edit.part;
         match add {
-            crate::edit::Add::Plugin { node, after, plugin } => {
-                self.recent_plugins.retain(|r| *r != plugin.id);
-                self.recent_plugins.insert(0, plugin.id.clone());
-                self.edit_adding = true;
-                self.on_chain(|c| c.insert(part, node, after, &plugin));
+            crate::edit::Add::PickPlugin { node, after, kind, title } => {
+                self.open_plugin_picker(Screen::Params, super::library_glue::PluginPickTarget::EditPlugin { part, node, after }, title, kind);
             }
-            crate::edit::Add::Zone { from, plugin } => {
-                self.recent_plugins.retain(|r| *r != plugin.id);
-                self.recent_plugins.insert(0, plugin.id.clone());
-                self.edit_adding = true;
-                self.on_chain(|c| c.add_zone(part, from, &plugin));
+            crate::edit::Add::PickZone { from, title } => {
+                self.open_plugin_picker(Screen::Params, super::library_glue::PluginPickTarget::EditZone { part, from }, title, library::PluginKind::Instrument);
             }
             crate::edit::Add::Send(bus) => {
                 let name = self.last_graph["parts"].as_array().into_iter().flatten().find(|p| p["id"].as_u64() == Some(bus)).and_then(|p| p["name"].as_str()).unwrap_or("a bus");

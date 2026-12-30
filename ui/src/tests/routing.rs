@@ -480,26 +480,116 @@ fn a_plugin_is_turned_off_removed_or_opened_in_its_part() {
     r.tap_tool(1); // as it was
 }
 
-// + Plugin lists the plugins the scanner found (not Split and Join), "Finding plugins..." while it looks, and adds
-// the choice as a node named uniquely outside the parts (committed when the engine says it made it).
+// + Plugin asks the shell to open the universal plugin picker (#1010); add_plugin adds the chosen plugin as a node
+// named uniquely outside the parts (committed when the engine says it made it).
 #[test]
 fn a_plugin_is_added_outside_the_parts() {
     let mut s = Screen::sized(1280, 720);
     let mut r = routing_screen(&mut s, &graph());
-    r.tap_tool(0);
-    let m = menu_of(&mut r, &s);
-    assert_eq!(m.labels().iter().map(|l| l.0.as_str()).collect::<Vec<_>>(), ["Finding plugins..."]);
-    let plugin = |name: &str, id: &str| Plugin { path: format!("/p/{name}.clap"), id: id.into(), name: name.into(), vendor: "Oscairn".into(), features: vec![] };
-    r.plugins(vec![plugin("Reverb", "fx.reverb"), plugin("Hall", "fx.hall"), plugin("Split", "org.oscairn.split")]);
-    r.tap_tool(0);
-    let mut m = menu_of(&mut r, &s);
-    assert_eq!(m.labels().iter().map(|l| l.0.as_str()).collect::<Vec<_>>(), ["Hall", "Reverb"], "sorted, without Split and Join");
-    choose(&mut m, &mut r, &["Hall"]);
+    assert_eq!(r.tap_tool(0), Outcome::AddPlugin, "+ Plugin opens the universal plugin picker");
+    let hall = Plugin { path: "/p/Hall.clap".into(), id: "fx.hall".into(), name: "Hall".into(), vendor: "Oscairn".into(), features: vec!["audio-effect".into()] };
+    r.add_plugin(&hall);
     let sent = std::mem::take(&mut r.out);
     assert_eq!((sent[0].1, sent[0].2.clone()), ("graph.add", json!({"name": "Hall 2", "path": "/p/Hall.clap", "pluginId": "fx.hall"})), "Hall is taken: Hall 2");
     assert!(!r.reply(Request::Add, Ok(json!({"node": 12}))));
     assert_eq!(std::mem::take(&mut r.out).iter().map(|o| o.1).collect::<Vec<_>>(), ["graph.commit"]);
     assert!(r.reply(Request::Add, Err(crate::client::Error { code: -32000, message: "no".into(), data: Default::default() })));
+}
+
+// On the shell, Routing's "+ Plugin" opens the universal searchable plugin picker (Screen::Library in pick mode) with
+// all non-Split/Join plugins, Category and Vendor sidebar filters, detail panel, Cancel returning cleanly without
+// changing anything, and selecting a plugin adding it outside the parts via graph.add + graph.commit.
+#[test]
+fn routing_add_plugin_uses_universal_picker() {
+    let g = graph();
+    let mut f = play_on_the_shell("routing-plugin-picker", json!({"id": "p1", "name": "Grand", "unsaved": false}), g.clone());
+    let mut saw = Vec::new();
+    let drain = |f: &mut Fixture, saw: &mut Vec<(String, serde_json::Value)>| {
+        while let Some(r) = f.engine.try_request(std::time::Duration::from_millis(30)) {
+            let method = r["method"].as_str().unwrap_or_default().to_string();
+            saw.push((method.clone(), r["params"].clone()));
+            let result = match method.as_str() {
+                "graph.add" => json!({"node": 99}),
+                "graph.get" => g.clone(),
+                "performance.info" => json!({"id": "p1", "name": "Grand", "unsaved": false}),
+                "edit.history" => json!({"undo": "", "redo": ""}),
+                "session.status" => json!({"midiInputs": [], "failures": []}),
+                "parts.meters" | "wires.meters" => json!({"meters": []}),
+                _ => json!({}),
+            };
+            f.reply(&r, json!({"result": result}));
+        }
+    };
+    drain(&mut f, &mut saw);
+    let ui = f.screen.ui.clone_strong();
+    let plugin = |id: &str, name: &str, vendor: &str, feat: &str| Plugin {
+        path: format!("/p/{name}.clap"),
+        id: id.into(),
+        name: name.into(),
+        vendor: vendor.into(),
+        features: if feat.is_empty() { vec![] } else { vec![feat.into()] },
+    };
+    shell::plugins_found(vec![
+        plugin("org.oscairn.split", "Split", "Oscairn", ""),
+        plugin("org.oscairn.join", "Join", "Oscairn", ""),
+        plugin("org.acme.synth", "Lead", "Acme", "instrument"),
+        plugin("fx.hall", "Hall", "Oscairn", "audio-effect"),
+        plugin("org.oscairn.arp", "Arp", "Oscairn", "note-effect"),
+    ]);
+    // Open Parts -> Routing.
+    ui.global::<crate::Bar>().invoke_action(0); // Parts from Play (or navigate via Home/Parts)
+    drain(&mut f, &mut saw);
+    if ui.get_screen() != 9 {
+        ui.global::<crate::Bar>().invoke_home();
+        ui.global::<crate::HomeState>().invoke_tapped(1); // Parts
+        drain(&mut f, &mut saw);
+    }
+    let routing_btn = ui.global::<crate::Bar>().get_actions().iter().position(|a| a.label == "Routing");
+    if let Some(i) = routing_btn {
+        ui.global::<crate::Bar>().invoke_action(i as i32);
+    } else {
+        ui.global::<PartsState>().invoke_tool(2);
+    }
+    drain(&mut f, &mut saw);
+    assert_eq!(ui.get_screen(), 12, "on Routing");
+    // Press "+ Plugin" on the bar: opens universal plugin picker (Screen::Library = 13).
+    ui.global::<crate::Bar>().invoke_action(0);
+    f.screen.frame();
+    assert_eq!(ui.get_screen(), 13);
+    let rows = |ui: &Shell| ui.global::<crate::PartState>().get_rows().iter().map(|r| r.label.to_string()).collect::<Vec<_>>();
+    assert_eq!(rows(&ui), ["Arp", "Hall", "Lead"], "all non-Split/Join plugins");
+    // Sidebar has Category (All / Instruments / Effects / MIDI Effects) and Vendor.
+    let side: Vec<String> = ui.global::<crate::LibraryState>().get_side_rows().iter().map(|r| r.label.to_string()).collect();
+    assert!(side.iter().any(|s| s == "Category") && side.iter().any(|s| s == "Effects") && side.iter().any(|s| s == "Vendor"), "{side:?}");
+    // Detail panel shows plugin info (name, vendor, category, format/path).
+    let info: Vec<String> = ui.global::<crate::PartState>().get_info().iter().map(|l| l.text.to_string()).collect();
+    assert!(info.iter().any(|l| l.contains("Arp")) && info.iter().any(|l| l.contains("Oscairn")) && info.iter().any(|l| l.contains("CLAP")), "{info:?}");
+    // Escape / Back returns cleanly to Routing without adding anything.
+    saw.clear();
+    shell::act(Action::Cancel(None));
+    assert_eq!(ui.get_screen(), 12);
+    assert!(!saw.iter().any(|(m, _)| m == "graph.add"), "Back changed nothing");
+    // Re-open "+ Plugin", filter to Effects via sidebar (left arrow into sidebar, move to Effects, confirm), then select Hall.
+    ui.global::<crate::Bar>().invoke_action(0);
+    f.screen.frame();
+    assert_eq!(ui.get_screen(), 13);
+    shell::act(Action::Arrow { dx: -1, dy: 0 }); // enter sidebar on Category heading
+    // Move to Effects in sidebar and confirm.
+    for _ in 0..8 {
+        if ui.global::<crate::LibraryState>().get_side_rows().iter().any(|r| r.cursor && r.label == "Effects") {
+            break;
+        }
+        shell::act(Action::Move { pane: None, by: 1 });
+    }
+    shell::act(Action::Confirm(None));
+    f.screen.frame();
+    assert_eq!(rows(&ui), ["Hall"], "Category filter narrowed to Effects");
+    // Tap Hall to add it outside the parts.
+    ui.global::<crate::PartState>().invoke_tapped(0);
+    drain(&mut f, &mut saw);
+    assert_eq!(ui.get_screen(), 12, "returns to Routing");
+    assert!(saw.iter().any(|(m, p)| m == "graph.add" && p["pluginId"] == "fx.hall" && p["name"] == "Hall 2"), "{saw:?}");
+    assert!(saw.iter().any(|(m, _)| m == "graph.commit"), "{saw:?}");
 }
 
 // Parts collapsed is kept beside the theme choice as the JUCE app keeps it; expanded, each part is a frame holding

@@ -28,6 +28,9 @@ pub(super) enum Side {
     PkgTag(usize),
     /// The Settings app's Package repositories page, adding one (true) or as it is.
     Repos(bool),
+    /// Universal plugin picker (#1010): category filter (when picking All plugins) and vendor filter.
+    PluginCategory(PluginKind),
+    PluginVendor(usize),
 }
 
 impl Side {
@@ -84,6 +87,9 @@ impl Screen {
         if let Mode::Catalog(c) = &self.mode {
             return self.catalog_side(c, head);
         }
+        if let Some(pp) = &self.plugin_pick {
+            return self.plugin_pick_side(pp, head);
+        }
         // A line: `count` is what the list shows, `bubble` the count shown after a bubble's name. `value` keeps the check
         // the list draws on a chosen line; `bubble` is a library's items (with the check when it is chosen), empty for the
         // Favorites, Recent and the tags, whose bubbles show no count.
@@ -119,6 +125,37 @@ impl Screen {
             out.push(head(2, "Templates"));
             if !self.folded[2] {
                 out.extend(templates.into_iter().map(tag_line));
+            }
+        }
+        out
+    }
+
+    /// The universal plugin picker's sidebar (#1010): Category (All / Instruments / Effects / MIDI Effects when picking All)
+    /// and Vendor filter, each with its count.
+    fn plugin_pick_side(&self, pp: &PluginPick, head: impl Fn(usize, &str) -> (Side, SettingData)) -> Vec<(Side, SettingData)> {
+        let line = |side: Side, label: String, count: String, on: bool| {
+            let value = if on { format!("✓ {count}").trim_end().to_string() } else { count.clone() };
+            let bubble = if on { format!("✓ {count}").trim_end().to_string() } else { count };
+            (side, SettingData { label: label.into(), value: value.into(), count: bubble.into(), kind: 2, on, fluid: true, ..Default::default() })
+        };
+        let mut out = Vec::new();
+        if pp.kind == PluginKind::All {
+            out.push(head(0, "Category"));
+            if !self.folded[0] {
+                for (cat, n) in pp.category_counts() {
+                    out.push(line(Side::PluginCategory(cat), cat.side_label().into(), n.to_string(), pp.category == cat));
+                }
+            }
+        }
+        out.push(head(1, "Vendor"));
+        if !self.folded[1] {
+            let vendors = pp.vendors();
+            let active = pp.active_kind();
+            let total = pp.plugins.iter().filter(|p| active.matches(p)).count();
+            out.push(line(Side::PluginVendor(0), "All".into(), total.to_string(), pp.vendor.is_empty()));
+            for (i, (vendor, n)) in vendors.into_iter().enumerate() {
+                let on = pp.vendor == vendor;
+                out.push(line(Side::PluginVendor(i + 1), vendor, n.to_string(), on));
             }
         }
         out
@@ -400,6 +437,27 @@ impl Screen {
             }
             Side::Repos(add) => {
                 self.repositories = Some(add);
+                return;
+            }
+            Side::PluginCategory(cat) => {
+                if let Some(pp) = self.plugin_pick.as_mut() {
+                    pp.category = cat;
+                    if !pp.vendor.is_empty() && !pp.vendors().iter().any(|(v, _)| *v == pp.vendor) {
+                        pp.vendor.clear();
+                    }
+                }
+                self.b.reset_cursor();
+                return;
+            }
+            Side::PluginVendor(i) => {
+                if let Some(pp) = self.plugin_pick.as_mut() {
+                    if i == 0 {
+                        pp.vendor.clear();
+                    } else if let Some((vendor, _)) = pp.vendors().get(i - 1).cloned() {
+                        pp.vendor = if pp.vendor == vendor { String::new() } else { vendor };
+                    }
+                }
+                self.b.reset_cursor();
                 return;
             }
         }

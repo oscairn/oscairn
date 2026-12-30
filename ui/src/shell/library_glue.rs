@@ -4,6 +4,17 @@
 
 use super::*;
 
+/// What the universal plugin picker (#1010) will do with the chosen plugin.
+#[derive(Clone, Debug, PartialEq)]
+pub(super) enum PluginPickTarget {
+    /// Routing "+ Plugin": add the chosen plugin outside the parts.
+    Routing,
+    /// Part Edit "+ Add": insert the chosen plugin into `part` after/before `node`.
+    EditPlugin { part: u32, node: u64, after: bool },
+    /// Part Edit "+ Add" -> Zone -> Split/Layer: add a zone with the chosen instrument.
+    EditZone { part: u32, from: Option<i64> },
+}
+
 impl App {
     /// Something for the Library, then what it asks the engine sent, and the menu or question it has ready opened.
     pub(super) fn on_library<R>(&mut self, f: impl FnOnce(&mut library::Screen) -> R) -> R {
@@ -115,6 +126,18 @@ impl App {
         match self.on_library(f) {
             // An item picker closes onto its plugin's page: Back with nothing changed, a choice with one assets.choose.
             library::Outcome::Back if self.library.picking().is_some() => self.go_picker_return(),
+            // Universal plugin picker (#1010): Back returns cleanly without changing anything; a choice runs the target action.
+            library::Outcome::Back if self.library.picking_plugin().is_some() => {
+                let back = self.library_from.unwrap_or(if self.embedded { Screen::Play } else { Screen::Home });
+                self.plugin_pick_for = None;
+                self.go(back);
+            }
+            library::Outcome::PickedPlugin(plugin) => {
+                let target = self.plugin_pick_for.take();
+                let back = self.library_from.unwrap_or(if self.embedded { Screen::Play } else { Screen::Home });
+                self.go(back);
+                self.apply_picked_plugin(target, plugin);
+            }
             // Over the Setlist: back to it, with the Performance chosen for its slot or none.
             library::Outcome::Back if self.library.picking_for_slot() => self.slot_picked(None),
             library::Outcome::Picked(id, _) if self.library.picking_for_slot() => {
@@ -159,6 +182,39 @@ impl App {
     fn slot_picked(&mut self, chosen: Option<(String, String)>) {
         self.go(Screen::Setlist);
         self.on_setlist(|s| s.performance_chosen(chosen));
+    }
+
+    /// Opens `Screen::Library` in universal plugin pick mode (#1010) from `from`, pre-filtered to `kind`.
+    pub(super) fn open_plugin_picker(&mut self, from: Screen, target: PluginPickTarget, title: impl Into<String>, kind: library::PluginKind) {
+        self.start_scan();
+        let (plugins, scanning) = self.chain.found();
+        let pick = library::PluginPick::new(title, kind, plugins.to_vec(), scanning, self.recent_plugins.clone());
+        self.plugin_pick_for = Some(target);
+        self.library.pick_plugin(pick);
+        self.go(Screen::Library);
+        if self.screen == Screen::Library {
+            self.library_from = Some(from);
+        }
+    }
+
+    /// Applies the plugin chosen from the universal plugin picker (#1010) via the caller's existing add path.
+    fn apply_picked_plugin(&mut self, target: Option<PluginPickTarget>, plugin: crate::scan::Plugin) {
+        let Some(target) = target else { return };
+        self.recent_plugins.retain(|r| *r != plugin.id);
+        self.recent_plugins.insert(0, plugin.id.clone());
+        match target {
+            PluginPickTarget::Routing => {
+                self.on_routing(|r| r.add_plugin(&plugin));
+            }
+            PluginPickTarget::EditPlugin { part, node, after } => {
+                self.edit_adding = true;
+                self.on_chain(|c| c.insert(part, node, after, &plugin));
+            }
+            PluginPickTarget::EditZone { part, from } => {
+                self.edit_adding = true;
+                self.on_chain(|c| c.add_zone(part, from, &plugin));
+            }
+        }
     }
 
     /// A question over `screen`, which gets the answer.

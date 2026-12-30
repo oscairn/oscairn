@@ -40,7 +40,7 @@ pub use catalog_flow::{install_ended, install_params, progress_text, trust_param
 #[cfg(test)]
 pub use catalog_flow::AddPartCtx;
 pub use catalog_flow::{AVAILABLE, INSTALLED, UPDATES};
-pub use pick::Pick;
+pub use pick::{Pick, PluginKind, PluginPick};
 pub use install::{describe_signer, fingerprint, Signer, Tap as PreinstallTap};
 pub use item::{count, empty_saying, library_line, wrap, Item, Kind, INFO_WIDTH};
 #[cfg(test)]
@@ -131,6 +131,8 @@ pub enum Outcome {
     Prompt(String, String),
     /// The picker's choice (pick.rs): an item's id and hash, both empty for the built-in.
     Picked(String, String),
+    /// A plugin chosen in the universal plugin picker (pick.rs, #1010).
+    PickedPlugin(crate::scan::Plugin),
     /// The Performance or Sound a block is to be imported from (`source`): its title and folder.
     Source(String, String),
     /// The open Performance is to be loaded again, its missing plugins installed; its screen is the one that asked.
@@ -297,6 +299,8 @@ pub struct Screen {
     answered: u64,
     /// A plugin's item picker is open (pick.rs): the list is its type's.
     pick: Option<Pick>,
+    /// The universal plugin picker is open (pick.rs, #1010): the list is the scanned plugins.
+    plugin_pick: Option<PluginPick>,
     /// Open over the Setlist to choose a Performance for a slot (issue #353): the kind the Library showed before.
     for_slot: Option<Kind>,
     /// The chain's "Import block...": a press on an item names it as the source, and nothing else is done to it (#17).
@@ -426,6 +430,7 @@ impl Screen {
             generation: 0,
             answered: 0,
             pick: None,
+            plugin_pick: None,
             for_slot: None,
             sourcing: false,
             items: vec![],
@@ -505,6 +510,10 @@ impl Screen {
     }
 
     fn query(&mut self) {
+        if self.plugin_pick.is_some() {
+            self.show();
+            return;
+        }
         self.generation = self.generation.wrapping_add(1);
         if self.pick.is_some() {
             // A loading picker never shows stale items, tags or Details from the previous query.
@@ -576,6 +585,26 @@ impl Screen {
     /// Whether the screen is a plugin's item picker.
     pub fn picking(&self) -> Option<&Pick> {
         self.pick.as_ref()
+    }
+
+    /// The Library opened as the universal plugin picker (#1010): local search, sidebar category/vendor filters, recent first.
+    pub fn pick_plugin(&mut self, pick: PluginPick) {
+        self.forget_list();
+        self.plugin_pick = Some(pick);
+        self.b.turns = true;
+    }
+
+    /// Whether the screen is the universal plugin picker.
+    pub fn picking_plugin(&self) -> Option<&PluginPick> {
+        self.plugin_pick.as_ref()
+    }
+
+    /// Updates the universal plugin picker's list when the background plugin scanner finishes.
+    pub fn set_plugins(&mut self, found: &[crate::scan::Plugin]) {
+        if let Some(pp) = self.plugin_pick.as_mut() {
+            pp.set_plugins(found.to_vec());
+            self.show();
+        }
     }
 
     /// The Library opened over the Setlist to choose a Performance for a slot: its list, search, sidebar and Details as they
@@ -656,7 +685,9 @@ impl Screen {
         self.side_focus = false;
         self.side_cursor = Cursor::new(0, 1);
         self.b.reset();
-        self.connected();
+        if self.plugin_pick.is_none() {
+            self.connected();
+        }
     }
 
     /// Connected while it shows: what it lists asked, as nothing `open` asked before was sent.
@@ -694,7 +725,7 @@ impl Screen {
             self.catalog_tab(page);
             return self.show();
         }
-        let Some(kind) = self.kinds().get(page).copied().filter(|_| self.pick.is_none() && self.for_slot.is_none()) else { return self.show() };
+        let Some(kind) = self.kinds().get(page).copied().filter(|_| self.pick.is_none() && self.plugin_pick.is_none() && self.for_slot.is_none()) else { return self.show() };
         self.tab_at = None;
         if kind != self.kind {
             // The tags chosen for another kind are cleared (LibraryPane.cpp `showKind`).
@@ -726,6 +757,7 @@ impl Screen {
     fn tab_names(&self) -> Vec<String> {
         match &self.mode {
             Mode::List if self.pick.is_some() => self.pick.iter().map(|p| p.label.clone()).collect(),
+            Mode::List if self.plugin_pick.is_some() => self.plugin_pick.iter().map(|p| p.label.clone()).collect(),
             Mode::List if self.for_slot.is_some() => vec![self.kind.plural().to_string()],
             Mode::List => self.kinds().iter().map(|k| k.plural().to_string()).collect(),
             Mode::Catalog(c) => c.tab_names(),
@@ -736,7 +768,7 @@ impl Screen {
     fn tab_current(&self) -> usize {
         match &self.mode {
             Mode::Catalog(c) => c.view,
-            _ if self.pick.is_some() || self.for_slot.is_some() => 0,
+            _ if self.pick.is_some() || self.plugin_pick.is_some() || self.for_slot.is_some() => 0,
             _ => self.kinds().iter().position(|k| *k == self.kind).unwrap_or(0),
         }
     }
@@ -745,6 +777,9 @@ impl Screen {
     pub fn path(&self) -> Vec<String> {
         if self.for_slot.is_some() {
             return vec!["Setlist".into(), "Choose a Performance".into()];
+        }
+        if let Some(pp) = &self.plugin_pick {
+            return vec!["Plugins".into(), pp.title.clone()];
         }
         let mut path = vec!["Library".to_string()];
         if let (Some(p), Mode::List) = (&self.pick, &self.mode) {
@@ -783,7 +818,7 @@ impl Screen {
         self.waiting_menu = None;
         self.sourcing = false;
         let for_slot = self.for_slot.take();
-        if self.pick.take().is_some() || for_slot.is_some() {
+        if self.pick.take().is_some() || self.plugin_pick.take().is_some() || for_slot.is_some() {
             self.b.turns = false;
             self.forget_list();
         }
@@ -834,12 +869,18 @@ impl Screen {
     /// The Library's list has had no answer since it was opened: at start it is refused as busy until the last Performance
     /// is open, and it is not empty until an answer says so (#944).
     fn unlisted(&self) -> bool {
-        self.pick.is_none() && self.answered == 0
+        self.pick.is_none() && self.plugin_pick.is_none() && self.answered == 0
     }
 
     /// The number of rows without constructing any of their contents.
     fn row_count(&self) -> usize {
         if self.mode == Mode::List {
+            if let Some(pp) = &self.plugin_pick {
+                if pp.scanning && pp.plugins.is_empty() {
+                    return 1;
+                }
+                return pp.filtered(&self.filters.search).len();
+            }
             if self.pick.is_some() {
                 return 1 + if self.answered != self.generation { 1 } else { self.items.len() };
             }
@@ -859,6 +900,26 @@ impl Screen {
             return self.rows().into_iter().nth(at);
         }
         let row = |label: String, value: String, kind: i32| SettingData { label: label.into(), value: value.into(), kind, ..Default::default() };
+        if let Some(pp) = &self.plugin_pick {
+            if pp.scanning && pp.plugins.is_empty() {
+                return (at == 0).then(|| (Row::Loading, SettingData { busy: true, fluid: true, ..row("Finding plugins…".into(), String::new(), 2) }));
+            }
+            let list = pp.filtered(&self.filters.search);
+            let p = list.get(at)?;
+            let mut parts: Vec<&str> = Vec::new();
+            if pp.recent.iter().any(|r| r == &p.id) {
+                parts.push("Recent");
+            }
+            if pp.kind == PluginKind::All {
+                parts.push(PluginKind::category_of(p).singular());
+            }
+            if !p.vendor.is_empty() {
+                parts.push(&p.vendor);
+            }
+            let fmt = PluginKind::format_of(p);
+            let detail = if fmt.is_empty() { p.id.clone() } else { format!("{fmt}  ·  {}", p.id) };
+            return Some((Row::Item(at), SettingData { fluid: true, detail: detail.into(), ..row(p.name.clone(), parts.join("  ·  "), 2) }));
+        }
         if let Some(p) = &self.pick {
             if at == 0 {
                 let builtin = format!("{}, built in{}", p.none, if p.chosen.is_empty() { ", playing now" } else { "" });
@@ -965,6 +1026,37 @@ impl Screen {
             _ => {}
         }
         let mut lines = Vec::new();
+        if let Some(pp) = &self.plugin_pick {
+            let list = pp.filtered(&self.filters.search);
+            let shown = self.cursor_item().and_then(|i| list.get(i).copied()).or_else(|| list.first().copied());
+            if let Some(p) = shown {
+                let cat = PluginKind::category_of(p);
+                lines.push(head(cat.singular()));
+                lines.push(line(p.name.clone()));
+                if !p.vendor.is_empty() {
+                    lines.push(line(format!("Vendor: {}", p.vendor)));
+                }
+                lines.push(line(format!("Category: {}", cat.singular())));
+                let fmt = PluginKind::format_of(p);
+                if !fmt.is_empty() {
+                    lines.push(line(format!("Format: {fmt}")));
+                }
+                lines.push(line(format!("ID: {}", p.id)));
+                if !p.path.is_empty() {
+                    lines.extend(wrap(&p.path, INFO_WIDTH).into_iter().map(line));
+                }
+            }
+            lines.push(head("Plugins"));
+            if pp.scanning && pp.plugins.is_empty() {
+                lines.push(line("Finding plugins…".into()));
+            } else {
+                lines.push(line(format!("{} of {} plugins", list.len(), pp.total_for_kind())));
+                if list.is_empty() {
+                    lines.push(line("Nothing matches".into()));
+                }
+            }
+            return lines;
+        }
         // The item the cursor is on; with the cursor on the filters row, the one chosen before, else the first: what the panel
         // shows follows the cursor and moving it asks for nothing (looking is not an edit).
         let shown = self.cursor_item().and_then(|i| self.items.get(i)).or_else(|| self.selected.as_ref().and_then(|s| self.items.iter().find(|i| i.id == *s))).or_else(|| self.items.first());
@@ -1090,6 +1182,7 @@ impl Screen {
         let Some(ui) = self.ui.upgrade().filter(|_| self.active) else { return };
         let set = match &self.mode {
             Mode::List if self.pick.is_some() => 3,
+            Mode::List if self.plugin_pick.is_some() => 6,
             Mode::List if self.for_slot.is_some() => 5,
             Mode::List if self.inactive && !self.sourcing => 4,
             Mode::List => 1,
@@ -1145,6 +1238,19 @@ impl Screen {
         if self.unlisted() {
             return "Loading…".into();
         }
+        if let Some(pp) = &self.plugin_pick {
+            if pp.scanning && pp.plugins.is_empty() {
+                return "Finding plugins…".into();
+            }
+            let count = pp.filtered(&self.filters.search).len();
+            return if to >= from {
+                format!("Plugins {from}–{to} of {count}")
+            } else if count == 0 {
+                "No matching plugins".into()
+            } else {
+                String::new()
+            };
+        }
         let loading = self.pick.is_some() && self.answered != self.generation;
         let (noun, count) = if self.pick.is_some() { ("Choices", if loading { 2 } else { self.items.len() + 1 }) } else { (self.kind.plural(), self.items.len()) };
         let text = if to >= from { format!("{noun} {from}–{to} of {count}") } else { String::new() };
@@ -1174,6 +1280,7 @@ impl Screen {
         self.show_side();
         let noun = match self.mode {
             Mode::List if self.pick.is_some() => "Choices",
+            Mode::List if self.plugin_pick.is_some() => "Plugins",
             Mode::List => self.kind.plural(),
             Mode::Edit(_) => "Fields",
             Mode::Files(_) => "Files",
@@ -1317,7 +1424,7 @@ impl Screen {
             return self.catalog_acts();
         }
         // A picker has no actions: nothing is auditioned, edited or installed from it.
-        if self.mode != Mode::List || self.pick.is_some() || self.for_slot.is_some() || self.sourcing {
+        if self.mode != Mode::List || self.pick.is_some() || self.plugin_pick.is_some() || self.for_slot.is_some() || self.sourcing {
             return vec![];
         }
         let target = self.target().is_some() || self.tag_under_cursor().is_some();
@@ -1351,7 +1458,7 @@ impl Screen {
             self.show();
             return Outcome::Stay;
         }
-        let Some(act) = self.acts().get(i).copied().filter(|_| self.pick.is_none() && self.for_slot.is_none() && !self.sourcing) else { return Outcome::Stay };
+        let Some(act) = self.acts().get(i).copied().filter(|_| self.pick.is_none() && self.plugin_pick.is_none() && self.for_slot.is_none() && !self.sourcing) else { return Outcome::Stay };
         match act {
             Act::Audition => self.audition_toggle(),
             Act::Keep => self.stop_audition(true),
@@ -1616,6 +1723,13 @@ impl Screen {
     fn press(&mut self, at: usize) -> Outcome {
         let Some(row) = self.row_kind(at) else { return Outcome::Stay };
         match row {
+            Row::Item(i) if self.plugin_pick.is_some() => {
+                return self
+                    .plugin_pick
+                    .as_ref()
+                    .and_then(|pp| pp.filtered(&self.filters.search).get(i).copied().cloned())
+                    .map_or(Outcome::Stay, Outcome::PickedPlugin);
+            }
             Row::Item(i) if self.pick.is_some() || self.for_slot.is_some() => return self.items.get(i).map_or(Outcome::Stay, |i| Outcome::Picked(i.id.clone(), i.hash.clone())),
             Row::Item(i) if self.sourcing => return self.items.get(i).map_or(Outcome::Stay, |i| Outcome::Source(i.title().to_string(), i.path.clone())),
             Row::Builtin => return Outcome::Picked(String::new(), String::new()),
@@ -1769,6 +1883,9 @@ impl Screen {
             return Outcome::Stay;
         }
         self.asking = Some(Asking::Search);
+        if let Some(pp) = &self.plugin_pick {
+            return Outcome::Prompt(format!("Search {}", pp.label), self.filters.search.clone());
+        }
         let what = self.pick.as_ref().map_or_else(|| self.kind.plural().to_string(), |p| p.label.clone());
         Outcome::Prompt(format!("Search the {what}"), self.filters.search.clone())
     }
@@ -2227,5 +2344,32 @@ mod tests {
             id: "p2".into(), name: "Mine".into(), description: String::new(), tags: String::new(), color: String::new(),
         });
         assert_eq!(s.path().last().map(String::as_str), Some("Edit Mine"));
+    }
+
+    #[test]
+    fn plugin_picker_shows_loading_until_scan_finishes_and_has_no_bar_tools() {
+        let (_ui, mut s) = screen();
+        s.pick_plugin(PluginPick::new("Add a plugin", PluginKind::All, vec![], true, vec![]));
+        s.open();
+        assert!(s.out.is_empty(), "plugin picker sends no library.query RPCs");
+        assert!(s.bar_tools().is_empty(), "plugin picker has no Library bar tools");
+        assert_eq!((s.row_count(), s.row(0).map(|r| r.0)), (1, Some(Row::Loading)));
+        assert_eq!(s.view_line(), "Finding plugins…");
+        s.set_plugins(&[crate::scan::Plugin {
+            id: "org.oscairn.synth".into(),
+            name: "Oscairn Basic Synth".into(),
+            vendor: "Oscairn".into(),
+            path: "/p/synth.clap".into(),
+            features: vec!["instrument".into()],
+        }]);
+        assert_eq!((s.row_count(), s.row(0).map(|r| r.0)), (1, Some(Row::Item(0))));
+        assert_eq!(s.row(0).unwrap().1.label.as_str(), "Basic Synth");
+        assert_eq!(s.press(0), Outcome::PickedPlugin(crate::scan::Plugin {
+            id: "org.oscairn.synth".into(),
+            name: "Basic Synth".into(),
+            vendor: "Oscairn".into(),
+            path: "/p/synth.clap".into(),
+            features: vec!["instrument".into()],
+        }));
     }
 }

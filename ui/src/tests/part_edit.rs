@@ -217,12 +217,11 @@ fn part_edit_pictures() {
             f.screen.frame();
             png(&f.screen, &format!("part-edit-{window}-{what}"));
         }
-        // The Add menu's Effect: the effects found, never an instrument.
+        // The Add menu's Effect: opens the universal plugin picker pre-filtered to effects.
         ui.global::<crate::MenuState>().invoke_tapped(0);
         f.screen.frame();
         f.screen.frame();
         png(&f.screen, &format!("part-edit-{window}-add-effect"));
-        shell::act(Action::Cancel(None));
         shell::act(Action::Cancel(None));
     }
 }
@@ -254,9 +253,14 @@ fn menu_rows(ui: &Shell) -> Vec<(String, bool, bool)> {
     ui.global::<crate::MenuState>().get_rows().iter().map(|r| (r.label.to_string(), r.enabled, r.cursor)).collect()
 }
 
-// "+ Add" (#531): one menu at the column's end with Effect (after the plugin chosen last), MIDI effect (before the
-// instrument) and Send, each a submenu of what fits, recently added first; the plugin is added and inserted there,
-// then its tile is chosen with its editor open. By the dial and buttons, then by touch (a send, from another part).
+fn picker_rows(ui: &Shell) -> Vec<String> {
+    ui.global::<crate::PartState>().get_rows().iter().map(|r| r.label.to_string()).collect()
+}
+
+// "+ Add" (#531, #1010): one intent menu at the column's end with Effect (after the plugin chosen last), MIDI effect
+// (before the instrument), Zone (Split/Layer) and Send; choosing a plugin intent opens the universal searchable plugin
+// picker (Screen::Library in pick mode) pre-filtered to what fits, recently added first; Back returns cleanly without
+// changing anything; choosing a plugin inserts it there, then its tile is chosen with its editor open.
 #[test]
 fn part_edit_add_menu_by_the_dial_and_touch() {
     let graph = super::part::part_graph();
@@ -264,8 +268,13 @@ fn part_edit_add_menu_by_the_dial_and_touch() {
     let mut saw = Vec::new();
     serve(&mut f, &graph, &mut saw);
     let ui = f.screen.ui.clone_strong();
-    let plugin = |id: &str, name: &str, feature: &str| crate::scan::Plugin { id: id.into(), name: name.into(), path: format!("/p/{name}.clap"), vendor: String::new(), features: vec![feature.into()] };
-    shell::plugins_found(vec![plugin("org.alpha", "Alpha", "audio-effect"), plugin("org.arp", "Arp", "note-effect"), plugin("org.phaser", "Phaser", "audio-effect"), plugin("org.piano", "Piano", "instrument")]);
+    let plugin = |id: &str, name: &str, vendor: &str, feature: &str| crate::scan::Plugin { id: id.into(), name: name.into(), path: format!("/p/{name}.clap"), vendor: vendor.into(), features: vec![feature.into()] };
+    shell::plugins_found(vec![
+        plugin("org.alpha", "Alpha", "Acme", "audio-effect"),
+        plugin("org.arp", "Arp", "Oscairn", "note-effect"),
+        plugin("org.phaser", "Phaser", "Oscairn", "audio-effect"),
+        plugin("org.piano", "Piano", "Oscairn", "instrument"),
+    ]);
     ui.global::<crate::PlayState>().invoke_part_tapped(0);
     serve(&mut f, &graph, &mut saw);
     // The column: PART, Chorus, Rhodes (the dial leaves it last), Send, + Add; a press opens the menu.
@@ -278,17 +287,28 @@ fn part_edit_add_menu_by_the_dial_and_touch() {
     f.screen.frame();
     let labels = |ui: &Shell| menu_rows(ui).into_iter().map(|r| (r.0, r.1)).collect::<Vec<_>>();
     assert_eq!(labels(&ui), [("Effect after Rhodes".to_string(), true), ("MIDI effect before Rhodes".into(), true), ("Zone".into(), true), ("Send (no bus to send to)".into(), false)]);
-    // MIDI effect: only the note effect; Effect: the audio effects, never an instrument.
+    // MIDI effect: opens the universal plugin picker pre-filtered to MIDI effects only; Cancel returns cleanly.
     shell::act(Action::Move { pane: None, by: 1 });
     shell::act(Action::Confirm(None));
-    assert_eq!(labels(&ui), [("Arp".to_string(), true)]);
+    f.screen.frame();
+    assert_eq!(ui.get_screen(), 13, "universal plugin picker opens in Screen::Library");
+    assert_eq!(picker_rows(&ui), ["Arp"]);
     shell::act(Action::Cancel(None));
-    shell::act(Action::Move { pane: None, by: -1 });
+    assert_eq!(ui.get_screen(), 7, "Cancel returns cleanly to Part Edit");
+    assert!(!saw.iter().any(|(m, _)| m == "graph.add"), "Cancel changed nothing");
+    // Re-open + Add and pick Effect after Rhodes: audio effects only, never an instrument or MIDI effect.
     shell::act(Action::Confirm(None));
-    assert_eq!(labels(&ui), [("Alpha".to_string(), true), ("Phaser".into(), true)]);
+    f.screen.frame();
+    shell::act(Action::Confirm(None));
+    f.screen.frame();
+    assert_eq!(ui.get_screen(), 13);
+    assert_eq!(picker_rows(&ui), ["Alpha", "Phaser"]);
+    // Dial moves to Phaser (first move puts cursor on Alpha, second on Phaser) and Confirm picks it.
+    shell::act(Action::Move { pane: None, by: 1 });
     shell::act(Action::Move { pane: None, by: 1 });
     shell::act(Action::Confirm(None));
     serve(&mut f, &graph, &mut saw);
+    assert_eq!(ui.get_screen(), 7, "selecting a plugin returns to Part Edit");
     assert!(saw.iter().any(|(m, p)| m == "graph.add" && p["pluginId"] == "org.phaser" && p["name"] == "Phaser"), "{saw:?}");
     // Keys' chain is Chorus, Rhodes: after Rhodes is index 2.
     assert!(saw.iter().any(|(m, p)| m == "parts.insert" && *p == json!({"part": 10, "index": 2, "node": 50})), "{saw:?}");
@@ -301,15 +321,16 @@ fn part_edit_add_menu_by_the_dial_and_touch() {
     f.pump();
     serve(&mut f, &added, &mut saw);
     assert_eq!(at(&ui), s(7, "Part 1 · Keys › Phaser", "Phaser", false), "the new tile chosen, its editor open {:?}", saw.iter().rev().take(12).map(|x| x.0.clone()).collect::<Vec<_>>());
-    // Recent first: the Effect submenu now starts with Phaser. By touch: + Add, then Effect.
+    // Recent first: the Effect picker now starts with Phaser. By touch: + Add, then Effect.
     tap(&ui, tiles(&ui).iter().position(|t| t == "+ Add").unwrap() as i32);
     f.screen.frame();
     assert_eq!(menu_rows(&ui)[0].0, "Effect after Phaser");
     ui.global::<crate::MenuState>().invoke_tapped(0);
     f.screen.frame();
-    assert_eq!(labels(&ui), [("Phaser".to_string(), true), ("Alpha".into(), true)], "the plugin added last comes first");
+    assert_eq!(ui.get_screen(), 13);
+    assert_eq!(picker_rows(&ui), ["Phaser", "Alpha"], "the plugin added last comes first");
     shell::act(Action::Cancel(None));
-    shell::act(Action::Cancel(None));
+    assert_eq!(ui.get_screen(), 7);
     // A send by touch, from Low (which sends nowhere yet): Send › Reverb, then the send's tile is chosen.
     // Low from Play (no part switcher on the bar).
     while ui.get_screen() != 3 {
@@ -333,6 +354,52 @@ fn part_edit_add_menu_by_the_dial_and_touch() {
     f.pump();
     serve(&mut f, &sent, &mut saw);
     assert_eq!(at(&ui).2, "Send to Reverb", "the new send chosen");
+}
+
+// Empty notes part offers "Instrument" in + Add, which opens the universal plugin picker pre-filtered to instruments
+// with live search by name, vendor, or ID.
+#[test]
+fn part_edit_add_instrument_on_empty_notes_part_with_search() {
+    let mut graph = super::part::part_graph();
+    graph["parts"][0]["chain"] = json!([]);
+    let mut f = super::bar::play_on_the_shell("part-edit-empty-inst", json!({"id": "p1", "name": "Grand", "unsaved": false}), graph.clone());
+    let mut saw = Vec::new();
+    serve(&mut f, &graph, &mut saw);
+    let ui = f.screen.ui.clone_strong();
+    let plugin = |id: &str, name: &str, vendor: &str, feature: &str| crate::scan::Plugin { id: id.into(), name: name.into(), path: format!("/p/{name}.clap"), vendor: vendor.into(), features: vec![feature.into()] };
+    shell::plugins_found(vec![
+        plugin("org.acme.brass", "Brass", "Acme", "instrument"),
+        plugin("org.oscairn.piano", "Piano", "Oscairn", "instrument"),
+        plugin("org.oscairn.reverb", "Reverb", "Oscairn", "audio-effect"),
+    ]);
+    ui.global::<crate::PlayState>().invoke_part_tapped(0);
+    serve(&mut f, &graph, &mut saw);
+    tap(&ui, tiles(&ui).iter().position(|t| t == "+ Add").unwrap() as i32);
+    f.screen.frame();
+    assert_eq!(menu_rows(&ui)[0].0, "Instrument");
+    ui.global::<crate::MenuState>().invoke_tapped(0);
+    f.screen.frame();
+    assert_eq!(ui.get_screen(), 13);
+    assert_eq!(picker_rows(&ui), ["Brass", "Piano"], "instruments only");
+    // Search by vendor filters to Oscairn's Piano.
+    shell::set_text_on_screen(true);
+    ui.global::<crate::LibraryState>().invoke_search_tapped();
+    f.screen.frame();
+    let kb = ui.global::<crate::KeyboardState>();
+    for ch in "oscairn".chars() {
+        let idx = kb.get_keys().iter().position(|k| k.label.as_str().eq_ignore_ascii_case(&ch.to_string())).unwrap();
+        kb.invoke_pressed(idx as i32);
+    }
+    let done = kb.get_keys().iter().position(|k| k.label == "Done").unwrap();
+    kb.invoke_pressed(done as i32);
+    f.screen.frame();
+    assert_eq!(picker_rows(&ui), ["Piano"], "vendor search narrowed to Piano");
+    // Tap the filtered row to insert Piano at index 0.
+    ui.global::<crate::PartState>().invoke_tapped(0);
+    serve(&mut f, &graph, &mut saw);
+    assert_eq!(ui.get_screen(), 7);
+    assert!(saw.iter().any(|(m, p)| m == "graph.add" && p["pluginId"] == "org.oscairn.piano"), "{saw:?}");
+    assert!(saw.iter().any(|(m, p)| m == "parts.insert" && *p == json!({"part": 10, "index": 0, "node": 50})), "{saw:?}");
 }
 
 // "+ Add" left open by going to another screen: the next menu's choice is that menu's, and adds nothing.

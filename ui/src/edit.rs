@@ -302,11 +302,11 @@ pub struct Column {
 /// What a choice of the "+ Add" menu adds.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Add {
-    /// A plugin inserted after (or before) a node; node 0: at the end of the part's chain.
-    Plugin { node: u64, after: bool, plugin: crate::scan::Plugin },
-    /// A zone with this instrument (#531): from this key up (as the zones see keys), those below it left to the others; None,
-    /// a layer over every key. The part's chain becomes zone 1 when it has none yet.
-    Zone { from: Option<i64>, plugin: crate::scan::Plugin },
+    /// Open the universal plugin picker (#1010) to insert a plugin after (or before) a node; node 0: at the end of the part's chain.
+    PickPlugin { node: u64, after: bool, kind: crate::library::PluginKind, title: String },
+    /// Open the universal plugin picker (Instruments) to add a zone (#531): from this key up (as the zones see keys),
+    /// those below it left to the others; None, a layer over every key. The part's chain becomes zone 1 when it has none yet.
+    PickZone { from: Option<i64>, title: String },
     /// A send to a bus.
     Send(u64),
     /// A side input's source (#830): the wires it had taken out, then those of the source put in (`wires.connect`'s parameters).
@@ -434,43 +434,34 @@ impl Column {
         std::mem::replace(&mut self.at, to) != to
     }
 
-    /// The "+ Add" menu (#531): Effect after the plugin chosen last (else at the chain's end), MIDI effect before the
-    /// instrument, Zone with an instrument of its own (Split or Layer), Send to a bus not sent to yet, each a
-    /// submenu of what fits, recently added plugins first. The menu's items, and what each choice's id adds.
-    pub fn add_menu(&self, graph: &Value, found: (&[crate::scan::Plugin], bool), recent: &[String]) -> (Vec<crate::menu::Item>, Vec<Add>) {
+    /// The "+ Add" menu (#531, #1010): Instrument on empty notes parts, Effect after the plugin chosen last (else at the
+    /// chain's end), MIDI effect before the instrument, Zone (Split or Layer), and Send to a bus not sent to yet. Plugin
+    /// choices open the universal searchable plugin picker pre-filtered to the matching kind.
+    pub fn add_menu(&self, graph: &Value) -> (Vec<crate::menu::Item>, Vec<Add>) {
+        use crate::library::PluginKind;
         use crate::menu::Item;
-        let (plugins, scanning) = found;
         let mut adds = Vec::new();
-        let sub = |fits: &dyn Fn(&crate::scan::Plugin) -> bool, add: &dyn Fn(crate::scan::Plugin) -> Add, adds: &mut Vec<Add>| -> Vec<Item> {
-            let mut list: Vec<&crate::scan::Plugin> = plugins.iter().filter(|p| p.id != crate::chain::SPLIT_PLUGIN && p.id != crate::chain::JOIN_PLUGIN && fits(p)).collect();
-            list.sort_by_key(|p| recent.iter().position(|r| *r == p.id).unwrap_or(usize::MAX));
-            if list.is_empty() {
-                return vec![Item::choice(if scanning { "Finding plugins..." } else { "No plugins found" }, usize::MAX).off()];
-            }
-            list.into_iter()
-                .map(|p| {
-                    adds.push(add(p.clone()));
-                    Item::choice(p.name.as_str(), adds.len() - 1)
-                })
-                .collect()
-        };
-        let midi = |p: &crate::scan::Plugin| p.features.iter().any(|f| f == "note-effect");
-        let name = |n: u64| self.tiles.iter().find(|t| t.node == n && n != 0).map(|t| t.name.clone());
-        let mut items = Vec::new();
         let parts = graph["parts"].as_array().map(Vec::as_slice).unwrap_or_default();
         let me = parts.iter().find(|p| p["id"].as_u64() == Some(self.part as u64));
-        // A new/empty notes Part with no instrument yet needs an Instrument choice at the top of "+ Add" (#1008).
-        if me.is_some_and(|p| p["input"]["kind"] == "notes") && !self.tiles.iter().any(|t| t.kind == Kind::Instrument) {
-            items.push(Item::sub("Instrument", sub(&|p| p.is_instrument(), &|plugin| Add::Plugin { node: 0, after: false, plugin }, &mut adds)));
+        let name = |n: u64| self.tiles.iter().find(|t| t.node == n && n != 0).map(|t| t.name.clone());
+        let mut items = Vec::new();
+        // A new/empty notes Part with no instrument yet needs an Instrument choice at the top of "+ Add" (#1008, #1010).
+        let has_instrument = self.tiles.iter().any(|t| t.kind == Kind::Instrument);
+        if me.is_some_and(|p| p["input"]["kind"] == "notes") && !has_instrument {
+            adds.push(Add::PickPlugin { node: 0, after: false, kind: PluginKind::Instrument, title: "Instrument".into() });
+            items.push(Item::choice("Instrument", adds.len() - 1));
         }
         let effect = match name(self.last) {
             Some(n) => format!("Effect after {n}"),
             None => "Effect at the end".into(),
         };
         let node = if name(self.last).is_some() { self.last } else { 0 };
-        items.push(Item::sub(effect, sub(&|p| !p.is_instrument() && !midi(p), &|plugin| Add::Plugin { node, after: true, plugin }, &mut adds)));
+        adds.push(Add::PickPlugin { node, after: true, kind: PluginKind::Effect, title: effect.clone() });
+        items.push(Item::choice(effect, adds.len() - 1));
         if let Some(i) = self.tiles.iter().find(|t| t.kind == Kind::Instrument) {
-            items.push(Item::sub(format!("MIDI effect before {}", i.name), sub(&midi, &|plugin| Add::Plugin { node: i.node, after: false, plugin }, &mut adds)));
+            let title = format!("MIDI effect before {}", i.name);
+            adds.push(Add::PickPlugin { node: i.node, after: false, kind: PluginKind::MidiEffect, title: title.clone() });
+            items.push(Item::choice(title, adds.len() - 1));
         }
         // Zones: the part has some, or its instrument is in its own chain with no split before it, so the chain can be zone 1.
         let zoned = |p: &Value| zone_split(graph, p).map_or_else(|| p["chain"].as_array().is_some_and(|c| instrument_name(graph, &c.iter().map_while(Value::as_u64).collect::<Vec<_>>()).is_some()), |s| s["lanes"].as_array().is_some_and(|l| l.len() < 16));
@@ -478,9 +469,12 @@ impl Column {
             let mut ways = Vec::new();
             if let Some(from) = zone_start(graph, p) {
                 let key = crate::play::note_name(crate::part::played(from, p["input"]["zones"][0]["transpose"].as_i64().unwrap_or(0)));
-                ways.push(Item::sub(format!("Split at {key}"), sub(&|p| p.is_instrument(), &|plugin| Add::Zone { from: Some(from), plugin }, &mut adds)));
+                let title = format!("Split at {key}");
+                adds.push(Add::PickZone { from: Some(from), title: title.clone() });
+                ways.push(Item::choice(title, adds.len() - 1));
             }
-            ways.push(Item::sub("Layer", sub(&|p| p.is_instrument(), &|plugin| Add::Zone { from: None, plugin }, &mut adds)));
+            adds.push(Add::PickZone { from: None, title: "Layer".into() });
+            ways.push(Item::choice("Layer", adds.len() - 1));
             items.push(Item::sub("Zone", ways));
         }
         let sent = |bus: &Value| me.and_then(|p| p["sends"].as_array()).is_some_and(|s| s.iter().any(|s| s["bus"] == *bus));
@@ -826,13 +820,9 @@ mod tests {
         });
         let mut c = Column::default();
         c.open(1, &g, None);
-        let plugins = vec![
-            crate::scan::Plugin { path: "/p/va.clap".into(), id: "org.oscairn.va".into(), name: "VA".into(), vendor: "Oscairn".into(), features: vec!["instrument".into()] },
-            crate::scan::Plugin { path: "/p/fx.clap".into(), id: "org.oscairn.fx".into(), name: "Delay".into(), vendor: "Oscairn".into(), features: vec!["audio-effect".into()] },
-        ];
-        let (items, adds) = c.add_menu(&g, (&plugins, false), &[]);
+        let (items, adds) = c.add_menu(&g);
         assert_eq!(items[0].label, "Instrument", "empty notes part offers Instrument first (#1008)");
         assert_eq!(items[1].label, "Effect at the end");
-        assert!(matches!(&adds[0], Add::Plugin { node: 0, after: false, plugin } if plugin.id == "org.oscairn.va"));
+        assert!(matches!(&adds[0], Add::PickPlugin { node: 0, after: false, kind: crate::library::PluginKind::Instrument, .. }));
     }
 }

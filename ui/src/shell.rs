@@ -410,8 +410,10 @@ pub struct App {
     edit_adds: Vec<crate::edit::Add>,
     /// A plugin "+ Add" chose is being inserted: its node is chosen when the graph has it.
     edit_adding: bool,
-    /// The plugins "+ Add" added, the latest first (shortcut: this session only, not kept across restarts).
+    /// The plugins "+ Add" or Routing "+ Plugin" added, the latest first (shortcut: this session only, not kept across restarts).
     recent_plugins: Vec<String>,
+    /// What the universal plugin picker (#1010) will do with the chosen plugin.
+    plugin_pick_for: Option<library_glue::PluginPickTarget>,
     bar_rows: Rc<VecModel<BarAction>>,
     /// Clears what the last action said.
     notice: slint::Timer,
@@ -957,6 +959,7 @@ pub fn start(id: usize, ui: &Shell, socket: PathBuf, profile: &Profile, post: im
             edit_adds: Vec::new(),
             edit_adding: false,
             recent_plugins: Vec::new(),
+            plugin_pick_for: None,
             bar_rows,
             notice: slint::Timer::default(),
             saving: None,
@@ -3117,7 +3120,7 @@ impl App {
             Screen::Setlist if i == 0 => self.go(Screen::Play),
             Screen::Setlist if i == 1 => self.on_setlist(setlist::Screen::toggle_editor),
             Screen::Setlist => self.on_setlist(setlist::Screen::update_tool),
-            Screen::Routing => self.on_routing(|r| r.tap_tool(i as i32)),
+            Screen::Routing => self.routing_act(|r| r.tap_tool(i as i32)),
             Screen::Mixer => self.on_mixer(|m| m.bar_tool(i)),
             Screen::Panel => self.on_panel(|p| p.bar_tool(i)),
             Screen::Chain => self.on_chain(chain::Screen::tool),
@@ -3531,6 +3534,7 @@ impl App {
             }
             routing::Outcome::Keys(input) => self.open_piano(&input),
             routing::Outcome::Controls => self.go(Screen::Controls),
+            routing::Outcome::AddPlugin => self.open_plugin_picker(Screen::Routing, library_glue::PluginPickTarget::Routing, "Add a plugin outside the parts", library::PluginKind::All),
             routing::Outcome::Stay => {}
         }
     }
@@ -4111,7 +4115,13 @@ impl App {
         let (dirs, helper) = (crate::scan::plugin_dirs(PLUGIN_DIR.with(|d| d.borrow().clone()).as_deref()), crate::scan::scanner());
         std::thread::spawn(move || {
             let found = crate::scan::scan_dirs(&dirs, &helper, crate::scan::TIMEOUT);
-            post(Box::new(move || with_app(id, |a| { a.on_routing(|r| r.plugins(found.clone())); a.on_chain(|c| c.plugins(found)) })));
+            post(Box::new(move || {
+                with_app(id, |a| {
+                    a.on_routing(|r| r.plugins(found.clone()));
+                    a.on_library(|l| l.set_plugins(&found));
+                    a.on_chain(|c| c.plugins(found));
+                })
+            }));
         });
     }
 
@@ -4341,7 +4351,7 @@ impl App {
         let screen = if self.embedded && !embedded_screen(screen) && !(self.standalone && screen == Screen::Settings) { Screen::Play } else { screen };
         // Multi-window mode: another app's screen shows in that app's window (one opened to choose for this one stays over it).
         let for_slot = self.library.picking_for_slot();
-        let picker = screen == Screen::Library && (for_slot || self.library.picking().is_some() || self.library.sourcing());
+        let picker = screen == Screen::Library && (for_slot || self.library.picking().is_some() || self.library.picking_plugin().is_some() || self.library.sourcing());
         if !picker && crate::windows::elsewhere(self.id, screen) {
             return;
         }
@@ -4376,6 +4386,7 @@ impl App {
                     self.on_params(params::Screen::cancel_pick_return);
                 }
                 self.library_from = None;
+                self.plugin_pick_for = None;
                 self.on_library(library::Screen::hidden);
                 if for_slot && screen != Screen::Setlist {
                     self.on_setlist(setlist::Screen::hidden); // it was still behind the picker
@@ -4595,7 +4606,8 @@ pub fn open_piano(input: &str) {
 pub fn plugins_found(found: Vec<crate::scan::Plugin>) {
     with_app(0, |a| {
         a.on_routing(|r| r.plugins(found.clone()));
-        a.on_chain(|c| c.plugins(found))
+        a.on_library(|l| l.set_plugins(&found));
+        a.on_chain(|c| c.plugins(found));
     })
 }
 

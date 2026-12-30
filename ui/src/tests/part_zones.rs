@@ -317,8 +317,12 @@ fn add_zone(name: &str, graph: &serde_json::Value, way: i32, title: &str) -> Sen
     assert_eq!(rows(&ui)[way as usize], title, "{:?}", rows(&ui));
     shell::act(Action::Move { pane: None, by: way });
     shell::act(Action::Confirm(None));
-    assert_eq!(rows(&ui), ["Piano"], "instruments only");
+    f.screen.frame();
+    assert_eq!(ui.get_screen(), 13, "Split/Layer opens the universal plugin picker");
+    let picker: Vec<String> = ui.global::<crate::PartState>().get_rows().iter().map(|r| r.label.to_string()).collect();
+    assert_eq!(picker, ["Piano"], "instruments only");
     let from = saw.len();
+    shell::act(Action::Move { pane: None, by: 1 });
     shell::act(Action::Confirm(None));
     serve(&mut f, graph, &[], &mut saw);
     // Its tile is chosen once the engine's graph has it.

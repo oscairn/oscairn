@@ -34,6 +34,21 @@ export struct RoutingWire {
     color: color,
     width: float,
     alpha: float,
+    mono-badge: bool, // mono-to-stereo wire: show subtle MONO pill
+    mid-x: float,
+    mid-y: float,
+}
+
+export struct RoutingPort {
+    x: float, // center x on the box's left/right edge, in pixels of the canvas
+    y: float, // center y, in pixels of the canvas
+    is-input: bool,
+    kind: int, // 0 notes (blue diamond), 1 mono audio (green 1-dot), 2 stereo audio (green 2-dot pill)
+    active: bool, // source port during drag or tap-to-wire
+    target: bool, // compatible target port highlighted with accent halo
+    hovered: bool, // hovered target port during drag
+    cursor: bool, // encoder/dial cursor on this port in wiring mode
+    bright: bool,
 }
 
 export struct RoutingLink {
@@ -64,9 +79,12 @@ export struct PanelRowData {
 export global RoutingState {
     in property <[RoutingBox]> frames;
     in property <[RoutingBox]> boxes;
+    in property <[RoutingPort]> ports;
     in property <[RoutingBox]> controls;
     in property <[RoutingWire]> wires;
     in property <[RoutingLink]> links;
+    in property <bool> dragging-wire: false;
+    in property <string> drag-wire-commands: "";
     in property <float> scale: 1; // the drawing's (the theme's type scale, at least 1), which its type is scaled by
     // The type of the drawing at scale 1: the theme's small size at its own scale, so no text of a box is under it.
     out property <length> base: Theme.small / Theme.font-scale;
@@ -92,6 +110,11 @@ export global RoutingState {
     in-out property <int> panel-units: 1; // button widths across the panel
     callback resized();
     callback tapped(int, int); // a kind (0 a frame, 1 a box, 2 a control) and its place in that list
+    callback canvas-tapped(float, float); // canvas content coordinates for clicking wires or empty space
+    callback port-down(int, float, float); // port index and canvas content coordinates
+    callback port-move(int, float, float);
+    callback port-up(int, float, float);
+    callback port-cancel();
     callback chevron(int, int); // a frame (0) or a box (1): expand or collapse
     callback panel-press(int, int); // a row of the view and a cell
     callback panel-moved(int, int, float); // a row, a cell, the slider's new place
@@ -310,6 +333,105 @@ component PartBox inherits Rectangle {
     }
 }
 
+// A visible input or output port jack on a Routing box's left/right edge, with a generous >= 24px touch target.
+component PortJack inherits Rectangle {
+    in property <RoutingPort> data;
+    callback down(float, float);
+    callback moved(float, float);
+    callback up(float, float);
+    callback canceled();
+    property <float> s: RoutingState.scale;
+    property <length> hit: max(24px, 24px * s);
+    property <length> jack-x: self.width / 2 + (data.is-input ? -3px * s : 3px * s);
+    property <length> jack-y: self.height / 2;
+    width: hit;
+    height: hit;
+    opacity: data.bright || data.target || data.active || data.cursor ? 1 : Theme.dim;
+
+    // Accent halo for active source, compatible targets, hover, or encoder cursor
+    if data.target || data.active || data.cursor || data.hovered: Rectangle {
+        x: root.jack-x - self.width / 2;
+        y: root.jack-y - self.height / 2;
+        width: (data.hovered || data.cursor ? 20px : 17px) * root.s;
+        height: (data.kind == 2 ? (data.hovered || data.cursor ? 24px : 21px) : (data.hovered || data.cursor ? 20px : 17px)) * root.s;
+        border-radius: self.width / 2;
+        background: Theme.accent.with-alpha(data.hovered || data.cursor || data.active ? 0.32 : 0.18);
+        border-width: (data.hovered || data.cursor || data.active ? 2px : 1.5px);
+        border-color: Theme.accent;
+    }
+
+    // Notes/MIDI port: blue diamond (Theme.wire-notes)
+    if data.kind == 0: Path {
+        x: root.jack-x - self.width / 2;
+        y: root.jack-y - self.height / 2;
+        width: 9px * root.s;
+        height: 9px * root.s;
+        viewbox-width: 1;
+        viewbox-height: 1;
+        fill: data.active ? Theme.accent : Theme.wire-notes;
+        stroke: Theme.background;
+        stroke-width: 1px;
+        commands: "M 0.5 0 L 1 0.5 L 0.5 1 L 0 0.5 Z";
+    }
+
+    // Mono Audio port: green 1-dot circle (Theme.wire-audio)
+    if data.kind == 1: Rectangle {
+        x: root.jack-x - self.width / 2;
+        y: root.jack-y - self.height / 2;
+        width: 8px * root.s;
+        height: 8px * root.s;
+        border-radius: self.width / 2;
+        background: data.active ? Theme.accent : Theme.wire-audio;
+        border-width: 1px;
+        border-color: Theme.background;
+    }
+
+    // Stereo Audio port: green 2-dot vertical pill (Theme.wire-audio)
+    if data.kind == 2: Rectangle {
+        x: root.jack-x - self.width / 2;
+        y: root.jack-y - self.height / 2;
+        width: 7px * root.s;
+        height: 14px * root.s;
+        border-radius: self.width / 2;
+        background: Theme.background;
+        border-width: 1px;
+        border-color: data.active ? Theme.accent : Theme.wire-audio;
+        Rectangle {
+            x: (parent.width - self.width) / 2;
+            y: 2px * root.s;
+            width: 3.5px * root.s;
+            height: 3.5px * root.s;
+            border-radius: self.width / 2;
+            background: data.active ? Theme.accent : Theme.wire-audio;
+        }
+        Rectangle {
+            x: (parent.width - self.width) / 2;
+            y: parent.height - self.height - 2px * root.s;
+            width: 3.5px * root.s;
+            height: 3.5px * root.s;
+            border-radius: self.width / 2;
+            background: data.active ? Theme.accent : Theme.wire-audio;
+        }
+    }
+
+    touch := TouchArea {
+        pointer-event(e) => {
+            if (e.kind == PointerEventKind.down) {
+                root.down((root.x + touch.mouse-x) / 1px, (root.y + touch.mouse-y) / 1px);
+            } else if (e.kind == PointerEventKind.up) {
+                root.up((root.x + touch.mouse-x) / 1px, (root.y + touch.mouse-y) / 1px);
+            } else if (e.kind == PointerEventKind.cancel) {
+                root.canceled();
+            }
+        }
+        moved => {
+            if (touch.pressed) {
+                root.moved((root.x + touch.mouse-x) / 1px, (root.y + touch.mouse-y) / 1px);
+            }
+        }
+    }
+}
+
 // A control a plugin's lane drives: a small pill under the graph.
 component ControlPill inherits Rectangle {
     in property <RoutingBox> data;
@@ -443,7 +565,7 @@ export component Routing inherits Rectangle {
         RoutingState.panel-units = units;
     }
 
-    // The drawing: frames under the wires, the wires, the boxes, the control lines and their pills.
+    // The drawing: frames under the wires, the wires, the boxes, the ports, the control lines and their pills.
     view := Flickable {
         x: Theme.margin + root.inset;
         y: root.canvas-y + root.inset;
@@ -451,8 +573,16 @@ export component Routing inherits Rectangle {
         height: root.canvas-h;
         content-width: RoutingState.content-width;
         content-height: RoutingState.content-height;
+        interactive: !RoutingState.dragging-wire;
         changed content-x => { RoutingState.pan-x = -self.content-x; }
         changed content-y => { RoutingState.pan-y = -self.content-y; }
+        canvas-touch := TouchArea {
+            x: 0;
+            y: 0;
+            width: RoutingState.content-width;
+            height: RoutingState.content-height;
+            clicked => { RoutingState.canvas-tapped(canvas-touch.mouse-x / 1px, canvas-touch.mouse-y / 1px); }
+        }
         for f[i] in RoutingState.frames: FrameBox {
             x: f.x * 1px;
             y: f.y * 1px;
@@ -472,6 +602,26 @@ export component Routing inherits Rectangle {
             stroke-width: w.width * 1px;
             commands: w.commands;
         }
+        for w in RoutingState.wires: Rectangle {
+            visible: w.mono-badge;
+            x: w.mid-x * 1px - self.width / 2;
+            y: w.mid-y * 1px - self.height / 2;
+            width: mono-lbl.preferred-width + 8px * RoutingState.scale;
+            height: 15px * RoutingState.scale;
+            border-radius: self.height / 2;
+            background: Theme.surface;
+            border-width: Theme.hair;
+            border-color: Theme.wire-audio.with-alpha(w.alpha);
+            opacity: w.alpha;
+            mono-lbl := Text {
+                text: "MONO";
+                color: Theme.wire-audio;
+                font-size: RoutingState.base * 0.72 * RoutingState.scale;
+                font-weight: 700;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+            }
+        }
         for b[i] in RoutingState.boxes: Rectangle {
             x: b.x * 1px;
             y: b.y * 1px;
@@ -486,6 +636,25 @@ export component Routing inherits Rectangle {
                 data: b;
                 tapped => { RoutingState.tapped(1, i); }
             }
+        }
+        if RoutingState.drag-wire-commands != "": Path {
+            x: 0;
+            y: 0;
+            width: RoutingState.content-width;
+            height: RoutingState.content-height;
+            fit: preserve;
+            stroke: Theme.accent;
+            stroke-width: 2.5px * max(0.6, RoutingState.scale);
+            commands: RoutingState.drag-wire-commands;
+        }
+        for p[i] in RoutingState.ports: PortJack {
+            x: p.x * 1px - self.width / 2;
+            y: p.y * 1px - self.height / 2;
+            data: p;
+            down(px, py) => { RoutingState.port-down(i, px, py); }
+            moved(px, py) => { RoutingState.port-move(i, px, py); }
+            up(px, py) => { RoutingState.port-up(i, px, py); }
+            canceled => { RoutingState.port-cancel(); }
         }
         for l in RoutingState.links: Path {
             x: 0;

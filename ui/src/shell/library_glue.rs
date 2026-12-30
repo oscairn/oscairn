@@ -9,6 +9,8 @@ use super::*;
 pub(super) enum PluginPickTarget {
     /// Routing "+ Plugin": add the chosen plugin outside the parts.
     Routing,
+    /// Routing "+ Insert Plugin" on a selected wire (#1012): splice the chosen plugin into `wire_id`.
+    RoutingWire(u64),
     /// Part Edit "+ Add": insert the chosen plugin into `part` after/before `node`.
     EditPlugin { part: u32, node: u64, after: bool },
     /// Part Edit "+ Add" -> Zone -> Split/Layer: add a zone with the chosen instrument.
@@ -205,6 +207,9 @@ impl App {
         match target {
             PluginPickTarget::Routing => {
                 self.on_routing(|r| r.add_plugin(&plugin));
+            }
+            PluginPickTarget::RoutingWire(wire_id) => {
+                self.on_routing(|r| r.insert_plugin_on_wire(wire_id, &plugin));
             }
             PluginPickTarget::EditPlugin { part, node, after } => {
                 self.edit_adding = true;

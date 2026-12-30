@@ -27,8 +27,8 @@ use crate::menu::Item;
 use crate::nav::Action;
 use crate::scan::Plugin;
 use crate::setlist::update;
-use crate::wires::{self, BoxKind, Graph, Layout, Metrics, Pt, WireState, GRAPH_INPUT, GRAPH_OUTPUT, NOTES_PORT};
-use crate::{PanelCellData, PanelRowData, RoutingBox, RoutingLink, RoutingState, RoutingWire, Shell, Theme};
+use crate::wires::{self, BoxKind, Graph, Layout, Metrics, PortKind, Pt, WireState, GRAPH_INPUT, GRAPH_OUTPUT, NOTES_PORT};
+use crate::{PanelCellData, PanelRowData, RoutingBox, RoutingLink, RoutingPort, RoutingState, RoutingWire, Shell, Theme};
 use serde_json::{json, Value};
 use slint::{Color, ComponentHandle, Model, ModelRc, SharedString, VecModel};
 use std::collections::{BTreeSet, HashMap, HashSet};
@@ -51,6 +51,8 @@ pub enum Request {
     Window(u64),
     /// graph.add of a plugin outside the parts: its node comes back, and is committed.
     Add,
+    /// graph.add of a plugin being spliced into an existing wire (#1012).
+    SpliceAdd,
     /// controls.add for a lane that has no control yet: its number comes back.
     LaneAdd(u64),
 }
@@ -72,6 +74,8 @@ pub enum Outcome {
     Controls,
     /// Open the universal plugin picker (#1010) to add a plugin outside the parts.
     AddPlugin,
+    /// Open the universal plugin picker (#1010) to splice a plugin into an existing wire (#1012).
+    InsertPluginOnWire(u64, bool),
 }
 
 /// What a button, toggle or slider of the panel does.
@@ -81,8 +85,8 @@ enum Act {
     OpenPart(u64),
     EditNode(u64, u64),
     ToggleExpand(u64),
-    ConnectAudio,
-    ConnectNotes,
+    /// Enter tap/encoder wiring-target mode from the selected box's primary port.
+    Connect,
     ConnectLane,
     Keys,
     Power(u64, bool),
@@ -94,6 +98,8 @@ enum Act {
     WireMute(u64),
     WireSolo(u64),
     WireChannel(u64),
+    WireAudioChannels(u64),
+    InsertPluginOnWire(u64),
     Disconnect(u64),
 }
 
@@ -127,16 +133,38 @@ enum Pick {
 pub enum Stop {
     /// The nth of the order.
     Canvas(usize),
+    /// A compatible target port in wiring-target mode (index into `layout.ports`).
+    Port(usize),
     /// A cell of a row of the whole panel.
     Panel(usize, usize),
     /// A zoom button: 0 Zoom in, 1 Zoom out, 2 Fit.
     Zoom(usize),
 }
 
+/// Active pointer drag from a port jack.
+#[derive(Clone, Debug)]
+struct DragWire {
+    from_port: usize,
+    start: (f64, f64),
+    pos: (f64, f64),
+    moved: bool,
+    hovered: Option<usize>,
+}
+
+/// A wire splice waiting for `graph.add` to return the new plugin's node id.
+#[derive(Clone, Debug)]
+struct PendingSplice {
+    wire_id: u64,
+    from: u64,
+    to: u64,
+    from_port: u64,
+    to_port: u64,
+    notes: bool,
+}
+
 /// What a choice of the menu that is open means.
 #[derive(Clone, Debug, PartialEq)]
 enum Choice {
-    Connect(u64, u64, bool),
     LaneControl(u64, u64, u64),
     LaneParam(u64, u64, u64, u64),
 }
@@ -209,6 +237,76 @@ struct PWire {
     color: Color,
     width: f32,
     alpha: f32,
+    mono_badge: bool,
+    mid: (f32, f32),
+}
+
+#[derive(Clone, Debug, PartialEq)]
+struct PPort {
+    x: f32,
+    y: f32,
+    is_input: bool,
+    kind: i32,
+    active: bool,
+    target: bool,
+    hovered: bool,
+    cursor: bool,
+    bright: bool,
+}
+
+impl PPort {
+    fn slint(&self) -> RoutingPort {
+        RoutingPort {
+            x: self.x,
+            y: self.y,
+            is_input: self.is_input,
+            kind: self.kind,
+            active: self.active,
+            target: self.target,
+            hovered: self.hovered,
+            cursor: self.cursor,
+            bright: self.bright,
+        }
+    }
+}
+
+/// Sample a wire's cubic bezier polyline in screen pixels for hit-testing and midpoint calculation.
+fn sample_wire(points: &[(f64, f64)]) -> Vec<(f64, f64)> {
+    let mut curve = vec![];
+    for (i, w) in points.windows(2).enumerate() {
+        let (a, b) = (w[0], w[1]);
+        let mid = (a.0 + b.0) / 2.;
+        for s in if i == 0 { 0 } else { 1 }..=12 {
+            let (t, u) = (f64::from(s) / 12., 1. - f64::from(s) / 12.);
+            curve.push((
+                u * u * u * a.0 + 3. * u * u * t * mid + 3. * u * t * t * mid + t * t * t * b.0,
+                u * u * u * a.1 + 3. * u * u * t * a.1 + 3. * u * t * t * b.1 + t * t * t * b.1,
+            ));
+        }
+    }
+    curve
+}
+
+/// Shortest Euclidean distance from point `p` to line segment `a..b`.
+fn dist_to_segment(p: (f64, f64), a: (f64, f64), b: (f64, f64)) -> f64 {
+    let (dx, dy) = (b.0 - a.0, b.1 - a.1);
+    let len2 = dx * dx + dy * dy;
+    if len2 <= 1e-9 {
+        return (p.0 - a.0).hypot(p.1 - a.1);
+    }
+    let t = (((p.0 - a.0) * dx + (p.1 - a.1) * dy) / len2).clamp(0., 1.);
+    (p.0 - (a.0 + t * dx)).hypot(p.1 - (a.1 + t * dy))
+}
+
+fn dist_to_polyline(p: (f64, f64), poly: &[(f64, f64)]) -> f64 {
+    poly.windows(2).map(|w| dist_to_segment(p, w[0], w[1])).fold(f64::INFINITY, f64::min)
+}
+
+fn polyline_midpoint(poly: &[(f64, f64)]) -> (f64, f64) {
+    if poly.is_empty() {
+        return (0., 0.);
+    }
+    poly[poly.len() / 2]
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -406,10 +504,21 @@ pub struct Screen {
     collapsed: bool,
     expanded: BTreeSet<u64>,
     meters_on: bool,
+    /// Show modulation/control links and control pills (off by default, #1012).
+    mod_on: bool,
     peaks: HashMap<u64, f64>,
-    /// What is chosen: a plugin or an end (its node and port), or a part.
+    /// What is chosen: a plugin or an end (its node and port), a part, or a wire.
     routed: Option<(u64, u64)>,
     routed_part: u64,
+    selected_wire: Option<u64>,
+    /// Tap/encoder wiring-target mode: index into `layout.ports` of the starting port.
+    wiring_from: Option<usize>,
+    /// Active mouse/touch drag from a port jack.
+    drag: Option<DragWire>,
+    /// Pending wire splice waiting for `graph.add` to return the new node id.
+    pending_splice: Option<PendingSplice>,
+    /// Sampled screen-space polylines for wire hit-testing.
+    wire_hit_paths: Vec<(u64, Vec<(f64, f64)>)>,
     layout: Layout,
     /// The layout as it was drawn: its scale and where it starts in the canvas (centered when it is smaller).
     scale: f64,
@@ -443,12 +552,14 @@ pub struct Screen {
     held: Option<u64>,
     frames: Rc<VecModel<RoutingBox>>,
     boxes: Rc<VecModel<RoutingBox>>,
+    ports: Rc<VecModel<RoutingPort>>,
     controls: Rc<VecModel<RoutingBox>>,
     wires: Rc<VecModel<RoutingWire>>,
     links: Rc<VecModel<RoutingLink>>,
     panel: Rc<VecModel<PanelRowData>>,
     last_frames: Vec<PBox>,
     last_boxes: Vec<PBox>,
+    last_ports: Vec<PPort>,
     last_controls: Vec<PBox>,
     last_wires: Vec<PWire>,
     last_links: Vec<PLink>,
@@ -473,9 +584,15 @@ impl Screen {
             collapsed: true,
             expanded: BTreeSet::new(),
             meters_on: false,
+            mod_on: false,
             peaks: HashMap::new(),
             routed: None,
             routed_part: 0,
+            selected_wire: None,
+            wiring_from: None,
+            drag: None,
+            pending_splice: None,
+            wire_hit_paths: vec![],
             layout: Layout::default(),
             scale: 1.,
             zoom: 1.,
@@ -501,12 +618,14 @@ impl Screen {
             held: None,
             frames: Rc::new(VecModel::default()),
             boxes: Rc::new(VecModel::default()),
+            ports: Rc::new(VecModel::default()),
             controls: Rc::new(VecModel::default()),
             wires: Rc::new(VecModel::default()),
             links: Rc::new(VecModel::default()),
             panel: Rc::new(VecModel::default()),
             last_frames: vec![],
             last_boxes: vec![],
+            last_ports: vec![],
             last_controls: vec![],
             last_wires: vec![],
             last_links: vec![],
@@ -521,6 +640,7 @@ impl Screen {
         let state = window.global::<RoutingState>();
         state.set_frames(ModelRc::from(s.frames.clone()));
         state.set_boxes(ModelRc::from(s.boxes.clone()));
+        state.set_ports(ModelRc::from(s.ports.clone()));
         state.set_controls(ModelRc::from(s.controls.clone()));
         state.set_wires(ModelRc::from(s.wires.clone()));
         state.set_links(ModelRc::from(s.links.clone()));
@@ -559,6 +679,9 @@ impl Screen {
     pub fn choose_node(&mut self, node: u64) {
         self.routed = Some((node, 0));
         self.routed_part = 0;
+        self.selected_wire = None;
+        self.wiring_from = None;
+        self.drag = None;
         self.stop = None;
     }
 
@@ -566,6 +689,9 @@ impl Screen {
     pub fn opened(&mut self) {
         self.routed = None;
         self.routed_part = 0;
+        self.selected_wire = None;
+        self.wiring_from = None;
+        self.drag = None;
         self.stop = None;
         self.editing = false;
         self.panel_first = 0;
@@ -585,6 +711,13 @@ impl Screen {
         if self.routed_part != 0 && !self.g.parts.iter().any(|p| p.id == self.routed_part) {
             self.routed_part = 0;
         }
+        if let Some(wid) = self.selected_wire {
+            if !self.g.wires.iter().any(|w| w.id == wid) {
+                self.selected_wire = None;
+            }
+        }
+        self.wiring_from = None;
+        self.drag = None;
         self.expanded.retain(|p| self.g.parts.iter().any(|x| x.id == *p));
         let ids: Vec<u64> = self.g.nodes.iter().map(|n| n.id).collect();
         self.params.retain(|n, _| ids.contains(n));
@@ -658,12 +791,25 @@ impl Screen {
                 self.show();
             }
             (Request::Add, Ok(r)) if r["node"].as_u64().is_some() => self.out.push((Request::Edit, "graph.commit", json!({}))),
+            (Request::SpliceAdd, Ok(r)) => {
+                if let (Some(new_node), Some(splice)) = (r["node"].as_u64(), self.pending_splice.take()) {
+                    self.said.clear();
+                    self.out.push((Request::Edit, "wires.disconnect", json!({"wire": splice.wire_id})));
+                    self.push_connect(splice.from, splice.from_port, new_node, 0, splice.notes);
+                    self.push_connect(new_node, 0, splice.to, splice.to_port, splice.notes);
+                    self.out.push((Request::Edit, "graph.commit", json!({})));
+                    self.selected_wire = None;
+                    self.routed = Some((new_node, 0));
+                    self.show();
+                }
+            }
             (Request::LaneAdd(op), Ok(r)) => {
                 if let Some(control) = r["control"].as_u64() {
                     self.lane_made(op, control);
                 }
             }
-            (Request::Edit | Request::Add | Request::LaneAdd(_), Err(e)) if e.code != 0 => {
+            (Request::Edit | Request::Add | Request::SpliceAdd | Request::LaneAdd(_), Err(e)) if e.code != 0 => {
+                self.pending_splice = None;
                 self.said = crate::client::refusal(&e);
                 self.show();
                 return true;
@@ -691,10 +837,10 @@ impl Screen {
         wires::read_routing(&self.g)
     }
 
-    fn colors(&self) -> [Color; 9] {
-        let Some(ui) = self.ui.upgrade() else { return [Color::default(); 9] };
+    fn colors(&self) -> [Color; 10] {
+        let Some(ui) = self.ui.upgrade() else { return [Color::default(); 10] };
         let t = ui.global::<Theme>();
-        [t.get_wire_audio(), t.get_wire_notes(), t.get_wire_disabled(), t.get_wire_draining(), t.get_wire_unconnected(), t.get_wire_control(), t.get_positive(), t.get_warning(), t.get_danger()]
+        [t.get_wire_audio(), t.get_wire_notes(), t.get_wire_disabled(), t.get_wire_draining(), t.get_wire_unconnected(), t.get_wire_control(), t.get_positive(), t.get_warning(), t.get_danger(), t.get_accent()]
     }
 
     fn part_of_node(&self, node: u64) -> u64 {
@@ -703,6 +849,9 @@ impl Screen {
 
     /// Whether wire `w` touches what is chosen.
     fn touches(&self, w: &wires::Wire) -> bool {
+        if let Some(wid) = self.selected_wire {
+            return w.id == wid;
+        }
         if self.routed_part != 0 {
             return self.part_of_node(w.from) == self.routed_part || self.part_of_node(w.to) == self.routed_part;
         }
@@ -715,7 +864,7 @@ impl Screen {
     }
 
     fn focus(&self) -> bool {
-        self.routed.is_some() || self.routed_part != 0
+        self.routed.is_some() || self.routed_part != 0 || self.selected_wire.is_some()
     }
 
     fn canvas(&self) -> (f64, f64) {
@@ -725,15 +874,31 @@ impl Screen {
         })
     }
 
-    /// The cursor's places on the canvas: the frames, parts, plugins and ends, then the controls, in columns
-    /// from the left, top to bottom.
+    /// Effective layout dimensions: when Mod is off, ignore the bottom row reserved for control pills.
+    fn layout_size(&self) -> (f64, f64) {
+        if self.mod_on || self.layout.controls.is_empty() {
+            (f64::from(self.layout.width.max(1)), f64::from(self.layout.height.max(1)))
+        } else {
+            let (mut w, mut h) = (1, 1);
+            for b in &self.layout.boxes {
+                w = w.max(b.bounds.x + b.bounds.w);
+                h = h.max(b.bounds.y + b.bounds.h);
+            }
+            (f64::from(w), f64::from(h))
+        }
+    }
+
+    /// The cursor's places on the canvas: the frames, parts, plugins and ends, then (when Mod is on) the
+    /// controls, in columns from the left, top to bottom.
     fn make_order(&self) -> Vec<Pick> {
         let mut places: Vec<((i32, i32, i32), Pick)> = vec![];
         for (i, b) in self.layout.boxes.iter().enumerate() {
             places.push(((b.bounds.x, b.bounds.y, i32::from(b.kind != BoxKind::Frame)), if b.kind == BoxKind::Frame { Pick::Frame(i) } else { Pick::Box(i) }));
         }
-        for (i, c) in self.layout.controls.iter().enumerate() {
-            places.push(((c.bounds.x, c.bounds.y, 2), Pick::Control(i)));
+        if self.mod_on {
+            for (i, c) in self.layout.controls.iter().enumerate() {
+                places.push(((c.bounds.x, c.bounds.y, 2), Pick::Control(i)));
+            }
         }
         places.sort_by_key(|p| p.0);
         places.into_iter().map(|p| p.1).collect()
@@ -760,7 +925,7 @@ impl Screen {
         // The drawing is not shrunk to fit: its type is the theme's small size at the least (the reference scales it
         // down with no floor, to a few pixels). What does not fit the canvas is scrolled: a drag, or the cursor
         // reaching a place that is out of view.
-        let (lw, lh) = (f64::from(self.layout.width.max(1)), f64::from(self.layout.height.max(1)));
+        let (lw, lh) = self.layout_size();
         // The theme's type scale, at the least 1, and the user's zoom over it (Fit brings it back to 1).
         self.scale = f64::from(ui.global::<Theme>().get_font_scale()).max(1.) * self.zoom;
         self.origin = (((cw - lw * self.scale) / 2.).max(0.), ((ch - lh * self.scale) / 2.).max(0.));
@@ -821,6 +986,7 @@ impl Screen {
         };
         let failed = |node: u64| self.failures.iter().any(|f| f.0 == node && node != 0);
         let (mut frames, mut boxes, mut controls) = (vec![], vec![], vec![]);
+        let mut box_bright = vec![true; self.layout.boxes.len()];
         self.frame_ids.clear();
         self.box_ids.clear();
         for (i, b) in self.layout.boxes.iter().enumerate() {
@@ -831,6 +997,7 @@ impl Screen {
                 } else {
                     b.part == self.routed_part || reached_parts.contains(&b.part)
                 };
+            box_bright[i] = bright;
             let mut p = PBox { x, y, w, h, name: b.name.clone(), detail: b.detail.clone(), chips: b.chips.clone(), bright, ..Default::default() };
             match b.kind {
                 BoxKind::Frame => {
@@ -864,22 +1031,74 @@ impl Screen {
                 }
             }
         }
-        for (i, c) in self.layout.controls.iter().enumerate() {
-            let (x, y, w, h) = self.rect(c.bounds);
-            controls.push(PBox { x, y, w, h, name: c.name.clone(), bright: true, cursor: cursor == Some(Pick::Control(i)), ..Default::default() });
+        if self.mod_on {
+            for (i, c) in self.layout.controls.iter().enumerate() {
+                let (x, y, w, h) = self.rect(c.bounds);
+                controls.push(PBox { x, y, w, h, name: c.name.clone(), bright: true, cursor: cursor == Some(Pick::Control(i)), ..Default::default() });
+            }
         }
-        // Wires, in the theme's colors: a line per channel of a bus, dashed when disabled or draining.
-        let [audio, notes, disabled, draining, unconnected, _control, positive, warning, danger] = colors;
+        // Visible color-coded ports on every box.
+        let active_port = self.drag.as_ref().map(|d| d.from_port).or(self.wiring_from);
+        let hovered_port = self.drag.as_ref().and_then(|d| d.hovered);
+        let port_cursor = match self.stop {
+            Some(Stop::Port(i)) => Some(i),
+            _ => None,
+        };
+        let mut ports_now = Vec::with_capacity(self.layout.ports.len());
+        for (i, pt) in self.layout.ports.iter().enumerate() {
+            let (px, py) = self.px(pt.pos);
+            let active = active_port == Some(i);
+            let target = active_port.is_some_and(|from| from != i && self.layout.ports.get(from).is_some_and(|a| wires::ports_compatible(a, pt)));
+            let kind = match pt.kind {
+                PortKind::Notes => 0,
+                PortKind::AudioMono => 1,
+                PortKind::AudioStereo => 2,
+            };
+            ports_now.push(PPort {
+                x: px as f32,
+                y: py as f32,
+                is_input: pt.is_input,
+                kind,
+                active,
+                target,
+                hovered: hovered_port == Some(i),
+                cursor: port_cursor == Some(i),
+                bright: box_bright.get(pt.box_index).copied().unwrap_or(true),
+            });
+        }
+        // Live dashed accent rubber-band wire while dragging from a port.
+        let drag_commands = if let Some(d) = self.drag.as_ref().filter(|d| d.moved) {
+            if let Some(from) = self.layout.ports.get(d.from_port) {
+                let start = self.px(from.pos);
+                let end = d.hovered.and_then(|h| self.layout.ports.get(h)).map_or(d.pos, |p| self.px(p.pos));
+                let pts = if from.is_input { [end, start] } else { [start, end] };
+                wire_commands(&pts, 1, 0., Some((6., 4.)))
+            } else {
+                String::new()
+            }
+        } else {
+            String::new()
+        };
+        // Wires, in the theme's colors: a line per channel of a bus, dashed when disabled or draining;
+        // selected wire highlights in accent.
+        let [audio, notes, disabled, draining, unconnected, _control, positive, warning, danger, accent] = colors;
         let mut wires_now = vec![];
+        self.wire_hit_paths.clear();
         for p in &self.layout.paths {
             if p.points.len() < 2 {
                 continue;
             }
             let w = &self.g.wires[p.wire];
             let screen: Vec<(f64, f64)> = p.points.iter().map(|q| self.px(*q)).collect();
+            let sampled = sample_wire(&screen);
+            let mid = polyline_midpoint(&sampled);
+            self.wire_hit_paths.push((w.id, sampled));
+            let selected = self.selected_wire == Some(w.id);
             let peak = self.peaks.get(&w.id).copied();
             let sounding = self.meters_on && !w.notes && w.connected && p.state == WireState::Enabled && peak.is_some_and(|v| v >= 0.001); // -60 dB
-            let color = if !w.connected {
+            let color = if selected {
+                accent
+            } else if !w.connected {
                 unconnected
             } else if p.state == WireState::Draining {
                 draining
@@ -897,27 +1116,42 @@ impl Screen {
                 audio
             };
             let user = w.part.is_none();
-            let alpha = if focus && !self.touches(w) { 0.15 } else if user || sounding { 1. } else { 0.75 };
-            let width = (if user || p.state == WireState::Draining { 2.5 } else { 1.75 }) * self.scale.max(0.6);
+            let alpha = if selected { 1. } else if focus && !self.touches(w) { 0.15 } else if user || sounding { 1. } else { 0.75 };
+            let base_w = if selected { 3.2 } else if user || p.state == WireState::Draining { 2.5 } else { 1.75 };
+            let width = base_w * self.scale.max(0.6);
             let lines = wires::wire_channels(w, &self.g).min(8) as usize;
             let line = if lines > 1 { width * 0.7 } else { width };
             let gap = width * 0.5;
             let dash = (w.connected && p.state != WireState::Enabled).then_some((6., 4.));
-            wires_now.push(PWire { commands: wire_commands(&screen, lines, line + gap, dash), color, width: line as f32, alpha });
+            let mono_badge = wires::wire_is_mono_to_stereo(w, &self.g);
+            wires_now.push(PWire { commands: wire_commands(&screen, lines, line + gap, dash), color, width: line as f32, alpha, mono_badge, mid: (mid.0 as f32, mid.1 as f32) });
         }
-        // Control lines.
+        // Control lines (only shown when Mod toggle is on).
         let mut links_now = vec![];
-        for l in &self.layout.links {
-            let points: Vec<(f64, f64)> = if l.points.is_empty() { vec![self.px(l.from), self.px(l.to)] } else { l.points.iter().map(|q| self.px(*q)).collect() };
-            let lit = !focus || self.routed.is_some_and(|(n, _)| l.source == n || l.target == n);
-            let to = self.px(l.to);
-            links_now.push(PLink { commands: rounded(&points, 8. * self.scale), width: (2. * self.scale.max(0.6)) as f32, alpha: if lit { 1. } else { 0.15 }, dot: (to.0 as f32, to.1 as f32) });
+        if self.mod_on {
+            for l in &self.layout.links {
+                let points: Vec<(f64, f64)> = if l.points.is_empty() { vec![self.px(l.from), self.px(l.to)] } else { l.points.iter().map(|q| self.px(*q)).collect() };
+                let lit = !focus || self.routed.is_some_and(|(n, _)| l.source == n || l.target == n);
+                let to = self.px(l.to);
+                links_now.push(PLink { commands: rounded(&points, 8. * self.scale), width: (2. * self.scale.max(0.6)) as f32, alpha: if lit { 1. } else { 0.15 }, dot: (to.0 as f32, to.1 as f32) });
+            }
         }
         sync(&self.frames, &mut self.last_frames, frames, PBox::slint);
         sync(&self.boxes, &mut self.last_boxes, boxes, PBox::slint);
+        sync(&self.ports, &mut self.last_ports, ports_now, PPort::slint);
         sync(&self.controls, &mut self.last_controls, controls, PBox::slint);
-        sync(&self.wires, &mut self.last_wires, wires_now, |w| RoutingWire { commands: w.commands.as_str().into(), color: w.color, width: w.width, alpha: w.alpha });
+        sync(&self.wires, &mut self.last_wires, wires_now, |w| RoutingWire {
+            commands: w.commands.as_str().into(),
+            color: w.color,
+            width: w.width,
+            alpha: w.alpha,
+            mono_badge: w.mono_badge,
+            mid_x: w.mid.0,
+            mid_y: w.mid.1,
+        });
         sync(&self.links, &mut self.last_links, links_now, |l| RoutingLink { commands: l.commands.as_str().into(), width: l.width, alpha: l.alpha, dot_x: l.dot.0, dot_y: l.dot.1 });
+        view.set_dragging_wire(self.drag.is_some());
+        view.set_drag_wire_commands(drag_commands.as_str().into());
         // The panel.
         let units = ui.global::<RoutingState>().get_panel_units().max(1) as f32;
         let per = ui.global::<RoutingState>().get_panel_rows().max(1) as usize;
@@ -970,9 +1204,14 @@ impl Screen {
         state.set_view(if rows.len() > per { format!("Panel {}–{} of {}", self.panel_first + 1, end, rows.len()) } else { String::new() }.into());
     }
 
-    /// The screen's own actions, which the top bar carries: add a plugin, the parts collapsed, the meters.
+    /// The screen's own actions, which the top bar carries: add a plugin, collapse parts, meters, mod lines.
     pub fn bar_tools(&self) -> Vec<crate::topbar::Tool> {
-        vec![crate::topbar::Tool::new("+ Plugin"), crate::topbar::Tool { on: self.collapsed, ..crate::topbar::Tool::new("Parts collapsed") }, crate::topbar::Tool { on: self.meters_on, ..crate::topbar::Tool::new("Meters") }]
+        vec![
+            crate::topbar::Tool::new("+ Plugin"),
+            crate::topbar::Tool { on: self.collapsed, ..crate::topbar::Tool::new("Collapse") },
+            crate::topbar::Tool { on: self.meters_on, ..crate::topbar::Tool::new("Meters") },
+            crate::topbar::Tool { on: self.mod_on, ..crate::topbar::Tool::new("Mod") },
+        ]
     }
 
     // The panel.
@@ -981,14 +1220,84 @@ impl Screen {
         PCell { act, kind: 0, label: label.into(), on: false, value: 0., width, enabled: true }
     }
 
-    /// The panel for what is chosen, a row of words and cells each (`refresh`'s panel).
+    fn endpoint_name(&self, node: u64, port: u64, notes: bool) -> String {
+        if node == GRAPH_INPUT {
+            if notes {
+                "Keys & MIDI".into()
+            } else {
+                self.g.inputs.iter().find(|p| p.id == port).filter(|p| !p.name.is_empty()).map_or_else(|| "Audio in".into(), |p| p.name.clone())
+            }
+        } else if node == GRAPH_OUTPUT {
+            self.g.outputs.iter().find(|p| p.id == port).filter(|p| !p.name.is_empty()).map_or_else(|| "Output".into(), |p| p.name.clone())
+        } else {
+            self.g.name_of(node)
+        }
+    }
+
+    fn audio_channel_label(&self, w: &wires::Wire) -> String {
+        if !w.channels.is_empty() {
+            let src: BTreeSet<u64> = w.channels.iter().map(|c| c.0).collect();
+            if src.len() == 1 {
+                return match src.into_iter().next().unwrap_or(0) {
+                    0 => "Mono L".into(),
+                    1 => "Mono R".into(),
+                    n => format!("Mono {}", n + 1),
+                };
+            }
+            return format!("Ch 1–{}", src.len());
+        }
+        if wires::wire_channels(w, &self.g) == 1 { "Mono".into() } else { "Stereo".into() }
+    }
+
+    /// Slim single-row context bar for a selected wire or selected box (#1012).
     fn panel_rows(&self) -> Vec<PRow> {
         let mut rows = vec![];
+        // Selected wire: slim single-row context bar with Source -> Dest, Level, Channels, On, M, S, + Insert Plugin, Disconnect.
+        if let Some(wid) = self.selected_wire {
+            if let Some(w) = self.g.wires.iter().find(|w| w.id == wid) {
+                let src = self.endpoint_name(w.from, w.from_port, w.notes);
+                let dst = self.endpoint_name(w.to, w.to_port, w.notes);
+                let user = w.part.is_none();
+                let mut cells = vec![];
+                if w.notes {
+                    if w.from == GRAPH_INPUT && user {
+                        let channel = zone_channel(&w.zones);
+                        let label = match channel {
+                            -1 => "Several channels".to_string(),
+                            0 => "Wire channel: any".to_string(),
+                            n => format!("Wire channel: {n}"),
+                        };
+                        cells.push(PCell { kind: 3, ..Self::cell(Act::WireChannel(w.id), &label, 1.1) });
+                    }
+                    cells.push(PCell { kind: 1, on: w.enabled, ..Self::cell(Act::WireOn(w.id), "On", 0.45) });
+                    cells.push(Self::cell(Act::InsertPluginOnWire(w.id), "+ Insert Plugin", 1.05));
+                    if user {
+                        cells.push(Self::cell(Act::Disconnect(w.id), "Disconnect", 0.8));
+                    }
+                } else {
+                    cells.push(PCell { kind: 2, value: w.level.clamp(0., 1.) as f32, enabled: w.split == 0, ..Self::cell(Act::WireLevel(w.id), "", 1.2) });
+                    let ch_label = self.audio_channel_label(w);
+                    cells.push(PCell { enabled: user, ..Self::cell(Act::WireAudioChannels(w.id), &ch_label, 0.7) });
+                    cells.push(PCell { kind: 1, on: w.enabled, ..Self::cell(Act::WireOn(w.id), "On", 0.45) });
+                    cells.push(PCell { kind: 1, on: w.mute, ..Self::cell(Act::WireMute(w.id), "M", 0.3) });
+                    cells.push(PCell { kind: 1, on: w.solo, ..Self::cell(Act::WireSolo(w.id), "S", 0.3) });
+                    cells.push(Self::cell(Act::InsertPluginOnWire(w.id), "+ Insert Plugin", 1.05));
+                    if user {
+                        cells.push(Self::cell(Act::Disconnect(w.id), "Disconnect", 0.8));
+                    }
+                }
+                rows.push(PRow { kind: 3, text: format!("{src} → {dst}"), cells });
+            }
+            return rows;
+        }
         if self.routed_part != 0 {
             let part = self.g.parts.iter().find(|p| p.id == self.routed_part);
             let mut cells = vec![Self::cell(Act::OpenPart(self.routed_part), "Open part", 0.8)];
             if self.collapsed {
                 cells.push(Self::cell(Act::ToggleExpand(self.routed_part), if self.expanded.contains(&self.routed_part) { "Collapse" } else { "Expand" }, 0.8));
+            }
+            if self.primary_port_for_selection().is_some() {
+                cells.push(Self::cell(Act::Connect, "Connect", 0.7));
             }
             rows.push(PRow { kind: 3, text: part.map_or(String::new(), |p| p.name.clone()), cells });
             return rows;
@@ -999,14 +1308,10 @@ impl Screen {
         let routing = self.routing_nodes();
         let Some(chosen) = routing.find(node, port) else { return rows };
         let info = self.g.node(node);
-        let sends_audio = if node == GRAPH_INPUT { port != NOTES_PORT } else { info.is_some_and(|n| !n.outputs.is_empty()) };
         let sends_notes = if node == GRAPH_INPUT { port == NOTES_PORT } else { info.is_some_and(|n| n.note_outputs > 0) };
         let mut cells = vec![];
-        if sends_audio {
-            cells.push(Self::cell(Act::ConnectAudio, "Connect audio to...", 1.0));
-        }
-        if sends_notes {
-            cells.push(Self::cell(Act::ConnectNotes, "Connect notes to...", 1.0));
+        if self.primary_port_for_selection().is_some() {
+            cells.push(Self::cell(Act::Connect, "Connect", 0.7));
         }
         if sends_notes && node == GRAPH_INPUT && self.keys_offered {
             cells.push(Self::cell(Act::Keys, "Keyboard", 0.8));
@@ -1044,41 +1349,6 @@ impl Screen {
                 continue;
             }
             rows.push(PRow { kind: 2, text: format!("{name} → {}", reached.join(", ")), cells: vec![Self::cell(Act::DisconnectLane(node, *lane), "Disconnect", 0.8)] });
-        }
-        // Each input with sources: a Mix row per source.
-        for input in wires::inputs_of(&self.g, node) {
-            if node == GRAPH_OUTPUT && input.port != port {
-                continue;
-            }
-            rows.push(PRow { kind: 1, text: format!("{}{}", input.name, if input.rows.len() > 1 { format!(" · mixed from {} sources", input.rows.len()) } else { String::new() }), cells: vec![] });
-            for row in &input.rows {
-                let wire = self.g.wires.iter().find(|w| w.id == row.wire);
-                let enabled = wire.is_none_or(|w| w.enabled);
-                let mut cells = vec![PCell { kind: 1, on: enabled, ..Self::cell(Act::WireOn(row.wire), "On", 0.45) }];
-                if input.port == NOTES_PORT {
-                    // A note wire from the keys and MIDI: which channel it takes.
-                    if row.keys && row.user {
-                        let channel = zone_channel(&wire.map_or(vec![], |w| w.zones.clone()));
-                        let label = match channel {
-                            -1 => "Several channels".to_string(),
-                            0 => "Wire channel: any".to_string(),
-                            n => format!("Wire channel: {n}"),
-                        };
-                        cells.push(PCell { kind: 3, ..Self::cell(Act::WireChannel(row.wire), &label, 1.2) });
-                    }
-                    if row.user {
-                        cells.push(Self::cell(Act::Disconnect(row.wire), "Disconnect", 0.8));
-                    }
-                } else {
-                    cells.push(PCell { kind: 2, value: row.level.clamp(0., 1.) as f32, enabled: row.editable, ..Self::cell(Act::WireLevel(row.wire), "", 1.4) });
-                    cells.push(PCell { kind: 1, on: row.mute, ..Self::cell(Act::WireMute(row.wire), "M", 0.3) });
-                    cells.push(PCell { kind: 1, on: row.solo, ..Self::cell(Act::WireSolo(row.wire), "S", 0.3) });
-                    if row.user {
-                        cells.push(Self::cell(Act::Disconnect(row.wire), "Disconnect", 0.8));
-                    }
-                }
-                rows.push(PRow { kind: 3, text: format!("{}{}", row.source, if row.user { "" } else { " · part" }), cells });
-            }
         }
         rows
     }
@@ -1127,44 +1397,103 @@ impl Screen {
 
     // The menus.
 
-    /// Destinations for a wire from the chosen node: every node that takes that kind, and the outputs
-    /// (`connectMenu`).
-    fn connect_menu(&mut self, notes: bool) -> Option<(String, Vec<Item>)> {
-        let (from, _) = self.routed?;
-        let routing = self.routing_nodes();
-        self.choices.clear();
-        let mut items = vec![];
-        let mut seen_output = false;
-        for n in &routing.nodes {
-            if n.node == from || n.node == GRAPH_INPUT {
-                continue;
-            }
-            if n.node == GRAPH_OUTPUT {
-                if notes || seen_output {
-                    continue;
-                }
-                seen_output = true;
-            } else {
-                let Some(info) = self.g.node(n.node) else { continue };
-                if if notes { info.note_inputs == 0 } else { info.inputs.is_empty() } {
-                    continue;
-                }
-            }
-            self.choices.push(Choice::Connect(from, n.node, notes));
-            items.push(Item::choice(format!("{}{}", if n.node == GRAPH_OUTPUT { "Main output" } else { n.name.as_str() }, if n.part != 0 { format!(" · {}", n.part_name) } else { String::new() }), self.choices.len() - 1));
-        }
-        if items.is_empty() {
-            items.push(Item::choice("Nothing takes this", 0).off());
-        }
-        Some((if notes { "Connect notes to" } else { "Connect audio to" }.into(), items))
+    /// Unique name for a new plugin outside the parts.
+    fn unique_name(&self, base: &str) -> String {
+        let names: Vec<&str> = self.g.nodes.iter().map(|n| n.name.as_str()).collect();
+        (1..).map(|n| if n > 1 { format!("{base} {n}") } else { base.to_string() }).find(|n| !names.contains(&n.as_str())).unwrap_or_default()
     }
 
     /// Adds a plugin outside the parts, named uniquely, via `graph.add` (committed when the engine replies).
     pub fn add_plugin(&mut self, p: &Plugin) {
-        let names: Vec<&str> = self.g.nodes.iter().map(|n| n.name.as_str()).collect();
-        let name = (1..).map(|n| if n > 1 { format!("{} {n}", p.name) } else { p.name.clone() }).find(|n| !names.contains(&n.as_str())).unwrap_or_default();
+        let name = self.unique_name(&p.name);
         self.said.clear();
         self.out.push((Request::Add, "graph.add", json!({"name": name, "path": p.path, "pluginId": p.id})));
+    }
+
+    /// Splices a chosen plugin into an existing wire (#1012): adds the plugin via `graph.add`, then on reply
+    /// disconnects the old wire, connects source -> plugin -> dest, and commits.
+    pub fn insert_plugin_on_wire(&mut self, wire_id: u64, p: &Plugin) {
+        let Some(w) = self.g.wires.iter().find(|w| w.id == wire_id).cloned() else { return };
+        self.pending_splice = Some(PendingSplice { wire_id, from: w.from, to: w.to, from_port: w.from_port, to_port: w.to_port, notes: w.notes });
+        let name = self.unique_name(&p.name);
+        self.said.clear();
+        self.out.push((Request::SpliceAdd, "graph.add", json!({"name": name, "path": p.path, "pluginId": p.id})));
+    }
+
+    /// Push a connect request (`graph.connect` for main ports / notes, `wires.connect` for explicit audio ports).
+    fn push_connect(&mut self, from: u64, from_port: u64, to: u64, to_port: u64, notes: bool) {
+        if notes {
+            self.out.push((Request::Edit, "graph.connect", json!({"kind": "notes", "from": from, "to": to})));
+        } else if from_port == 0 && to_port == 0 {
+            self.out.push((Request::Edit, "graph.connect", json!({"kind": "audio", "from": from, "to": to})));
+        } else {
+            self.out.push((Request::Edit, "wires.connect", json!({"kind": "audio", "from": from, "to": to, "fromPort": from_port, "toPort": to_port})));
+        }
+    }
+
+    /// Connect two compatible ports by index in `layout.ports` and commit.
+    fn connect_ports_by_index(&mut self, a_idx: usize, b_idx: usize) {
+        let (Some(a), Some(b)) = (self.layout.ports.get(a_idx).cloned(), self.layout.ports.get(b_idx).cloned()) else { return };
+        if !wires::ports_compatible(&a, &b) {
+            return;
+        }
+        let (src, dst) = if !a.is_input { (a, b) } else { (b, a) };
+        self.said.clear();
+        self.push_connect(src.node, src.port, dst.node, dst.port, src.kind.is_notes());
+        self.out.push((Request::Edit, "graph.commit", json!({})));
+    }
+
+    /// Primary port index for the currently selected box or collapsed part (prefers output, falls back to input).
+    fn primary_port_for_selection(&self) -> Option<usize> {
+        if self.routed_part != 0 {
+            let out = self.layout.ports.iter().position(|p| p.part == self.routed_part && !p.is_input);
+            return out.or_else(|| self.layout.ports.iter().position(|p| p.part == self.routed_part && p.is_input));
+        }
+        let (node, port) = self.routed?;
+        let matches = |p: &wires::LPort| {
+            p.part == 0 && p.node == node && ((node != GRAPH_INPUT && node != GRAPH_OUTPUT) || p.port == port)
+        };
+        self.layout.ports.iter().position(|p| matches(p) && !p.is_input)
+            .or_else(|| self.layout.ports.iter().position(|p| matches(p) && p.is_input))
+    }
+
+    /// Indices of all ports compatible with `from_idx`, sorted left-to-right, top-to-bottom.
+    fn compatible_targets(&self, from_idx: usize) -> Vec<usize> {
+        let Some(from) = self.layout.ports.get(from_idx) else { return vec![] };
+        let mut list: Vec<(usize, f64, f64)> = self.layout.ports.iter().enumerate()
+            .filter(|(i, p)| *i != from_idx && wires::ports_compatible(from, p))
+            .map(|(i, p)| (i, p.pos.x, p.pos.y))
+            .collect();
+        list.sort_by(|a, b| a.1.total_cmp(&b.1).then_with(|| a.2.total_cmp(&b.2)));
+        list.into_iter().map(|t| t.0).collect()
+    }
+
+    /// Cycle audio wire channel routing between Stereo (auto), Mono L, and Mono R for a user wire.
+    fn cycle_audio_channels(&mut self, wire_id: u64) {
+        let Some(w) = self.g.wires.iter().find(|w| w.id == wire_id && !w.notes && w.part.is_none()).cloned() else { return };
+        let next_channels: Vec<Vec<u64>> = if w.channels.is_empty() {
+            vec![vec![0, 0], vec![0, 1]]
+        } else if w.channels.iter().all(|c| c.0 == 0) {
+            vec![vec![1, 0], vec![1, 1]]
+        } else {
+            vec![]
+        };
+        self.said.clear();
+        self.out.push((Request::Edit, "wires.disconnect", json!({"wire": wire_id})));
+        let mut params = json!({
+            "kind": "audio",
+            "from": w.from,
+            "to": w.to,
+            "fromPort": w.from_port,
+            "toPort": w.to_port,
+            "level": w.level,
+            "pan": w.pan,
+        });
+        if !next_channels.is_empty() {
+            params["channels"] = json!(next_channels);
+        }
+        self.out.push((Request::Edit, "wires.connect", params));
+        self.out.push((Request::Edit, "graph.commit", json!({})));
     }
 
     /// A lane of the chosen plugin to a control (one already there, or a new one) or to another plugin's
@@ -1227,7 +1556,6 @@ impl Screen {
     pub fn chosen(&mut self, id: usize) {
         let Some(choice) = self.choices.get(id).cloned() else { return };
         match choice {
-            Choice::Connect(from, to, notes) => self.edit("graph.connect", json!({"kind": if notes { "notes" } else { "audio" }, "from": from, "to": to})),
             Choice::LaneControl(node, lane, control) => {
                 if control != 0 {
                     self.lane_source(node, lane, control);
@@ -1345,8 +1673,18 @@ impl Screen {
             Act::OpenPart(id) => return Outcome::OpenPart(id as u32),
             Act::EditNode(part, node) => return Outcome::EditNode(part as u32, node),
             Act::ToggleExpand(id) => self.toggle_expand(id),
-            Act::ConnectAudio => self.ready_menu = self.connect_menu(false),
-            Act::ConnectNotes => self.ready_menu = self.connect_menu(true),
+            Act::Connect => {
+                if let Some(port_idx) = self.primary_port_for_selection() {
+                    let targets = self.compatible_targets(port_idx);
+                    if targets.is_empty() {
+                        self.said = "No compatible ports to connect".into();
+                    } else {
+                        self.wiring_from = Some(port_idx);
+                        self.said = "Select a highlighted port to connect".into();
+                        self.stop = Some(Stop::Port(targets[0]));
+                    }
+                }
+            }
             Act::ConnectLane => self.ready_menu = self.lane_menu_start(),
             Act::Keys => return Outcome::Keys(String::new()),
             Act::Power(node, off) => self.edit("graph.enable", json!({"node": node, "enabled": off})),
@@ -1365,9 +1703,15 @@ impl Screen {
                 self.set_wire_on(w, !on);
             }
             Act::WireLevel(_) | Act::WireChannel(_) => self.editing = !self.editing,
+            Act::WireAudioChannels(w) => self.cycle_audio_channels(w),
             Act::WireMute(w) => self.mix(w, |w| w.mute = !w.mute),
             Act::WireSolo(w) => self.mix(w, |w| w.solo = !w.solo),
+            Act::InsertPluginOnWire(w) => {
+                let notes = self.wire_of(w).is_some_and(|x| x.notes);
+                return Outcome::InsertPluginOnWire(w, notes);
+            }
             Act::Disconnect(w) => {
+                self.selected_wire = None;
                 self.stop = None;
                 self.edit("wires.disconnect", json!({"wire": w}));
             }
@@ -1405,6 +1749,8 @@ impl Screen {
 
     /// What a press on a place of the canvas does: choose a plugin, end or part (again: let go of it).
     fn press_pick(&mut self, pick: Pick) -> Outcome {
+        self.selected_wire = None;
+        self.wiring_from = None;
         match pick {
             Pick::Control(_) => return Outcome::Controls,
             Pick::Frame(i) | Pick::Box(i) => {
@@ -1444,9 +1790,12 @@ impl Screen {
                 self.dirty = true;
                 crate::settings::keep_routing_collapsed(self.collapsed);
             }
-            _ => {
+            2 => {
                 self.meters_on = !self.meters_on;
                 self.peaks.clear();
+            }
+            _ => {
+                self.mod_on = !self.mod_on;
             }
         }
         Outcome::Stay
@@ -1458,6 +1807,12 @@ impl Screen {
             Stop::Canvas(i) => {
                 if let Some(p) = self.order.get(i).copied() {
                     return self.press_pick(p);
+                }
+            }
+            Stop::Port(target_idx) => {
+                if let Some(from_idx) = self.wiring_from.take() {
+                    self.connect_ports_by_index(from_idx, target_idx);
+                    self.stop = None;
                 }
             }
             Stop::Panel(r, c) => {
@@ -1477,7 +1832,7 @@ impl Screen {
         let Some(ui) = self.ui.upgrade() else { return };
         let fs = f64::from(ui.global::<Theme>().get_font_scale()).max(1.);
         let (cw, ch) = self.canvas();
-        let (lw, lh) = (f64::from(self.layout.width.max(1)), f64::from(self.layout.height.max(1)));
+        let (lw, lh) = self.layout_size();
         let old_scale = self.scale;
         let origin = (((cw - lw * old_scale) / 2.).max(0.), ((ch - lh * old_scale) / 2.).max(0.));
         let view = ui.global::<RoutingState>();
@@ -1586,7 +1941,22 @@ impl Screen {
 
     /// The cursor is on the first stop: moving up leaves for the top bar's actions.
     pub fn at_top(&self) -> bool {
-        self.stop == self.stops().first().copied() && !self.editing
+        self.wiring_from.is_none() && self.stop == self.stops().first().copied() && !self.editing
+    }
+
+    /// Step through compatible target ports while in wiring-target mode.
+    fn step_wiring_target(&mut self, by: i64) {
+        let Some(from_idx) = self.wiring_from else { return };
+        let targets = self.compatible_targets(from_idx);
+        if targets.is_empty() {
+            self.stop = None;
+            return;
+        }
+        let at = match self.stop {
+            Some(Stop::Port(p)) => targets.iter().position(|t| *t == p).map_or(0, |i| (i as i64 + by).clamp(0, targets.len() as i64 - 1) as usize),
+            _ => 0,
+        };
+        self.stop = Some(Stop::Port(targets[at]));
     }
 
     /// What the screen's first and last knobs do here (issue #473).
@@ -1596,11 +1966,15 @@ impl Screen {
 
     /// A navigation action.
     pub fn act(&mut self, action: Action) -> Outcome {
-        self.said.clear();
+        if self.wiring_from.is_none() {
+            self.said.clear();
+        }
         let pane = |p: Option<u8>, touched: u8| p.map_or(touched, |p| p.min(1));
         match action {
             Action::Move { pane: p, by } => {
-                if self.editing {
+                if self.wiring_from.is_some() {
+                    self.step_wiring_target(i64::from(by));
+                } else if self.editing {
                     self.step_value(i64::from(by));
                 } else {
                     let to = pane(p, self.touched);
@@ -1613,7 +1987,9 @@ impl Screen {
                 }
             }
             Action::Arrow { dx, dy } => {
-                if self.editing {
+                if self.wiring_from.is_some() {
+                    self.step_wiring_target(i64::from(if dx != 0 { dx } else { dy }));
+                } else if self.editing {
                     self.step_value(i64::from(if dx != 0 { dx } else { dy }));
                 } else if dx != 0 && matches!(self.stop, Some(Stop::Canvas(_))) {
                     self.across(i64::from(dx));
@@ -1622,12 +1998,12 @@ impl Screen {
                 }
             }
             Action::Page(by) => {
-                if !self.editing {
+                if !self.editing && self.wiring_from.is_none() {
                     self.turn_panel(by);
                 }
             }
             Action::End(by) => {
-                if !self.editing {
+                if !self.editing && self.wiring_from.is_none() {
                     let stops = self.stops();
                     self.stop = if by < 0 { stops.first().copied() } else { stops.last().copied() };
                 }
@@ -1641,7 +2017,11 @@ impl Screen {
             }
             Action::Reset => {}
             Action::Cancel(_) => {
-                if self.editing {
+                if self.wiring_from.is_some() {
+                    self.wiring_from = None;
+                    self.stop = None;
+                    self.said.clear();
+                } else if self.editing {
                     self.editing = false;
                 } else if self.stop.is_some() {
                     self.stop = None;
@@ -1760,11 +2140,159 @@ impl Screen {
         self.layout.paths.iter().filter(|p| p.points.len() >= 2 && !self.g.wires[p.wire].notes).map(|p| (self.g.wires[p.wire].id, self.px(p.points[0]), self.px(*p.points.last().unwrap()), wires::wire_channels(&self.g.wires[p.wire], &self.g) as usize)).collect()
     }
 
+    /// A canvas content pixel on wire `wire_id`, for click-on-wire tests.
+    #[cfg(test)]
+    pub fn wire_point(&self, wire_id: u64) -> Option<(f32, f32)> {
+        self.wire_hit_paths.iter().find(|(id, _)| *id == wire_id).map(|(_, poly)| {
+            let m = polyline_midpoint(poly);
+            (m.0 as f32, m.1 as f32)
+        })
+    }
+
+    /// Index of a port in `layout.ports` (and `RoutingState.ports`) matching `(node, is_input, notes)`, for tests.
+    #[cfg(test)]
+    pub fn port_index(&self, node: u64, is_input: bool, notes: bool) -> Option<usize> {
+        self.layout.ports.iter().position(|p| p.node == node && p.is_input == is_input && p.kind.is_notes() == notes)
+    }
+
+    /// Index of a collapsed part's port in `layout.ports` matching `(part, is_input, notes)`, for tests.
+    #[cfg(test)]
+    pub fn part_port_index(&self, part: u64, is_input: bool, notes: bool) -> Option<usize> {
+        self.layout.ports.iter().position(|p| p.part == part && p.is_input == is_input && p.kind.is_notes() == notes)
+    }
+
+    /// A tap on the canvas background or on a wire (#1012): hit-tests wires first, otherwise clears selection/wiring mode.
+    pub fn canvas_tapped(&mut self, x: f32, y: f32) {
+        self.touched();
+        let pt = (f64::from(x), f64::from(y));
+        let threshold = 12. * self.scale.max(1.);
+        let hit = self.wire_hit_paths.iter()
+            .map(|(id, poly)| {
+                let user = self.wire_of(*id).is_some_and(|w| w.part.is_none());
+                (*id, dist_to_polyline(pt, poly), user)
+            })
+            .filter(|(_, d, _)| *d <= threshold)
+            .min_by(|a, b| {
+                if (a.1 - b.1).abs() <= 1.5 {
+                    b.2.cmp(&a.2).then_with(|| a.1.total_cmp(&b.1))
+                } else {
+                    a.1.total_cmp(&b.1)
+                }
+            })
+            .map(|(id, _, _)| id);
+        self.wiring_from = None;
+        self.said.clear();
+        if let Some(wid) = hit {
+            let again = self.selected_wire == Some(wid);
+            self.selected_wire = (!again).then_some(wid);
+            self.routed = None;
+            self.routed_part = 0;
+            self.panel_first = 0;
+        } else {
+            self.selected_wire = None;
+            self.routed = None;
+            self.routed_part = 0;
+        }
+        self.show();
+    }
+
+    /// Find the closest compatible target port within hit radius of canvas content position `pos`.
+    fn snap_target_port(&self, from_idx: usize, pos: (f64, f64)) -> Option<usize> {
+        let from = self.layout.ports.get(from_idx)?;
+        let radius = 24. * self.scale.max(1.);
+        self.layout.ports.iter().enumerate()
+            .filter(|(i, p)| *i != from_idx && wires::ports_compatible(from, p))
+            .map(|(i, p)| {
+                let (px, py) = self.px(p.pos);
+                (i, (px - pos.0).hypot(py - pos.1))
+            })
+            .filter(|(_, d)| *d <= radius)
+            .min_by(|a, b| a.1.total_cmp(&b.1))
+            .map(|(i, _)| i)
+    }
+
+    /// Pointer pressed on a port jack: begins a drag-to-wire gesture (or tap if released without dragging).
+    pub fn port_down(&mut self, index: i32, x: f32, y: f32) {
+        self.touched();
+        let idx = index.max(0) as usize;
+        if idx >= self.layout.ports.len() {
+            return;
+        }
+        let pos = (f64::from(x), f64::from(y));
+        self.drag = Some(DragWire { from_port: idx, start: pos, pos, moved: false, hovered: None });
+        self.show();
+    }
+
+    /// Pointer moved while dragging from a port jack: updates the live rubber-band wire and hovered target.
+    pub fn port_move(&mut self, _index: i32, x: f32, y: f32) {
+        let pos = (f64::from(x), f64::from(y));
+        let Some(mut d) = self.drag.take() else { return };
+        d.pos = pos;
+        if (d.pos.0 - d.start.0).hypot(d.pos.1 - d.start.1) > 6. {
+            d.moved = true;
+        }
+        if d.moved {
+            d.hovered = self.snap_target_port(d.from_port, d.pos);
+        }
+        self.drag = Some(d);
+        self.show();
+    }
+
+    /// Pointer released from a port jack: completes drag-to-wire if dragged onto a compatible port,
+    /// otherwise performs tap-to-wire.
+    pub fn port_up(&mut self, index: i32, x: f32, y: f32) {
+        let drag = self.drag.take();
+        if let Some(d) = drag.filter(|d| d.moved) {
+            let pos = (f64::from(x), f64::from(y));
+            if let Some(target) = self.snap_target_port(d.from_port, pos).or(d.hovered) {
+                self.connect_ports_by_index(d.from_port, target);
+                self.wiring_from = None;
+            }
+            self.show();
+        } else {
+            self.tap_port(index);
+        }
+    }
+
+    /// Pointer drag canceled: clears active drag state cleanly.
+    pub fn port_cancel(&mut self) {
+        self.drag = None;
+        self.show();
+    }
+
+    /// Tap on a port jack: enters wiring-target mode, or connects if already in wiring-target mode and compatible.
+    pub fn tap_port(&mut self, index: i32) {
+        self.touched();
+        let idx = index.max(0) as usize;
+        if idx >= self.layout.ports.len() {
+            return;
+        }
+        if let Some(from_idx) = self.wiring_from {
+            if from_idx == idx {
+                self.wiring_from = None;
+                self.said.clear();
+            } else if self.layout.ports.get(from_idx).is_some_and(|a| wires::ports_compatible(a, &self.layout.ports[idx])) {
+                self.connect_ports_by_index(from_idx, idx);
+                self.wiring_from = None;
+            } else {
+                self.wiring_from = Some(idx);
+                self.said = "Select a highlighted port to connect".into();
+            }
+        } else {
+            self.wiring_from = Some(idx);
+            self.selected_wire = None;
+            self.said = "Select a highlighted port to connect".into();
+        }
+        self.show();
+    }
+
     /// The cursor drops when the screen goes.
     pub fn hidden(&mut self) {
         self.stop = None;
         self.editing = false;
         self.held = None;
+        self.wiring_from = None;
+        self.drag = None;
         self.said.clear();
         self.show();
     }

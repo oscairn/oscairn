@@ -72,6 +72,8 @@ pub struct PartInfo {
     pub draining: bool,
     /// Every node of its chain and lanes, and its splits' own nodes, in id order.
     pub nodes: BTreeSet<u64>,
+    /// Chain nodes in signal-flow order (for collapsed part entry/exit ports).
+    pub chain_order: Vec<u64>,
     /// Its plugins in chain order as a collapsed part's box shows them.
     pub chips: Vec<String>,
 }
@@ -164,7 +166,7 @@ impl Graph {
                 let id = p["id"].as_u64().unwrap_or(0);
                 let mut flat = Vec::new();
                 crate::play::chain_nodes(&p["chain"], &p["splits"], 0, &mut flat);
-                let mut owned: BTreeSet<u64> = flat.into_iter().collect();
+                let mut owned: BTreeSet<u64> = flat.iter().copied().collect();
                 for s in p["splits"].as_array().into_iter().flatten() {
                     for key in ["splitter", "joiner"] {
                         if let Some(n) = s[key].as_u64().filter(|n| *n != 0) {
@@ -174,7 +176,7 @@ impl Graph {
                 }
                 let mute = p["mute"].as_bool().unwrap_or(false);
                 let draining = wires.iter().any(|w| w.part == Some(id) && (ringing.contains(&w.from) || ringing.contains(&w.to)));
-                PartInfo { id, name: p["name"].as_str().unwrap_or_default().into(), bus: p["input"]["kind"] == "bus", mute, draining, nodes: owned, chips: chips(&p["chain"], p, &by_id) }
+                PartInfo { id, name: p["name"].as_str().unwrap_or_default().into(), bus: p["input"]["kind"] == "bus", mute, draining, nodes: owned, chain_order: flat, chips: chips(&p["chain"], p, &by_id) }
             })
             .collect();
         let mut draining = HashSet::new();
@@ -369,7 +371,21 @@ pub fn wire_channels(w: &Wire, g: &Graph) -> u64 {
     ports.iter().find(|p| p.id == w.from_port).map_or(1, |p| p.channels.max(1))
 }
 
+/// Whether an audio wire carries mono (1 channel) into a stereo (2+ channel) destination port.
+pub fn wire_is_mono_to_stereo(w: &Wire, g: &Graph) -> bool {
+    if w.notes || wire_channels(w, g) != 1 {
+        return false;
+    }
+    let dst_ports: &[Port] = if w.to == GRAPH_OUTPUT {
+        &g.outputs
+    } else {
+        g.node(w.to).map_or(&[][..], |n| &n.inputs[..])
+    };
+    dst_ports.iter().find(|p| p.id == w.to_port).is_some_and(|p| p.channels >= 2)
+}
+
 /// One source into a node's input: a row of that input's implicit Mix.
+#[cfg(test)]
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct MixRow {
     pub wire: u64,
@@ -385,6 +401,7 @@ pub struct MixRow {
     pub keys: bool,
 }
 
+#[cfg(test)]
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct RoutingInput {
     pub port: u64,
@@ -393,6 +410,7 @@ pub struct RoutingInput {
 }
 
 /// A node's audio inputs that have sources, with a row per source (its Mix), and its notes (`inputsOf`).
+#[cfg(test)]
 pub fn inputs_of(g: &Graph, node: u64) -> Vec<RoutingInput> {
     let mut out: Vec<RoutingInput> = vec![];
     let ports: &[Port] = if node == GRAPH_OUTPUT { &g.outputs } else { g.node(node).map_or(&[][..], |n| &n.inputs[..]) };
@@ -855,10 +873,62 @@ pub struct Link {
     pub points: Vec<Pt>,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PortKind {
+    Notes,
+    AudioMono,
+    AudioStereo,
+}
+
+impl PortKind {
+    pub fn is_notes(self) -> bool {
+        self == PortKind::Notes
+    }
+
+    pub fn audio(channels: u64) -> PortKind {
+        if channels <= 1 { PortKind::AudioMono } else { PortKind::AudioStereo }
+    }
+}
+
+/// A visible input or output port jack on a Routing box's left (input) or right (output) edge.
+#[derive(Clone, Debug, PartialEq)]
+pub struct LPort {
+    /// Index into `Layout::boxes` that owns this port.
+    pub box_index: usize,
+    /// Real engine node id (for a collapsed part, its entry or exit node).
+    pub node: u64,
+    /// Audio port id (or `NOTES_PORT` for notes).
+    pub port: u64,
+    /// Collapsed part id if exposed on a collapsed part box, else 0.
+    pub part: u64,
+    pub is_input: bool,
+    pub kind: PortKind,
+    pub channels: u64,
+    pub name: String,
+    /// Center position on the box's left/right edge in layout coordinates.
+    pub pos: Pt,
+}
+
+/// Whether two ports can be wired together: one output and one input, same signal domain (notes with
+/// notes, audio with audio regardless of mono/stereo), and not on the same node or collapsed part.
+pub fn ports_compatible(a: &LPort, b: &LPort) -> bool {
+    if a.is_input == b.is_input || a.kind.is_notes() != b.kind.is_notes() {
+        return false;
+    }
+    if a.node == b.node {
+        return false;
+    }
+    if a.part != 0 && a.part == b.part {
+        return false;
+    }
+    true
+}
+
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Layout {
     /// Frames first, then what is drawn over them.
     pub boxes: Vec<LBox>,
+    pub ports: Vec<LPort>,
     pub paths: Vec<LPath>,
     pub controls: Vec<ControlNode>,
     pub links: Vec<Link>,
@@ -1058,6 +1128,139 @@ pub fn layout_routing(g: &Graph, collapsed: bool, expanded: &BTreeSet<u64>, m: &
     for (i, e) in &inner_edge {
         let part = part_of[&g.wires[*i].from];
         out.paths.push(LPath { wire: *i, state: wire_state(&g.wires[*i], g), points: shifted(part, &inner[&part].placed.paths[*e]) });
+    }
+    // Ports on every box: inputs on the left edge, outputs on the right edge.
+    for (bi, b) in out.boxes.iter().enumerate() {
+        if b.kind == BoxKind::Frame {
+            continue;
+        }
+        let mut ins: Vec<(u64, u64, PortKind, u64, String)> = vec![];
+        let mut outs: Vec<(u64, u64, PortKind, u64, String)> = vec![];
+        match b.kind {
+            BoxKind::Node => {
+                if b.node == GRAPH_INPUT {
+                    if b.port == NOTES_PORT {
+                        outs.push((GRAPH_INPUT, NOTES_PORT, PortKind::Notes, 1, "Notes".into()));
+                    } else {
+                        let p = g.inputs.iter().find(|p| p.id == b.port);
+                        let ch = p.map_or(2, |p| p.channels.max(1));
+                        let name = p.map_or_else(|| "Audio".into(), |p| if p.name.is_empty() { "Audio".into() } else { p.name.clone() });
+                        outs.push((GRAPH_INPUT, b.port, PortKind::audio(ch), ch, name));
+                    }
+                } else if b.node == GRAPH_OUTPUT {
+                    let p = g.outputs.iter().find(|p| p.id == b.port);
+                    let ch = p.map_or(2, |p| p.channels.max(1));
+                    let name = p.map_or_else(|| "Output".into(), |p| if p.name.is_empty() { "Output".into() } else { p.name.clone() });
+                    ins.push((GRAPH_OUTPUT, b.port, PortKind::audio(ch), ch, name));
+                } else if let Some(n) = g.node(b.node) {
+                    if n.note_inputs > 0 {
+                        ins.push((n.id, NOTES_PORT, PortKind::Notes, 1, "Notes".into()));
+                    }
+                    for p in &n.inputs {
+                        let ch = p.channels.max(1);
+                        let name = if p.name.is_empty() { "Audio in".into() } else { p.name.clone() };
+                        ins.push((n.id, p.id, PortKind::audio(ch), ch, name));
+                    }
+                    if n.note_outputs > 0 {
+                        outs.push((n.id, NOTES_PORT, PortKind::Notes, 1, "Notes".into()));
+                    }
+                    for p in &n.outputs {
+                        let ch = p.channels.max(1);
+                        let name = if p.name.is_empty() { "Audio out".into() } else { p.name.clone() };
+                        outs.push((n.id, p.id, PortKind::audio(ch), ch, name));
+                    }
+                }
+            }
+            BoxKind::Part => {
+                if let Some(part) = g.parts.iter().find(|p| p.id == b.part) {
+                    let ordered: Vec<u64> = if !part.chain_order.is_empty() { part.chain_order.clone() } else { part.nodes.iter().copied().collect() };
+                    // Collapsed Part exposes its entry Notes port (left) and/or entry Audio port (for buses or audio-in chains)
+                    if let Some(n) = ordered.iter().filter_map(|id| g.node(*id)).find(|n| n.note_inputs > 0) {
+                        ins.push((n.id, NOTES_PORT, PortKind::Notes, 1, "Notes".into()));
+                    }
+                    if part.bus || ordered.first().and_then(|id| g.node(*id)).is_some_and(|n| !n.inputs.is_empty()) {
+                        if let Some((n, p)) = ordered.iter().filter_map(|id| g.node(*id)).find_map(|n| n.inputs.first().map(|p| (n, p))) {
+                            let ch = p.channels.max(1);
+                            let name = if p.name.is_empty() { "Audio in".into() } else { p.name.clone() };
+                            ins.push((n.id, p.id, PortKind::audio(ch), ch, name));
+                        }
+                    }
+                    // Final Audio output port (right), or final Notes output if MIDI-only
+                    if let Some((n, p)) = ordered.iter().rev().filter_map(|id| g.node(*id)).find_map(|n| n.outputs.first().map(|p| (n, p))) {
+                        let ch = p.channels.max(1);
+                        let name = if p.name.is_empty() { "Audio out".into() } else { p.name.clone() };
+                        outs.push((n.id, p.id, PortKind::audio(ch), ch, name));
+                    } else if let Some(n) = ordered.iter().rev().filter_map(|id| g.node(*id)).find(|n| n.note_outputs > 0) {
+                        outs.push((n.id, NOTES_PORT, PortKind::Notes, 1, "Notes".into()));
+                    }
+                }
+            }
+            BoxKind::Frame => {}
+        }
+        let part_id = if b.kind == BoxKind::Part { b.part } else { 0 };
+        let r = b.bounds;
+        for (is_input, list) in [(true, ins), (false, outs)] {
+            let count = list.len();
+            let px = f64::from(if is_input { r.x } else { r.x + r.w });
+            for (k, (node, port, kind, channels, name)) in list.into_iter().enumerate() {
+                let py = f64::from(r.y) + f64::from(r.h) * (k + 1) as f64 / (count + 1) as f64;
+                out.ports.push(LPort { box_index: bi, node, port, part: part_id, is_input, kind, channels, name, pos: Pt { x: px, y: py } });
+            }
+        }
+    }
+    // Snap wire endpoints to their matching port y positions so wires enter and exit at the visible jacks.
+    // When multiple wires share one port, fan them gently (+/- 1.5px per step, in their placed order) so
+    // parallel wires stay distinguishable and never cross.
+    let find_port_idx = |ports: &[LPort], w: &Wire, is_input: bool| -> Option<usize> {
+        let (node, port) = if is_input { (w.to, if w.notes { NOTES_PORT } else { w.to_port }) } else { (w.from, if w.notes { NOTES_PORT } else { w.from_port }) };
+        let owner_part = part_of.get(&node).copied().unwrap_or(0);
+        if let Some(idx) = ports.iter().position(|p| p.is_input == is_input && p.node == node && p.kind.is_notes() == w.notes && (w.notes || p.port == port)) {
+            return Some(idx);
+        }
+        if owner_part != 0 {
+            if let Some(idx) = ports.iter().position(|p| p.is_input == is_input && p.part == owner_part && p.kind.is_notes() == w.notes) {
+                return Some(idx);
+            }
+        }
+        None
+    };
+    let mut port_wires: BTreeMap<usize, Vec<(usize, bool, f64)>> = BTreeMap::new();
+    for (pi, path) in out.paths.iter().enumerate() {
+        if path.points.len() < 2 {
+            continue;
+        }
+        let w = &g.wires[path.wire];
+        if let Some(pidx) = find_port_idx(&out.ports, w, false) {
+            port_wires.entry(pidx).or_default().push((pi, false, path.points[0].y));
+        }
+        if let Some(pidx) = find_port_idx(&out.ports, w, true) {
+            port_wires.entry(pidx).or_default().push((pi, true, path.points.last().unwrap().y));
+        }
+    }
+    for (pidx, mut list) in port_wires {
+        list.sort_by(|a, b| a.2.total_cmp(&b.2));
+        let base_y = out.ports[pidx].pos.y;
+        let b = out.boxes[out.ports[pidx].box_index].bounds;
+        let n = list.len();
+        for (k, (pi, is_input, _)) in list.into_iter().enumerate() {
+            let spread = if n <= 1 { 0.0 } else { (k as f64 - (n as f64 - 1.0) / 2.0) * 3.0 };
+            let target_y = (base_y + spread).clamp(f64::from(b.y) + 2.0, f64::from(b.y + b.h) - 2.0);
+            let path = &mut out.paths[pi];
+            if !is_input {
+                let old_y = path.points[0].y;
+                path.points[0].y = target_y;
+                if path.points.len() > 2 && (path.points[1].y - old_y).abs() < 1e-6 && path.points[1].x > path.points[0].x {
+                    path.points[1].y = target_y;
+                }
+            } else {
+                let last = path.points.len() - 1;
+                let old_y = path.points[last].y;
+                path.points[last].y = target_y;
+                if path.points.len() > 2 && (path.points[last - 1].y - old_y).abs() < 1e-6 && path.points[last - 1].x < path.points[last].x {
+                    path.points[last - 1].y = target_y;
+                }
+            }
+        }
     }
     // Control lines: each plugin's box, or the collapsed part's that holds it.
     let box_of = |boxes: &[LBox], node: u64| -> Option<Rect> {

@@ -145,7 +145,7 @@ impl Request {
             Request::Reopen | Request::Reload => true,
             // A plugin loaded with its samples.
             Request::Chain(r) => r.waited(),
-            Request::Routing(routing::Request::Add) => true,
+            Request::Routing(routing::Request::Add | routing::Request::SpliceAdd) => true,
             Request::Setlist(r) => setlist::Screen::waits(r),
             Request::LibraryApp(r) => library::Screen::waits(r),
             Request::SettingsApp(c) => settings_app::Screen::waits(c),
@@ -736,6 +736,11 @@ pub fn start(id: usize, ui: &Shell, socket: PathBuf, profile: &Profile, post: im
     ctl.on_resized(move || with_app(id, |a| a.on_controls(controls::Screen::resized)));
     let rt = ui.global::<RoutingState>();
     rt.on_tapped(move |kind, i| with_app(id, |a| a.routing_act(|r| r.tap(kind, i))));
+    rt.on_canvas_tapped(move |x, y| with_app(id, |a| a.on_routing(|r| r.canvas_tapped(x, y))));
+    rt.on_port_down(move |i, x, y| with_app(id, |a| a.on_routing(|r| r.port_down(i, x, y))));
+    rt.on_port_move(move |i, x, y| with_app(id, |a| a.on_routing(|r| r.port_move(i, x, y))));
+    rt.on_port_up(move |i, x, y| with_app(id, |a| a.on_routing(|r| r.port_up(i, x, y))));
+    rt.on_port_cancel(move || with_app(id, |a| a.on_routing(routing::Screen::port_cancel)));
     rt.on_chevron(move |kind, i| with_app(id, |a| a.on_routing(|r| r.tap_chevron(kind, i))));
     rt.on_panel_press(move |row, cell| with_app(id, |a| a.routing_act(|r| r.tap_cell(row, cell))));
     rt.on_panel_moved(move |row, cell, f| with_app(id, |a| a.on_routing(|r| r.level(row, cell, f))));
@@ -1724,7 +1729,7 @@ impl App {
             self.meters_answered(signal);
         }
         // A block added without its engine's init Sound says why, on whichever screen added it (#17).
-        if let (Request::Chain(chain::Request::Add(_) | chain::Request::Zone) | Request::Routing(routing::Request::Add), Ok(answer)) = (&request, &result) {
+        if let (Request::Chain(chain::Request::Add(_) | chain::Request::Zone) | Request::Routing(routing::Request::Add | routing::Request::SpliceAdd), Ok(answer)) = (&request, &result) {
             if let Some(notice) = answer["notice"].as_str() {
                 self.say(notice);
             }
@@ -3541,6 +3546,10 @@ impl App {
             routing::Outcome::Keys(input) => self.open_piano(&input),
             routing::Outcome::Controls => self.go(Screen::Controls),
             routing::Outcome::AddPlugin => self.open_plugin_picker(Screen::Routing, library_glue::PluginPickTarget::Routing, "Add a plugin outside the parts", library::PluginKind::All),
+            routing::Outcome::InsertPluginOnWire(wire_id, notes) => {
+                let kind = if notes { library::PluginKind::MidiEffect } else { library::PluginKind::Effect };
+                self.open_plugin_picker(Screen::Routing, library_glue::PluginPickTarget::RoutingWire(wire_id), "Insert plugin on wire", kind);
+            }
             routing::Outcome::Stay => {}
         }
     }

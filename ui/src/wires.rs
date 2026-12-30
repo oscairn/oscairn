@@ -953,6 +953,19 @@ struct Top {
     part: u64,
 }
 
+/// Height of a plugin node box: grows when a side has 2+ ports so jacks have >= 28px vertical pitch.
+fn node_box_height(g: &Graph, node_id: u64, m: &Metrics) -> i32 {
+    let Some(n) = g.node(node_id) else { return m.node_height };
+    let left = usize::from(n.note_inputs > 0) + n.inputs.len();
+    let right = usize::from(n.note_outputs > 0) + n.outputs.len();
+    let max_ports = left.max(right);
+    if max_ports >= 2 {
+        m.node_height.max(max_ports as i32 * 28)
+    } else {
+        m.node_height
+    }
+}
+
 /// The whole view: graph inputs and outputs, loose plugins and parts in columns, an expanded part a frame
 /// of its own plugins laid out the same way, the wires and the control lines (`layoutRouting`). With
 /// `collapsed` parts are one box each but those in `expanded`; otherwise every part is a frame.
@@ -980,7 +993,8 @@ pub fn layout_routing(g: &Graph, collapsed: bool, expanded: &BTreeSet<u64>, m: &
         let (input, output) = (n.node == GRAPH_INPUT, n.node == GRAPH_OUTPUT);
         top_of.insert((n.node, if input || output { n.port } else { 0 }), tops.len());
         tops.push(Top { node: Some(i), part: 0 });
-        elements.push(Element { w: m.node, h: m.node_height, first: input, last: output });
+        let h = if input || output { m.node_height } else { node_box_height(g, n.node, m) };
+        elements.push(Element { w: m.node, h, first: input, last: output });
     }
     let end_of = |w: &Wire, from: bool| -> Option<usize> {
         let node = if from { w.from } else { w.to };
@@ -1002,7 +1016,7 @@ pub fn layout_routing(g: &Graph, collapsed: bool, expanded: &BTreeSet<u64>, m: &
         for n in routing.nodes.iter().filter(|n| n.part == *part) {
             inn.index.insert(n.node, inn.nodes.len());
             inn.nodes.push(n.node);
-            inn.elements.push(Element { w: m.node, h: m.node_height, ..Default::default() });
+            inn.elements.push(Element { w: m.node, h: node_box_height(g, n.node, m), ..Default::default() });
         }
         inn.inn = inn.elements.len();
         inn.elements.push(Element { w: 0, h: m.node_height, first: true, last: false });

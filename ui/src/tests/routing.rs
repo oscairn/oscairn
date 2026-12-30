@@ -355,7 +355,7 @@ fn zoom_holds_the_views_center() {
     assert!((after.0 - before.0).abs() < 0.5 && (after.1 - before.1).abs() < 0.5, "the center place held: {before:?} -> {after:?}");
 }
 
-// The zoom bar floats over the canvas's top-right, outside the scrolling view; nothing a touch could want is hidden
+// The zoom bar floats over the canvas's bottom-right, outside the scrolling view; nothing a touch could want is hidden
 // under it, so no drawn box's rectangle sits under the bar at the fit view (the whole graph visible, pan 0).
 #[test]
 fn the_zoom_bar_covers_no_box_at_fit() {
@@ -367,14 +367,16 @@ fn the_zoom_bar_covers_no_box_at_fit() {
     let t = ui.global::<crate::Theme>();
     let bar_w = 3. * f64::from(t.get_touch()) + 2. * f64::from(t.get_gap()); // three buttons and the gaps between
     let touch = f64::from(t.get_touch());
+    let pad = f64::from(t.get_pad_narrow());
     let (cx, cy) = (f64::from(state.get_canvas_x()), f64::from(state.get_canvas_y()));
-    let cw = f64::from(state.get_canvas_width());
-    let bx = cx + cw - bar_w; // on a canvas wider than the bar it sits at the right edge
+    let (cw, ch) = (f64::from(state.get_canvas_width()), f64::from(state.get_canvas_height()));
+    let bx = cx + cw - bar_w - pad; // bottom-right of canvas with pad-narrow inset
+    let by = cy + ch - touch - pad;
     for b in state.get_boxes().iter() {
         let (x0, y0) = (cx + f64::from(b.x), cy + f64::from(b.y));
         let (x1, y1) = (x0 + f64::from(b.w), y0 + f64::from(b.h));
-        let under = x0 < bx + bar_w && x1 > bx && y0 < cy + touch && y1 > cy;
-        assert!(!under, "{} sits under the zoom bar ({x0},{y0} to {x1},{y1}; bar at {bx} to {})", b.name, bx + bar_w);
+        let under = x0 < bx + bar_w && x1 > bx && y0 < by + touch && y1 > by;
+        assert!(!under, "{} sits under the zoom bar ({x0},{y0} to {x1},{y1}; bar at {bx},{by} to {},{})", b.name, bx + bar_w, by + touch);
     }
 }
 
@@ -1885,4 +1887,37 @@ fn duplicate_wires_filtered_part_wires_gated_and_vanished_wire_splice_rolls_back
         ],
         "vanished wire rolls back the newly added plugin instead of leaving an orphan"
     );
+}
+
+// #1012 polish: multi-port plugins (2+ ports on one side) grow box height so jacks have >= 28px pitch,
+// and show inline port labels (e.g. "Main", "SC") ONLY when 2+ ports of the same kind share a side;
+// normal single-port boxes keep empty port labels.
+#[test]
+fn multi_port_box_grows_height_and_labels_only_multi_ports() {
+    let mut g = graph();
+    // Give Master FX (id 8) a second stereo audio input ("Sidechain") so it has 2 audio inputs on its left edge.
+    let mfx = g["nodes"].as_array_mut().unwrap().iter_mut().find(|n| n["id"] == 8).unwrap();
+    mfx["audioInputs"] = json!([
+        {"id": 0, "name": "Main", "channels": 2},
+        {"id": 1, "name": "Sidechain", "channels": 2}
+    ]);
+    let mut s = Screen::sized(1280, 720);
+    let r = routing_screen(&mut s, &g);
+    let state = s.ui.global::<RoutingState>();
+    let scale = state.get_scale();
+    let mfx_box = state.get_boxes().iter().find(|b| b.name == "Master FX").unwrap();
+    let lfo_box = state.get_boxes().iter().find(|b| b.name == "LFO").unwrap();
+    assert!(mfx_box.h > lfo_box.h, "2-port box grows taller ({} > {})", mfx_box.h, lfo_box.h);
+    assert!(mfx_box.h >= 55.5 * scale, "2-port box height >= 56px * scale ({})", mfx_box.h);
+    // Its 2 left audio input ports get inline labels ("Main" and "SC"), while its single right audio output has no label.
+    let mfx_in_labels: Vec<String> = state.get_ports().iter()
+        .filter(|p| p.is_input && (p.x - mfx_box.x).abs() < 0.5 && p.y >= mfx_box.y && p.y <= mfx_box.y + mfx_box.h)
+        .map(|p| p.label.to_string())
+        .collect();
+    assert_eq!(mfx_in_labels, ["Main", "SC"], "2+ same-kind ports on one side get inline labels");
+    let mfx_out = state.get_ports().row_data(r.port_index(8, false, false).unwrap()).unwrap();
+    assert_eq!(mfx_out.label.as_str(), "", "single output port stays unlabeled");
+    // Normal single-port boxes (e.g. Keys & MIDI) stay unlabeled.
+    let keys_out = state.get_ports().row_data(r.port_index(INPUT, false, true).unwrap()).unwrap();
+    assert_eq!(keys_out.label.as_str(), "", "single-port box stays unlabeled");
 }

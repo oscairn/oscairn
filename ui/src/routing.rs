@@ -252,6 +252,7 @@ struct PPort {
     hovered: bool,
     cursor: bool,
     bright: bool,
+    label: String,
 }
 
 impl PPort {
@@ -266,7 +267,21 @@ impl PPort {
             hovered: self.hovered,
             cursor: self.cursor,
             bright: self.bright,
+            label: self.label.as_str().into(),
         }
+    }
+}
+
+/// Short inline port label shown inside the box edge ONLY when 2+ ports of the same kind sit on one side.
+fn short_port_label(name: &str) -> String {
+    let trimmed = name.trim();
+    if trimmed.eq_ignore_ascii_case("sidechain") || trimmed.eq_ignore_ascii_case("side chain") {
+        return "SC".into();
+    }
+    if trimmed.len() <= 8 {
+        trimmed.to_string()
+    } else {
+        trimmed.chars().take(8).collect()
     }
 }
 
@@ -1061,6 +1076,8 @@ impl Screen {
                 PortKind::AudioMono => 1,
                 PortKind::AudioStereo => 2,
             };
+            let same_side_kind = self.layout.ports.iter().filter(|other| other.box_index == pt.box_index && other.is_input == pt.is_input && other.kind.is_notes() == pt.kind.is_notes()).count();
+            let label = if same_side_kind >= 2 { short_port_label(&pt.name) } else { String::new() };
             ports_now.push(PPort {
                 x: px as f32,
                 y: py as f32,
@@ -1071,6 +1088,7 @@ impl Screen {
                 hovered: hovered_port == Some(i),
                 cursor: port_cursor == Some(i),
                 bright: box_bright.get(pt.box_index).copied().unwrap_or(true),
+                label,
             });
         }
         // Live dashed accent rubber-band wire while dragging from a port.

@@ -416,9 +416,9 @@ component PortJack inherits Rectangle {
 
     touch := TouchArea {
         pointer-event(e) => {
-            if (e.kind == PointerEventKind.down) {
+            if (e.kind == PointerEventKind.down && e.button == PointerEventButton.left) {
                 root.down((root.x + touch.mouse-x) / 1px, (root.y + touch.mouse-y) / 1px);
-            } else if (e.kind == PointerEventKind.up) {
+            } else if (e.kind == PointerEventKind.up && e.button == PointerEventButton.left) {
                 root.up((root.x + touch.mouse-x) / 1px, (root.y + touch.mouse-y) / 1px);
             } else if (e.kind == PointerEventKind.cancel) {
                 root.canceled();

@@ -405,9 +405,14 @@ fn the_connect_menus_list_what_takes_the_kind_and_connect() {
     let sent = std::mem::take(&mut r.out);
     assert_eq!(sent.iter().map(|o| o.1).collect::<Vec<_>>(), ["graph.connect", "graph.commit"]);
     assert_eq!(sent[0].2, json!({"kind": "audio", "from": 8, "to": 4}));
-    // Notes tap-to-wire: Keys & MIDI output port -> Bass collapsed part entry Notes port -> connects!
+    // Notes tap-to-wire: remove existing Keys -> Bass note wires first so Bass is not already connected,
+    // then tap Keys & MIDI output port -> Bass collapsed part entry Notes port -> connects!
+    let mut g_no_bass_notes = graph();
+    g_no_bass_notes["wires"].as_array_mut().unwrap().retain(|w| !(w["kind"] == "notes" && w["from"] == INPUT && w["to"] == 3));
+    r.graph(&g_no_bass_notes);
     let keys_out = r.port_index(INPUT, false, true).expect("Keys & MIDI notes output port");
     let bass_notes_in = r.part_port_index(11, true, true).expect("Bass collapsed notes input port");
+    let reverb_in = r.part_port_index(12, true, false).expect("Reverb collapsed audio input port");
     r.tap_port(keys_out as i32);
     assert!(state.get_ports().row_data(bass_notes_in).unwrap().target, "Bass notes input highlighted");
     assert!(!state.get_ports().row_data(reverb_in).unwrap().target, "audio input NOT highlighted for notes source");
@@ -1833,5 +1838,51 @@ fn insert_plugin_on_wire_opens_universal_picker_and_splices() {
             ("graph.commit", json!({})),
         ],
         "spliced Delay cleanly into wire 9"
+    );
+}
+
+// #1012 audit fixes: already-connected ports are filtered out of target highlights and cannot emit duplicate
+// connections; part-owned wires do not offer + Insert Plugin; and if a wire vanishes while the plugin picker
+// is open, SpliceAdd rolls back the newly added plugin with graph.remove + graph.commit.
+#[test]
+fn duplicate_wires_filtered_part_wires_gated_and_vanished_wire_splice_rolls_back() {
+    let mut s = Screen::sized(1280, 720);
+    let mut r = routing_screen(&mut s, &graph());
+    let ui = s.ui.clone_strong();
+    let state = ui.global::<RoutingState>();
+    // 1. Line in -> Master FX is already connected (wire 9): Master FX audio input must NOT highlight as a target
+    // when starting a wire from Line in, and dragging/tapping it must not emit a duplicate graph.connect.
+    let line_in_out = r.port_index(INPUT, false, false).expect("Line in audio output");
+    let mfx_in = r.port_index(8, true, false).expect("Master FX audio input");
+    let reverb_in = r.part_port_index(12, true, false).expect("Reverb audio input");
+    r.tap_port(line_in_out as i32);
+    assert!(!state.get_ports().row_data(mfx_in).unwrap().target, "already-connected port is NOT highlighted");
+    assert!(state.get_ports().row_data(reverb_in).unwrap().target, "unconnected compatible port IS highlighted");
+    let _ = std::mem::take(&mut r.out);
+    r.tap_port(mfx_in as i32);
+    assert!(edits(&mut r).is_empty(), "tapping already-connected port emits no duplicate graph.connect");
+    // 2. Part-owned wire (wire 3: Chorus -> Master FX, owner: "part") does NOT offer + Insert Plugin or Disconnect.
+    let (px, py) = r.wire_point(3).expect("part wire 3 midpoint");
+    r.canvas_tapped(px, py);
+    let cells = &panel(&ui)[0].1;
+    assert!(!cells.iter().any(|c| c == "+ Insert Plugin"), "part wire hides + Insert Plugin: {cells:?}");
+    assert!(!cells.iter().any(|c| c == "Disconnect"), "part wire hides Disconnect: {cells:?}");
+    // 3. Vanished-wire rollback: start splice on user wire 9, then wire 9 disappears from the graph before SpliceAdd replies.
+    let delay = Plugin { path: "/p/Delay.clap".into(), id: "fx.delay".into(), name: "Delay".into(), vendor: "Oscairn".into(), features: vec!["audio-effect".into()] };
+    r.insert_plugin_on_wire(9, &delay);
+    let _ = std::mem::take(&mut r.out);
+    let mut g_gone = graph();
+    g_gone["wires"].as_array_mut().unwrap().retain(|w| w["id"] != 9);
+    r.graph(&g_gone);
+    let _ = std::mem::take(&mut r.out);
+    assert!(!r.reply(Request::SpliceAdd, Ok(json!({"node": 77}))));
+    let rollback = std::mem::take(&mut r.out);
+    assert_eq!(
+        rollback.iter().map(|o| (o.1, o.2.clone())).collect::<Vec<_>>(),
+        [
+            ("graph.remove", json!({"node": 77, "userWires": "reconnect"})),
+            ("graph.commit", json!({})),
+        ],
+        "vanished wire rolls back the newly added plugin instead of leaving an orphan"
     );
 }

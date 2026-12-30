@@ -794,12 +794,19 @@ impl Screen {
             (Request::SpliceAdd, Ok(r)) => {
                 if let (Some(new_node), Some(splice)) = (r["node"].as_u64(), self.pending_splice.take()) {
                     self.said.clear();
-                    self.out.push((Request::Edit, "wires.disconnect", json!({"wire": splice.wire_id})));
-                    self.push_connect(splice.from, splice.from_port, new_node, 0, splice.notes);
-                    self.push_connect(new_node, 0, splice.to, splice.to_port, splice.notes);
-                    self.out.push((Request::Edit, "graph.commit", json!({})));
-                    self.selected_wire = None;
-                    self.routed = Some((new_node, 0));
+                    if self.g.wires.iter().any(|w| w.id == splice.wire_id) {
+                        self.out.push((Request::Edit, "wires.disconnect", json!({"wire": splice.wire_id})));
+                        self.push_connect(splice.from, splice.from_port, new_node, 0, splice.notes);
+                        self.push_connect(new_node, 0, splice.to, splice.to_port, splice.notes);
+                        self.out.push((Request::Edit, "graph.commit", json!({})));
+                        self.selected_wire = None;
+                        self.routed = Some((new_node, 0));
+                    } else {
+                        // Wire disappeared while picker was open: roll back the newly added plugin.
+                        self.out.push((Request::Edit, "graph.remove", json!({"node": new_node, "userWires": "reconnect"})));
+                        self.out.push((Request::Edit, "graph.commit", json!({})));
+                        self.said = "Wire was removed before plugin could be inserted".into();
+                    }
                     self.show();
                 }
             }
@@ -1048,7 +1055,7 @@ impl Screen {
         for (i, pt) in self.layout.ports.iter().enumerate() {
             let (px, py) = self.px(pt.pos);
             let active = active_port == Some(i);
-            let target = active_port.is_some_and(|from| from != i && self.layout.ports.get(from).is_some_and(|a| wires::ports_compatible(a, pt)));
+            let target = active_port.is_some_and(|from| from != i && self.layout.ports.get(from).is_some_and(|a| self.can_connect(a, pt)));
             let kind = match pt.kind {
                 PortKind::Notes => 0,
                 PortKind::AudioMono => 1,
@@ -1270,8 +1277,8 @@ impl Screen {
                         cells.push(PCell { kind: 3, ..Self::cell(Act::WireChannel(w.id), &label, 1.1) });
                     }
                     cells.push(PCell { kind: 1, on: w.enabled, ..Self::cell(Act::WireOn(w.id), "On", 0.45) });
-                    cells.push(Self::cell(Act::InsertPluginOnWire(w.id), "+ Insert Plugin", 1.05));
                     if user {
+                        cells.push(Self::cell(Act::InsertPluginOnWire(w.id), "+ Insert Plugin", 1.05));
                         cells.push(Self::cell(Act::Disconnect(w.id), "Disconnect", 0.8));
                     }
                 } else {
@@ -1281,8 +1288,8 @@ impl Screen {
                     cells.push(PCell { kind: 1, on: w.enabled, ..Self::cell(Act::WireOn(w.id), "On", 0.45) });
                     cells.push(PCell { kind: 1, on: w.mute, ..Self::cell(Act::WireMute(w.id), "M", 0.3) });
                     cells.push(PCell { kind: 1, on: w.solo, ..Self::cell(Act::WireSolo(w.id), "S", 0.3) });
-                    cells.push(Self::cell(Act::InsertPluginOnWire(w.id), "+ Insert Plugin", 1.05));
                     if user {
+                        cells.push(Self::cell(Act::InsertPluginOnWire(w.id), "+ Insert Plugin", 1.05));
                         cells.push(Self::cell(Act::Disconnect(w.id), "Disconnect", 0.8));
                     }
                 }
@@ -1431,10 +1438,22 @@ impl Screen {
         }
     }
 
-    /// Connect two compatible ports by index in `layout.ports` and commit.
+    /// Whether a wire already connects ports `a` and `b`.
+    fn wire_exists(&self, a: &wires::LPort, b: &wires::LPort) -> bool {
+        let (src, dst) = if !a.is_input { (a, b) } else { (b, a) };
+        let notes = src.kind.is_notes();
+        self.g.wires.iter().any(|w| w.notes == notes && w.from == src.node && w.to == dst.node && (notes || (w.from_port == src.port && w.to_port == dst.port)))
+    }
+
+    /// Whether two ports are compatible and not already connected by an existing wire.
+    fn can_connect(&self, a: &wires::LPort, b: &wires::LPort) -> bool {
+        wires::ports_compatible(a, b) && !self.wire_exists(a, b)
+    }
+
+    /// Connect two compatible, not-yet-connected ports by index in `layout.ports` and commit.
     fn connect_ports_by_index(&mut self, a_idx: usize, b_idx: usize) {
         let (Some(a), Some(b)) = (self.layout.ports.get(a_idx).cloned(), self.layout.ports.get(b_idx).cloned()) else { return };
-        if !wires::ports_compatible(&a, &b) {
+        if !self.can_connect(&a, &b) {
             return;
         }
         let (src, dst) = if !a.is_input { (a, b) } else { (b, a) };
@@ -1457,11 +1476,11 @@ impl Screen {
             .or_else(|| self.layout.ports.iter().position(|p| matches(p) && p.is_input))
     }
 
-    /// Indices of all ports compatible with `from_idx`, sorted left-to-right, top-to-bottom.
+    /// Indices of all ports compatible with `from_idx` (and not already connected), sorted left-to-right, top-to-bottom.
     fn compatible_targets(&self, from_idx: usize) -> Vec<usize> {
         let Some(from) = self.layout.ports.get(from_idx) else { return vec![] };
         let mut list: Vec<(usize, f64, f64)> = self.layout.ports.iter().enumerate()
-            .filter(|(i, p)| *i != from_idx && wires::ports_compatible(from, p))
+            .filter(|(i, p)| *i != from_idx && self.can_connect(from, p))
             .map(|(i, p)| (i, p.pos.x, p.pos.y))
             .collect();
         list.sort_by(|a, b| a.1.total_cmp(&b.1).then_with(|| a.2.total_cmp(&b.2)));
@@ -2196,12 +2215,12 @@ impl Screen {
         self.show();
     }
 
-    /// Find the closest compatible target port within hit radius of canvas content position `pos`.
+    /// Find the closest compatible, not-yet-connected target port within hit radius of canvas content position `pos`.
     fn snap_target_port(&self, from_idx: usize, pos: (f64, f64)) -> Option<usize> {
         let from = self.layout.ports.get(from_idx)?;
         let radius = 24. * self.scale.max(1.);
         self.layout.ports.iter().enumerate()
-            .filter(|(i, p)| *i != from_idx && wires::ports_compatible(from, p))
+            .filter(|(i, p)| *i != from_idx && self.can_connect(from, p))
             .map(|(i, p)| {
                 let (px, py) = self.px(p.pos);
                 (i, (px - pos.0).hypot(py - pos.1))
@@ -2271,7 +2290,7 @@ impl Screen {
             if from_idx == idx {
                 self.wiring_from = None;
                 self.said.clear();
-            } else if self.layout.ports.get(from_idx).is_some_and(|a| wires::ports_compatible(a, &self.layout.ports[idx])) {
+            } else if self.layout.ports.get(from_idx).is_some_and(|a| self.can_connect(a, &self.layout.ports[idx])) {
                 self.connect_ports_by_index(from_idx, idx);
                 self.wiring_from = None;
             } else {

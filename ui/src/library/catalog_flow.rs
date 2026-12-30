@@ -382,6 +382,11 @@ impl Screen {
     }
 
     /// Whether the plugin scanner should run: asked once each time the Catalog opens.
+    /// True once when a package or plugin install/removal completed and the shell should re-scan plugins (#1008).
+    pub fn take_rescan_plugins(&mut self) -> bool {
+        std::mem::take(&mut self.want_rescan_plugins)
+    }
+
     pub fn take_scan(&mut self) -> bool {
         std::mem::take(&mut self.want_scan)
     }
@@ -738,6 +743,7 @@ impl Screen {
             Ended::Done(said) => {
                 #[cfg(feature = "widgets")]
                 crate::widgets::installed(); // its widgets are checked (RFC 0051)
+                self.want_rescan_plugins = true;
                 self.say(said);
                 self.refresh_after_job(); // its items, listed again
             }
@@ -809,6 +815,7 @@ impl Screen {
             Ended::Done(said) => {
                 #[cfg(feature = "widgets")]
                 crate::widgets::installed(); // its widgets are checked (RFC 0051)
+                self.want_rescan_plugins = true;
                 self.say(said);
                 self.refresh_after_job(); // its items, listed again
                 self.missing_next(true);

@@ -50,6 +50,9 @@ impl App {
         if self.library.take_scan() {
             self.library_scan();
         }
+        if self.library.take_rescan_plugins() {
+            self.rescan_plugins();
+        }
         // The Package Manager's sidebar: the Settings app's Package repositories page, from the event loop.
         if let Some(add) = self.library.take_repositories() {
             let id = me();

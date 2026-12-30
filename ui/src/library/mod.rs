@@ -43,7 +43,6 @@ pub use catalog_flow::{AVAILABLE, INSTALLED, UPDATES};
 pub use pick::{Pick, PluginKind, PluginPick};
 pub use install::{describe_signer, fingerprint, Signer, Tap as PreinstallTap};
 pub use item::{count, empty_saying, library_line, wrap, Item, Kind, INFO_WIDTH};
-#[cfg(test)]
 pub use libraries::platform;
 pub use open::Aud;
 #[cfg(test)]
@@ -396,6 +395,8 @@ pub struct Screen {
     scanned: bool,
     bundled: std::collections::BTreeMap<String, String>,
     want_scan: bool,
+    /// A package or plugin was installed, removed, or updated: the shell re-runs the plugin scanner (#1008).
+    want_rescan_plugins: bool,
     /// Keys still being trusted before an install is tried again.
     trusting_left: usize,
     /// The job of the package install under way, while it can be canceled.
@@ -488,6 +489,7 @@ impl Screen {
             scanned: false,
             bundled: Default::default(),
             want_scan: false,
+            want_rescan_plugins: false,
             trusting_left: 0,
             installing: None,
             install_progress: None,

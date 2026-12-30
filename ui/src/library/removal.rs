@@ -199,6 +199,7 @@ impl Screen {
         }
         let said = if item.listed(&map) { format!("The engine removed {} but still lists it.", item.name) } else { format!("{} removed.", item.name) };
         self.say(said);
+        self.want_rescan_plugins = true;
         // The Package Manager's offers follow, and the Library's own lists.
         self.pkg_reply(Req::Installed(g), Ok(r));
         self.refresh_after_job();

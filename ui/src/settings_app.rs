@@ -169,6 +169,8 @@ pub struct Ctx {
     pub cursor: Option<usize>,
     /// Another page to show.
     pub go: Option<Go>,
+    /// A package was installed from Settings: the shell re-runs the plugin scanner (#1008).
+    pub rescan_plugins: bool,
 }
 
 impl Ctx {
@@ -542,6 +544,11 @@ impl Screen {
     /// The Library's Package Manager asked for, on a view: the shell opens it.
     pub fn take_manager(&mut self) -> Option<usize> {
         self.manager.take()
+    }
+
+    /// True once when a package install completed and the shell should re-scan plugins (#1008).
+    pub fn take_rescan_plugins(&mut self) -> bool {
+        std::mem::take(&mut self.ctx.rescan_plugins)
     }
 
     /// The Package repositories page, its Add... asked at once (the Package Manager's "+ Add repository...").

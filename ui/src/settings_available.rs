@@ -339,6 +339,7 @@ impl Available {
         };
         #[cfg(feature = "widgets")]
         crate::widgets::installed(); // its widgets are checked (RFC 0051)
+        c.rescan_plugins = true;
         self.install_over("");
         if let Some(rest) = &mut self.batch {
             self.said = format!("{} {said}", self.said).trim_start().into();

@@ -1108,6 +1108,269 @@ extern "C" {
     fn dispatch_release(source: *mut std::ffi::c_void);
 }
 
+/// A file-backed shared-memory mapping for low-latency inter-process audio rings (#985).
+/// Accessors expose only aligned atomic views so concurrent access from an untrusted peer
+/// process cannot introduce Rust data-race UB.
+pub struct SharedMemory {
+    ptr: *mut u8,
+    len: usize,
+    path: std::path::PathBuf,
+    unlink_on_drop: bool,
+    #[cfg(windows)]
+    mapping: windows_sys::Win32::Foundation::HANDLE,
+}
+
+// SAFETY: The mapped region is process-wide memory accessed exclusively through atomic operations.
+unsafe impl Send for SharedMemory {}
+unsafe impl Sync for SharedMemory {}
+
+impl SharedMemory {
+    /// Create a new private (0600) file at `path`, size it to `len` zeroed bytes, and map it read/write.
+    /// Fails if `path` already exists (`O_EXCL`), preventing symlink or pre-existing-file attacks.
+    #[cfg(unix)]
+    pub fn create(path: std::path::PathBuf, len: usize) -> std::io::Result<Self> {
+        use std::os::unix::fs::OpenOptionsExt;
+        use std::os::unix::io::AsRawFd;
+        if len == 0 {
+            return Err(std::io::Error::new(std::io::ErrorKind::InvalidInput, "shared memory size must be positive"));
+        }
+        let file = std::fs::OpenOptions::new().read(true).write(true).create_new(true).mode(0o600).open(&path)?;
+        if let Err(e) = file.set_len(len as u64) {
+            let _ = std::fs::remove_file(&path);
+            return Err(e);
+        }
+        // SAFETY: `file` is an open file descriptor of length `len`; mapping `len` bytes MAP_SHARED is valid.
+        let ptr = unsafe { libc::mmap(std::ptr::null_mut(), len, libc::PROT_READ | libc::PROT_WRITE, libc::MAP_SHARED, file.as_raw_fd(), 0) };
+        if ptr == libc::MAP_FAILED {
+            let err = std::io::Error::last_os_error();
+            let _ = std::fs::remove_file(&path);
+            return Err(err);
+        }
+        Ok(SharedMemory { ptr: ptr.cast(), len, path, unlink_on_drop: true })
+    }
+
+    /// Open an existing shared-memory file at `path` and map at least `min_len` bytes read/write.
+    #[cfg(unix)]
+    pub fn open(path: &std::path::Path, min_len: usize) -> std::io::Result<Self> {
+        use std::os::unix::io::AsRawFd;
+        let file = std::fs::OpenOptions::new().read(true).write(true).open(path)?;
+        let len = usize::try_from(file.metadata()?.len()).map_err(|_| std::io::Error::new(std::io::ErrorKind::InvalidData, "file too large"))?;
+        if len == 0 || len < min_len {
+            return Err(std::io::Error::new(std::io::ErrorKind::InvalidData, "shared memory file too small"));
+        }
+        // SAFETY: `file` is an open file descriptor of length `len`; mapping `len` bytes MAP_SHARED is valid.
+        let ptr = unsafe { libc::mmap(std::ptr::null_mut(), len, libc::PROT_READ | libc::PROT_WRITE, libc::MAP_SHARED, file.as_raw_fd(), 0) };
+        if ptr == libc::MAP_FAILED {
+            return Err(std::io::Error::last_os_error());
+        }
+        Ok(SharedMemory { ptr: ptr.cast(), len, path: path.to_path_buf(), unlink_on_drop: false })
+    }
+
+    #[cfg(windows)]
+    pub fn create(path: std::path::PathBuf, len: usize) -> std::io::Result<Self> {
+        use std::os::windows::io::AsRawHandle;
+        use windows_sys::Win32::Foundation::{CloseHandle, INVALID_HANDLE_VALUE};
+        use windows_sys::Win32::System::Memory::{CreateFileMappingW, MapViewOfFile, FILE_MAP_ALL_ACCESS, PAGE_READWRITE};
+        if len == 0 {
+            return Err(std::io::Error::new(std::io::ErrorKind::InvalidInput, "shared memory size must be positive"));
+        }
+        let file = std::fs::OpenOptions::new().read(true).write(true).create_new(true).open(&path)?;
+        if let Err(e) = file.set_len(len as u64) {
+            let _ = std::fs::remove_file(&path);
+            return Err(e);
+        }
+        let size = len as u64;
+        // SAFETY: `file` is a valid file handle sized to `len`.
+        let mapping = unsafe { CreateFileMappingW(file.as_raw_handle(), std::ptr::null(), PAGE_READWRITE, (size >> 32) as u32, size as u32, std::ptr::null()) };
+        if mapping.is_null() || mapping == INVALID_HANDLE_VALUE {
+            let err = std::io::Error::last_os_error();
+            let _ = std::fs::remove_file(&path);
+            return Err(err);
+        }
+        // SAFETY: `mapping` is a valid file mapping of size `len`.
+        let view = unsafe { MapViewOfFile(mapping, FILE_MAP_ALL_ACCESS, 0, 0, len) };
+        if view.Value.is_null() {
+            let err = std::io::Error::last_os_error();
+            unsafe { CloseHandle(mapping) };
+            let _ = std::fs::remove_file(&path);
+            return Err(err);
+        }
+        Ok(SharedMemory { ptr: view.Value.cast(), len, path, unlink_on_drop: true, mapping })
+    }
+
+    #[cfg(windows)]
+    pub fn open(path: &std::path::Path, min_len: usize) -> std::io::Result<Self> {
+        use std::os::windows::io::AsRawHandle;
+        use windows_sys::Win32::Foundation::{CloseHandle, INVALID_HANDLE_VALUE};
+        use windows_sys::Win32::System::Memory::{CreateFileMappingW, MapViewOfFile, FILE_MAP_ALL_ACCESS, PAGE_READWRITE};
+        let file = std::fs::OpenOptions::new().read(true).write(true).open(path)?;
+        let len = usize::try_from(file.metadata()?.len()).map_err(|_| std::io::Error::new(std::io::ErrorKind::InvalidData, "file too large"))?;
+        if len == 0 || len < min_len {
+            return Err(std::io::Error::new(std::io::ErrorKind::InvalidData, "shared memory file too small"));
+        }
+        let size = len as u64;
+        // SAFETY: `file` is a valid file handle sized to `len`.
+        let mapping = unsafe { CreateFileMappingW(file.as_raw_handle(), std::ptr::null(), PAGE_READWRITE, (size >> 32) as u32, size as u32, std::ptr::null()) };
+        if mapping.is_null() || mapping == INVALID_HANDLE_VALUE {
+            return Err(std::io::Error::last_os_error());
+        }
+        // SAFETY: `mapping` is a valid file mapping of size `len`.
+        let view = unsafe { MapViewOfFile(mapping, FILE_MAP_ALL_ACCESS, 0, 0, len) };
+        if view.Value.is_null() {
+            let err = std::io::Error::last_os_error();
+            unsafe { CloseHandle(mapping) };
+            return Err(err);
+        }
+        Ok(SharedMemory { ptr: view.Value.cast(), len, path: path.to_path_buf(), unlink_on_drop: false, mapping })
+    }
+
+    pub fn len(&self) -> usize {
+        self.len
+    }
+
+    pub fn path(&self) -> &std::path::Path {
+        &self.path
+    }
+
+    pub fn atomic_u32_at(&self, byte_offset: usize) -> Option<&std::sync::atomic::AtomicU32> {
+        if !byte_offset.is_multiple_of(std::mem::align_of::<std::sync::atomic::AtomicU32>()) || byte_offset.checked_add(4)? > self.len {
+            return None;
+        }
+        // SAFETY: page-aligned base + aligned in-bounds offset, valid for `&self`'s lifetime.
+        Some(unsafe { &*self.ptr.add(byte_offset).cast::<std::sync::atomic::AtomicU32>() })
+    }
+
+    pub fn atomic_u64_at(&self, byte_offset: usize) -> Option<&std::sync::atomic::AtomicU64> {
+        if !byte_offset.is_multiple_of(std::mem::align_of::<std::sync::atomic::AtomicU64>()) || byte_offset.checked_add(8)? > self.len {
+            return None;
+        }
+        // SAFETY: page-aligned base + aligned in-bounds offset, valid for `&self`'s lifetime.
+        Some(unsafe { &*self.ptr.add(byte_offset).cast::<std::sync::atomic::AtomicU64>() })
+    }
+
+    pub fn atomic_u32_slice_at(&self, byte_offset: usize, count: usize) -> Option<&[std::sync::atomic::AtomicU32]> {
+        if !byte_offset.is_multiple_of(std::mem::align_of::<std::sync::atomic::AtomicU32>()) {
+            return None;
+        }
+        let bytes = count.checked_mul(4)?;
+        if byte_offset.checked_add(bytes)? > self.len {
+            return None;
+        }
+        // SAFETY: page-aligned base + aligned in-bounds slice of `count` AtomicU32s.
+        Some(unsafe { std::slice::from_raw_parts(self.ptr.add(byte_offset).cast::<std::sync::atomic::AtomicU32>(), count) })
+    }
+}
+
+impl Drop for SharedMemory {
+    fn drop(&mut self) {
+        #[cfg(unix)]
+        // SAFETY: `self.ptr` was returned by `mmap` with length `self.len`.
+        unsafe {
+            let _ = libc::munmap(self.ptr.cast(), self.len);
+        }
+        #[cfg(windows)]
+        // SAFETY: `self.ptr` and `self.mapping` were returned by `MapViewOfFile` and `CreateFileMappingW`.
+        unsafe {
+            windows_sys::Win32::System::Memory::UnmapViewOfFile(windows_sys::Win32::System::Memory::MEMORY_MAPPED_VIEW_ADDRESS { Value: self.ptr.cast() });
+            windows_sys::Win32::Foundation::CloseHandle(self.mapping);
+        }
+        if self.unlink_on_drop {
+            let _ = std::fs::remove_file(&self.path);
+        }
+    }
+}
+
+/// Lock-free single-producer single-consumer bounded queue (power-of-two capacity `N`),
+/// used to hand slot updates from the control thread to the real-time audio thread with
+/// zero locks and zero allocations.
+pub struct SpscQueue<T, const N: usize> {
+    slots: [std::cell::UnsafeCell<std::mem::MaybeUninit<T>>; N],
+    head: std::sync::atomic::AtomicUsize,
+    tail: std::sync::atomic::AtomicUsize,
+}
+
+// SAFETY: Single producer writes only at `head`, single consumer reads only at `tail`, synchronized via Acquire/Release.
+unsafe impl<T: Send, const N: usize> Send for SpscQueue<T, N> {}
+unsafe impl<T: Send, const N: usize> Sync for SpscQueue<T, N> {}
+
+impl<T, const N: usize> SpscQueue<T, N> {
+    pub fn new() -> Self {
+        assert!(N.is_power_of_two(), "SpscQueue capacity must be a power of two");
+        SpscQueue {
+            slots: std::array::from_fn(|_| std::cell::UnsafeCell::new(std::mem::MaybeUninit::uninit())),
+            head: std::sync::atomic::AtomicUsize::new(0),
+            tail: std::sync::atomic::AtomicUsize::new(0),
+        }
+    }
+
+    pub fn push(&self, value: T) -> Result<(), T> {
+        use std::sync::atomic::Ordering::{Acquire, Relaxed, Release};
+        let head = self.head.load(Relaxed);
+        let tail = self.tail.load(Acquire);
+        if head.wrapping_sub(tail) >= N {
+            return Err(value);
+        }
+        let idx = head & (N - 1);
+        // SAFETY: `head - tail < N` guarantees the consumer is not accessing `slots[idx]`.
+        if let Some(cell) = self.slots.get(idx) {
+            unsafe { (*cell.get()).write(value) };
+        }
+        self.head.store(head.wrapping_add(1), Release);
+        Ok(())
+    }
+
+    pub fn pop(&self) -> Option<T> {
+        use std::sync::atomic::Ordering::{Acquire, Relaxed, Release};
+        let tail = self.tail.load(Relaxed);
+        let head = self.head.load(Acquire);
+        if tail == head {
+            return None;
+        }
+        let idx = tail & (N - 1);
+        // SAFETY: `tail != head` with Acquire guarantees the producer initialized `slots[idx]` and won't touch it until `tail` advances.
+        let value = self.slots.get(idx).map(|cell| unsafe { (*cell.get()).assume_init_read() });
+        self.tail.store(tail.wrapping_add(1), Release);
+        value
+    }
+}
+
+impl<T, const N: usize> Default for SpscQueue<T, N> {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl<T, const N: usize> Drop for SpscQueue<T, N> {
+    fn drop(&mut self) {
+        while self.pop().is_some() {}
+    }
+}
+
+/// Safely borrow up to the first two non-null, non-aliased Main Output channel buffers from
+/// `SessionAudio::process_with`'s raw output pointers so direct-to-Main mixing needs no unsafe outside `sys.rs`.
+pub fn with_main_outputs(outputs: &[*mut f32], frames: usize, f: impl FnOnce(&mut [&mut [f32]])) {
+    if frames == 0 || outputs.is_empty() {
+        return;
+    }
+    let Some(&p0) = outputs.first() else { return };
+    if p0.is_null() {
+        return;
+    }
+    if let Some(&p1) = outputs.get(1) {
+        if !p1.is_null() && p1 != p0 {
+            // SAFETY: caller (`SessionAudio::process_with`) validated `outputs` are valid for `frames`, and `p0 != p1`.
+            let (l, r) = unsafe { (std::slice::from_raw_parts_mut(p0, frames), std::slice::from_raw_parts_mut(p1, frames)) };
+            let mut pair = [l, r];
+            f(&mut pair);
+            return;
+        }
+    }
+    // SAFETY: caller validated `p0` is valid for `frames`.
+    let l = unsafe { std::slice::from_raw_parts_mut(p0, frames) };
+    let mut single = [l];
+    f(&mut single);
+}
+
 #[cfg(test)]
 mod tests {
     /// An extractor's memory limit reads this of another process; 0 would switch the limit off.

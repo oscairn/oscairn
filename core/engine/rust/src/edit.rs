@@ -568,6 +568,44 @@ pub(crate) unsafe extern "C" fn unfade(routes: *mut Routes, slot: u8) {
         }
     }
 }
+pub(crate) unsafe extern "C" fn add_input_port(routes: *mut Routes, port: Port) -> i32 {
+    // SAFETY: slice's contract.
+    let r = unsafe { &mut *routes };
+    if port.channels == 0 || r.inputs.iter().any(|p| p.id == port.id) {
+        return UNKNOWN_PORT;
+    }
+    let Some(total) = r.input_channels.checked_add(port.channels).filter(|&n| n <= 256) else {
+        return CHANNEL_RANGE;
+    };
+    r.inputs.push(port);
+    r.input_channels = total;
+    0
+}
+pub(crate) unsafe extern "C" fn remove_input_port(routes: *mut Routes, id: u32) {
+    // SAFETY: slice's contract.
+    let r = unsafe { &mut *routes };
+    let gone = |route: &Route| route.from.node == GRAPH_INPUT && route.from.port == id;
+    r.routes.retain(|route| !gone(route));
+    r.ending.retain(|(route, _)| !gone(route));
+    r.leaving.retain(|(route, _)| !gone(route));
+    r.last.retain(|route| !gone(route));
+    r.planned.retain(|route| !gone(route));
+    r.inputs.retain(|p| p.id != id);
+    r.input_channels = r.inputs.iter().fold(0u32, |n, p| n.saturating_add(p.channels));
+}
+pub(crate) unsafe extern "C" fn reorder_input_ports(routes: *mut Routes, ports: *const Port, count: u32) {
+    // SAFETY: slice's contract.
+    let r = unsafe { &mut *routes };
+    let desired = if count == 0 || ports.is_null() {
+        &[]
+    } else {
+        // SAFETY: caller passes a valid `ports` array of length `count` for the duration of this call.
+        unsafe { std::slice::from_raw_parts(ports, count as usize) }
+    };
+    r.inputs.clear();
+    r.inputs.extend_from_slice(desired);
+    r.input_channels = r.inputs.iter().fold(0u32, |n, p| n.saturating_add(p.channels));
+}
 pub(crate) unsafe extern "C" fn drop_ring_out(routes: *mut Routes, node: u32, older: bool) {
     // SAFETY: slice's contract.
     unsafe { (*routes).routes.retain(|r| !(r.from.node == node && r.from.port == RING_OUT_PORT && (!older || r.from.channel >= 2))) };

@@ -232,6 +232,7 @@ struct Plan {
     // See Graph::grouped.
     grouped: Vec<u32>,
     heard: Vec<u32>, // the graph input's audio ports routed anywhere (GraphAudio::hears_input)
+    input_ports: Vec<Port>, // the layout's input ports compiled into this plan, in channel-offset order
 }
 /// Plan::Step::Fused: a route from a step whose worker renders this one's block in its round trip.
 struct Fuse {
@@ -633,6 +634,33 @@ impl Graph {
     /// The audio layout's inputs, which GRAPH_INPUT sends.
     pub fn input_ports(&self) -> &[Port] {
         &self.inputs
+    }
+    pub fn input_channels(&self) -> u32 {
+        self.input_channels
+    }
+    /// Add a dynamic input port (e.g. a virtual App audio input, #985) to the graph's layout.
+    pub fn add_input_port(&mut self, port: Port) -> Result<(), Refused> {
+        if port.channels == 0 || self.inputs.iter().any(|p| p.id == port.id) {
+            return Err(Refused("Invalid graph audio layout"));
+        }
+        let Some(total) = self.input_channels.checked_add(port.channels).filter(|&n| n <= MAX_AUDIO_CHANNELS) else {
+            return Err(Refused("Invalid graph audio layout"));
+        };
+        // SAFETY: this graph's route table.
+        let rc = unsafe { edit::add_input_port(self.routes, port) };
+        if rc != 0 {
+            return Err(Refused("Invalid graph audio layout"));
+        }
+        self.inputs.push(port);
+        self.input_channels = total;
+        Ok(())
+    }
+    /// Remove a dynamic input port and any routes referencing it (#985).
+    pub fn remove_input_port(&mut self, id: u32) {
+        // SAFETY: this graph's route table.
+        unsafe { edit::remove_input_port(self.routes, id) };
+        self.inputs.retain(|p| p.id != id);
+        self.input_channels = self.inputs.iter().fold(0u32, |n, p| n.saturating_add(p.channels));
     }
     pub fn output_channels(&self) -> u32 {
         self.output_channels
@@ -1457,6 +1485,31 @@ impl Graph {
         if next.rate != self.rate || next.max_frames != self.max_frames || next.output_channels != self.output_channels {
             return Err(Refused("Replacement device layout mismatch"));
         }
+        // Static hardware/USB input ports (id < 100) must match; dynamic App audio ports (id >= 100) are synced to `self`.
+        const DYNAMIC_INPUT_PORT_BASE: u32 = 100;
+        if !self.inputs.iter().filter(|p| p.id < DYNAMIC_INPUT_PORT_BASE).eq(next.inputs.iter().filter(|p| p.id < DYNAMIC_INPUT_PORT_BASE)) {
+            return Err(Refused("Replacement device layout mismatch"));
+        }
+        let gone_ports: Vec<u32> = next
+            .inputs
+            .iter()
+            .filter(|p| p.id >= DYNAMIC_INPUT_PORT_BASE && !self.inputs.iter().any(|s| s.id == p.id && s.channels == p.channels))
+            .map(|p| p.id)
+            .collect();
+        for id in gone_ports {
+            next.remove_input_port(id);
+        }
+        for &port in &self.inputs {
+            if port.id >= DYNAMIC_INPUT_PORT_BASE && !next.inputs.iter().any(|p| p.id == port.id) {
+                next.add_input_port(port)?;
+            }
+        }
+        if next.inputs != self.inputs {
+            next.inputs.clone_from(&self.inputs);
+            next.input_channels = self.input_channels;
+            // SAFETY: `next.routes` is valid and `next.inputs` lives for the call.
+            unsafe { edit::reorder_input_ports(next.routes, next.inputs.as_ptr(), next.inputs.len() as u32) };
+        }
         next.replacement = self.replacement + 1;
         // What the input plays here fades out as what it plays there fades in, a plugin in both hearing one turn into the other.
         let until = self.exchange.frames.load(Relaxed) + 2 * u64::from(self.max_frames) + u64::from(self.ramp_frames());
@@ -1721,6 +1774,7 @@ impl Graph {
             grouped: out.grouped.clone(),
             // The staged routes, not the planned: one a played change took out is only fading.
             heard: self.staged_routes().iter().filter(|r| r.from.node == GRAPH_INPUT).map(|r| r.from.port).collect(),
+            input_ports: self.inputs.clone(),
         });
         #[allow(clippy::type_complexity)]
         let mut audio_steps: Vec<(
@@ -2344,6 +2398,12 @@ impl GraphAudio {
     pub fn hears_input(&self, port: u32) -> bool {
         // SAFETY: null, or the plan playing, this thread's until the next `begin_block`.
         unsafe { self.current.as_ref() }.is_some_and(|plan| plan.heard.contains(&port))
+    }
+
+    /// The layout input ports compiled into the currently playing plan, in channel-offset order (audio thread).
+    pub fn input_ports(&self) -> &[Port] {
+        // SAFETY: null, or the plan playing, this thread's until the next `begin_block`.
+        unsafe { self.current.as_ref() }.map_or(&[], |plan| plan.input_ports.as_slice())
     }
 
     /// Graph::panicInput: the next block releases every note the graph input holds (audio thread).

@@ -380,7 +380,7 @@ mod tests {
     /// adding a method under a permission fails the test below until these words are reviewed with it.
     const OPENED: [(&str, &str, &[&str]); 4] = [
         ("play", "play notes, start and stop the transport, change scenes and move the Performance's controls", &[
-            "apps.registerSource", "assignments.controls", "assignments.get", "controllers", "controllers.get",
+            "apps.registerAudio", "apps.registerSource", "apps.setAudio", "apps.unregisterAudio", "assignments.controls", "assignments.get", "controllers", "controllers.get",
             "controllers.resetShift", "controls.changed", "controls.set", "effects.resources", "graph.changed",
             "graph.get", "harmony.get", "input.get", "notes.controller",
             "notes.panic", "notes.send", "pads.get", "pads.play",
@@ -392,7 +392,7 @@ mod tests {
             "wires.meters",
         ]),
         ("edit", "change the open Performance: its parts, sounds, routing and parameters", &[
-            "assets.choose", "assignments.controls", "assignments.get", "assignments.latch", "assignments.link",
+            "apps.setAudio", "assets.choose", "assignments.controls", "assignments.get", "assignments.latch", "assignments.link",
             "assignments.reset", "assignments.set", "assignments.takeUp", "controllers",
             "controllers.get", "controllers.resetShift", "controls.add", "controls.addMorph", "controls.changed", "controls.copyMorph", "controls.name",
             "controls.remove", "controls.source", "controls.targets", "edit.history",

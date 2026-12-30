@@ -30,6 +30,60 @@
     }
   ],
   "$defs": {
+    "AppAudioPort": {
+      "type": "object",
+      "description": "apps.registerAudio: the virtual App audio input port and its shared-memory ring buffer",
+      "properties": {
+        "port": {
+          "type": "integer",
+          "minimum": 100
+        },
+        "name": {
+          "type": "string"
+        },
+        "channels": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 2
+        },
+        "capacityFrames": {
+          "type": "integer",
+          "minimum": 256,
+          "maximum": 65536
+        },
+        "sampleRate": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "shmPath": {
+          "type": "string"
+        },
+        "headerBytes": {
+          "type": "integer",
+          "const": 192
+        },
+        "level": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "mute": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "port",
+        "name",
+        "channels",
+        "capacityFrames",
+        "sampleRate",
+        "shmPath",
+        "headerBytes",
+        "level",
+        "mute"
+      ],
+      "additionalProperties": false
+    },
     "AppSource": {
       "type": "object",
       "description": "apps.registerSource: the source number given, counted down from 63",
@@ -4319,6 +4373,152 @@
               "required": [
                 "name"
               ],
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "jsonrpc",
+            "method",
+            "params"
+          ],
+          "additionalProperties": true
+        },
+        {
+          "type": "object",
+          "properties": {
+            "jsonrpc": {
+              "const": "2.0"
+            },
+            "id": {
+              "$ref": "#/$defs/Id"
+            },
+            "method": {
+              "const": "apps.registerAudio",
+              "description": "Register a named virtual App audio input port backed by a lock-free shared-memory ring buffer. Direct-to-Main fallback when unrouted; routed through the graph when wired. Needs play"
+            },
+            "params": {
+              "type": "object",
+              "properties": {
+                "name": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 256
+                },
+                "channels": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 2
+                },
+                "capacityFrames": {
+                  "type": "integer",
+                  "minimum": 256,
+                  "maximum": 65536
+                }
+              },
+              "required": [
+                "name"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "jsonrpc",
+            "method",
+            "params"
+          ],
+          "additionalProperties": true
+        },
+        {
+          "type": "object",
+          "properties": {
+            "jsonrpc": {
+              "const": "2.0"
+            },
+            "id": {
+              "$ref": "#/$defs/Id"
+            },
+            "method": {
+              "const": "apps.unregisterAudio",
+              "description": "Unregister a virtual App audio input port owned by this connection. Needs play"
+            },
+            "params": {
+              "type": "object",
+              "properties": {
+                "port": {
+                  "type": "integer",
+                  "minimum": 0
+                }
+              },
+              "required": [
+                "port"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "jsonrpc",
+            "method",
+            "params"
+          ],
+          "additionalProperties": true
+        },
+        {
+          "type": "object",
+          "properties": {
+            "jsonrpc": {
+              "const": "2.0"
+            },
+            "id": {
+              "$ref": "#/$defs/Id"
+            },
+            "method": {
+              "const": "apps.setAudio",
+              "description": "Set per-app direct-to-Main level (0..=1) and/or mute for a registered App audio input port. Needs play or edit"
+            },
+            "params": {
+              "type": "object",
+              "properties": {
+                "port": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "level": {
+                  "type": "number",
+                  "minimum": 0,
+                  "maximum": 1
+                },
+                "mute": {
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "port"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "jsonrpc",
+            "method",
+            "params"
+          ],
+          "additionalProperties": true
+        },
+        {
+          "type": "object",
+          "properties": {
+            "jsonrpc": {
+              "const": "2.0"
+            },
+            "id": {
+              "$ref": "#/$defs/Id"
+            },
+            "method": {
+              "const": "ports.list",
+              "description": "List audioInputs (including virtual App audio ports), audioOutputs, midiInputs and midiOutputs"
+            },
+            "params": {
+              "type": "object",
               "additionalProperties": false
             }
           },

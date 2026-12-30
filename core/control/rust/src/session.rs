@@ -415,6 +415,7 @@ struct Shared {
     // engine.timing's callback histograms (block_times, audio thread) and the device start (audio_started).
     timing: Arc<workers::CallbackTiming>,
     meter_state: Arc<meters::MeterShared>,
+    app_audio: crate::app_audio::AppAudioShared,
 }
 
 // AudioPause from core/engine/include/oscairn/graph.h: the session and graph each have their own pair.
@@ -702,6 +703,10 @@ pub struct Session {
     // The host's AudioLayout port names, kept beside the engine core's nameless ports.
     input_names: Vec<String>,
     output_names: Vec<String>,
+    app_audio_ports: Vec<AppAudioEntry>,
+    app_audio_retired: Vec<(u64, Arc<crate::app_audio::AppAudioRing>)>,
+    app_audio_gen: u64,
+    app_audio_seq: u64,
     audio: Option<SessionAudio>,
     shared: Arc<Shared>,
     nodes: BTreeMap<u32, String>,
@@ -876,6 +881,16 @@ pub struct SessionAudio {
     clock_end: f64,
     next_pulse: i64,
     clock_waiting: u64, // the outputs to start at the next sixteenth
+    base_input_channels: u32,
+    app_audio: crate::app_audio::AppAudioPlayer,
+    silent: Box<[f32]>,
+}
+
+/// Control-thread record for one registered virtual App audio input port (#985 Slice 2).
+pub(crate) struct AppAudioEntry {
+    pub info: crate::app_audio::AppAudioInfo,
+    pub slot: usize,
+    pub ring: Arc<crate::app_audio::AppAudioRing>,
 }
 
 /// Session::MidiClockEvent: a MIDI clock message from the preceding interval, at its absolute sample.
@@ -991,6 +1006,7 @@ impl Session {
         let names = |given: Vec<String>, count: usize, unnamed: &str| (0..count).map(|i| given.get(i).cloned().unwrap_or_else(|| unnamed.to_owned())).collect();
         let input_names = names(input_names, inputs.len(), "Input");
         let output_names = names(output_names, outputs.len(), "Main");
+        let base_input_channels = inputs.iter().fold(0u32, |n, p| n.saturating_add(p.channels));
         let (graph, graph_audio) = Graph::with_layout(rate, frames, inputs, outputs).map_err(|r| r.0.to_owned())?;
         let shared = Arc::new(Shared {
             rate: AtomicF64::new(rate),
@@ -1033,6 +1049,7 @@ impl Session {
             live_input: live_input::LiveInput::new(),
             timing: Arc::new(workers::CallbackTiming::default()),
             meter_state: Arc::new(meters::MeterShared::default()),
+            app_audio: crate::app_audio::AppAudioShared::new(),
         });
         let mut transport = Transport::new(rate, 120.0);
         transport.set_playing(false);
@@ -1061,6 +1078,9 @@ impl Session {
             clock_end: 0.0,
             next_pulse: 0,
             clock_waiting: 0,
+            base_input_channels,
+            app_audio: crate::app_audio::AppAudioPlayer::new(frames),
+            silent: vec![0.0f32; frames as usize].into_boxed_slice(),
         };
         let mut session = Session {
             rate,
@@ -1068,6 +1088,10 @@ impl Session {
             graph,
             input_names,
             output_names,
+            app_audio_ports: Vec::new(),
+            app_audio_retired: Vec::new(),
+            app_audio_gen: 0,
+            app_audio_seq: 0,
             audio: Some(audio),
             shared,
             nodes: BTreeMap::new(),
@@ -1859,6 +1883,7 @@ impl Session {
         self.tend_residents();
         self.guard_load();
         self.reap_package_work();
+        self.reap_app_audio();
         if !self.staged {
             self.record(); // changes that need no commit (scenes, pads) are steps too
         }
@@ -2527,6 +2552,145 @@ impl Session {
         let inputs = self.midi_inputs.iter().filter(|e| !(e.kind == parts::EndpointKind::App && names.contains(&e.name))).cloned().collect();
         self.replace_midi_inputs(inputs);
     }
+
+    /// Reclaim retired app audio shared-memory rings once the audio thread has acknowledged the slot update.
+    fn reap_app_audio(&mut self) {
+        let ack = self.shared.app_audio.ack.load(Acquire);
+        self.app_audio_retired.retain(|(g, _)| *g > ack);
+    }
+
+    /// Register a named virtual App audio input port backed by a shared-memory lock-free ring buffer (#985 Slice 2).
+    pub fn register_app_audio(&mut self, name: &str, channels: u32, capacity_frames: u32) -> Result<crate::app_audio::AppAudioInfo, String> {
+        use crate::app_audio::{AppAudioInfo, AppAudioRing, SlotCommand, APP_AUDIO_PORT_BASE, MAX_APP_AUDIO_SLOTS};
+        parts::check_name("an app's audio input", name)?;
+        if name.is_empty() {
+            return Err("an app's audio input needs a name".into());
+        }
+        if name.chars().any(char::is_control) {
+            return Err("an app's audio input's name has no control characters".into());
+        }
+        if self.input_names.iter().any(|n| n == name) {
+            return Err(format!("an audio input named {name} is already there"));
+        }
+        self.reap_app_audio();
+        let slot = (0..MAX_APP_AUDIO_SLOTS)
+            .find(|&s| !self.app_audio_ports.iter().any(|e| e.slot == s))
+            .ok_or("no app audio port slot is free")?;
+        let port = APP_AUDIO_PORT_BASE + slot as u32;
+        if self.graph.input_channels().saturating_add(channels) > oscairn_engine_core::graph::MAX_AUDIO_CHANNELS {
+            return Err("audio input channel limit reached".into());
+        }
+        let dir = crate::files::data_home().unwrap_or_else(|_| std::env::temp_dir()).join("runtime");
+        let _ = std::fs::create_dir_all(&dir);
+        self.app_audio_seq = self.app_audio_seq.wrapping_add(1);
+        let shm_path = dir.join(format!("app-audio-{}-{}-{slot}.shm", std::process::id(), self.app_audio_seq));
+        let sample_rate = self.rate.round().clamp(1.0, u32::MAX as f64) as u32;
+        let ring = Arc::new(AppAudioRing::create(shm_path.clone(), channels, capacity_frames, sample_rate)?);
+        self.graph.add_input_port(oscairn_engine_core::graph::Port { id: port, channels }).map_err(|r| r.0.to_owned())?;
+        self.input_names.push(name.to_owned());
+        if let Some(l) = self.shared.app_audio.levels.get(slot) {
+            l.store(1.0f32.to_bits(), Relaxed);
+        }
+        if let Some(m) = self.shared.app_audio.mutes.get(slot) {
+            m.store(false, Relaxed);
+        }
+        self.app_audio_gen = self.app_audio_gen.wrapping_add(1);
+        let cmd = SlotCommand { slot, ring: Some(ring.clone()), generation: self.app_audio_gen };
+        if self.shared.app_audio.commands.push(cmd).is_err() {
+            if let Some(idx) = self.graph.input_ports().iter().position(|p| p.id == port) {
+                if idx < self.input_names.len() {
+                    self.input_names.remove(idx);
+                }
+            }
+            self.graph.remove_input_port(port);
+            return Err("app audio command queue is full".into());
+        }
+        let info = AppAudioInfo {
+            port,
+            name: name.to_owned(),
+            channels,
+            capacity_frames,
+            sample_rate,
+            shm_path,
+            level: 1.0,
+            mute: false,
+        };
+        self.app_audio_ports.push(AppAudioEntry { info: info.clone(), slot, ring });
+        self.revision += 1;
+        self.publish(ChangeKind::Graph, 0, 0, 0.0, false);
+        Ok(info)
+    }
+
+    /// Unregister a virtual App audio input port, removing any wires from it and retiring its shared memory cleanly.
+    pub fn unregister_app_audio(&mut self, port: u32) -> Result<(), String> {
+        use crate::app_audio::SlotCommand;
+        let Some(pos) = self.app_audio_ports.iter().position(|e| e.info.port == port) else {
+            return Err(format!("no app audio port {port}"));
+        };
+        let entry = self.app_audio_ports.remove(pos);
+        self.wires.retain(|w| !(w.kind == WireKind::Audio && w.from == GRAPH_INPUT && w.from_port == port));
+        if let Some(idx) = self.graph.input_ports().iter().position(|p| p.id == port) {
+            if idx < self.input_names.len() {
+                self.input_names.remove(idx);
+            }
+        }
+        self.graph.remove_input_port(port);
+        let _ = self.graph.commit(false);
+        self.app_audio_gen = self.app_audio_gen.wrapping_add(1);
+        let generation = self.app_audio_gen;
+        let _ = self.shared.app_audio.commands.push(SlotCommand { slot: entry.slot, ring: None, generation });
+        // Keep the Arc alive on the control thread until the audio thread acknowledges the slot clear.
+        self.app_audio_retired.push((generation, entry.ring));
+        self.reap_app_audio();
+        self.revision += 1;
+        self.publish(ChangeKind::Graph, 0, 0, 0.0, false);
+        Ok(())
+    }
+
+    /// Unregister all virtual App audio input ports owned by a disconnecting client.
+    pub fn unregister_app_audio_ports(&mut self, ports: &[u32]) {
+        for &port in ports {
+            let _ = self.unregister_app_audio(port);
+        }
+    }
+
+    /// Update per-app direct-to-Main level (0.0..=1.0) and/or mute for a registered App audio input port.
+    pub fn set_app_audio(&mut self, port: u32, level: Option<f32>, mute: Option<bool>) -> Result<(f32, bool), String> {
+        let Some(entry) = self.app_audio_ports.iter_mut().find(|e| e.info.port == port) else {
+            return Err(format!("no app audio port {port}"));
+        };
+        if let Some(lvl) = level {
+            if !lvl.is_finite() || !(0.0..=1.0).contains(&lvl) {
+                return Err("level must be between 0 and 1".into());
+            }
+            entry.info.level = lvl;
+            if let Some(atom) = self.shared.app_audio.levels.get(entry.slot) {
+                atom.store(lvl.to_bits(), Relaxed);
+            }
+        }
+        if let Some(m) = mute {
+            entry.info.mute = m;
+            if let Some(atom) = self.shared.app_audio.mutes.get(entry.slot) {
+                atom.store(m, Relaxed);
+            }
+        }
+        Ok((entry.info.level, entry.info.mute))
+    }
+
+    /// All currently registered virtual App audio input ports.
+    pub(crate) fn app_audio_entries(&self) -> &[AppAudioEntry] {
+        &self.app_audio_ports
+    }
+
+    /// Whether `port` is a registered virtual App audio input port.
+    pub fn is_app_audio_port(&self, port: u32) -> bool {
+        self.app_audio_ports.iter().any(|e| e.info.port == port)
+    }
+
+    /// Whether the current graph routes audio input port `port` anywhere.
+    pub fn is_input_port_routed(&self, port: u32) -> bool {
+        self.graph.audio_routes().iter().any(|r| r.from.0 == GRAPH_INPUT && r.from.1 == port)
+    }
     fn enqueue(&mut self, event: &Event, source: u8) -> bool {
         self.enqueue_targeted(event, source, 0)
     }
@@ -2903,6 +3067,8 @@ impl SessionAudio {
             self.transport.rewind();
             clocks = &[];
         }
+        self.app_audio.drain_commands(&self.shared.app_audio);
+        self.app_audio.read_all(frames as usize);
         let s = &*self.shared;
         let rate = s.rate.load(Acquire);
         if rate != self.transport.sample_rate() {
@@ -3048,8 +3214,49 @@ impl SessionAudio {
         self.recorder.begin(frames_before, &t);
         self.recorder.graph_events(events);
         let targets = self.merged_targets.get(..count);
-        let ok = self.graph.process_with_listener(inputs, outputs, frames, Some(&t), events, tags, targets, Some(&mut self.recorder));
-        self.recorder.end(&self.graph, inputs, outputs, frames);
+        // Assemble the combined input channel pointers on the stack (zero RT allocations):
+        // first the host's hardware/USB inputs up to `base_input_channels`, then any App audio ports
+        // compiled into the currently playing plan in their exact channel-offset order.
+        let mut all_inputs = [std::ptr::null::<f32>(); 256];
+        let base = (self.base_input_channels as usize).min(256);
+        let hw = inputs.len().min(base);
+        if let (Some(dst), Some(src)) = (all_inputs.get_mut(..hw), inputs.get(..hw)) {
+            dst.copy_from_slice(src);
+        }
+        let mut total_in = hw;
+        let plan_ports = self.graph.input_ports();
+        let has_plan_app_ports = plan_ports.iter().any(|p| p.id >= crate::app_audio::APP_AUDIO_PORT_BASE);
+        if has_plan_app_ports {
+            while total_in < base {
+                if let Some(dst) = all_inputs.get_mut(total_in) {
+                    *dst = self.silent.as_ptr();
+                }
+                total_in += 1;
+            }
+            for p in plan_ports {
+                if p.id < crate::app_audio::APP_AUDIO_PORT_BASE {
+                    continue;
+                }
+                for ch in 0..(p.channels as usize) {
+                    if total_in >= 256 {
+                        break;
+                    }
+                    let ptr = self.app_audio.channel_ptr(p.id, ch).unwrap_or(self.silent.as_ptr());
+                    if let Some(dst) = all_inputs.get_mut(total_in) {
+                        *dst = ptr;
+                    }
+                    total_in += 1;
+                }
+            }
+        }
+        let graph_inputs = if has_plan_app_ports { all_inputs.get(..total_in).unwrap_or(inputs) } else { inputs };
+        let ok = self.graph.process_with_listener(graph_inputs, outputs, frames, Some(&t), events, tags, targets, Some(&mut self.recorder));
+        // Direct-to-Main fallback (#985 Slice 2): any active App audio port not wired in the current
+        // Performance is mixed straight into Main Output with its per-app level/mute and 5 ms ramp.
+        if ok {
+            self.app_audio.mix_direct(outputs, frames as usize, rate, &self.shared.app_audio, |port| self.graph.hears_input(port));
+        }
+        self.recorder.end(&self.graph, graph_inputs, outputs, frames);
         // MIDI for hardware outputs: the taps', then the clock's, in time order, each source's own order kept (an
         // insertion sort: no allocation, nearly sorted).
         let taps = self.graph.midi_out();

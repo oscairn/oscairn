@@ -97,7 +97,7 @@ fn join(values: &[String]) -> String {
 // App permissions (RFC 0022, RFC 0026's by namespace): bit i is PERMISSION_NAMES[i].
 const PERMISSION_NAMES: [&str; 10] = ["play", "edit", "library", "system", "controls", "midi", "audio", "background", "network", "files"];
 pub(crate) const PLAY: u32 = 1;
-const EDIT: u32 = 2;
+pub(crate) const EDIT: u32 = 2;
 const LIBRARY: u32 = 4;
 const SYSTEM: u32 = 8;
 
@@ -111,12 +111,16 @@ const GRANTS: &[(&str, u32)] = &[
     ("unsubscribe", 0),
     ("hardware.capabilities", 0),
     ("audio.devices", 0),
+    ("ports.list", 0),
     ("status", 0),
     ("apps.connect", 0),
     ("apps.request", 0),
     ("apps.answer", 0),
     ("apps.pong", 0),
     ("apps.registerSource", PLAY),
+    ("apps.registerAudio", PLAY),
+    ("apps.unregisterAudio", PLAY),
+    ("apps.setAudio", PLAY | EDIT),
     ("memory.reserve", 0),
     ("memory.unreserve", 0),
     ("notes.send", PLAY),
@@ -527,7 +531,7 @@ fn permitted(session: &Session, granted: u32, method: &str, p: &Value) -> Result
     Ok(())
 }
 
-const HELLO: &str = r#"{"protocolVersion":1,"server":"oscairn","capabilities":["performance.save","performance.load","performance.reload","performance.prepare","performance.warmth","performance.reopen","performance.export","budget.set","budget.forget","budget.estimate","performance.info","performance.setInfo","library.query","library.favorite","library.tag","library.edit","library.copy","library.export","library.exportLibrary","setlists.get","setlists.save","library.types","library.folders","library.addFolder","library.removeFolder","audition.start","audition.stop","audition.switch","audition.get","record.start","record.stop","record.get","record.takes","library.rescan","library.contents","library.install","library.libraries","library.uninstall","library.delete","library.save","library.load","parts.saveSound","parts.loadSound","parts.fromSound","parts.exportSound","performance.contents","performance.import","state.info","state.save","window.info","window.show","presets.list","properties.list","properties.get","properties.set","properties.request","sounds.get","sounds.prepare","sounds.select","sounds.discard","sounds.presets","assets.register","assets.import","assets.libraries","assets.uninstall","assets.collect","session.status","engine.attach","engine.release","engine.timing","params.list","params.get","params.set","params.text","params.gesture","ui.channels","ui.read","ui.send","ui.performance","graph.audio-routing","graph.get","graph.add","effects.create","effects.resources","instruments.share","graph.remove","graph.replace","graph.connect","graph.disconnect","graph.map","graph.unmap","graph.commit","graph.offMode","parts.add","parts.remove","parts.insert","parts.removeNode","parts.move","parts.addSplit","parts.removeSplit","parts.addLane","parts.removeLane","parts.lane","parts.input","parts.output","parts.send","parts.level","parts.name","parts.solo","parts.pan","master.set","graph.role","parts.meters","wires.meters","edit.undo","edit.redo","edit.history","wires.connect","wires.disconnect","wires.enable","graph.enable","wires.mix","wires.zones","scenes.add","scenes.store","scenes.select","scenes.remove","scenes.name","scenes.scope","scenes.transition","scenes.tempo","scenes.untouched","controls.add","controls.remove","controls.name","controls.targets","controls.source","controls.set","subscribe","unsubscribe","transport.get","transport.set","notes.send","notes.controller","notes.panic","midi.ignore","controllers.set","controllers.view","controllers.get","controllers.inputs","controllers.choose","controllers.ignore","controllers.sceneSelect","controllers.resetShift","pads.get","pads.set","pads.play","pads.pressure","assignments.get","assignments.set","assignments.link","assignments.latch","assignments.reset","assignments.takeUp","assignments.controls","input.get","input.set","play.get","play.set","parts.midiOut","trust.list","trust.set","trust.remove","packages.list","packages.findItem","packages.install","packages.addPart","packages.removePart","packages.job","packages.cancel","packages.installed","packages.removal","packages.uninstall","packages.preinstalled","packages.repositories","packages.addRepository","packages.removeRepository","packages.enableRepository","packages.setDeviceRepositories","keys.list","keys.make","memory.release","record.retro","record.delete","record.rename","record.play","record.storage","record.export","record.exportJob","record.exportCancel","harmony.get","harmony.set","hardware.capabilities","audio.devices","audio.set","panel.lamps","settings.keepTempo","settings.usbLevel","settings.usbOutput","apps.registerSource","system.rolandNextBoot","system.reset"],"limits":{"messageBytes":65536,"depth":32,"batch":64,"parameterChanges":128}}"#;
+const HELLO: &str = r#"{"protocolVersion":1,"server":"oscairn","capabilities":["performance.save","performance.load","performance.reload","performance.prepare","performance.warmth","performance.reopen","performance.export","budget.set","budget.forget","budget.estimate","performance.info","performance.setInfo","library.query","library.favorite","library.tag","library.edit","library.copy","library.export","library.exportLibrary","setlists.get","setlists.save","library.types","library.folders","library.addFolder","library.removeFolder","audition.start","audition.stop","audition.switch","audition.get","record.start","record.stop","record.get","record.takes","library.rescan","library.contents","library.install","library.libraries","library.uninstall","library.delete","library.save","library.load","parts.saveSound","parts.loadSound","parts.fromSound","parts.exportSound","performance.contents","performance.import","state.info","state.save","window.info","window.show","presets.list","properties.list","properties.get","properties.set","properties.request","sounds.get","sounds.prepare","sounds.select","sounds.discard","sounds.presets","assets.register","assets.import","assets.libraries","assets.uninstall","assets.collect","session.status","engine.attach","engine.release","engine.timing","params.list","params.get","params.set","params.text","params.gesture","ui.channels","ui.read","ui.send","ui.performance","graph.audio-routing","graph.get","graph.add","effects.create","effects.resources","instruments.share","graph.remove","graph.replace","graph.connect","graph.disconnect","graph.map","graph.unmap","graph.commit","graph.offMode","parts.add","parts.remove","parts.insert","parts.removeNode","parts.move","parts.addSplit","parts.removeSplit","parts.addLane","parts.removeLane","parts.lane","parts.input","parts.output","parts.send","parts.level","parts.name","parts.solo","parts.pan","master.set","graph.role","parts.meters","wires.meters","edit.undo","edit.redo","edit.history","wires.connect","wires.disconnect","wires.enable","graph.enable","wires.mix","wires.zones","scenes.add","scenes.store","scenes.select","scenes.remove","scenes.name","scenes.scope","scenes.transition","scenes.tempo","scenes.untouched","controls.add","controls.remove","controls.name","controls.targets","controls.source","controls.set","subscribe","unsubscribe","transport.get","transport.set","notes.send","notes.controller","notes.panic","midi.ignore","controllers.set","controllers.view","controllers.get","controllers.inputs","controllers.choose","controllers.ignore","controllers.sceneSelect","controllers.resetShift","pads.get","pads.set","pads.play","pads.pressure","assignments.get","assignments.set","assignments.link","assignments.latch","assignments.reset","assignments.takeUp","assignments.controls","input.get","input.set","play.get","play.set","parts.midiOut","trust.list","trust.set","trust.remove","packages.list","packages.findItem","packages.install","packages.addPart","packages.removePart","packages.job","packages.cancel","packages.installed","packages.removal","packages.uninstall","packages.preinstalled","packages.repositories","packages.addRepository","packages.removeRepository","packages.enableRepository","packages.setDeviceRepositories","keys.list","keys.make","memory.release","record.retro","record.delete","record.rename","record.play","record.storage","record.export","record.exportJob","record.exportCancel","harmony.get","harmony.set","hardware.capabilities","audio.devices","audio.set","panel.lamps","settings.keepTempo","settings.usbLevel","settings.usbOutput","apps.registerSource","apps.registerAudio","apps.unregisterAudio","apps.setAudio","ports.list","system.rolandNextBoot","system.reset"],"limits":{"messageBytes":65536,"depth":32,"batch":64,"parameterChanges":128}}"#;
 
 fn host_failure(e: HostError) -> Failure {
     match e {
@@ -1545,8 +1549,14 @@ fn invoke(session: &mut Session, client: &mut JsonRpc, relay: Option<&mut (dyn A
             }
             Ok(out)
         }
+        "ports.list" => {
+            fields(p, &[])?;
+            Ok(ports_list_json(session))
+        }
         "engine.attach" | "engine.release" | "engine.timing" | "apps.started" | "apps.failed" | "apps.removeData" | "apps.front" | "apps.connect"
-        | "apps.request" | "apps.answer" | "apps.pong" | "apps.registerSource" => apps::call(session, client, relay, method, p),
+        | "apps.request" | "apps.answer" | "apps.pong" | "apps.registerSource" | "apps.registerAudio" | "apps.unregisterAudio" | "apps.setAudio" => {
+            apps::call(session, client, relay, method, p)
+        }
         _ => Err(Failure::new(-32601, "Method not found")),
     }
 }
@@ -2927,6 +2937,8 @@ pub struct JsonRpc {
     gestures: Vec<(u32, u32)>,
     /// Virtual MIDI sources this client registered (`apps.registerSource`): unregistered when it disconnects.
     app_sources: Vec<String>,
+    /// Virtual App audio input ports this client registered (`apps.registerAudio`): unregistered when it disconnects.
+    app_audio_ports: Vec<u32>,
 }
 
 impl JsonRpc {
@@ -2949,6 +2961,10 @@ impl JsonRpc {
         if !self.app_sources.is_empty() {
             session.unregister_app_sources(&self.app_sources);
             self.app_sources.clear();
+        }
+        if !self.app_audio_ports.is_empty() {
+            session.unregister_app_audio_ports(&self.app_audio_ports);
+            self.app_audio_ports.clear();
         }
     }
 
@@ -3287,6 +3303,62 @@ impl JsonRpc {
         }
         result
     }
+}
+
+fn ports_list_json(session: &Session) -> String {
+    let graph = session.graph();
+    let audio_inputs: Vec<String> = graph
+        .input_ports()
+        .iter()
+        .map(|p| {
+            let name = session.input_port_name(p.id).unwrap_or_default();
+            if let Some(entry) = session.app_audio_entries().iter().find(|e| e.info.port == p.id) {
+                format!(
+                    r#"{{"id":{},"name":{},"channels":{},"kind":"app","level":{},"mute":{},"routed":{}}}"#,
+                    p.id,
+                    json::quote(name),
+                    p.channels,
+                    encode(f64::from(entry.info.level)),
+                    entry.info.mute,
+                    session.is_input_port_routed(p.id)
+                )
+            } else {
+                format!(r#"{{"id":{},"name":{},"channels":{},"kind":"device"}}"#, p.id, json::quote(name), p.channels)
+            }
+        })
+        .collect();
+    let audio_outputs: Vec<String> = graph
+        .output_ports()
+        .iter()
+        .map(|p| {
+            let name = session.output_port_name(p.id).unwrap_or_default();
+            format!(r#"{{"id":{},"name":{},"channels":{},"kind":"device"}}"#, p.id, json::quote(name), p.channels)
+        })
+        .collect();
+    let s = session.session_status();
+    let endpoints = |list: &[crate::session::MidiEndpoint]| {
+        let items: Vec<String> = list
+            .iter()
+            .map(|e| {
+                let kind = match e.kind {
+                    crate::session::EndpointKind::BuiltIn => "builtIn",
+                    crate::session::EndpointKind::Port => "port",
+                    crate::session::EndpointKind::Usb => "usb",
+                    crate::session::EndpointKind::Network => "network",
+                    crate::session::EndpointKind::App => "app",
+                };
+                format!(r#"{{"source":{},"name":{},"kind":"{}","port":{}}}"#, e.source, json::quote(&e.name), kind, e.port)
+            })
+            .collect();
+        format!("[{}]", items.join(","))
+    };
+    format!(
+        r#"{{"audioInputs":[{}],"audioOutputs":[{}],"midiInputs":{},"midiOutputs":{}}}"#,
+        audio_inputs.join(","),
+        audio_outputs.join(","),
+        endpoints(&s.midi_inputs),
+        endpoints(&s.midi_outputs),
+    )
 }
 
 fn session_status_json(session: &Session) -> String {

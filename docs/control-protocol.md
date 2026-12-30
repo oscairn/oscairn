@@ -902,6 +902,26 @@ transport ([Apps in packages](#libraries), below).
   source's. When the connection ends, closed or crashed, the keys and pedals held on its sources
   are let go, once each, and the sources are gone from `midiInputs`.
 
+- `apps.registerAudio {name, channels?, capacityFrames?}` (`play`): a named virtual audio input
+  port of the connection's own, backed by a lock-free shared-memory ring buffer (`shmPath`,
+  `headerBytes` = 192, `channels` 1 or 2 defaulting to 2, `capacityFrames` power of 2 in
+  256..=65536 defaulting to 8192). Answered `{port, name, channels, capacityFrames, sampleRate,
+  shmPath, headerBytes, level, mute}`. Port IDs start at 100. Listed in `graph.get`'s
+  `audioInputs` (visible on the Routing screen) and in `ports.list`. While the Performance does not
+  wire the port in the graph, the engine mixes its audio directly to Main Output at its `level`
+  (0..=1) and `mute`, fading over 5 ms on routing handoff or level/mute changes. When a Performance
+  wires the port (e.g. through Effects or Buses), the engine routes it through the graph instead of
+  direct-to-Main. At most 8 ports per connection and 16 in all; non-finite or out-of-range samples
+  and corrupted ring indices are sanitized on the audio thread. When the connection ends, closed or
+  crashed, its ports and any wires from them are removed and the shared-memory file is unlinked.
+- `apps.unregisterAudio {port}` (`play`): unregisters a virtual audio input port owned by this
+  connection, answered `{unregistered: true}`.
+- `apps.setAudio {port, level?, mute?}` (`play` or `edit`): sets per-app direct-to-Main `level`
+  (0..=1) and/or `mute` for a registered App audio port, answered `{port, level, mute}`. Apps
+  without `edit` may only change their own ports.
+- `ports.list {}` (any app): lists `audioInputs` (each `{id, name, channels, kind}`, with `level`,
+  `mute` and `routed` for `kind: "app"`), `audioOutputs`, `midiInputs` and `midiOutputs`.
+
 Arguments and results are strings of at most 16 KiB. Notifications addressed to a connection
 (`apps.requested`, `apps.answered`, `apps.ping`, `apps.status`) need no subscription.
 
@@ -916,8 +936,8 @@ it is refused to apps whatever they were granted.
 
 | Permission | Methods and topics |
 | --- | --- |
-| any app | `session.hello`, `session.status`, `subscribe`, `unsubscribe`, `hardware.capabilities`, `audio.devices`, `apps.connect`, `apps.request`, `apps.answer`, `apps.pong`, `memory.reserve` and `memory.unreserve` (its own); the `status` topic |
-| `play` | `notes.*`, `apps.registerSource`, `transport.set`, `scenes.select`, `controls.set`, `pads.play`, `pads.pressure` |
+| any app | `session.hello`, `session.status`, `subscribe`, `unsubscribe`, `hardware.capabilities`, `audio.devices`, `ports.list`, `apps.connect`, `apps.request`, `apps.answer`, `apps.pong`, `memory.reserve` and `memory.unreserve` (its own); the `status` topic |
+| `play` | `notes.*`, `apps.registerSource`, `apps.registerAudio`, `apps.unregisterAudio`, `apps.setAudio`, `transport.set`, `scenes.select`, `controls.set`, `pads.play`, `pads.pressure` |
 | `play` or `edit` | reading what plays: `transport.get`, `graph.get`, `params.list`, `params.get`, `params.text`, `widgets.data`, `ui.channels`, `ui.read`, `ui.send`, `ui.performance`, `pads.get`, `assignments.get`, `harmony.get`, `parts.meters`, `wires.meters`, `sounds.get`, `effects.resources`, `state.info`, `window.info`, `presets.list`, `properties.list`, `properties.get`; the `transport`, `params.changed`, `graph.changed` and `controls.changed` topics |
 | `edit` | the rest of `graph`, `parts`, `wires`, `params`, `scenes`, `controls`, `pads`, `edit`, `sounds`, `properties` and `assignments`; `master.set`, `effects.create`, `instruments.share`, `harmony.set`, `state.save`, `window.show` |
 | `library` | `library.*`, `performance.*`, `budget.estimate`, `audition.*`, `assets.*`, `record.*`, `versions.*`; the `record` topic |

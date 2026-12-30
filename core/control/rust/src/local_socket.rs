@@ -48,7 +48,7 @@ const DURING_LOAD: &[&str] = &["session.status", "parts.meters", "wires.meters",
 // local_socket.cpp:99-116: every method not listed here is expensive for an app's budget.
 const CHEAP_METHODS: &[&str] = &[
     "session.hello", "session.status", "subscribe", "unsubscribe", "hardware.capabilities",
-    "apps.connect", "apps.request", "apps.answer", "apps.pong", "apps.front", "apps.registerSource", "memory.reserve", "memory.unreserve",
+    "apps.connect", "apps.request", "apps.answer", "apps.pong", "apps.front", "apps.registerSource", "apps.registerAudio", "apps.unregisterAudio", "apps.setAudio", "ports.list", "memory.reserve", "memory.unreserve",
     "notes.send", "notes.controller", "notes.panic", "transport.set", "transport.get", "scenes.select", "controls.set", "pads.play", "pads.pressure",
     "graph.get", "params.list", "params.get", "params.text", "widgets.data", "ui.channels", "ui.read", "ui.send", "ui.performance", "params.set", "params.gesture", "pads.get", "pads.set", "input.get", "input.set", "play.get", "play.set",
     "assignments.get", "assignments.controls", "assignments.set", "assignments.link", "assignments.latch", "assignments.reset", "assignments.takeUp",

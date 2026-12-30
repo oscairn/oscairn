@@ -90,6 +90,10 @@ entry!(PerfPlugin);
 
 #[test]
 fn performance_tap_tracks_notes_wheels_pedals_transport_and_flood_allocates_nothing() {
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+    if std::env::var_os("DISPLAY").is_none() && std::env::var_os("WAYLAND_DISPLAY").is_none() {
+        std::env::set_var("DISPLAY", ":0");
+    }
     let mut h = Harness::new(&clap_entry, c"test.perf", 48000.0, 64).unwrap();
     // SAFETY: CLAP_EXT_GUI returns a valid clap_plugin_gui table for this plugin.
     let g = unsafe { h.extension::<clap_plugin_gui>(CLAP_EXT_GUI.to_bytes_with_nul()) }.unwrap();

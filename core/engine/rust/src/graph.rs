@@ -718,6 +718,19 @@ impl Graph {
         self.input_channels = total;
         Ok(())
     }
+    /// Insert a dynamic input port at the front of the graph's layout (e.g. hardware audio input port 0, #1017),
+    /// keeping its channels before USB and App audio ports.
+    pub fn add_input_port_front(&mut self, port: Port) -> Result<(), Refused> {
+        self.add_input_port(port)?;
+        if self.inputs.len() > 1 {
+            if let Some(last) = self.inputs.pop() {
+                self.inputs.insert(0, last);
+            }
+            // SAFETY: this graph's route table and valid `self.inputs` slice.
+            unsafe { edit::reorder_input_ports(self.routes, self.inputs.as_ptr(), self.inputs.len() as u32) };
+        }
+        Ok(())
+    }
     /// Remove a dynamic input port and any routes referencing it (#985).
     pub fn remove_input_port(&mut self, id: u32) {
         // SAFETY: this graph's route table.

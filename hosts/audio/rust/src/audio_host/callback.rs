@@ -275,6 +275,11 @@ impl Player {
     pub fn set_session(&self, session: Option<SessionAudio>) -> bool {
         self.enter().map(|mut entered| entered.state().session = session).is_some()
     }
+
+    /// Update the mapped hardware input channels while no stream plays (#1017). False: a callback is running.
+    pub fn set_inputs(&self, inputs: Vec<u32>) -> bool {
+        self.enter().map(|mut entered| entered.state().map.set_inputs(inputs)).is_some()
+    }
 }
 
 fn silence(outputs: &mut [Vec<f32>]) {

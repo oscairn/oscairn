@@ -1097,7 +1097,7 @@ pub fn drop_apps_host() {
 /// Ends window `id`'s app and its connection, for a UI that ends before its program; for the main window also what else
 /// of Slint's this thread keeps (the widget tick, the widgets' runtime, the way to the thread), here and not as its storage
 /// goes. Never panics: none of it may be there any more, or be in use.
-#[cfg(feature = "embed")]
+#[cfg(any(feature = "embed", test))]
 pub fn stop(id: usize) {
     let app = APPS.try_with(|a| a.get(id).and_then(|a| a.try_borrow_mut().ok()?.take())).ok().flatten();
     if let Some(mut app) = app {
@@ -4139,25 +4139,27 @@ impl App {
     }
 
     /// The plugin scanner, started the first time the chain is opened (it runs the helper on every
-    /// plugin file, off the UI thread), its answer handed to the chain.
+    /// plugin file, off the UI thread), its answer fanned out to every active window.
     fn start_scan(&mut self) {
         if self.scan_started {
             return;
         }
         self.scan_started = true;
+        let generation = SCAN_GENERATION.get().wrapping_add(1);
+        SCAN_GENERATION.set(generation);
         let post = poster();
-        let id = me();
         let (dirs, helper) = (crate::scan::plugin_dirs(PLUGIN_DIR.with(|d| d.borrow().clone()).as_deref()), crate::scan::scanner());
         std::thread::spawn(move || {
             let found = crate::scan::scan_dirs(&dirs, &helper, crate::scan::TIMEOUT);
-            post(Box::new(move || {
-                with_app(id, |a| {
-                    a.on_routing(|r| r.plugins(found.clone()));
-                    a.on_library(|l| l.set_plugins(&found));
-                    a.on_chain(|c| c.plugins(found));
-                })
-            }));
+            post(Box::new(move || deliver_scan(generation, found)));
         });
+    }
+
+    /// Re-run the plugin scanner after a package install or uninstall (#1008) so newly installed
+    /// or removed `.olib` plugins appear in Part Edit and Routing across all windows without restarting.
+    pub(super) fn rescan_plugins(&mut self) {
+        self.scan_started = false;
+        self.start_scan();
     }
 
     /// The on-screen keyboard over `screen`, which asked for text.
@@ -4627,6 +4629,23 @@ pub fn set_text_on_screen(on: bool) {
 thread_local! {
     /// `--plugins DIR`, where the plugin scanner looks (else beside the program).
     static PLUGIN_DIR: RefCell<Option<String>> = const { RefCell::new(None) };
+    /// Monotonic generation for plugin scans across all windows so stale results are ignored (#1008).
+    static SCAN_GENERATION: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
+/// Fan out a completed plugin scan to every active window if it is still the latest generation (#1008).
+fn deliver_scan(generation: u64, found: Vec<crate::scan::Plugin>) {
+    if SCAN_GENERATION.get() != generation {
+        return;
+    }
+    for win in 0..WINDOWS {
+        with_app(win, |a| {
+            a.scan_started = true;
+            a.on_routing(|r| r.plugins(found.clone()));
+            a.on_library(|l| l.set_plugins(&found));
+            a.on_chain(|c| c.plugins(found.clone()));
+        });
+    }
 }
 
 /// Tests: the playing keyboard opened as the Part screen's row does.
@@ -4698,6 +4717,51 @@ mod tests {
         assert_eq!(App::status_key(&json!({"workers": [{"memory": "lots"}, {}]})), json!({"workerMemory": 0}));
         assert_eq!(App::status_key(&json!({"workers": []})), json!({"workerMemory": 0}));
         assert_eq!(App::status_key(&json!({"workers": "none"})), json!({}));
+    }
+
+    #[test]
+    fn rescan_plugins_retriggers_scan_after_initial_scan_started() {
+        let screen0 = crate::tests::Screen::new();
+        let screen1 = crate::tests::Screen::new();
+        let profile = crate::profile::Profile::load(Some("fantom-07")).unwrap();
+        start(0, &screen0.ui, "/nonexistent/engine.sock".into(), &profile, |_| {}).unwrap();
+        start(1, &screen1.ui, "/nonexistent/engine.sock".into(), &profile, |_| {}).unwrap();
+
+        let base_gen = SCAN_GENERATION.get();
+        with_app(0, |app| {
+            assert!(!app.scan_started);
+            app.start_scan();
+            assert!(app.scan_started);
+            assert_eq!(SCAN_GENERATION.get(), base_gen.wrapping_add(1));
+
+            // A repeat start_scan() is a no-op while scan_started is true.
+            app.start_scan();
+            assert_eq!(SCAN_GENERATION.get(), base_gen.wrapping_add(1));
+        });
+
+        // A package install/uninstall in Window 1 bumps SCAN_GENERATION and fans results out to Window 0 too.
+        let stale_gen = SCAN_GENERATION.get();
+        with_app(1, |app| app.rescan_plugins());
+        let latest_gen = SCAN_GENERATION.get();
+        assert_eq!(latest_gen, stale_gen.wrapping_add(1));
+
+        let stale = crate::scan::Plugin { id: "org.example.stale".into(), name: "Stale".into(), ..Default::default() };
+        let fresh = crate::scan::Plugin { id: "org.oscairn.organ".into(), name: "Organ".into(), ..Default::default() };
+        deliver_scan(stale_gen, vec![stale]);
+        with_app(0, |app| assert!(app.chain.found().0.is_empty(), "stale scan must be ignored"));
+
+        deliver_scan(latest_gen, vec![fresh.clone()]);
+        with_app(0, |app| {
+            assert!(app.scan_started);
+            assert_eq!(app.chain.found().0, std::slice::from_ref(&fresh), "Window 0 receives rescan from Window 1");
+        });
+        with_app(1, |app| {
+            assert!(app.scan_started);
+            assert_eq!(app.chain.found().0, std::slice::from_ref(&fresh), "Window 1 receives its own rescan");
+        });
+
+        stop(1);
+        stop(0);
     }
 
     #[test]

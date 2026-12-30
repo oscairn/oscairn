@@ -48,6 +48,8 @@ pub struct AudioConfiguration {
     pub input_device: String,
     pub output_device: String,
     pub inputs: Vec<u32>,
+    pub explicit_inputs: bool,
+    pub explicit_no_inputs: bool,
     pub outputs: Vec<u32>,
     pub explicit_outputs: bool,
     pub buffer_frames: u32,
@@ -74,6 +76,8 @@ impl Default for AudioConfiguration {
             input_device: String::new(),
             output_device: String::new(),
             inputs: Vec::new(),
+            explicit_inputs: false,
+            explicit_no_inputs: false,
             outputs: vec![0, 1],
             explicit_outputs: false,
             buffer_frames: 0,
@@ -126,7 +130,11 @@ impl AudioConfiguration {
             return Err(ConfigError::Invalid("Empty or invalid audio option"));
         }
         match name {
-            "--audio-inputs" => self.inputs = Self::parse_channels(value)?,
+            "--audio-inputs" => {
+                self.inputs = Self::parse_channels(value)?;
+                self.explicit_inputs = true;
+                self.explicit_no_inputs = self.inputs.is_empty();
+            }
             "--audio-outputs" => {
                 self.outputs = Self::parse_channels(value)?;
                 self.explicit_outputs = true;
@@ -424,6 +432,11 @@ impl ChannelMap {
     /// Whether the device has the inputs of the map. False: `process` needs none and renders with none.
     pub fn set_captures(&mut self, captures: bool) {
         self.captures = captures;
+    }
+
+    /// Update the mapped hardware input channels while no stream is running (#1017).
+    pub fn set_inputs(&mut self, inputs: Vec<u32>) {
+        self.config.inputs = inputs;
     }
 
     pub fn configuration(&self) -> &AudioConfiguration {

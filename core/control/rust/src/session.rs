@@ -884,7 +884,6 @@ pub struct SessionAudio {
     clock_end: f64,
     next_pulse: i64,
     clock_waiting: u64, // the outputs to start at the next sixteenth
-    base_input_channels: u32,
     app_audio: crate::app_audio::AppAudioPlayer,
     silent: Box<[f32]>,
 }
@@ -1009,7 +1008,6 @@ impl Session {
         let names = |given: Vec<String>, count: usize, unnamed: &str| (0..count).map(|i| given.get(i).cloned().unwrap_or_else(|| unnamed.to_owned())).collect();
         let input_names = names(input_names, inputs.len(), "Input");
         let output_names = names(output_names, outputs.len(), "Main");
-        let base_input_channels = inputs.iter().fold(0u32, |n, p| n.saturating_add(p.channels));
         let (graph, graph_audio) = Graph::with_layout(rate, frames, inputs, outputs).map_err(|r| r.0.to_owned())?;
         let shared = Arc::new(Shared {
             rate: AtomicF64::new(rate),
@@ -1081,7 +1079,6 @@ impl Session {
             clock_end: 0.0,
             next_pulse: 0,
             clock_waiting: 0,
-            base_input_channels,
             app_audio: crate::app_audio::AppAudioPlayer::new(frames),
             silent: vec![0.0f32; frames as usize].into_boxed_slice(),
         };
@@ -2823,6 +2820,55 @@ impl Session {
         }
     }
 
+    /// Enable, resize, or disable the hardware audio input port (port 0) dynamically on a live Session (#1017).
+    /// Preserves USB audio (port 1) and virtual App audio ports (>= APP_AUDIO_PORT_BASE).
+    pub fn set_hardware_audio_input(&mut self, channels: u32) -> Result<(), String> {
+        let existing = self.graph.input_ports().iter().find(|p| p.id == 0).map(|p| p.channels);
+        if existing.unwrap_or(0) == channels {
+            return Ok(());
+        }
+        let mut part_reset = false;
+        let mut wires_changed = false;
+        if existing.is_some() {
+            if channels == 0 {
+                for part in &mut self.parts {
+                    if part.input.kind == parts::InputKind::Audio && part.input.port == 0 {
+                        part.input.kind = parts::InputKind::None;
+                        part.input.port = 0;
+                        part_reset = true;
+                    }
+                }
+            }
+            let before = self.wires.len();
+            self.wires.retain(|w| !(w.kind == WireKind::Audio && w.from == GRAPH_INPUT && w.from_port == 0));
+            wires_changed = self.wires.len() != before;
+            if let Some(idx) = self.graph.input_ports().iter().position(|p| p.id == 0) {
+                if idx < self.input_names.len() {
+                    self.input_names.remove(idx);
+                }
+            }
+            self.graph.remove_input_port(0);
+        }
+        if channels > 0 {
+            self.graph
+                .add_input_port_front(oscairn_engine_core::graph::Port { id: 0, channels })
+                .map_err(|r| r.0.to_owned())?;
+            self.input_names.insert(0, "Device inputs".to_owned());
+            if self.parts.iter().any(|p| p.input.kind == parts::InputKind::Audio && p.input.port == 0) {
+                part_reset = true;
+            }
+        }
+        if part_reset {
+            let _ = self.build_parts();
+        } else if wires_changed {
+            let _ = self.sync_wires();
+        }
+        let _ = self.graph.commit(false);
+        self.revision += 1;
+        self.publish(ChangeKind::Graph, 0, 0, 0.0, false);
+        Ok(())
+    }
+
     /// Current registration sequence token for an active App audio port, if registered.
     pub(crate) fn app_audio_seq(&self, port: u32) -> Option<u64> {
         self.app_audio_ports.iter().find(|e| e.info.port == port).map(|e| e.info.seq)
@@ -3396,16 +3442,20 @@ impl SessionAudio {
         self.recorder.graph_events(events);
         let targets = self.merged_targets.get(..count);
         // Assemble the combined input channel pointers on the stack (zero RT allocations):
-        // first the host's hardware/USB inputs up to `base_input_channels`, then any App audio ports
-        // compiled into the currently playing plan in their exact channel-offset order.
+        // first the host's hardware/USB inputs (ports < APP_AUDIO_PORT_BASE) compiled into the
+        // currently playing plan, then any App audio ports in their exact channel-offset order.
         let mut all_inputs = [std::ptr::null::<f32>(); 256];
-        let base = (self.base_input_channels as usize).min(256);
+        let plan_ports = self.graph.input_ports();
+        let base = plan_ports
+            .iter()
+            .filter(|p| p.id < crate::app_audio::APP_AUDIO_PORT_BASE)
+            .fold(0usize, |n, p| n.saturating_add(p.channels as usize))
+            .min(256);
         let hw = inputs.len().min(base);
         if let (Some(dst), Some(src)) = (all_inputs.get_mut(..hw), inputs.get(..hw)) {
             dst.copy_from_slice(src);
         }
         let mut total_in = hw;
-        let plan_ports = self.graph.input_ports();
         let has_plan_app_ports = plan_ports.iter().any(|p| p.id >= crate::app_audio::APP_AUDIO_PORT_BASE);
         if has_plan_app_ports {
             while total_in < base {
@@ -3967,5 +4017,42 @@ mod tests {
         assert!(session.shared.panic.load(Relaxed) && session.shared.all_off.load(Relaxed), "the next block releases every note");
         assert!(audio.process(&outs, 256), "and plays on");
         assert!(!session.shared.panic.load(Relaxed), "once");
+    }
+
+    /// #1017: disabling hardware input port 0 when a wire from port 0 is soloed re-syncs remaining wires so they unmute.
+    #[test]
+    fn disabling_hardware_input_unmutes_other_wires_when_a_port_0_wire_was_soloed() {
+        use oscairn_engine_core::graph::Port;
+        let mut session = Session::with_layout(
+            48_000.0,
+            64,
+            vec![Port { id: 0, channels: 2 }, Port { id: 1, channels: 2 }],
+            vec![Port { id: 0, channels: 2 }],
+        )
+        .unwrap();
+        let mut hw = Wire { kind: WireKind::Audio, from: GRAPH_INPUT, to: GRAPH_OUTPUT, from_port: 0, to_port: 0, solo: true, ..Wire::default() };
+        hw.channels = vec![(0, 0), (1, 1)];
+        session.connect_wire(hw).unwrap();
+        let mut usb = Wire { kind: WireKind::Audio, from: GRAPH_INPUT, to: GRAPH_OUTPUT, from_port: 1, to_port: 0, ..Wire::default() };
+        usb.channels = vec![(0, 0), (1, 1)];
+        session.connect_wire(usb).unwrap();
+        session.commit().unwrap();
+
+        let mut audio = session.take_audio().unwrap();
+        let zeros = [0.0f32; 64];
+        let tone = [0.5f32; 64];
+        let (mut out_l, mut out_r) = ([0.0f32; 64], [0.0f32; 64]);
+        let outs = [out_l.as_mut_ptr(), out_r.as_mut_ptr()];
+        for _ in 0..10 {
+            audio.process_with(&[zeros.as_ptr(), zeros.as_ptr(), tone.as_ptr(), tone.as_ptr()], &outs, 64, &[], &[], &[]);
+        }
+        assert!(out_l.iter().all(|&x| x.abs() < 1e-6), "port-1 wire is muted while port-0 wire is soloed");
+
+        // Turning hardware input Off removes the soloed port-0 wire and must re-compile wires so port-1 plays.
+        session.set_hardware_audio_input(0).unwrap();
+        for _ in 0..20 {
+            audio.process_with(&[tone.as_ptr(), tone.as_ptr()], &outs, 64, &[], &[], &[]);
+        }
+        assert!((out_l[63] - 0.5).abs() < 1e-4, "port-1 wire unmuted after soloed port-0 wire removed, got {}", out_l[63]);
     }
 }

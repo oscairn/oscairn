@@ -232,18 +232,36 @@ pub fn decode_versions(bytes: &[u8]) -> Option<Vec<(Plugin, String)>> {
 }
 
 /// All plugin folders to scan for "+ Add" and Routing (#1008): when `--plugins` is given, only that folder;
-/// otherwise bundled plugins beside the program, installed package plugins under `<data_home>/packages`, and
-/// standard desktop CLAP folders.
+/// otherwise bundled plugins beside the program, installed package plugins under
+/// `<data_home>/Plugins/{clap,lv2}/*/<current_platform>`, and standard desktop CLAP folders.
 pub fn plugin_dirs(given: Option<&str>) -> Vec<PathBuf> {
+    plugin_dirs_in(given, crate::settings::data_dir().as_deref())
+}
+
+fn plugin_dirs_in(given: Option<&str>, data: Option<&Path>) -> Vec<PathBuf> {
     if let Some(d) = given.filter(|d| !d.is_empty()) {
         return vec![d.into()];
     }
     let mut dirs = vec![plugin_dir(None)];
-    if let Some(data) = crate::settings::data_dir() {
-        let packages = data.join("packages");
-        if packages.is_dir() {
-            dirs.push(packages);
+    if let Some(data) = data {
+        let platform = crate::library::platform();
+        let mut installed = BTreeSet::new();
+        'formats: for format in ["clap", "lv2"] {
+            let Ok(entries) = std::fs::read_dir(data.join("Plugins").join(format)) else { continue };
+            for entry in entries.flatten() {
+                if installed.len() >= 4096 {
+                    break 'formats;
+                }
+                if !entry.file_type().is_ok_and(|t| t.is_dir()) {
+                    continue;
+                }
+                let plat_dir = entry.path().join(&platform);
+                if std::fs::symlink_metadata(&plat_dir).is_ok_and(|m| m.file_type().is_dir()) {
+                    installed.insert(plat_dir);
+                }
+            }
         }
+        dirs.extend(installed);
     }
     #[cfg(target_os = "macos")]
     {
@@ -378,7 +396,6 @@ pub mod tests {
     }
 
     /// A folder inside the build's own target directory (no user folder is touched).
-    #[cfg(unix)]
     pub fn scratch(name: &str) -> PathBuf {
         let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("target/scratch").join(name);
         let _ = std::fs::remove_dir_all(&dir);
@@ -587,5 +604,88 @@ pub mod tests {
         assert!(!newer_version("0.15.2", "0.15.3"));
         assert!(!newer_version("0.15.2", "0.15.2"));
         assert_eq!(plugin_dirs(Some("/custom/plugins")), vec![PathBuf::from("/custom/plugins")]);
+    }
+
+    #[test]
+    fn plugin_dirs_finds_native_installed_plugins_and_excludes_foreign_platforms() {
+        let dir = scratch("plugin_dirs_olib");
+        let current = crate::library::platform();
+        let foreign = if current == "linux-arm64" { "macos-arm64" } else { "linux-arm64" };
+
+        let clap_native = dir.join("Plugins/clap/org.oscairn.organ@0.3.2").join(&current);
+        let clap_foreign = dir.join("Plugins/clap/org.oscairn.organ@0.3.2").join(foreign);
+        let clap_foreign_only = dir.join("Plugins/clap/org.example.foreign@1.0.0").join(foreign);
+        let lv2_native = dir.join("Plugins/lv2/org.example.synth@1.0.0").join(&current);
+        let lv2_foreign = dir.join("Plugins/lv2/org.example.synth@1.0.0").join(foreign);
+        for p in [&clap_native, &clap_foreign, &clap_foreign_only, &lv2_native, &lv2_foreign] {
+            std::fs::create_dir_all(p).unwrap();
+        }
+        // An unrelated file beside plugin folders is ignored without error.
+        std::fs::write(dir.join("Plugins/clap/.DS_Store"), "").unwrap();
+
+        let dirs = plugin_dirs_in(None, Some(&dir));
+        assert!(dirs.contains(&clap_native), "native CLAP package folder must be scanned: {dirs:?}");
+        assert!(dirs.contains(&lv2_native), "native LV2 package folder must be scanned: {dirs:?}");
+        assert!(!dirs.contains(&clap_foreign), "foreign-platform CLAP folder must be excluded: {dirs:?}");
+        assert!(!dirs.contains(&clap_foreign_only), "foreign-only CLAP folder must be excluded: {dirs:?}");
+        assert!(!dirs.contains(&lv2_foreign), "foreign-platform LV2 folder must be excluded: {dirs:?}");
+        assert_eq!(plugin_dirs_in(Some("/custom/plugins"), Some(&dir)), vec![PathBuf::from("/custom/plugins")]);
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn scan_dirs_scans_native_olib_plugins_and_skips_foreign_platforms() {
+        let dir = scratch("scan_olib_platforms");
+        let current = crate::library::platform();
+        let foreign = if current == "linux-arm64" { "macos-arm64" } else { "linux-arm64" };
+
+        let clap_native = dir.join("Plugins/clap/org.oscairn.organ@0.3.2").join(&current);
+        let clap_foreign = dir.join("Plugins/clap/org.oscairn.organ@0.3.2").join(foreign);
+        let lv2_native = dir.join("Plugins/lv2/org.example.synth@1.0.0").join(&current);
+        for p in [&clap_native, &clap_foreign, &lv2_native] {
+            std::fs::create_dir_all(p).unwrap();
+        }
+        std::fs::write(clap_native.join("oscairn-organ.clap"), "").unwrap();
+        std::fs::write(clap_foreign.join("oscairn-organ.clap"), "").unwrap();
+        std::fs::write(lv2_native.join("synth.lv2"), "").unwrap();
+
+        let log = dir.join("scanned.log");
+        let blob = encode(&[("/p/organ.clap", "org.oscairn.organ", "Organ", "Oscairn", &["instrument"])]);
+        let helper = fake_helper(&dir, &blob, &format!("printf '%s\\n' \"$2\" >> \"{}\"", log.display()));
+
+        let dirs: Vec<PathBuf> = plugin_dirs_in(None, Some(&dir)).into_iter().filter(|d| d.starts_with(&dir)).collect();
+        let found = scan_dirs(&dirs, &helper, Duration::from_secs(5));
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].id, "org.oscairn.organ");
+
+        let scanned = std::fs::read_to_string(&log).unwrap();
+        assert!(scanned.contains("oscairn-organ.clap"), "native CLAP was scanned: {scanned}");
+        assert!(scanned.contains("synth.lv2"), "native LV2 was scanned: {scanned}");
+        assert!(!scanned.contains(foreign), "foreign-platform binary must never be scanned: {scanned}");
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn plugin_dirs_skips_symlinks_in_installed_plugins() {
+        use std::os::unix::fs::symlink;
+        let dir = scratch("plugin_dirs_symlinks");
+        let current = crate::library::platform();
+
+        let outside = dir.join("outside");
+        let outside_plat = outside.join(&current);
+        std::fs::create_dir_all(&outside_plat).unwrap();
+        let clap_root = dir.join("Plugins/clap");
+        let pkg_dir = clap_root.join("org.example.pkg@1.0.0");
+        std::fs::create_dir_all(&pkg_dir).unwrap();
+
+        // Symlink at Plugins/clap/evil -> outside, and at Plugins/clap/pkg/<current> -> outside/<current>.
+        let evil_link = clap_root.join("evil");
+        let plat_link = pkg_dir.join(&current);
+        symlink(&outside, &evil_link).unwrap();
+        symlink(&outside_plat, &plat_link).unwrap();
+
+        let dirs = plugin_dirs_in(None, Some(&dir));
+        assert!(!dirs.contains(&evil_link.join(&current)), "symlinked package folder must be skipped: {dirs:?}");
+        assert!(!dirs.contains(&plat_link), "symlinked platform folder must be skipped: {dirs:?}");
     }
 }

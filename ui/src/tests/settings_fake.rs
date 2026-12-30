@@ -349,7 +349,7 @@ impl Settings {
             a.source = "user".into();
         }
         if let Some(i) = p.get("input").and_then(Value::as_str) {
-            if !a.inputs.iter().any(|d| d.name == i) {
+            if !i.is_empty() && !a.inputs.iter().any(|d| d.name == i) {
                 return Err(refused(-32602, &format!("{i} is not an input device")));
             }
             a.input = i.into();

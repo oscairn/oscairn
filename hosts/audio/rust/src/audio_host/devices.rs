@@ -4,7 +4,7 @@
 
 use super::callback::{Player, Shared};
 use super::usb::Source;
-use crate::channel_map::{AudioConfiguration, ChannelMap};
+use crate::channel_map::{AudioConfiguration, AudioLayout, AudioPort, ChannelMap, USB_PORT};
 use crate::controller_ports::{data_home, write_atomically};
 use crate::cpal_backend::{CpalBackend, CpalMidiInput, CpalMidiOutput, CpalStream};
 use crate::device_selection::{device_candidates, device_fixed, make_stream_request, validate_device_setting, AudioDevice, AudioDevices, AudioSetting, DeviceSettings};
@@ -274,7 +274,7 @@ pub(super) struct Devices {
 
 impl Devices {
     /// The first device that opens of the user's, the profile's and the default, not started; else the stand-in.
-    pub fn open(config: AudioConfiguration, backend: Option<Backend>, player: Arc<Player>) -> Result<Self, String> {
+    pub fn open(mut config: AudioConfiguration, backend: Option<Backend>, player: Arc<Player>) -> Result<Self, String> {
         let settings = settings(&config);
         let fixed = device_fixed(&config, &settings);
         // --audio null is the only device, and no choice of the user's applies to it.
@@ -285,6 +285,18 @@ impl Devices {
         let frames = choice.buffer_size.unwrap_or(if config.buffer_frames > 0 { config.buffer_frames } else { 128 });
         let rate = if config.sample_rate > 0 { f64::from(config.sample_rate) } else { choice.sample_rate.unwrap_or(0.0) };
         let backend = backend.unwrap_or_else(|| if config.null_device { Backend::Null(null_device(&config, frames)) } else { Backend::System(CpalBackend) });
+        // Desktop (#1017): if no --audio-inputs CLI flag was given and audio.json saved a non-empty input device,
+        // restore capture on it automatically; otherwise leave input Off so no microphone permission is requested.
+        if !fixed && !config.explicit_inputs && config.inputs.is_empty() {
+            if let Some(saved_input) = choice.input.as_deref().filter(|s| !s.is_empty()) {
+                let ch = backend.describe(saved_input, true).map(|c| c.channels).unwrap_or(2);
+                config.inputs = if ch == 1 { vec![0] } else { vec![0, 1] };
+            } else {
+                choice.input = None;
+            }
+        } else if choice.input.as_deref() == Some("") {
+            choice.input = None;
+        }
         let candidates = device_candidates(&config, &settings, &choice);
         let now = Instant::now();
         let shared = player.shared.clone();
@@ -362,6 +374,26 @@ impl Devices {
         Ok(d)
     }
 
+    /// Whether this host lets the user turn OS audio input on or off at runtime (#1017):
+    /// non-fixed (desktop) hosts, unless `--audio-inputs none` was explicitly passed on the CLI.
+    fn dynamic_input(&self) -> bool {
+        !self.fixed && !self.config.explicit_no_inputs
+    }
+
+    /// The graph's external audio layout for the currently open configuration (including any saved desktop input).
+    pub fn layout(&self) -> AudioLayout {
+        let mut inputs = if self.config.inputs.is_empty() {
+            Vec::new()
+        } else {
+            vec![AudioPort { id: 0, name: "Device inputs".to_string(), channels: self.config.inputs.len() as u32, flags: 0 }]
+        };
+        if !self.config.usb_audio.is_empty() {
+            inputs.push(AudioPort { id: USB_PORT, name: "USB audio".to_string(), channels: 2, flags: 0 });
+        }
+        let outputs = vec![AudioPort { id: 0, name: "Device outputs".to_string(), channels: self.config.outputs.len() as u32, flags: 0 }];
+        AudioLayout { inputs, outputs }
+    }
+
     /// The rate the Session is made at.
     pub fn rate(&self) -> f64 {
         self.info.rate
@@ -384,6 +416,10 @@ impl Devices {
             return;
         }
         session.audio_started();
+        if let Err(e) = session.set_hardware_audio_input(self.config.inputs.len() as u32) {
+            eprintln!("oscairn: {e}");
+            self.notice = e;
+        }
         if !self.playable {
             return;
         }
@@ -453,6 +489,14 @@ impl Devices {
         };
         self.close();
         let info = stream.info();
+        if !self.config.explicit_inputs
+            && !self.config.inputs.is_empty()
+            && info.input_channels > 0
+            && info.input_channels < ChannelMap::required(&self.config.inputs)
+        {
+            self.config.inputs = (0..info.input_channels.min(2)).collect();
+        }
+        let _ = self.player.set_inputs(self.config.inputs.clone());
         let [output, input] = caps;
         let own = |channels| AudioCaps { channels, rates: vec![info.rate], buffer_sizes: vec![info.frames] };
         self.output_caps = output.unwrap_or_else(|| own(info.output_channels));
@@ -644,7 +688,8 @@ impl Devices {
 
     /// `audio.devices`.
     pub fn list(&self) -> AudioDevices {
-        let takes_input = !self.config.inputs.is_empty();
+        let list_inputs = !self.config.inputs.is_empty() || self.dynamic_input();
+        let has_input = !self.config.inputs.is_empty();
         let describe = |name: &String, input: bool| {
             // The open device answers for itself; another is asked, never played.
             let is_open = self.stream.is_some() && *name == if input { &self.info.input } else { &self.info.output }[..];
@@ -670,9 +715,9 @@ impl Devices {
         }
         AudioDevices {
             outputs: list(false, &self.setup.output),
-            inputs: if takes_input { list(true, &self.setup.input) } else { Vec::new() },
+            inputs: if list_inputs { list(true, &self.setup.input) } else { Vec::new() },
             output: self.setup.output.clone(),
-            input: if takes_input && self.no_input.is_empty() { self.setup.input.clone() } else { String::new() },
+            input: if has_input && self.no_input.is_empty() { self.setup.input.clone() } else { String::new() },
             sample_rate: if playing { self.info.rate } else { 0.0 },
             buffer_size: if playing { self.info.frames } else { 0 },
             source: self.source.clone(),
@@ -683,17 +728,38 @@ impl Devices {
 
     /// `audio.set`: the device restarted as asked, or as it was. `settle` follows, once the Session is free.
     pub fn set(&mut self, asked: &AudioSetting) -> Result<AudioDevices, HostError> {
-        validate_device_setting(&self.list(), asked, &self.config, &settings(&self.config), self.fixed).map_err(HostError::Invalid)?;
+        let dynamic = self.dynamic_input();
+        let turning_off = dynamic && asked.input.as_deref() == Some("");
+        let turning_on = dynamic && asked.input.as_deref().is_some_and(|s| !s.is_empty());
+        let now = self.list();
+        let mut check_setting = asked.clone();
+        let mut check_config = self.config.clone();
+        if turning_off {
+            check_setting.input = None;
+        } else if turning_on && check_config.inputs.is_empty() {
+            check_config.inputs = vec![0, 1];
+        }
+        validate_device_setting(&now, &check_setting, &check_config, &settings(&self.config), self.fixed).map_err(HostError::Invalid)?;
         let previous = self.setup.clone();
-        let next = Setup {
+        let previous_inputs = self.config.inputs.clone();
+        let mut next = Setup {
             output: asked.output.clone().unwrap_or_else(|| previous.output.clone()),
             input: asked.input.clone().unwrap_or_else(|| previous.input.clone()),
             rate: asked.sample_rate.unwrap_or(previous.rate),
             frames: asked.buffer_size.unwrap_or(previous.frames),
         };
+        if turning_off {
+            self.config.inputs.clear();
+            next.input.clear();
+        } else if turning_on && (self.config.inputs.is_empty() || !self.config.explicit_inputs) {
+            let ch = self.backend.describe(&next.input, true).map(|c| c.channels).unwrap_or(2);
+            self.config.inputs = if ch == 1 { vec![0] } else { vec![0, 1] };
+        }
         self.notice.clear();
         // An input chosen here must open; one kept from before may be missing, as when the engine starts.
-        if let Err(error) = self.open_playable(&next, asked.input.is_some()) {
+        let require_input = asked.input.as_deref().is_some_and(|s| !s.is_empty());
+        if let Err(error) = self.open_playable(&next, require_input) {
+            self.config.inputs = previous_inputs;
             let back = self.open_playable(&previous, false);
             if back.is_err() {
                 self.opened.clear();
@@ -714,7 +780,11 @@ impl Devices {
             // Over what they chose before.
             let mut choice = read_choice();
             choice.output = asked.output.clone().or(choice.output);
-            choice.input = asked.input.clone().or(choice.input);
+            if turning_off {
+                choice.input = None;
+            } else {
+                choice.input = asked.input.clone().or(choice.input);
+            }
             choice.sample_rate = asked.sample_rate.or(choice.sample_rate);
             choice.buffer_size = asked.buffer_size.or(choice.buffer_size);
             if let Err(e) = write_choice(&choice) {

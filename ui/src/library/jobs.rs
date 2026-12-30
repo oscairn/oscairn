@@ -143,15 +143,26 @@ impl Screen {
             Kind::Install | Kind::InstallPoll(_) => {
                 #[cfg(feature = "widgets")]
                 crate::widgets::installed(); // its widgets are checked (RFC 0051)
+                self.want_rescan_plugins = true;
                 let skipped = r["skipped"].as_u64().unwrap_or(0);
                 with_notes(format!("Installed {}{}.", r["added"].as_u64().unwrap_or(0), if skipped > 0 { format!(", {skipped} already here") } else { String::new() }), &r["notes"])
             }
             Kind::Export(_, key) => with_notes(format!("Exported.{}", key.map_or(String::new(), |k| format!(" Signed with {k}."))), &r["notes"]),
             Kind::ExportLibrary(_) => with_notes("Library exported.".into(), &r["notes"]),
-            Kind::AddBuild(platform) => format!("Added the {platform} build."),
-            Kind::Uninstall(name) => format!("{name} uninstalled."),
-            Kind::RemovePlugin(name) => format!("{name} removed."),
+            Kind::AddBuild(platform) => {
+                self.want_rescan_plugins = true;
+                format!("Added the {platform} build.")
+            }
+            Kind::Uninstall(name) => {
+                self.want_rescan_plugins = true;
+                format!("{name} uninstalled.")
+            }
+            Kind::RemovePlugin(name) => {
+                self.want_rescan_plugins = true;
+                format!("{name} removed.")
+            }
             Kind::RemovePart(name) => {
+                self.want_rescan_plugins = true;
                 // The user's own items that used what it held (each `{kind,id,name}`): said, never refused.
                 let used: Vec<String> = r["warnings"].as_array().into_iter().flatten().map(|w| crate::apps::prompt::clean(w["name"].as_str().unwrap_or_default())).collect();
                 format!("{name} removed.{}", if used.is_empty() { String::new() } else { format!(" Yours that used it: {}.", used.join(", ")) })

@@ -468,6 +468,8 @@ fn a_packages_parts_live_under_it_and_go_with_it() {
     assert_eq!((title.as_str(), message.as_str(), choices), ("Remove Pipe Organ?", "It is removed from this device, with every part it holds.", vec!["Remove".to_string(), "Cancel".to_string()]));
     assert_eq!(r.e.called("packages.uninstall"), [json!({"id": "org.example.organ"})], "the package's own ID, never a part's");
     assert_eq!(footer(r.ui()).0, "Pipe Organ removed.");
+    assert!(r.c.take_rescan_plugins(), "uninstalling a package triggers a plugin rescan (#1008)");
+    assert!(!r.c.take_rescan_plugins(), "rescan flag is consumed once");
     assert!(labels(r.ui()).is_empty(), "nothing installed: {:?}", labels(r.ui()));
     assert!(info(r.ui()).join(" ").contains("Nothing is installed from a package yet."));
     r.c.show_page(0);

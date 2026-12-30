@@ -85,6 +85,8 @@ fn a_file_is_chosen_and_its_contents_asked_about() {
     assert!(!pre.get_open(), "the modal closes as the install goes");
     assert_eq!(r.e.called("library.install"), [json!({"file": dir.join("pack.olib").display().to_string(), "asLibrary": true, "items": [], "acceptUnsignedCode": false})]);
     assert_eq!(footer(r.ui()).0, "Installed 3.");
+    assert!(r.c.take_rescan_plugins(), "installing an .olib triggers a plugin rescan (#1008)");
+    assert!(!r.c.take_rescan_plugins(), "rescan flag is consumed once");
     assert_eq!(r.c.path(), ["Library", "Performances"], "back on the list");
     assert!(labels(r.ui()).contains(&"Dawn Pad".to_string()) && value_of(r.ui(), "Dawn Pad") == "Locked");
     assert!(r.e.methods().contains(&"library.libraries".to_string()), "the libraries read again: {:?}", r.e.methods());

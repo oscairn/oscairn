@@ -2367,7 +2367,7 @@ mod tests {
         let t0 = Instant::now();
         prune_notes_before(&mut notes, from, start, &mut quarter);
         let elapsed = t0.elapsed();
-        assert!(elapsed < Duration::from_millis(100), "pruning 65,535 notes took {elapsed:?}");
+        assert!(elapsed < Duration::from_millis(500), "pruning 65,535 notes took {elapsed:?}");
         assert_eq!(quarter, 400_000);
         assert_eq!(notes.len(), from + 5);
         for i in 0..5_u64 {

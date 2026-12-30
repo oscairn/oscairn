@@ -1132,9 +1132,9 @@ impl SharedMemory {
         let zeroes = [0u8; 8192];
         let mut remaining = len;
         while remaining > 0 {
-            let n = remaining.min(zeroes.len());
-            file.write_all(&zeroes[..n])?;
-            remaining -= n;
+            let chunk = zeroes.get(..remaining.min(zeroes.len())).unwrap_or(&zeroes);
+            file.write_all(chunk)?;
+            remaining -= chunk.len();
         }
         Ok(())
     }
@@ -1433,6 +1433,7 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
+    #[allow(clippy::unwrap_used, clippy::expect_used)]
     fn shared_memory_create_preallocates_backing_blocks() {
         use std::os::unix::fs::MetadataExt;
         let path = std::env::temp_dir().join(format!("oscairn-shm-prealloc-test-{}.bin", std::process::id()));

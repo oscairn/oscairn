@@ -489,6 +489,7 @@ pub(super) fn recording(session: &mut Session, method: &str, p: &Value) -> Resul
 }
 
 #[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
 mod tests {
     use super::*;
 

@@ -134,6 +134,7 @@ pub struct RemovalWarning {
     pub id: String,
     pub name: String,
 }
+pub use oscairn_engine_core::graph::OutputMode;
 /// Session::sessionStatus (control.h's SessionStatus): host and session telemetry for `session.status`.
 #[derive(Clone, Debug, PartialEq)]
 pub struct SessionStatus {
@@ -141,6 +142,7 @@ pub struct SessionStatus {
     pub audio_inputs: Vec<DeviceChannel>,
     pub audio_outputs: Vec<DeviceChannel>,
     pub audio_device: String,
+    pub output_mode: OutputMode,
     pub midi_inputs: Vec<MidiEndpoint>,
     pub midi_outputs: Vec<MidiEndpoint>,
     pub sample_rate: f64,
@@ -226,6 +228,7 @@ impl Session {
             audio_inputs: h.inputs.clone(),
             audio_outputs: h.outputs.clone(),
             audio_device: h.device.clone(),
+            output_mode: self.performance.output_mode,
             midi_inputs: self.midi_inputs.clone(),
             midi_outputs: self.midi_outputs.clone(),
             sample_rate: if h.sample_rate == 0.0 { self.rate } else { h.sample_rate },
@@ -1189,6 +1192,8 @@ impl Session {
         session.performance.keep_tempo = performance::saved_keep_tempo();
         session.performance.usb_level = performance::saved_usb_level();
         session.performance.usb_output = performance::saved_usb_output();
+        session.performance.output_mode = performance::saved_output_mode();
+        session.graph.set_output_mode(session.performance.output_mode);
         session.scene_select = assignments::saved_scene_select();
         session.recording.capture_buffer = recording::saved_capture_buffer();
         session.baseline = Some(Arc::new(session.model()));

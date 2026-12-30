@@ -247,6 +247,8 @@ pub struct App {
     front: Option<&'static str>,
     /// The last status that was acted on, by what the bar and the screens read of it: an identical one costs nothing.
     last_status: Option<Value>,
+    /// Global Main Out folding mode from `status` (`"stereo"`, `"mono-sum"`, `"left-only"`, #1013).
+    output_mode: String,
     /// A changed status whose meters wait for the next METER_INTERVAL.
     pending_status: Option<Value>,
     /// The last status without its load: what changed in it besides the figure the bar shows.
@@ -865,6 +867,7 @@ pub fn start(id: usize, ui: &Shell, socket: PathBuf, profile: &Profile, post: im
             view_unknown: false,
             front: None,
             last_status: None,
+            output_mode: "stereo".into(),
             pending_status: None,
             last_other: None,
             state_stale: false,
@@ -1612,7 +1615,7 @@ impl App {
     /// that agree here change nothing anyone can see.
     fn status_key(status: &Value) -> Value {
         let mut key = serde_json::Map::new();
-        for field in ["audioDevice", "midiInputs", "midiOutputs", "midiPortList", "failures", "heldNotes"] {
+        for field in ["audioDevice", "outputMode", "midiInputs", "midiOutputs", "midiPortList", "failures", "heldNotes"] {
             if let Some(v) = status.get(field) {
                 key.insert(field.into(), v.clone());
             }
@@ -1627,9 +1630,20 @@ impl App {
         Value::Object(key)
     }
 
+    /// Current global output mode (`"stereo"`, `"mono-sum"`, or `"left-only"`, #1013).
+    #[allow(dead_code)]
+    pub(crate) fn output_mode(&self) -> &str {
+        &self.output_mode
+    }
+
     /// A status. One that says what the last said costs nothing (nothing is asked, no screen is touched, no frame
     /// follows); one that changed goes to the screens, and its meters follow at most every METER_INTERVAL.
     fn status(&mut self, status: &Value) {
+        if let Some(mode) = status["outputMode"].as_str() {
+            if self.output_mode != mode {
+                self.output_mode = mode.to_string();
+            }
+        }
         let key = App::status_key(status);
         if self.last_status.as_ref() != Some(&key) {
             if self.last_status.is_none() {

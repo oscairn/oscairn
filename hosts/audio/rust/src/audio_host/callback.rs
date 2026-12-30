@@ -11,11 +11,12 @@ use crate::midi_block::{midi_to_clap, Event as BlockEvent, MidiBlock};
 use crate::null_backend::AudioSink;
 use oscairn_control::session::{ControllerMidi, MidiClockEvent, SessionAudio, MAX_CLOCK_EVENTS};
 use oscairn_engine_core::device_thread::EngineAudio;
+use oscairn_engine_core::graph::{apply_output_mode, OutputMode};
 use oscairn_engine_core::process::steady_ns;
 use oscairn_engine_core::Event;
 use std::cell::{Cell, UnsafeCell};
 use std::panic::{catch_unwind, AssertUnwindSafe};
-use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU32, AtomicU64, Ordering::*};
+use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU32, AtomicU64, AtomicU8, Ordering::*};
 use std::sync::{Arc, Mutex, PoisonError, TryLockError};
 
 // This thread's next callback panics outside the Session's block (the tests, below).
@@ -131,6 +132,8 @@ pub(super) struct Shared {
     pub usb_level: Real,
     /// The first of the graph's output channels sent to the computer (#435).
     usb_output: AtomicU32,
+    /// Global Main Out folding mode (#1013), used for single-channel hardware output fallback.
+    output_mode: AtomicU8,
     /// Why the device's thread is not real-time (an errno), once per stream.
     pub not_realtime: AtomicI32,
     incoming: Ring<2>,       // steady nanoseconds; the message and its source
@@ -153,6 +156,7 @@ impl Default for Shared {
             latency_ms: Real::default(),
             usb_level: Real(AtomicU64::new(1f64.to_bits())),
             usb_output: AtomicU32::default(),
+            output_mode: AtomicU8::new(OutputMode::Stereo as u8),
             not_realtime: AtomicI32::default(),
             incoming: Ring::new(1024),
             pushing: Mutex::default(),
@@ -168,6 +172,11 @@ impl Shared {
     /// `channels` lack it.
     pub fn set_usb_output(&self, channel: u32, channels: u32) {
         self.usb_output.store(if channel < channels { channel } else { 0 }, Relaxed);
+    }
+
+    /// The control thread's: global Main Out folding mode (#1013).
+    pub fn set_output_mode(&self, mode: OutputMode) {
+        self.output_mode.store(mode as u8, Relaxed);
     }
 
     /// `AudioEngine::incoming`, on a MIDI thread: a message from the input numbered `source`, to the next block if it takes
@@ -413,6 +422,16 @@ impl Player {
             if let Some(usb) = usb.as_mut() {
                 usb.play_direct(outs, session.hears_input(USB_PORT), usb_level, rate);
             }
+            // Single-channel hardware output fallback (#1013): fold stereo Main Out so channel 0 gets
+            // 0.5 * (L + R) instead of dropping R (or L if LeftOnly is selected).
+            if no == 1 && outs.len() >= 2 {
+                let effective = match OutputMode::from_u8(shared.output_mode.load(Relaxed)) {
+                    OutputMode::Stereo => OutputMode::MonoSum,
+                    other => other,
+                };
+                let (first, rest) = outs.split_at_mut(1);
+                apply_output_mode(first[0], rest[0], effective);
+            }
             // The last check before the device: a device input or a played recording passes no plugin's output guard.
             for channel in outs.iter_mut() {
                 for x in channel.iter_mut().filter(|x| !x.is_finite()) {
@@ -473,6 +492,36 @@ mod tests {
         let far = |a: &[f32], b: &[f32]| a.iter().zip(b).map(|(a, b)| (a - b).abs()).fold(0.0, f32::max);
         assert!(far(&outputs[2], &inputs[1]) < 1e-6 && far(&outputs[0], &inputs[0]) < 1e-6, "{} {}", far(&outputs[2], &inputs[1]), far(&outputs[0], &inputs[0]));
         assert!(outputs[1].iter().all(|&x| x == 0.0), "an output no channel maps to is silent");
+        Ok(())
+    }
+
+    /// Single-channel hardware output device fallback (#1013): channel 0 gets 0.5*(L+R) in Stereo mode
+    /// (instead of dropping R) and L in LeftOnly mode.
+    #[test]
+    fn single_channel_device_folds_stereo_to_mono_sum_and_respects_left_only() -> Result<(), String> {
+        let mut config = AudioConfiguration::default();
+        config.set_option("--audio-inputs", "0,1").map_err(|e| e.message())?;
+        let mut session = Session::with_layout(48000.0, 512, vec![Port { id: 0, channels: 2 }], vec![Port { id: 0, channels: 2 }])?;
+        session.add_part("In", PartInput { kind: InputKind::Audio, ..PartInput::default() }, None)?;
+        session.commit()?;
+        let player = Player::new(ChannelMap::new(config, 512).map_err(|_| "no map")?);
+        assert!(player.set_session(session.take_audio()));
+        player.shared.rate.set(48000.0);
+        player.shared.started.store(true, Relaxed);
+
+        let inputs = [vec![0.8f32; 128], vec![0.2f32; 128]];
+        let mut mono_out = [vec![0.0f32; 128]];
+        // Default Stereo mode on a 1-channel device -> effective MonoSum: 0.5 * (0.8 + 0.2) = 0.5.
+        for _ in 0..20 {
+            player.process(&inputs, &mut mono_out, 128);
+        }
+        assert!((mono_out[0][127] - 0.5).abs() < 1e-5, "expected 0.5*(L+R)=0.5, got {}", mono_out[0][127]);
+
+        // LeftOnly mode on a 1-channel device -> channel 0 gets L = 0.8.
+        // Set on the RT shared atomic directly so this unit test does not touch the process data folder.
+        player.shared.set_output_mode(OutputMode::LeftOnly);
+        player.process(&inputs, &mut mono_out, 128);
+        assert!((mono_out[0][127] - 0.8).abs() < 1e-5, "expected L=0.8, got {}", mono_out[0][127]);
         Ok(())
     }
 

@@ -300,19 +300,19 @@ fn a_page_asks_when_shown_and_nothing_at_rest() {
     let mut r = Rig::desktop("rest");
     assert!(r.e.calls.is_empty(), "Appearance reads files, not the engine: {:?}", r.e.methods());
     r.page(Id::Audio);
-    assert_eq!(r.e.methods(), ["audio.devices", "capture.buffer", "settings.usbOutput"]);
+    assert_eq!(r.e.methods(), ["audio.devices", "audio.outputMode", "capture.buffer", "settings.usbOutput"]);
     r.page(Id::Controllers);
     r.page(Id::Repositories);
     r.page(Id::Keys);
     r.page(Id::About);
-    assert_eq!(r.e.methods(), ["audio.devices", "capture.buffer", "settings.usbOutput", "controllers.inputs", "transport.get", "settings.keepTempo", "packages.repositories", "keys.list", "packages.preinstalled", "system.reset"]);
+    assert_eq!(r.e.methods(), ["audio.devices", "audio.outputMode", "capture.buffer", "settings.usbOutput", "controllers.inputs", "transport.get", "settings.keepTempo", "packages.repositories", "keys.list", "packages.preinstalled", "system.reset"]);
     assert!(r.delayed.is_empty(), "nothing is asked again: {:?}", r.delayed);
     r.e.calls.clear();
     r.page(Id::Audio);
     // A status that says nothing changed asks nothing.
     r.status();
     r.status();
-    assert_eq!(r.e.methods(), ["audio.devices", "capture.buffer", "settings.usbOutput"], "only the page's own opening");
+    assert_eq!(r.e.methods(), ["audio.devices", "audio.outputMode", "capture.buffer", "settings.usbOutput"], "only the page's own opening");
 }
 
 // An engine that is busy with a long request refuses what is asked; the screen asks again in a moment, and answers the
@@ -821,9 +821,10 @@ fn a_clock_out_switch_turns_an_output_in_the_clocks_set() {
 fn the_audio_devices_are_listed() {
     let mut r = Rig::desktop("audio");
     r.page(Id::Audio);
-    assert_eq!(r.e.methods(), ["audio.devices", "capture.buffer", "settings.usbOutput"]);
-    assert_eq!(labels(r.ui()), ["Output", "Input", "Sample rate", "Buffer size", "Capture buffer"]);
+    assert_eq!(r.e.methods(), ["audio.devices", "audio.outputMode", "capture.buffer", "settings.usbOutput"]);
+    assert_eq!(labels(r.ui()), ["Output", "Output mode", "Input", "Sample rate", "Buffer size", "Capture buffer"]);
     assert_eq!(value_of(r.ui(), "Output"), "Built-in Output ›");
+    assert_eq!(value_of(r.ui(), "Output mode"), "Stereo ›");
     assert_eq!(value_of(r.ui(), "Input"), "Built-in Microphone ›");
     assert_eq!(value_of(r.ui(), "Sample rate"), "48000 Hz ›");
     assert_eq!(value_of(r.ui(), "Buffer size"), "128 samples (2.7 ms) ›");
@@ -843,7 +844,36 @@ fn the_audio_devices_are_listed() {
     r.e.audio.inputs.clear();
     r.page(Id::Appearance);
     r.page(Id::Audio);
-    assert_eq!(labels(r.ui()), ["Output", "Sample rate", "Buffer size", "Capture buffer"]);
+    assert_eq!(labels(r.ui()), ["Output", "Output mode", "Sample rate", "Buffer size", "Capture buffer"]);
+}
+
+// Output mode (#1013) is a row of Settings -> Audio: Stereo, Mono Sum (L+R), Left Only (L -> L+R),
+// sent as `audio.outputMode {mode}` and kept in sync with `status.outputMode`.
+#[test]
+fn output_mode_is_chosen_and_tracks_status() {
+    let mut r = Rig::desktop("output-mode");
+    r.page(Id::Audio);
+    assert_eq!(value_of(r.ui(), "Output mode"), "Stereo ›");
+    r.e.calls.clear();
+    r.press_row("Output mode");
+    assert_eq!(r.menu_labels().1, ["Stereo", "Mono Sum (L+R)", "Left Only (L → L+R)"]);
+    assert_eq!(r.ticked(), ["Stereo"]);
+    r.choose("Mono Sum (L+R)");
+    assert_eq!(r.e.called("audio.outputMode"), [json!({"mode": "mono-sum"})]);
+    assert_eq!(value_of(r.ui(), "Output mode"), "Mono Sum (L+R) ›");
+    r.press_row("Output mode");
+    r.choose("Left Only (L → L+R)");
+    assert_eq!(r.e.called("audio.outputMode").last().unwrap(), &json!({"mode": "left-only"}));
+    assert_eq!(value_of(r.ui(), "Output mode"), "Left Only (L → L+R) ›");
+    // Choosing the already-selected mode sends nothing.
+    let n = r.e.called("audio.outputMode").len();
+    r.press_row("Output mode");
+    r.choose("Left Only (L → L+R)");
+    assert_eq!(r.e.called("audio.outputMode").len(), n);
+    // An external change arriving via status updates the row.
+    r.e.output_mode = "stereo".into();
+    r.status();
+    assert_eq!(value_of(r.ui(), "Output mode"), "Stereo ›");
 }
 
 // The FANTOM's profile fixes its audio device: its Audio page shows the device read-only and still holds the capture length (#19).

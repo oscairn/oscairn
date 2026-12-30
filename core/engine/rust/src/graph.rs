@@ -36,13 +36,74 @@ use std::collections::BTreeMap;
 use std::ffi::c_void;
 use std::panic::{catch_unwind, resume_unwind, AssertUnwindSafe};
 use std::ptr::null_mut;
-use std::sync::atomic::{AtomicBool, AtomicPtr, AtomicU32, AtomicU64, AtomicUsize, Ordering::*};
+use std::sync::atomic::{AtomicBool, AtomicPtr, AtomicU32, AtomicU64, AtomicU8, AtomicUsize, Ordering::*};
 use std::sync::{Arc, OnceLock};
 use std::time::Instant;
 
 pub const GRAPH_INPUT: u32 = 0xFFFF_FFFE;
 pub const GRAPH_OUTPUT: u32 = 0xFFFF_FFFF;
 pub const MAX_AUDIO_CHANNELS: u32 = 256; // Graph::maxAudioChannels
+
+/// Global output mode for Main Out (channels 0 and 1), for mono venues (#1013).
+#[repr(u8)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum OutputMode {
+    /// Pass Left and Right unchanged.
+    #[default]
+    Stereo = 0,
+    /// Sum 0.5 * (L + R) to both Left and Right.
+    MonoSum = 1,
+    /// Mirror Left to both Left and Right (avoids stereo phase cancellation).
+    LeftOnly = 2,
+}
+
+impl OutputMode {
+    pub const fn from_u8(value: u8) -> Self {
+        match value {
+            1 => Self::MonoSum,
+            2 => Self::LeftOnly,
+            _ => Self::Stereo,
+        }
+    }
+
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Stereo => "stereo",
+            Self::MonoSum => "mono-sum",
+            Self::LeftOnly => "left-only",
+        }
+    }
+
+    pub fn parse(text: &str) -> Option<Self> {
+        match text {
+            "stereo" => Some(Self::Stereo),
+            "mono-sum" => Some(Self::MonoSum),
+            "left-only" => Some(Self::LeftOnly),
+            _ => None,
+        }
+    }
+}
+
+/// Applies `mode` in-place to a stereo Main Out pair (`left`, `right`).
+/// Real-time safe: zero allocations, zero locks.
+#[inline]
+pub fn apply_output_mode(left: &mut [f32], right: &mut [f32], mode: OutputMode) {
+    match mode {
+        OutputMode::Stereo => {}
+        OutputMode::MonoSum => {
+            for (l, r) in left.iter_mut().zip(right.iter_mut()) {
+                let m = 0.5 * (*l + *r);
+                *l = m;
+                *r = m;
+            }
+        }
+        OutputMode::LeftOnly => {
+            for (l, r) in left.iter_mut().zip(right.iter_mut()) {
+                *r = *l;
+            }
+        }
+    }
+}
 pub const LIVE_GAINS: usize = 256; // Graph::liveGains
 pub const GAIN_MUTE: u32 = 0x100; // Graph::gainMute
 const RING_OUT_CHANNELS: u32 = 4;
@@ -322,6 +383,7 @@ struct Exchange {
     voice_budget: AtomicU32,  // Graph::setVoiceBudget's microseconds (f32 bits): RFC 0018's budget, -1 RFC 0045's load guard
     drops: AtomicU64,         // Graph::eventDrops_: events lost past a plugin's block or the MIDI out, counted by the audio thread
     output_peaks: [AtomicU32; 16], // the graph output channels' peaks, written by the audio thread, read by take_output_peaks
+    output_mode: AtomicU8,         // global Main Out folding (OutputMode), written by control thread, read by audio thread (#1013)
 }
 impl Exchange {
     fn pop(&self) -> Option<Box<Plan>> {
@@ -513,6 +575,7 @@ impl Graph {
             voice_budget: AtomicU32::new(0f32.to_bits()),
             drops: AtomicU64::new(0),
             output_peaks: std::array::from_fn(|_| AtomicU32::new(0)),
+            output_mode: AtomicU8::new(OutputMode::Stereo as u8),
         });
         let worker_budget_us =
             env("OSCAIRN_WORKER_BUDGET_US").and_then(|us| us.parse::<i64>().ok()).filter(|&us| us > 0 && us <= 60_000_000).map_or(0.0, |us| us as f32); // workerAllowance at 1 frame and 1 MHz: 0.5 us unless overridden, which is under 1
@@ -679,6 +742,14 @@ impl Graph {
     /// The graph output channels' peaks since the last read, for the master meter.
     pub fn take_output_peaks(&self) -> [f32; 16] {
         std::array::from_fn(|i| self.exchange.output_peaks.get(i).map(|p| f32::from_bits(p.swap(0, Relaxed))).unwrap_or(0.0))
+    }
+    /// Sets the global Main Out folding mode (#1013), read atomically on the audio thread.
+    pub fn set_output_mode(&self, mode: OutputMode) {
+        self.exchange.output_mode.store(mode as u8, Relaxed);
+    }
+    /// Returns the global Main Out folding mode (#1013).
+    pub fn output_mode(&self) -> OutputMode {
+        OutputMode::from_u8(self.exchange.output_mode.load(Relaxed))
     }
 
     pub fn nodes(&self) -> impl Iterator<Item = (u32, &Hosted)> {
@@ -2726,6 +2797,20 @@ impl GraphAudio {
             (*(*self.current).run).unshifted = self.unshifted;
             crate::rust_core_run_block((*self.current).run, &block, &plugins)
         };
+        // Global Main Out folding (#1013), right after Main Out mix and before metering / output safety / device write.
+        if self.output_channels >= 2 && frames > 0 {
+            let mode = OutputMode::from_u8(self.exchange.output_mode.load(Relaxed));
+            if mode != OutputMode::Stereo && !outputs[0].is_null() && !outputs[1].is_null() && outputs[0] != outputs[1] {
+                // SAFETY: validated above as non-null, distinct, and `frames` long.
+                let (left, right) = unsafe {
+                    (
+                        std::slice::from_raw_parts_mut(outputs[0], frames as usize),
+                        std::slice::from_raw_parts_mut(outputs[1], frames as usize),
+                    )
+                };
+                apply_output_mode(left, right, mode);
+            }
+        }
         // Output peaks: each channel's largest finite magnitude this block, for the master meter.
         for (i, &o) in outputs.iter().enumerate().take(self.output_channels as usize) {
             if let Some(p) = self.exchange.output_peaks.get(i) {
@@ -2987,5 +3072,94 @@ mod tests {
         assert_eq!(f32::from_bits(peak_bits(&samples)), 1.0, "NaN and Inf are ignored; 1.0 is the peak");
         let bad = [f32::NAN, f32::INFINITY];
         assert_eq!(peak_bits(&bad), 0, "all non-finite yields zero");
+    }
+
+    #[test]
+    fn output_mode_math_stereo_mono_sum_and_left_only() {
+        assert_eq!(OutputMode::parse("stereo"), Some(OutputMode::Stereo));
+        assert_eq!(OutputMode::parse("mono-sum"), Some(OutputMode::MonoSum));
+        assert_eq!(OutputMode::parse("left-only"), Some(OutputMode::LeftOnly));
+        assert_eq!(OutputMode::parse("unknown"), None);
+        assert_eq!(OutputMode::from_u8(0), OutputMode::Stereo);
+        assert_eq!(OutputMode::from_u8(1), OutputMode::MonoSum);
+        assert_eq!(OutputMode::from_u8(2), OutputMode::LeftOnly);
+        assert_eq!(OutputMode::from_u8(99), OutputMode::Stereo);
+
+        // Stereo: L and R unchanged.
+        let (mut l, mut r) = ([0.25f32, -0.5, 1.0, 0.0], [0.75f32, 0.5, -0.2, 0.4]);
+        let (orig_l, orig_r) = (l, r);
+        apply_output_mode(&mut l, &mut r, OutputMode::Stereo);
+        assert_eq!(l, orig_l);
+        assert_eq!(r, orig_r);
+
+        // MonoSum: 0.5 * (L + R) written to both L and R.
+        let (mut l, mut r) = (orig_l, orig_r);
+        apply_output_mode(&mut l, &mut r, OutputMode::MonoSum);
+        for i in 0..orig_l.len() {
+            let expected = 0.5 * (orig_l[i] + orig_r[i]);
+            assert!((l[i] - expected).abs() < 1e-6, "mono-sum L[{i}]");
+            assert!((r[i] - expected).abs() < 1e-6, "mono-sum R[{i}]");
+        }
+
+        // LeftOnly: L mirrored to both L and R.
+        let (mut l, mut r) = (orig_l, orig_r);
+        apply_output_mode(&mut l, &mut r, OutputMode::LeftOnly);
+        assert_eq!(l, orig_l);
+        assert_eq!(r, orig_l);
+    }
+
+    #[test]
+    fn graph_applies_output_mode_atomically_to_main_out() -> Result<(), String> {
+        let (mut graph, mut audio) = Graph::with_layout(
+            48000.0,
+            64,
+            vec![Port { id: 0, channels: 2 }],
+            vec![Port { id: 0, channels: 4 }],
+        )
+        .map_err(|e| e.0.to_string())?;
+        let route = |from_ch: u32, to_ch: u32| Connection {
+            from: (GRAPH_INPUT, 0, from_ch),
+            to: (GRAPH_OUTPUT, 0, to_ch),
+            channels: 1,
+            gain: 1.0,
+            live: [0; 4],
+        };
+        graph.connect_audio(&route(0, 0)).map_err(|e| e.0.to_string())?;
+        graph.connect_audio(&route(1, 1)).map_err(|e| e.0.to_string())?;
+        graph.connect_audio(&route(0, 2)).map_err(|e| e.0.to_string())?;
+        graph.connect_audio(&route(1, 3)).map_err(|e| e.0.to_string())?;
+        graph.commit(false).map_err(|e| e.0.to_string())?;
+        audio.begin_block();
+
+        let in_l = [0.8f32; 64];
+        let in_r = [-0.2f32; 64];
+        let mut run_once = |mode: OutputMode| -> [f32; 4] {
+            graph.set_output_mode(mode);
+            assert_eq!(graph.output_mode(), mode);
+            let mut o0 = [0.0f32; 64];
+            let mut o1 = [0.0f32; 64];
+            let mut o2 = [0.0f32; 64];
+            let mut o3 = [0.0f32; 64];
+            let ins = [in_l.as_ptr(), in_r.as_ptr()];
+            let outs = [o0.as_mut_ptr(), o1.as_mut_ptr(), o2.as_mut_ptr(), o3.as_mut_ptr()];
+            assert!(audio.process_with_listener(&ins, &outs, 64, None, &[], None, None, None));
+            [o0[63], o1[63], o2[63], o3[63]]
+        };
+
+        // Stereo: L=0.8, R=-0.2; Aux 3/4 untouched.
+        let s = run_once(OutputMode::Stereo);
+        assert!((s[0] - 0.8).abs() < 1e-6 && (s[1] - (-0.2)).abs() < 1e-6);
+        assert!((s[2] - 0.8).abs() < 1e-6 && (s[3] - (-0.2)).abs() < 1e-6);
+
+        // MonoSum: Main Out L & R both = 0.5 * (0.8 + -0.2) = 0.3; Aux 3/4 untouched.
+        let m = run_once(OutputMode::MonoSum);
+        assert!((m[0] - 0.3).abs() < 1e-6 && (m[1] - 0.3).abs() < 1e-6, "got {m:?}");
+        assert!((m[2] - 0.8).abs() < 1e-6 && (m[3] - (-0.2)).abs() < 1e-6, "aux untouched");
+
+        // LeftOnly: Main Out L & R both = 0.8; Aux 3/4 untouched.
+        let l = run_once(OutputMode::LeftOnly);
+        assert!((l[0] - 0.8).abs() < 1e-6 && (l[1] - 0.8).abs() < 1e-6, "got {l:?}");
+        assert!((l[2] - 0.8).abs() < 1e-6 && (l[3] - (-0.2)).abs() < 1e-6, "aux untouched");
+        Ok(())
     }
 }

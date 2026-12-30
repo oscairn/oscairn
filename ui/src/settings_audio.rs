@@ -31,16 +31,33 @@ pub enum Step {
     Usb,
     /// settings.usbOutput {channel} — a pair chosen.
     SetUsb,
+    /// audio.outputMode {} — global Main Out folding mode (#1013).
+    OutputMode,
+    /// audio.outputMode {mode} — a mode chosen.
+    SetOutputMode,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Which {
     Output,
+    OutputMode,
     Input,
     Rate,
     Size,
     Capture,
     Usb,
+}
+
+/// The three global output modes offered by `audio.outputMode` (#1013): wire value and UI label.
+pub const OUTPUT_MODES: [(&str, &str); 3] = [
+    ("stereo", "Stereo"),
+    ("mono-sum", "Mono Sum (L+R)"),
+    ("left-only", "Left Only (L → L+R)"),
+];
+
+/// Display label for an `audio.outputMode` wire value.
+pub fn output_mode_label(mode: &str) -> &'static str {
+    OUTPUT_MODES.iter().find(|&&(id, _)| id == mode).map(|&(_, label)| label).unwrap_or("Stereo")
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -178,6 +195,8 @@ pub struct Audio {
     capture: Option<Capture>,
     /// What goes to a computer over USB (#435); none: not read, or the engine does not say.
     usb: Option<UsbOutput>,
+    /// Global Main Out folding mode (#1013): "stereo", "mono-sum", or "left-only"; none while reading.
+    output_mode: Option<String>,
     busy: bool,
     /// What is said while a change is out ("Opening it...").
     saying: String,
@@ -227,10 +246,15 @@ impl Audio {
         c.ask(Any::Audio(Step::Usb), "settings.usbOutput", json!({}));
     }
 
-    /// The rows that show, in order: the input's only where the engine lists inputs, the capture buffer, and the USB output
-    /// only where the device sends one.
+    /// audio.outputMode {} — global Main Out folding mode (#1013).
+    fn output_mode(&mut self, c: &mut Ctx) {
+        c.ask(Any::Audio(Step::OutputMode), "audio.outputMode", json!({}));
+    }
+
+    /// The rows that show, in order: Output, Output mode, Input (only where the engine lists inputs),
+    /// Sample rate, Buffer size, Capture buffer, and USB to computer (only where the device sends one).
     fn shown(&self) -> Vec<Which> {
-        let mut shown = vec![Which::Output];
+        let mut shown = vec![Which::Output, Which::OutputMode];
         if self.devices.as_ref().is_some_and(|d| !d.inputs.is_empty()) {
             shown.push(Which::Input);
         }
@@ -245,6 +269,7 @@ impl Audio {
     /// already only those up to the device's maximum.
     fn options(&self, which: Which) -> Vec<String> {
         match which {
+            Which::OutputMode => OUTPUT_MODES.iter().map(|&(_, label)| label.to_string()).collect(),
             Which::Capture => self.capture.as_ref().map(|c| c.choices.iter().map(|ch| length(ch.seconds, ch.memory)).collect()).unwrap_or_default(),
             Which::Usb => self.usb.map(|u| (0..u.channels).step_by(2).map(|c| pair(c, u.channels)).collect()).unwrap_or_default(),
             _ => {
@@ -254,13 +279,16 @@ impl Audio {
                     Which::Input => d.inputs.iter().map(|o| o.name.clone()).collect(),
                     Which::Rate => d.open().map(|o| o.rates.iter().map(|r| hertz(*r)).collect()).unwrap_or_default(),
                     Which::Size => d.open().map(|o| o.sizes.iter().map(|s| samples(*s, d.rate)).collect()).unwrap_or_default(),
-                    Which::Capture | Which::Usb => unreachable!(),
+                    Which::OutputMode | Which::Capture | Which::Usb => unreachable!(),
                 }
             }
         }
     }
 
     fn current(&self, which: Which) -> String {
+        if which == Which::OutputMode {
+            return self.output_mode.as_deref().map(output_mode_label).unwrap_or("Reading...").into();
+        }
         if which == Which::Capture {
             return self.capture.as_ref().map(|c| length(c.seconds, c.memory())).unwrap_or_else(|| "Reading...".into());
         }
@@ -273,7 +301,7 @@ impl Audio {
             Which::Input => d.input.clone(),
             Which::Rate => hertz(d.rate),
             Which::Size => samples(d.size, d.rate),
-            Which::Capture | Which::Usb => unreachable!(),
+            Which::OutputMode | Which::Capture | Which::Usb => unreachable!(),
         };
         if self.options(which).contains(&text) {
             text
@@ -285,6 +313,9 @@ impl Audio {
     /// Whether the row can be changed now: not while a request is out, not a device the profile fixes, and only where
     /// there is something to choose from (AudioPage.cpp `show`).
     fn enabled(&self, which: Which) -> bool {
+        if which == Which::OutputMode {
+            return !self.busy && self.output_mode.is_some();
+        }
         let fixed = self.devices.as_ref().is_some_and(|d| d.fixed);
         !self.busy && self.options(which).len() > 1 && !(which == Which::Output && fixed)
     }
@@ -300,7 +331,7 @@ impl Audio {
             // The handler reads the rate as an integer (json_rpc.cpp:1316).
             Which::Rate => d.open().and_then(|o| o.rates.get(i)).map(|r| json!({"sampleRate": r.round() as i64})),
             Which::Size => d.open().and_then(|o| o.sizes.get(i)).map(|s| json!({"bufferSize": s})),
-            Which::Capture | Which::Usb => None,
+            Which::OutputMode | Which::Capture | Which::Usb => None,
         };
         let Some(params) = params else { return };
         self.busy = true;
@@ -329,6 +360,16 @@ impl Audio {
         self.busy = true;
         self.refusal = None;
         c.ask(Any::Audio(Step::SetUsb), "settings.usbOutput", json!({"channel": channel}));
+    }
+
+    /// Global output mode chosen: audio.outputMode {mode} (#1013).
+    fn set_output_mode(&mut self, mode: &'static str, c: &mut Ctx) {
+        if self.busy {
+            return;
+        }
+        self.busy = true;
+        self.refusal = None;
+        c.ask(Any::Audio(Step::SetOutputMode), "audio.outputMode", json!({"mode": mode}));
     }
 
     pub fn reply(&mut self, step: Step, result: Result<Value, Error>, c: &mut Ctx) {
@@ -382,6 +423,21 @@ impl Audio {
                 }
                 self.usb(c);
             }
+            (Step::OutputMode, Ok(r)) => {
+                self.output_mode = Some(r["mode"].as_str().unwrap_or("stereo").to_string());
+            }
+            (Step::OutputMode, Err(_)) => {
+                self.output_mode = Some("stereo".to_string());
+            }
+            (Step::SetOutputMode, Ok(r)) => {
+                self.busy = false;
+                self.output_mode = Some(r["mode"].as_str().unwrap_or("stereo").to_string());
+            }
+            (Step::SetOutputMode, Err(e)) => {
+                self.busy = false;
+                self.refusal = Some((Which::OutputMode, e.message));
+                self.output_mode(c);
+            }
         }
     }
 
@@ -417,6 +473,7 @@ impl Page for Audio {
         self.refusal = None;
         self.saying.clear();
         self.list(c);
+        self.output_mode(c);
         self.buffer(c);
         self.usb(c);
     }
@@ -431,6 +488,7 @@ impl Page for Audio {
             .map(|w| {
                 let label = match w {
                     Which::Output => "Output",
+                    Which::OutputMode => "Output mode",
                     Which::Input => "Input",
                     Which::Rate => "Sample rate",
                     Which::Size => "Buffer size",
@@ -452,6 +510,7 @@ impl Page for Audio {
         let which = at.and_then(|a| shown.get(a)).copied().unwrap_or(Which::Output);
         let mut lines = vec![head(match which {
             Which::Output => "Output",
+            Which::OutputMode => "Output mode",
             Which::Input => "Input",
             Which::Rate => "Sample rate",
             Which::Size => "Buffer size",
@@ -460,6 +519,7 @@ impl Page for Audio {
         })];
         lines.extend(match which {
             Which::Output => self.device_lines(),
+            Which::OutputMode => said("How Main Out is folded for mono venues: Stereo (L and R), Mono Sum (L+R to both outputs), or Left Only (L to both outputs, avoiding stereo phase cancellation)."),
             Which::Input => said("The audio inputs' device."),
             Which::Rate => {
                 let one = self.devices.as_ref().is_some_and(|d| d.fixed && d.open().is_some_and(|o| o.rates.len() == 1));
@@ -499,6 +559,7 @@ impl Page for Audio {
         self.asking = Some(which);
         let title = match which {
             Which::Output => "Output",
+            Which::OutputMode => "Output mode",
             Which::Input => "Input",
             Which::Rate => "Sample rate",
             Which::Size => "Buffer size",
@@ -514,7 +575,10 @@ impl Page for Audio {
             if self.options(which).get(id).is_some_and(|o| *o == self.current(which)) {
                 return;
             }
-            if which == Which::Capture {
+            if which == Which::OutputMode {
+                let Some(&(mode, _)) = OUTPUT_MODES.get(id) else { return };
+                self.set_output_mode(mode, c);
+            } else if which == Which::Capture {
                 let Some(seconds) = self.capture.as_ref().and_then(|cap| cap.choices.get(id)).map(|ch| ch.seconds) else { return };
                 self.set_buffer(seconds, c);
             } else if which == Which::Usb {
@@ -526,6 +590,9 @@ impl Page for Audio {
     }
 
     fn status(&mut self, s: &Value, c: &mut Ctx) {
+        if let Some(mode) = s["outputMode"].as_str() {
+            self.output_mode = Some(mode.to_string());
+        }
         let now = Seen { list: s["audioDeviceList"].as_u64().unwrap_or(0), device: s["audioDevice"].as_str().unwrap_or_default().into(), rate: s["sampleRate"].as_f64().unwrap_or(0.), size: s["bufferSize"].as_u64().unwrap_or(0) };
         // The status changed (devices came or went, or the device, its rate or size changed, here or elsewhere): read again.
         match &self.seen {
@@ -640,11 +707,11 @@ mod tests {
 
     #[test]
     fn shown_lists_the_input_row_only_where_inputs_came_back() {
-        assert_eq!(audio(None).shown(), vec![Which::Output, Which::Rate, Which::Size, Which::Capture]);
+        assert_eq!(audio(None).shown(), vec![Which::Output, Which::OutputMode, Which::Rate, Which::Size, Which::Capture]);
         let no_inputs = audio(Some(Devices { outputs: vec![device("A", vec![], vec![])], ..Default::default() }));
-        assert_eq!(no_inputs.shown(), vec![Which::Output, Which::Rate, Which::Size, Which::Capture]);
+        assert_eq!(no_inputs.shown(), vec![Which::Output, Which::OutputMode, Which::Rate, Which::Size, Which::Capture]);
         let with_inputs = audio(Some(Devices { inputs: vec![device("Mic", vec![], vec![])], ..Default::default() }));
-        assert_eq!(with_inputs.shown(), vec![Which::Output, Which::Input, Which::Rate, Which::Size, Which::Capture]);
+        assert_eq!(with_inputs.shown(), vec![Which::Output, Which::OutputMode, Which::Input, Which::Rate, Which::Size, Which::Capture]);
     }
 
     #[test]
@@ -733,5 +800,17 @@ mod tests {
         assert!(!fixed.enabled(Which::Output), "a fixed device has no choice of output");
         let busy = busy_audio(Some(Devices { outputs: vec![device("A", vec![], vec![]), device("B", vec![], vec![])], ..Default::default() }));
         assert!(!busy.enabled(Which::Output), "busy rows cannot be changed");
+    }
+
+    #[test]
+    fn output_mode_labels_and_options_match_protocol() {
+        assert_eq!(output_mode_label("stereo"), "Stereo");
+        assert_eq!(output_mode_label("mono-sum"), "Mono Sum (L+R)");
+        assert_eq!(output_mode_label("left-only"), "Left Only (L → L+R)");
+        assert_eq!(output_mode_label("unknown"), "Stereo");
+        let a = Audio { output_mode: Some("mono-sum".into()), ..Default::default() };
+        assert_eq!(a.options(Which::OutputMode), vec!["Stereo", "Mono Sum (L+R)", "Left Only (L → L+R)"]);
+        assert_eq!(a.current(Which::OutputMode), "Mono Sum (L+R)");
+        assert!(a.enabled(Which::OutputMode));
     }
 }

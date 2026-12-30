@@ -909,7 +909,9 @@ fn audio_page_is_a_no_touch_walk() {
         nav(&mut s, "confirm", 1);
         s.serve();
         assert!(!ui.global::<crate::MenuState>().get_open(), "{label}: the choice closed the menu");
-        let called = if label == "Capture buffer" {
+        let called = if label == "Output mode" {
+            s.e.called("audio.outputMode").iter().rev().find(|p| p.get("mode").is_some()).cloned().expect("{label}: a laid-down mode is one `audio.outputMode {mode}`")
+        } else if label == "Capture buffer" {
             // The length chosen is one `capture.buffer {seconds}`; the answer reads the saved length back, so the
             // last `capture.buffer` is the read-back, and the set one is found among them.
             s.e.called("capture.buffer").iter().rev().find(|p| p.get("seconds").is_some()).cloned().expect("{label}: a laid-down length is one `capture.buffer {seconds}`")
@@ -918,6 +920,15 @@ fn audio_page_is_a_no_touch_walk() {
         };
         match label.as_str() {
             "Output" => assert_eq!(called, json!({"output": chose}), "{label}: the choice sets that output"),
+            "Output mode" => {
+                let expected = match chose.as_str() {
+                    "Stereo" => "stereo",
+                    "Mono Sum (L+R)" => "mono-sum",
+                    "Left Only (L → L+R)" => "left-only",
+                    other => panic!("unexpected output mode label: {other}"),
+                };
+                assert_eq!(called, json!({"mode": expected}), "{label}: the choice sets that output mode");
+            }
             "Input" => assert_eq!(called, json!({"input": chose}), "{label}: the choice sets that input"),
             "Sample rate" => {
                 let rate: i64 = chose.split_whitespace().next().unwrap().parse().unwrap();

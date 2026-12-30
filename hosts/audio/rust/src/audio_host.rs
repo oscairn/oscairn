@@ -99,6 +99,7 @@ impl AudioEngine {
         player.shared.usb_level.set(session.usb_level());
         session.set_usb_output_present(player.usb_out.is_some());
         player.shared.set_usb_output(session.usb_output(), session.output_channels());
+        player.shared.set_output_mode(session.output_mode());
         if let Some(profile) = profile {
             session.set_controllers(profile::control_groups(profile).into_iter().map(group).collect(), Vec::new())?;
             eprintln!("oscairn: control groups from the profile {}, until an app sends its own", config.profile);
@@ -206,6 +207,7 @@ impl AudioEngine {
         self.session.set_host_audio(status);
         self.player.shared.usb_level.set(self.session.usb_level()); // #436, played where the device takes USB audio
         self.player.shared.set_usb_output(self.session.usb_output(), self.session.output_channels()); // #435
+        self.player.shared.set_output_mode(self.session.output_mode()); // #1013
         // The inputs or a choice changed: the controllers they make are played.
         if self.controller_changes != Some(changes) {
             self.controller_changes = Some(changes);

@@ -196,6 +196,8 @@ pub struct Settings {
     pub keep_tempo: bool,
     /// settings.usbOutput (#435): the first channel sent, the graph's output channels, whether this device sends any.
     pub usb_output: (u64, u64, bool),
+    /// audio.outputMode (#1013): "stereo", "mono-sum", or "left-only".
+    pub output_mode: String,
     next_key: u32,
     /// `graph.get` and `performance.info`, for the support file.
     pub graph: Value,
@@ -272,6 +274,7 @@ impl Settings {
             backup_jobs: vec![],
             keep_tempo: false,
             usb_output: (0, 2, false),
+            output_mode: "stereo".into(),
             next_key: 1,
             graph: json!({"nodes": []}),
             performance: json!({"id": "", "name": "", "unsaved": false}),
@@ -705,6 +708,19 @@ impl Settings {
                 Ok(self.audio_json(self.audio.rate))
             }
             "audio.set" => self.audio_set(p),
+            "audio.outputMode" => {
+                if p.get("mode").is_some() {
+                    self.fields(p, &["mode"])?;
+                    let mode = p["mode"].as_str().ok_or_else(|| refused(-32602, "Expected a string"))?;
+                    if !matches!(mode, "stereo" | "mono-sum" | "left-only") {
+                        return Err(refused(-32602, "mode is stereo, mono-sum or left-only"));
+                    }
+                    self.output_mode = mode.to_string();
+                    return Ok(json!({"accepted": true, "mode": self.output_mode}));
+                }
+                self.fields(p, &[])?;
+                Ok(json!({"mode": self.output_mode}))
+            }
             // capture.buffer (json_rpc.cpp:785-807, issue #19): `{}` answers the saved choice and the discrete ones
             // (Off 0 or up to the device's max); `{seconds}` saves a choice, a value that is not one is -32602.
             "capture.buffer" => {
@@ -923,6 +939,6 @@ impl Settings {
         if let Some(r) = self.audio.pending_rate.take() {
             self.audio.rate = r;
         }
-        json!({"audioReady": true, "audioDevice": self.audio.output, "sampleRate": self.audio.rate, "bufferSize": self.audio.size, "audioDeviceList": self.list, "midiPortList": self.midi_list, "cpuLoad": 0.1, "midiInputs": [], "midiOutputs": self.midi_outputs})
+        json!({"audioReady": true, "audioDevice": self.audio.output, "outputMode": self.output_mode, "sampleRate": self.audio.rate, "bufferSize": self.audio.size, "audioDeviceList": self.list, "midiPortList": self.midi_list, "cpuLoad": 0.1, "midiInputs": [], "midiOutputs": self.midi_outputs})
     }
 }

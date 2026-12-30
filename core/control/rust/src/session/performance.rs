@@ -170,6 +170,8 @@ pub(super) struct State {
     pub(in crate::session) usb_output: u32,
     /// The host sends to a computer over USB (#435): this device is a USB audio device, and the build has its gadget.
     pub(in crate::session) usb_output_present: bool,
+    /// Global Main Out folding mode (#1013): Stereo, MonoSum, or LeftOnly.
+    pub(in crate::session) output_mode: oscairn_engine_core::graph::OutputMode,
 }
 
 /// The keep-tempo setting the last engine saved (issue #471), beside the other persistent settings: an integer read as
@@ -191,6 +193,19 @@ pub(super) fn saved_usb_level() -> f64 {
 pub(super) fn saved_usb_output() -> u32 {
     let text = crate::files::data_home().and_then(|h| std::fs::read_to_string(h.join("usb-output-channel")).map_err(|e| e.to_string())).unwrap_or_default();
     text.trim().parse::<u32>().ok().filter(|&channel| channel < oscairn_engine_core::graph::MAX_AUDIO_CHANNELS).unwrap_or(0)
+}
+
+/// The global output mode the last engine saved (#1013); Stereo when none was, or what was is not valid JSON/mode.
+pub(super) fn saved_output_mode() -> oscairn_engine_core::graph::OutputMode {
+    use oscairn_engine_core::graph::OutputMode;
+    let Ok(text) = crate::files::data_home().and_then(|h| std::fs::read_to_string(h.join("output-mode.json")).map_err(|e| e.to_string())) else {
+        return OutputMode::Stereo;
+    };
+    let Some(v) = json::parse(text.as_bytes()) else { return OutputMode::Stereo };
+    match v.member("mode") {
+        Some(json::Value::String(s)) => OutputMode::parse(s).unwrap_or(OutputMode::Stereo),
+        _ => OutputMode::Stereo,
+    }
 }
 
 pub(in crate::session) fn weakly_canonical(path: &Path) -> Option<PathBuf> {
@@ -875,6 +890,19 @@ impl Session {
     }
     pub fn usb_output_present(&self) -> bool {
         self.performance.usb_output_present
+    }
+
+    /// Global Main Out folding mode (#1013), saved in the engine's data folder as JSON (`output-mode.json`) and
+    /// applied atomically to the audio graph.
+    pub fn set_output_mode(&mut self, mode: oscairn_engine_core::graph::OutputMode) -> Result<(), String> {
+        let body = format!("{{\"format\":\"oscairn.outputMode\",\"version\":1,\"mode\":\"{}\"}}\n", mode.as_str());
+        crate::files::write_atomically(&crate::files::data_home()?.join("output-mode.json"), &body)?;
+        self.performance.output_mode = mode;
+        self.graph.set_output_mode(mode);
+        Ok(())
+    }
+    pub fn output_mode(&self) -> oscairn_engine_core::graph::OutputMode {
+        self.performance.output_mode
     }
 
     pub fn set_performance_info(&mut self, info: &PerformanceInfo) -> Result<(), String> {

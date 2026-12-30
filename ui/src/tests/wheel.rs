@@ -90,14 +90,9 @@ fn the_menu_and_the_notice_scroll_by_trackpad_and_wheel() {
     f.screen.resize(1280, 720);
     let (x, top, bottom) = (1280. / 1.55 / 2., ui.get_content_top(), ui.get_content_bottom());
     super::part_edit::settle(&mut f, &graph);
-    let plugin = |i: usize| crate::scan::Plugin { id: format!("org.fx{i}"), name: format!("Effect {i}"), path: String::new(), vendor: String::new(), features: vec!["audio-effect".into()] };
-    shell::plugins_found((0..30).map(plugin).collect());
-    shell::act(Action::Move { pane: None, by: 100 });
-    super::part_edit::settle(&mut f, &graph);
-    shell::act(Action::Confirm(None));
+    shell::open_test_menu("Effects", (0..30).map(|i| crate::menu::Item::choice(format!("Effect {i}"), i)).collect());
+    f.screen.frame();
     let ms = ui.global::<MenuState>();
-    ms.invoke_tapped(0);
-    super::part_edit::settle(&mut f, &graph);
     assert!(ms.get_open() && ms.get_total() == 30, "the effects are listed: {}", ms.get_total());
     let end = 30_000 - ms.get_rows_view();
     let went = down_and_up(&ui, (x, (top + bottom) / 2.), &|| ms.get_first() * 1000 + ms.get_shift());

@@ -1205,6 +1205,12 @@ pub fn ask(title: &str, message: &str, choices: &[&str]) {
     with_app(0, |a| a.open_notice(a.screen, title, message, choices))
 }
 
+/// Tests: a menu over the screen shown now, as a screen opens one.
+#[cfg(test)]
+pub fn open_test_menu(title: &str, items: Vec<crate::menu::Item>) {
+    with_app(0, |a| a.open_menu(a.screen, title, items))
+}
+
 /// Tests: the keyboard opened as a screen asking for a text does.
 #[cfg(test)]
 pub fn prompt(title: &str, text: &str) {

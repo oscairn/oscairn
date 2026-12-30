@@ -163,15 +163,10 @@ fn a_finger_scrolls_the_menu_and_the_notice_from_any_row() {
     f.screen.resize(1280, 720);
     let bottom = ui.get_content_bottom(); // the dialogs end at the bar of what the knobs do
     super::part_edit::settle(&mut f, &graph);
-    // The menu: "+ Add", Effect, thirty of them.
-    let plugin = |i: usize| crate::scan::Plugin { id: format!("org.fx{i}"), name: format!("Effect {i}"), path: String::new(), vendor: String::new(), features: vec!["audio-effect".into()] };
-    shell::plugins_found((0..30).map(plugin).collect());
-    shell::act(Action::Move { pane: None, by: 100 });
-    super::part_edit::settle(&mut f, &graph);
-    shell::act(Action::Confirm(None));
+    // A 30-item menu over the screen.
+    shell::open_test_menu("Effects", (0..30).map(|i| crate::menu::Item::choice(format!("Effect {i}"), i)).collect());
+    f.screen.frame();
     let ms = ui.global::<MenuState>();
-    ms.invoke_tapped(0);
-    super::part_edit::settle(&mut f, &graph);
     assert!(ms.get_open() && ms.get_total() == 30, "the effects are listed: {}", ms.get_total());
     let end = 30_000 - ms.get_rows_view();
     let foot = bottom - margin - t.get_small() - 2. * t.get_pad_tight() - 2. * t.get_gap();
@@ -435,18 +430,13 @@ fn a_finger_between_two_rows_scrolls_too() {
     assert!(ns.get_open(), "nothing was chosen");
     shell::act(Action::Cancel(None));
 
-    // The menu: the effects a chain can be given.
+    // The menu: a 30-item menu over the screen.
     let (mut f, graph) = super::part_edit::long_chain("scroll-gaps-menu", 0);
     let ui = f.screen.ui.clone_strong();
     super::part_edit::settle(&mut f, &graph);
-    let plugin = |i: usize| crate::scan::Plugin { id: format!("org.fx{i}"), name: format!("Effect {i}"), path: String::new(), vendor: String::new(), features: vec!["audio-effect".into()] };
-    shell::plugins_found((0..30).map(plugin).collect());
-    shell::act(Action::Move { pane: None, by: 100 });
-    super::part_edit::settle(&mut f, &graph);
-    shell::act(Action::Confirm(None));
+    shell::open_test_menu("Effects", (0..30).map(|i| crate::menu::Item::choice(format!("Effect {i}"), i)).collect());
+    f.screen.frame();
     let ms = ui.global::<MenuState>();
-    ms.invoke_tapped(0);
-    super::part_edit::settle(&mut f, &graph);
     assert_eq!(ms.get_total(), 30);
     note("the menu", dead_places(&ui, middle(&ui), 250., touch + gap, &|| ms.invoke_scrolled(0), &|| ms.get_first() * 1000 + ms.get_shift()));
     assert!(ms.get_open(), "nothing was chosen");

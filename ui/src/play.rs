@@ -404,6 +404,12 @@ impl Screen {
 
     /// The bar's Play view: the three, the one shown ticked, then the plugin pages the Performance offers whose plugin
     /// `name` finds, each "page · plugin".
+    /// True when tapping the Master strip header should open the Output Mode menu rather than
+    /// switching knobs back from a selected Part (#999) or interrupting MIDI Learn (#1013).
+    pub fn can_open_output_mode_menu(&self) -> bool {
+        self.row.selected_part() == 0 && !self.row.learning_from()
+    }
+
     /// Items for the Master strip quick Output Mode menu (#1013).
     pub fn output_mode_items(&self) -> Vec<crate::menu::Item> {
         crate::settings_audio::OUTPUT_MODES
@@ -413,15 +419,15 @@ impl Screen {
             .collect()
     }
 
-    /// Applies the chosen Output Mode from the Master strip quick menu (#1013).
+    /// Sends `audio.outputMode` for the mode chosen from the Master strip quick menu (#1013).
+    /// Leaves `self.output_mode` unchanged until the engine confirms via reply or `status`, so
+    /// the badge reflects confirmed state and retrying after an error works cleanly.
     pub fn choose_output_mode(&mut self, id: usize) {
         let Some(&(mode, _)) = crate::settings_audio::OUTPUT_MODES.get(id) else { return };
         if self.output_mode == mode {
             return;
         }
-        self.output_mode = mode.to_string();
         self.out.push((Request::OutputMode, "audio.outputMode", json!({"mode": mode})));
-        self.show();
     }
 
     /// Compact accent badge for the Master strip when non-stereo output mode is active (#1013).
@@ -1386,6 +1392,14 @@ mod tests {
         play.graph(&graph());
         let state = s.ui.global::<PlayState>();
         assert_eq!(state.get_master().badge.as_str(), "", "stereo shows no badge");
+        assert!(play.can_open_output_mode_menu(), "Master tap opens menu when on Performance");
+
+        // When a Part's knobs are active (#999), tapping Master switches back to Performance without opening the menu.
+        play.row.select(10);
+        assert!(!play.can_open_output_mode_menu(), "Part selected: Master tap switches knobs instead of opening menu");
+        assert_eq!(play.tap_open(-1), None);
+        assert!(play.can_open_output_mode_menu(), "now back on Performance: next Master tap opens menu");
+
         play.status(&json!({"outputMode": "mono-sum"}));
         assert_eq!(state.get_master().badge.as_str(), "MONO");
         play.status(&json!({"outputMode": "left-only"}));
@@ -1393,13 +1407,22 @@ mod tests {
         let items = play.output_mode_items();
         assert_eq!(items.len(), 3);
         assert_eq!(items[2].tick, Some(true), "left-only ticked");
+
+        // Choosing a new mode sends RPC without optimistic mutation; retrying after error works cleanly.
         play.out.clear();
         play.choose_output_mode(1);
-        assert_eq!(state.get_master().badge.as_str(), "MONO");
         assert_eq!(play.out, vec![(Request::OutputMode, "audio.outputMode", json!({"mode": "mono-sum"}))]);
+        assert_eq!(state.get_master().badge.as_str(), "L→L+R", "badge waits for confirmed engine reply");
+        play.reply(Request::OutputMode, Err(crate::client::Error { code: -32005, message: "io error".into(), data: Value::Null }));
+        assert_eq!(state.get_master().badge.as_str(), "L→L+R", "error keeps confirmed state");
         play.out.clear();
         play.choose_output_mode(1);
-        assert!(play.out.is_empty(), "choosing the active mode sends nothing");
+        assert_eq!(play.out, vec![(Request::OutputMode, "audio.outputMode", json!({"mode": "mono-sum"}))], "retry after error sends RPC again");
+        play.reply(Request::OutputMode, Ok(json!({"accepted": true, "mode": "mono-sum"})));
+        assert_eq!(state.get_master().badge.as_str(), "MONO", "confirmed reply updates badge");
+        play.out.clear();
+        play.choose_output_mode(1);
+        assert!(play.out.is_empty(), "choosing the confirmed active mode sends nothing");
     }
 
     #[test]

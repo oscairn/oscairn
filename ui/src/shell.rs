@@ -692,11 +692,12 @@ pub fn start(id: usize, ui: &Shell, socket: PathBuf, profile: &Profile, post: im
     play.on_learn_done(move || with_app(id, |a| a.on_play(|p| p.learn_button(crate::row::Stop::Done))));
     play.on_part_tapped(move |i| {
         with_app(id, |a| {
+            let open_output = i < 0 && a.play.can_open_output_mode_menu();
             let mut part_id = None;
             a.on_play(|p| part_id = p.tap_open(i));
             if let Some(part_id) = part_id {
                 a.open_part(part_id);
-            } else if i < 0 {
+            } else if open_output {
                 let items = a.play.output_mode_items();
                 a.play_output_menu = true;
                 a.open_menu(Screen::Play, "Output mode", items);
@@ -3581,6 +3582,7 @@ impl App {
 
     fn close_menu(&mut self) {
         self.bar_menu = false;
+        self.play_output_menu = false;
         self.quick.clear();
         if let Some((_, mut m)) = self.menu.take() {
             m.close();
@@ -3683,6 +3685,7 @@ impl App {
             Some(menu::Outcome::Close) => {
                 self.menu = None;
                 self.bar_menu = false;
+                self.play_output_menu = false;
                 self.quick.clear();
                 self.edit_adds.clear();
             }

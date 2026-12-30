@@ -660,6 +660,7 @@ impl Screen {
             _ => input["receive"][t.function.as_str()] = json!("none"), // Off
         }
         self.out.push((Request::Take, "parts.input", json!({"part": id, "input": input})));
+        self.out.push((Request::Take, "graph.commit", json!({})));
     }
 
     fn press(&mut self, at: usize) {

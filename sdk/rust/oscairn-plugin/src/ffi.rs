@@ -890,8 +890,9 @@ unsafe extern "C" fn get_extension<P: Plugin>(_: *const clap_plugin, id: *const 
         _ if is(CLAP_EXT_TAIL) => ptr(&Tables::<P>::TAIL),
         _ if P::RENDER_MODE && is(CLAP_EXT_RENDER) => ptr(&Tables::<P>::RENDER),
         x if P::EFFECT_CONTEXTS && x == sys::OSCAIRN_EXT_EFFECT_CONTEXTS => ptr(&Tables::<P>::EFFECT_CONTEXTS),
+        // Draft 3's hint struct is 12 bytes shorter than draft 4/5/6 (ui.h): only serve draft 4+.
         x if any_hint
-            && [sys::OSCAIRN_EXT_UI.as_slice(), sys::OSCAIRN_EXT_UI_DRAFT_5, sys::OSCAIRN_EXT_UI_DRAFT_4, sys::OSCAIRN_EXT_UI_DRAFT_3].contains(&x) =>
+            && [sys::OSCAIRN_EXT_UI.as_slice(), sys::OSCAIRN_EXT_UI_DRAFT_5, sys::OSCAIRN_EXT_UI_DRAFT_4].contains(&x) =>
         {
             ptr(&Tables::<P>::UI)
         }
@@ -2279,5 +2280,28 @@ mod tests {
             std::mem::forget(h); // the thread still waits on it
         }
         assert_eq!(answer, Ok((true, true)), "answered from the table while a block holds the instance");
+    }
+
+    #[test]
+    fn ui_extension_refuses_draft_3_and_serves_draft_4_5_6() {
+        use crate::{Descriptor, Plugin};
+        struct Hinted;
+        impl Plugin for Hinted {
+            const DESCRIPTOR: Descriptor = Descriptor { id: c"test.hinted", name: c"H", ..Descriptor::DEFAULT };
+            const PARAMS: &'static [Param] = &[Param::new(1, "P", 0.0, 1.0, 0.5).widget(1)];
+            fn new(_: Host) -> Self {
+                Hinted
+            }
+            fn render(&mut self, _: &mut Block) {}
+        }
+        let get = |id: &[u8]| {
+            // SAFETY: each constant is NUL-terminated; get_extension ignores the plugin pointer.
+            unsafe { get_extension::<Hinted>(null(), id.as_ptr().cast()) }
+        };
+        assert!(get(sys::OSCAIRN_EXT_UI_DRAFT_3).is_null(), "draft-3 hint struct is 12 bytes shorter and must not be served");
+        let ui = get(sys::OSCAIRN_EXT_UI);
+        assert!(!ui.is_null(), "draft-6 (current) is served");
+        assert_eq!(get(sys::OSCAIRN_EXT_UI_DRAFT_5), ui, "draft-5 is served");
+        assert_eq!(get(sys::OSCAIRN_EXT_UI_DRAFT_4), ui, "draft-4 is served");
     }
 }

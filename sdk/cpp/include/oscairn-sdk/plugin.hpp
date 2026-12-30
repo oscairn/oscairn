@@ -411,6 +411,7 @@ namespace oscairn::sdk
         std::array<std::atomic<double>, count> values{};
         Params params{P::params, values.data(), count};
         std::atomic<bool> busy{false};
+        std::atomic<bool> resetPending{false};
         double rate = 0;
         bool active = false;
         P p{};
@@ -434,7 +435,19 @@ namespace oscairn::sdk
             plugin.reset = [](const clap_plugin_t* c) {
                 auto* s = maybe(c);
                 if(!s) return;
-                if constexpr(requires { s->p.reset(); }) { Hold h(*s); s->p.reset(); }
+                if constexpr(requires { s->p.reset(); })
+                {
+                    if(s->tryHold())
+                    {
+                        s->resetPending.store(false, std::memory_order_relaxed);
+                        s->p.reset();
+                        s->release();
+                    }
+                    else
+                    {
+                        s->resetPending.store(true, std::memory_order_relaxed);
+                    }
+                }
             };
             plugin.process = process;
             plugin.get_extension = extension;
@@ -495,6 +508,8 @@ namespace oscairn::sdk
             if(!sp || !pr) return CLAP_PROCESS_ERROR;
             auto& s = *sp;
             if(!s.tryHold()) { silence(pr); return CLAP_PROCESS_CONTINUE; }
+            if constexpr(requires { s.p.reset(); })
+                if(s.resetPending.exchange(false, std::memory_order_relaxed)) s.p.reset();
             if constexpr(detail::HasVoices<P>) s.p.voices.enforce();
             if constexpr(detail::audioInputs<P>() == 0) silence(pr); // an instrument's outputs start silent; an effect writes each sample
             const uint32_t frames = pr->frames_count;
@@ -634,7 +649,7 @@ namespace oscairn::sdk
                 detail::Saved saved;
                 const auto kind = detail::read(bytes.data(), bytes.size(), saved);
                 if(kind == detail::Read::damaged || (kind == detail::Read::ok && saved.version > detail::stateVersion<P>())) return false;
-                return s.replace([&] {
+                const bool ok = s.replace([&] {
                     if(kind == detail::Read::foreign)
                     {
                         if constexpr(requires { { s.p.loadForeign(bytes.data(), bytes.size(), s.params) } -> std::same_as<bool>; })
@@ -646,6 +661,9 @@ namespace oscairn::sdk
                         return s.p.load(saved.version, saved.body, saved.bodySize, s.params);
                     else return true;
                 });
+                const auto* params = s.host && s.host->get_extension ? static_cast<const clap_host_params_t*>(s.host->get_extension(s.host, CLAP_EXT_PARAMS)) : nullptr;
+                if(ok && params && params->rescan) params->rescan(s.host, CLAP_PARAM_RESCAN_VALUES);
+                return ok;
             }
             catch(...) { return false; }
         }

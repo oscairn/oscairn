@@ -25,7 +25,15 @@ namespace
     static_assert(oscairn::sdk::valid(example::Sine::params));
     static_assert(!oscairn::sdk::valid(repeated) && !oscairn::sdk::valid(outside) && !oscairn::sdk::valid(zero) && !oscairn::sdk::valid(labelsWrong));
 
-    const clap_host_t host{CLAP_VERSION_INIT, nullptr, "test", "", "", "1", [](const clap_host_t*, const char*) -> const void* { return nullptr; },
+    uint32_t rescanCount = 0;
+    uint32_t lastRescanFlags = 0;
+    const clap_host_params_t hostParams{
+        [](const clap_host_t*, clap_param_rescan_flags flags) { ++rescanCount; lastRescanFlags = flags; },
+        [](const clap_host_t*, clap_id, clap_param_clear_flags) {},
+        [](const clap_host_t*) {},
+    };
+    const clap_host_t host{CLAP_VERSION_INIT, nullptr, "test", "", "", "1",
+        [](const clap_host_t*, const char* id) -> const void* { return (id && !std::strcmp(id, CLAP_EXT_PARAMS)) ? &hostParams : nullptr; },
         [](const clap_host_t*) {}, [](const clap_host_t*) {}, [](const clap_host_t*) {}};
 
     struct Events
@@ -168,7 +176,9 @@ namespace
         double first; std::memcpy(&first, saved.data() + 17, 8); // little-endian on the machines this runs on
         CHECK(first == -24);
         s.set(example::level, -6); s.set(example::octave, 1);
+        rescanCount = 0; lastRescanFlags = 0;
         CHECK(s.load(saved) && s.get(example::level) == -24 && s.get(example::octave) == -1);
+        CHECK(rescanCount == 1 && lastRescanFlags == CLAP_PARAM_RESCAN_VALUES);
         CHECK(s.save() == saved); // deterministic
 
         // Damaged, foreign and newer states are refused and leave every value as it was.
@@ -235,14 +245,18 @@ namespace
         CHECK(status == CLAP_PROCESS_SLEEP);
         CHECK(out.list.size() == 1 && out.at(0).type == CLAP_EVENT_NOTE_END && reinterpret_cast<const clap_event_note_t&>(out.at(0)).note_id == 7);
 
-        // While the main thread holds the plugin (a load), a block is silent and does not wait.
+        // While the main thread holds the plugin (a load), a block is silent and does not wait,
+        // and reset() does not busy-spin either: it defers until the next block.
         in.add(note(CLAP_EVENT_NOTE_ON, 60));
         s.set(example::level, 0);
         auto& instance = oscairn::sdk::Instance<example::Sine>::of(s.p);
         instance.busy = true;
         CHECK(s.run(in, out, 64, &status) == 0 && status == CLAP_PROCESS_CONTINUE);
+        s.p->reset(s.p);
+        CHECK(instance.resetPending.load());
         instance.busy = false;
         CHECK(s.run(in, out, 64) > 0.01f);
+        CHECK(!instance.resetPending.load());
         s.p->deactivate(s.p);
     }
 

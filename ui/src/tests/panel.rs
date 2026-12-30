@@ -96,8 +96,14 @@ fn the_dial_steps_how_a_part_takes_a_control_assigned_to_it() {
     // Keys took the mod wheel as its own mapping (Replace, its receive is own). A step goes Both:
     // the engine is asked to set the part's receive (`parts.input`), not the assignment.
     p.step_row(5, 1);
-    assert_eq!(std::mem::take(&mut p.out), vec![(Request::Take, "parts.input",
-        json!({"part": 10, "input": keys_input(json!({}))}))], "Replace steps to Both (all is the default, left out), for that part's receive only");
+    assert_eq!(
+        std::mem::take(&mut p.out),
+        vec![
+            (Request::Take, "parts.input", json!({"part": 10, "input": keys_input(json!({}))})),
+            (Request::Take, "graph.commit", json!({})),
+        ],
+        "Replace steps to Both (all is the default, left out), for that part's receive only, and commits"
+    );
     // The engine's answer now: Keys' receive for modulation is all, so it is shown Both.
     p.out.clear();
     p.graph(&json!({"parts": [{"id": 10, "name": "Keys", "input": keys_input(json!({}))}, {"id": 11, "name": "Lead"}]}));
@@ -110,8 +116,14 @@ fn the_dial_steps_how_a_part_takes_a_control_assigned_to_it() {
     // A step takes it Off: the part's receive for modulation is none.
     p.out.clear();
     p.step_row(2, 1);
-    assert_eq!(std::mem::take(&mut p.out), vec![(Request::Take, "parts.input",
-        json!({"part": 10, "input": keys_input(json!({"modulation": "none"}))}))], "Both steps to Off");
+    assert_eq!(
+        std::mem::take(&mut p.out),
+        vec![
+            (Request::Take, "parts.input", json!({"part": 10, "input": keys_input(json!({"modulation": "none"}))})),
+            (Request::Take, "graph.commit", json!({})),
+        ],
+        "Both steps to Off and commits"
+    );
     // A part that never took a control has nothing to take, so its dial says nothing.
     p.out.clear();
     p.step_row(3, 1);
@@ -133,7 +145,14 @@ fn a_parts_row_and_the_scene_select_change_without_touch() {
     let mut p = panel(&mut s);
     press_on(&mut p, 5);
     p.act(Action::Move { pane: None, by: 1 });
-    assert_eq!(std::mem::take(&mut p.out), vec![(Request::Take, "parts.input", json!({"part": 10, "input": keys_input(json!({}))}))], "a press on Keys' row, then the dial steps Replace to Both");
+    assert_eq!(
+        std::mem::take(&mut p.out),
+        vec![
+            (Request::Take, "parts.input", json!({"part": 10, "input": keys_input(json!({}))})),
+            (Request::Take, "graph.commit", json!({})),
+        ],
+        "a press on Keys' row, then the dial steps Replace to Both and commits"
+    );
     press_on(&mut p, 7);
     p.act(Action::Move { pane: None, by: 1 });
     assert_eq!(std::mem::take(&mut p.out), vec![(Request::SetSceneSelect, "controllers.sceneSelect", json!({"control": "knob:1"}))]);

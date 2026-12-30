@@ -20,3 +20,10 @@ if(OSCAIRN_PLUGIN_CHECK)
         org.oscairn.example.cpp-sine synth --param 1=-24)
     set_tests_properties(control-plugin-check-cpp-instrument PROPERTIES TIMEOUT 60 FAIL_REGULAR_EXPRESSION "FAIL")
 endif()
+
+# Project scaffolder tests (tools/oscairn-new.py, #392 and #403): scaffolds and builds C++ and Rust plugins with CI.
+find_package(Python3 COMPONENTS Interpreter QUIET)
+if(Python3_Interpreter_FOUND)
+    add_test(NAME sdk-oscairn-new COMMAND "${Python3_EXECUTABLE}" -m unittest -v "${PROJECT_SOURCE_DIR}/tools/test_oscairn_new.py")
+    set_tests_properties(sdk-oscairn-new PROPERTIES TIMEOUT 180 WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}")
+endif()

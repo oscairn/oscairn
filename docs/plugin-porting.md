@@ -14,7 +14,17 @@ with the same behavior), `core/plugin-host/` and `core/control/` unless it says 
 
 ## Start here
 
-Planned: an SDK, plugin UIs that show on every device and export to VST3, AU and standalone are proposed in [RFC 0048](rfcs/0048-plugin-sdk.md). Its Rust crate exists: [The Rust SDK](#the-rust-sdk), a header-only C++ library: [The C++ SDK](#the-c-sdk), and its plugins build as VST3 and AU: [VST3 and AU](#vst3-and-au).
+Start a new plugin in Rust (preferred for new Oscairn-native plugins) or C++ with the scaffolder (`tools/oscairn-new.py`,
+[RFC 0048](rfcs/0048-plugin-sdk.md)):
+
+```sh
+python3 tools/oscairn-new.py my-synth --lang rust --kind instrument --vendor Example   # or --lang cpp
+```
+
+It generates a working CLAP plugin with `oscairn.ui` hints, a starter layout in `Layouts/`, tests, and a multi-platform
+GitHub Actions CI workflow (Linux, macOS, Windows, `oscairn-plugin-check`, and `oscairn-sign`). See
+[The Rust SDK](#the-rust-sdk), [The C++ SDK](#the-c-sdk), [VST3 and AU](#vst3-and-au), and
+[A standalone app of your own (permissive)](#a-standalone-app-of-your-own-permissive).
 
 1. **Build for each platform you support:** `macos-arm64` for the desktop app on a current
    Mac, `linux-arm64` for the device. Keep the plugin ID and version the same on every
@@ -2127,7 +2137,9 @@ page:
   and `rust-sdk-cargo` the crate's own tests, which load plugins through their `clap_entry` with the crate's test
   host (`oscairn_plugin::testing::Harness`).
 
-Not in the crate yet (issue 403): a template repository. A host extension without a method is reached through `Host::as_ptr` and `oscairn_plugin::sys`.
+Scaffold a new Rust plugin (with `#[derive(Params)]`, `Harness` tests, `Layouts/`, and multi-platform CI + signing) via
+`python3 tools/oscairn-new.py my-synth --lang rust --kind instrument` (ctest's `sdk-oscairn-new`). A host extension
+without a method is reached through `Host::as_ptr` and `oscairn_plugin::sys`.
 
 ## JUCE plugins
 
@@ -2202,9 +2214,10 @@ The example, `sdk/cpp/examples/sine` (sixteen voices with the pool, an envelope 
 presets), is built with every desktop build; ctest's `sdk-cpp` runs the SDK's tests on it through its `clap_entry`, and
 `control-plugin-check-cpp-instrument` runs `oscairn-plugin-check` on it.
 
-Not in the SDK yet (issue 392): a template repository and `oscairn new`, a CI file for a plugin's own repository, sound
-contexts (use `sound-contexts-plugin.hpp`), the FM algorithm, stage seconds and value icons of `oscairn.ui`, and the
-other Oscairn extensions the Rust SDK has; `get_extension` of your own is the way to add one meanwhile.
+Scaffold a new C++ plugin (with `CMakeLists.txt`, `src/plugin.cpp`, `Layouts/`, and multi-platform CI + signing) via
+`python3 tools/oscairn-new.py my-synth --lang cpp --kind instrument` (ctest's `sdk-oscairn-new`). Not in the header yet:
+sound contexts (use `sound-contexts-plugin.hpp`), the FM algorithm, stage seconds and value icons of `oscairn.ui`, and
+the other Oscairn extensions the Rust SDK has; `get_extension` of your own is the way to add one meanwhile.
 
 ### VST3 and AU
 
@@ -2274,12 +2287,14 @@ not permissive: the wrapper, the CLAP and Oscairn extension headers, RtAudio and
 must be an MIT-style license, never the GPL), and every crate your package reaches in `cargo metadata` (MIT,
 Apache-2.0, BSD, ISC or Zlib). Linux needs the X11 headers, PipeWire's or JACK's for audio (without either the
 configure stops, unless `CLAP_WRAPPER_STANDALONE_RTAUDIO` and `RTAUDIO_SDK_ROOT` give RtAudio), and ALSA's for MIDI.
-The SDK's sine example is built so with `-DOSCAIRN_DAW_FORMATS=ON` (`oscairn_example_sine_standalone`; on Linux only
-with those audio headers). `sdk-standalone-smoke` plays it through the app's own host, with an audio device and a MIDI
-port of the test's own so nothing real is opened: the plugin opens by id, the MIDI input is opened by default, silence
-before a note, sound for a note-on and silence after its note-off. The `sdk-standalone-licenses-*` tests check the
-license check itself. The SDK's CLAP GUI shows a UI module in a floating window (`gui::Module`, above); whether the
-wrapper's standalone shows a floating-only editor is not checked yet, and it has no embedded one to show in its window.
+The SDK's sine and reactive-sine examples are built so with `-DOSCAIRN_DAW_FORMATS=ON`
+(`oscairn_example_sine_standalone`, `oscairn_example_reactive_sine_standalone`; on Linux only with those audio headers).
+`sdk-standalone-smoke` and `sdk-standalone-smoke-reactive-sine` play them through the app's own host, with an audio
+device and a MIDI port of the test's own so nothing real is opened: the plugin opens by id, the MIDI input is opened by
+default, silence before a note, sound for a note-on and silence after its note-off; `sdk-standalone-smoke-reactive-sine`
+additionally verifies `clap.gui` (`get_preferred_api` and `is_api_supported`) on the standalone instance. The
+`sdk-standalone-licenses-*` tests check the license check itself. The SDK's CLAP GUI shows a UI module in a floating
+window (`gui::Module`, above); in-process embedding into the wrapper's own window is deferred.
 
 ## Testing
 

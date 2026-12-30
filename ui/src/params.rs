@@ -1007,6 +1007,11 @@ impl Screen {
         }
     }
 
+    /// Performance inputs declared in the plugin's `ui.inputs` manifest (RFC 0048 step 7a).
+    pub fn own_inputs(&self) -> &[String] {
+        self.own_ui.as_ref().map_or(&[], |u| u.inputs.as_slice())
+    }
+
     /// Back held, the module stopped or hung: the generated editor, as the bar's toggle gives it (RFC 0048 "Input on devices").
     pub fn own_generated(&mut self) {
         if self.own_module().is_some() {

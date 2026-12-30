@@ -29,6 +29,54 @@ pub struct Info {
     pub stepped: bool,
 }
 
+/// A note event from `oscairn.performance` (`ui.performance`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PerformanceNote {
+    pub key: u8,
+    pub on: bool,
+    pub velocity: u8,
+    pub channel: Option<u8>,
+    pub source: u8,
+}
+
+/// Wheel values from `oscairn.performance` (`pitchBend` 0..=16383, `modWheel` 0..=127).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Wheels {
+    pub pitch_bend: Option<u16>,
+    pub mod_wheel: Option<u8>,
+}
+
+/// Pedal values from `oscairn.performance` (each 0..=127).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Pedals {
+    pub sustain: Option<u8>,
+    pub sostenuto: Option<u8>,
+    pub soft: Option<u8>,
+    pub expression: Option<u8>,
+    pub foot: Option<u8>,
+}
+
+/// Transport state from `oscairn.performance`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Transport {
+    pub playing: bool,
+    pub tempo: f64,
+    pub beat: f64,
+}
+
+/// One read of `oscairn.performance` (`ui.performance`), carrying only the kinds requested.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct PerformanceUpdate {
+    pub cursor: Option<u64>,
+    pub notes: Vec<PerformanceNote>,
+    pub dropped: u64,
+    pub held: Option<Vec<u8>>,
+    pub wheels: Option<Wheels>,
+    pub pedals: Option<Pedals>,
+    pub controls: Option<Vec<(u32, f64)>>,
+    pub transport: Option<Transport>,
+}
+
 #[derive(Debug, PartialEq)]
 pub enum Event {
     /// The node's parameters.
@@ -39,6 +87,8 @@ pub enum Event {
     Text { id: u32, text: String },
     /// A channel's latest message to the UI, its numbers.
     Message { channel: String, floats: Vec<f32> },
+    /// Read-only performance input for the node's part (`ui.performance`).
+    Performance(PerformanceUpdate),
     /// The engine refused a request.
     Refused { method: String, message: String },
     /// The engine's values may have been missed (`session.resync`): read them again.
@@ -52,6 +102,7 @@ enum Asked {
     Values,
     Text(u32),
     Read,
+    Performance,
     Other(&'static str),
 }
 
@@ -182,6 +233,22 @@ impl Link {
         self.ask(Asked::Other("ui.send"), "ui.send", json!({"node": self.node, "channel": channel, "floats": floats}));
     }
 
+    /// Reads read-only performance input (`ui.performance`, RFC 0048 step 7a) for `inputs`, since `since` when given.
+    pub fn read_performance(&self, inputs: &[&str], since: Option<u64>) {
+        if inputs.is_empty() {
+            return;
+        }
+        if self.lines {
+            self.say("performance".into());
+            return;
+        }
+        let mut params = json!({"node": self.node, "inputs": inputs});
+        if let Some(cursor) = since {
+            params["since"] = json!(cursor);
+        }
+        self.ask(Asked::Performance, "ui.performance", params);
+    }
+
     /// Closes the socket: the reading thread ends, and the engine ends the gestures this connection began.
     pub fn close(&self) {
         if let Some(socket) = &self.socket {
@@ -223,6 +290,7 @@ impl Link {
                 Asked::Values => "params.get",
                 Asked::Text(_) => "params.text",
                 Asked::Read => "ui.read",
+                Asked::Performance => "ui.performance",
                 Asked::Other(method) => method,
             };
             return vec![Event::Refused { method: method.into(), message: error["message"].as_str().unwrap_or_default().into() }];
@@ -241,6 +309,7 @@ impl Link {
                     Some(Event::Message { channel: c["name"].as_str()?.into(), floats: last.iter().filter_map(Value::as_f64).map(|v| v as f32).collect() })
                 })
                 .collect(),
+            Asked::Performance => vec![Event::Performance(parse_performance(result))],
             Asked::Other(_) => Vec::new(),
         }
     }
@@ -301,12 +370,133 @@ fn read_lines(input: impl Read, on_event: &impl Fn(Event)) {
                 let (id, text) = rest.split_once(' ').unwrap_or((rest, ""));
                 id.parse().ok().map(|id| Event::Text { id, text: text.into() })
             }
+            "perf" => parse_perf_line(rest).map(Event::Performance),
             _ => None,
         };
         if let Some(event) = event {
             on_event(event);
         }
     }
+}
+
+/// Parses a `ui.performance` JSON result, clamping or ignoring any hostile or out-of-range fields.
+fn parse_performance(v: &Value) -> PerformanceUpdate {
+    let u7 = |x: &Value| x.as_u64().filter(|&n| n < 128).map(|n| n as u8);
+    let u14 = |x: &Value| x.as_u64().filter(|&n| n <= 16383).map(|n| n as u16);
+    let cursor = v.get("cursor").and_then(Value::as_u64);
+    let dropped = v.get("dropped").and_then(Value::as_u64).unwrap_or(0);
+    let notes = v
+        .get("notes")
+        .and_then(Value::as_array)
+        .map(|arr| {
+            arr.iter()
+                .take(256)
+                .filter_map(|n| {
+                    let key = u7(n.get("key")?)?;
+                    let on = n.get("on")?.as_bool()?;
+                    let velocity = u7(n.get("velocity")?).unwrap_or(0);
+                    let channel = n.get("channel").and_then(Value::as_u64).filter(|&c| c < 16).map(|c| c as u8);
+                    let source = n.get("source").and_then(Value::as_u64).and_then(|s| u8::try_from(s).ok()).unwrap_or(0);
+                    Some(PerformanceNote { key, on, velocity, channel, source })
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    let held = v
+        .get("held")
+        .and_then(Value::as_array)
+        .map(|arr| arr.iter().take(128).filter_map(u7).collect());
+    let wheels = v.get("wheels").and_then(Value::as_object).map(|o| Wheels {
+        pitch_bend: o.get("pitchBend").and_then(u14),
+        mod_wheel: o.get("modWheel").and_then(u7),
+    });
+    let pedals = v.get("pedals").and_then(Value::as_object).map(|o| Pedals {
+        sustain: o.get("sustain").and_then(u7),
+        sostenuto: o.get("sostenuto").and_then(u7),
+        soft: o.get("soft").and_then(u7),
+        expression: o.get("expression").and_then(u7),
+        foot: o.get("foot").and_then(u7),
+    });
+    let controls = v.get("controls").and_then(Value::as_array).map(|arr| {
+        arr.iter()
+            .take(64)
+            .filter_map(|c| {
+                let id = u32::try_from(c.get("control")?.as_u64()?).ok()?;
+                let val = c.get("value")?.as_f64().filter(|x| x.is_finite())?;
+                Some((id, val))
+            })
+            .collect()
+    });
+    let transport = v.get("transport").and_then(Value::as_object).and_then(|o| {
+        let playing = o.get("playing")?.as_bool()?;
+        let tempo = o.get("tempo").and_then(Value::as_f64).filter(|x| x.is_finite() && *x > 0.).unwrap_or(120.);
+        let beat = o.get("beat").and_then(Value::as_f64).filter(|x| x.is_finite()).unwrap_or(0.);
+        Some(Transport { playing, tempo, beat })
+    });
+    PerformanceUpdate { cursor, notes, dropped, held, wheels, pedals, controls, transport }
+}
+
+/// Parses a `perf` line from the SDK's `--stdio` line wire:
+/// `perf <held_lo> <held_hi> <bend> <mod> <sustain> <sostenuto> <soft> <expr> <foot> <playing> <tempo> <beat> <last_key> <last_vel> <last_on>`
+fn parse_perf_line(rest: &str) -> Option<PerformanceUpdate> {
+    let mut w = rest.split_ascii_whitespace();
+    let held_lo: u64 = w.next()?.parse().ok()?;
+    let held_hi: u64 = w.next()?.parse().ok()?;
+    let bend: i32 = w.next()?.parse().ok()?;
+    let mod_w: i32 = w.next()?.parse().ok()?;
+    let sustain: i32 = w.next()?.parse().ok()?;
+    let sostenuto: i32 = w.next()?.parse().ok()?;
+    let soft: i32 = w.next()?.parse().ok()?;
+    let expr: i32 = w.next()?.parse().ok()?;
+    let foot: i32 = w.next()?.parse().ok()?;
+    let playing = match w.next()? {
+        "0" => false,
+        "1" => true,
+        _ => return None,
+    };
+    let tempo: f64 = w.next()?.parse().ok().filter(|v: &f64| v.is_finite() && *v > 0.)?;
+    let beat: f64 = w.next()?.parse().ok().filter(|v: &f64| v.is_finite())?;
+    let last_key: i32 = w.next()?.parse().ok()?;
+    let last_vel: u8 = w.next()?.parse().ok().filter(|&v| v < 128)?;
+    let last_on = match w.next()? {
+        "0" => false,
+        "1" => true,
+        _ => return None,
+    };
+    let mut held = Vec::new();
+    for k in 0..64u8 {
+        if held_lo >> k & 1 != 0 {
+            held.push(k);
+        }
+    }
+    for k in 0..64u8 {
+        if held_hi >> k & 1 != 0 {
+            held.push(64 + k);
+        }
+    }
+    let opt7 = |v: i32| (0..128).contains(&v).then_some(v as u8);
+    let opt14 = |v: i32| (0..=16383).contains(&v).then_some(v as u16);
+    let notes = if (0..128).contains(&last_key) {
+        vec![PerformanceNote { key: last_key as u8, on: last_on, velocity: last_vel, channel: None, source: 0 }]
+    } else {
+        Vec::new()
+    };
+    Some(PerformanceUpdate {
+        cursor: None,
+        notes,
+        dropped: 0,
+        held: Some(held),
+        wheels: Some(Wheels { pitch_bend: opt14(bend), mod_wheel: opt7(mod_w) }),
+        pedals: Some(Pedals {
+            sustain: opt7(sustain),
+            sostenuto: opt7(sostenuto),
+            soft: opt7(soft),
+            expression: opt7(expr),
+            foot: opt7(foot),
+        }),
+        controls: None,
+        transport: Some(Transport { playing, tempo, beat }),
+    })
 }
 
 /// A plain value as the elements read it: 0 at the minimum, 1 at the maximum.
@@ -357,6 +547,35 @@ mod tests {
         assert_eq!((plain(&mode, 0.4), steps(&mode), steps(&g)), (1., 3, 0));
         let flat = Info { maximum: -60., ..g };
         assert_eq!(normalized(&flat, -60.), 0.);
+    }
+
+    #[test]
+    fn perf_lines_and_hostile_performance_updates_are_parsed_safely() {
+        let p = parse_perf_line("0 1 12288 64 127 -1 -1 -1 -1 1 128.5 4.25 64 100 1").unwrap();
+        assert_eq!(p.held, Some(vec![64]));
+        assert_eq!(p.wheels, Some(Wheels { pitch_bend: Some(12288), mod_wheel: Some(64) }));
+        assert_eq!(p.pedals, Some(Pedals { sustain: Some(127), sostenuto: None, soft: None, expression: None, foot: None }));
+        assert_eq!(p.transport, Some(Transport { playing: true, tempo: 128.5, beat: 4.25 }));
+        assert_eq!(p.notes, [PerformanceNote { key: 64, on: true, velocity: 100, channel: None, source: 0 }]);
+        assert!(parse_perf_line("0 0 0 0 0 0 0 0 0 2 120 0 -1 0 0").is_none());
+        assert!(parse_perf_line("0 0 0 0 0 0 0 0 0 1 NaN 0 -1 0 0").is_none());
+
+        let hostile = parse_performance(&json!({
+            "cursor": 9,
+            "notes": [{"key": 60, "on": true, "velocity": 100}, {"key": 200, "on": true, "velocity": 10}],
+            "held": [60, 200],
+            "wheels": {"pitchBend": 99999, "modWheel": 64},
+            "pedals": {"sustain": 127, "foot": 300},
+            "controls": [{"control": 1, "value": 0.5}],
+            "transport": {"playing": true, "tempo": -5, "beat": 1.5}
+        }));
+        assert_eq!(hostile.cursor, Some(9));
+        assert_eq!(hostile.notes.len(), 1);
+        assert_eq!(hostile.held, Some(vec![60]));
+        assert_eq!(hostile.wheels, Some(Wheels { pitch_bend: None, mod_wheel: Some(64) }));
+        assert_eq!(hostile.pedals, Some(Pedals { sustain: Some(127), sostenuto: None, soft: None, expression: None, foot: None }));
+        assert_eq!(hostile.controls, Some(vec![(1, 0.5)]));
+        assert_eq!(hostile.transport, Some(Transport { playing: true, tempo: 120., beat: 1.5 }));
     }
 
     #[test]

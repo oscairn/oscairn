@@ -1354,7 +1354,7 @@ fn plugin_ui(name: &str, script: &str, memory: u64) -> (std::path::PathBuf, crat
     std::fs::create_dir_all(module.parent().unwrap()).unwrap();
     std::fs::write(&module, script).unwrap();
     std::fs::set_permissions(&module, std::fs::Permissions::from_mode(0o755)).unwrap();
-    let manifest = crate::apps::plugin_ui::manifest(4, "Juno", &root.join("package"), "ui/{platform}/screen", memory).unwrap();
+    let manifest = crate::apps::plugin_ui::manifest(4, "Juno", &root.join("package"), "ui/{platform}/screen", memory, &[]).unwrap();
     (root, manifest)
 }
 
@@ -1425,6 +1425,26 @@ fn a_plugin_ui_over_its_declared_memory_is_stopped() {
     assert_eq!(report(&reports).text, "The Juno screen used more than its 50 MB of memory and was stopped.");
     drop(host);
     assert!(!root.join("data/app-memory.json").exists());
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// A plugin UI whose manifest declares `ui.inputs` receives those inputs on `apps.connect` and in
+/// `OSCAIRN_PERFORMANCE_INPUTS`.
+#[test]
+fn a_plugin_ui_passes_its_manifest_performance_inputs() {
+    let script = "#!/bin/sh\necho \"inputs=${OSCAIRN_PERFORMANCE_INPUTS-none}\" >&2\nexit 2\n";
+    let (root, mut ui) = plugin_ui("inputs", script, 0);
+    ui.inputs = vec!["notes".into(), "wheels".into(), "transport".into()];
+    let (host, engine, answers, reports) = supervising(&root);
+    host.ask(ui, OPEN, "", 1);
+    opened(&answers, 1);
+    let r = report(&reports);
+    assert!(r.details.contains("inputs=notes,wheels,transport"), "{}", r.details);
+    assert_eq!(
+        engine.called("apps.connect"),
+        Some(json!({"app": "plugin-ui.4", "permissions": ["play", "edit"], "node": 4, "inputs": ["notes", "wheels", "transport"]}))
+    );
+    drop(host);
     let _ = std::fs::remove_dir_all(&root);
 }
 

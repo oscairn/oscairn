@@ -500,6 +500,9 @@ impl Worker {
         let mut params = json!({"app": app, "permissions": manifest.permissions});
         if let Some(node) = manifest.node {
             params["node"] = json!(node);
+            if !manifest.inputs.is_empty() {
+                params["inputs"] = json!(manifest.inputs);
+            }
         }
         if let Err(e) = self.send("apps.connect", params, Pending::Connect(app.into())) {
             self.fail_waiting(app, &e);
@@ -708,6 +711,9 @@ impl Worker {
         command.current_dir(&app.folder).stdin(Stdio::null()).env("OSCAIRN_CONTROL_FD", "3").process_group(0);
         if let Some(node) = app.node {
             command.env("OSCAIRN_PLUGIN_NODE", node.to_string());
+            if !app.inputs.is_empty() {
+                command.env("OSCAIRN_PERFORMANCE_INPUTS", app.inputs.join(","));
+            }
         }
         if cfg!(target_os = "macos") {
             command.env("MallocLargeCache", "0"); // malloc gives freed blocks back, or a past peak counts as its use (#36)

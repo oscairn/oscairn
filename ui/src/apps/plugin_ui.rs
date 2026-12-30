@@ -29,9 +29,10 @@ pub fn is(app: &str) -> bool {
 }
 
 /// The UI module of the plugin `name` (node `node`), installed in `package`: `module` is its manifest's path for this
-/// platform (`{platform}` standing for it), `memory` its declared memory in bytes (0: none). Nothing is trusted: the path
-/// stays within the package, through no link, to a file; the name is one short line.
-pub fn manifest(node: u32, name: &str, package: &Path, module: &str, memory: u64) -> Result<Manifest, String> {
+/// platform (`{platform}` standing for it), `memory` its declared memory in bytes (0: none), `inputs` the performance
+/// inputs declared in `ui.inputs` (RFC 0048 step 7a). Nothing is trusted: the path stays within the package, through no
+/// link, to a file; the name is one short line; unknown or duplicate inputs are ignored.
+pub fn manifest(node: u32, name: &str, package: &Path, module: &str, memory: u64, inputs: &[String]) -> Result<Manifest, String> {
     let name: String = name.chars().filter(|c| !c.is_control()).take(64).collect();
     let name = if name.trim().is_empty() { "plugin".to_string() } else { name.trim().to_string() };
     if memory > MAX_MEMORY {
@@ -40,6 +41,12 @@ pub fn manifest(node: u32, name: &str, package: &Path, module: &str, memory: u64
     let path = module.replace("{platform}", &super::platform());
     let executable = inside(package, &path).filter(|e| e.is_file()).ok_or_else(|| format!("the {name} screen's program is not a file within its package"))?;
     let mib = memory.div_ceil(1 << 20);
+    let mut allowed = Vec::new();
+    for input in inputs {
+        if oscairn_package::ui::INPUTS.contains(&input.as_str()) && !allowed.iter().any(|x| x == input) {
+            allowed.push(input.clone());
+        }
+    }
     Ok(Manifest {
         id: id(node),
         name: format!("The {name} screen"),
@@ -49,6 +56,7 @@ pub fn manifest(node: u32, name: &str, package: &Path, module: &str, memory: u64
         reserve: mib,
         maximum: mib,
         node: Some(node),
+        inputs: allowed,
         ..Manifest::default()
     })
 }
@@ -137,13 +145,15 @@ mod tests {
     #[test]
     fn a_ui_module_is_a_restricted_app_bound_to_its_node() {
         let root = package("bound");
-        let m = manifest(7, "Juno", &root, "ui/{platform}/screen", 40 << 20).unwrap();
+        let inputs = vec!["notes".into(), "wheels".into(), "bogus".into(), "notes".into()];
+        let m = manifest(7, "Juno", &root, "ui/{platform}/screen", 40 << 20, &inputs).unwrap();
         assert_eq!((m.id.as_str(), m.name.as_str(), m.node, m.reserve, m.maximum), ("plugin-ui.7", "The Juno screen", Some(7), 40, 40));
         assert_eq!(m.permissions, ["play", "edit"]);
+        assert_eq!(m.inputs, ["notes", "wheels"]);
         assert_eq!(m.executable, Some(root.join("ui").join(super::super::platform()).join("screen")));
         assert!(is(&m.id) && !is("plugin-ui.x") && !is("com.example.gig"));
         // A declared size in bytes is counted in whole MiB, never less.
-        assert_eq!(manifest(7, "Juno", &root, "ui/{platform}/screen", 1).unwrap().maximum, 1);
+        assert_eq!(manifest(7, "Juno", &root, "ui/{platform}/screen", 1, &[]).unwrap().maximum, 1);
         let _ = std::fs::remove_dir_all(&root);
     }
 
@@ -154,12 +164,12 @@ mod tests {
         #[cfg(unix)]
         std::os::unix::fs::symlink(root.join("ui"), root.join("linked")).unwrap();
         for path in ["/bin/sh", "../outside", "ui/../../outside", "~/screen", "ui", "ui/{platform}/missing", "", "linked/{platform}/screen"] {
-            assert!(manifest(1, "Juno", &root, path, 0).is_err(), "{path}");
+            assert!(manifest(1, "Juno", &root, path, 0, &[]).is_err(), "{path}");
         }
-        assert!(manifest(1, "Juno", &root, "ui/{platform}/screen", (4 << 30) + 1).is_err());
-        let named = manifest(1, "\u{1b}[2J\n", &root, "ui/{platform}/screen", 0).unwrap();
+        assert!(manifest(1, "Juno", &root, "ui/{platform}/screen", (4 << 30) + 1, &[]).is_err());
+        let named = manifest(1, "\u{1b}[2J\n", &root, "ui/{platform}/screen", 0, &[]).unwrap();
         assert_eq!(named.name, "The [2J screen");
-        assert_eq!(manifest(1, &"x".repeat(500), &root, "ui/{platform}/screen", 0).unwrap().name.chars().count(), 64 + "The  screen".len());
+        assert_eq!(manifest(1, &"x".repeat(500), &root, "ui/{platform}/screen", 0, &[]).unwrap().name.chars().count(), 64 + "The  screen".len());
         let _ = std::fs::remove_dir_all(&root);
     }
 

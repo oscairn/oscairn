@@ -14,7 +14,10 @@ use std::num::NonZeroU64;
 use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
 use std::ptr::NonNull;
-use std::sync::atomic::{AtomicBool, Ordering::{Acquire, Relaxed, Release}};
+use std::sync::atomic::{
+    AtomicBool, AtomicI32, AtomicU32, AtomicU64,
+    Ordering::{Acquire, Relaxed, Release},
+};
 use std::sync::mpsc::{sync_channel, Receiver, RecvTimeoutError, SyncSender};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::thread::JoinHandle;
@@ -235,6 +238,165 @@ impl Edits {
     }
 }
 
+/// Read-only performance input snapshot for an editor (`oscairn.performance`, RFC 0048 step 7a):
+/// held keys, last note event, wheels, pedals, and transport.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Performance {
+    /// Bitmask of held MIDI keys 0..=63.
+    pub held_lo: u64,
+    /// Bitmask of held MIDI keys 64..=127.
+    pub held_hi: u64,
+    /// Most recent note event `(key, velocity 0..=127, on)`, or None if no note has played.
+    pub last_note: Option<(u8, u8, bool)>,
+    /// Pitch bend 0..=16383, or None until moved.
+    pub pitch_bend: Option<u16>,
+    /// Mod wheel (CC 1) 0..=127, or None until moved.
+    pub mod_wheel: Option<u8>,
+    /// Sustain pedal (CC 64) 0..=127, or None until moved.
+    pub sustain: Option<u8>,
+    /// Sostenuto pedal (CC 66) 0..=127, or None until moved.
+    pub sostenuto: Option<u8>,
+    /// Soft pedal (CC 67) 0..=127, or None until moved.
+    pub soft: Option<u8>,
+    /// Expression pedal (CC 11) 0..=127, or None until moved.
+    pub expression: Option<u8>,
+    /// Foot controller (CC 4) 0..=127, or None until moved.
+    pub foot: Option<u8>,
+    pub playing: bool,
+    pub tempo: f64,
+    pub beat: f64,
+}
+
+impl Performance {
+    /// Whether MIDI `key` (0..=127) is currently held.
+    pub fn is_held(&self, key: u8) -> bool {
+        if key < 64 {
+            self.held_lo >> key & 1 != 0
+        } else if key < 128 {
+            self.held_hi >> (key - 64) & 1 != 0
+        } else {
+            false
+        }
+    }
+}
+
+/// Lock-free, allocation-free tap updated on the audio thread and read by the UI thread.
+pub(crate) struct PerformanceTap {
+    held: [AtomicU64; 2],
+    last_note: AtomicU32, // u32::MAX when none, else (on << 16) | (vel << 8) | key
+    pitch_bend: AtomicI32,
+    ccs: [AtomicI32; 6], // mod(1), sustain(64), sostenuto(66), soft(67), expression(11), foot(4)
+    playing: AtomicBool,
+    tempo: AtomicU64,
+    beat: AtomicU64,
+}
+
+impl PerformanceTap {
+    pub(crate) fn new() -> PerformanceTap {
+        PerformanceTap {
+            held: [AtomicU64::new(0), AtomicU64::new(0)],
+            last_note: AtomicU32::new(u32::MAX),
+            pitch_bend: AtomicI32::new(-1),
+            ccs: [const { AtomicI32::new(-1) }; 6],
+            playing: AtomicBool::new(false),
+            tempo: AtomicU64::new(120.0_f64.to_bits()),
+            beat: AtomicU64::new(0.0_f64.to_bits()),
+        }
+    }
+
+    fn set_key(&self, key: u8, on: bool, velocity: u8) {
+        let word = usize::from(key >= 64);
+        let bit = 1u64 << (key & 63);
+        if on {
+            self.held[word].fetch_or(bit, Relaxed);
+        } else {
+            self.held[word].fetch_and(!bit, Relaxed);
+        }
+        self.last_note.store(u32::from(on) << 16 | u32::from(velocity & 127) << 8 | u32::from(key & 127), Relaxed);
+    }
+
+    /// Audio thread: records a decoded event using atomics only (no lock, no allocation).
+    pub(crate) fn record_event(&self, event: &Event) {
+        match *event {
+            Event::NoteOn { note, velocity } if (0..128).contains(&note.key) => {
+                let vel = if velocity.is_finite() { (velocity.clamp(0.0, 1.0) * 127.0).round() as u8 } else { 0 };
+                self.set_key(note.key as u8, true, vel);
+            }
+            Event::NoteOff { note, velocity, .. } if (0..128).contains(&note.key) => {
+                let vel = if velocity.is_finite() { (velocity.clamp(0.0, 1.0) * 127.0).round() as u8 } else { 0 };
+                self.set_key(note.key as u8, false, vel);
+            }
+            Event::Choke(note) => {
+                if (0..128).contains(&note.key) {
+                    self.set_key(note.key as u8, false, 0);
+                } else {
+                    self.held[0].store(0, Relaxed);
+                    self.held[1].store(0, Relaxed);
+                }
+            }
+            Event::Midi { data: [status, a, b], .. } => {
+                let (a, b) = (a & 127, b & 127);
+                match status & 0xf0 {
+                    0xb0 => match a {
+                        1 => self.ccs[0].store(i32::from(b), Relaxed),
+                        64 => self.ccs[1].store(i32::from(b), Relaxed),
+                        66 => self.ccs[2].store(i32::from(b), Relaxed),
+                        67 => self.ccs[3].store(i32::from(b), Relaxed),
+                        11 => self.ccs[4].store(i32::from(b), Relaxed),
+                        4 => self.ccs[5].store(i32::from(b), Relaxed),
+                        120 | 123 => {
+                            self.held[0].store(0, Relaxed);
+                            self.held[1].store(0, Relaxed);
+                        }
+                        _ => {}
+                    },
+                    0xe0 => self.pitch_bend.store(i32::from(a) | i32::from(b) << 7, Relaxed),
+                    _ => {}
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// Audio thread: records transport state using atomics only (no lock, no allocation).
+    pub(crate) fn record_transport(&self, t: &clap_sys::events::clap_event_transport) {
+        use clap_sys::events::{CLAP_TRANSPORT_HAS_BEATS_TIMELINE, CLAP_TRANSPORT_HAS_TEMPO, CLAP_TRANSPORT_IS_PLAYING};
+        use clap_sys::fixedpoint::CLAP_BEATTIME_FACTOR;
+        self.playing.store(t.flags & CLAP_TRANSPORT_IS_PLAYING != 0, Relaxed);
+        if t.flags & CLAP_TRANSPORT_HAS_TEMPO != 0 && t.tempo.is_finite() && t.tempo > 0.0 {
+            self.tempo.store(t.tempo.to_bits(), Relaxed);
+        }
+        if t.flags & CLAP_TRANSPORT_HAS_BEATS_TIMELINE != 0 {
+            let beat = t.song_pos_beats as f64 / CLAP_BEATTIME_FACTOR as f64;
+            if beat.is_finite() {
+                self.beat.store(beat.to_bits(), Relaxed);
+            }
+        }
+    }
+
+    pub(crate) fn snapshot(&self) -> Performance {
+        let opt7 = |v: i32| (0..128).contains(&v).then_some(v as u8);
+        let opt14 = |v: i32| (0..=16383).contains(&v).then_some(v as u16);
+        let last = self.last_note.load(Relaxed);
+        let last_note = (last != u32::MAX).then_some(((last & 127) as u8, ((last >> 8) & 127) as u8, (last >> 16) & 1 != 0));
+        Performance {
+            held_lo: self.held[0].load(Relaxed),
+            held_hi: self.held[1].load(Relaxed),
+            last_note,
+            pitch_bend: opt14(self.pitch_bend.load(Relaxed)),
+            mod_wheel: opt7(self.ccs[0].load(Relaxed)),
+            sustain: opt7(self.ccs[1].load(Relaxed)),
+            sostenuto: opt7(self.ccs[2].load(Relaxed)),
+            soft: opt7(self.ccs[3].load(Relaxed)),
+            expression: opt7(self.ccs[4].load(Relaxed)),
+            foot: opt7(self.ccs[5].load(Relaxed)),
+            playing: self.playing.load(Relaxed),
+            tempo: f64::from_bits(self.tempo.load(Relaxed)),
+            beat: f64::from_bits(self.beat.load(Relaxed)),
+        }
+    }
+}
+
 /// What an editor edits: this instance's parameters, told to the host as the plugin's own changes (CLAP's parameter
 /// values and gestures from the plugin), with their texts. Given to [`crate::MainThread::editor`]; any thread may
 /// use it while the editor lives, but not after it is dropped.
@@ -242,6 +404,7 @@ impl Edits {
 pub struct Controls {
     pub(crate) params: Arc<Params>,
     pub(crate) edits: Arc<Edits>,
+    pub(crate) perf: Arc<PerformanceTap>,
     pub(crate) host: Host,
     pub(crate) main: Option<Arc<dyn MainThread>>,
     pub(crate) text: fn(Option<&dyn MainThread>, u32, f64) -> Option<String>,
@@ -300,6 +463,10 @@ impl Controls {
     pub fn closed(&self) {
         self.edits.closed.store(true, Relaxed);
         self.host.request_callback();
+    }
+    /// Read-only snapshot of the performance input this instance has received (notes, wheels, pedals, transport).
+    pub fn performance(&self) -> Performance {
+        self.perf.snapshot()
     }
 }
 
@@ -605,6 +772,30 @@ pub(crate) fn respond(controls: &Controls, line: &str, out: &mut String) {
                     *out += &format!("text {id} {}\n", one_line(&text, 256));
                 }
             }
+        }
+        Some("performance") => {
+            let p = controls.performance();
+            let opt = |v: Option<u8>| v.map_or(-1, i32::from);
+            let bend = p.pitch_bend.map_or(-1, i32::from);
+            let (last_key, last_vel, last_on) = p.last_note.map_or((-1, 0, 0), |(k, v, on)| (i32::from(k), v, u8::from(on)));
+            *out += &format!(
+                "perf {} {} {} {} {} {} {} {} {} {} {} {} {} {} {}\n",
+                p.held_lo,
+                p.held_hi,
+                bend,
+                opt(p.mod_wheel),
+                opt(p.sustain),
+                opt(p.sostenuto),
+                opt(p.soft),
+                opt(p.expression),
+                opt(p.foot),
+                u8::from(p.playing),
+                p.tempo,
+                p.beat,
+                last_key,
+                last_vel,
+                last_on,
+            );
         }
         _ => {}
     }

@@ -238,6 +238,17 @@ fn a_plugin_uis_connection_reaches_its_own_node_only() {
     let mut app = r.connection(&mut host, r#"{"app":"com.example.gig","permissions":["edit"]}"#);
     assert!(r.call(&mut app, "apps.connect", r#"{"node":5}"#).contains("Only the host binds"));
     assert!(r.call(&mut host, "apps.connect", r#"{"app":"plugin-ui.6","node":-1}"#).contains("-32602"));
+    // Opt-in performance inputs: a plugin UI without `inputs` is refused ui.performance; one with `inputs` gets only those.
+    assert!(r.call(&mut ui, "ui.performance", r#"{"node":5,"inputs":["notes"]}"#).contains("-32008"));
+    let mut perf_ui = r.connection(&mut host, r#"{"app":"plugin-ui.7","permissions":["play","edit"],"node":7,"inputs":["notes","wheels"]}"#);
+    let allowed = r.call(&mut perf_ui, "ui.performance", r#"{"node":7,"inputs":["notes","wheels"]}"#);
+    assert!(own(&allowed) && allowed.contains("Unknown node"), "declared inputs pass scope: {allowed}");
+    assert!(r.call(&mut perf_ui, "ui.performance", r#"{"node":7,"inputs":["transport"]}"#).contains("-32008"));
+    assert!(r.call(&mut perf_ui, "ui.performance", r#"{"node":7,"inputs":["notes","pedals"]}"#).contains("-32008"));
+    // Hostile `inputs` on apps.connect are refused.
+    assert!(r.call(&mut host, "apps.connect", r#"{"app":"com.example.gig","inputs":["notes"]}"#).contains("-32602"));
+    assert!(r.call(&mut host, "apps.connect", r#"{"app":"plugin-ui.8","node":8,"inputs":["audio"]}"#).contains("-32602"));
+    assert!(r.call(&mut host, "apps.connect", r#"{"app":"plugin-ui.8","node":8,"inputs":["notes","notes"]}"#).contains("-32602"));
 }
 
 /// An app's reservation (RFC 0025) lasts while any connection of its own does, or one is back within the grace, and goes

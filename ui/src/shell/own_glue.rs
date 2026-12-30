@@ -63,7 +63,7 @@ impl App {
         // Its package's folder: the one its build is in (the install keeps `ui/` beside the bundle, as `Layouts/`).
         let package = found.and_then(|n| n["plugin"]["path"].as_str()).and_then(|b| std::path::Path::new(b).parent());
         let manifest = match (u32::try_from(node), package) {
-            (Ok(n), Some(p)) => crate::apps::plugin_ui::manifest(n, name, p, &module.path, module.memory),
+            (Ok(n), Some(p)) => crate::apps::plugin_ui::manifest(n, name, p, &module.path, module.memory, self.params.own_inputs()),
             _ => Err(format!("The {name} screen's package is not on this device")),
         };
         let manifest = match manifest {

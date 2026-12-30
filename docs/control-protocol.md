@@ -854,12 +854,16 @@ transport (other transports answer "Method not found"), and are not in `session.
 capabilities. `apps.started` and `apps.failed`, how an updated app's first start went, and `apps.removeData` are on every
 transport ([Apps in packages](#libraries), below).
 
-- `apps.connect {app, permissions?, node?}` makes a connection for the app named (its ID, by the
+- `apps.connect {app, permissions?, node?, inputs?}` makes a connection for the app named (its ID, by the
   package rule: 1 to 64 letters, digits, `.`, `-` and `_`, beginning with a letter or digit and
   not ending in `.`) and answers `{app, connection}` with the other end of it as a descriptor riding
   on the reply (`SCM_RIGHTS`); `LocalClient::takeDescriptor()` gives it, close-on-exec. The
   caller becomes the app's *host* (the shell), and the connection the app's *main* one, held to
-  `permissions` (below; none when left out), which the shell takes from the app's manifest. On
+  `permissions` (below; none when left out), which the shell takes from the app's manifest. When
+  `node` is given (a plugin's UI, [RFC 0048](rfcs/0048-plugin-sdk.md#how-a-plugins-ui-runs-on-a-device)),
+  the connection reaches that node only, and optional `inputs` (a subset of `notes`, `pedals`,
+  `wheels`, `controls`, `transport`, from the plugin manifest's `ui.inputs`) restricts
+  `ui.performance` to those opt-in kinds (none when left out). On
   an app's own connection, `app` may be left out and may only name itself, and `permissions` is
   refused: the connection made then is the app's too (for its jobs), with its permissions, but
   not its main one. With `node` (a plugin node's number; from the host only) the connection is a plugin UI's

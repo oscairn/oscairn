@@ -433,8 +433,9 @@ fn topics_permitted(granted: u32, method: &str, p: &Value) -> Result<()> {
 /// and UI channels. Its permissions still apply on top (`permitted`).
 const NODE_METHODS: [&str; 10] = ["params.list", "params.get", "params.set", "params.text", "params.gesture", "widgets.data", "ui.channels", "ui.read", "ui.send", "ui.performance"];
 
-/// A call on a connection bound to `scope`: one of NODE_METHODS, every node it names that one.
-fn scoped(session: &Session, scope: u32, method: &str, p: &Value) -> Result<()> {
+/// A call on a connection bound to `scope`: one of NODE_METHODS, every node it names that one, and for `ui.performance`
+/// only the performance inputs its manifest declared (`inputs` bitmask over `oscairn_package::ui::INPUTS`).
+fn scoped(session: &Session, scope: u32, inputs: u8, method: &str, p: &Value) -> Result<()> {
     let refused = || Failure::with_data(-32008, format!("{method} is not open to a plugin's UI: it reaches its own plugin only"), r#"{"permissions":[]}"#);
     if !NODE_METHODS.contains(&method) {
         return Err(refused());
@@ -449,6 +450,23 @@ fn scoped(session: &Session, scope: u32, method: &str, p: &Value) -> Result<()> 
         let id = if let Some(Value::String(_)) = v { node(session, v).map_err(|_| refused())? } else { integer(v, u32::MAX)? };
         if id != scope {
             return Err(refused());
+        }
+    }
+    if method == "ui.performance" {
+        if let Some(Value::Array(list)) = p.member("inputs") {
+            for item in list {
+                if let Value::String(name) = item {
+                    if let Some(bit) = oscairn_package::ui::INPUTS.iter().position(|&n| n == name) {
+                        if inputs & (1u8 << bit) == 0 {
+                            return Err(Failure::with_data(
+                                -32008,
+                                format!("ui.performance {name} is not declared in this plugin UI's manifest"),
+                                r#"{"permissions":[]}"#,
+                            ));
+                        }
+                    }
+                }
+            }
         }
     }
     Ok(())
@@ -531,7 +549,7 @@ fn invoke(session: &mut Session, client: &mut JsonRpc, relay: Option<&mut (dyn A
         permitted(session, granted, method, p)?;
     }
     if let Some(scope) = client.node {
-        scoped(session, scope, method, p)?;
+        scoped(session, scope, client.inputs, method, p)?;
     }
     match method {
         "session.hello" => {
@@ -2874,8 +2892,9 @@ fn request_control_free(client: &mut JsonRpc, sequence: u64, relay: Option<&mut 
 #[derive(Debug, Default)]
 pub struct JsonRpc {
     permissions: Option<u32>,
-    /// A plugin UI's connection (RFC 0048): the one node it reaches.
+    /// A plugin UI's connection (RFC 0048): the one node it reaches, and the performance inputs its manifest declared.
     node: Option<u32>,
+    inputs: u8,
     app: String,
     attached: bool,
     released: bool,
@@ -3034,9 +3053,10 @@ impl JsonRpc {
         self.permissions = Some(permissions);
     }
 
-    /// A plugin UI's connection (RFC 0048): only `NODE_METHODS`, each about `node` alone.
-    pub fn scope(&mut self, node: u32) {
+    /// A plugin UI's connection (RFC 0048): only `NODE_METHODS`, each about `node` alone, and only the declared `inputs`.
+    pub fn scope(&mut self, node: u32, inputs: u8) {
         self.node = Some(node);
+        self.inputs = inputs;
     }
 
     pub fn node(&self) -> Option<u32> {

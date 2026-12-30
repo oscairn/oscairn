@@ -69,12 +69,13 @@ Checked when built and tested; the sections below say how. The device shell's Wa
     module (`ui/<platform>/`) beside the bundle with its exec bit (until then the shell finds no program and the
     generated editor shows, with why in the bar), the reference UI on the FANTOM-0 with the module killed mid-play, and
     the compositor's cost measured there.
-- [ ] 7a. Performance input for the UI: notes, pedals, wheels, assigned controls and transport, read-only on the message channel (#398)
-  Built so far: the engine's side, `ui.performance` in the control protocol (play or edit). The audio thread writes each
-  note into a ring of 256 single words and each wheel and pedal into a word a channel, with no allocation, lock or wait;
-  a reader keeps a cursor, takes what it has not seen and is told how many it lost. The gate is
-  `core/control/rust/tests/ui_performance.rs`. Left: the UI host passing the manifest's `inputs` for a plugin's own UI
-  (#397, #405), and the part's zones followed through transposition and from another part's plugins.
+- [x] 7a. Performance input for the UI: notes, pedals, wheels, assigned controls and transport, read-only on the message channel (#398)
+  Built: the engine's lock-free/alloc-free RT ring (`core/control/rust/src/session/live_input.rs`) and `ui.performance`
+  RPC, opt-in enforcement via `apps.connect`'s `inputs` (matching the manifest's `ui.inputs`) passed by the UI host
+  (`ui/src/apps/plugin_ui.rs`, `host.rs`, `own_glue.rs`), Slint `Performance` global and runner polling in `sdk/elements`,
+  and the lock-free `PerformanceTap` / `Controls::performance()` + `--stdio` wire in `sdk/rust/oscairn-plugin`. Gates:
+  `core/control/rust/tests/ui_performance.rs`, `local_stream.rs`, `ui/src/tests/apps_host.rs`,
+  `sdk/elements/tests/performance.rs`, and `sdk/rust/oscairn-plugin/tests/performance.rs`.
 - [ ] 8. Packaging, signing and checks for a UI module (#399)
   - Built: `oscairn-sign package` and `plugin-package` take `--ui <id> <file>` and pack each module's `ui/<platform>/`
     folder into that platform's build part, refusing a module that is missing, a link, not a program, for a platform

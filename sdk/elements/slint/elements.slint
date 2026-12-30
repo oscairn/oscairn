@@ -62,6 +62,35 @@ export global Params {
     }
 }
 
+// A macro control's value on the part (`oscairn.performance`).
+export struct PerfControl { control: int, value: float }
+
+// Read-only performance input for the plugin's part (`oscairn.performance`, RFC 0048 step 7a):
+// what is played, opt-in via the manifest's `inputs`.
+export global Performance {
+    // 128 booleans indexed by MIDI key 0..127: true while the key is held.
+    in property <[bool]> held-keys;
+    // Most recent note event's key (0..127, -1 when none), velocity (0..1), and on/off state.
+    in property <int> last-note-key: -1;
+    in property <float> last-note-velocity: 0;
+    in property <bool> last-note-on: false;
+    // Wheels: pitch-bend normalized to -1..1 (0 at center 8192), mod-wheel 0..1.
+    in property <float> pitch-bend: 0;
+    in property <float> mod-wheel: 0;
+    // Pedals, each 0..1 (sustain >= 0.5 is down).
+    in property <float> sustain: 0;
+    in property <float> sostenuto: 0;
+    in property <float> soft: 0;
+    in property <float> expression: 0;
+    in property <float> foot: 0;
+    // Assigned controls for the part / node.
+    in property <[PerfControl]> controls;
+    // Transport state.
+    in property <bool> playing: false;
+    in property <float> tempo: 120;
+    in property <float> beat: 0;
+}
+
 // The focus ring: the focus color, `focus-width`, just outside what it rings (placed so where it is used).
 component FocusRing inherits Rectangle {
     in property <bool> shown;

@@ -442,13 +442,13 @@ impl ServerState {
         Ok(())
     }
 
-    fn relay_connect(&mut self, from_id: u64, from: (Option<u32>, Option<u32>), named: &str, permissions: Option<u32>, node: Option<u32>) -> Result<String, String> {
+    fn relay_connect(&mut self, from_id: u64, from: (Option<u32>, Option<u32>), named: &str, permissions: Option<u32>, node: Option<u32>, inputs: u8) -> Result<String, String> {
         let (from_perms, from_node) = from;
         #[cfg(not(unix))]
         {
             // shortcut: no SCM_RIGHTS on Windows, so apps.connect is refused there; handing the connection over
             // comes with app hosting on Windows (RFC 0041, #167).
-            let _ = (from_id, from_perms, from_node, named, permissions, node);
+            let _ = (from_id, from_perms, from_node, named, permissions, node, inputs);
             Err("apps.connect: handing a connection over is not on Windows yet".to_owned())
         }
         #[cfg(unix)]
@@ -506,7 +506,7 @@ impl ServerState {
                 let grant = if from_app.is_empty() { permissions.unwrap_or(0) } else { from_perms.unwrap_or(0) };
                 rpc.restrict(grant);
                 if let Some(n) = node {
-                    rpc.scope(n);
+                    rpc.scope(n, inputs);
                 }
             }
             let reply = format!(r#"{{"app":{},"connection":{connection}}}"#, json::quote(app));
@@ -1005,8 +1005,8 @@ struct LockedRelay<'a> {
 }
 
 impl AppRelay for LockedRelay<'_> {
-    fn connect(&mut self, app: &str, permissions: Option<u32>, node: Option<u32>) -> Result<String, String> {
-        self.state.relay_connect(self.peer_id, (self.perms, self.node), app, permissions, node)
+    fn connect(&mut self, app: &str, permissions: Option<u32>, node: Option<u32>, inputs: u8) -> Result<String, String> {
+        self.state.relay_connect(self.peer_id, (self.perms, self.node), app, permissions, node, inputs)
     }
     fn request(&mut self, app: &str, action: &str, argument: &str) -> Result<String, String> {
         self.state.relay_request(self.peer_id, app, action, argument)
@@ -1027,8 +1027,8 @@ struct SharedRelay<'a> {
 }
 
 impl AppRelay for SharedRelay<'_> {
-    fn connect(&mut self, app: &str, permissions: Option<u32>, node: Option<u32>) -> Result<String, String> {
-        lock_state(&self.shared.state).relay_connect(self.peer_id, (self.perms, self.node), app, permissions, node)
+    fn connect(&mut self, app: &str, permissions: Option<u32>, node: Option<u32>, inputs: u8) -> Result<String, String> {
+        lock_state(&self.shared.state).relay_connect(self.peer_id, (self.perms, self.node), app, permissions, node, inputs)
     }
     fn request(&mut self, app: &str, action: &str, argument: &str) -> Result<String, String> {
         lock_state(&self.shared.state).relay_request(self.peer_id, app, action, argument)

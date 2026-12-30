@@ -192,6 +192,7 @@ struct Instance<P: Plugin> {
     host: Host,
     params: Arc<Params>,
     edits: Arc<crate::gui::Edits>, // the editor's edits for the host
+    perf: Arc<crate::gui::PerformanceTap>, // read-only performance input tap for the editor
     busy: AtomicBool,              // Inner is held (Guard)
     failed: AtomicBool,            // the plugin panicked
     reset_pending: AtomicBool,     // a reset came while Inner was held: done at the next block
@@ -297,6 +298,7 @@ unsafe fn create_with<P: Plugin>(host: *const clap_host, desc: *const clap_plugi
         host: Host(host),
         params: Arc::new(Params::new(P::PARAMS)),
         edits: Arc::new(crate::gui::Edits::new(P::PARAMS.len())),
+        perf: Arc::new(crate::gui::PerformanceTap::new()),
         busy: AtomicBool::new(false),
         failed: AtomicBool::new(false),
         reset_pending: AtomicBool::new(false),
@@ -537,6 +539,9 @@ unsafe fn deliver<'a, P: Plugin>(s: &Instance<P>, plugin: &mut P, h: &'a clap_ev
             CLAP_EVENT_TRANSPORT => {
                 // SAFETY: as above.
                 block.transport = unsafe { whole(h) }.or(block.transport);
+                if let Some(t) = block.transport.as_ref() {
+                    s.perf.record_transport(t);
+                }
                 None
             }
             CLAP_EVENT_MIDI_SYSEX => {
@@ -566,6 +571,7 @@ unsafe fn deliver<'a, P: Plugin>(s: &Instance<P>, plugin: &mut P, h: &'a clap_ev
         }
     };
     if let Some(e) = event {
+        s.perf.record_event(&e);
         plugin.event(&e, block);
     }
 }
@@ -675,6 +681,9 @@ unsafe extern "C" fn process<P: Plugin>(p: *const clap_plugin, pr: *const clap_p
         let (events, out) = unsafe { (Events::new(pr.in_events), pr.out_events.as_ref()) };
         // SAFETY: the host's transport for this block, or null.
         let transport = (!pr.transport.is_null()).then(|| unsafe { pr.transport.read_unaligned() });
+        if let Some(t) = transport.as_ref() {
+            s.perf.record_transport(t);
+        }
         let mut block = Block {
             inputs,
             outputs,
@@ -1484,7 +1493,7 @@ unsafe extern "C" fn gui_create<P: Plugin>(p: *const clap_plugin, api: *const c_
         return false; // one editor at a time: a second create without a destroy is refused
     }
     let main = s.beside.get().and_then(|b| b.main.clone());
-    let controls = crate::gui::Controls { params: s.params.clone(), edits: s.edits.clone(), host: s.host, main: main.clone(), text: text_of::<P> };
+    let controls = crate::gui::Controls { params: s.params.clone(), edits: s.edits.clone(), perf: s.perf.clone(), host: s.host, main: main.clone(), text: text_of::<P> };
     let editor = main.and_then(|m| catch_unwind(AssertUnwindSafe(|| m.editor(floating, controls))).ok().flatten());
     *slot = editor.map(|editor| Shown { editor, floating, attached: false });
     slot.is_some()

@@ -97,6 +97,8 @@ pub struct Manifest {
     pub cards: Vec<crate::cards::Card>,
     /// A plugin's UI module (`plugin_ui.rs`): the one plugin node its connection reaches; None for an app.
     pub node: Option<u32>,
+    /// Performance inputs declared in the plugin's `ui.inputs` manifest (RFC 0048 step 7a); empty when none.
+    pub inputs: Vec<String>,
 }
 
 impl Manifest {

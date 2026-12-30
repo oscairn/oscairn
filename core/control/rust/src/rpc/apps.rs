@@ -10,8 +10,9 @@ use crate::session::Session;
 /// Each method returns its JSON result object, or `Err(reason)` which maps to `-32602`
 /// (matching C++ `AppRelay` throwing `std::invalid_argument`).
 pub trait AppRelay {
-    /// `node`: the connection reaches that plugin node only (a plugin's UI, RFC 0048).
-    fn connect(&mut self, app: &str, permissions: Option<u32>, node: Option<u32>) -> std::result::Result<String, String>;
+    /// `node`: the connection reaches that plugin node only (a plugin's UI, RFC 0048), with `inputs` its manifest's
+    /// performance-input bitmask (`oscairn_package::ui::INPUTS`).
+    fn connect(&mut self, app: &str, permissions: Option<u32>, node: Option<u32>, inputs: u8) -> std::result::Result<String, String>;
     fn request(&mut self, app: &str, action: &str, argument: &str) -> std::result::Result<String, String>;
     fn answer(&mut self, request: u64, result: &str) -> std::result::Result<String, String>;
     fn pong(&mut self, ping: u64) -> std::result::Result<String, String>;
@@ -71,7 +72,7 @@ fn text<'a>(p: &'a Value, field: &str) -> Result<&'a str> {
 pub(super) fn call_control_free(relay: &mut (dyn AppRelay + '_), method: &str, p: &Value) -> Result<String> {
     match method {
         "apps.connect" => {
-            fields(p, &["app", "permissions", "node"])?;
+            fields(p, &["app", "permissions", "node", "inputs"])?;
             let permissions = if let Some(list) = p.member("permissions") {
                 let mut mask = 0u32;
                 for item in array(Some(list), PERMISSION_NAMES.len(), 0)? {
@@ -87,7 +88,26 @@ pub(super) fn call_control_free(relay: &mut (dyn AppRelay + '_), method: &str, p
             };
             let app = if p.member("app").is_some() { app_id(p)? } else { "" };
             let node = p.member("node").map(|v| integer(Some(v), u32::MAX)).transpose()?;
-            relay.connect(app, permissions, node).map_err(|e| Failure::new(-32602, e))
+            let inputs = if let Some(list) = p.member("inputs") {
+                if node.is_none() {
+                    return Err(invalid("inputs applies to a plugin UI connection (with node) only"));
+                }
+                let mut mask = 0u8;
+                for item in array(Some(list), oscairn_package::ui::INPUTS.len(), 0)? {
+                    let s = string(Some(item))?;
+                    let Some(bit) = oscairn_package::ui::INPUTS.iter().position(|&n| n == s) else {
+                        return Err(invalid("Expected each of notes, pedals, wheels, controls, transport at most once"));
+                    };
+                    if mask & (1u8 << bit) != 0 {
+                        return Err(invalid("Expected each of notes, pedals, wheels, controls, transport at most once"));
+                    }
+                    mask |= 1u8 << bit;
+                }
+                mask
+            } else {
+                0
+            };
+            relay.connect(app, permissions, node, inputs).map_err(|e| Failure::new(-32602, e))
         }
         "apps.request" => {
             fields(p, &["app", "action", "argument"])?;

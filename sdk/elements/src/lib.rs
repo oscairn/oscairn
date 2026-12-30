@@ -5,7 +5,7 @@
 //! ```ignore
 //! slint::include_modules!();
 //! oscairn_elements::bind!(MyUi);
-//! const MODULE: oscairn_elements::Module = oscairn_elements::Module { params: &[1, 2], channels: &["level"] };
+//! const MODULE: oscairn_elements::Module = oscairn_elements::Module { params: &[1, 2], channels: &["level"], inputs: &[] };
 //! fn main() { std::process::exit(oscairn_elements::run(MyUi::new, MODULE)) }
 //! ```
 //!
@@ -20,6 +20,7 @@ pub mod tokens;
 
 pub use slint;
 
+pub use link::{Pedals, PerformanceNote, PerformanceUpdate, Transport, Wheels};
 use link::{Event, Info, Link};
 use std::cell::RefCell;
 use std::path::PathBuf;
@@ -27,11 +28,112 @@ use std::rc::Rc;
 use std::time::{Duration, SystemTime};
 
 /// What a module binds: slot i of `Params.slots` is the CLAP parameter `params[i]`, level i of `Params.levels` the
-/// latest message of its UI channel `channels[i]`.
+/// latest message of its UI channel `channels[i]`, and `inputs` the read-only `oscairn.performance` inputs it opts into
+/// (`notes`, `pedals`, `wheels`, `controls`, `transport`, matching its manifest's `ui.inputs`).
 #[derive(Clone, Copy)]
 pub struct Module {
     pub params: &'static [u32],
     pub channels: &'static [&'static str],
+    pub inputs: &'static [&'static str],
+}
+
+/// Accumulated read-only performance state delivered to a reactive UI (`Performance` global in Slint).
+#[derive(Clone, Debug, PartialEq)]
+pub struct PerformanceState {
+    pub held: [bool; 128],
+    pub last_note: Option<PerformanceNote>,
+    /// Pitch bend normalized to -1.0..=1.0 (0.0 at center 8192).
+    pub pitch_bend: f32,
+    /// Mod wheel normalized to 0.0..=1.0.
+    pub mod_wheel: f32,
+    /// Pedals normalized to 0.0..=1.0.
+    pub sustain: f32,
+    pub sostenuto: f32,
+    pub soft: f32,
+    pub expression: f32,
+    pub foot: f32,
+    pub controls: Vec<(u32, f32)>,
+    pub playing: bool,
+    pub tempo: f32,
+    pub beat: f32,
+    pub dropped: u64,
+    pub cursor: Option<u64>,
+}
+
+impl Default for PerformanceState {
+    fn default() -> Self {
+        Self {
+            held: [false; 128],
+            last_note: None,
+            pitch_bend: 0.,
+            mod_wheel: 0.,
+            sustain: 0.,
+            sostenuto: 0.,
+            soft: 0.,
+            expression: 0.,
+            foot: 0.,
+            controls: Vec::new(),
+            playing: false,
+            tempo: 120.,
+            beat: 0.,
+            dropped: 0,
+            cursor: None,
+        }
+    }
+}
+
+impl PerformanceState {
+    /// Applies one `ui.performance` update into the accumulated state.
+    pub fn apply(&mut self, u: PerformanceUpdate) {
+        if let Some(c) = u.cursor {
+            self.cursor = Some(c);
+        }
+        self.dropped = self.dropped.saturating_add(u.dropped);
+        if let Some(held) = u.held {
+            self.held.fill(false);
+            for k in held {
+                if let Some(slot) = self.held.get_mut(usize::from(k)) {
+                    *slot = true;
+                }
+            }
+        }
+        if let Some(last) = u.notes.last().copied() {
+            self.last_note = Some(last);
+        }
+        if let Some(w) = u.wheels {
+            if let Some(pb) = w.pitch_bend {
+                self.pitch_bend = ((f32::from(pb) - 8192.) / 8192.).clamp(-1., 1.);
+            }
+            if let Some(mw) = w.mod_wheel {
+                self.mod_wheel = (f32::from(mw) / 127.).clamp(0., 1.);
+            }
+        }
+        if let Some(p) = u.pedals {
+            if let Some(v) = p.sustain {
+                self.sustain = (f32::from(v) / 127.).clamp(0., 1.);
+            }
+            if let Some(v) = p.sostenuto {
+                self.sostenuto = (f32::from(v) / 127.).clamp(0., 1.);
+            }
+            if let Some(v) = p.soft {
+                self.soft = (f32::from(v) / 127.).clamp(0., 1.);
+            }
+            if let Some(v) = p.expression {
+                self.expression = (f32::from(v) / 127.).clamp(0., 1.);
+            }
+            if let Some(v) = p.foot {
+                self.foot = (f32::from(v) / 127.).clamp(0., 1.);
+            }
+        }
+        if let Some(controls) = u.controls {
+            self.controls = controls.into_iter().map(|(id, v)| (id, v as f32)).collect();
+        }
+        if let Some(t) = u.transport {
+            self.playing = t.playing;
+            self.tempo = t.tempo as f32;
+            self.beat = t.beat as f32;
+        }
+    }
 }
 
 /// A slot as the runner fills it (the Slint `Slot`).
@@ -54,13 +156,50 @@ pub trait Ui: slint::ComponentHandle + 'static {
     fn on_set(&self, f: Box<dyn Fn(i32, f32)>);
     fn on_gesture(&self, f: Box<dyn Fn(i32, bool)>);
     fn on_send(&self, f: Box<dyn Fn(i32, Vec<f32>)>);
+    /// Updates the Slint `Performance` global when the module opts into `oscairn.performance` (`bind!(MyUi, Performance)`).
+    fn set_performance(&self, _perf: &PerformanceState) {}
 }
 
 /// Implements [`Ui`] for a component of the module's own Slint, through its `Tokens`, `Params` and `Slot`.
+/// Use `bind!(MyUi, Performance)` when the module's Slint file also exports `Performance` and `PerfControl`.
 #[macro_export]
 macro_rules! bind {
     ($ui:ty) => {
         impl $crate::Ui for $ui {
+            $crate::bind!(@core);
+        }
+    };
+    ($ui:ty, Performance) => {
+        impl $crate::Ui for $ui {
+            $crate::bind!(@core);
+            fn set_performance(&self, p: &$crate::PerformanceState) {
+                let g = $crate::slint::ComponentHandle::global::<Performance>(self);
+                g.set_held_keys($crate::slint::ModelRc::new($crate::slint::VecModel::from(p.held.to_vec())));
+                if let Some(n) = p.last_note {
+                    g.set_last_note_key(i32::from(n.key));
+                    g.set_last_note_velocity(f32::from(n.velocity) / 127.0);
+                    g.set_last_note_on(n.on);
+                } else {
+                    g.set_last_note_key(-1);
+                    g.set_last_note_velocity(0.0);
+                    g.set_last_note_on(false);
+                }
+                g.set_pitch_bend(p.pitch_bend);
+                g.set_mod_wheel(p.mod_wheel);
+                g.set_sustain(p.sustain);
+                g.set_sostenuto(p.sostenuto);
+                g.set_soft(p.soft);
+                g.set_expression(p.expression);
+                g.set_foot(p.foot);
+                let controls: Vec<PerfControl> = p.controls.iter().map(|&(control, value)| PerfControl { control: control as i32, value }).collect();
+                g.set_controls($crate::slint::ModelRc::new($crate::slint::VecModel::from(controls)));
+                g.set_playing(p.playing);
+                g.set_tempo(p.tempo);
+                g.set_beat(p.beat);
+            }
+        }
+    };
+    (@core) => {
             fn set_tokens(&self, t: &$crate::tokens::Tokens) {
                 let g = $crate::slint::ComponentHandle::global::<Tokens>(self);
                 let c = |rgb: u32| $crate::slint::Color::from_rgb_u8((rgb >> 16) as u8, (rgb >> 8) as u8, rgb as u8);
@@ -105,7 +244,6 @@ macro_rules! bind {
                 use $crate::slint::Model;
                 $crate::slint::ComponentHandle::global::<Params>(self).on_send(move |i, m| f(i, m.iter().collect()));
             }
-        }
     };
 }
 
@@ -172,6 +310,7 @@ struct Driver {
     infos: Vec<Option<Info>>,
     slots: Vec<ParamSlot>,
     levels: Vec<f32>,
+    perf: PerformanceState,
     events: std::sync::mpsc::Receiver<Event>,
 }
 
@@ -234,8 +373,15 @@ impl Driver {
                     ui.set_levels(&self.levels);
                 }
             }
+            Event::Performance(update) => {
+                self.perf.apply(update);
+                ui.set_performance(&self.perf);
+            }
             Event::Refused { method, message } => eprintln!("the engine refused {method}: {message}"),
-            Event::Resync => self.link.get(&self.known()),
+            Event::Resync => {
+                self.perf.cursor = None;
+                self.link.get(&self.known());
+            }
             Event::Closed => {
                 let _ = slint::quit_event_loop();
             }
@@ -282,10 +428,12 @@ pub fn run_with<U: Ui>(options: &Options, make: impl FnOnce() -> Result<U, slint
         infos: vec![None; module.params.len()],
         slots: vec![ParamSlot::default(); module.params.len()],
         levels: vec![0.; module.channels.len()],
+        perf: PerformanceState::default(),
         events,
     }));
     ui.set_slots(&driver.borrow().slots);
     ui.set_levels(&driver.borrow().levels);
+    ui.set_performance(&driver.borrow().perf);
 
     let weak = ui.as_weak();
     let d = driver.clone();
@@ -350,6 +498,14 @@ pub fn run_with<U: Ui>(options: &Options, make: impl FnOnce() -> Result<U, slint
     if !module.channels.is_empty() {
         let link = link.clone();
         channel_timer.start(slint::TimerMode::Repeated, CHANNEL_POLL, move || link.read_channels(module.channels));
+    }
+    let performance_timer = slint::Timer::default();
+    if !module.inputs.is_empty() {
+        let (link, d) = (link.clone(), driver.clone());
+        performance_timer.start(slint::TimerMode::Repeated, CHANNEL_POLL, move || {
+            let since = d.borrow().perf.cursor;
+            link.read_performance(module.inputs, since);
+        });
     }
 
     ui.show().map_err(|e| format!("cannot show the window: {e}"))?;

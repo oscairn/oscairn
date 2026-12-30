@@ -929,7 +929,10 @@ fn audio_page_is_a_no_touch_walk() {
                 };
                 assert_eq!(called, json!({"mode": expected}), "{label}: the choice sets that output mode");
             }
-            "Input" => assert_eq!(called, json!({"input": chose}), "{label}: the choice sets that input"),
+            "Input" => {
+                let expected = if chose == "Off" { "" } else { chose.as_str() };
+                assert_eq!(called, json!({"input": expected}), "{label}: the choice sets that input");
+            }
             "Sample rate" => {
                 let rate: i64 = chose.split_whitespace().next().unwrap().parse().unwrap();
                 assert_eq!(called, json!({"sampleRate": rate}), "{label}: the choice sets that rate");

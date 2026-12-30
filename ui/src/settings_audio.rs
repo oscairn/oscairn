@@ -276,7 +276,14 @@ impl Audio {
                 let Some(d) = &self.devices else { return vec![] };
                 match which {
                     Which::Output => d.outputs.iter().map(|o| o.name.clone()).collect(),
-                    Which::Input => d.inputs.iter().map(|o| o.name.clone()).collect(),
+                    Which::Input => {
+                        let mut opts = Vec::with_capacity(d.inputs.len() + usize::from(!d.fixed));
+                        if !d.fixed {
+                            opts.push("Off".into());
+                        }
+                        opts.extend(d.inputs.iter().map(|o| o.name.clone()));
+                        opts
+                    }
                     Which::Rate => d.open().map(|o| o.rates.iter().map(|r| hertz(*r)).collect()).unwrap_or_default(),
                     Which::Size => d.open().map(|o| o.sizes.iter().map(|s| samples(*s, d.rate)).collect()).unwrap_or_default(),
                     Which::OutputMode | Which::Capture | Which::Usb => unreachable!(),
@@ -298,7 +305,13 @@ impl Audio {
         let Some(d) = &self.devices else { return "Reading...".into() };
         let text = match which {
             Which::Output => d.output.clone(),
-            Which::Input => d.input.clone(),
+            Which::Input => {
+                if !d.fixed && d.input.is_empty() {
+                    "Off".into()
+                } else {
+                    d.input.clone()
+                }
+            }
             Which::Rate => hertz(d.rate),
             Which::Size => samples(d.size, d.rate),
             Which::OutputMode | Which::Capture | Which::Usb => unreachable!(),
@@ -317,7 +330,7 @@ impl Audio {
             return !self.busy && self.output_mode.is_some();
         }
         let fixed = self.devices.as_ref().is_some_and(|d| d.fixed);
-        !self.busy && self.options(which).len() > 1 && !(which == Which::Output && fixed)
+        !self.busy && self.options(which).len() > 1 && !(matches!(which, Which::Output | Which::Input) && fixed)
     }
 
     fn apply(&mut self, which: Which, i: usize, c: &mut Ctx) {
@@ -327,7 +340,17 @@ impl Audio {
         let Some(d) = &self.devices else { return };
         let params = match which {
             Which::Output => d.outputs.get(i).map(|o| json!({"output": o.name})),
-            Which::Input => d.inputs.get(i).map(|o| json!({"input": o.name})),
+            Which::Input => {
+                if !d.fixed {
+                    if i == 0 {
+                        Some(json!({"input": ""}))
+                    } else {
+                        d.inputs.get(i - 1).map(|o| json!({"input": o.name}))
+                    }
+                } else {
+                    d.inputs.get(i).map(|o| json!({"input": o.name}))
+                }
+            }
             // The handler reads the rate as an integer (json_rpc.cpp:1316).
             Which::Rate => d.open().and_then(|o| o.rates.get(i)).map(|r| json!({"sampleRate": r.round() as i64})),
             Which::Size => d.open().and_then(|o| o.sizes.get(i)).map(|s| json!({"bufferSize": s})),
@@ -812,5 +835,52 @@ mod tests {
         assert_eq!(a.options(Which::OutputMode), vec!["Stereo", "Mono Sum (L+R)", "Left Only (L → L+R)"]);
         assert_eq!(a.current(Which::OutputMode), "Mono Sum (L+R)");
         assert!(a.enabled(Which::OutputMode));
+    }
+
+    #[test]
+    fn desktop_input_offers_off_first_and_sends_empty_string_while_fixed_omits_off() {
+        let mut desktop = audio(Some(Devices {
+            outputs: vec![device("Built-in", vec![48000.], vec![128])],
+            inputs: vec![device("Mic", vec![], vec![])],
+            output: "Built-in".into(),
+            input: String::new(),
+            fixed: false,
+            ..Default::default()
+        }));
+        assert_eq!(desktop.options(Which::Input), vec!["Off", "Mic"]);
+        assert_eq!(desktop.current(Which::Input), "Off");
+        assert!(desktop.enabled(Which::Input), "single OS input plus Off is selectable");
+
+        // Choosing "Mic" (index 1) sends {"input": "Mic"}.
+        let mut ctx = Ctx::default();
+        desktop.asking = Some(Which::Input);
+        desktop.chosen(1, &mut ctx);
+        assert_eq!(ctx.out.len(), 1);
+        assert_eq!(ctx.out[0].call.method, "audio.set");
+        assert_eq!(ctx.out[0].call.params, json!({"input": "Mic"}));
+
+        // When "Mic" is active, choosing "Off" (index 0) sends {"input": ""}.
+        desktop.busy = false;
+        desktop.devices.as_mut().unwrap().input = "Mic".into();
+        assert_eq!(desktop.current(Which::Input), "Mic");
+        let mut ctx = Ctx::default();
+        desktop.asking = Some(Which::Input);
+        desktop.chosen(0, &mut ctx);
+        assert_eq!(ctx.out.len(), 1);
+        assert_eq!(ctx.out[0].call.method, "audio.set");
+        assert_eq!(ctx.out[0].call.params, json!({"input": ""}));
+
+        // Fixed device (e.g. FANTOM-07) does NOT include "Off" in Input choices.
+        let fixed = audio(Some(Devices {
+            outputs: vec![device("FANTOM-07", vec![48000.], vec![128])],
+            inputs: vec![device("FANTOM-07", vec![], vec![])],
+            output: "FANTOM-07".into(),
+            input: "FANTOM-07".into(),
+            fixed: true,
+            ..Default::default()
+        }));
+        assert_eq!(fixed.options(Which::Input), vec!["FANTOM-07"]);
+        assert_eq!(fixed.current(Which::Input), "FANTOM-07");
+        assert!(!fixed.enabled(Which::Input));
     }
 }

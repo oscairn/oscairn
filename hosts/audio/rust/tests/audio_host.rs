@@ -672,3 +672,104 @@ fn the_tick_gives_the_lamps_the_link_lost_their_chance() -> Result<(), String> {
     assert!(wait(&mut e, 5, |_| calls.load(SeqCst) > 1), "asked again on each tick");
     Ok(())
 }
+
+// #1017: Desktop audio input selection in Settings -> Audio (`Off` + OS input devices) exposing a live
+// `Audio in` port on the Routing screen without restarting the engine.
+#[test]
+fn desktop_audio_input_toggles_capture_graph_port_and_persists() -> Result<(), String> {
+    let home = Home::new();
+    let mic = |name: &str, channels: u32| device(name, &[48000.0], &[128], channels);
+    let backend = NullBackend::new(vec![fake("Studio")], vec![mic("Mic", 2), mic("MonoMic", 1)], false);
+    let mut e = engine(config(&[]), Some(&backend))?;
+
+    // First launch on desktop (!fixed, no --audio-inputs): OS inputs are listed, input is Off, no capture stream opened.
+    let d = devices(&mut e);
+    assert!(!d.fixed);
+    assert_eq!(d.inputs.iter().map(|i| i.name.as_str()).collect::<Vec<_>>(), vec!["Mic", "MonoMic"]);
+    assert_eq!(d.input, "");
+    assert_eq!(playing(&backend).info().input_channels, 0, "no capture stream opened while Off");
+    let graph = request(&mut e, "graph.get", "{}");
+    assert!(graph.contains(r#""audioInputs":[]"#), "no hardware input port while Off: {graph}");
+
+    // Register a virtual App audio port so we prove toggling hardware input preserves App audio ports.
+    let app_port = e.with_session(|s| s.register_app_audio("Groovebox Audio", 2, 1024))?;
+    assert!(request(&mut e, "graph.get", "{}").contains("Groovebox Audio"));
+
+    // Subscribe to graph.changed so we verify live Routing updates.
+    let mut sub = JsonRpc::new();
+    let sub_reply = e.with_session(|s| sub.dispatch(s, br#"{"jsonrpc":"2.0","id":1,"method":"subscribe","params":{"topics":["graph.changed"]}}"#)).unwrap_or_default();
+    assert!(!sub_reply.contains("\"error\""), "{sub_reply}");
+
+    // Enable stereo OS input "Mic".
+    let d = set(&mut e, AudioSetting { input: Some("Mic".into()), ..AudioSetting::default() })?;
+    assert_eq!(d.input, "Mic");
+    assert_eq!(playing(&backend).info().input_channels, 2, "stereo capture stream opened");
+    let saved = std::fs::read_to_string(home.choice()).map_err(|err| err.to_string())?;
+    assert!(saved.contains(r#""input":"Mic""#), "persisted in audio.json: {saved}");
+    let graph = request(&mut e, "graph.get", "{}");
+    assert!(graph.contains(r#""id":0,"name":"Device inputs","channels":2"#), "port 0 exposed in graph.get: {graph}");
+    assert!(graph.contains("Groovebox Audio"), "app audio port preserved: {graph}");
+    let notices = e.with_session(|s| sub.notifications(s, 1000));
+    assert!(notices.iter().any(|n| n.contains(r#""method":"graph.changed""#)), "graph.changed emitted on enable: {notices:?}");
+
+    // Switch to mono 1-channel input "MonoMic": adapts to 1 channel without failing.
+    let d = set(&mut e, AudioSetting { input: Some("MonoMic".into()), ..AudioSetting::default() })?;
+    assert_eq!(d.input, "MonoMic");
+    assert_eq!(playing(&backend).info().input_channels, 1, "mono capture stream opened");
+    let graph = request(&mut e, "graph.get", "{}");
+    assert!(graph.contains(r#""id":0,"name":"Device inputs","channels":1"#), "port 0 resized to 1 channel: {graph}");
+
+    // Switch back to "Mic" then restart engine to verify audio.json restores capture automatically.
+    let d = set(&mut e, AudioSetting { input: Some("Mic".into()), ..AudioSetting::default() })?;
+    assert_eq!(d.input, "Mic");
+    drop(e);
+
+    let mut restarted = engine(config(&[]), Some(&backend))?;
+    let d = devices(&mut restarted);
+    assert_eq!(d.input, "Mic", "saved input restored on startup");
+    assert_eq!(playing(&backend).info().input_channels, 2, "capture stream reopened on startup");
+    let graph = request(&mut restarted, "graph.get", "{}");
+    assert!(graph.contains(r#""id":0"#) && graph.contains(r#""channels":2"#), "port 0 present on startup: {graph}");
+
+    // Register an App audio port again, then turn desktop input Off (`input: ""`).
+    let _app2 = restarted.with_session(|s| s.register_app_audio("Synth App", 2, 1024))?;
+    let mut sub2 = JsonRpc::new();
+    let _ = restarted.with_session(|s| sub2.dispatch(s, br#"{"jsonrpc":"2.0","id":1,"method":"subscribe","params":{"topics":["graph.changed"]}}"#));
+    let d = set(&mut restarted, AudioSetting { input: Some(String::new()), ..AudioSetting::default() })?;
+    assert_eq!(d.input, "");
+    assert_eq!(d.inputs.len(), 2, "OS input devices stay listed so user can re-enable");
+    assert_eq!(playing(&backend).info().input_channels, 0, "capture stream closed when Off");
+    let saved = std::fs::read_to_string(home.choice()).map_err(|err| err.to_string())?;
+    assert!(!saved.contains(r#""input""#), "cleared input from audio.json: {saved}");
+    let graph = request(&mut restarted, "graph.get", "{}");
+    let inputs_section = graph.split(r#""audioOutputs""#).next().unwrap_or("");
+    assert!(!inputs_section.contains(r#""id":0"#), "hardware port 0 removed: {graph}");
+    assert!(graph.contains("Synth App"), "app audio port kept intact: {graph}");
+    let notices = restarted.with_session(|s| sub2.notifications(s, 1000));
+    assert!(notices.iter().any(|n| n.contains(r#""method":"graph.changed""#)), "graph.changed emitted on disable: {notices:?}");
+
+    // Explicit `--audio-inputs 0,1` on desktop: can be turned Off and re-enabled without locking out inputs.
+    drop(restarted);
+    let _ = std::fs::remove_file(home.choice());
+    let mut cli_in = engine(config(&[("--audio-inputs", "0,1")]), Some(&backend))?;
+    assert_eq!(devices(&mut cli_in).input, "Mic");
+    let d = set(&mut cli_in, AudioSetting { input: Some(String::new()), ..AudioSetting::default() })?;
+    assert_eq!(d.input, "");
+    assert_eq!(d.inputs.len(), 2, "turning Off after --audio-inputs 0,1 keeps OS inputs listed");
+    assert_eq!(playing(&backend).info().input_channels, 0);
+    let d = set(&mut cli_in, AudioSetting { input: Some("Mic".into()), ..AudioSetting::default() })?;
+    assert_eq!(d.input, "Mic");
+    assert_eq!(playing(&backend).info().input_channels, 2, "re-enabled after Off");
+
+    // Explicit `--audio-inputs none` disables dynamic input even when OS input devices exist.
+    drop(cli_in);
+    std::fs::write(home.choice(), r#"{"format":"oscairn.audio","version":1,"input":"Mic"}"#).map_err(|err| err.to_string())?;
+    let mut disabled = engine(config(&[("--audio-inputs", "none")]), Some(&backend))?;
+    let d = devices(&mut disabled);
+    assert!(d.inputs.is_empty(), "--audio-inputs none lists no inputs");
+    assert_eq!(d.input, "");
+    assert_eq!(playing(&backend).info().input_channels, 0);
+    assert!(set(&mut disabled, AudioSetting { input: Some("Mic".into()), ..AudioSetting::default() }).is_err());
+    let _ = app_port;
+    Ok(())
+}

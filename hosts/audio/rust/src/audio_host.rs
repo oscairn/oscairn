@@ -86,10 +86,10 @@ impl AudioEngine {
             ChannelMapError::ZeroMaxFrames | ChannelMapError::TooLarge => "Invalid audio channel map",
         })?;
         readers::check(&config)?;
-        let layout = map.layout();
         let player = Arc::new(Player::new(map));
         let midi_ports = !config.null_device;
         let mut devices = Devices::open(config.clone(), backend, player.clone())?;
+        let layout = devices.layout();
 
         let mut session = make(devices.rate(), MAX_FRAMES, &layout)?;
         let audio = session.take_audio().ok_or("the Session has no audio half")?;

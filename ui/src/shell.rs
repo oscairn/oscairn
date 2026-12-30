@@ -4109,9 +4109,9 @@ impl App {
         self.scan_started = true;
         let post = poster();
         let id = me();
-        let (dir, helper) = (crate::scan::plugin_dir(PLUGIN_DIR.with(|d| d.borrow().clone()).as_deref()), crate::scan::scanner());
+        let (dirs, helper) = (crate::scan::plugin_dirs(PLUGIN_DIR.with(|d| d.borrow().clone()).as_deref()), crate::scan::scanner());
         std::thread::spawn(move || {
-            let found = crate::scan::scan(&dir, &helper, crate::scan::TIMEOUT);
+            let found = crate::scan::scan_dirs(&dirs, &helper, crate::scan::TIMEOUT);
             post(Box::new(move || with_app(id, |a| { a.on_routing(|r| r.plugins(found.clone())); a.on_chain(|c| c.plugins(found)) })));
         });
     }

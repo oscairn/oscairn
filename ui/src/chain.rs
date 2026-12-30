@@ -595,7 +595,7 @@ impl Screen {
     /// choice: `graph.add`, `parts.insert`, `graph.commit`.
     pub fn insert(&mut self, id: u32, node: u64, after: bool, plugin: &Plugin) {
         self.id = id as u64;
-        let (place, index) = self.place_of(node).map_or((Place::Part, self.entries().len()), |(p, i)| (p, i + usize::from(after)));
+        let (place, index) = self.place_of(node).map_or((Place::Part, if after { self.entries().len() } else { 0 }), |(p, i)| (p, i + usize::from(after)));
         let name = self.unique_name(&plugin.name);
         self.say("");
         self.placing = place;

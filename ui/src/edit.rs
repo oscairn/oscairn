@@ -457,6 +457,12 @@ impl Column {
         let midi = |p: &crate::scan::Plugin| p.features.iter().any(|f| f == "note-effect");
         let name = |n: u64| self.tiles.iter().find(|t| t.node == n && n != 0).map(|t| t.name.clone());
         let mut items = Vec::new();
+        let parts = graph["parts"].as_array().map(Vec::as_slice).unwrap_or_default();
+        let me = parts.iter().find(|p| p["id"].as_u64() == Some(self.part as u64));
+        // A new/empty notes Part with no instrument yet needs an Instrument choice at the top of "+ Add" (#1008).
+        if me.is_some_and(|p| p["input"]["kind"] == "notes") && !self.tiles.iter().any(|t| t.kind == Kind::Instrument) {
+            items.push(Item::sub("Instrument", sub(&|p| p.is_instrument(), &|plugin| Add::Plugin { node: 0, after: false, plugin }, &mut adds)));
+        }
         let effect = match name(self.last) {
             Some(n) => format!("Effect after {n}"),
             None => "Effect at the end".into(),
@@ -466,8 +472,6 @@ impl Column {
         if let Some(i) = self.tiles.iter().find(|t| t.kind == Kind::Instrument) {
             items.push(Item::sub(format!("MIDI effect before {}", i.name), sub(&midi, &|plugin| Add::Plugin { node: i.node, after: false, plugin }, &mut adds)));
         }
-        let parts = graph["parts"].as_array().map(Vec::as_slice).unwrap_or_default();
-        let me = parts.iter().find(|p| p["id"].as_u64() == Some(self.part as u64));
         // Zones: the part has some, or its instrument is in its own chain with no split before it, so the chain can be zone 1.
         let zoned = |p: &Value| zone_split(graph, p).map_or_else(|| p["chain"].as_array().is_some_and(|c| instrument_name(graph, &c.iter().map_while(Value::as_u64).collect::<Vec<_>>()).is_some()), |s| s["lanes"].as_array().is_some_and(|l| l.len() < 16));
         if let Some(p) = me.filter(|p| p["input"]["kind"] == "notes" && zoned(p)) {
@@ -812,5 +816,23 @@ mod tests {
         });
         c.open(1, &lane, Some(12));
         assert_eq!(c.move_params(true), Some(json!({"part": 1, "from": 0, "to": 1, "split": 5, "lane": 0})), "inside its lane");
+    }
+
+    #[test]
+    fn empty_notes_part_offers_instrument_first_in_add_menu() {
+        let g = json!({
+            "parts": [{"id": 1, "name": "Part 2", "input": {"kind": "notes"}, "chain": []}],
+            "nodes": [],
+        });
+        let mut c = Column::default();
+        c.open(1, &g, None);
+        let plugins = vec![
+            crate::scan::Plugin { path: "/p/va.clap".into(), id: "org.oscairn.va".into(), name: "VA".into(), vendor: "Oscairn".into(), features: vec!["instrument".into()] },
+            crate::scan::Plugin { path: "/p/fx.clap".into(), id: "org.oscairn.fx".into(), name: "Delay".into(), vendor: "Oscairn".into(), features: vec!["audio-effect".into()] },
+        ];
+        let (items, adds) = c.add_menu(&g, (&plugins, false), &[]);
+        assert_eq!(items[0].label, "Instrument", "empty notes part offers Instrument first (#1008)");
+        assert_eq!(items[1].label, "Effect at the end");
+        assert!(matches!(&adds[0], Add::Plugin { node: 0, after: false, plugin } if plugin.id == "org.oscairn.va"));
     }
 }

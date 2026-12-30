@@ -181,6 +181,7 @@ impl Reader<'_> {
 }
 
 /// The helper's output read as `decodeScan` does, every count and length bounded; None for anything it would refuse.
+#[cfg(test)]
 pub fn decode(bytes: &[u8]) -> Option<Vec<Plugin>> {
     decode_versions(bytes).map(|found| found.into_iter().map(|(p, _)| p).collect())
 }
@@ -230,7 +231,96 @@ pub fn decode_versions(bytes: &[u8]) -> Option<Vec<(Plugin, String)>> {
     (r.at == bytes.len()).then_some(plugins)
 }
 
+/// All plugin folders to scan for "+ Add" and Routing (#1008): when `--plugins` is given, only that folder;
+/// otherwise bundled plugins beside the program, installed package plugins under `<data_home>/packages`, and
+/// standard desktop CLAP folders.
+pub fn plugin_dirs(given: Option<&str>) -> Vec<PathBuf> {
+    if let Some(d) = given.filter(|d| !d.is_empty()) {
+        return vec![d.into()];
+    }
+    let mut dirs = vec![plugin_dir(None)];
+    if let Some(data) = crate::settings::data_dir() {
+        let packages = data.join("packages");
+        if packages.is_dir() {
+            dirs.push(packages);
+        }
+    }
+    #[cfg(target_os = "macos")]
+    {
+        if let Some(home) = std::env::var_os("HOME") {
+            let user_clap = PathBuf::from(home).join("Library/Audio/Plug-Ins/CLAP");
+            if user_clap.is_dir() {
+                dirs.push(user_clap);
+            }
+        }
+        let sys_clap = PathBuf::from("/Library/Audio/Plug-Ins/CLAP");
+        if sys_clap.is_dir() {
+            dirs.push(sys_clap);
+        }
+    }
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        if let Some(home) = std::env::var_os("HOME") {
+            let user_clap = PathBuf::from(home).join(".clap");
+            if user_clap.is_dir() {
+                dirs.push(user_clap);
+            }
+        }
+        let sys_clap = PathBuf::from("/usr/lib/clap");
+        if sys_clap.is_dir() {
+            dirs.push(sys_clap);
+        }
+    }
+    #[cfg(windows)]
+    {
+        if let Some(common) = std::env::var_os("COMMONPROGRAMFILES") {
+            let sys_clap = PathBuf::from(common).join("CLAP");
+            if sys_clap.is_dir() {
+                dirs.push(sys_clap);
+            }
+        }
+    }
+    dirs
+}
+
+/// Compare two version strings numerically by dot-separated parts so `0.15.3 > 0.15.2` and `0.10.0 > 0.9.0`.
+fn newer_version(candidate: &str, current: &str) -> bool {
+    let parse = |s: &str| -> Vec<u64> { s.split(['.', '-', '+']).take_while(|p| !p.is_empty()).map_while(|p| p.parse::<u64>().ok()).collect() };
+    let (a, b) = (parse(candidate), parse(current));
+    if !a.is_empty() && !b.is_empty() {
+        return a > b;
+    }
+    candidate > current
+}
+
+/// Every plugin across `folders` the helper describes, deduplicated by plugin ID keeping the newest version (#1008).
+pub fn scan_dirs(folders: &[PathBuf], helper: &Path, timeout: Duration) -> Vec<Plugin> {
+    let mut by_id: std::collections::BTreeMap<String, (Plugin, String)> = std::collections::BTreeMap::new();
+    let mut seen_paths = BTreeSet::new();
+    for folder in folders {
+        for extension in [".clap", ".lv2"] {
+            for binary in find_binaries(folder, extension) {
+                if !seen_paths.insert(binary.clone()) {
+                    continue;
+                }
+                if let Some(found) = run_helper(helper, &binary, timeout).ok().and_then(|b| decode_versions(&b)) {
+                    for (plugin, version) in found {
+                        match by_id.get(&plugin.id) {
+                            Some((_, cur)) if !newer_version(&version, cur) => {}
+                            _ => {
+                                by_id.insert(plugin.id.clone(), (plugin, version));
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    by_id.into_values().map(|(p, _)| p).collect()
+}
+
 /// Every plugin under `folder` the helper describes, CLAP files then LV2 bundles; blocks, so off the UI thread.
+#[cfg(test)]
 pub fn scan(folder: &Path, helper: &Path, timeout: Duration) -> Vec<Plugin> {
     let mut plugins = Vec::new();
     for extension in [".clap", ".lv2"] {
@@ -488,5 +578,14 @@ pub mod tests {
         assert!(start.elapsed() < Duration::from_secs(3), "killed at the timeout");
         assert!(scan(&dir.join("plugins"), Path::new("/no/such/helper"), TIMEOUT).is_empty());
         assert!(scan(&dir.join("none"), &helper, TIMEOUT).is_empty());
+    }
+
+    #[test]
+    fn newer_version_orders_numerically_and_plugin_dirs_respects_override() {
+        assert!(newer_version("0.15.3", "0.15.2"));
+        assert!(newer_version("0.10.0", "0.9.9"));
+        assert!(!newer_version("0.15.2", "0.15.3"));
+        assert!(!newer_version("0.15.2", "0.15.2"));
+        assert_eq!(plugin_dirs(Some("/custom/plugins")), vec![PathBuf::from("/custom/plugins")]);
     }
 }

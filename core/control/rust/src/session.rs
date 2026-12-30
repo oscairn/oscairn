@@ -1479,6 +1479,12 @@ impl Session {
         Ok(self.next_wire - 1)
     }
 
+    #[cfg(test)]
+    pub(crate) fn add_stand_in(&mut self, plugin: oscairn_clap_host::StandInPlugin) -> Result<u32, String> {
+        let host = Arc::new(graph::Host::direct(oscairn_clap_host::Instance::stand_in(plugin)));
+        self.graph.add_host(host)
+    }
+
     /// Session::disconnectWire: one user or part wire by its ID.
     pub fn disconnect_wire(&mut self, id: u32) -> Result<(), String> {
         if !self.wires.iter().any(|w| w.id == id) {
@@ -1486,6 +1492,128 @@ impl Session {
         }
         self.edit_wires(|s| {
             s.wires.retain(|w| w.id != id);
+            Ok(())
+        })
+    }
+
+    /// Atomically splice `node` into user wire `id`, replacing it with `from -> node` and `node -> to`.
+    /// Uses `main_port()` for `node`'s input/output ports (handles non-zero CLAP port IDs such as JUCE plugins)
+    /// and preserves mix/enable/mute/solo/zones/channels cleanly; rolls back completely on any error.
+    pub fn splice_wire(&mut self, id: u32, node: u32) -> Result<(u32, u32), String> {
+        let Some(orig) = self.wires.iter().find(|w| w.id == id).cloned() else {
+            return Err("unknown wire".into());
+        };
+        if orig.owner != WireOwner::User {
+            return Err("only user wires can be spliced".into());
+        }
+        if !self.graph.contains(node) {
+            return Err("unknown node".into());
+        }
+        if node == orig.from || node == orig.to {
+            return Err("cannot splice a node into its own wire".into());
+        }
+        let next_wire = self.next_wire.checked_add(2).ok_or("too many wires")?;
+        let (first_id, second_id) = (self.next_wire, self.next_wire + 1);
+        let (first, second) = match orig.kind {
+            WireKind::Notes => {
+                if !takes_notes(&self.graph, node) {
+                    return Err("the destination has no note inputs".into());
+                }
+                if !sends_notes(&self.graph, node) {
+                    return Err("the source has no note outputs".into());
+                }
+                let first = Wire {
+                    id: first_id,
+                    owner: WireOwner::User,
+                    part: 0,
+                    kind: WireKind::Notes,
+                    from: orig.from,
+                    to: node,
+                    zones: orig.zones.clone(),
+                    enabled: orig.enabled,
+                    ..Wire::default()
+                };
+                let second = Wire {
+                    id: second_id,
+                    owner: WireOwner::User,
+                    part: 0,
+                    kind: WireKind::Notes,
+                    from: node,
+                    to: orig.to,
+                    enabled: true,
+                    ..Wire::default()
+                };
+                (first, second)
+            }
+            WireKind::Audio => {
+                let main_in = main_port(&self.graph, node, true)?;
+                let main_out = main_port(&self.graph, node, false)?;
+                let first = Wire {
+                    id: first_id,
+                    owner: WireOwner::User,
+                    part: 0,
+                    kind: WireKind::Audio,
+                    from: orig.from,
+                    from_port: orig.from_port,
+                    to: node,
+                    to_port: main_in,
+                    channels: orig.channels.clone(),
+                    enabled: true,
+                    ..Wire::default()
+                };
+                let second = Wire {
+                    id: second_id,
+                    owner: WireOwner::User,
+                    part: 0,
+                    kind: WireKind::Audio,
+                    from: node,
+                    from_port: main_out,
+                    to: orig.to,
+                    to_port: orig.to_port,
+                    level: orig.level,
+                    pan: orig.pan,
+                    mute: orig.mute,
+                    solo: orig.solo,
+                    enabled: orig.enabled,
+                    ..Wire::default()
+                };
+                if pairs(&self.graph, &first, 1.0).is_none() || pairs(&self.graph, &second, 1.0).is_none() {
+                    return Err("these ports' channels do not fit".into());
+                }
+                (first, second)
+            }
+        };
+        self.edit_wires(|s| {
+            s.wires.retain(|w| w.id != id);
+            s.wires.push(first);
+            s.wires.push(second);
+            Ok(())
+        })?;
+        self.next_wire = next_wire;
+        Ok((first_id, second_id))
+    }
+
+    /// Update an audio user wire's channel mapping in place, preserving its ID, mix, pan, mute, solo and enabled.
+    /// Rejects invalid or incompatible mappings without deleting or modifying the wire.
+    pub fn set_wire_channels(&mut self, id: u32, channels: Vec<(u32, u32)>) -> Result<(), String> {
+        if channels.len() > graph::MAX_AUDIO_CHANNELS as usize {
+            return Err("too many channel pairs".into());
+        }
+        let Some(orig) = self.wires.iter().find(|w| w.id == id && w.kind == WireKind::Audio) else {
+            return Err("unknown audio wire".into());
+        };
+        if orig.owner != WireOwner::User {
+            return Err("only user wires can set channels".into());
+        }
+        let mut candidate = orig.clone();
+        candidate.channels = channels;
+        if pairs(&self.graph, &candidate, 1.0).is_none() {
+            return Err("these ports' channels do not fit".into());
+        }
+        let next = candidate.channels;
+        self.edit_wires(|s| {
+            let w = s.wires.iter_mut().find(|w| w.id == id && w.kind == WireKind::Audio).ok_or("unknown audio wire")?;
+            w.channels = next;
             Ok(())
         })
     }

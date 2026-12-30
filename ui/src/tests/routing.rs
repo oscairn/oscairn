@@ -170,24 +170,24 @@ fn choosing_a_plugin_or_a_part_shows_its_panel_and_dims_the_rest() {
     assert!(get("Master FX").chosen && get("Master FX").bright);
     assert!(get("Keys").bright && get("Bass").bright && get("Main out").bright && get("Line in").bright, "what its wires reach");
     assert!(!get("Reverb").bright && !get("LFO").bright, "what they do not");
-    assert_eq!(panel(&ui), [("Master FX".to_string(), vec!["Connect".into(), "Turn off".into(), "Remove".into()])], "slim single-row action bar without incoming wire rows");
+    assert_eq!(panel(&ui), [("Master FX".to_string(), vec!["Connect".into(), "Wires...".into(), "Turn off".into(), "Remove".into()])], "slim single-row action bar without incoming wire rows");
     // The wires that do not touch it are faint.
     let faint = state.get_wires().iter().filter(|w| w.alpha < 0.2).count();
     assert!(faint >= 2 && faint < state.get_wires().row_count());
     r.tap(1, at(&ui, "Master FX"));
     assert!(!get("Master FX").chosen && get("Reverb").bright, "a second tap lets go");
-    // A part: Open part, Expand, Connect; the rest of the parts' wires faint.
+    // A part: Open part, Expand, Connect, Wires...; the rest of the parts' wires faint.
     r.tap(1, at(&ui, "Keys"));
     assert!(get("Keys").chosen);
-    assert_eq!(panel(&ui), [("Keys".to_string(), vec!["Open part".to_string(), "Expand".to_string(), "Connect".to_string()])]);
+    assert_eq!(panel(&ui), [("Keys".to_string(), vec!["Open part".to_string(), "Expand".to_string(), "Connect".to_string(), "Wires...".to_string()])]);
     assert_eq!(press_cell(&mut r, &ui, "Keys", "Open part"), Outcome::OpenPart(10));
-    // The ends: Keys & MIDI and Line in have Connect; Main out has Connect too.
+    // The ends: Keys & MIDI and Line in have Connect and Wires...; Main out has Connect and Wires... too.
     r.tap(1, at(&ui, "Keys & MIDI"));
-    assert_eq!(panel(&ui)[0].1, ["Connect"]);
+    assert_eq!(panel(&ui)[0].1, ["Connect", "Wires..."]);
     r.tap(1, at(&ui, "Line in"));
-    assert_eq!(panel(&ui)[0].1, ["Connect"]);
+    assert_eq!(panel(&ui)[0].1, ["Connect", "Wires..."]);
     r.tap(1, at(&ui, "Main out"));
-    assert_eq!(panel(&ui), [("Main out".to_string(), vec!["Connect".into()])]);
+    assert_eq!(panel(&ui), [("Main out".to_string(), vec!["Connect".into(), "Wires...".into()])]);
 }
 
 // The cursor goes over the boxes with the left knob and the dial, to the panel's cells with the right knob, and the
@@ -405,8 +405,8 @@ fn the_connect_menus_list_what_takes_the_kind_and_connect() {
     let _ = std::mem::take(&mut r.out);
     r.tap_port(reverb_in as i32);
     let sent = std::mem::take(&mut r.out);
-    assert_eq!(sent.iter().map(|o| o.1).collect::<Vec<_>>(), ["graph.connect", "graph.commit"]);
-    assert_eq!(sent[0].2, json!({"kind": "audio", "from": 8, "to": 4}));
+    assert_eq!(sent.iter().map(|o| o.1).collect::<Vec<_>>(), ["wires.connect", "graph.commit"]);
+    assert_eq!(sent[0].2, json!({"kind": "audio", "from": 8, "to": 4, "fromPort": 0, "toPort": 0}));
     // Notes tap-to-wire: remove existing Keys -> Bass note wires first so Bass is not already connected,
     // then tap Keys & MIDI output port -> Bass collapsed part entry Notes port -> connects!
     let mut g_no_bass_notes = graph();
@@ -484,7 +484,7 @@ fn a_plugin_is_turned_off_removed_or_opened_in_its_part() {
     let mut g = graph();
     g["nodes"][4]["enabled"] = json!(false);
     r.graph(&g);
-    assert_eq!(panel(&ui)[0].1, ["Connect", "Turn on", "Remove"]);
+    assert_eq!(panel(&ui)[0].1, ["Connect", "Wires...", "Turn on", "Remove"]);
     assert!(s.ui.global::<RoutingState>().get_boxes().iter().find(|b| b.name == "Master FX").unwrap().off);
     press_cell(&mut r, &ui, "Master FX", "Turn on");
     assert_eq!(edits(&mut r), [("graph.enable", json!({"node": 8, "enabled": true}))]);
@@ -499,7 +499,7 @@ fn a_plugin_is_turned_off_removed_or_opened_in_its_part() {
     r.tap_tool(1);
     r.graph(&g);
     r.tap(1, at(&ui, "Chorus"));
-    assert_eq!(panel(&ui)[0], ("Chorus  ·  Keys".to_string(), vec!["Edit".to_string(), "Connect".into(), "Turn off".into(), "Part settings".into()]));
+    assert_eq!(panel(&ui)[0], ("Chorus  ·  Keys".to_string(), vec!["Edit".to_string(), "Connect".into(), "Wires...".into(), "Turn off".into(), "Part settings".into()]));
     assert_eq!(press_cell(&mut r, &ui, "Chorus  ·  Keys", "Edit"), Outcome::EditNode(10, 2));
     assert_eq!(press_cell(&mut r, &ui, "Chorus  ·  Keys", "Part settings"), Outcome::OpenPart(10));
     r.tap_tool(1); // as it was
@@ -636,7 +636,7 @@ fn parts_collapse_and_expand_and_the_choice_is_kept() {
     r.tap(1, at(&ui, "Keys"));
     press_cell(&mut r, &ui, "Keys", "Expand");
     assert_eq!(state.get_frames().row_count(), 1);
-    assert_eq!(panel(&ui)[0].1, ["Open part", "Collapse"]);
+    assert_eq!(panel(&ui)[0].1, ["Open part", "Collapse", "Wires..."]);
     press_cell(&mut r, &ui, "Keys", "Collapse");
     assert_eq!(state.get_frames().row_count(), 0);
     // A frame chosen by its head shows the part, and again lets go of it.
@@ -1000,7 +1000,7 @@ fn routing_opens_from_the_parts_list_and_its_actions_reach_the_engine() {
     ui.global::<RoutingState>().invoke_panel_press(0, 0);
     assert!(ui.global::<RoutingState>().get_ports().iter().any(|p| p.target), "Connect enters wiring-target mode");
     crate::shell::act(Action::Confirm(None));
-    let r = want(&mut f, "graph.connect", &none, &shared);
+    let r = want(&mut f, "wires.connect", &none, &shared);
     assert_eq!(r["params"]["kind"], json!("audio"));
     assert_eq!(r["params"]["from"], json!(8));
     let r = want(&mut f, "graph.commit", &none, &shared);
@@ -1026,7 +1026,7 @@ fn routing_opens_from_the_parts_list_and_its_actions_reach_the_engine() {
     assert_eq!(panel(&ui)[0].0, "Master FX");
     // Open part: a part's box chosen, Open part, its PART page; Cancel there goes back here.
     ui.global::<RoutingState>().invoke_tapped(1, at(&ui, "Keys"));
-    assert_eq!(panel(&ui)[0].1, ["Open part", "Expand", "Connect"]);
+    assert_eq!(panel(&ui)[0].1, ["Open part", "Expand", "Connect", "Wires..."]);
     ui.global::<RoutingState>().invoke_panel_press(0, 0);
     assert_eq!((ui.get_screen(), title(&ui)), (7, "Part 1 · Keys".to_string()));
     crate::shell::act(Action::Cancel(None)); // to Part Edit's chain column (#531)
@@ -1194,7 +1194,7 @@ fn the_keys_open_the_keyboard_and_a_plugins_own_view_opens_on_a_computer() {
     r.offer_keyboard(true);
     r.offer_windows(true);
     r.tap(1, at(&ui, "Keys & MIDI"));
-    assert_eq!(panel(&ui)[0].1, ["Connect", "Keyboard"]);
+    assert_eq!(panel(&ui)[0].1, ["Connect", "Wires...", "Keyboard"]);
     assert_eq!(press_cell(&mut r, &ui, "Keys & MIDI", "Keyboard"), Outcome::Keys(String::new()));
     r.tap(1, at(&ui, "Master FX"));
     assert!(std::mem::take(&mut r.out).iter().any(|o| o.0 == Request::Window(8)), "window.info is asked of the plugin chosen");
@@ -1810,7 +1810,7 @@ fn drag_to_wire_draws_rubber_band_highlights_targets_and_connects() {
     assert!(state.get_ports().row_data(reverb_in).unwrap().hovered, "target port snaps/hovers");
     r.port_up(line_in_out as i32, p_dst.x, p_dst.y);
     assert!(!state.get_dragging_wire());
-    assert_eq!(edits(&mut r), [("graph.connect", json!({"kind": "audio", "from": INPUT, "to": 4}))]);
+    assert_eq!(edits(&mut r), [("wires.connect", json!({"kind": "audio", "from": INPUT, "to": 4, "fromPort": 0, "toPort": 0}))]);
 }
 
 // #1012: + Insert Plugin on a selected wire opens the #1010 universal plugin picker and splices the chosen
@@ -1835,14 +1835,15 @@ fn insert_plugin_on_wire_opens_universal_picker_and_splices() {
     assert!(!r.reply(Request::SpliceAdd, Ok(json!({"node": 42}))));
     let splice_sent = std::mem::take(&mut r.out);
     assert_eq!(
-        splice_sent.iter().map(|o| (o.1, o.2.clone())).collect::<Vec<_>>(),
-        [
-            ("wires.disconnect", json!({"wire": 9})),
-            ("graph.connect", json!({"kind": "audio", "from": INPUT, "to": 42})),
-            ("graph.connect", json!({"kind": "audio", "from": 42, "to": 8})),
-            ("graph.commit", json!({})),
-        ],
-        "spliced Delay cleanly into wire 9"
+        splice_sent.iter().map(|o| (o.0.clone(), o.1, o.2.clone())).collect::<Vec<_>>(),
+        [(Request::SpliceWire(42), "wires.splice", json!({"wire": 9, "node": 42}))],
+        "splices Delay atomically via wires.splice"
+    );
+    assert!(!r.reply(Request::SpliceWire(42), Ok(json!({"wires": [100, 101]}))));
+    assert_eq!(
+        std::mem::take(&mut r.out).iter().map(|o| (o.1, o.2.clone())).collect::<Vec<_>>(),
+        [("graph.commit", json!({}))],
+        "commits after wires.splice succeeds"
     );
 }
 
@@ -1923,4 +1924,120 @@ fn multi_port_box_grows_height_and_labels_only_multi_ports() {
     // Normal single-port boxes (e.g. Keys & MIDI) stay unlabeled.
     let keys_out = state.get_ports().row_data(r.port_index(INPUT, false, true).unwrap()).unwrap();
     assert_eq!(keys_out.label.as_str(), "", "single-port box stays unlabeled");
+}
+
+// #1012 pass 3 (Candidate 2): hardware-only dial flow reaches every wire action via "Wires..." menu
+// without touch, and Connect opens a port-choice menu when a box exposes multiple output ports.
+#[test]
+fn non_touch_dial_selects_wire_via_wires_menu_and_connects_secondary_output_port() {
+    let mut g = graph();
+    // Give Master FX (id 8) two stereo audio outputs (Main port 0, Aux port 1) so Connect must offer a port menu.
+    let mfx = g["nodes"].as_array_mut().unwrap().iter_mut().find(|n| n["id"] == 8).unwrap();
+    mfx["audioOutputs"] = json!([
+        {"id": 0, "name": "Main", "channels": 2},
+        {"id": 1, "name": "Aux", "channels": 2}
+    ]);
+    let mut s = Screen::sized(1280, 720);
+    let mut r = routing_screen(&mut s, &g);
+    let ui = s.ui.clone_strong();
+
+    // 1. Hardware-only flow: select Master FX, press "Wires...", choose wire 9 from the menu.
+    r.tap(1, at(&ui, "Master FX"));
+    assert_eq!(press_cell(&mut r, &ui, "Master FX", "Wires..."), Outcome::Stay);
+    let mut m = menu_of(&mut r, &s);
+    let labels: Vec<String> = m.labels().into_iter().map(|l| l.0).collect();
+    assert!(labels.iter().any(|l| l == "Line in → Master FX (Audio)"), "touching wire listed: {labels:?}");
+    choose(&mut m, &mut r, &["Line in → Master FX (Audio)"]);
+    // Choosing the wire switches the context bar to wire 9 AND places the dial cursor on the wire's context bar.
+    assert_eq!(panel(&ui)[0].0, "Line in → Master FX");
+    assert_eq!(panel(&ui)[0].1, ["", "Ch 1–2", "On", "M", "S", "+ Insert Plugin", "Disconnect"]);
+    assert_eq!(walk_cursor(&ui), Some(RoutingStop::Panel(0, 0)), "cursor moved directly onto wire context bar");
+    // Step right across the wire context bar to M (cell 3) and confirm via encoder without any touch.
+    for _ in 0..3 {
+        r.act(Action::Move { pane: Some(1), by: 1 });
+    }
+    let _ = std::mem::take(&mut r.out);
+    r.act(Action::Confirm(None));
+    assert_eq!(edits(&mut r), [("wires.mix", json!({"wire": 9, "level": 1.0, "pan": 0.0, "mute": true, "solo": false}))]);
+
+    // 2. Multi-output Connect menu: select Master FX again, press Connect -> opens port-choice menu.
+    r.tap(1, at(&ui, "Master FX"));
+    assert_eq!(press_cell(&mut r, &ui, "Master FX", "Connect"), Outcome::Stay);
+    let mut pm = menu_of(&mut r, &s);
+    let port_labels: Vec<String> = pm.labels().into_iter().map(|l| l.0).collect();
+    assert_eq!(port_labels, ["Main (Stereo)", "Aux (Stereo)"], "both output ports offered");
+    choose(&mut pm, &mut r, &["Aux (Stereo)"]);
+    // Choosing Aux enters wiring-target mode; confirming connects using fromPort = 1 via wires.connect!
+    let _ = std::mem::take(&mut r.out);
+    r.act(Action::Confirm(None));
+    let sent = edits(&mut r);
+    assert_eq!(sent.len(), 1);
+    assert_eq!(sent[0].0, "wires.connect");
+    assert_eq!(sent[0].1["from"], json!(8));
+    assert_eq!(sent[0].1["fromPort"], json!(1), "secondary output port ID preserved");
+}
+
+// #1012 pass 3 (Candidate 3A/3B): when wires.splice returns an engine refusal, Routing removes the newly
+// added plugin and commits so no orphan node is left behind.
+#[test]
+fn splice_refusal_removes_newly_added_plugin_and_leaves_graph_untouched() {
+    let mut s = Screen::sized(1280, 720);
+    let mut r = routing_screen(&mut s, &graph());
+    let delay = Plugin { path: "/p/Delay.clap".into(), id: "fx.delay".into(), name: "Delay".into(), vendor: "Oscairn".into(), features: vec!["audio-effect".into()] };
+    r.insert_plugin_on_wire(9, &delay);
+    let _ = std::mem::take(&mut r.out);
+    assert!(!r.reply(Request::SpliceAdd, Ok(json!({"node": 55}))));
+    let sent = std::mem::take(&mut r.out);
+    assert_eq!(sent, vec![(Request::SpliceWire(55), "wires.splice", json!({"wire": 9, "node": 55}))]);
+    // Engine refuses wires.splice -> UI removes node 55 and commits.
+    let refused = r.reply(Request::SpliceWire(55), Err(crate::client::Error { code: -32003, message: "no main audio port".into(), data: Default::default() }));
+    assert!(refused);
+    assert_eq!(
+        std::mem::take(&mut r.out).iter().map(|o| (o.1, o.2.clone())).collect::<Vec<_>>(),
+        [
+            ("graph.remove", json!({"node": 55, "userWires": "reconnect"})),
+            ("graph.commit", json!({})),
+        ],
+        "refused splice removes newly added plugin"
+    );
+}
+
+// #1012 pass 3 (Candidate 1A/1B): audio channel cycling is gated to strict 2ch->2ch stereo wires and
+// updates channels in place via wires.channels (safe on rapid double-tap without deleting the wire).
+#[test]
+fn audio_channel_cycle_uses_wires_channels_in_place_and_gates_non_stereo() {
+    let mut g = graph();
+    // 1. Mismatched 4ch -> 2ch wire: Ch button must be disabled and tapping must emit nothing.
+    g["audioInputs"][0]["channels"] = json!(4);
+    let mut s = Screen::sized(1280, 720);
+    let mut r = routing_screen(&mut s, &g);
+    let ui = s.ui.clone_strong();
+    let (wx, wy) = r.wire_point(9).expect("wire 9 midpoint");
+    r.canvas_tapped(wx, wy);
+    let ch_cell = ui.global::<RoutingState>().get_panel().row_data(0).unwrap().cells.row_data(1).unwrap();
+    assert!(!ch_cell.enabled, "4ch -> 2ch wire disables Mono L/R channel cycling");
+    let _ = std::mem::take(&mut r.out);
+    r.tap_cell(0, 1);
+    assert!(edits(&mut r).is_empty(), "disabled channel cycle cell emits no RPC");
+
+    // 2. Stereo 2ch -> 2ch wire: rapid double-tap cycles Stereo -> Mono L -> Mono R -> Stereo in place via wires.channels.
+    let g2 = graph();
+    r.graph(&g2);
+    // Wire 9 stays selected across graph update.
+    let ch_cell = ui.global::<RoutingState>().get_panel().row_data(0).unwrap().cells.row_data(1).unwrap();
+    assert!(ch_cell.enabled, "2ch -> 2ch user wire enables channel cycling");
+    let _ = std::mem::take(&mut r.out);
+    // Rapid double-tap (without waiting for graph.changed between taps):
+    r.tap_cell(0, 1);
+    r.tap_cell(0, 1);
+    r.tap_cell(0, 1);
+    assert_eq!(
+        edits(&mut r),
+        [
+            ("wires.channels", json!({"wire": 9, "channels": [[0, 0], [0, 1]]})),
+            ("wires.channels", json!({"wire": 9, "channels": [[1, 0], [1, 1]]})),
+            ("wires.channels", json!({"wire": 9, "channels": []})),
+        ],
+        "rapid taps cycle in place via wires.channels on the same wire ID"
+    );
 }

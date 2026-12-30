@@ -193,6 +193,8 @@ request members.
 | `wires.meters` | omitted or `{}` | `meters`: each audio wire's recent peak after its level and pan (linear), held and falling: `wire`, `peak`, and `channels` with one value per channel its source's port sends. A muted wire shows 0 |
 | `wires.connect` | `kind`, `from`, `to`; for audio `fromPort`, `toPort`, optional `channels` pairs; optional `level`, `pan` | numeric `wire` |
 | `wires.disconnect` | `wire` | `{"accepted":true}` |
+| `wires.splice` | `wire`, `node`: atomically replaces a user wire with `from -> node` (using `node`'s main input port) and `node -> to` (using `node`'s main output port), preserving mix, enable, mute, solo, zones and channels; rolls back completely on error | `wires`: `[into, out]` numeric IDs of the two new wires |
+| `wires.channels` | `wire` (an audio user wire), `channels` (array of `[from, to]` pairs, or `[]` for auto-matching): updates the wire's channel mapping in place, keeping its ID, mix, pan, mute, solo and enabled intact; rejects invalid mappings without deleting the wire | `{"accepted":true}` |
 | `wires.enable` | `wire`, `enabled`: switches a wire off or on. Off, a note wire takes no new notes (held ones are still released); an audio wire is silent. An edit, staged until commit | `{"accepted":true}` |
 | `wires.mix` | `wire`, `level`, `pan`, `mute`, `solo` | `{"accepted":true}` |
 | `wires.zones` | `wire` (a note wire), `zones` | `{"accepted":true}` |

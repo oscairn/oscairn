@@ -56,7 +56,7 @@ const CHEAP_METHODS: &[&str] = &[
     "properties.list", "properties.get", "properties.request", "edit.history", "settings.keepTempo", "settings.usbLevel", "settings.usbOutput", "audio.outputMode",
     "graph.remove", "graph.connect", "graph.disconnect", "graph.map", "graph.unmap", "graph.enable", "graph.role", "master.set",
     "parts.input", "parts.output", "parts.send", "parts.level", "parts.name", "parts.solo", "parts.pan", "parts.midiOut", "parts.lane",
-    "wires.enable", "wires.mix", "wires.zones",
+    "wires.channels", "wires.enable", "wires.mix", "wires.zones",
     "scenes.remove", "scenes.name", "scenes.scope", "scenes.transition", "scenes.tempo", "scenes.untouched",
     "controls.add", "controls.remove", "controls.name", "controls.targets", "controls.source", "controls.addMorph", "controls.copyMorph",
     "library.types", "library.folders", "library.libraries", "performance.info",

@@ -83,56 +83,83 @@ impl Default for PerformanceState {
 }
 
 impl PerformanceState {
-    /// Applies one `ui.performance` update into the accumulated state.
-    pub fn apply(&mut self, u: PerformanceUpdate) {
+    /// Applies one `ui.performance` update into the accumulated state. Returns `true` only when a
+    /// UI-visible field changed, so idle 30 Hz polls do not rebuild Slint models or trigger repaints.
+    pub fn apply(&mut self, u: PerformanceUpdate) -> bool {
         if let Some(c) = u.cursor {
             self.cursor = Some(c);
         }
         self.dropped = self.dropped.saturating_add(u.dropped);
+        let mut changed = false;
         if let Some(held) = u.held {
-            self.held.fill(false);
+            let mut next = [false; 128];
             for k in held {
-                if let Some(slot) = self.held.get_mut(usize::from(k)) {
+                if let Some(slot) = next.get_mut(usize::from(k)) {
                     *slot = true;
                 }
             }
+            if self.held != next {
+                self.held = next;
+                changed = true;
+            }
         }
         if let Some(last) = u.notes.last().copied() {
-            self.last_note = Some(last);
+            if self.last_note != Some(last) {
+                self.last_note = Some(last);
+                changed = true;
+            }
+        }
+        fn set_f32(dst: &mut f32, val: f32) -> bool {
+            if dst.to_bits() != val.to_bits() {
+                *dst = val;
+                true
+            } else {
+                false
+            }
         }
         if let Some(w) = u.wheels {
             if let Some(pb) = w.pitch_bend {
-                self.pitch_bend = ((f32::from(pb) - 8192.) / 8192.).clamp(-1., 1.);
+                changed |= set_f32(&mut self.pitch_bend, ((f32::from(pb) - 8192.) / 8192.).clamp(-1., 1.));
             }
             if let Some(mw) = w.mod_wheel {
-                self.mod_wheel = (f32::from(mw) / 127.).clamp(0., 1.);
+                changed |= set_f32(&mut self.mod_wheel, (f32::from(mw) / 127.).clamp(0., 1.));
             }
         }
         if let Some(p) = u.pedals {
             if let Some(v) = p.sustain {
-                self.sustain = (f32::from(v) / 127.).clamp(0., 1.);
+                changed |= set_f32(&mut self.sustain, (f32::from(v) / 127.).clamp(0., 1.));
             }
             if let Some(v) = p.sostenuto {
-                self.sostenuto = (f32::from(v) / 127.).clamp(0., 1.);
+                changed |= set_f32(&mut self.sostenuto, (f32::from(v) / 127.).clamp(0., 1.));
             }
             if let Some(v) = p.soft {
-                self.soft = (f32::from(v) / 127.).clamp(0., 1.);
+                changed |= set_f32(&mut self.soft, (f32::from(v) / 127.).clamp(0., 1.));
             }
             if let Some(v) = p.expression {
-                self.expression = (f32::from(v) / 127.).clamp(0., 1.);
+                changed |= set_f32(&mut self.expression, (f32::from(v) / 127.).clamp(0., 1.));
             }
             if let Some(v) = p.foot {
-                self.foot = (f32::from(v) / 127.).clamp(0., 1.);
+                changed |= set_f32(&mut self.foot, (f32::from(v) / 127.).clamp(0., 1.));
             }
         }
         if let Some(controls) = u.controls {
-            self.controls = controls.into_iter().map(|(id, v)| (id, v as f32)).collect();
+            let next: Vec<(u32, f32)> = controls.into_iter().map(|(id, v)| (id, v as f32)).collect();
+            if self.controls.len() != next.len()
+                || self.controls.iter().zip(&next).any(|((a, av), (b, bv))| a != b || av.to_bits() != bv.to_bits())
+            {
+                self.controls = next;
+                changed = true;
+            }
         }
         if let Some(t) = u.transport {
-            self.playing = t.playing;
-            self.tempo = t.tempo as f32;
-            self.beat = t.beat as f32;
+            if self.playing != t.playing {
+                self.playing = t.playing;
+                changed = true;
+            }
+            changed |= set_f32(&mut self.tempo, t.tempo as f32);
+            changed |= set_f32(&mut self.beat, t.beat as f32);
         }
+        changed
     }
 }
 
@@ -374,8 +401,9 @@ impl Driver {
                 }
             }
             Event::Performance(update) => {
-                self.perf.apply(update);
-                ui.set_performance(&self.perf);
+                if self.perf.apply(update) {
+                    ui.set_performance(&self.perf);
+                }
             }
             Event::Refused { method, message } => eprintln!("the engine refused {method}: {message}"),
             Event::Resync => {
@@ -522,6 +550,30 @@ mod tests {
 
     fn parse(args: &[&str]) -> Result<Options, String> {
         Options::parse(args.iter().map(|s| s.to_string()))
+    }
+
+    #[test]
+    fn performance_apply_skips_unchanged_polls() {
+        let mut s = PerformanceState::default();
+        let idle = PerformanceUpdate {
+            cursor: Some(1),
+            held: Some(vec![]),
+            wheels: Some(Wheels::default()),
+            pedals: Some(Pedals::default()),
+            controls: Some(vec![]),
+            transport: Some(Transport { playing: false, tempo: 120., beat: 0. }),
+            ..PerformanceUpdate::default()
+        };
+        assert!(!s.apply(idle.clone()), "idle poll matching defaults should not repaint");
+        assert!(!s.apply(idle), "repeated idle poll should not repaint");
+        let active = PerformanceUpdate {
+            cursor: Some(2),
+            held: Some(vec![60]),
+            wheels: Some(Wheels { pitch_bend: Some(12288), mod_wheel: Some(64) }),
+            ..PerformanceUpdate::default()
+        };
+        assert!(s.apply(active.clone()), "changed held keys and wheels must repaint");
+        assert!(!s.apply(active), "identical active poll must not repaint");
     }
 
     #[test]

@@ -304,6 +304,12 @@ impl PerformanceTap {
         }
     }
 
+    /// Clears all held-key bits (lock-free, allocation-free), called on CLAP `deactivate` and `reset`.
+    pub(crate) fn clear_held(&self) {
+        self.held[0].store(0, Relaxed);
+        self.held[1].store(0, Relaxed);
+    }
+
     fn set_key(&self, key: u8, on: bool, velocity: u8) {
         let word = usize::from(key >= 64);
         let bit = 1u64 << (key & 63);

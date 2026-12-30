@@ -357,6 +357,7 @@ unsafe extern "C" fn activate<P: Plugin>(p: *const clap_plugin, rate: f64, _min:
 unsafe extern "C" fn deactivate<P: Plugin>(p: *const clap_plugin) {
     // SAFETY: as init.
     let s = unsafe { Instance::<P>::of(p) };
+    s.perf.clear_held();
     s.guarded((), || {
         if let Some(plugin) = s.lock().plugin.as_mut() {
             plugin.deactivate();
@@ -373,6 +374,7 @@ unsafe extern "C" fn stop_processing(_: *const clap_plugin) {}
 unsafe extern "C" fn reset<P: Plugin>(p: *const clap_plugin) {
     // SAFETY: as init.
     let s = unsafe { Instance::<P>::of(p) };
+    s.perf.clear_held();
     s.guarded((), || match s.try_lock() {
         Some(mut g) => {
             if let Some(plugin) = g.plugin.as_mut() {
@@ -675,6 +677,7 @@ unsafe extern "C" fn process<P: Plugin>(p: *const clap_plugin, pr: *const clap_p
         let rate = g.rate;
         let Some(plugin) = g.plugin.as_mut() else { return Err(Outcome::Failed) };
         if s.reset_pending.swap(false, Relaxed) {
+            s.perf.clear_held();
             plugin.reset();
         }
         // SAFETY: the host's lists for this call.

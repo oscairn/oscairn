@@ -129,6 +129,11 @@ fn performance_tap_tracks_notes_wheels_pedals_transport_and_flood_allocates_noth
     assert!(!snap.is_held(60) && snap.is_held(64));
     assert_eq!(snap.last_note, Some((60, 0, false)));
 
+    // CLAP reset clears held keys so notes do not stay stuck lit if a DAW resets mid-note.
+    // SAFETY: valid active plugin pointer on the audio/test thread.
+    unsafe { h.plugin().reset.unwrap()(h.plugin()) };
+    assert!(!controls.performance().is_held(64), "reset must clear held keys");
+
     // Stress flood: 200 blocks x 100 events on the audio thread with forbid_allocation while UI reads concurrently.
     let flood: Vec<Send> = (0..100u8)
         .map(|i| match i % 4 {

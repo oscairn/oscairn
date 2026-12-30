@@ -453,17 +453,15 @@ fn scoped(session: &Session, scope: u32, inputs: u8, method: &str, p: &Value) ->
         }
     }
     if method == "ui.performance" {
-        if let Some(Value::Array(list)) = p.member("inputs") {
-            for item in list {
-                if let Value::String(name) = item {
-                    if let Some(bit) = oscairn_package::ui::INPUTS.iter().position(|&n| n == name) {
-                        if inputs & (1u8 << bit) == 0 {
-                            return Err(Failure::with_data(
-                                -32008,
-                                format!("ui.performance {name} is not declared in this plugin UI's manifest"),
-                                r#"{"permissions":[]}"#,
-                            ));
-                        }
+        for item in array(p.member("inputs"), oscairn_package::ui::INPUTS.len(), 1)? {
+            if let Value::String(name) = item {
+                if let Some(bit) = oscairn_package::ui::INPUTS.iter().position(|&n| n == name) {
+                    if inputs & (1u8 << bit) == 0 {
+                        return Err(Failure::with_data(
+                            -32008,
+                            format!("ui.performance {name} is not declared in this plugin UI's manifest"),
+                            r#"{"permissions":[]}"#,
+                        ));
                     }
                 }
             }

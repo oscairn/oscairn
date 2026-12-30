@@ -7,7 +7,7 @@
 // the type scale.
 
 import { Theme, Section, Button, Cursor, PressOverlay } from "theme.slint";
-import { DragGap, ScrollBar } from "part.slint";
+import { DragGap, DragTap, ScrollBar } from "part.slint";
 import { SubWindow } from "subwindow.slint";
 
 export struct MenuRow {
@@ -52,42 +52,16 @@ component Entry inherits Section {
     // the vertical offset since the press), not a tap; a press and a release within the threshold are a tap.
     callback drag-move(length);
     callback drag-end();
-    // The finger's place in the window: a scroll moves the row under it.
-    property <length> press-y: 0px;
-    property <bool> armed: false;
-    property <bool> dragging: false;
     opacity: data.enabled || data.head ? 1 : Theme.disabled;
     fill: data.head ? Theme.background : Theme.surface;
-    if !data.head: TouchArea {
-        pointer-event(e) => {
-            if (e.button == PointerEventButton.left && e.kind == PointerEventKind.down) {
-                root.press-y = self.absolute-position.y + self.mouse-y;
-                root.armed = true;
-                root.dragging = false;
-            } else if (e.kind == PointerEventKind.up || e.kind == PointerEventKind.cancel) {
-                if (root.armed && !root.dragging && e.kind == PointerEventKind.up) {
-                    root.tapped();
-                }
-                root.armed = false;
-                root.dragging = false;
-                root.drag-end();
-            }
+    if !data.head: DragTap {
+        tapped => { root.tapped(); }
+        drag-move(dy) => { root.drag-move(dy); }
+        drag-end => { root.drag-end(); }
+        PressOverlay {
+            border-radius: Theme.section-radius;
+            pressed: data.enabled && parent.tap-pressed;
         }
-        moved => {
-            if (root.armed && !root.dragging) {
-                let dy = self.absolute-position.y + self.mouse-y - root.press-y;
-                if (dy < -Theme.scroll-drag-threshold || dy > Theme.scroll-drag-threshold) {
-                    root.dragging = true;
-                }
-            }
-            if (root.dragging) {
-                root.drag-move(self.absolute-position.y + self.mouse-y - root.press-y);
-            }
-        }
-    }
-    PressOverlay {
-        border-radius: Theme.section-radius;
-        pressed: data.enabled && root.armed && !root.dragging;
     }
     Text {
         x: Theme.pad;

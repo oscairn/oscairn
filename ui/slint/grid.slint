@@ -7,7 +7,7 @@
 // an accent one; by touch knobs and sliders drag, switches, stops and dropdowns tap.
 
 import { Theme, Section, Button, Cursor, PressOverlay, TouchFeedback, EditedMark, Field, FitText, TabPages, TabLabel, TabPlacement, Thumb, SliderBar, SliderStyle, DepthStyle, SectionStyle } from "theme.slint";
-import { DragGap, Row, ScrollBar } from "part.slint";
+import { DragGap, DragTap, Row, ScrollBar } from "part.slint";
 import { StripState } from "strip.slint";
 import { WidgetLayer } from "@oscairn-widgets/slot.slint";
 
@@ -1401,9 +1401,6 @@ export component Grid inherits Rectangle {
             }
             for v[k] in GridState.list: Section {
                 property <bool> head: k < GridState.list-heads.length && GridState.list-heads[k];
-                property <length> press-y: 0px;
-                property <bool> armed: false;
-                property <bool> dragging: false;
                 y: k * root.list-pitch - GridState.list-offset * root.list-pitch / 1000;
                 x: 0px;
                 width: parent.width - Theme.hair;
@@ -1411,32 +1408,10 @@ export component Grid inherits Rectangle {
                 fill: self.head ? transparent : k == GridState.list-cursor ? Theme.wash-color : Theme.raised;
                 divider: !self.head && Theme.sections == SectionStyle.joined;
                 border-width: self.head || self.divider ? 0px : Theme.edge-width;
-                TouchArea {
-                    pointer-event(e) => {
-                        if (e.button == PointerEventButton.left && e.kind == PointerEventKind.down) {
-                            parent.press-y = self.absolute-position.y + self.mouse-y;
-                            parent.armed = true;
-                            parent.dragging = false;
-                        } else if (e.kind == PointerEventKind.up || e.kind == PointerEventKind.cancel) {
-                            if (parent.armed && !parent.dragging && e.kind == PointerEventKind.up) {
-                                GridState.choose(k);
-                            }
-                            parent.armed = false;
-                            parent.dragging = false;
-                            root.dz-on = false;
-                        }
-                    }
-                    moved => {
-                        if (parent.armed && !parent.dragging) {
-                            let dy = self.absolute-position.y + self.mouse-y - parent.press-y;
-                            if (dy < -Theme.scroll-drag-threshold || dy > Theme.scroll-drag-threshold) {
-                                parent.dragging = true;
-                            }
-                        }
-                        if (parent.dragging) {
-                            root.dz-list(self.absolute-position.y + self.mouse-y - parent.press-y);
-                        }
-                    }
+                DragTap {
+                    tapped => { GridState.choose(k); }
+                    drag-move(dy) => { root.dz-list(dy); }
+                    drag-end => { root.dz-on = false; }
                 }
                 Label {
                     x: Theme.pad;

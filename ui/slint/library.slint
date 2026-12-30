@@ -6,7 +6,7 @@
 // content-height); this component draws the row and the sidebar.
 
 import { Theme, TabBar, TabLabel, Field, Cursor, FitText, Button, Section, SectionStyle } from "theme.slint";
-import { Row, ScrollBar, SettingData, PartState } from "part.slint";
+import { DragTap, Row, ScrollBar, SettingData, PartState } from "part.slint";
 
 // Where a sidebar line is in the view: its line (counted from the view's first), and for bubbles its place along it,
 // its top in the view and its height (a heading line is a compact label, a bubble line a touch target).
@@ -426,37 +426,13 @@ export component Library inherits Rectangle {
         }
         // One touch area over all the entries, which stays put while they scroll (as Part Edit's column has): a tap chooses the
         // entry pressed, a drag scrolls as far as the finger goes past the threshold.
-        TouchArea {
-            property <bool> armed;
-            property <bool> dragging;
-            property <length> press-x;
-            property <length> press-y;
+        DragTap {
             property <length> from-y;
             property <int> from-offset;
-            pointer-event(e) => {
-                if (e.button == PointerEventButton.left && e.kind == PointerEventKind.down) {
-                    self.armed = true;
-                    self.dragging = false;
-                    self.press-x = self.mouse-x;
-                    self.press-y = self.mouse-y;
-                    self.from-offset = LibraryState.side-offset;
-                } else if (e.kind == PointerEventKind.up || e.kind == PointerEventKind.cancel) {
-                    if (self.armed && !self.dragging && e.kind == PointerEventKind.up) {
-                        LibraryState.side-tapped-at(self.press-x, self.press-y);
-                    }
-                    self.armed = false;
-                    self.dragging = false;
-                }
-            }
-            moved => {
-                if (self.armed && !self.dragging && abs(self.mouse-y - self.press-y) > Theme.scroll-drag-threshold) {
-                    self.dragging = true;
-                    self.from-y = self.mouse-y;
-                }
-                if (self.dragging) {
-                    LibraryState.side-scrolled(self.from-offset + round((self.from-y - self.mouse-y) / 1px * 1000));
-                }
-            }
+            down => { self.from-offset = LibraryState.side-offset; }
+            tapped => { LibraryState.side-tapped-at(self.start-x, self.start-y); }
+            drag-start => { self.from-y = self.mouse-y; }
+            drag-move(dy) => { LibraryState.side-scrolled(self.from-offset + round((self.from-y - self.mouse-y) / 1px * 1000)); }
             scroll-event(e) => { if (side-bar.wheel(e.delta-y, 1px)) { return accept; } reject }
         }
     }

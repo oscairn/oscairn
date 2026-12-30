@@ -3,7 +3,7 @@
 // The chosen tile's editor is the pane beside it (the PART page or a plugin's, placed by shell.slint).
 
 import { Theme, Cursor } from "theme.slint";
-import { ScrollBar } from "part.slint";
+import { DragTap, ScrollBar } from "part.slint";
 
 export struct EditTile {
     name: string,
@@ -157,37 +157,19 @@ export component EditColumn inherits Rectangle {
         }
         // One touch area over all the tiles, which stays put while they scroll: a tap chooses the tile pressed, a drag
         // scrolls as far as the finger goes past the threshold.
-        TouchArea {
-            property <bool> armed;
-            property <bool> dragging;
-            property <length> press-y;
+        DragTap {
             property <length> from-y;
             property <int> from-offset;
-            pointer-event(e) => {
-                if (e.button == PointerEventButton.left && e.kind == PointerEventKind.down) {
-                    self.armed = true;
-                    self.dragging = false;
-                    self.press-y = self.mouse-y;
-                    self.from-offset = EditState.offset;
-                } else if (e.kind == PointerEventKind.up || e.kind == PointerEventKind.cancel) {
-                    let y = self.press-y + self.from-offset * root.pitch / 1000;
-                    // The gap between two tiles is no tile.
-                    if (self.armed && !self.dragging && e.kind == PointerEventKind.up && mod(y, root.pitch) < root.tile-h) {
-                        EditState.tapped-at(floor(y / root.pitch), self.mouse-x / max(1px, self.width));
-                    }
-                    self.armed = false;
-                    self.dragging = false;
+            down => { self.from-offset = EditState.offset; }
+            tapped => {
+                let y = self.start-y + self.from-offset * root.pitch / 1000;
+                // The gap between two tiles is no tile.
+                if (mod(y, root.pitch) < root.tile-h) {
+                    EditState.tapped-at(floor(y / root.pitch), self.mouse-x / max(1px, self.width));
                 }
             }
-            moved => {
-                if (self.armed && !self.dragging && abs(self.mouse-y - self.press-y) > Theme.scroll-drag-threshold) {
-                    self.dragging = true;
-                    self.from-y = self.mouse-y;
-                }
-                if (self.dragging) {
-                    EditState.scrolled(self.from-offset + round((self.from-y - self.mouse-y) / root.pitch * 1000));
-                }
-            }
+            drag-start => { self.from-y = self.mouse-y; }
+            drag-move(dy) => { EditState.scrolled(self.from-offset + round((self.from-y - self.mouse-y) / root.pitch * 1000)); }
             scroll-event(e) => { if (bar.wheel(e.delta-y, root.pitch)) { return accept; } reject }
         }
     }

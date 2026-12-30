@@ -4,7 +4,7 @@
 // the other two ways to show them (issue #359).
 
 import { Theme, Section, Cursor, Button } from "theme.slint";
-import { ScrollBar } from "part.slint";
+import { DragTap, ScrollBar } from "part.slint";
 
 export struct TileData {
     name: string,
@@ -159,9 +159,6 @@ export component Home inherits Rectangle {
             y: floor(i / root.columns) * (root.tile-height + gap) - HomeState.offset * (root.tile-height + gap) / 1000;
             width: root.tile-width;
             height: root.tile-height;
-            property <length> press-y: 0px;
-            property <bool> armed: false;
-            property <bool> dragging: false;
             // Picked up: filled, as the border alone is the plain cursor's in most themes.
             if tile.held: Rectangle {
                 border-radius: Theme.section-radius;
@@ -220,32 +217,10 @@ export component Home inherits Rectangle {
                     text: "!";
                 }
             }
-            TouchArea {
-                pointer-event(e) => {
-                    if (e.button == PointerEventButton.left && e.kind == PointerEventKind.down) {
-                        parent.press-y = self.absolute-position.y + self.mouse-y;
-                        parent.armed = true;
-                        parent.dragging = false;
-                    } else if (e.kind == PointerEventKind.up || e.kind == PointerEventKind.cancel) {
-                        if (parent.armed && !parent.dragging && e.kind == PointerEventKind.up) {
-                            HomeState.tapped(i);
-                        }
-                        parent.armed = false;
-                        parent.dragging = false;
-                        root.dz-end();
-                    }
-                }
-                moved => {
-                    if (parent.armed && !parent.dragging) {
-                        let dy = self.absolute-position.y + self.mouse-y - parent.press-y;
-                        if (dy < -Theme.scroll-drag-threshold || dy > Theme.scroll-drag-threshold) {
-                            parent.dragging = true;
-                        }
-                    }
-                    if (parent.dragging) {
-                        root.dz-move(self.absolute-position.y + self.mouse-y - parent.press-y);
-                    }
-                }
+            DragTap {
+                tapped => { HomeState.tapped(i); }
+                drag-move(dy) => { root.dz-move(dy); }
+                drag-end => { root.dz-end(); }
             }
             Cursor {
                 shown: tile.cursor;

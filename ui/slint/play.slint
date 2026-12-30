@@ -5,7 +5,7 @@
 // channel, mute and solo), the master pinned at the right. A cursor is a focus border; the scene
 // playing is an accent fill and edge. Colors, corners, edges, sliders and marks are the theme's.
 
-import { Theme, Section, Button, Cursor, Mark, SliderBar, SectionStyle, FitText, TabBar, TabStyle } from "theme.slint";
+import { Theme, Section, Button, Cursor, Mark, Meter, SliderBar, SectionStyle, FitText, TabBar, TabStyle } from "theme.slint";
 import { TileRow, GridTile } from "grid.slint";
 import { ScrollBar } from "part.slint";
 
@@ -128,37 +128,6 @@ export global PlayState {
     callback step(int);
     in-out property <PlayLayout> layout;
     callback scene-fit(int, bool); // a scene tile's name does not fit it (cut after shrinking to 70%), or fits
-}
-
-component Meter inherits Rectangle {
-    in property <float> value;
-    // -12 dB and -3 dB on the -60..+6 dB scale (the JUCE meters'): where the zones turn yellow and red.
-    property <float> yellow: 0.7273;
-    property <float> red: 0.8636;
-    background: Theme.track;
-    border-radius: self.width / 2;
-    clip: true;
-    Rectangle {
-        x: 0;
-        width: parent.width;
-        height: parent.height * min(root.value, root.yellow);
-        y: parent.height - self.height;
-        background: Theme.positive;
-    }
-    Rectangle {
-        x: 0;
-        width: parent.width;
-        height: parent.height * max(0, min(root.value, root.red) - root.yellow);
-        y: parent.height * (1 - min(root.value, root.red));
-        background: Theme.warning;
-    }
-    Rectangle {
-        x: 0;
-        width: parent.width;
-        height: parent.height * max(0, root.value - root.red);
-        y: parent.height * (1 - root.value);
-        background: Theme.danger;
-    }
 }
 
 component Strip inherits Section {

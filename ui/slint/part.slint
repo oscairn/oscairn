@@ -77,6 +77,51 @@ export global PartState {
     callback step(int, int); // a row and -1 or 1
 }
 
+// A finger press on a scrollable item: a release within the theme's drag threshold is a tap (`tapped`),
+// movement past it becomes a scroll drag (`drag-start`, then `drag-move(dy)` anchored to the press in
+// window coordinates so scrolling the item under the finger keeps the delta stable), ending on release
+// or cancel (`drag-end`). `tap-pressed` is true while held before the drag threshold (for a press overlay).
+export component DragTap inherits TouchArea {
+    callback tapped();
+    callback down();
+    callback drag-start();
+    callback drag-move(length);
+    callback drag-end();
+    out property <bool> armed: false;
+    out property <bool> dragging: false;
+    out property <bool> tap-pressed: self.armed && !self.dragging;
+    out property <length> start-x: 0px;
+    out property <length> start-y: 0px;
+    property <length> press-abs-y: 0px;
+    pointer-event(e) => {
+        if (e.button == PointerEventButton.left && e.kind == PointerEventKind.down) {
+            self.start-x = self.mouse-x;
+            self.start-y = self.mouse-y;
+            self.press-abs-y = self.absolute-position.y + self.mouse-y;
+            self.armed = true;
+            self.dragging = false;
+            root.down();
+        } else if (e.kind == PointerEventKind.up || e.kind == PointerEventKind.cancel) {
+            if (self.armed && !self.dragging && e.kind == PointerEventKind.up) {
+                root.tapped();
+            }
+            self.armed = false;
+            self.dragging = false;
+            root.drag-end();
+        }
+    }
+    moved => {
+        let dy = self.absolute-position.y + self.mouse-y - self.press-abs-y;
+        if (self.armed && !self.dragging && (dy < -Theme.scroll-drag-threshold || dy > Theme.scroll-drag-threshold)) {
+            self.dragging = true;
+            root.drag-start();
+        }
+        if (self.dragging) {
+            root.drag-move(dy);
+        }
+    }
+}
+
 export component Row inherits Section {
     in property <SettingData> data;
     divider: Theme.list-divider;
@@ -88,10 +133,6 @@ export component Row inherits Section {
     // a press and a release within the threshold are a tap. The parent's `scrolled` is its own.
     callback drag-move(length);
     callback drag-end();
-    // The finger's place in the window, not in the row: a scroll moves the row under it.
-    property <length> press-y: 0px;
-    property <bool> armed: false;
-    property <bool> dragging: false;
     // A switch (kind 1) is drawn as one, left of its value text's end; its parts' sizes.
     property <length> switch-width: 38px;
     property <length> switch-height: 24px;
@@ -103,36 +144,14 @@ export component Row inherits Section {
         tint: data.tint;
         shown: data.tinted;
     }
-    TouchArea {
-        pointer-event(e) => {
-            if (e.button == PointerEventButton.left && e.kind == PointerEventKind.down) {
-                root.press-y = self.absolute-position.y + self.mouse-y;
-                root.armed = true;
-                root.dragging = false;
-            } else if (e.kind == PointerEventKind.up || e.kind == PointerEventKind.cancel) {
-                if (root.armed && !root.dragging && e.kind == PointerEventKind.up) {
-                    root.tapped(); // a press and a release without a drag: a tap
-                }
-                root.armed = false;
-                root.dragging = false;
-                root.drag-end();
-            }
-        }
-        moved => {
-            if (root.armed && !root.dragging) {
-                let dy = self.absolute-position.y + self.mouse-y - root.press-y;
-                if (dy < -Theme.scroll-drag-threshold || dy > Theme.scroll-drag-threshold) {
-                    root.dragging = true;
-                }
-            }
-            if (root.dragging) {
-                root.drag-move(self.absolute-position.y + self.mouse-y - root.press-y);
-            }
-        }
+    touch := DragTap {
+        tapped => { root.tapped(); }
+        drag-move(dy) => { root.drag-move(dy); }
+        drag-end => { root.drag-end(); }
     }
     PressOverlay {
         border-radius: Theme.list-radius;
-        pressed: root.armed && !root.dragging;
+        pressed: touch.tap-pressed;
     }
     // The item's color mark takes room from the text beside it: at the left (and a dot) from the label, at the right
     // from the value, so the two never overlap.

@@ -8,7 +8,7 @@
 
 import { Theme, Section, Button, Field, Cursor, PressOverlay } from "theme.slint";
 import { Loading } from "loading.slint";
-import { ScrollBar } from "part.slint";
+import { DragTap, ScrollBar } from "part.slint";
 import { SetlistPanel, SetlistPanelState } from "setlist_panel.slint";
 
 // A stop of the setlist bar: a dropdown (what it shows now; a press opens its list or the chooser) or a button.
@@ -357,38 +357,17 @@ export component Setlist inherits Rectangle {
                 y: parent.height - self.height - Theme.pad-tight;
                 width: parent.width - 2 * Theme.pad-wide;
             }
-            TouchArea {
-                property <length> press-y: 0px;
-                property <bool> armed: false;
-                property <bool> dragging: false;
-                pointer-event(e) => {
-                    if (e.button == PointerEventButton.left && e.kind == PointerEventKind.down) {
-                        self.press-y = self.absolute-position.y + self.mouse-y;
-                        self.armed = true;
-                        self.dragging = false;
-                        root.dz-on = false;
-                    } else if (e.kind == PointerEventKind.up || e.kind == PointerEventKind.cancel) {
-                        if (self.armed && !self.dragging && e.kind == PointerEventKind.up) {
-                            SetlistState.tapped-slot(i);
-                        }
-                        self.armed = false;
-                        self.dragging = false;
-                        root.dz-on = false;
-                        SetlistState.held = false;
-                    }
+            DragTap {
+                down => { root.dz-on = false; }
+                tapped => { SetlistState.tapped-slot(i); }
+                drag-move(dy) => {
+                    if (!root.dz-on) { root.dz-on = true; SetlistState.held = true; root.dz-off0 = SetlistState.offset; }
+                    let target = max(0, min(root.rows-total * 1000 - root.view, root.dz-off0 + round(-dy / root.pitch * 1000)));
+                    if (target != SetlistState.offset) { SetlistState.scrolled(target); }
                 }
-                moved => {
-                    if (self.armed && !self.dragging) {
-                        let dy = self.absolute-position.y + self.mouse-y - self.press-y;
-                        if (dy < -Theme.scroll-drag-threshold || dy > Theme.scroll-drag-threshold) {
-                            self.dragging = true;
-                        }
-                    }
-                    if (self.dragging) {
-                        if (!root.dz-on) { root.dz-on = true; SetlistState.held = true; root.dz-off0 = SetlistState.offset; }
-                        let target = max(0, min(root.rows-total * 1000 - root.view, root.dz-off0 + round((self.press-y - (self.absolute-position.y + self.mouse-y)) / root.pitch * 1000)));
-                        if (target != SetlistState.offset) { SetlistState.scrolled(target); }
-                    }
+                drag-end => {
+                    root.dz-on = false;
+                    SetlistState.held = false;
                 }
             }
             // The place a dragged slot would go: the accent frame an armed Move has.

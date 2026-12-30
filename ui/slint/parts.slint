@@ -9,7 +9,7 @@
 // height, so the window, the theme's spacing and the type scale all reflow it.
 
 import { Theme, Section, Button, Cursor, Mark, SliderBar } from "theme.slint";
-import { ScrollBar } from "part.slint";
+import { DragTap, ScrollBar } from "part.slint";
 
 export struct PartRowData {
     kind: int, // 0 a part, 1 a bus, 2 a node several parts are wired into in Routing
@@ -189,9 +189,6 @@ component PartRow inherits Section {
     // the threshold are a tap (open).
     callback drag-move(length);
     callback drag-end();
-    property <length> press-y: 0px;
-    property <bool> armed: false;
-    property <bool> dragging: false;
     cells := Cells {
         total: root.width;
         buses: root.buses;
@@ -203,34 +200,12 @@ component PartRow inherits Section {
         border-radius: Theme.section-radius;
         background: (data.draining ? Theme.accent : Theme.danger).with-alpha(Theme.wash-light);
     }
-    TouchArea {
+    DragTap {
         x: 0px; // else Slint centers it, and the words' left end takes no finger
         width: cells.info-x + cells.info-w + Theme.gap;
-        pointer-event(e) => {
-            if (e.button == PointerEventButton.left && e.kind == PointerEventKind.down) {
-                root.press-y = self.absolute-position.y + self.mouse-y;
-                root.armed = true;
-                root.dragging = false;
-            } else if (e.kind == PointerEventKind.up || e.kind == PointerEventKind.cancel) {
-                if (root.armed && !root.dragging && e.kind == PointerEventKind.up) {
-                    root.open();
-                }
-                root.armed = false;
-                root.dragging = false;
-                root.drag-end();
-            }
-        }
-        moved => {
-            if (root.armed && !root.dragging) {
-                let dy = self.absolute-position.y + self.mouse-y - root.press-y;
-                if (dy < -Theme.scroll-drag-threshold || dy > Theme.scroll-drag-threshold) {
-                    root.dragging = true;
-                }
-            }
-            if (root.dragging) {
-                root.drag-move(self.absolute-position.y + self.mouse-y - root.press-y);
-            }
-        }
+        tapped => { root.open(); }
+        drag-move(dy) => { root.drag-move(dy); }
+        drag-end => { root.drag-end(); }
     }
     // The left stripe, as Part Edit's tiles have it, in the row's kind color, clipped to the rounded corners
     // inside a wrapper so the row's Cursor outside stays unclipped.

@@ -5,7 +5,7 @@
 // close it, and the header's Clear all button closes every app that is neither locked nor busy.
 
 import { Theme, Section, Button, Cursor } from "theme.slint";
-import { DragGap, ScrollBar } from "part.slint";
+import { DragGap, DragTap, ScrollBar } from "part.slint";
 import { SubWindow } from "subwindow.slint";
 
 export struct AppRow {
@@ -45,9 +45,6 @@ component Entry inherits Section {
     callback tapped(int);
     callback drag-move(length);
     callback drag-end();
-    property <length> press-y: 0px;
-    property <bool> armed: false;
-    property <bool> dragging: false;
     property <length> button-h: Theme.touch - Theme.pad-tight;
     property <length> button-w: root.button-h;
     property <length> close-x: self.width - Theme.pad-tight - root.button-w;
@@ -59,30 +56,10 @@ component Entry inherits Section {
     fill: Theme.surface;
     opacity: root.data.enabled ? 1 : Theme.disabled;
     // A finger's drag scrolls the list, a press and a release in place is a tap: as a menu's row.
-    TouchArea {
-        pointer-event(e) => {
-            if (e.button == PointerEventButton.left && e.kind == PointerEventKind.down) {
-                root.press-y = self.absolute-position.y + self.mouse-y;
-                root.armed = true;
-                root.dragging = false;
-            } else if (e.kind == PointerEventKind.up || e.kind == PointerEventKind.cancel) {
-                if (root.armed && !root.dragging && e.kind == PointerEventKind.up) {
-                    root.tapped(0);
-                }
-                root.armed = false;
-                root.dragging = false;
-                root.drag-end();
-            }
-        }
-        moved => {
-            let dy = self.absolute-position.y + self.mouse-y - root.press-y;
-            if (root.armed && !root.dragging && (dy < -Theme.scroll-drag-threshold || dy > Theme.scroll-drag-threshold)) {
-                root.dragging = true;
-            }
-            if (root.dragging) {
-                root.drag-move(dy);
-            }
-        }
+    DragTap {
+        tapped => { root.tapped(0); }
+        drag-move(dy) => { root.drag-move(dy); }
+        drag-end => { root.drag-end(); }
     }
     property <[image]> icons: [
         @image-url("../../hosts/standalone/icons/music.svg"),

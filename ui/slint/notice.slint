@@ -5,7 +5,7 @@
 // choices (its rows lead them), so a long one never pushes the choices out of reach.
 
 import { Theme, Section, Button, Cursor, PressOverlay } from "theme.slint";
-import { DragGap, ScrollBar } from "part.slint";
+import { DragGap, DragTap, ScrollBar } from "part.slint";
 import { SubWindow } from "subwindow.slint";
 
 export global NoticeState {
@@ -137,9 +137,6 @@ export component Notice inherits SubWindow {
                 y: (root.lead + i) * root.pitch - root.off;
                 height: Theme.touch;
                 width: parent.width - root.lane;
-                property <length> press-y: 0px;
-                property <bool> armed: false;
-                property <bool> dragging: false;
                 Button {
                     text: choice;
                     clicked => { NoticeState.tapped(i); }
@@ -152,37 +149,14 @@ export component Notice inherits SubWindow {
                     animate width { duration: NoticeState.holding ? NoticeState.hold-time : 0ms; }
                 }
                 PressOverlay {
-                    pressed: parent.armed && !parent.dragging;
+                    pressed: touch.tap-pressed;
                 }
-                TouchArea {
-                    pointer-event(e) => {
-                        if (e.button == PointerEventButton.left && e.kind == PointerEventKind.down) {
-                            parent.press-y = self.absolute-position.y + self.mouse-y;
-                            parent.armed = true;
-                            parent.dragging = false;
-                            if (NoticeState.hold == i) { NoticeState.pressed(); }
-                        } else if (e.kind == PointerEventKind.up || e.kind == PointerEventKind.cancel) {
-                            if (parent.armed && !parent.dragging && e.kind == PointerEventKind.up) {
-                                NoticeState.tapped(i);
-                            }
-                            parent.armed = false;
-                            NoticeState.released();
-                            parent.dragging = false;
-                            root.dz-end();
-                        }
-                    }
-                    moved => {
-                        if (parent.armed && !parent.dragging) {
-                            let dy = self.absolute-position.y + self.mouse-y - parent.press-y;
-                            if (dy < -Theme.scroll-drag-threshold || dy > Theme.scroll-drag-threshold) {
-                                parent.dragging = true;
-                                NoticeState.released();
-                            }
-                        }
-                        if (parent.dragging) {
-                            root.dz-move(self.absolute-position.y + self.mouse-y - parent.press-y);
-                        }
-                    }
+                touch := DragTap {
+                    down => { if (NoticeState.hold == i) { NoticeState.pressed(); } }
+                    tapped => { NoticeState.tapped(i); }
+                    drag-start => { NoticeState.released(); }
+                    drag-move(dy) => { root.dz-move(dy); }
+                    drag-end => { NoticeState.released(); root.dz-end(); }
                 }
                 Cursor {
                     shown: NoticeState.cursor == i;

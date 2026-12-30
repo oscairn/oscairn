@@ -224,6 +224,7 @@ struct Shared {
     offline: AtomicBool,
     values: [AtomicU64; SLOTS], // the parameters' values (f64 bits), from any thread
     moved: [AtomicBool; SLOTS], // set by set_parameter, played by the control thread
+    load_gen: AtomicU64, // monotonic generation counter incremented on every pick, restore, and editor open
     status: Mutex<(Status, usize)>, // and the loads asked for that are not over
     slots: Mutex<Assigned>,
 }
@@ -241,10 +242,15 @@ impl Shared {
     fn slots(&self) -> MutexGuard<'_, Assigned> {
         self.slots.lock().unwrap_or_else(PoisonError::into_inner)
     }
-    fn loading(&self) {
+    fn loading(&self) -> u64 {
+        let generation = self.load_gen.fetch_add(1, AcqRel).wrapping_add(1);
         let mut s = self.status();
         s.0 = Status { load: Load::Loading, performance: std::mem::take(&mut s.0.performance), ..Status::default() };
         s.1 += 1;
+        generation
+    }
+    fn bump_load_gen(&self) {
+        self.load_gen.fetch_add(1, AcqRel);
     }
     /// A load is over: `now`, unless another waits behind it, whose end is the one to tell.
     fn loaded(&self, now: Status) {
@@ -363,7 +369,7 @@ impl Control {
     }
 
     fn tick(&mut self) -> Result<(), String> {
-        self.play()?;
+        self.play();
         self.session.service()?;
         self.serve();
         self.follow();
@@ -416,6 +422,7 @@ impl Control {
     }
     /// The editor opened a Performance, `another` or the same again: what `pick` does of it, its learned slots too.
     fn opened_there(&mut self, another: bool) {
+        self.shared.bump_load_gen();
         let id = self.open.1.clone();
         if another {
             self.libraries.clear();
@@ -462,7 +469,7 @@ impl Control {
     }
 
     /// The parameters the DAW moved since the last tick, played as their panel controls, and the learned ones.
-    fn play(&mut self) -> Result<(), String> {
+    fn play(&mut self) {
         for (id, (moved, value)) in (0..).zip(self.shared.moved.iter().zip(&self.shared.values)).skip(UNIVERSAL) {
             if !moved.swap(false, AcqRel) {
                 continue;
@@ -488,10 +495,11 @@ impl Control {
             if !control.is_empty() {
                 self.session.controller_control(control, ControlInput { kind: ControlInputKind::Absolute, value });
             } else if let Some(scene) = (value.round() as usize).checked_sub(1).and_then(|n| self.session.scenes().get(n)).map(|s| s.id) {
-                self.session.select_scene(scene)?; // 0, or past the last: none
+                if let Err(e) = self.session.select_scene(scene) {
+                    eprintln!("oscairn plugin: {e}");
+                }
             }
         }
-        Ok(())
     }
 
     /// What the plugins' editors move: a control taken hold of takes the next free slot while learning, and a slot follows
@@ -658,13 +666,13 @@ impl Control {
         saved.and_then(|()| state.pack())
     }
 
-    fn restore(&mut self, state: State, bytes: Arc<[u8]>) {
+    fn restore(&mut self, state: State, bytes: Arc<[u8]>, prev_values: Box<[u64; SLOTS]>) {
         // Kept while the instance lives: a stand-in's saved state is read from it again at the next save, and the
         // Performance it replaces may ring out from its own.
         self.folders += 1;
         let folder = self.work.join(format!("state-{}", self.folders));
         let written = state.write_files(&folder);
-        self.libraries = state.libraries;
+        let prev_libraries = std::mem::replace(&mut self.libraries, state.libraries);
         let at = folder.to_string_lossy();
         let opened = match written {
             Ok(()) => self.load(state.performance, &at, Some(state.learned), |s| s.load_performance(&at, false)),
@@ -674,6 +682,12 @@ impl Control {
             }
         };
         if !opened {
+            self.libraries = prev_libraries;
+            for ((to, moved), bits) in self.shared.values.iter().zip(&self.shared.moved).zip(prev_values.iter().copied()) {
+                if !moved.load(Acquire) {
+                    to.store(bits, Relaxed);
+                }
+            }
             self.unopened = bytes;
         }
     }
@@ -718,6 +732,7 @@ impl Instance {
             offline: AtomicBool::new(false),
             values: std::array::from_fn(|i| AtomicU64::new(PARAMETERS.parameters.get(i).map_or(0.0, |p| p.default).to_bits())),
             moved: std::array::from_fn(|_| AtomicBool::new(false)),
+            load_gen: AtomicU64::new(0),
             status: Mutex::default(),
             slots: Mutex::default(),
         });
@@ -829,7 +844,7 @@ impl Instance {
         let (Some(Audio { session, events: played, unheard }), true) = (audio, playing) else {
             for channel in buses.iter().flatten().filter(|c| !c.is_null()) {
                 // SAFETY: the caller's channel of `frames` samples.
-                unsafe { std::slice::from_raw_parts_mut(*channel, frames.min(self.max_frames) as usize) }.fill(0.0);
+                unsafe { std::slice::from_raw_parts_mut(*channel, frames as usize) }.fill(0.0);
             }
             return false;
         };
@@ -943,6 +958,11 @@ impl Instance {
         });
     }
 
+    /// Monotonic load generation counter, incremented on every `pick`, `set_state`/`restore`, and editor open.
+    pub fn load_generation(&self) -> u64 {
+        self.shared.load_gen.load(Acquire)
+    }
+
     pub fn status(&self) -> Status {
         self.shared.status().0.clone()
     }
@@ -972,15 +992,22 @@ impl Instance {
     /// Performance holds what they did. An error for bytes that are not a state this build reads (nothing changes then).
     pub fn set_state(&self, bytes: &[u8]) -> Result<(), String> {
         let state = State::unpack(bytes)?;
+        let mut prev_values = Box::new([0u64; SLOTS]);
+        for (dst, src) in prev_values.iter_mut().zip(&self.shared.values) {
+            *dst = src.load(Relaxed);
+        }
+        for ((p, to), moved) in Self::parameters().iter().zip(&self.shared.values).zip(&self.shared.moved) {
+            moved.store(false, Relaxed);
+            to.store(p.default.to_bits(), Relaxed);
+        }
         for &(id, value) in &state.values {
             let (id, value) = (id as usize, f64::from(value));
-            let (Some(p), Some(to), Some(moved)) = (Self::parameters().get(id), self.shared.values.get(id), self.shared.moved.get(id)) else { continue };
-            moved.store(false, Relaxed);
+            let (Some(p), Some(to)) = (Self::parameters().get(id), self.shared.values.get(id)) else { continue };
             to.store(if value.is_finite() { value.clamp(p.min, p.max) } else { p.default }.to_bits(), Relaxed);
         }
         self.shared.loading();
         let bytes: Arc<[u8]> = bytes.into();
-        self.post(move |c| c.restore(state, bytes));
+        self.post(move |c| c.restore(state, bytes, prev_values));
         Ok(())
     }
 }

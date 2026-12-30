@@ -366,7 +366,7 @@ struct Shared {
     clock_end: AtomicU64,
     clock_tempo: AtomicU64, // f64 bits
     clock_beat: AtomicU64,  // f64 bits
-    clock_bar: AtomicU32,
+    clock_bar_beats: AtomicU64, // f64 bits
     clock_playing: AtomicBool,
 }
 
@@ -382,7 +382,7 @@ impl Default for Shared {
             clock_end: AtomicU64::new(0),
             clock_tempo: AtomicU64::new(120.0_f64.to_bits()),
             clock_beat: AtomicU64::new(0.0_f64.to_bits()),
-            clock_bar: AtomicU32::new(4),
+            clock_bar_beats: AtomicU64::new(4.0_f64.to_bits()),
             clock_playing: AtomicBool::new(false),
         }
     }
@@ -394,7 +394,7 @@ struct Clock {
     end: u64,
     tempo: f64,
     beat: f64,
-    bar: u32,
+    bar_beats: f64,
     playing: bool,
 }
 
@@ -1083,7 +1083,7 @@ pub struct RecorderAudio {
     time: u64,
     tempo: f64,
     beat: f64,
-    bar: u32,
+    bar_beats: f64,
     playing: bool,
 }
 
@@ -1102,7 +1102,7 @@ impl Recorder {
             time: 0,
             tempo: 120.0,
             beat: 0.0,
-            bar: 4,
+            bar_beats: 4.0,
             playing: false,
         };
         let recorder = Self {
@@ -1138,7 +1138,7 @@ impl Recorder {
                 end: s.clock_end.load(Ordering::Relaxed),
                 tempo: f64::from_bits(s.clock_tempo.load(Ordering::Relaxed)),
                 beat: f64::from_bits(s.clock_beat.load(Ordering::Relaxed)),
-                bar: s.clock_bar.load(Ordering::Relaxed),
+                bar_beats: f64::from_bits(s.clock_bar_beats.load(Ordering::Relaxed)),
                 playing: s.clock_playing.load(Ordering::Relaxed),
             };
             fence(Ordering::Acquire);
@@ -1264,7 +1264,7 @@ impl Recorder {
                 start = now.saturating_sub(ago);
             }
             From::NextBar | From::LastBar if c.playing => {
-                let bar = f64::from(c.bar.max(1));
+                let bar = if c.bar_beats.is_finite() && c.bar_beats > 0.0 { c.bar_beats } else { 4.0 };
                 let beat = c.beat + (now.saturating_sub(c.time) as f64) / per_beat;
                 let k = if when.from == From::NextBar { (beat / bar - 1e-9).ceil() } else { (beat / bar + 1e-9).floor() };
                 let offset = ((k * bar - c.beat) * per_beat).round();
@@ -1280,9 +1280,10 @@ impl Recorder {
         }
         let id = self.next_take;
         let beat = if c.playing { c.beat + ((start as f64) - (c.time as f64)) / per_beat } else { c.beat };
+        let bar = if c.bar_beats.is_finite() && c.bar_beats > 0.0 { c.bar_beats } else { 4.0 };
         let length = match when.until {
             Until::Seconds => round_nonneg_u64(when.length.max(0.0) * self.sample_rate),
-            Until::Bars => round_nonneg_u64(when.length.max(0.0) * f64::from(c.bar.max(1)) * per_beat),
+            Until::Bars => round_nonneg_u64(when.length.max(0.0) * bar * per_beat),
             Until::Stop => 0,
         };
         let capacity = capacity_for(self.ring_seconds, self.sample_rate, self.max_frames);
@@ -1677,7 +1678,11 @@ impl RecorderAudio {
         self.time = time;
         self.tempo = transport.tempo;
         self.beat = (transport.song_pos_beats as f64) / (CLAP_BEATTIME_FACTOR as f64);
-        self.bar = if transport.tsig_num != 0 { u32::from(transport.tsig_num) } else { 4 };
+        self.bar_beats = if transport.tsig_num != 0 {
+            f64::from(transport.tsig_num) * 4.0 / f64::from(transport.tsig_denom.max(1))
+        } else {
+            4.0
+        };
         self.playing = (transport.flags & CLAP_TRANSPORT_IS_PLAYING) != 0;
         if self.block.is_null() {
             return;
@@ -1803,7 +1808,7 @@ impl RecorderAudio {
                         let mut end = 1.0_f32;
                         let (mut curves, mut count) = ([&[] as &[f32]; 4], 0);
                         for &slot in &src.live {
-                            if let Some(curve) = graph.live_gain_curve(slot) {
+                            if let Some(curve) = graph.live_gain_curve(slot).filter(|c| c.len() >= frames_usize) {
                                 curves[count] = curve;
                                 count += 1;
                             } else if slot != 0 {
@@ -1814,7 +1819,9 @@ impl RecorderAudio {
                         if count != 0 {
                             let step = (end - start) / (frames as f32);
                             for k in 0..frames_usize {
-                                let g = curves[..count].iter().fold(src.gain * (start + step * ((k + 1) as f32)), |g, c| g * c[k]);
+                                let g = curves[..count]
+                                    .iter()
+                                    .fold(src.gain * (start + step * ((k + 1) as f32)), |g, c| g * c.get(k).copied().unwrap_or(1.0));
                                 to[k] += from[k] * g;
                             }
                         } else if start != end {
@@ -1857,7 +1864,7 @@ impl RecorderAudio {
         s.clock_end.store(self.time.wrapping_add(u64::from(frames)), Ordering::Relaxed);
         s.clock_tempo.store(self.tempo.to_bits(), Ordering::Relaxed);
         s.clock_beat.store(self.beat.to_bits(), Ordering::Relaxed);
-        s.clock_bar.store(self.bar, Ordering::Relaxed);
+        s.clock_bar_beats.store(self.bar_beats.to_bits(), Ordering::Relaxed);
         s.clock_playing.store(self.playing, Ordering::Relaxed);
         s.clock_sequence.store(seq.wrapping_add(2), Ordering::Release);
 
@@ -2279,5 +2286,54 @@ mod tests {
         let (samples, _, _) = read_wav(&dir.join("full").join("Main.wav")).expect("its file is still a valid WAV");
         assert!(samples.is_empty(), "with no samples");
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn six_eight_bar_alignment_uses_three_quarter_beats() {
+        let dir = temp_dir("sixeight");
+        let (_graph, ga) = Graph::new(48_000.0, 128).unwrap();
+        let (mut rec, mut ra) = Recorder::new(48_000.0, 128);
+        let taps = Taps {
+            audio: vec![AudioTap {
+                name: "Main".into(),
+                channels: 1,
+                sources: vec![Source { node: GRAPH_OUTPUT, channel: 0, to: 0, gain: 1.0, live: [0; 4] }],
+            }],
+            notes: vec![],
+        };
+        let mut tr = transport(120.0, 1.0, true);
+        tr.tsig_num = 6;
+        tr.tsig_denom = 8;
+        let mut left = [0.25_f32; 128];
+        ra.begin(0, &tr);
+        ra.end(&ga, &[], &[left.as_mut_ptr()], 128);
+        // At 120 BPM, 1 beat = 24,000 samples. In 6/8, 1 bar = 3.0 beats = 72,000 samples.
+        // Currently at beat 1.0 (frame 0): NextBar is beat 3.0 (frame 48,000); 1 bar length = 72,000 frames.
+        let when = Start { from: From::NextBar, until: Until::Bars, length: 1.0, ..Start::default() };
+        let id = rec.start(&dir.join("bar"), &taps, "", when).unwrap();
+        let takes = rec.takes();
+        let take = takes.iter().find(|t| t.take == id).unwrap();
+        assert_eq!(take.start, 48_000, "expected next 6/8 bar at frame 48,000 (beat 3.0), got {}", take.start);
+        rec.stop();
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn live_gain_without_graph_block_never_panics() {
+        let (_graph, ga) = Graph::new(48_000.0, 128).unwrap();
+        let (mut rec, mut ra) = Recorder::new(48_000.0, 128);
+        let taps = Taps {
+            audio: vec![AudioTap {
+                name: "Main".into(),
+                channels: 1,
+                sources: vec![Source { node: GRAPH_OUTPUT, channel: 0, to: 0, gain: 1.0, live: [1, 0, 0, 0] }],
+            }],
+            notes: vec![],
+        };
+        rec.set_retro(0.1, &taps).unwrap();
+        let tr = transport(120.0, 0.0, false);
+        let mut left = [0.5_f32; 128];
+        ra.begin(0, &tr);
+        ra.end(&ga, &[], &[left.as_mut_ptr()], 128);
     }
 }

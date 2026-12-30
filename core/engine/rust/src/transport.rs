@@ -161,6 +161,9 @@ impl Transport {
 
     /// The internal tempo; a change keeps the beat position and applies from there, and ends any ramp.
     pub fn set_tempo(&mut self, bpm: f64) {
+        if !bpm.is_finite() || bpm <= 0.0 {
+            return;
+        }
         self.ramping = false;
         if bpm == self.tempo {
             return;
@@ -178,6 +181,9 @@ impl Transport {
         self.start_ramp(Ramp { from: self.tempo, to: bpm, total: beats, done: 0.0, curve, beats: true });
     }
     fn start_ramp(&mut self, ramp: Ramp) {
+        if !ramp.to.is_finite() || ramp.to <= 0.0 || !ramp.total.is_finite() {
+            return;
+        }
         // Anchored here, so the beats already played keep their place.
         self.anchor_beats = self.beats_now();
         self.anchor_sample = self.position;
@@ -394,7 +400,8 @@ impl Transport {
             self.anchor_beats + (self.position - self.anchor_sample) as f64 / self.rate * bpm / 60.0
         };
         let seconds = if self.source == ClockSource::Internal { self.position as f64 / self.rate } else { beats * 60.0 / bpm };
-        let bar = (beats / f64::from(self.tsig_num)).floor() as i32;
+        let bar_beats = f64::from(self.tsig_num) * 4.0 / f64::from(self.tsig_den.max(1));
+        let bar = (beats / bar_beats).floor() as i32;
         let own = clap_event_transport {
             header: clap_event_header {
                 size: std::mem::size_of::<clap_event_transport>() as u32,
@@ -416,7 +423,7 @@ impl Transport {
             loop_end_beats: 0,
             loop_start_seconds: 0,
             loop_end_seconds: 0,
-            bar_start: i64::from(bar) * i64::from(self.tsig_num) * CLAP_BEATTIME_FACTOR,
+            bar_start: (f64::from(bar) * bar_beats * CLAP_BEATTIME_FACTOR as f64).round() as i64,
             bar_number: bar,
             tsig_num: self.tsig_num,
             tsig_denom: self.tsig_den,
@@ -822,5 +829,43 @@ mod tests {
         t.follow_link(link(100.0, 0.0), 128);
         t.advance(48000);
         assert_eq!((t.tempo(), t.current().tempo_inc), (100.0, 0.0));
+    }
+
+    #[test]
+    fn six_eight_bars_advance_every_three_beats() {
+        let mut t = Transport::new(48000.0, 120.0);
+        t.tsig_num = 6;
+        t.tsig_den = 8;
+        // 120 BPM = 2 beats/sec -> 48000 frames = 2 beats (still bar 0 in 6/8 where bar = 3 beats).
+        t.advance(48000);
+        let c = t.current();
+        assert_eq!(c.bar_number, 0);
+        assert_eq!(c.bar_start, 0);
+        // Another 24000 frames = 1 beat -> total 3 beats = bar 1 starting at 3.0 beats.
+        t.advance(24000);
+        let c = t.current();
+        assert_eq!(c.bar_number, 1);
+        assert_eq!(c.bar_start, 3 * CLAP_BEATTIME_FACTOR);
+    }
+
+    #[test]
+    fn invalid_tempo_and_ramp_are_ignored() {
+        let mut t = Transport::new(48000.0, 120.0);
+        for bad in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY, 0.0, -10.0] {
+            t.set_tempo(bad);
+            assert_eq!(t.tempo(), 120.0);
+            t.ramp_tempo(bad, 1.0, TempoCurve::Linear);
+            assert_eq!(t.tempo(), 120.0);
+            t.ramp_tempo_beats(bad, 2.0, TempoCurve::Exponential);
+            assert_eq!(t.tempo(), 120.0);
+        }
+        for bad_len in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+            t.ramp_tempo(90.0, bad_len, TempoCurve::Linear);
+            assert_eq!(t.tempo(), 120.0);
+            t.ramp_tempo_beats(90.0, bad_len, TempoCurve::SCurve);
+            assert_eq!(t.tempo(), 120.0);
+        }
+        t.advance(48000);
+        assert_eq!(t.tempo(), 120.0);
     }
 }

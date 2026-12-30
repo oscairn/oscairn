@@ -545,8 +545,8 @@ fn of(kind: AssignmentKind, id: u32, label: String) -> Item {
     (Assignment { kind, id, ..Assignment::default() }, label)
 }
 /// Parts first, then buses: what faders and buttons take in turn.
-fn fader_order(s: &AssignmentSource) -> Vec<&Part> {
-    [false, true].iter().flat_map(|&bus| s.parts.iter().filter(move |p| (p.input.kind == InputKind::Bus) == bus)).collect()
+pub(super) fn fader_order(parts: &[Part]) -> Vec<&Part> {
+    [false, true].iter().flat_map(|&bus| parts.iter().filter(move |p| (p.input.kind == InputKind::Bus) == bus)).collect()
 }
 
 /// A part's banks by kind, `width` wide.
@@ -680,7 +680,7 @@ fn bank_of(s: &AssignmentSource, part: u32, width: u32, kind: BankKind, index: u
     // No part selected and a role bank requested: fill with performance-wide role offsets.
     if part_of(s, part).is_none() && index == 0 {
         if let Some((_, name, roles)) = ROLE_BANKS.iter().find(|r| r.0 == kind) {
-            let order = fader_order(s);
+            let order = fader_order(&s.parts);
             let mut b = blank(name, kind, width.max(1));
             b.layer = Layer::Convention;
             let mut any = false;
@@ -858,7 +858,7 @@ pub fn resolve_controls(s: &AssignmentSource, groups: &[ControlGroup], part: u32
         }
     };
     let mut numbers: BTreeMap<&str, u32> = BTreeMap::new(); // per identity, across groups
-    let order = fader_order(s);
+    let order = fader_order(&s.parts);
     for (g, group) in groups.iter().enumerate() {
         let screen = group.role == GroupRole::Screen;
         let name = if screen { "screen" } else { identity(&group.kind) };

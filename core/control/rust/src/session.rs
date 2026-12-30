@@ -3106,6 +3106,8 @@ impl SessionAudio {
         let mut clocks = clocks;
         if self.graph.begin_block() {
             self.transport.rewind();
+            self.key_pressure = [[0; 128]; 16];
+            self.pressure_sent = [0; 16];
             clocks = &[];
         }
         self.app_audio.drain_commands(&self.shared.app_audio);
@@ -3173,6 +3175,11 @@ impl SessionAudio {
             for word in &s.held_keys {
                 word.store(0, Relaxed);
             }
+            for word in &s.held_pedals {
+                word.store(0, Relaxed);
+            }
+            self.key_pressure = [[0; 128]; 16];
+            self.pressure_sent = [0; 16];
         } else {
             while tail != head {
                 let at = (tail % NOTE_QUEUE as u64) as usize;

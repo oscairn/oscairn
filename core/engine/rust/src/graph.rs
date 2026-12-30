@@ -2491,12 +2491,11 @@ impl GraphAudio {
     pub fn output_channels(&self) -> u32 {
         self.output_channels
     }
-    /// The non-null of `outputs` silenced for `frames` (a refused block's), each at least `frames` long; `frames` past
-    /// the largest block is taken as that.
+    /// The non-null of `outputs` silenced for `frames` (a refused block's), each at least `frames` long.
     pub fn silence(&self, outputs: &[*mut f32], frames: u32) {
         for &o in outputs.iter().filter(|o| !o.is_null()) {
             // SAFETY: the caller's channel, `frames` long.
-            unsafe { std::slice::from_raw_parts_mut(o, frames.min(self.max_frames) as usize) }.fill(0.0);
+            unsafe { std::slice::from_raw_parts_mut(o, frames as usize) }.fill(0.0);
         }
     }
 

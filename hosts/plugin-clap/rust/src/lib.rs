@@ -93,7 +93,7 @@ struct Shell {
     editor: UnsafeCell<Option<oscairn_ui::embed::Editor>>, // main thread: the GUI, before the instance whose client it is
     ready: OnceLock<Ready>, // from init on
     edited: Arc<AtomicBool>, // in the GUI: the host is still to be told
-    main: UnsafeCell<Vec<u8>>, // main thread: the state a load in progress came from
+    main: UnsafeCell<(u64, Vec<u8>)>, // main thread: the load generation and state a load in progress came from
     audio: UnsafeCell<Audio>,
 }
 /// The audio thread's: a slice's events, and the block's transports, each at its frame.
@@ -625,11 +625,12 @@ unsafe extern "C" fn state_save(p: *const clap_plugin, stream: *const clap_ostre
     done(|| {
         // SAFETY: the host's plugin; `main` is the main thread's, which this is.
         let (i, loading) = unsafe { (instance(p).ok_or("not initialized")?, &mut *shell(p).main.get()) };
-        // While a load runs the control thread is busy with it: the state it came from is what this one would hold.
-        let bytes = if i.status().load == Load::Loading && !loading.is_empty() {
-            loading.clone()
+        // While a load runs the control thread is busy with it: the state it came from is what this one would hold,
+        // unless a newer pick, restore, or editor open has superseded it.
+        let bytes = if i.status().load == Load::Loading && !loading.1.is_empty() && loading.0 == i.load_generation() {
+            loading.1.clone()
         } else {
-            *loading = Vec::new(); // that load is over: its state is the instance's own now
+            loading.1.clear(); // that load is over or superseded: its state is the instance's own now
             i.state()?
         };
         // SAFETY: the host's stream.
@@ -662,8 +663,9 @@ unsafe extern "C" fn state_load(p: *const clap_plugin, stream: *const clap_istre
             }
         }
         i.set_state(&bytes)?; // returns at once; for bytes that are not a state nothing changes
+        let generation = i.load_generation();
         // SAFETY: the main thread's, which this is.
-        unsafe { *s.main.get() = bytes };
+        unsafe { *s.main.get() = (generation, bytes) };
         if let Some(ready) = s.ready.get() {
             ready.rescan(s.host, CLAP_PARAM_RESCAN_VALUES); // set_state set them at once
         }

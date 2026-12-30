@@ -225,6 +225,9 @@ impl GainLanes {
         self.of(slot).map(|g| g.now)
     }
     pub fn curve(&self, slot: u8) -> Option<&[f32]> {
+        if self.frames == 0 {
+            return None;
+        }
         self.of(slot).and_then(|g| g.curve.get(..self.frames))
     }
     /// The `i`th lane-moved gain's slot and its value at the block's end.
@@ -309,5 +312,14 @@ mod tests {
         assert!(!l.point(3, false, 255, 0.1), "counted as lost");
         l.end();
         assert_eq!(l.now(3), Some(0.1));
+    }
+
+    #[test]
+    fn zero_frame_block_returns_no_curve() {
+        let mut l = lanes();
+        assert_eq!(l.curve(3), None, "before any block");
+        l.begin(&[1.0; 256], &[1.0; 256], &[1.0; 256], 0, 8);
+        l.end();
+        assert_eq!(l.curve(3), None, "zero-frame block has no curve");
     }
 }

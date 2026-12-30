@@ -108,7 +108,6 @@ extern "C" {
     fn clock_gettime(clock: c_int, time: *mut Timespec) -> c_int;
     fn signal(number: c_int, handler: usize) -> usize;
     fn raise(number: c_int) -> c_int;
-    #[cfg(target_os = "linux")]
     fn pthread_self() -> usize;
     #[cfg(target_os = "linux")]
     fn pthread_setschedparam(thread: usize, policy: c_int, param: *const c_int) -> c_int;
@@ -610,6 +609,12 @@ pub fn relax() {
     };
     #[cfg(not(target_arch = "aarch64"))]
     std::hint::spin_loop();
+}
+
+/// Current thread's OS identifier (async-signal-safe on POSIX).
+pub fn current_thread_id() -> usize {
+    // SAFETY: async-signal-safe POSIX call.
+    unsafe { pthread_self() }
 }
 
 /// The crash handler on every signal a crash raises (`mark` is Windows's, for an exception no signal reports).

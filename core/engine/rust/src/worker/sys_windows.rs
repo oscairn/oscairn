@@ -95,6 +95,7 @@ extern "system" {
     fn DuplicateHandle(from_process: Handle, from: Handle, to_process: Handle, to: *mut Handle, access: u32, inherit: i32, options: u32) -> i32;
     fn GetCurrentProcess() -> Handle;
     fn GetCurrentThread() -> Handle;
+    fn GetCurrentThreadId() -> u32;
     fn WaitForSingleObject(h: Handle, milliseconds: u32) -> u32;
     fn SetEvent(h: Handle) -> i32;
     fn QueryPerformanceCounter(count: *mut i64) -> i32;
@@ -411,6 +412,12 @@ unsafe extern "system" fn unhandled(e: *const ExceptionPointers) -> i32 {
     unsafe { TerminateProcess(GetCurrentProcess(), status) };
     0 // EXCEPTION_CONTINUE_SEARCH
 }
+/// Current thread's OS identifier.
+pub fn current_thread_id() -> usize {
+    // SAFETY: plain Win32 call.
+    unsafe { GetCurrentThreadId() as usize }
+}
+
 /// The crash handler on the CRT's crash signals, and `mark` for an exception nothing handled; the cycle rate measured now,
 /// not in the audio thread's first block.
 pub fn on_crash(handler: extern "C" fn(c_int), mark: extern "C" fn(c_int)) {

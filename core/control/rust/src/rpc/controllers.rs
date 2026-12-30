@@ -22,8 +22,21 @@ pub(super) fn view(session: &mut Session, p: &Value) -> Result<String> {
         for a in array(s.member("params"), 64, 0)? {
             fields(a, &["kind", "node", "param", "id", "high"])?;
             let kind = AssignmentKind::named(string(a.member("kind"))?)
-                .filter(|k| !matches!(k, AssignmentKind::SendLevel | AssignmentKind::Bypass | AssignmentKind::Transport)) // an editor page shows none
-                .ok_or_else(|| invalid("kind is parameter, control, partLevel, partMute or scene"))?;
+                .filter(|k| match k {
+                    AssignmentKind::None
+                    | AssignmentKind::Parameter
+                    | AssignmentKind::Control
+                    | AssignmentKind::PartLevel
+                    | AssignmentKind::PartMute
+                    | AssignmentKind::PartPan
+                    | AssignmentKind::Scene
+                    | AssignmentKind::Panic => true,
+                    AssignmentKind::SendLevel
+                    | AssignmentKind::Bypass
+                    | AssignmentKind::Transport
+                    | AssignmentKind::RoleOffset => false,
+                }) // an editor page shows none
+                .ok_or_else(|| invalid("kind is parameter, control, partLevel, partMute, partPan or scene"))?;
             let mut t = Assignment { kind, ..Assignment::default() };
             let mut high = 0;
             if kind == AssignmentKind::Parameter {
@@ -126,4 +139,20 @@ pub(super) fn ports(session: &mut Session, method: &str, p: &Value) -> Result<St
         })
         .collect();
     Ok(format!(r#"{{"inputs":{}}}"#, join(&out)))
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    use super::*;
+    use crate::json::parse;
+
+    #[test]
+    fn view_rejects_role_offset_and_accepts_part_pan() {
+        let mut session = Session::new(48_000.0, 128).unwrap();
+        let bad = parse(br#"{"screen":{"name":"mix","params":[{"kind":"roleOffset","id":1}]}}"#).unwrap();
+        assert!(view(&mut session, &bad).is_err(), "roleOffset must be rejected");
+        let ok = parse(br#"{"screen":{"name":"mix","params":[{"kind":"partPan","id":1}]}}"#).unwrap();
+        assert!(view(&mut session, &ok).is_ok(), "partPan must be accepted");
+    }
 }

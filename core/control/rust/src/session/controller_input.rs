@@ -739,7 +739,21 @@ impl ControllerMapping {
         let mut kept = Vec::new();
         let mut seen: Vec<Assignment> = Vec::new();
         for a in actions.into_iter().rev() {
-            if matches!(a.target.kind, AssignmentKind::Parameter | AssignmentKind::Control | AssignmentKind::PartLevel | AssignmentKind::SendLevel | AssignmentKind::RoleOffset) {
+            let continuous = match a.target.kind {
+                AssignmentKind::Parameter
+                | AssignmentKind::Control
+                | AssignmentKind::PartLevel
+                | AssignmentKind::PartPan
+                | AssignmentKind::SendLevel
+                | AssignmentKind::RoleOffset => true,
+                AssignmentKind::None
+                | AssignmentKind::PartMute
+                | AssignmentKind::Scene
+                | AssignmentKind::Panic
+                | AssignmentKind::Bypass
+                | AssignmentKind::Transport => false,
+            };
+            if continuous {
                 if seen.contains(&a.target) {
                     continue;
                 }
@@ -1702,19 +1716,15 @@ impl Session {
             if let Some(n) = control.strip_prefix("button:").and_then(|s| s.parse::<u32>().ok()) {
                 if (101..=108).contains(&n) {
                     let index = (n - 101) as usize + if self.controller.zone_offset { 8 } else { 0 };
-                    let bus = super::parts::InputKind::Bus;
-                    let order: Vec<u32> = self.parts.iter().filter(|p| p.input.kind != bus)
-                        .chain(self.parts.iter().filter(|p| p.input.kind == bus))
-                        .map(|p| p.id)
-                        .collect();
-                    if let Some(&id) = order.get(index) {
-                        if let Some(p) = self.parts.iter().find(|p| p.id == id) {
-                            let (level, mute) = (p.level, !p.mute);
-                            if self.play_part_level(id, level, mute).is_ok() {
-                                self.write_live_gains();
-                            }
-                            return true;
+                    if let Some((id, level, mute)) = super::assignments::fader_order(&self.parts)
+                        .get(index)
+                        .map(|p| (p.id, p.level, !p.mute))
+                    {
+                        if self.play_part_level(id, level, mute).is_ok() {
+                            self.write_live_gains();
+                            self.controller.compiled = None;
                         }
+                        return true;
                     }
                 }
             }
@@ -1724,12 +1734,7 @@ impl Session {
             if let Some(n) = control.strip_prefix("button:").and_then(|s| s.parse::<u32>().ok()) {
                 if (101..=108).contains(&n) {
                     let index = (n - 101) as usize + if self.controller.zone_offset { 8 } else { 0 };
-                    let bus = super::parts::InputKind::Bus;
-                    let order: Vec<u32> = self.parts.iter().filter(|p| p.input.kind != bus)
-                        .chain(self.parts.iter().filter(|p| p.input.kind == bus))
-                        .map(|p| p.id)
-                        .collect();
-                    if let Some(&id) = order.get(index) {
+                    if let Some(id) = super::assignments::fader_order(&self.parts).get(index).map(|p| p.id) {
                         let was = self.controller.part;
                         self.controller.part = if was == id { 0 } else { id };
                         self.controller.compiled = None;
@@ -3156,5 +3161,17 @@ mod tests {
         assert_eq!(s.octave_shift, 12);
         assert_eq!(s.transpose_shift, 0);
         Ok(())
+    }
+
+    #[test]
+    fn latest_deduplicates_part_pan() {
+        let target = Assignment { kind: AssignmentKind::PartPan, node: 0, param: 0, id: 1 };
+        let actions = vec![
+            Action { control: String::new(), target, value: 0.2 },
+            Action { control: String::new(), target, value: 0.8 },
+        ];
+        let kept = ControllerMapping::latest(actions);
+        assert_eq!(kept.len(), 1);
+        assert_eq!(kept.first().map(|a| a.value), Some(0.8));
     }
 }

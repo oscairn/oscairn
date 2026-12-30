@@ -163,10 +163,8 @@ fn audio_thread_mask(shared: Option<&str>, own: Option<&str>, slot: i32) -> u64 
 
 static MAPPED: [AtomicPtr<Shared>; MAX_NODES] = [const { AtomicPtr::new(std::ptr::null_mut()) }; MAX_NODES];
 static FAULT_BELL: AtomicPtr<Doorbell> = AtomicPtr::new(std::ptr::null_mut());
-const OTHER: u8 = 0;
-const AUDIO: u8 = 1;
-const CONTROL: u8 = 2;
-thread_local!(static ROLE: Cell<u8> = const { Cell::new(OTHER) });
+static AUDIO_THREAD: AtomicUsize = AtomicUsize::new(0);
+static CONTROL_THREAD: AtomicUsize = AtomicUsize::new(0);
 /// A crash's signal: every block marked, the process ended as the signal would end it.
 extern "C" fn crashed(signal: c_int) {
     mark(signal);
@@ -177,15 +175,15 @@ extern "C" fn crashed(signal: c_int) {
 extern "C" fn mark(signal: c_int) {
     // SAFETY: the doorbell stays mapped for the process's life once set.
     if let Some(b) = unsafe { FAULT_BELL.load(SeqCst).as_ref() } {
-        let role = ROLE.with(Cell::get);
-        b.faulted.store(
-            match role {
-                AUDIO => b.rendering.load(Relaxed),
-                CONTROL => b.serving.load(Relaxed),
-                _ => NONE,
-            },
-            SeqCst,
-        );
+        let tid = sys::current_thread_id();
+        let faulted = if tid != 0 && tid == AUDIO_THREAD.load(Relaxed) {
+            b.rendering.load(Relaxed)
+        } else if tid != 0 && tid == CONTROL_THREAD.load(Relaxed) {
+            b.serving.load(Relaxed)
+        } else {
+            NONE
+        };
+        b.faulted.store(faulted, SeqCst);
     }
     for m in &MAPPED {
         // SAFETY: a block stays mapped while it is listed here.
@@ -715,7 +713,7 @@ unsafe fn render<const H: u8>(node: &Node, index: u32, bell: &Doorbell, live: &[
 /// asleep until shortly before the next period's first block is due, then polling until one comes or as long again after;
 /// only while blocks keep coming.
 fn audio<const H: u8>(a: Arc<Audio>) {
-    ROLE.with(|r| r.set(AUDIO));
+    AUDIO_THREAD.store(sys::current_thread_id(), SeqCst);
     // SAFETY: mapped at Init, before this thread started, for the process's life.
     let bell = unsafe { &*a.bell.load(Acquire) };
     let ring = a.ring.load(Acquire);
@@ -1542,7 +1540,7 @@ fn load(path: &str, id: &str, rate: f64, frames: u32, offline: bool, room: u64, 
 
 /// Serves the engine on `socket` until it shuts the worker down or the connection ends (Worker.cpp's run).
 fn run<const H: u8>(socket: Socket, slot: i32, audio_thread: fn(Arc<Audio>)) -> c_int {
-    ROLE.with(|r| r.set(CONTROL));
+    CONTROL_THREAD.store(sys::current_thread_id(), SeqCst);
     sys::on_crash(crashed, mark);
     #[cfg(unix)] // Windows ends it with the engine's Job Object
     sys::end_with_engine(socket);

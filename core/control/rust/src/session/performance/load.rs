@@ -709,7 +709,9 @@ pub(super) fn assignment_from(a: &Value, node: &dyn Fn(&Value) -> Result<u32, St
         _ => &["id"],
     };
     fields(a, &[&["control", "kind", "part", "passes"], named].concat())?;
-    o.target.kind = AssignmentKind::named(kind).filter(|k| *k != AssignmentKind::None).ok_or_else(|| bad("invalid assignment kind"))?;
+    o.target.kind = AssignmentKind::named(kind)
+        .filter(|k| !matches!(k, AssignmentKind::None | AssignmentKind::RoleOffset))
+        .ok_or_else(|| bad("invalid assignment kind"))?;
     if named.contains(&"node") {
         o.target.node = node(field(a, "node")?)?;
         if o.target.node == GRAPH_INPUT || o.target.node == GRAPH_OUTPUT {
@@ -724,7 +726,16 @@ pub(super) fn assignment_from(a: &Value, node: &dyn Fn(&Value) -> Result<u32, St
         AssignmentKind::Panic | AssignmentKind::Transport if o.target.id != 0 || !press_control(&o.control) => {
             return Err(bad(format!("{kind} is a button's, a footswitch's or a cc's, with id 0")));
         }
-        _ => {}
+        AssignmentKind::None
+        | AssignmentKind::Control
+        | AssignmentKind::PartLevel
+        | AssignmentKind::PartMute
+        | AssignmentKind::PartPan
+        | AssignmentKind::Scene
+        | AssignmentKind::Panic
+        | AssignmentKind::Bypass
+        | AssignmentKind::Transport
+        | AssignmentKind::RoleOffset => {}
     }
     Ok(o)
 }
@@ -3397,12 +3408,25 @@ impl Session {
             match o.target.kind {
                 AssignmentKind::Parameter if !has_param(next, o.target.node, o.target.param) => return Err(bad("unknown assigned parameter")),
                 AssignmentKind::Control if !out.macros.iter().any(|m| m.id == id) => return Err(bad("an assignment to an unknown control")),
-                AssignmentKind::PartLevel | AssignmentKind::PartMute if !part_is(id) => return Err(bad("an assignment to an unknown part")),
+                AssignmentKind::PartLevel | AssignmentKind::PartMute | AssignmentKind::PartPan if !part_is(id) => {
+                    return Err(bad("an assignment to an unknown part"));
+                }
                 AssignmentKind::Scene if id != 0 && !scene_ids.contains(&id) => return Err(bad("an assignment to an unknown scene")),
                 AssignmentKind::SendLevel if !parts.iter().any(|p| p.id == id && p.sends.iter().any(|x| x.bus == o.target.param)) => {
                     return Err(bad("an assignment to an unknown send"));
                 }
-                _ => {}
+                AssignmentKind::RoleOffset => return Err(bad("invalid assignment kind")),
+                AssignmentKind::None
+                | AssignmentKind::Parameter
+                | AssignmentKind::Control
+                | AssignmentKind::PartLevel
+                | AssignmentKind::PartMute
+                | AssignmentKind::PartPan
+                | AssignmentKind::Scene
+                | AssignmentKind::Panic
+                | AssignmentKind::SendLevel
+                | AssignmentKind::Bypass
+                | AssignmentKind::Transport => {}
             }
             // One assignment per control for a part's Sound; the Performance's may stack, each target once.
             if out.assignments.iter().any(|x| x.control == o.control && x.part == o.part && (o.part != 0 || x.target == o.target)) {
@@ -4958,5 +4982,30 @@ mod tests {
         let mut importer = Session::new(48000.0, 256).unwrap();
         let error = importer.import_performance(&folder.path.to_string_lossy(), &[], &[]).unwrap_err();
         assert!(error.contains("too many entries"), "{error}");
+    }
+
+    #[test]
+    fn assignment_from_and_load_reject_role_offset_and_validate_part_pan() {
+        let folder = TemporaryDirectory::new().unwrap();
+        let file = folder.path.join("performance.json");
+        let empty = EMPTY.replace(r#"{"bank":0,"banks":[[],[],[],[],[],[],[],[]]}"#, &pads());
+
+        let role_offset = empty.replace(
+            r#""assignments":[]"#,
+            r#""assignments":[{"control":"knob:1","kind":"roleOffset","part":0,"id":1}]"#,
+        );
+        std::fs::write(&file, &role_offset).unwrap();
+        let mut loader = Session::new(48000.0, 256).unwrap();
+        let err = loader.load_performance(&folder.path.to_string_lossy(), false).unwrap_err();
+        assert!(err.contains("invalid assignment kind"), "{err}");
+
+        let unknown_pan = empty.replace(
+            r#""assignments":[]"#,
+            r#""assignments":[{"control":"knob:1","kind":"partPan","part":0,"id":999}]"#,
+        );
+        std::fs::write(&file, &unknown_pan).unwrap();
+        let mut loader = Session::new(48000.0, 256).unwrap();
+        let err = loader.load_performance(&folder.path.to_string_lossy(), false).unwrap_err();
+        assert!(err.contains("an assignment to an unknown part"), "{err}");
     }
 }

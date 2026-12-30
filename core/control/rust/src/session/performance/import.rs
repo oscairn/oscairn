@@ -270,7 +270,14 @@ impl Session {
         let wires_before = self.wires.clone();
         let next_wire_before = self.next_wire;
         let assignments_before = self.physical.assignments.clone();
-        let applied = (|| -> Result<(), String> {
+        let lock_before = self.performance.lock.clone();
+        let next_part_before = self.next_part;
+        let controls_next_before = self.controls.next;
+        let controls_list_before = self.controls.list.clone();
+        let scenes_list_before = self.scenes.list.clone();
+        let scenes_next_before = self.scenes.next;
+        let scenes_untouched_before = self.scenes.untouched.clone();
+        let applied = (|| -> Result<Vec<u32>, String> {
             check_room(self.parts.len() + parts.len(), self.controls.list.len() + macros.len())?;
             self.parts.extend(parts.iter().cloned());
             for mut w in users {
@@ -290,97 +297,110 @@ impl Session {
                     }
                 }
             }
-            self.sync_wires()
+            self.sync_wires()?;
+
+            merge_lock(&mut self.performance.lock, lock);
+            let mut result_parts = Vec::with_capacity(parts.len());
+            for p in &parts {
+                self.next_part = self.next_part.max(p.id.saturating_add(1));
+                result_parts.push(p.id);
+            }
+            for m in mappings {
+                self.graph.map_param_target(m.source, m.lane, m.target, m.param).map_err(|r| r.0.to_owned())?;
+            }
+            for m in &macros {
+                self.controls.next = self.controls.next.max(m.id.saturating_add(1));
+            }
+            let arriving_macros = macros.clone();
+            self.controls.list.extend(macros);
+            self.note_bases();
+            self.settle_lanes(&arriving_macros);
+            self.scenes.untouched.extend(untouched);
+
+            // Existing scenes keep what arrives as it arrives; arriving scenes keep what was here as it is now.
+            {
+                let mut now = Scene::default();
+                self.capture(&mut now);
+                let arriving: BTreeSet<u32> = added.iter().copied().collect();
+                let new_parts: BTreeSet<u32> = parts.iter().map(|p| p.id).collect();
+                let new_controls: BTreeSet<u32> = arriving_macros.iter().map(|m| m.id).collect();
+                let comes = |r: &WireRef| arriving.contains(&r.from) || arriving.contains(&r.to) || new_parts.contains(&r.part);
+                let fill = |scene: &mut Scene, take_arriving: bool| {
+                    for &n in &now.off {
+                        if arriving.contains(&n) == take_arriving {
+                            scene.off.push(n);
+                        }
+                    }
+                    for r in &now.off_wires {
+                        if comes(r) == take_arriving {
+                            scene.off_wires.push(*r);
+                        }
+                    }
+                    for st in &now.parts {
+                        if new_parts.contains(&st.part) == take_arriving && !scene.parts.iter().any(|x| x.part == st.part) {
+                            scene.parts.push(st.clone());
+                        }
+                    }
+                    for m in &now.wires {
+                        if comes(&m.wire) == take_arriving && !scene.wires.iter().any(|x| x.wire == m.wire) {
+                            scene.wires.push(m.clone());
+                        }
+                    }
+                    for &v in &now.values {
+                        if arriving.contains(&v.0 .0) == take_arriving && !scene.values.iter().any(|x| x.0 == v.0) {
+                            scene.values.push(v);
+                        }
+                    }
+                    for &v in &now.macros {
+                        if new_controls.contains(&v.0) == take_arriving && !scene.macros.iter().any(|x| x.0 == v.0) {
+                            scene.macros.push(v);
+                        }
+                    }
+                };
+                for scene in &mut self.scenes.list {
+                    fill(scene, true);
+                }
+                for scene in &mut scenes {
+                    fill(scene, false);
+                    scene.master_level = now.master_level;
+                    scene.master_pan = now.master_pan;
+                }
+            }
+            for s in &scenes {
+                self.scenes.next = self.scenes.next.max(s.id.saturating_add(1));
+            }
+            self.scenes.list.extend(scenes);
+            self.controller.invalidate();
+            self.staged = true;
+            self.commit()?;
+            Ok(result_parts)
         })();
-        if let Err(e) = applied {
-            self.parts = parts_before;
-            self.wires = wires_before;
-            self.next_wire = next_wire_before;
-            self.physical.assignments = assignments_before;
-            let _ = self.sync_wires();
-            for &n in &added {
-                self.wires.retain(|w| w.from != n && w.to != n);
-                self.drop_node(n);
+        let result_parts = match applied {
+            Ok(result_parts) => result_parts,
+            Err(e) => {
+                self.parts = parts_before;
+                self.wires = wires_before;
+                self.next_wire = next_wire_before;
+                self.physical.assignments = assignments_before;
+                self.performance.lock = lock_before;
+                self.next_part = next_part_before;
+                self.controls.next = controls_next_before;
+                self.controls.list = controls_list_before;
+                self.scenes.list = scenes_list_before;
+                self.scenes.next = scenes_next_before;
+                self.scenes.untouched = scenes_untouched_before;
+                let _ = self.sync_wires();
+                for &n in &added {
+                    self.wires.retain(|w| w.from != n && w.to != n);
+                    self.drop_node(n);
+                }
+                self.note_bases();
+                self.controller.invalidate();
+                let _ = self.graph.commit(false);
+                self.staged = false;
+                return Err(e);
             }
-            let _ = self.graph.commit(false);
-            self.staged = false;
-            return Err(e);
-        }
-
-        merge_lock(&mut self.performance.lock, lock); // only now: a refused import leaves none
-        let mut result_parts = Vec::with_capacity(parts.len());
-        for p in &parts {
-            self.next_part = self.next_part.max(p.id.saturating_add(1));
-            result_parts.push(p.id);
-        }
-        for m in mappings {
-            self.graph.map_param_target(m.source, m.lane, m.target, m.param).map_err(|r| r.0.to_owned())?;
-        }
-        for m in &macros {
-            self.controls.next = self.controls.next.max(m.id.saturating_add(1));
-        }
-        let arriving_macros = macros.clone();
-        self.controls.list.extend(macros);
-        self.note_bases();
-        self.settle_lanes(&arriving_macros);
-        self.scenes.untouched.extend(untouched);
-
-        // Existing scenes keep what arrives as it arrives; arriving scenes keep what was here as it is now.
-        {
-            let mut now = Scene::default();
-            self.capture(&mut now);
-            let arriving: BTreeSet<u32> = added.iter().copied().collect();
-            let new_parts: BTreeSet<u32> = parts.iter().map(|p| p.id).collect();
-            let new_controls: BTreeSet<u32> = arriving_macros.iter().map(|m| m.id).collect();
-            let comes = |r: &WireRef| arriving.contains(&r.from) || arriving.contains(&r.to) || new_parts.contains(&r.part);
-            let fill = |scene: &mut Scene, take_arriving: bool| {
-                for &n in &now.off {
-                    if arriving.contains(&n) == take_arriving {
-                        scene.off.push(n);
-                    }
-                }
-                for r in &now.off_wires {
-                    if comes(r) == take_arriving {
-                        scene.off_wires.push(*r);
-                    }
-                }
-                for st in &now.parts {
-                    if new_parts.contains(&st.part) == take_arriving && !scene.parts.iter().any(|x| x.part == st.part) {
-                        scene.parts.push(st.clone());
-                    }
-                }
-                for m in &now.wires {
-                    if comes(&m.wire) == take_arriving && !scene.wires.iter().any(|x| x.wire == m.wire) {
-                        scene.wires.push(m.clone());
-                    }
-                }
-                for &v in &now.values {
-                    if arriving.contains(&v.0 .0) == take_arriving && !scene.values.iter().any(|x| x.0 == v.0) {
-                        scene.values.push(v);
-                    }
-                }
-                for &v in &now.macros {
-                    if new_controls.contains(&v.0) == take_arriving && !scene.macros.iter().any(|x| x.0 == v.0) {
-                        scene.macros.push(v);
-                    }
-                }
-            };
-            for scene in &mut self.scenes.list {
-                fill(scene, true);
-            }
-            for scene in &mut scenes {
-                fill(scene, false);
-                scene.master_level = now.master_level;
-                scene.master_pan = now.master_pan;
-            }
-        }
-        for s in &scenes {
-            self.scenes.next = self.scenes.next.max(s.id.saturating_add(1));
-        }
-        self.scenes.list.extend(scenes);
-        self.controller.invalidate();
-        self.staged = true;
-        self.commit()?;
+        };
         notes.shrink_to_fit();
         let lib = self.library()?;
         let missing_items = missing_items_of(wanted, &lib.types, lib.all_items());
@@ -1195,10 +1215,15 @@ impl Session {
                     Some((0, t.param))
                 }
                 AssignmentKind::Control => mapped(&control_ids, t.id).map(|id| (id, 0)),
-                AssignmentKind::PartLevel | AssignmentKind::PartMute => mapped(&part_ids, t.id).map(|id| (id, 0)),
+                AssignmentKind::PartLevel | AssignmentKind::PartMute | AssignmentKind::PartPan => mapped(&part_ids, t.id).map(|id| (id, 0)),
                 AssignmentKind::SendLevel => mapped(&part_ids, t.id).zip(mapped(&part_ids, t.param)),
                 AssignmentKind::Scene if t.id != 0 => mapped(&scene_ids, t.id).map(|id| (id, 0)),
-                _ => Some((t.id, t.param)),
+                AssignmentKind::None
+                | AssignmentKind::Scene
+                | AssignmentKind::Panic
+                | AssignmentKind::Bypass
+                | AssignmentKind::Transport => Some((t.id, t.param)),
+                AssignmentKind::RoleOffset => None,
             };
             let (Some(to), Some(part)) = (to, if own { mapped(&part_ids, o.part) } else { Some(0) }) else { continue };
             ((t.id, t.param), o.part) = (to, part);

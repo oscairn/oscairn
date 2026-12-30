@@ -287,8 +287,7 @@ Decided 2026-11-08, from what the milestone test found:
    - [ ] audio-rate modulation: a modulation port or sidechain carrying an audio-rate signal
      from a modulator to a target, for FM and the like, which parameter events cannot carry (a
      target holds each point until the next, or reads them once per block)
-2. **Native sample patches** ([sample players and formats](sample-players-and-formats.md),
-   [ESP notes](yamaha-esp-samples-research.md)). The Legacy Sampler lives in its own
+2. **Native sample patches** ([sample players and formats](sample-players-and-formats.md)). The Legacy Sampler lives in its own
    repository, [oscairn/legacy-sampler](https://github.com/oscairn/legacy-sampler), since October 31, 2026
    (like the FM and analog engines' forks), fetched at a pinned commit for the tests only. Since
    November 6, 2026 it is deprecated and no longer bundled with the desktop app or the OS image;

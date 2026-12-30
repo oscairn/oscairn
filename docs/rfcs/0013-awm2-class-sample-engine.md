@@ -131,8 +131,7 @@ code**. A user who owns the ESP plugin or a MONTAGE M / MODX M brings their own 
   not reproducing Yamaha's codec, while still answering its "factory-ROM waveforms:
   unavailable unless audio is supplied by the user" row: the user supplies it through this
   import.
-- **User waveforms.** These come from `.Y2U` / `.Y2L` exports (plain PCM, per the
-  [ESP research](../yamaha-esp-samples-research.md)) or from the same tool.
+- **User waveforms.** These come from `.Y2U` / `.Y2L` exports (plain PCM) or from the same tool.
 - **Performances.** RFC 0008's converter maps Parts, elements and drum keys onto this
   engine. The conversion report lists anything the engine can't yet represent, against this
   RFC's table.

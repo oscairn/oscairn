@@ -50,6 +50,18 @@ authoritative.
   (`PAD_SCALES`, [core/control/rust/src/session/parts.rs](core/control/rust/src/session/parts.rs)) come from that file. The per-pad note, channel, velocity and pressure settings
   ([core/control/rust/src/session.rs](core/control/rust/src/session.rs)) follow the stock KICK firmware's MIDI Control mode.
 
+## User interface toolkit
+
+- **Slint** 1.18.1, by SixtyFPS GmbH and contributors
+  ([slint-ui/slint](https://github.com/slint-ui/slint)),
+  `GPL-3.0-only OR LicenseRef-Slint-Royalty-free-2.0 OR LicenseRef-Slint-Software-3.0`.
+  Oscairn's Rust UI (`ui/`) uses Slint under its GPL-3.0-only option. Three crates are
+  vendored with small local patches in [ui/vendor](ui/vendor/README.md):
+  `i-slint-backend-linuxkms`, `i-slint-core`, and `i-slint-renderer-software`
+  (pinned to upstream commit `372cf0ee5577c3dfec309a45e7b778ba4e81b734`; see
+  [ui/vendor/README.md](ui/vendor/README.md) for crates.io hashes, license texts in
+  each crate's `LICENSES/`, and the applied patches).
+
 ## Interface font
 
 - **Inter** 4.1, by Rasmus Andersson and the Inter Project Authors

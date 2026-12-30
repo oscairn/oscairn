@@ -94,7 +94,7 @@ enum Act {
     ConnectLane,
     Keys,
     Power(u64, bool),
-    Remove(u64),
+    Remove(u64, u64),
     Window(u64),
     DisconnectLane(u64, u64),
     WireOn(u64),
@@ -1368,9 +1368,8 @@ impl Screen {
                 // Its editor first, where the cursor lands (#531).
                 cells.insert(0, Self::cell(Act::EditNode(chosen.part, node), "Edit", 0.7));
                 cells.push(Self::cell(Act::OpenPart(chosen.part), "Part settings", 1.0));
-            } else {
-                cells.push(Self::cell(Act::Remove(node), "Remove", 0.7));
             }
+            cells.push(Self::cell(Act::Remove(chosen.part, node), "Remove", 0.7));
             if self.windows_offered && self.windows.get(&node) == Some(&true) {
                 cells.push(Self::cell(Act::Window(node), "Open plugin window", 1.4));
             }
@@ -1864,9 +1863,12 @@ impl Screen {
             Act::ConnectLane => self.ready_menu = self.lane_menu_start(),
             Act::Keys => return Outcome::Keys(String::new()),
             Act::Power(node, off) => self.edit("graph.enable", json!({"node": node, "enabled": off})),
-            Act::Remove(node) => {
+            Act::Remove(part, node) => {
                 self.routed = None;
                 self.stop = None;
+                if part != 0 {
+                    self.out.push((Request::Edit, "parts.removeNode", json!({"part": part, "node": node})));
+                }
                 self.edit("graph.remove", json!({"node": node, "userWires": "reconnect"}));
             }
             Act::Window(node) => {

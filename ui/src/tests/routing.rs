@@ -471,8 +471,8 @@ fn each_source_has_its_mix_a_channel_and_a_disconnect() {
     assert_eq!(panel(&ui)[0].1[0], "Wire channel: 1");
 }
 
-// A plugin outside the parts can be turned off, and removed (its wires reconnected); a part's plugin is opened in
-// its part instead and has no Remove.
+// A plugin outside the parts can be turned off, and removed (its wires reconnected); a part's plugin can be opened
+// in its part or removed directly from Routing (#1019).
 #[test]
 fn a_plugin_is_turned_off_removed_or_opened_in_its_part() {
     let mut s = Screen::sized(1280, 720);
@@ -494,12 +494,12 @@ fn a_plugin_is_turned_off_removed_or_opened_in_its_part() {
     assert_eq!(sent[0].2, json!({"node": 8, "userWires": "reconnect"}));
     assert_eq!(sent[1].1, "graph.commit");
     assert!(panel(&ui).is_empty(), "what was removed is not chosen");
-    // Expanded, a part's plugin: Edit opens it in Part Edit, Part settings the part's page; no Remove.
+    // Expanded, a part's plugin: Edit opens it in Part Edit, Part settings the part's page, and Remove removes it (#1019).
     let _file = super::ROUTING_FILE.lock().unwrap_or_else(|e| e.into_inner()); // whoever rewrites routing-view.txt holds this
     r.tap_tool(1);
     r.graph(&g);
     r.tap(1, at(&ui, "Chorus"));
-    assert_eq!(panel(&ui)[0], ("Chorus  ·  Keys".to_string(), vec!["Edit".to_string(), "Connect".into(), "Wires...".into(), "Turn off".into(), "Part settings".into()]));
+    assert_eq!(panel(&ui)[0], ("Chorus  ·  Keys".to_string(), vec!["Edit".to_string(), "Connect".into(), "Wires...".into(), "Turn off".into(), "Part settings".into(), "Remove".into()]));
     assert_eq!(press_cell(&mut r, &ui, "Chorus  ·  Keys", "Edit"), Outcome::EditNode(10, 2));
     assert_eq!(press_cell(&mut r, &ui, "Chorus  ·  Keys", "Part settings"), Outcome::OpenPart(10));
     r.tap_tool(1); // as it was
@@ -2040,4 +2040,25 @@ fn audio_channel_cycle_uses_wires_channels_in_place_and_gates_non_stereo() {
         ],
         "rapid taps cycle in place via wires.channels on the same wire ID"
     );
+}
+
+#[test]
+fn removing_a_plugin_inside_an_expanded_part_sends_part_and_graph_remove() {
+    let _file = super::ROUTING_FILE.lock().unwrap_or_else(|e| e.into_inner());
+    let mut s = Screen::sized(1280, 720);
+    let g = graph();
+    let mut r = routing_screen(&mut s, &g);
+    let ui = s.ui.clone_strong();
+    r.tap_tool(1); // expand parts
+    r.graph(&g);
+    r.tap(1, at(&ui, "Chorus"));
+    assert!(panel(&ui)[0].1.contains(&"Remove".to_string()), "Remove cell should appear for a plugin inside an expanded Part: {:?}", panel(&ui));
+    press_cell(&mut r, &ui, "Chorus  ·  Keys", "Remove");
+    let sent = std::mem::take(&mut r.out);
+    assert_eq!(sent.len(), 3, "expected parts.removeNode + graph.remove + graph.commit, got {sent:?}");
+    assert_eq!((sent[0].1, &sent[0].2), ("parts.removeNode", &json!({"part": 10, "node": 2})));
+    assert_eq!((sent[1].1, &sent[1].2), ("graph.remove", &json!({"node": 2, "userWires": "reconnect"})));
+    assert_eq!((sent[2].1, &sent[2].2), ("graph.commit", &json!({})));
+    assert!(panel(&ui).is_empty(), "selection is cleared after removing a plugin inside a Part");
+    r.tap_tool(1); // restore collapsed preference
 }

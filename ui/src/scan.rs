@@ -311,6 +311,11 @@ fn newer_version(candidate: &str, current: &str) -> bool {
     candidate > current
 }
 
+/// Oscairn's own CLAP plugin ID: never offer to host Oscairn inside itself (#1018).
+fn is_self_plugin(id: &str) -> bool {
+    id == "org.oscairn.oscairn"
+}
+
 /// Every plugin across `folders` the helper describes, deduplicated by plugin ID keeping the newest version (#1008).
 pub fn scan_dirs(folders: &[PathBuf], helper: &Path, timeout: Duration) -> Vec<Plugin> {
     let mut by_id: std::collections::BTreeMap<String, (Plugin, String)> = std::collections::BTreeMap::new();
@@ -323,6 +328,9 @@ pub fn scan_dirs(folders: &[PathBuf], helper: &Path, timeout: Duration) -> Vec<P
                 }
                 if let Some(found) = run_helper(helper, &binary, timeout).ok().and_then(|b| decode_versions(&b)) {
                     for (plugin, version) in found {
+                        if is_self_plugin(&plugin.id) {
+                            continue;
+                        }
                         match by_id.get(&plugin.id) {
                             Some((_, cur)) if !newer_version(&version, cur) => {}
                             _ => {
@@ -344,7 +352,7 @@ pub fn scan(folder: &Path, helper: &Path, timeout: Duration) -> Vec<Plugin> {
     for extension in [".clap", ".lv2"] {
         for binary in find_binaries(folder, extension) {
             if let Some(found) = run_helper(helper, &binary, timeout).ok().and_then(|b| decode(&b)) {
-                plugins.extend(found);
+                plugins.extend(found.into_iter().filter(|p| !is_self_plugin(&p.id)));
             }
         }
     }
@@ -357,7 +365,7 @@ pub fn scan_versions(folder: &Path, helper: &Path, timeout: Duration) -> Vec<(St
     for extension in [".clap", ".lv2"] {
         for binary in find_binaries(folder, extension) {
             if let Some(plugins) = run_helper(helper, &binary, timeout).ok().and_then(|b| decode_versions(&b)) {
-                found.extend(plugins.into_iter().map(|(p, v)| (p.id, v)));
+                found.extend(plugins.into_iter().filter(|(p, _)| !is_self_plugin(&p.id)).map(|(p, v)| (p.id, v)));
             }
         }
     }
@@ -687,5 +695,28 @@ pub mod tests {
         let dirs = plugin_dirs_in(None, Some(&dir));
         assert!(!dirs.contains(&evil_link.join(&current)), "symlinked package folder must be skipped: {dirs:?}");
         assert!(!dirs.contains(&plat_link), "symlinked platform folder must be skipped: {dirs:?}");
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn scan_filters_out_oscairn_self_plugin() {
+        let dir = scratch("scan_self_filter");
+        std::fs::create_dir_all(dir.join("plugins")).unwrap();
+        std::fs::write(dir.join("plugins/bundle.clap"), "").unwrap();
+        let blob = encode(&[
+            ("/p/bundle.clap", "org.oscairn.oscairn", "Oscairn", "Oscairn", &["instrument"]),
+            ("/p/bundle.clap", "org.oscairn.basic-synth", "Oscairn Basic Synth", "Oscairn", &["instrument"]),
+        ]);
+        let helper = fake_helper(&dir, &blob, "");
+        let plugins_dir = dir.join("plugins");
+
+        let from_scan = scan(&plugins_dir, &helper, TIMEOUT);
+        assert_eq!(from_scan.iter().map(|p| p.id.as_str()).collect::<Vec<_>>(), vec!["org.oscairn.basic-synth"]);
+
+        let from_dirs = scan_dirs(std::slice::from_ref(&plugins_dir), &helper, TIMEOUT);
+        assert_eq!(from_dirs.iter().map(|p| p.id.as_str()).collect::<Vec<_>>(), vec!["org.oscairn.basic-synth"]);
+
+        let from_versions = scan_versions(&plugins_dir, &helper, TIMEOUT);
+        assert_eq!(from_versions.iter().map(|(id, _)| id.as_str()).collect::<Vec<_>>(), vec!["org.oscairn.basic-synth"]);
     }
 }

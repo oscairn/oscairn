@@ -19,6 +19,10 @@ use oscairn_engine_core::Event;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::sync::atomic::{fence, AtomicBool, AtomicI8, AtomicU32, AtomicU64, AtomicU8, Ordering::*};
 use std::sync::Arc;
+
+/// Oscairn's own CLAP plugin ID: refused everywhere so Oscairn cannot host itself (#1018).
+pub(crate) const SELF_PLUGIN_ID: &str = "org.oscairn.oscairn";
+pub(crate) const SELF_PLUGIN_ERROR: &str = "Oscairn cannot load itself as a plugin";
 mod assets;
 mod samples;
 pub(crate) use samples::{adopt_pack, install_waveforms};
@@ -1276,6 +1280,9 @@ impl Session {
 
     /// Session::add: share an eligible instance when OSCAIRN_SHARING requests it, else add a new one.
     pub fn add(&mut self, name: &str, path: &str, plugin_id: &str) -> Result<u32, String> {
+        if plugin_id == SELF_PLUGIN_ID {
+            return Err(SELF_PLUGIN_ERROR.into());
+        }
         Self::added_build(path);
         if let Some(source) = self.sharing_source(path, plugin_id) {
             return self.share_instrument(name, source);
@@ -2975,6 +2982,9 @@ impl Session {
         }
         if path.is_empty() || plugin_id.is_empty() {
             return Err(ReplaceError::Invalid("Plugin replacement requires an installation path and stable plugin ID".into()));
+        }
+        if plugin_id == SELF_PLUGIN_ID {
+            return Err(ReplaceError::Invalid(SELF_PLUGIN_ERROR.into()));
         }
         if self.graph.mappings().iter().any(|m| m.source == node || m.target == node) {
             return Err(ReplaceError::Invalid("Remove parameter mappings on this node before replacing its plugin".into()));

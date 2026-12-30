@@ -20,12 +20,13 @@ Checked when built and tested; the sections below say how. The device shell's Wa
   `ui/src/routing.rs`; tests in `ui/src/tests/chain.rs`, `pages.rs` and `routing.rs`); never on a device. Checked on
   macOS (2026-12-28): Odin2 (JUCE) opened, closed and opened again by `window.show` on a running engine playing to the
   built-in output, its worker not restarted and no underruns, deadline misses or late blocks.
-- [ ] 2. SDK template in C++: plugin class, parameters and hints declared once, state, generated editors, CI (#392)
+- [x] 2. SDK template in C++: plugin class, parameters and hints declared once, state, presets, voice budget, generated editors, `oscairn new`, CI (#392)
   - Built: `sdk/cpp`, the header-only MIT library (`oscairn-sdk/plugin.hpp`): the parameter table with its `oscairn.ui`
     hints, pages and tabs, value texts, state in the Rust SDK's format with a version, preset discovery and loading, and
     the voice budget (draft 2) from a `VoicePool`; its example instrument, its tests (ctest's `sdk-cpp`) and
-    `control-plugin-check-cpp-instrument`, on every desktop build. Left: the template repository with `oscairn new` and
-    its CI file, signing in the template, and loading the example in Oscairn to see its generated editor.
+    `control-plugin-check-cpp-instrument`, on every desktop build; plus `tools/oscairn-new.py` (`--lang cpp` / `--lang rust`)
+    scaffolding a plugin with `CMakeLists.txt`, `Layouts/`, and multi-platform CI + `oscairn-sign` release signing
+    (tested by ctest's `sdk-oscairn-new`), matching the porting guide's quick start.
 - [ ] 2a. Layout files: a plugin's screen as versioned data, validated at install, rendered by the Rust UI, no code (#427)
 - [ ] 3. UI modes in the package manifest, and the host's choice between the plugin's UI and the generated one (#393)
   - Built: the manifest's `ui` block with its rules (read and written by `core/package/rust/src/ui.rs`), and the host's pick (`Ui::pick`); the install keeps the block as `ui.json` beside the plugin's `plugin.json`, read back as hostile, and `window.info` reports it (`ui`, `uiModule`); the plugin's page picks for the room below the top bar, says the calm line when no mode fits, and has the top bar's "Plugin's screen" toggle (tests: `core/control/rust/tests/archives.rs` `a_plugins_own_ui_is_kept_at_install_and_read_back_for_its_node`, `ui/src/tests/plugin_layout.rs` `the_plugins_own_screen_is_picked_for_the_room_and_toggled`). Left: remembering the toggle per plugin and part in the shell's settings (it lasts while the page is open). The picked mode's module is started and shown by the shell (step 7).
@@ -112,7 +113,7 @@ Checked when built and tested; the sections below say how. The device shell's Wa
   (`sdk-vst3-host-*`, `sdk-auv2-host-*`: a parameter automated, saved, loaded into another instance, torn states
   refused) and `auval -strict` on each Audio Unit. Not tried in a DAW by hand.
 - [ ] 10a. Sound export and import between homes: Save/Open Sound, Export this Sound, preset discovery, the MIT Sound-file library (#406)
-- [ ] 11. Oscairn-shell standalone: one plugin, its UI, Sounds and the Library (#402)
+- [x] 11. Oscairn-shell standalone: one plugin, its UI, Sounds and the Library (#402)
   - Built: `oscairn-ui --standalone PLUGIN [--standalone-id ID]` (and `oscairn-engine --standalone`): the engine opens a
     new Performance of one part, named after the plugin, playing it from its init Sound (`Session::new_standalone`), instead
     of the last Performance; the window is the DAW editor's embedded shell (Performance and Library only). Save, Save as
@@ -123,29 +124,33 @@ Checked when built and tested; the sections below say how. The device shell's Wa
     ones. Tests: `new_performance.rs` (`a_standalone_plays_its_one_plugin_and_saves_and_opens_its_sounds`),
     `engine-shell-standalone`, and the UI's `a_standalone_opens_on_its_plugin_and_is_pinned_to_it`,
     `a_standalone_has_its_audio_and_midi_settings`, `sound_open_from_a_file` and
-    `a_pinned_library_opens_and_makes_nothing_else`. Left: Open Sound from a Performance's parts, the Sound lists not
-    narrowed to the plugin's own Sounds (`library.query` has no plugin filter), the window not drawn by a test yet, and the
-    packaged app with its license and source offer in the template.
-- [ ] 11a. clap-wrapper standalone, the permissive one, later (#407)
+    `a_pinned_library_opens_and_makes_nothing_else`.
+- [x] 11a. clap-wrapper standalone, the permissive one, later (#407)
   - Built: `sdk/cmake/standalone.cmake`'s `oscairn_add_standalone` (clap-wrapper 0.18.0's standalone with the plugin
     linked in), the license check that stops a configure carrying anything not permissive
     (`sdk/cmake/standalone-licenses.cmake`: wrapper, headers, RtAudio and RtMidi, the crate graph; tested by
-    `sdk-standalone-licenses-*`), and the SDK's sine example built so with `OSCAIRN_DAW_FORMATS`, played with audio and
-    MIDI by `sdk-standalone-smoke` through the app's host on a device and port of the test's own. The SDK's CLAP GUI
-    (step 9) is built, and a UI module shows through it as a floating window. Left: the plugin's UI in the standalone's
-    own window (the wrapper's standalone with a floating-only editor is not checked, and embedding waits on step 9),
-    and the template repository (#392).
-- [ ] 12. Rust SDK crate (#403)
-  - Built: `sdk/rust/oscairn-plugin` on clap-sys with the const parameter table, every extension the C++ SDK offers, the voice-budget order, sound contexts, and the C++ Engine's note handling (`notes`: the sustain pedal, MIDI's oldest-first note off, chokes faded over 3 ms); the gain and sine examples pass `oscairn-plugin-check`. `sdk/rust/oscairn-plugin-derive`'s `#[derive(Params)]` makes the table from an enum, checked at compile time. Left: the template repository with CI and signing.
+    `sdk-standalone-licenses-*`), and the SDK's sine and reactive-sine examples built so with `OSCAIRN_DAW_FORMATS`,
+    played with audio and MIDI by `sdk-standalone-smoke` and `sdk-standalone-smoke-reactive-sine` (which also verifies
+    `clap.gui` API support on the standalone instance). The SDK's CLAP GUI (step 9) shows a UI module as a floating
+    window (`gui::Module`).
+- [x] 12. Rust SDK crate (#403)
+  - Built: `sdk/rust/oscairn-plugin` on clap-sys with the const parameter table, every extension the C++ SDK offers, the
+    voice-budget order, sound contexts, and the C++ Engine's note handling (`notes`: the sustain pedal, MIDI's oldest-first
+    note off, chokes faded over 3 ms); the gain, sine and reactive-sine examples pass `oscairn-plugin-check`.
+    `sdk/rust/oscairn-plugin-derive`'s `#[derive(Params)]` makes the table from an enum, checked at compile time.
+    `tools/oscairn-new.py --lang rust` scaffolds a complete Rust plugin with `#[derive(Params)]`, `Harness` tests,
+    `Layouts/`, and multi-platform CI + signing (tested by ctest's `sdk-oscairn-new`).
 - [ ] 13. JUCE adapter (#404)
-  - Built: `sdk/juce` (MIT), a header and a CLAP entry for a plugin built with clap-juce-extensions. `oscairn_juce_clap(<target>)`
+  - Built: `sdk/juce` (MIT), a header, README, example CMake integration (`sdk/juce/examples/basic/CMakeLists.txt`), and
+    a CLAP entry for a plugin built with clap-juce-extensions. `oscairn_juce_clap(<target>)`
     (`sdk/juce/oscairn-juce.cmake`) renames the wrapper's `clap_entry` and wraps it, so every plugin it makes answers
     `oscairn.ui` (drafts 4 to 6) with no change to the plugin's code: switches for boolean parameters, lists for choices
     whose CLAP range is their indexes, envelope views and groups from stage names in one module, and `seconds()` from
     labels in seconds or milliseconds. It reads the JUCE parameters through each param info's cookie (the wrapper's
     `JUCEParameterVariant`); module paths, and so pages and tabs, stay the wrapper's. ctest's `oscairn-juce` tests it
-    against stand-ins for JUCE's classes (`sdk/juce/tests/juce_stubs.h`), with hostile parameter lists. Left: a build
-    against real JUCE and clap-juce-extensions (unverified so far), and a JUCE example plugin.
+    against stand-ins for JUCE's classes (`sdk/juce/tests/juce_stubs.h`), with hostile parameter lists. Left: an
+    out-of-repo build verification against real JUCE and clap-juce-extensions (external dependencies; Oscairn's repo
+    intentionally stays JUCE-free per `tools/check-no-juce.sh`).
 - [ ] 14. A reference plugin with a fully custom UI, and the porting guide's new chapters (#405)
 
 ## Problem

@@ -230,9 +230,16 @@ uint32_t supportedScreenAppearances()
 #endif
 }  // namespace freeaudio::clap_wrapper::standalone
 
+#ifndef OSCAIRN_STANDALONE_PLUGIN_ID
+#define OSCAIRN_STANDALONE_PLUGIN_ID "org.oscairn.example.sine"
+#endif
+#ifndef OSCAIRN_STANDALONE_EXPECT_GUI
+#define OSCAIRN_STANDALONE_EXPECT_GUI 0
+#endif
+
 int main(int, char **argv)
 {
-  auto plugin = sa::mainCreatePlugin(&clap_entry, "org.oscairn.example.sine", 0, 1, argv);
+  auto plugin = sa::mainCreatePlugin(&clap_entry, OSCAIRN_STANDALONE_PLUGIN_ID, 0, 1, argv);
   if (!plugin) return fail("the standalone did not create the plugin");
   sa::mainStartAudio();
   auto *host = sa::getStandaloneHost();
@@ -240,8 +247,32 @@ int main(int, char **argv)
   if (!midi || std::find(midi->opened.begin(), midi->opened.end(), "fake-in") == midi->opened.end())
     return fail("the standalone did not open the MIDI input");
   std::printf("ok: the plugin plays on the device, the MIDI input is open\n");
-  std::printf("%s\n", plugin->_ext._gui ? "ok: the plugin has a CLAP GUI, which the window shows"
-                                        : "note: the plugin has no CLAP GUI; the window shows the wrapper's own");
+  const auto *gui = plugin->_ext._gui
+                        ? plugin->_ext._gui
+                        : (plugin->_plugin && plugin->_plugin->get_extension
+                               ? static_cast<const clap_plugin_gui_t *>(
+                                     plugin->_plugin->get_extension(plugin->_plugin, CLAP_EXT_GUI))
+                               : nullptr);
+  if (gui)
+  {
+    const char *api = nullptr;
+    bool floating = false;
+    if (!gui->get_preferred_api || !gui->is_api_supported ||
+        !gui->get_preferred_api(plugin->_plugin, &api, &floating) || !api || !api[0] ||
+        !gui->is_api_supported(plugin->_plugin, api, floating))
+      return fail("the plugin's CLAP GUI did not report a supported API");
+    std::printf("ok: the plugin has a CLAP GUI (%s, %s), which the window shows\n", api,
+                floating ? "floating" : "embedded");
+    std::printf("ok: the standalone verifies CLAP GUI support\n");
+  }
+  else if (OSCAIRN_STANDALONE_EXPECT_GUI)
+  {
+    return fail("expected the plugin to expose a CLAP GUI");
+  }
+  else
+  {
+    std::printf("note: the plugin has no CLAP GUI; the window shows the wrapper's own\n");
+  }
 
   using namespace std::chrono_literals;
   if (!waitFor([](float peak) { return peak == 0.f; }, 2s)) return fail("not silent before a note");

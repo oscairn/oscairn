@@ -682,7 +682,7 @@ impl Worker {
         let pending: Vec<Pending> = self.pending.drain().map(|(_, p)| p).collect();
         let out: Vec<To> = self.out.drain().map(|(_, t)| t).collect();
         for p in pending {
-            if let Pending::Request(To::Shell(t)) = p {
+            if let Pending::Request(To::Shell(t)) | Pending::Opened(To::Shell(t), _) = p {
                 (self.post)(t, Err(why.into()));
             }
         }
@@ -1352,5 +1352,50 @@ mod tests {
     fn an_apps_swapped_memory_is_its_memory() {
         assert_eq!(resident_and_swapped("Name:\tVmRSS: x\nVmHWM:\t  900 kB\nVmRSS:\t   100 kB\nRssAnon:\t 60 kB\nVmSwap:\t    28 kB\n"), 128 << 10);
         assert_eq!(resident_and_swapped(""), 0, "ended");
+    }
+
+    #[test]
+    fn lost_answers_pending_opened_with_error() {
+        let (tx, _rx) = channel();
+        let posted = std::sync::Arc::new(std::sync::Mutex::new(Vec::<(u64, Answer)>::new()));
+        let sink = posted.clone();
+        let mut worker = Worker {
+            socket: PathBuf::from("/nonexistent"),
+            data: None,
+            registry: Box::new(Registry::default),
+            post: Box::new(move |token, answer| sink.lock().unwrap().push((token, answer))),
+            report: Box::new(|_| {}),
+            offer: Box::new(|_| {}),
+            offered: HashSet::new(),
+            tx,
+            stream: None,
+            generation: 0,
+            next: 0,
+            pending: HashMap::from([
+                (1, Pending::Request(To::Shell(10))),
+                (2, Pending::Opened(To::Shell(20), 4242)),
+            ]),
+            out: HashMap::new(),
+            forwarded: HashMap::new(),
+            fds: VecDeque::new(),
+            waiting: HashMap::new(),
+            starting: HashMap::new(),
+            children: HashMap::new(),
+            crashes: HashMap::new(),
+            measured: BTreeMap::new(),
+            rolled_back: HashMap::new(),
+            watcher: None,
+            cgroups: None,
+        };
+        worker.lost("engine disconnected");
+        let mut got = posted.lock().unwrap().clone();
+        got.sort_by_key(|(t, _)| *t);
+        assert_eq!(
+            got,
+            vec![
+                (10, Err("engine disconnected".into())),
+                (20, Err("engine disconnected".into())),
+            ]
+        );
     }
 }

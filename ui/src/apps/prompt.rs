@@ -416,8 +416,8 @@ mod tests {
             "sounds.discard", "sounds.get", "sounds.prepare", "sounds.select",
             "state.info", "state.save", "transport", "transport.get", "ui.channels",
             "ui.performance", "ui.read", "ui.send", "widgets.data",
-            "window.info", "window.show", "wires.connect", "wires.disconnect",
-            "wires.enable", "wires.meters", "wires.mix", "wires.zones",
+            "window.info", "window.show", "wires.channels", "wires.connect", "wires.disconnect",
+            "wires.enable", "wires.meters", "wires.mix", "wires.splice", "wires.zones",
         ]),
         ("library", "read and change your library: Sounds, Performances, setlists and samples", &[
             "assets.chosen", "assets.collect", "assets.import", "assets.items", "assets.libraries", "assets.register",

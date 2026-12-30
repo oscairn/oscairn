@@ -226,6 +226,8 @@ const GRANTS: &[(&str, u32)] = &[
     ("parts.fromSound", EDIT),
     ("wires.connect", EDIT),
     ("wires.disconnect", EDIT),
+    ("wires.splice", EDIT),
+    ("wires.channels", EDIT),
     ("wires.enable", EDIT),
     ("wires.mix", EDIT),
     ("wires.zones", EDIT),
@@ -532,7 +534,7 @@ fn permitted(session: &Session, granted: u32, method: &str, p: &Value) -> Result
     Ok(())
 }
 
-const HELLO: &str = r#"{"protocolVersion":1,"server":"oscairn","capabilities":["performance.save","performance.load","performance.reload","performance.prepare","performance.warmth","performance.reopen","performance.export","budget.set","budget.forget","budget.estimate","performance.info","performance.setInfo","library.query","library.favorite","library.tag","library.edit","library.copy","library.export","library.exportLibrary","setlists.get","setlists.save","library.types","library.folders","library.addFolder","library.removeFolder","audition.start","audition.stop","audition.switch","audition.get","record.start","record.stop","record.get","record.takes","library.rescan","library.contents","library.install","library.libraries","library.uninstall","library.delete","library.save","library.load","parts.saveSound","parts.loadSound","parts.fromSound","parts.exportSound","performance.contents","performance.import","state.info","state.save","window.info","window.show","presets.list","properties.list","properties.get","properties.set","properties.request","sounds.get","sounds.prepare","sounds.select","sounds.discard","sounds.presets","assets.register","assets.import","assets.libraries","assets.uninstall","assets.collect","session.status","engine.attach","engine.release","engine.timing","params.list","params.get","params.set","params.text","params.gesture","ui.channels","ui.read","ui.send","ui.performance","graph.audio-routing","graph.get","graph.add","effects.create","effects.resources","instruments.share","graph.remove","graph.replace","graph.connect","graph.disconnect","graph.map","graph.unmap","graph.commit","graph.offMode","parts.add","parts.remove","parts.insert","parts.removeNode","parts.move","parts.addSplit","parts.removeSplit","parts.addLane","parts.removeLane","parts.lane","parts.input","parts.output","parts.send","parts.level","parts.name","parts.solo","parts.pan","master.set","graph.role","parts.meters","wires.meters","edit.undo","edit.redo","edit.history","wires.connect","wires.disconnect","wires.enable","graph.enable","wires.mix","wires.zones","scenes.add","scenes.store","scenes.select","scenes.remove","scenes.name","scenes.scope","scenes.transition","scenes.tempo","scenes.untouched","controls.add","controls.remove","controls.name","controls.targets","controls.source","controls.set","subscribe","unsubscribe","transport.get","transport.set","notes.send","notes.controller","notes.panic","midi.ignore","controllers.set","controllers.view","controllers.get","controllers.inputs","controllers.choose","controllers.ignore","controllers.sceneSelect","controllers.resetShift","pads.get","pads.set","pads.play","pads.pressure","assignments.get","assignments.set","assignments.link","assignments.latch","assignments.reset","assignments.takeUp","assignments.controls","input.get","input.set","play.get","play.set","parts.midiOut","trust.list","trust.set","trust.remove","packages.list","packages.findItem","packages.install","packages.addPart","packages.removePart","packages.job","packages.cancel","packages.installed","packages.removal","packages.uninstall","packages.preinstalled","packages.repositories","packages.addRepository","packages.removeRepository","packages.enableRepository","packages.setDeviceRepositories","keys.list","keys.make","memory.release","record.retro","record.delete","record.rename","record.play","record.storage","record.export","record.exportJob","record.exportCancel","harmony.get","harmony.set","hardware.capabilities","audio.devices","audio.set","audio.outputMode","panel.lamps","settings.keepTempo","settings.usbLevel","settings.usbOutput","apps.registerSource","apps.registerAudio","apps.unregisterAudio","apps.setAudio","ports.list","system.rolandNextBoot","system.reset"],"limits":{"messageBytes":65536,"depth":32,"batch":64,"parameterChanges":128}}"#;
+const HELLO: &str = r#"{"protocolVersion":1,"server":"oscairn","capabilities":["performance.save","performance.load","performance.reload","performance.prepare","performance.warmth","performance.reopen","performance.export","budget.set","budget.forget","budget.estimate","performance.info","performance.setInfo","library.query","library.favorite","library.tag","library.edit","library.copy","library.export","library.exportLibrary","setlists.get","setlists.save","library.types","library.folders","library.addFolder","library.removeFolder","audition.start","audition.stop","audition.switch","audition.get","record.start","record.stop","record.get","record.takes","library.rescan","library.contents","library.install","library.libraries","library.uninstall","library.delete","library.save","library.load","parts.saveSound","parts.loadSound","parts.fromSound","parts.exportSound","performance.contents","performance.import","state.info","state.save","window.info","window.show","presets.list","properties.list","properties.get","properties.set","properties.request","sounds.get","sounds.prepare","sounds.select","sounds.discard","sounds.presets","assets.register","assets.import","assets.libraries","assets.uninstall","assets.collect","session.status","engine.attach","engine.release","engine.timing","params.list","params.get","params.set","params.text","params.gesture","ui.channels","ui.read","ui.send","ui.performance","graph.audio-routing","graph.get","graph.add","effects.create","effects.resources","instruments.share","graph.remove","graph.replace","graph.connect","graph.disconnect","graph.map","graph.unmap","graph.commit","graph.offMode","parts.add","parts.remove","parts.insert","parts.removeNode","parts.move","parts.addSplit","parts.removeSplit","parts.addLane","parts.removeLane","parts.lane","parts.input","parts.output","parts.send","parts.level","parts.name","parts.solo","parts.pan","master.set","graph.role","parts.meters","wires.meters","edit.undo","edit.redo","edit.history","wires.connect","wires.disconnect","wires.splice","wires.channels","wires.enable","graph.enable","wires.mix","wires.zones","scenes.add","scenes.store","scenes.select","scenes.remove","scenes.name","scenes.scope","scenes.transition","scenes.tempo","scenes.untouched","controls.add","controls.remove","controls.name","controls.targets","controls.source","controls.set","subscribe","unsubscribe","transport.get","transport.set","notes.send","notes.controller","notes.panic","midi.ignore","controllers.set","controllers.view","controllers.get","controllers.inputs","controllers.choose","controllers.ignore","controllers.sceneSelect","controllers.resetShift","pads.get","pads.set","pads.play","pads.pressure","assignments.get","assignments.set","assignments.link","assignments.latch","assignments.reset","assignments.takeUp","assignments.controls","input.get","input.set","play.get","play.set","parts.midiOut","trust.list","trust.set","trust.remove","packages.list","packages.findItem","packages.install","packages.addPart","packages.removePart","packages.job","packages.cancel","packages.installed","packages.removal","packages.uninstall","packages.preinstalled","packages.repositories","packages.addRepository","packages.removeRepository","packages.enableRepository","packages.setDeviceRepositories","keys.list","keys.make","memory.release","record.retro","record.delete","record.rename","record.play","record.storage","record.export","record.exportJob","record.exportCancel","harmony.get","harmony.set","hardware.capabilities","audio.devices","audio.set","audio.outputMode","panel.lamps","settings.keepTempo","settings.usbLevel","settings.usbOutput","apps.registerSource","apps.registerAudio","apps.unregisterAudio","apps.setAudio","ports.list","system.rolandNextBoot","system.reset"],"limits":{"messageBytes":65536,"depth":32,"batch":64,"parameterChanges":128}}"#;
 
 fn host_failure(e: HostError) -> Failure {
     match e {
@@ -859,7 +861,7 @@ fn invoke(session: &mut Session, client: &mut JsonRpc, relay: Option<&mut (dyn A
             session.set_node_enabled(n, boolean(p.member("enabled"))?).map_err(|e| invalid(&e))?;
             Ok(r#"{"accepted":true}"#.to_owned())
         }
-        "wires.connect" | "wires.disconnect" | "wires.mix" | "wires.zones" => wires_edit(session, method, p),
+        "wires.connect" | "wires.disconnect" | "wires.splice" | "wires.channels" | "wires.mix" | "wires.zones" => wires_edit(session, method, p),
         "wires.enable" => {
             fields(p, &["wire", "enabled"])?;
             let wire = integer(p.member("wire"), u32::MAX)?;
@@ -2226,7 +2228,24 @@ fn meters(session: &Session, method: &str) -> String {
     }
 }
 
-/// wires.connect, wires.disconnect, wires.mix and wires.zones; the Session's refusals answer -32003.
+fn parse_channels(pairs: &Value) -> Result<Vec<(u32, u32)>> {
+    let Value::Array(items) = pairs else { return Err(invalid("channels is an array of [from, to] pairs")) };
+    if items.len() > oscairn_engine_core::graph::MAX_AUDIO_CHANNELS as usize {
+        return Err(invalid("Too many channel pairs"));
+    }
+    let mut channels = Vec::with_capacity(items.len());
+    let maximum = oscairn_engine_core::graph::MAX_AUDIO_CHANNELS - 1;
+    for item in items {
+        let Value::Array(pair) = item else { return Err(invalid("channels is an array of [from, to] pairs")) };
+        if pair.len() != 2 {
+            return Err(invalid("channels is an array of [from, to] pairs"));
+        }
+        channels.push((integer(pair.first(), maximum)?, integer(pair.get(1), maximum)?));
+    }
+    Ok(channels)
+}
+
+/// wires.connect, wires.disconnect, wires.splice, wires.channels, wires.mix and wires.zones; the Session's refusals answer -32003.
 fn wires_edit(session: &mut Session, method: &str, p: &Value) -> Result<String> {
     let refused = |e: String| Failure::new(-32003, e);
     match method {
@@ -2246,18 +2265,7 @@ fn wires_edit(session: &mut Session, method: &str, p: &Value) -> Result<String> 
                 return Err(invalid("Note wires have no ports or channels"));
             }
             if let Some(pairs) = p.member("channels") {
-                let Value::Array(items) = pairs else { return Err(invalid("channels is an array of [from, to] pairs")) };
-                for item in items {
-                    let Value::Array(pair) = item else { return Err(invalid("channels is an array of [from, to] pairs")) };
-                    if pair.len() != 2 {
-                        return Err(invalid("channels is an array of [from, to] pairs"));
-                    }
-                    let maximum = oscairn_engine_core::graph::MAX_AUDIO_CHANNELS - 1;
-                    w.channels.push((integer(pair.first(), maximum)?, integer(pair.get(1), maximum)?));
-                    if w.channels.len() > oscairn_engine_core::graph::MAX_AUDIO_CHANNELS as usize {
-                        return Err(invalid("Too many channel pairs"));
-                    }
-                }
+                w.channels = parse_channels(pairs)?;
             }
             if p.member("zones").is_some() {
                 if w.kind != crate::session::WireKind::Notes {
@@ -2277,6 +2285,19 @@ fn wires_edit(session: &mut Session, method: &str, p: &Value) -> Result<String> 
         "wires.disconnect" => {
             fields(p, &["wire"])?;
             session.disconnect_wire(integer(p.member("wire"), u32::MAX)?).map_err(refused)?;
+        }
+        "wires.splice" => {
+            fields(p, &["wire", "node"])?;
+            let wire = integer(p.member("wire"), u32::MAX)?;
+            let n = node(session, p.member("node"))?;
+            let (into, out) = session.splice_wire(wire, n).map_err(refused)?;
+            return Ok(format!(r#"{{"wires":[{into},{out}]}}"#));
+        }
+        "wires.channels" => {
+            fields(p, &["wire", "channels"])?;
+            let wire = integer(p.member("wire"), u32::MAX)?;
+            let channels = parse_channels(p.member("channels").ok_or_else(|| invalid("channels is an array of [from, to] pairs"))?)?;
+            session.set_wire_channels(wire, channels).map_err(refused)?;
         }
         "wires.mix" => {
             fields(p, &["wire", "level", "pan", "mute", "solo"])?;
@@ -3802,5 +3823,202 @@ mod tests {
         let _ = rpc.dispatch(&mut session, set_req.as_bytes());
         let after_move = rpc.notifications(&mut session, 3_000_000_000);
         assert!(after_move.iter().any(|n| n.contains(r#""method":"controls.changed""#) && n.contains("0.75")), "real knob move emits controls.changed: {after_move:?}");
+    }
+
+    #[test]
+    fn wires_splice_uses_nonzero_clap_ports_preserves_mix_and_rolls_back_on_refusal() {
+        use oscairn_clap_host::{Descriptor, Port as ClapPort, StandInPlugin};
+        use oscairn_engine_core::graph::{GRAPH_INPUT, GRAPH_OUTPUT, Port as GraphPort};
+        use std::ffi::CString;
+
+        let mut session = Session::with_layout(
+            48_000.0,
+            128,
+            vec![GraphPort { id: 0, channels: 2 }],
+            vec![GraphPort { id: 0, channels: 2 }],
+        )
+        .unwrap();
+        let mut rpc = JsonRpc::new();
+
+        // JUCE-style CLAP effect: input port ID 32768, output port ID 1 (non-zero main ports).
+        let juce_fx = session
+            .add_stand_in(StandInPlugin {
+                descriptor: Descriptor::default(),
+                inputs: vec![ClapPort { id: 32768, name: CString::new("Main In").unwrap(), channels: 2, flags: 1 }],
+                outputs: vec![ClapPort { id: 1, name: CString::new("Main Out").unwrap(), channels: 2, flags: 1 }],
+                note_inputs: 0,
+                note_outputs: 0,
+                parameters: Vec::new(),
+                reason: String::new(),
+            })
+            .unwrap();
+
+        // Sink-only plugin with no audio outputs: splicing it must fail and roll back cleanly.
+        let sink_only = session
+            .add_stand_in(StandInPlugin {
+                descriptor: Descriptor::default(),
+                inputs: vec![ClapPort { id: 100, name: CString::new("In").unwrap(), channels: 2, flags: 1 }],
+                outputs: Vec::new(),
+                note_inputs: 0,
+                note_outputs: 0,
+                parameters: Vec::new(),
+                reason: String::new(),
+            })
+            .unwrap();
+
+        // Create a user audio wire with explicit channels, custom level/pan/mute/solo, and disabled state.
+        let connect = format!(
+            r#"{{"jsonrpc":"2.0","id":1,"method":"wires.connect","params":{{"kind":"audio","from":{GRAPH_INPUT},"to":{GRAPH_OUTPUT},"fromPort":0,"toPort":0,"channels":[[0,0],[0,1]],"level":0.6,"pan":-0.25}}}}"#
+        );
+        let reply = rpc.dispatch(&mut session, connect.as_bytes()).unwrap();
+        let wire_id = json::parse(reply.as_bytes())
+            .unwrap()
+            .member("result")
+            .and_then(|r| r.member("wire"))
+            .and_then(|v| match v {
+                Value::Number(n) => n.parse::<u32>().ok(),
+                _ => None,
+            })
+            .unwrap();
+        let mix_req = format!(
+            r#"{{"jsonrpc":"2.0","id":2,"method":"wires.mix","params":{{"wire":{wire_id},"level":0.6,"pan":-0.25,"mute":true,"solo":true}}}}"#
+        );
+        assert!(rpc.dispatch(&mut session, mix_req.as_bytes()).unwrap().contains(r#""accepted":true"#));
+        let en_req = format!(
+            r#"{{"jsonrpc":"2.0","id":3,"method":"wires.enable","params":{{"wire":{wire_id},"enabled":false}}}}"#
+        );
+        assert!(rpc.dispatch(&mut session, en_req.as_bytes()).unwrap().contains(r#""accepted":true"#));
+
+        // Splice juce_fx into the wire atomically.
+        let splice_req = format!(
+            r#"{{"jsonrpc":"2.0","id":4,"method":"wires.splice","params":{{"wire":{wire_id},"node":{juce_fx}}}}}"#
+        );
+        let spliced = rpc.dispatch(&mut session, splice_req.as_bytes()).unwrap();
+        let ids: Vec<u32> = json::parse(spliced.as_bytes())
+            .unwrap()
+            .member("result")
+            .and_then(|r| r.member("wires"))
+            .and_then(|v| match v {
+                Value::Array(items) => items
+                    .iter()
+                    .map(|item| match item {
+                        Value::Number(n) => n.parse::<u32>().ok(),
+                        _ => None,
+                    })
+                    .collect::<Option<Vec<_>>>(),
+                _ => None,
+            })
+            .unwrap();
+        assert_eq!(ids.len(), 2, "splice returns [into, out] wire ids: {spliced}");
+        assert!(session.wires().iter().all(|w| w.id != wire_id), "original wire replaced");
+
+        let into = session.wires().iter().find(|w| w.id == ids[0]).unwrap();
+        assert_eq!((into.from, into.from_port, into.to, into.to_port), (GRAPH_INPUT, 0, juce_fx, 32768));
+        assert_eq!(into.channels, vec![(0, 0), (0, 1)], "channels preserved on incoming wire");
+        assert!((into.level - 1.0).abs() < 1e-9 && !into.mute && !into.solo && into.enabled);
+
+        let out = session.wires().iter().find(|w| w.id == ids[1]).unwrap();
+        assert_eq!((out.from, out.from_port, out.to, out.to_port), (juce_fx, 1, GRAPH_OUTPUT, 0));
+        assert!((out.level - 0.6).abs() < 1e-9 && (out.pan - -0.25).abs() < 1e-9);
+        assert!(out.mute && out.solo && !out.enabled, "mix/mute/solo/enabled preserved on outgoing wire");
+        let out_id = out.id;
+
+        // Refusal rollback: splicing sink_only (no audio outputs) into `out` fails and leaves `out` untouched.
+        let before = session.wires().to_vec();
+        let bad_req = format!(
+            r#"{{"jsonrpc":"2.0","id":5,"method":"wires.splice","params":{{"wire":{out_id},"node":{sink_only}}}}}"#
+        );
+        let refused = rpc.dispatch(&mut session, bad_req.as_bytes()).unwrap();
+        assert!(refused.contains("-32003"), "sink-only splice refused: {refused}");
+        assert_eq!(session.wires(), before.as_slice(), "failed splice leaves wires completely untouched");
+
+        // Cycle rollback: splicing juce_fx into its own outgoing wire fails and leaves wires untouched.
+        let cycle_req = format!(
+            r#"{{"jsonrpc":"2.0","id":6,"method":"wires.splice","params":{{"wire":{out_id},"node":{juce_fx}}}}}"#
+        );
+        let cycle_refused = rpc.dispatch(&mut session, cycle_req.as_bytes()).unwrap();
+        assert!(cycle_refused.contains("-32003"), "cyclic splice refused: {cycle_refused}");
+        assert_eq!(session.wires(), before.as_slice(), "cyclic splice rolls back cleanly");
+    }
+
+    #[test]
+    fn wires_channels_updates_in_place_rejects_mismatch_and_is_idempotent() {
+        use oscairn_engine_core::graph::{GRAPH_INPUT, GRAPH_OUTPUT, Port as GraphPort};
+
+        let mut session = Session::with_layout(
+            48_000.0,
+            128,
+            vec![GraphPort { id: 0, channels: 2 }, GraphPort { id: 1, channels: 4 }],
+            vec![GraphPort { id: 0, channels: 2 }],
+        )
+        .unwrap();
+        let mut rpc = JsonRpc::new();
+
+        // Connect stereo input 0 -> stereo output 0 with custom mix and disabled state.
+        let connect = format!(
+            r#"{{"jsonrpc":"2.0","id":1,"method":"wires.connect","params":{{"kind":"audio","from":{GRAPH_INPUT},"to":{GRAPH_OUTPUT},"fromPort":0,"toPort":0,"level":0.7,"pan":0.3}}}}"#
+        );
+        let reply = rpc.dispatch(&mut session, connect.as_bytes()).unwrap();
+        let wire_id = json::parse(reply.as_bytes())
+            .unwrap()
+            .member("result")
+            .and_then(|r| r.member("wire"))
+            .and_then(|v| match v {
+                Value::Number(n) => n.parse::<u32>().ok(),
+                _ => None,
+            })
+            .unwrap();
+        let mix_req = format!(
+            r#"{{"jsonrpc":"2.0","id":2,"method":"wires.mix","params":{{"wire":{wire_id},"level":0.7,"pan":0.3,"mute":true,"solo":false}}}}"#
+        );
+        assert!(rpc.dispatch(&mut session, mix_req.as_bytes()).unwrap().contains(r#""accepted":true"#));
+        let en_req = format!(
+            r#"{{"jsonrpc":"2.0","id":3,"method":"wires.enable","params":{{"wire":{wire_id},"enabled":false}}}}"#
+        );
+        assert!(rpc.dispatch(&mut session, en_req.as_bytes()).unwrap().contains(r#""accepted":true"#));
+
+        // Update channels in place to Mono L.
+        let mono_l = format!(
+            r#"{{"jsonrpc":"2.0","id":4,"method":"wires.channels","params":{{"wire":{wire_id},"channels":[[0,0],[0,1]]}}}}"#
+        );
+        assert!(rpc.dispatch(&mut session, mono_l.as_bytes()).unwrap().contains(r#""accepted":true"#));
+        let w = session.wires().iter().find(|w| w.id == wire_id).unwrap();
+        assert_eq!(w.channels, vec![(0, 0), (0, 1)]);
+        assert!((w.level - 0.7).abs() < 1e-9 && (w.pan - 0.3).abs() < 1e-9 && w.mute && !w.solo && !w.enabled);
+
+        // Idempotent on rapid double-tap with identical payload.
+        assert!(rpc.dispatch(&mut session, mono_l.as_bytes()).unwrap().contains(r#""accepted":true"#));
+        assert_eq!(session.wires().len(), 1);
+        assert_eq!(session.wires()[0].id, wire_id);
+        assert_eq!(session.wires()[0].channels, vec![(0, 0), (0, 1)]);
+
+        // Out-of-range channel mapping is refused WITHOUT deleting or modifying the wire.
+        let bad = format!(
+            r#"{{"jsonrpc":"2.0","id":5,"method":"wires.channels","params":{{"wire":{wire_id},"channels":[[2,0],[2,1]]}}}}"#
+        );
+        assert!(rpc.dispatch(&mut session, bad.as_bytes()).unwrap().contains("-32003"));
+        let w = session.wires().iter().find(|w| w.id == wire_id).unwrap();
+        assert_eq!(w.channels, vec![(0, 0), (0, 1)]);
+
+        // Mismatched 4ch -> 2ch wire: clearing channels to [] (auto-match) is refused without deleting the wire.
+        let connect_4ch = format!(
+            r#"{{"jsonrpc":"2.0","id":6,"method":"wires.connect","params":{{"kind":"audio","from":{GRAPH_INPUT},"to":{GRAPH_OUTPUT},"fromPort":1,"toPort":0,"channels":[[0,0],[1,1]]}}}}"#
+        );
+        let reply4 = rpc.dispatch(&mut session, connect_4ch.as_bytes()).unwrap();
+        let wire4 = json::parse(reply4.as_bytes())
+            .unwrap()
+            .member("result")
+            .and_then(|r| r.member("wire"))
+            .and_then(|v| match v {
+                Value::Number(n) => n.parse::<u32>().ok(),
+                _ => None,
+            })
+            .unwrap();
+        let clear4 = format!(
+            r#"{{"jsonrpc":"2.0","id":7,"method":"wires.channels","params":{{"wire":{wire4},"channels":[]}}}}"#
+        );
+        assert!(rpc.dispatch(&mut session, clear4.as_bytes()).unwrap().contains("-32003"));
+        let w4 = session.wires().iter().find(|w| w.id == wire4).unwrap();
+        assert_eq!(w4.channels, vec![(0, 0), (1, 1)]);
     }
 }

@@ -699,8 +699,8 @@ pub fn start(id: usize, ui: &Shell, socket: PathBuf, profile: &Profile, post: im
                 a.open_part(part_id);
             } else if open_output {
                 let items = a.play.output_mode_items();
-                a.play_output_menu = true;
                 a.open_menu(Screen::Play, "Output mode", items);
+                a.play_output_menu = true;
             }
         })
     });
@@ -1877,9 +1877,10 @@ impl App {
                 return;
             }
             Request::Panel(r) => {
-                // The scene select is no edit and an assignment compiles nothing, so no graph.changed says so.
-                use panel::Request::{Assign, Reset, SetSceneSelect, TakeUp};
-                let play_changed = matches!(r, SetSceneSelect | Assign | Reset | TakeUp) && result.is_ok();
+                // The scene select is no edit and an assignment compiles nothing, so no graph.changed says so;
+                // a part's take changes `input.receive` via `parts.input` + `graph.commit` and refreshes the graph.
+                use panel::Request::{Assign, Reset, SetSceneSelect, Take, TakeUp};
+                let play_changed = matches!(r, SetSceneSelect | Assign | Reset | Take | TakeUp) && result.is_ok();
                 self.on_panel(|p| p.reply(r, result));
                 if play_changed {
                     self.ask_performance();
@@ -3068,8 +3069,9 @@ impl App {
         if self.bar_more || (self.bar_extra() && stop == lead + self.bar_visible()) {
             let all = self.bar_more;
             let items = self.bar_list.iter().enumerate().filter(|(_, a)| all || a.menu_only).map(|(i, a)| menu::Item { enabled: a.enabled, tick: (a.menu_only && a.on).then_some(true), ..menu::Item::choice(a.label.clone(), i) }).collect();
+            self.open_menu(self.screen, "More", items);
             self.bar_menu = true;
-            return self.open_menu(self.screen, "More", items);
+            return;
         }
         let Some(act) = self.bar_list.get(stop - lead).cloned() else { return };
         if !act.enabled {
@@ -3114,7 +3116,6 @@ impl App {
                 let graph = &self.last_graph;
                 let name = |node: u64| graph["nodes"].as_array()?.iter().find(|n| n["id"].as_u64() == Some(node))?["name"].as_str().map(String::from);
                 let items = self.play.view_items(&name);
-                self.play_output_menu = false;
                 self.open_menu(Screen::Play, "Play view", items);
             }
             topbar::Do::Edit => self.go(Screen::Parts),
@@ -3574,6 +3575,9 @@ impl App {
 
     /// A menu over the screen `screen`, which gets what is chosen in it.
     fn open_menu(&mut self, screen: Screen, title: &str, items: Vec<menu::Item>) {
+        self.bar_menu = false;
+        self.play_output_menu = false;
+        self.quick.clear();
         self.edit_adds.clear(); // an "+ Add" menu left open is not this one
         if let Some(ui) = self.ui() {
             self.menu = Some((screen, menu::Menu::open(&ui, title, items)));
@@ -3584,6 +3588,7 @@ impl App {
         self.bar_menu = false;
         self.play_output_menu = false;
         self.quick.clear();
+        self.edit_adds.clear();
         if let Some((_, mut m)) = self.menu.take() {
             m.close();
         }
@@ -4735,5 +4740,36 @@ mod tests {
         assert!(!Request::Setlist(setlist::Request::Performances).waited_on());
         assert!(!Request::Info.waited_on());
         assert!(!Request::View.waited_on());
+    }
+
+    #[test]
+    fn open_menu_clears_stale_bar_menu_and_quick_flags() {
+        let screen = crate::tests::Screen::sized(1280, 900);
+        let profile = crate::profile::Profile::load(Some("fantom-07")).unwrap();
+        start(0, &screen.ui, "/nonexistent/engine.sock".into(), &profile, |_| {}).unwrap();
+        with_app(0, |a| {
+            a.bar_menu = true;
+            a.play_output_menu = true;
+            a.quick = vec![quick_glue::Quick::NotesOff];
+            a.open_menu(Screen::Play, "Play view", vec![menu::Item::choice("Mixer", 0)]);
+            assert!(!a.bar_menu, "bar_menu cleared when a new menu opens");
+            assert!(!a.play_output_menu, "play_output_menu cleared when a new menu opens");
+            assert!(a.quick.is_empty(), "quick cleared when a new menu opens");
+            assert!(a.edit_adds.is_empty(), "edit_adds cleared when a new menu opens");
+        });
+        stop(0);
+    }
+
+    #[test]
+    fn panel_take_reply_refreshes_performance_graph() {
+        let screen = crate::tests::Screen::sized(1280, 900);
+        let profile = crate::profile::Profile::load(Some("fantom-07")).unwrap();
+        start(0, &screen.ui, "/nonexistent/engine.sock".into(), &profile, |_| {}).unwrap();
+        with_app(0, |a| {
+            a.stale = true;
+            a.reply(Request::Panel(panel::Request::Take), Ok(json!({})));
+            assert!(!a.stale, "ask_performance clears stale and requests graph.get on panel::Request::Take");
+        });
+        stop(0);
     }
 }

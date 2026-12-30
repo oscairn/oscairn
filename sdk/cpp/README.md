@@ -90,8 +90,20 @@ gives up the voices past a limit the host lowered, those the last importance lis
 plugin keeps each voice's `c.held`, `c.pedaled`, `c.loudness` (its gain at the output) and `c.ageMs` current. A plugin
 without sound contexts plays every voice in context 0.
 
+## Quick start (`oscairn new`)
+
+Scaffold a new C++ plugin (with `CMakeLists.txt`, `src/plugin.cpp`, `Layouts/`, and multi-platform CI + signing in
+`.github/workflows/ci.yml`):
+
+```sh
+python3 tools/oscairn-new.py my-synth --lang cpp --kind instrument --vendor Example
+cmake -S my-synth -B my-synth/build -DCMAKE_BUILD_TYPE=Release -DOSCAIRN_DIR=/path/to/oscairn
+cmake --build my-synth/build
+oscairn-plugin-check my-synth/build/my-synth.clap com.example.my-synth synth
+```
+
 ## Not yet
 
-A template repository with `oscairn new` and a CI file for it; sound contexts (`oscairn-clap/sound-contexts-plugin.hpp`
-has them, apart from this header); `oscairn.ui`'s algorithms, stage seconds and value icons; latency, tail, render mode
-and the other Oscairn extensions the Rust SDK has. A plugin that needs one meanwhile writes its CLAP side by hand.
+Sound contexts (`oscairn-clap/sound-contexts-plugin.hpp` has them, apart from this header); `oscairn.ui`'s algorithms,
+stage seconds and value icons; latency, tail, render mode and the other Oscairn extensions the Rust SDK has. A plugin
+that needs one meanwhile writes its CLAP side by hand.

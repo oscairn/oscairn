@@ -70,12 +70,18 @@ impl App {
         // theme in the window runs the handlers of the screens, which this cannot be inside of.
         let (theme, meters, popup, placement) = self.settings.take_look();
         if let Some(popup) = popup {
-            self.popup_on = popup;
-            self.popup_first = false;
-            if !popup {
-                self.hide_popup();
-            }
-            self.subscribe_controls();
+            slint::Timer::single_shot(Duration::ZERO, move || {
+                for w in 0..crate::windows::COUNT {
+                    with_app(w, |a| {
+                        a.popup_on = popup;
+                        a.popup_first = false;
+                        if !popup {
+                            a.hide_popup();
+                        }
+                        a.subscribe_controls();
+                    });
+                }
+            });
         }
         if theme.is_some() || meters.is_some() || placement.is_some() {
             let weak = self.ui.clone();

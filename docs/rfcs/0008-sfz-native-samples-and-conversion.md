@@ -220,7 +220,7 @@ number. Loops, layers, articulations, filters, pan and preprocessing are step 3.
 
 ### AWM2 gap matrix (documentation level)
 
-Terms come from the MONTAGE M manuals and the [ESP notes](../yamaha-esp-samples-research.md).
+Terms come from the MONTAGE M manuals.
 Units, curves and selection rules are **not** verified against exports or hardware.
 [RFC 0013](0013-awm2-class-sample-engine.md) makes full AWM2 capability the Sampler's target:
 "approximated" below is a step toward that, not the end state.
@@ -242,7 +242,7 @@ Units, curves and selection rules are **not** verified against exports or hardwa
 
 ### Engine decision: native voice engine, reused SFZ parts
 
-Decided by Jacob, 2026-10-29, after the [ESP library inventory](../yamaha-esp-samples-research.md#jacobs-library-and-factory-content-2026-10-29).
+Decided by Jacob, 2026-10-29.
 Converting Yamaha sounds requires envelopes, filters and interpolation tuned against ESP
 measurements, which existing SFZ players do not model; large SFZ pianos require mature
 parsing and disk streaming, which they do.

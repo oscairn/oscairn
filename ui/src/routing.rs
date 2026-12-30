@@ -53,8 +53,8 @@ pub enum Request {
     Add,
     /// graph.add of a plugin being spliced into an existing wire (#1012).
     SpliceAdd,
-    /// wires.connect during audio channel cycling: preserves level/pan/mute/solo/enabled and re-selects the new wire id.
-    ChannelCycle { level: f64, pan: f64, mute: bool, solo: bool, enabled: bool },
+    /// wires.splice for the newly added plugin node id (#1012): commits on success, removes the node on error.
+    SpliceWire(u64),
     /// controls.add for a lane that has no control yet: its number comes back.
     LaneAdd(u64),
 }
@@ -87,8 +87,10 @@ enum Act {
     OpenPart(u64),
     EditNode(u64, u64),
     ToggleExpand(u64),
-    /// Enter tap/encoder wiring-target mode from the selected box's primary port.
+    /// Enter tap/encoder wiring-target mode from the selected box's port (or open a port menu if multiple).
     Connect,
+    /// Open a menu of wires touching the selected box or part so every wire action is reachable without touch (#1012).
+    Wires,
     ConnectLane,
     Keys,
     Power(u64, bool),
@@ -157,11 +159,6 @@ struct DragWire {
 #[derive(Clone, Debug)]
 struct PendingSplice {
     wire_id: u64,
-    from: u64,
-    to: u64,
-    from_port: u64,
-    to_port: u64,
-    notes: bool,
 }
 
 /// What a choice of the menu that is open means.
@@ -169,6 +166,8 @@ struct PendingSplice {
 enum Choice {
     LaneControl(u64, u64, u64),
     LaneParam(u64, u64, u64, u64),
+    SelectWire(u64),
+    ConnectPort { part: u64, node: u64, port: u64, is_input: bool, notes: bool },
 }
 
 /// A lane's wiring waiting for the control it made.
@@ -812,12 +811,7 @@ impl Screen {
                 if let (Some(new_node), Some(splice)) = (r["node"].as_u64(), self.pending_splice.take()) {
                     self.said.clear();
                     if self.g.wires.iter().any(|w| w.id == splice.wire_id) {
-                        self.out.push((Request::Edit, "wires.disconnect", json!({"wire": splice.wire_id})));
-                        self.push_connect(splice.from, splice.from_port, new_node, 0, splice.notes);
-                        self.push_connect(new_node, 0, splice.to, splice.to_port, splice.notes);
-                        self.out.push((Request::Edit, "graph.commit", json!({})));
-                        self.selected_wire = None;
-                        self.routed = Some((new_node, 0));
+                        self.out.push((Request::SpliceWire(new_node), "wires.splice", json!({"wire": splice.wire_id, "node": new_node})));
                     } else {
                         // Wire disappeared while picker was open: roll back the newly added plugin.
                         self.out.push((Request::Edit, "graph.remove", json!({"node": new_node, "userWires": "reconnect"})));
@@ -827,25 +821,26 @@ impl Screen {
                     self.show();
                 }
             }
-            (Request::ChannelCycle { level, pan, mute, solo, enabled }, Ok(r)) => {
-                if let Some(new_id) = r["wire"].as_u64() {
-                    self.selected_wire = Some(new_id);
-                    if mute || solo {
-                        self.out.push((Request::Edit, "wires.mix", json!({"wire": new_id, "level": level, "pan": pan, "mute": mute, "solo": solo})));
-                    }
-                    if !enabled {
-                        self.out.push((Request::Edit, "wires.enable", json!({"wire": new_id, "enabled": false})));
-                    }
-                }
+            (Request::SpliceWire(new_node), Ok(_)) => {
+                self.selected_wire = None;
+                self.routed = Some((new_node, 0));
                 self.out.push((Request::Edit, "graph.commit", json!({})));
                 self.show();
+            }
+            (Request::SpliceWire(new_node), Err(e)) if e.code != 0 => {
+                // Splice refused (e.g. incompatible ports or cycle): remove the newly added plugin so the graph stays untouched.
+                self.out.push((Request::Edit, "graph.remove", json!({"node": new_node, "userWires": "reconnect"})));
+                self.out.push((Request::Edit, "graph.commit", json!({})));
+                self.said = crate::client::refusal(&e);
+                self.show();
+                return true;
             }
             (Request::LaneAdd(op), Ok(r)) => {
                 if let Some(control) = r["control"].as_u64() {
                     self.lane_made(op, control);
                 }
             }
-            (Request::Edit | Request::Add | Request::SpliceAdd | Request::ChannelCycle { .. } | Request::LaneAdd(_), Err(e)) if e.code != 0 => {
+            (Request::Edit | Request::Add | Request::SpliceAdd | Request::LaneAdd(_), Err(e)) if e.code != 0 => {
                 self.pending_splice = None;
                 self.said = crate::client::refusal(&e);
                 self.show();
@@ -1339,6 +1334,9 @@ impl Screen {
             if self.primary_port_for_selection().is_some() {
                 cells.push(Self::cell(Act::Connect, "Connect", 0.7));
             }
+            if !self.touching_wires().is_empty() {
+                cells.push(Self::cell(Act::Wires, "Wires...", 0.7));
+            }
             rows.push(PRow { kind: 3, text: part.map_or(String::new(), |p| p.name.clone()), cells });
             return rows;
         }
@@ -1352,6 +1350,9 @@ impl Screen {
         let mut cells = vec![];
         if self.primary_port_for_selection().is_some() {
             cells.push(Self::cell(Act::Connect, "Connect", 0.7));
+        }
+        if !self.touching_wires().is_empty() {
+            cells.push(Self::cell(Act::Wires, "Wires...", 0.7));
         }
         if sends_notes && node == GRAPH_INPUT && self.keys_offered {
             cells.push(Self::cell(Act::Keys, "Keyboard", 0.8));
@@ -1451,21 +1452,21 @@ impl Screen {
     }
 
     /// Splices a chosen plugin into an existing wire (#1012): adds the plugin via `graph.add`, then on reply
-    /// disconnects the old wire, connects source -> plugin -> dest, and commits.
+    /// calls `wires.splice` atomically and commits.
     pub fn insert_plugin_on_wire(&mut self, wire_id: u64, p: &Plugin) {
-        let Some(w) = self.g.wires.iter().find(|w| w.id == wire_id).cloned() else { return };
-        self.pending_splice = Some(PendingSplice { wire_id, from: w.from, to: w.to, from_port: w.from_port, to_port: w.to_port, notes: w.notes });
+        if !self.g.wires.iter().any(|w| w.id == wire_id) {
+            return;
+        }
+        self.pending_splice = Some(PendingSplice { wire_id });
         let name = self.unique_name(&p.name);
         self.said.clear();
         self.out.push((Request::SpliceAdd, "graph.add", json!({"name": name, "path": p.path, "pluginId": p.id})));
     }
 
-    /// Push a connect request (`graph.connect` for main ports / notes, `wires.connect` for explicit audio ports).
+    /// Push a connect request (`graph.connect` for notes, `wires.connect` with explicit port IDs for audio).
     fn push_connect(&mut self, from: u64, from_port: u64, to: u64, to_port: u64, notes: bool) {
         if notes {
             self.out.push((Request::Edit, "graph.connect", json!({"kind": "notes", "from": from, "to": to})));
-        } else if from_port == 0 && to_port == 0 {
-            self.out.push((Request::Edit, "graph.connect", json!({"kind": "audio", "from": from, "to": to})));
         } else {
             self.out.push((Request::Edit, "wires.connect", json!({"kind": "audio", "from": from, "to": to, "fromPort": from_port, "toPort": to_port})));
         }
@@ -1495,18 +1496,114 @@ impl Screen {
         self.out.push((Request::Edit, "graph.commit", json!({})));
     }
 
-    /// Primary port index for the currently selected box or collapsed part (prefers output, falls back to input).
-    fn primary_port_for_selection(&self) -> Option<usize> {
+    /// All connectable ports for the currently selected box or collapsed part (prefers outputs, falls back to inputs).
+    fn selection_ports(&self) -> Vec<usize> {
         if self.routed_part != 0 {
-            let out = self.layout.ports.iter().position(|p| p.part == self.routed_part && !p.is_input);
-            return out.or_else(|| self.layout.ports.iter().position(|p| p.part == self.routed_part && p.is_input));
+            let outs: Vec<usize> = self.layout.ports.iter().enumerate()
+                .filter(|(_, p)| p.part == self.routed_part && !p.is_input)
+                .map(|(i, _)| i)
+                .collect();
+            if !outs.is_empty() {
+                return outs;
+            }
+            return self.layout.ports.iter().enumerate()
+                .filter(|(_, p)| p.part == self.routed_part && p.is_input)
+                .map(|(i, _)| i)
+                .collect();
         }
-        let (node, port) = self.routed?;
+        let Some((node, port)) = self.routed else { return vec![] };
         let matches = |p: &wires::LPort| {
             p.part == 0 && p.node == node && ((node != GRAPH_INPUT && node != GRAPH_OUTPUT) || p.port == port)
         };
-        self.layout.ports.iter().position(|p| matches(p) && !p.is_input)
-            .or_else(|| self.layout.ports.iter().position(|p| matches(p) && p.is_input))
+        let outs: Vec<usize> = self.layout.ports.iter().enumerate()
+            .filter(|(_, p)| matches(p) && !p.is_input)
+            .map(|(i, _)| i)
+            .collect();
+        if !outs.is_empty() {
+            return outs;
+        }
+        self.layout.ports.iter().enumerate()
+            .filter(|(_, p)| matches(p) && p.is_input)
+            .map(|(i, _)| i)
+            .collect()
+    }
+
+    /// Primary port index for the currently selected box or collapsed part (prefers output, falls back to input).
+    fn primary_port_for_selection(&self) -> Option<usize> {
+        self.selection_ports().first().copied()
+    }
+
+    /// Wires touching the currently selected box or part (empty when a wire or nothing is selected).
+    fn touching_wires(&self) -> Vec<&wires::Wire> {
+        if self.selected_wire.is_some() || (self.routed_part == 0 && self.routed.is_none()) {
+            return vec![];
+        }
+        self.g.wires.iter().filter(|w| self.touches(w)).collect()
+    }
+
+    /// Enter wiring-target mode starting from `port_idx`.
+    fn start_wiring_from(&mut self, port_idx: usize) {
+        let targets = self.compatible_targets(port_idx);
+        if targets.is_empty() {
+            self.said = "No compatible ports to connect".into();
+        } else {
+            self.wiring_from = Some(port_idx);
+            self.said = "Select a highlighted port to connect".into();
+            self.stop = Some(Stop::Port(targets[0]));
+        }
+    }
+
+    /// Menu of wires touching the selected box or part so hardware-only users can reach every wire action (#1012).
+    fn wires_menu(&mut self) -> Option<(String, Vec<Item>)> {
+        let wires: Vec<wires::Wire> = self.touching_wires().into_iter().cloned().collect();
+        if wires.is_empty() {
+            return None;
+        }
+        self.choices.clear();
+        let mut items = Vec::with_capacity(wires.len());
+        for w in wires {
+            let src = self.endpoint_name(w.from, w.from_port, w.notes);
+            let dst = self.endpoint_name(w.to, w.to_port, w.notes);
+            let kind = if w.notes { "Notes" } else { "Audio" };
+            let mut label = format!("{src} → {dst} ({kind})");
+            if !w.enabled {
+                label.push_str(" [Off]");
+            }
+            self.choices.push(Choice::SelectWire(w.id));
+            items.push(Item::choice(label, self.choices.len() - 1));
+        }
+        Some(("Wires".into(), items))
+    }
+
+    /// Menu to choose which port to wire from when a box or part exposes multiple ports (#1012).
+    fn connect_port_menu(&mut self, ports: &[usize]) -> Option<(String, Vec<Item>)> {
+        if ports.is_empty() {
+            return None;
+        }
+        self.choices.clear();
+        let mut items = Vec::with_capacity(ports.len());
+        for &idx in ports {
+            let Some(p) = self.layout.ports.get(idx) else { continue };
+            let label = if p.kind.is_notes() {
+                if p.name.is_empty() { "Notes".to_string() } else { p.name.clone() }
+            } else {
+                let ch = match p.channels {
+                    1 => "Mono".to_string(),
+                    2 => "Stereo".to_string(),
+                    n => format!("{n} ch"),
+                };
+                if p.name.is_empty() { format!("Audio ({ch})") } else { format!("{} ({ch})", p.name) }
+            };
+            self.choices.push(Choice::ConnectPort {
+                part: p.part,
+                node: p.node,
+                port: p.port,
+                is_input: p.is_input,
+                notes: p.kind.is_notes(),
+            });
+            items.push(Item::choice(label, self.choices.len() - 1));
+        }
+        (!items.is_empty()).then_some(("Connect port".into(), items))
     }
 
     /// Indices of all ports compatible with `from_idx` (and not already connected), sorted left-to-right, top-to-bottom.
@@ -1520,7 +1617,7 @@ impl Screen {
         list.into_iter().map(|t| t.0).collect()
     }
 
-    /// Whether both ends of an audio wire have at least 2 channels so L/R channel cycling is valid.
+    /// Whether both ends of an audio wire are stereo (2 channels) so Stereo / Mono L / Mono R cycling is valid.
     fn wire_audio_channels_capable(&self, w: &wires::Wire) -> bool {
         if w.notes {
             return false;
@@ -1537,37 +1634,28 @@ impl Screen {
         };
         let src_ch = src_ports.iter().find(|p| p.id == w.from_port).map_or(0, |p| p.channels);
         let dst_ch = dst_ports.iter().find(|p| p.id == w.to_port).map_or(0, |p| p.channels);
-        src_ch >= 2 && dst_ch >= 2
+        src_ch == 2 && dst_ch == 2
     }
 
-    /// Cycle audio wire channel routing between Stereo (auto), Mono L, and Mono R for a stereo-capable user wire.
+    /// Cycle audio wire channel routing between Stereo (auto), Mono L, and Mono R in place via `wires.channels`.
     fn cycle_audio_channels(&mut self, wire_id: u64) {
         let Some(w) = self.g.wires.iter().find(|w| w.id == wire_id && !w.notes && w.part.is_none()).cloned() else { return };
         if !self.wire_audio_channels_capable(&w) {
             return;
         }
-        let next_channels: Vec<Vec<u64>> = if w.channels.is_empty() {
-            vec![vec![0, 0], vec![0, 1]]
+        let next: Vec<(u64, u64)> = if w.channels.is_empty() || w.channels == [(0, 0), (1, 1)] {
+            vec![(0, 0), (0, 1)]
         } else if w.channels.iter().all(|c| c.0 == 0) {
-            vec![vec![1, 0], vec![1, 1]]
+            vec![(1, 0), (1, 1)]
         } else {
             vec![]
         };
-        self.said.clear();
-        self.out.push((Request::Edit, "wires.disconnect", json!({"wire": wire_id})));
-        let mut params = json!({
-            "kind": "audio",
-            "from": w.from,
-            "to": w.to,
-            "fromPort": w.from_port,
-            "toPort": w.to_port,
-            "level": w.level,
-            "pan": w.pan,
-        });
-        if !next_channels.is_empty() {
-            params["channels"] = json!(next_channels);
+        let next_json: Vec<Vec<u64>> = next.iter().map(|&(a, b)| vec![a, b]).collect();
+        if let Some(w) = self.g.wires.iter_mut().find(|w| w.id == wire_id) {
+            w.channels = next;
         }
-        self.out.push((Request::ChannelCycle { level: w.level, pan: w.pan, mute: w.mute, solo: w.solo, enabled: w.enabled }, "wires.connect", params));
+        self.dirty = true;
+        self.edit("wires.channels", json!({"wire": wire_id, "channels": next_json}));
     }
 
     /// A lane of the chosen plugin to a control (one already there, or a new one) or to another plugin's
@@ -1644,6 +1732,23 @@ impl Screen {
                 match existing {
                     Some(control) => self.lane_target(control, to, param),
                     None => self.lane_add(LaneOp::Param { node, lane, to, param }),
+                }
+            }
+            Choice::SelectWire(wire_id) => {
+                if self.g.wires.iter().any(|w| w.id == wire_id) {
+                    self.routed = None;
+                    self.routed_part = 0;
+                    self.selected_wire = Some(wire_id);
+                    self.wiring_from = None;
+                    self.panel_first = 0;
+                    self.stop = self.panel_stops().first().map(|&(r, c)| Stop::Panel(r, c));
+                }
+            }
+            Choice::ConnectPort { part, node, port, is_input, notes } => {
+                if let Some(port_idx) = self.layout.ports.iter().position(|p| {
+                    p.part == part && p.node == node && p.port == port && p.is_input == is_input && p.kind.is_notes() == notes
+                }) {
+                    self.start_wiring_from(port_idx);
                 }
             }
         }
@@ -1748,17 +1853,14 @@ impl Screen {
             Act::EditNode(part, node) => return Outcome::EditNode(part as u32, node),
             Act::ToggleExpand(id) => self.toggle_expand(id),
             Act::Connect => {
-                if let Some(port_idx) = self.primary_port_for_selection() {
-                    let targets = self.compatible_targets(port_idx);
-                    if targets.is_empty() {
-                        self.said = "No compatible ports to connect".into();
-                    } else {
-                        self.wiring_from = Some(port_idx);
-                        self.said = "Select a highlighted port to connect".into();
-                        self.stop = Some(Stop::Port(targets[0]));
-                    }
+                let ports = self.selection_ports();
+                if ports.len() == 1 {
+                    self.start_wiring_from(ports[0]);
+                } else if ports.len() > 1 {
+                    self.ready_menu = self.connect_port_menu(&ports);
                 }
             }
+            Act::Wires => self.ready_menu = self.wires_menu(),
             Act::ConnectLane => self.ready_menu = self.lane_menu_start(),
             Act::Keys => return Outcome::Keys(String::new()),
             Act::Power(node, off) => self.edit("graph.enable", json!({"node": node, "enabled": off})),

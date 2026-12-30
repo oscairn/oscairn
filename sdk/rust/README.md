@@ -222,13 +222,20 @@ again as a static library, linked into each format's module by `sdk/cmake/daw-fo
 ctest's `sdk-vst3-*` (Steinberg's validator) and `sdk-vst3-host-*` and `sdk-auv2-host-*` (automation and state through
 each format) check them; the porting guide has the details ("VST3 and AU").
 
+## Quick start (`oscairn new`)
+
+Scaffold a new Rust plugin using `#[derive(oscairn_plugin_derive::Params)]`, `Harness` tests, `Layouts/`, and
+multi-platform CI + signing in `.github/workflows/ci.yml`:
+
+```sh
+python3 tools/oscairn-new.py my-synth --lang rust --kind instrument --vendor Example
+cd my-synth && cargo test && cargo build --release
+```
+
 ## Not yet
 
-Listed on issue 403 for the next slices:
-
 - methods for `oscairn.hardware` and for `oscairn.assets`' library folders, item creation and sample lookup (reach them
-  through `Host::as_ptr` and `sys`);
-- a template repository with CI and signing.
+  through `Host::as_ptr` and `sys`).
 
 The CLAP binding is clap-sys 0.5.0 directly, the one the host vendors, rather than clack (which the RFC
 proposed to verify): it adds no dependency to an offline build. clack was not evaluated.

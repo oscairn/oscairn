@@ -122,7 +122,7 @@ const MODEL_SETTINGS: [&str; 6] = ["audio.json", "controller-profiles.json", "co
 /// The packages a restored backup names and this device lacks, in the data folder until each is installed or they are forgotten.
 const WANTED: &str = "restored-packages.json";
 /// What the data folder holds that a backup leaves out, known to be caches, logs or what packages installed.
-const LEFT_OUT: [&str; 17] = [
+const LEFT_OUT: [&str; 18] = [
     "AppOwners",
     "Apps",
     "AssetLibraries",
@@ -139,6 +139,7 @@ const LEFT_OUT: [&str; 17] = [
     "parameter-revision",
     "preinstalled.json",
     WANTED,
+    "runtime",
     "widget-checks.json",
 ];
 

@@ -984,6 +984,7 @@ pub fn start(id: usize, ui: &Shell, socket: PathBuf, profile: &Profile, post: im
         app.routing.offer_keyboard(screen_keys);
         app.routing.offer_windows(!profile.on_device);
         app.chain.offer_windows(!profile.on_device);
+        app.edit.offer_windows(!profile.on_device);
         app.routing.set_collapsed(crate::settings::routing_collapsed());
         app.play.offer_keyboard(screen_keys, crate::settings::keyboard_hint_dismissed());
         app.play.knobs(profile.controls.clone());
@@ -1857,6 +1858,10 @@ impl App {
                     }),
                     _ => None,
                 };
+                if let params::Request::OwnUi(node) = r {
+                    let available = result.as_ref().ok().and_then(|v| v["available"].as_bool()).unwrap_or(false);
+                    self.edit.set_window(node, available);
+                }
                 if self.on_params(|c| c.reply(r, result)) || assigned {
                     self.ask_performance();
                 }

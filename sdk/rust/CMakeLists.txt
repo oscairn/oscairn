@@ -302,8 +302,12 @@ elseif(OSCAIRN_DAW_FORMATS)
         OSCAIRN_STANDALONE_EXPECT_GUI=1)
     target_link_libraries(oscairn-sdk-standalone-smoke-reactive-sine PRIVATE
         oscairn_example_reactive_sine_standalone-clap-wrapper-standalone-lib)
+    set(reactive_env "XDG_CONFIG_HOME=${CMAKE_CURRENT_BINARY_DIR}/standalone-config-reactive")
+    if(UNIX AND NOT APPLE)
+        list(APPEND reactive_env "DISPLAY=:0")
+    endif()
     add_test(NAME sdk-standalone-smoke-reactive-sine COMMAND oscairn-sdk-standalone-smoke-reactive-sine)
     set_tests_properties(sdk-standalone-smoke-reactive-sine PROPERTIES TIMEOUT 60 FAIL_REGULAR_EXPRESSION "FAIL"
-        ENVIRONMENT "XDG_CONFIG_HOME=${CMAKE_CURRENT_BINARY_DIR}/standalone-config-reactive"
+        ENVIRONMENT "${reactive_env}"
         PASS_REGULAR_EXPRESSION "ok: the standalone verifies CLAP GUI support.*ok: the standalone plays the plugin with audio and MIDI")
 endif()

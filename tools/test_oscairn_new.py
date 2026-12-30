@@ -24,10 +24,14 @@ spec.loader.exec_module(oscairn_new)
 
 
 def find_cxx() -> str | None:
-    for candidate in (os.environ.get("CXX"), "clang++", "g++", "c++"):
+    for candidate in (os.environ.get("CXX"), "clang++", "g++", "c++", "cl.exe", "cl"):
         if candidate and shutil.which(candidate):
             return candidate
     return None
+
+
+def is_msvc(cxx: str) -> bool:
+    return Path(cxx).name.lower() in ("cl", "cl.exe")
 
 
 class OscairnNewTests(unittest.TestCase):
@@ -40,6 +44,9 @@ class OscairnNewTests(unittest.TestCase):
             for bad_id in ("", "nodot", "Com.Upper.Id", "a..b", "bad id"):
                 with self.assertRaises(ValueError):
                     oscairn_new.scaffold("ok-synth", lang="cpp", kind="instrument", plugin_id=bad_id, out_dir=base / "y")
+            for bad_vendor in ("", 'Evil";', "Line\nBreak", "Bad\\Slash", " leading", "x" * 65):
+                with self.assertRaises(ValueError):
+                    oscairn_new.scaffold("ok-synth", lang="rust", kind="instrument", vendor=bad_vendor, out_dir=base / "z")
             non_empty = base / "occupied"
             non_empty.mkdir()
             (non_empty / "keep.txt").write_text("hi", encoding="utf-8")
@@ -94,21 +101,37 @@ int main() {{
 """,
                     encoding="utf-8",
                 )
-                exe = out / f"check_{kind}"
-                cmd = [
-                    cxx,
-                    "-std=c++20",
-                    "-Wall",
-                    "-Wextra",
-                    "-Werror",
-                    f"-I{REPO_ROOT / 'sdk/cpp/include'}",
-                    f"-I{REPO_ROOT / 'core/clap-ext/include'}",
-                    f"-I{REPO_ROOT / 'core/clap-host/third_party/clap/include'}",
-                    str(driver),
-                    "-o",
-                    str(exe),
+                exe = out / (f"check_{kind}.exe" if os.name == "nt" else f"check_{kind}")
+                includes = [
+                    str(REPO_ROOT / "sdk/cpp/include"),
+                    str(REPO_ROOT / "core/clap-ext/include"),
+                    str(REPO_ROOT / "core/clap-host/third_party/clap/include"),
                 ]
-                res = subprocess.run(cmd, capture_output=True, text=True)
+                if is_msvc(cxx):
+                    cmd = [
+                        cxx,
+                        "/nologo",
+                        "/std:c++20",
+                        "/EHsc",
+                        "/W4",
+                        "/WX",
+                        *[f"/I{inc}" for inc in includes],
+                        str(driver),
+                        f"/Fe:{exe}",
+                    ]
+                else:
+                    cmd = [
+                        cxx,
+                        "-std=c++20",
+                        "-Wall",
+                        "-Wextra",
+                        "-Werror",
+                        *[f"-I{inc}" for inc in includes],
+                        str(driver),
+                        "-o",
+                        str(exe),
+                    ]
+                res = subprocess.run(cmd, cwd=out, capture_output=True, text=True)
                 self.assertEqual(res.returncode, 0, f"compile failed:\n{res.stderr}")
                 run = subprocess.run([str(exe)], capture_output=True, text=True)
                 self.assertEqual(run.returncode, 0, f"driver failed:\n{run.stderr}")

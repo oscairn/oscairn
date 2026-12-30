@@ -532,11 +532,11 @@ jobs:
         # Builds every format + standalone smoke test (RFC 0048 step 11a). The macOS .app bundle compiles
         # MainMenu.xib with ibtool, which aborts in headless runner sessions without a GUI bootstrap.
         run: |
-          targets="oscairn_clap oscairn_vst3_validator oscairn-daw-formats-test oscairn-sdk-standalone-smoke"
-          if [ "${{ runner.os }}" != "macOS" ]; then targets="$targets oscairn_example_sine_standalone"; fi
+          targets="oscairn_clap oscairn_vst3_validator oscairn-daw-formats-test oscairn-sdk-standalone-smoke oscairn-sdk-standalone-smoke-reactive-sine"
+          if [ "${{ runner.os }}" != "macOS" ]; then targets="$targets oscairn_example_sine_standalone oscairn_example_reactive_sine_standalone"; fi
           cmake --build build-formats --target $targets
       - name: VST3 validator and test hosts
-        run: ctest --test-dir build-formats -R "^((plugin|sdk)-(vst3|auv2)|sdk-standalone-smoke$)" --output-on-failure
+        run: ctest --test-dir build-formats -R "^((plugin|sdk)-(vst3|auv2)|sdk-standalone-smoke(-reactive-sine)?$)" --output-on-failure
       - name: auval
         if: runner.os == 'macOS'
         # auval finds only installed units; the registrar is restarted so it sees the new folder at once. The home

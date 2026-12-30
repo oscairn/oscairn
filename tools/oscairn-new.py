@@ -21,6 +21,7 @@ from pathlib import Path
 
 NAME_RE = re.compile(r"^[a-z][a-z0-9-]{0,47}$")
 ID_RE = re.compile(r"^[a-z][a-z0-9-]*(\.[a-z][a-z0-9-]*){1,7}$")
+VENDOR_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9 ._-]{0,63}$")
 
 MIT_LICENSE = """\
 MIT License
@@ -184,6 +185,8 @@ struct {cls}
 
     bool activate(double r, uint32_t)
     {{
+        if (!(r > 0.0) || !std::isfinite(r))
+            return false;
         rate = r;
         reset();
         return true;
@@ -659,11 +662,18 @@ def ci_workflow(name: str, plugin_id: str, lang: str, kind: str) -> str:
     if lang == "cpp":
         build_steps = f"""\
       - name: Configure and build
+        shell: bash
         run: |
           cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DOSCAIRN_DIR="$GITHUB_WORKSPACE/oscairn"
           cmake --build build --config Release
+          mkdir -p dist
+          if [ -f "build/Release/{name}.clap" ]; then
+            cp "build/Release/{name}.clap" "dist/{name}.clap"
+          else
+            cp "build/{name}.clap" "dist/{name}.clap"
+          fi
 """
-        bundle_path = f"build/{name}.clap"
+        bundle_path = f"dist/{name}.clap"
     else:
         build_steps = f"""\
       - name: Build and test
@@ -789,6 +799,8 @@ def scaffold(
         raise ValueError(f"unsupported language {lang!r}: expected 'rust' or 'cpp'")
     if kind not in ("instrument", "effect"):
         raise ValueError(f"unsupported kind {kind!r}: expected 'instrument' or 'effect'")
+    if not VENDOR_RE.match(vendor):
+        raise ValueError(f"invalid vendor {vendor!r}: use 1-64 alphanumeric, space, dot, underscore, or hyphen characters")
 
     resolved_id = f"com.{slugify_vendor(vendor)}.{name}" if plugin_id is None else plugin_id
     if not ID_RE.match(resolved_id):

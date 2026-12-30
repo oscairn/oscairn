@@ -670,7 +670,7 @@ namespace oscairn::sdk
         static constexpr clap_plugin_state_t stateExt{stateSave, stateLoad};
 
         // clap.audio-ports and clap.note-ports: one main port each way that has channels.
-        static uint32_t audioCount(const clap_plugin_t*, bool input) { return (input ? detail::audioInputs<P>() : detail::audioOutputs<P>()) ? 1 : 0; }
+        static uint32_t audioCount(const clap_plugin_t*, bool input) { return (input ? detail::audioInputs<P>() : detail::audioOutputs<P>()) > 0 ? 1 : 0; }
         static bool audioGet(const clap_plugin_t*, uint32_t index, bool input, clap_audio_port_info_t* info)
         {
             const uint32_t channels = input ? detail::audioInputs<P>() : detail::audioOutputs<P>();

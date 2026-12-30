@@ -247,13 +247,19 @@ int main(int, char **argv)
   if (!midi || std::find(midi->opened.begin(), midi->opened.end(), "fake-in") == midi->opened.end())
     return fail("the standalone did not open the MIDI input");
   std::printf("ok: the plugin plays on the device, the MIDI input is open\n");
-  if (plugin->_ext._gui)
+  const auto *gui = plugin->_ext._gui
+                        ? plugin->_ext._gui
+                        : (plugin->_plugin && plugin->_plugin->get_extension
+                               ? static_cast<const clap_plugin_gui_t *>(
+                                     plugin->_plugin->get_extension(plugin->_plugin, CLAP_EXT_GUI))
+                               : nullptr);
+  if (gui)
   {
     const char *api = nullptr;
     bool floating = false;
-    if (!plugin->_ext._gui->get_preferred_api || !plugin->_ext._gui->is_api_supported ||
-        !plugin->_ext._gui->get_preferred_api(plugin->_plugin, &api, &floating) || !api || !api[0] ||
-        !plugin->_ext._gui->is_api_supported(plugin->_plugin, api, floating))
+    if (!gui->get_preferred_api || !gui->is_api_supported ||
+        !gui->get_preferred_api(plugin->_plugin, &api, &floating) || !api || !api[0] ||
+        !gui->is_api_supported(plugin->_plugin, api, floating))
       return fail("the plugin's CLAP GUI did not report a supported API");
     std::printf("ok: the plugin has a CLAP GUI (%s, %s), which the window shows\n", api,
                 floating ? "floating" : "embedded");

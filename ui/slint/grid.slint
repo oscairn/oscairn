@@ -1356,12 +1356,17 @@ export component Grid inherits Rectangle {
         background: Theme.scrim;
         TouchArea {
             clicked => { GridState.choose(-1); }
+            scroll-event(e) => { accept }
         }
         Section {
             x: (parent.width - self.width) / 2;
             y: root.top - Theme.touch;
             width: min(Theme.overlay-width, parent.width - 2 * Theme.margin);
             height: Theme.touch + root.list-view-h + Theme.margin;
+            // Blocking: a tap or scroll on the dropdown frame stays inside it and never dismisses or scrolls the grid.
+            TouchArea {
+                scroll-event(e) => { accept }
+            }
             Text {
                 x: Theme.pad-wide;
                 y: 0px;

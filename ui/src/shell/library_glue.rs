@@ -216,8 +216,8 @@ impl App {
     }
 
     pub(super) fn open_notice(&mut self, screen: Screen, title: &str, message: &str, choices: &[&str]) {
+        self.close_notice(); // cancel any pending confirmation before opening a new notice
         if let Some(ui) = self.ui() {
-            self.question_gone(); // what the new one asks, its caller says after this
             self.question = Some((screen, notice::Notice::open(&ui, title, message, choices)));
         }
     }
@@ -242,6 +242,18 @@ impl App {
             n.close();
             if screen == Screen::Library {
                 self.on_library(super::library::Screen::not_answered);
+            }
+            if screen == Screen::Parts {
+                self.parts_act(|p| p.noticed(None));
+            }
+            if screen == Screen::Setlist {
+                self.on_setlist(|s| s.noticed(None));
+            }
+            if screen == Screen::Settings {
+                self.on_settings(|s| s.noticed(None));
+            }
+            if screen == Screen::Recorder {
+                self.on_recorder(|s| s.noticed(None));
             }
         }
         self.question_gone();

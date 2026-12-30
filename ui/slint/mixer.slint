@@ -89,8 +89,8 @@ component Named inherits Rectangle {
             if (e.kind == PointerEventKind.down) { root.held(true); }
             if (e.kind == PointerEventKind.up || e.kind == PointerEventKind.cancel) { root.held(false); }
         }
-        moved => { root.moved(max(0, min(1, (touch.mouse-x - Theme.thumb / 2) / (root.width - Theme.thumb)))); }
-        clicked => { root.moved(max(0, min(1, (touch.mouse-x - Theme.thumb / 2) / (root.width - Theme.thumb)))); }
+        moved => { root.moved(max(0, min(1, (touch.mouse-x - Theme.thumb / 2) / max(1px, root.width - Theme.thumb)))); }
+        clicked => { root.moved(max(0, min(1, (touch.mouse-x - Theme.thumb / 2) / max(1px, root.width - Theme.thumb)))); }
         double-clicked => { root.reset(); }
     }
     Cursor {
@@ -159,8 +159,8 @@ component Strip inherits Section {
                     if (e.kind == PointerEventKind.down) { root.held(0, true); }
                     if (e.kind == PointerEventKind.up || e.kind == PointerEventKind.cancel) { root.held(0, false); }
                 }
-                moved => { root.level(max(0, min(1, 1 - (touch.mouse-y - Theme.thumb / 2) / (fader.height - Theme.thumb)))); }
-                clicked => { root.level(max(0, min(1, 1 - (touch.mouse-y - Theme.thumb / 2) / (fader.height - Theme.thumb)))); }
+                moved => { root.level(max(0, min(1, 1 - (touch.mouse-y - Theme.thumb / 2) / max(1px, fader.height - Theme.thumb)))); }
+                clicked => { root.level(max(0, min(1, 1 - (touch.mouse-y - Theme.thumb / 2) / max(1px, fader.height - Theme.thumb)))); }
             }
             Cursor {
                 shown: data.cursor == 0;

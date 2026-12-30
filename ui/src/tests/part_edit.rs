@@ -53,6 +53,12 @@ fn tiles(ui: &Shell) -> Vec<String> {
     ui.global::<EditState>().get_tiles().iter().map(|t| t.name.to_string()).collect()
 }
 
+fn tap(ui: &Shell, i: i32) {
+    let e = ui.global::<EditState>();
+    let t = e.get_tiles().row_data(i as usize).expect("tile exists");
+    e.invoke_tapped_at(t.row, t.x + t.w / 2.0);
+}
+
 /// (screen, the bar's title, the tile chosen, the column has the dial)
 fn at(ui: &Shell) -> (i32, String, String, bool) {
     let e = ui.global::<EditState>();
@@ -137,7 +143,7 @@ fn part_edit_column_leaves_for_the_bar_from_its_first_tile() {
     shell::act(Action::Move { pane: None, by: 1 });
     f.screen.frame();
     assert_eq!(page_cursor(&ui), 1, "the page has the cursor");
-    ui.global::<EditState>().invoke_tapped(1); // Chorus, the tile shown
+    tap(&ui, 1); // Chorus, the tile shown
     quiet(&mut f, &graph);
     f.screen.frame();
     assert_eq!((at(&ui).3, page_cursor(&ui)), (true, 0), "the column has it alone");
@@ -156,11 +162,11 @@ fn part_edit_by_touch_from_the_chain_and_to_routing() {
     quiet(&mut f, &graph);
     assert_eq!(at(&ui), s(7, "Part 1 · Keys", "PART", false));
     // A tap on a tile chooses it; the column has the dial.
-    ui.global::<EditState>().invoke_tapped(2);
+    tap(&ui, 2);
     quiet(&mut f, &graph);
     assert_eq!(at(&ui), s(7, "Part 1 · Keys › Rhodes", "Rhodes", true));
     // The PART page's Insert effects: the chain screen; there a plugin's Parameters open Part Edit focused on it.
-    ui.global::<EditState>().invoke_tapped(0);
+    tap(&ui, 0);
     quiet(&mut f, &graph);
     let g = ui.global::<crate::GridState>();
     let effects = g.get_tiles().iter().position(|t| t.name == "Insert effects…").unwrap();
@@ -204,7 +210,7 @@ fn part_edit_pictures() {
         f.screen.resize(w, h);
         f.screen.set_scale(scale);
         for (what, tile) in [("part", 0), ("plugin", 2), ("add", 4)] {
-            ui.global::<EditState>().invoke_tapped(tile);
+            tap(&ui, tile);
             quiet(&mut f, &graph);
             f.screen.frame();
             quiet(&mut f, &graph);
@@ -296,7 +302,7 @@ fn part_edit_add_menu_by_the_dial_and_touch() {
     serve(&mut f, &added, &mut saw);
     assert_eq!(at(&ui), s(7, "Part 1 · Keys › Phaser", "Phaser", false), "the new tile chosen, its editor open {:?}", saw.iter().rev().take(12).map(|x| x.0.clone()).collect::<Vec<_>>());
     // Recent first: the Effect submenu now starts with Phaser. By touch: + Add, then Effect.
-    ui.global::<EditState>().invoke_tapped(tiles(&ui).iter().position(|t| t == "+ Add").unwrap() as i32);
+    tap(&ui, tiles(&ui).iter().position(|t| t == "+ Add").unwrap() as i32);
     f.screen.frame();
     assert_eq!(menu_rows(&ui)[0].0, "Effect after Phaser");
     ui.global::<crate::MenuState>().invoke_tapped(0);
@@ -313,7 +319,7 @@ fn part_edit_add_menu_by_the_dial_and_touch() {
     ui.global::<crate::PlayState>().invoke_part_tapped(1);
     serve(&mut f, &added, &mut saw);
     assert_eq!(at(&ui).1, "Part 2 · Low");
-    ui.global::<EditState>().invoke_tapped(tiles(&ui).iter().position(|t| t == "+ Add").unwrap() as i32);
+    tap(&ui, tiles(&ui).iter().position(|t| t == "+ Add").unwrap() as i32);
     f.screen.frame();
     assert_eq!(menu_rows(&ui).iter().map(|r| r.0.as_str()).collect::<Vec<_>>(), ["Effect at the end", "MIDI effect before Bass", "Zone", "Send"], "PART was chosen last: the end");
     ui.global::<crate::MenuState>().invoke_tapped(3);
@@ -340,7 +346,7 @@ fn an_add_menu_left_open_adds_nothing_from_the_next_menu() {
     shell::plugins_found(["Alpha", "Phaser"].map(|n| crate::scan::Plugin { id: n.into(), name: n.into(), path: format!("/p/{n}.clap"), vendor: String::new(), features: vec!["audio-effect".into()] }).into());
     ui.global::<crate::PlayState>().invoke_part_tapped(0);
     serve(&mut f, &graph, &mut saw);
-    ui.global::<EditState>().invoke_tapped(tiles(&ui).iter().position(|t| t == "+ Add").unwrap() as i32);
+    tap(&ui, tiles(&ui).iter().position(|t| t == "+ Add").unwrap() as i32);
     assert_eq!(menu_rows(&ui)[0].0, "Effect at the end");
     ui.global::<Bar>().invoke_home();
     ui.global::<HomeState>().invoke_tapped(0); // Play
@@ -598,7 +604,7 @@ fn part_edit_moves_a_plugin_by_the_dial_and_touch() {
     assert_eq!(at(&ui).2, "Chorus", "the moved tile stays chosen");
     assert_eq!(moves_shown(&ui), [("Move up".to_string(), true), ("Move down".into(), false)], "last now");
     // By touch: a tap on Rhodes, then More and its Move down.
-    ui.global::<EditState>().invoke_tapped(1);
+    tap(&ui, 1);
     serve(&mut f, &moved, &mut saw);
     assert_eq!(at(&ui).2, "Rhodes");
     assert!(!ui.global::<crate::MenuState>().get_open(), "a tap chooses the tile, no menu");
@@ -620,7 +626,7 @@ fn part_edit_moves_a_plugin_by_the_dial_and_touch() {
     // A grayed Move sends nothing; the send never moves.
     saw.clear();
     tap_more(&ui, &mut f, "Move down");
-    ui.global::<EditState>().invoke_tapped(3);
+    tap(&ui, 3);
     serve(&mut f, &back, &mut saw);
     assert_eq!(moves_shown(&ui), [("Move up".to_string(), false), ("Move down".into(), false)], "a send never moves");
     tap_more(&ui, &mut f, "Move up");
@@ -771,7 +777,7 @@ fn part_edit_off_looks_by_the_dial_and_touch() {
     f.screen.frame();
     png(&f.screen, "part-edit-off-fantom-silent");
     // By touch: a tap on Hall shows it silent off.
-    ui.global::<EditState>().invoke_tapped(3);
+    tap(&ui, 3);
     serve(&mut f, &graph, &mut saw);
     assert_eq!(at(&ui).2, "Hall");
     assert_eq!(note(&ui), ("Off · silent".to_string(), true));
@@ -1083,7 +1089,7 @@ impl Reloading {
         let ui = f.screen.ui.clone_strong();
         ui.global::<crate::PlayState>().invoke_part_tapped(0);
         e.quiet(&mut f);
-        ui.global::<EditState>().invoke_tapped(1);
+        tap(&ui, 1);
         e.quiet(&mut f);
         let g = ui.global::<crate::GridState>();
         g.invoke_wheel(2, 1);

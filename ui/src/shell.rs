@@ -696,7 +696,6 @@ pub fn start(id: usize, ui: &Shell, socket: PathBuf, profile: &Profile, post: im
         })
     });
     let column = ui.global::<crate::EditState>();
-    column.on_tapped(move |i| with_app(id, |a| a.edit_tap(i as usize)));
     column.on_tapped_at(move |row, x| with_app(id, |a| a.edit_tap_at(row, x)));
     column.on_scrolled(move |offset| with_app(id, |a| a.edit_scroll_to(offset)));
     column.on_resized(move || with_app(id, |a| a.edit_shown()));
@@ -4144,6 +4143,8 @@ impl App {
         if let Some((_, k)) = self.keyboard.as_mut() {
             k.repeat();
             self.repeat.start(slint::TimerMode::Repeated, Duration::from_millis(70), later(|a| a.keyboard_repeat()));
+        } else {
+            self.repeat.stop();
         }
     }
 
@@ -4289,30 +4290,40 @@ impl App {
 
     /// The meters, asked unless the last answer is still out: a slow engine never piles them up.
     fn poll_meters(&mut self) {
-        if self.screen == Screen::Play && !self.play.strips_shown() {
-            // Play shows its controls alone: asleep until what wakes them, when the strips may show again.
-            self.meters.stop();
-            self.meters_asleep = true;
-            return;
-        }
-        if self.screen == Screen::Routing {
-            if self.client.waiting(|r| matches!(r, Request::Routing(routing::Request::Meters))).is_none() {
-                self.send(Request::Routing(routing::Request::Meters), "wires.meters", json!({}));
+        match self.screen {
+            Screen::Play if !self.play.strips_shown() => {
+                // Play shows its controls alone: asleep until what wakes them, when the strips may show again.
+                self.meters.stop();
+                self.meters_asleep = true;
             }
-        } else if self.screen == Screen::Mixer {
-            if self.client.waiting(|r| matches!(r, Request::Mixer(mixer::Request::Meters))).is_none() {
-                self.send(Request::Mixer(mixer::Request::Meters), "parts.meters", json!({}));
+            Screen::Play => {
+                if self.client.waiting(|r| matches!(r, Request::Play(play::Request::Meters))).is_none() {
+                    self.send(Request::Play(play::Request::Meters), "parts.meters", json!({}));
+                }
             }
-        } else if self.screen == Screen::Parts {
-            if self.client.waiting(|r| matches!(r, Request::Parts(parts::Request::Meters))).is_none() {
-                self.send(Request::Parts(parts::Request::Meters), "parts.meters", json!({}));
+            Screen::Routing => {
+                if self.client.waiting(|r| matches!(r, Request::Routing(routing::Request::Meters))).is_none() {
+                    self.send(Request::Routing(routing::Request::Meters), "wires.meters", json!({}));
+                }
             }
-        } else if self.part_edit_shown() {
-            if self.client.waiting(|r| matches!(r, Request::Parts(parts::Request::Meters))).is_none() {
-                self.send(Request::Parts(parts::Request::Meters), "parts.meters", json!({}));
+            Screen::Mixer => {
+                if self.client.waiting(|r| matches!(r, Request::Mixer(mixer::Request::Meters))).is_none() {
+                    self.send(Request::Mixer(mixer::Request::Meters), "parts.meters", json!({}));
+                }
             }
-        } else if self.client.waiting(|r| matches!(r, Request::Play(play::Request::Meters))).is_none() {
-            self.send(Request::Play(play::Request::Meters), "parts.meters", json!({}));
+            Screen::Parts => {
+                if self.client.waiting(|r| matches!(r, Request::Parts(parts::Request::Meters))).is_none() {
+                    self.send(Request::Parts(parts::Request::Meters), "parts.meters", json!({}));
+                }
+            }
+            Screen::Params if self.part_edit_shown() => {
+                if self.client.waiting(|r| matches!(r, Request::Parts(parts::Request::Meters))).is_none() {
+                    self.send(Request::Parts(parts::Request::Meters), "parts.meters", json!({}));
+                }
+            }
+            _ => {
+                self.meters.stop();
+            }
         }
     }
 
@@ -4343,6 +4354,7 @@ impl App {
         self.close_switcher();
         self.close_tempo();
         if let Some((_, k)) = self.keyboard.take() {
+            self.repeat.stop();
             k.close();
             if self.saving.take().is_some() && self.quit == Quit::Saving {
                 self.quit = Quit::Idle; // the name never given: the window stays

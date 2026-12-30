@@ -132,7 +132,7 @@ impl Default for ThemeData {
             spacing: 1.,
             radius: 6.,
             scroll_width: 32.,
-            colors: [0x15181d, 0x20252d, 0x2c333d, 0x526070, 0xedf1f5, 0xa3aebb, 0xffa45b, 0x5ad9a4, 0xff8d87].map(rgb),
+            colors: [0x111317, 0x1d2127, 0x2d333b, 0x4a535e, 0xf6f8fa, 0xb4bdc8, 0xff9a45, 0x5ad9a4, 0xff6b63].map(rgb),
             warning: None,
             focus: None,
             style: Style::default(),

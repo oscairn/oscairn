@@ -335,6 +335,25 @@ fn delete_a_take_after_asking() {
     assert_eq!(r.e.calls("record.storage").len(), 2, "the storage was read again after it");
 }
 
+// An overwritten or closed confirmation notice must never later fire its destructive action.
+#[test]
+fn overwritten_delete_confirmation_does_not_fire() {
+    let mut r = Rig::new("rec-ovw");
+    let ui = r.ui();
+    r.open();
+    r.down(1);
+    r.bar("Delete");
+    assert!(ui.global::<NoticeState>().get_open());
+    assert_eq!(ui.global::<NoticeState>().get_title().as_str(), "Delete Open Road capture?");
+    // Overwrite the open confirmation with a new notice on the same screen, then accept choice 0 ("OK").
+    shell::ask("Info", "Something else happened.", &["OK"]);
+    assert_eq!(ui.global::<NoticeState>().get_title().as_str(), "Info");
+    ui.global::<NoticeState>().invoke_tapped(0);
+    r.serve();
+    assert!(r.e.calls("record.delete").is_empty(), "overwritten delete confirmation must not fire");
+    assert_eq!(labels(&ui).len(), 3, "all takes remain intact");
+}
+
 // The bar's actions on a take that is not the first, with only what the FANTOM's panel can send (#856).
 #[test]
 fn the_panel_alone_renames_deletes_and_exports_any_take() {

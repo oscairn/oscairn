@@ -229,8 +229,8 @@ component Strip inherits Section {
                     if (e.kind == PointerEventKind.down) { root.held(true); }
                     if (e.kind == PointerEventKind.up || e.kind == PointerEventKind.cancel) { root.held(false); }
                 }
-                moved => { root.level(max(0, min(1, 1 - (touch.mouse-y - Theme.thumb / 2) / (fader.height - Theme.thumb)))); }
-                clicked => { root.level(max(0, min(1, 1 - (touch.mouse-y - Theme.thumb / 2) / (fader.height - Theme.thumb)))); }
+                moved => { root.level(max(0, min(1, 1 - (touch.mouse-y - Theme.thumb / 2) / max(1px, fader.height - Theme.thumb)))); }
+                clicked => { root.level(max(0, min(1, 1 - (touch.mouse-y - Theme.thumb / 2) / max(1px, fader.height - Theme.thumb)))); }
             }
         }
         if data.channels > 0: Meter {

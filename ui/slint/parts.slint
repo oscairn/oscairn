@@ -164,8 +164,8 @@ component Level inherits Rectangle {
             if (e.kind == PointerEventKind.down) { root.held(true); }
             if (e.kind == PointerEventKind.up || e.kind == PointerEventKind.cancel) { root.held(false); }
         }
-        moved => { root.moved(max(0, min(1, (touch.mouse-x - Theme.thumb / 2) / (root.width - Theme.thumb)))); }
-        clicked => { root.moved(max(0, min(1, (touch.mouse-x - Theme.thumb / 2) / (root.width - Theme.thumb)))); }
+        moved => { root.moved(max(0, min(1, (touch.mouse-x - Theme.thumb / 2) / max(1px, root.width - Theme.thumb)))); }
+        clicked => { root.moved(max(0, min(1, (touch.mouse-x - Theme.thumb / 2) / max(1px, root.width - Theme.thumb)))); }
     }
     Cursor {
         shown: root.cursor;
@@ -232,13 +232,18 @@ component PartRow inherits Section {
             }
         }
     }
-    // The left stripe, as Part Edit's tiles have it, in the row's kind color.
+    // The left stripe, as Part Edit's tiles have it, in the row's kind color, clipped to the rounded corners
+    // inside a wrapper so the row's Cursor outside stays unclipped.
     Rectangle {
-        x: 0px;
-        y: 0px;
-        width: Theme.stripe;
-        height: parent.height;
-        background: Theme.kind-color(data.stripe);
+        border-radius: Theme.section-radius;
+        clip: true;
+        Rectangle {
+            x: 0px;
+            y: 0px;
+            width: Theme.stripe;
+            height: parent.height;
+            background: Theme.kind-color(data.stripe);
+        }
     }
     Text {
         x: max(Theme.pad-narrow, Theme.stripe + Theme.pad-tight);

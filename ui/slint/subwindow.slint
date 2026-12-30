@@ -27,6 +27,7 @@ export component SubWindow inherits Rectangle {
     background: root.full ? Theme.background : Theme.scrim;
     TouchArea {
         clicked => { root.close(); }
+        scroll-event(e) => { accept }
     }
     Rectangle {
         x: root.full ? 0px : (root.width - self.width) / 2;
@@ -36,8 +37,10 @@ export component SubWindow inherits Rectangle {
         if !root.full: Section {
             fill: Theme.raised;
         }
-        // A tap on the panel is the panel's own.
-        TouchArea { }
+        // A tap or scroll on the panel is the panel's own.
+        TouchArea {
+            scroll-event(e) => { accept }
+        }
         @children
     }
 }

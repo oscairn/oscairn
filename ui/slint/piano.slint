@@ -46,7 +46,7 @@ export global PianoState {
 export component Piano inherits Rectangle {
     property <image> close-icon: @image-url("../../hosts/standalone/icons/x.svg");
     property <image> no-icon;
-    property <length> white: (self.width - 2 * Theme.margin) / PianoState.whites;
+    property <length> white: (self.width - 2 * Theme.margin) / max(1, PianoState.whites);
     // The bands above the keys: each row 4 high, 6 apart (a band per part the input plays).
     property <length> band: 4px;
     property <length> band-pitch: 6px;
@@ -55,7 +55,9 @@ export component Piano inherits Rectangle {
     property <float> black-share: 0.6;
     property <length> key-gap: Theme.hair;
     background: Theme.surface;
-    TouchArea { }
+    TouchArea {
+        scroll-event(e) => { accept }
+    }
     Rectangle {
         height: Theme.hair;
         y: 0;
@@ -144,7 +146,7 @@ export component Piano inherits Rectangle {
             TouchArea {
                 pointer-event(e) => {
                     if (e.button == PointerEventButton.left && e.kind == PointerEventKind.down) {
-                        PianoState.key-down(i, self.mouse-y / self.height);
+                        PianoState.key-down(i, self.mouse-y / max(1px, self.height));
                     } else if (e.kind == PointerEventKind.up || e.kind == PointerEventKind.cancel) {
                         PianoState.key-up(i);
                     }
@@ -168,7 +170,7 @@ export component Piano inherits Rectangle {
             TouchArea {
                 pointer-event(e) => {
                     if (e.button == PointerEventButton.left && e.kind == PointerEventKind.down) {
-                        PianoState.key-down(i, self.mouse-y / self.height);
+                        PianoState.key-down(i, self.mouse-y / max(1px, self.height));
                     } else if (e.kind == PointerEventKind.up || e.kind == PointerEventKind.cancel) {
                         PianoState.key-up(i);
                     }

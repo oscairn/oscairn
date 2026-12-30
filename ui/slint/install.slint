@@ -52,13 +52,17 @@ export component InstallModal inherits Rectangle {
     out property <length> panel-y: panel.y;
     out property <length> panel-h: panel.height;
     // The dial's row, put in view; a finger flicks the list freely and the next move starts from the dial's row again.
+    property <bool> open: InstallState.open;
     property <int> first: InstallState.first;
     function scroll() { list.content-y = -min(max(0px, root.list-h - list.height), root.first * root.pitch); }
+    changed open => { root.scroll(); }
     changed first => { root.scroll(); }
     init => { root.scroll(); }
     background: Theme.scrim;
-    // Blocking: a tap anywhere but Cancel reaches nothing under it.
-    TouchArea { }
+    // Blocking: a tap or scroll anywhere but Cancel reaches nothing under it.
+    TouchArea {
+        scroll-event(e) => { accept }
+    }
     panel := Rectangle {
         x: (root.width - self.width) / 2;
         y: (root.height - self.height) / 2;
@@ -293,10 +297,12 @@ export component PreinstallModal inherits Rectangle {
     out property <length> footer-y: panel.y + foot.y;
     out property <length> body-view-h: body.height;
     // The dial's row put in view; a finger flicks the body freely and the next move starts from the dial's row again.
+    property <bool> open: PreinstallState.open;
     property <int> first: PreinstallState.first;
     property <int> per-view: max(1, floor((body.height - root.head-h + Theme.list-gap) / root.pitch));
     property <int> most-first: max(0, ceil((root.body-h - body.height) / root.pitch));
     function scroll() { body.content-y = -min(max(0px, root.body-h - body.height), root.first * root.pitch); }
+    changed open => { root.scroll(); }
     changed first => { root.scroll(); }
     changed per-view => { PreinstallState.per-view = root.per-view; }
     changed most-first => { PreinstallState.most-first = root.most-first; }
@@ -356,6 +362,8 @@ export component PreinstallModal inherits Rectangle {
             }
             // Bounded, so Cancel and Install stay in view however many plugins are warned about.
             if PreinstallState.warnings.length > 0: warn-box := Flickable {
+                property <bool> open: PreinstallState.open;
+                changed open => { self.content-y = 0px; }
                 max-height: 4 * root.line-h;
                 preferred-height: warned.preferred-height;
                 vertical-stretch: 0;

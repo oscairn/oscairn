@@ -157,6 +157,7 @@ export component Shell inherits Window {
         background: Theme.scrim;
         TouchArea {
             clicked => { LibraryState.closed(); }
+            scroll-event(e) => { accept }
         }
         Rectangle {
             x: root.inset;
@@ -167,7 +168,9 @@ export component Shell inherits Window {
             border-radius: root.inset > 0px ? Theme.section-radius : 0px;
             border-width: root.inset > 0px ? Theme.edge-width : 0px;
             border-color: Theme.edge-color;
-            TouchArea { }
+            TouchArea {
+                scroll-event(e) => { accept }
+            }
         }
     }
     // The Library's tabs, and the shared list screen in the area they leave.
@@ -303,14 +306,6 @@ export component Shell inherits Window {
         height: ScreenKnobs.edge == KnobEdge.bottom ? parent.height - root.content-bottom : parent.height - root.content-top;
     }
     // The windows over the screen (subwindow.slint) stop at the bar of what the knobs do, which says what they do in them.
-    // Quick settings' touch lock: the screens and their overlays take no touch. A menu and a question over it do, as the
-    // lock is ended in one.
-    if Bar.locked: TouchArea {
-        y: root.content-top;
-        width: parent.width;
-        height: parent.height - root.content-top;
-        scroll-event(e) => { accept }
-    }
     // Under the other overlays: a question it asks shows over it.
     if SwitcherState.open: Switcher {
         full: root.takes-screen(false);
@@ -330,6 +325,7 @@ export component Shell inherits Window {
         y: root.content-top;
         width: root.content-right;
         height: root.content-bottom - root.content-top;
+        scroll-event(e) => { accept }
     }
     // The keys along the foot on any screen, as they need its width; with a typing keyboard the text is a short form.
     if KeyboardState.open && KeyboardState.keys-shown: Keyboard {
@@ -363,6 +359,14 @@ export component Shell inherits Window {
             height: parent.height;
         }
     }
+    // Quick settings' touch lock: the screens and their overlays take no touch. A menu and a question over it do, as the
+    // lock is ended in one.
+    if Bar.locked: TouchArea {
+        y: root.content-top;
+        width: parent.width;
+        height: parent.height - root.content-top;
+        scroll-event(e) => { accept }
+    }
     if MenuState.open: Menu {
         full: root.takes-screen(false);
         y: root.content-top;
@@ -376,6 +380,24 @@ export component Shell inherits Window {
         width: root.content-right;
         height: root.content-bottom - root.content-top;
     }
+    // The control popup (issue #513), above every screen and below full-screen install modals: the shell shows it while a physical control moves.
+    // Centered in the area below the top bar; a tap outside the card hides it at once and reaches nothing under it.
+    popup-layer := Rectangle {
+        visible: ControlPopupState.open;
+        TouchArea {
+            clicked => { ControlPopupState.dismiss(); }
+            scroll-event(e) => { accept }
+        }
+        popup := ControlPopup {
+            width: min(Theme.overlay-width, root.content-right - 2 * Theme.margin);
+            x: (root.content-right - self.width) / 2;
+            y: root.content-top + (root.content-bottom - root.content-top - self.height) / 2;
+        }
+    }
+    out property <length> popup-x: popup.x;
+    out property <length> popup-y: popup.y;
+    out property <length> popup-w: popup.width;
+    out property <length> popup-h: popup.height;
     // The choices before an archive installs (#990): over everything, the top bar too, until Install or Cancel.
     preinstall-modal := PreinstallModal {
         visible: PreinstallState.open;
@@ -396,24 +418,11 @@ export component Shell inherits Window {
     // The install modal's panel, read by a test: it stays inside the window.
     out property <length> install-panel-y: install-modal.panel-y;
     out property <length> install-panel-h: install-modal.panel-h;
-    // The control popup (issue #513), above every screen: the shell shows it while a physical control moves.
-    // Centered in the area below the top bar; a tap outside the card hides it at once and reaches nothing under it.
-    popup-layer := Rectangle {
-        visible: ControlPopupState.open;
-        TouchArea { clicked => { ControlPopupState.dismiss(); } }
-        popup := ControlPopup {
-            width: min(Theme.overlay-width, root.content-right - 2 * Theme.margin);
-            x: (root.content-right - self.width) / 2;
-            y: root.content-top + (root.content-bottom - root.content-top - self.height) / 2;
-        }
-    }
-    out property <length> popup-x: popup.x;
-    out property <length> popup-y: popup.y;
-    out property <length> popup-w: popup.width;
-    out property <length> popup-h: popup.height;
     if root.piano-window: Rectangle {
         background: Theme.background;
-        TouchArea { }
+        TouchArea {
+            scroll-event(e) => { accept }
+        }
         Piano {
             width: parent.width;
             height: parent.height;

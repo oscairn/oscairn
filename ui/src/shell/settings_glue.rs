@@ -82,27 +82,27 @@ impl App {
             let id = me();
             slint::Timer::single_shot(Duration::ZERO, move || {
                 let Some(ui) = weak.upgrade() else { return };
-                if let Some(theme) = &theme {
-                    crate::theme::apply(&ui, theme);
+                // Apply theme, tab placement, and top-bar meter settings across every open window at once.
+                let mut all: Vec<Shell> = (1..crate::windows::COUNT).filter_map(crate::windows::window).collect();
+                let mut has_main = false;
+                with_app(0, |a| {
+                    if let Some(main) = a.ui() {
+                        has_main = true;
+                        all.push(main);
+                    }
+                });
+                if (id == 0 && !has_main) || (id > 0 && crate::windows::window(id).is_none()) {
+                    all.push(ui);
                 }
-                // The person's Tab placement: every window's screens follow it at once.
-                if let Some(placement) = placement {
-                    let mut all: Vec<Shell> = (1..crate::windows::COUNT).filter_map(crate::windows::window).collect();
-                    all.push(ui.clone_strong());
-                    with_app(0, |a| all.extend(a.ui()));
-                    for w in all {
+                for w in all {
+                    if let Some(theme) = &theme {
+                        crate::theme::apply(&w, theme);
+                    }
+                    if let Some(placement) = placement {
                         w.global::<crate::Theme>().set_tab_placement_setting(placement);
                     }
-                }
-                if let Some(meters) = meters {
-                    show_settings(&ui, meters);
-                    // Chosen in the Settings window: the main window's bar follows at once.
-                    if id != 0 {
-                        with_app(0, |a| {
-                            if let Some(main) = a.ui() {
-                                show_settings(&main, meters);
-                            }
-                        });
+                    if let Some(meters) = meters {
+                        show_settings(&w, meters);
                     }
                 }
             });

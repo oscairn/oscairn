@@ -34,7 +34,6 @@ export global EditState {
     // silent"), in the muted ink or, silent off, the danger color.
     in property <string> off-note;
     in property <bool> off-red;
-    callback tapped(int);
     // A tap on a row, this far across the column (0 to 1).
     callback tapped-at(int, float);
     // The column's scroll (nav::Cursor): how far, and the view's height, in thousandths of a row's pitch.
@@ -64,12 +63,17 @@ component Tile inherits Rectangle {
     border-width: data.look == 2 || root.chosen ? Theme.cursor-width : 0px;
     border-color: data.look == 2 ? Theme.danger : Theme.border;
     // Bypassed: its stripe, name and dot faint (not the tile, which keeps the column's surface).
+    // Clipped to the tile's rounded corners inside a wrapper so the Cursor outside stays unclipped.
     if !root.header: Rectangle {
-        opacity: root.ink;
-        x: root.indent;
-        width: Theme.stripe;
-        height: parent.height;
-        background: root.stripe;
+        border-radius: Theme.corner;
+        clip: true;
+        Rectangle {
+            opacity: root.ink;
+            x: root.indent;
+            width: Theme.stripe;
+            height: parent.height;
+            background: root.stripe;
+        }
     }
     Text {
         opacity: root.ink;
@@ -169,7 +173,7 @@ export component EditColumn inherits Rectangle {
                     let y = self.press-y + self.from-offset * root.pitch / 1000;
                     // The gap between two tiles is no tile.
                     if (self.armed && !self.dragging && e.kind == PointerEventKind.up && mod(y, root.pitch) < root.tile-h) {
-                        EditState.tapped-at(floor(y / root.pitch), self.mouse-x / self.width);
+                        EditState.tapped-at(floor(y / root.pitch), self.mouse-x / max(1px, self.width));
                     }
                     self.armed = false;
                     self.dragging = false;

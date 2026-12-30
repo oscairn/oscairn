@@ -399,8 +399,16 @@ fn installed_themes_a_partial_one_and_the_last_resort() {
     std::fs::write(empty.join("default"), "oscairn-dark").unwrap();
     let t = chosen(&Places { built_in: Some(empty), installed: None }, "mine", "");
     assert_eq!((t.id.as_str(), &t.data, t.regular.as_deref()), ("oscairn-dark", &ThemeData::default(), None));
-    assert_eq!(ThemeData::default().colors[0], c(0x15181d), "Theme.h's emergency colors");
+    assert_eq!(ThemeData::default().colors[0], c(0x111317), "emergency colors match oscairn-dark");
     let _ = std::fs::remove_dir_all(&installed);
+}
+
+#[test]
+fn default_theme_data_matches_oscairn_dark_json() {
+    let text = std::fs::read_to_string(themes_dir().join("oscairn-dark/theme.json")).unwrap();
+    let mut parsed = ThemeData::parse(&text).unwrap();
+    parsed.font = FontFiles::default();
+    assert_eq!(ThemeData::default(), parsed, "ThemeData::default() must stay in parity with oscairn-dark/theme.json");
 }
 
 // The row color blended into a list row: the reference's amounts (.42, .3 on an odd row), lowered

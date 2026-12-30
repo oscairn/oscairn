@@ -4,7 +4,7 @@
 // buttons down the panel, one under the border cursor. Cancel or a tap outside closes it. The message scrolls with the
 // choices (its rows lead them), so a long one never pushes the choices out of reach.
 
-import { Theme, Section, Button, Cursor } from "theme.slint";
+import { Theme, Section, Button, Cursor, PressOverlay } from "theme.slint";
 import { DragGap, ScrollBar } from "part.slint";
 import { SubWindow } from "subwindow.slint";
 
@@ -60,6 +60,7 @@ export component Notice inherits SubWindow {
     // The bar's width as shown (the theme's lane, nothing around it), read by a test.
     out property <length> bar-w: root.long ? Theme.scroll-lane : 0px;
     // A finger drag on a choice scrolls the notice: the anchor (the choice the drag began at) and the row pitch.
+    property <bool> open: NoticeState.open;
     property <bool> dz-on: false;
     property <int> dz-off0: 0;
     property <length> dz-y0: 0px;
@@ -69,6 +70,7 @@ export component Notice inherits SubWindow {
         if (target != NoticeState.first * 1000 + NoticeState.shift) { NoticeState.scrolled(target); }
     }
     function dz-end() { root.dz-on = false; }
+    changed open => { root.dz-end(); }
     changed per => { NoticeState.per-view = per; NoticeState.resized(); }
     changed lead => { NoticeState.lead = lead; NoticeState.resized(); }
     changed view => { NoticeState.rows-view = view; NoticeState.resized(); }
@@ -148,6 +150,9 @@ export component Notice inherits SubWindow {
                     border-radius: Theme.button-radius(parent.height);
                     background: Theme.danger.with-alpha(0.4);
                     animate width { duration: NoticeState.holding ? NoticeState.hold-time : 0ms; }
+                }
+                PressOverlay {
+                    pressed: parent.armed && !parent.dragging;
                 }
                 TouchArea {
                     pointer-event(e) => {

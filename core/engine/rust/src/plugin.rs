@@ -211,6 +211,9 @@ impl Plugin {
     pub fn rings_out(&self) -> bool {
         each!(self, h => h.rings_out())
     }
+    pub fn context_bus_count(&self) -> u32 {
+        each!(self, h => h.context_bus_count())
+    }
     pub fn saves_sounds(&self) -> bool {
         each!(self, h => h.saves_sounds())
     }

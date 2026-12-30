@@ -5,7 +5,7 @@
 use oscairn_plugin::clap_sys::audio_buffer::clap_audio_buffer;
 use oscairn_plugin::clap_sys::entry::clap_plugin_entry;
 use oscairn_plugin::clap_sys::events::*;
-use oscairn_plugin::clap_sys::ext::audio_ports_activation::{clap_plugin_audio_ports_activation, CLAP_EXT_AUDIO_PORTS_ACTIVATION};
+use oscairn_plugin::clap_sys::ext::audio_ports::{clap_plugin_audio_ports, CLAP_EXT_AUDIO_PORTS};
 use oscairn_plugin::clap_sys::ext::params::{
     clap_plugin_params, clap_param_info, CLAP_EXT_PARAMS, CLAP_PARAM_IS_AUTOMATABLE, CLAP_PARAM_IS_ENUM,
     CLAP_PARAM_IS_MODULATABLE, CLAP_PARAM_IS_STEPPED,
@@ -16,9 +16,10 @@ use oscairn_plugin::clap_sys::host::clap_host;
 use oscairn_plugin::clap_sys::plugin::clap_plugin;
 use oscairn_plugin::clap_sys::process::{clap_process, clap_process_status, CLAP_PROCESS_CONTINUE, CLAP_PROCESS_ERROR, CLAP_PROCESS_SLEEP};
 use oscairn_plugin::clap_sys::stream::{clap_istream, clap_ostream};
-use oscairn_plugin::sys::ids::OSCAIRN_EXT_VOICE_BUDGET_DRAFT_2;
+use oscairn_plugin::sys::ids::{OSCAIRN_EXT_SOUND_SNAPSHOTS, OSCAIRN_EXT_VOICE_BUDGET_DRAFT_2};
 use oscairn_plugin::sys::{
-    oscairn_plugin_voice_budget, oscairn_voice_budget_context, oscairn_voice_budget_importance, oscairn_voice_budget_note,
+    oscairn_plugin_sound_snapshots, oscairn_plugin_voice_budget, oscairn_voice_budget_context,
+    oscairn_voice_budget_importance, oscairn_voice_budget_note,
 };
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
@@ -275,15 +276,25 @@ impl Instance {
         }
     }
 
-    fn set_active(&self, port: u32, active: bool) -> bool {
-        // SAFETY: as params; the call CLAP allows between blocks.
+    fn audio_ports(&self) -> &clap_plugin_audio_ports {
+        // SAFETY: as params.
         unsafe {
             let p = &*self.plugin;
-            let x = (p.get_extension.expect("get_extension"))(self.plugin, CLAP_EXT_AUDIO_PORTS_ACTIVATION.as_ptr().cast())
-                .cast::<clap_plugin_audio_ports_activation>()
+            (p.get_extension.expect("get_extension"))(self.plugin, CLAP_EXT_AUDIO_PORTS.as_ptr().cast())
+                .cast::<clap_plugin_audio_ports>()
                 .as_ref()
-                .expect("audio-ports-activation extension");
-            (x.set_active.expect("set_active"))(self.plugin, false, port, active, 32)
+                .expect("audio-ports extension")
+        }
+    }
+
+    fn sound_snapshots(&self) -> &oscairn_plugin_sound_snapshots {
+        // SAFETY: as params.
+        unsafe {
+            let p = &*self.plugin;
+            (p.get_extension.expect("get_extension"))(self.plugin, OSCAIRN_EXT_SOUND_SNAPSHOTS.as_ptr().cast())
+                .cast::<oscairn_plugin_sound_snapshots>()
+                .as_ref()
+                .expect("sound-snapshots draft-5 extension")
         }
     }
 
@@ -348,6 +359,10 @@ impl Instance {
     }
 
     fn process(&self, outputs: &mut [Vec<f32>], events: &mut [Raw], frames: u32) -> clap_process_status {
+        self.process_with_buses(outputs, events, frames, false)
+    }
+
+    fn process_with_buses(&self, outputs: &mut [Vec<f32>], events: &mut [Raw], frames: u32, pass_context_outputs: bool) -> clap_process_status {
         let mut ptrs = [[null_mut::<f32>(); 2]; 9];
         for p in 0..9 {
             ptrs[p] = [outputs[p * 2].as_mut_ptr(), outputs[p * 2 + 1].as_mut_ptr()];
@@ -361,6 +376,11 @@ impl Instance {
         }; 9];
         for (p, buffer) in buffers.iter_mut().enumerate() {
             buffer.data32 = ptrs[p].as_mut_ptr();
+        }
+        if pass_context_outputs {
+            let set = self.sound_snapshots().context_outputs.expect("context_outputs");
+            // SAFETY: 8 stereo context output buffers (buses 1..=8) living through process().
+            unsafe { set(self.plugin, buffers[1..].as_ptr(), 8) };
         }
         let mut list_ctx = ListCtx { events: events.as_ptr(), count: events.len() as u32 };
         let in_events = clap_input_events {
@@ -378,7 +398,7 @@ impl Instance {
             audio_inputs: null(),
             audio_outputs: buffers.as_mut_ptr(),
             audio_inputs_count: 0,
-            audio_outputs_count: buffers.len() as u32,
+            audio_outputs_count: 1,
             in_events: &in_events,
             out_events: &out_events,
         };
@@ -501,12 +521,12 @@ fn modes_buses_rates_and_note_paths() {
             assert_eq!(synth.process(&mut out, &mut ev, 64), CLAP_PROCESS_CONTINUE);
             assert!(out.iter().all(|c| c.iter().take(64).all(|x| x.is_finite())));
         }
-        // A bus the host has not activated plays into main; once activated, it carries its sound.
-        for activated in [false, true] {
+        // Only Main is declared as a CLAP audio output port; buses 1..=8 are internal draft-5 context buses.
+        assert_eq!(unsafe { (synth.audio_ports().count.expect("count"))(synth.plugin, false) }, 1);
+        assert_eq!(unsafe { (synth.sound_snapshots().context_bus_count.expect("context_bus_count"))(synth.plugin) }, 8);
+        // Without context_outputs from the host, every bus plays into main; with them, bus 1..=8 routes to its buffer.
+        for provided in [false, true] {
             for bus in 0..9 {
-                if activated {
-                    assert!(synth.set_active(bus, true));
-                }
                 for c in &mut out {
                     c.fill(0.0);
                 }
@@ -515,11 +535,11 @@ fn modes_buses_rates_and_note_paths() {
                     note_event(CLAP_EVENT_NOTE_ON, 0, 48, 0.9, 0, 10 + bus as i32),
                     note_event(CLAP_EVENT_NOTE_OFF, 8, 48, 0.0, 0, 10 + bus as i32),
                 ];
-                assert_eq!(synth.process(&mut out, &mut ev, 64), CLAP_PROCESS_CONTINUE);
+                assert_eq!(synth.process_with_buses(&mut out, &mut ev, 64, provided), CLAP_PROCESS_CONTINUE);
                 let peak = |port: u32| out[port as usize * 2].iter().take(64).fold(0.0f32, |a, b| a.max(b.abs()));
-                let to = if activated { bus } else { 0 };
-                assert!(peak(to) > 0.0, "bus {bus} produced sound on port {to} at {rate}");
-                assert!(bus == 0 || activated || peak(bus) == 0.0, "bus {bus} plays into main until activated");
+                let to = if provided { bus } else { 0 };
+                assert!(peak(to) > 0.0, "bus {bus} produced sound on slot {to} at {rate}");
+                assert!(bus == 0 || provided || peak(bus) == 0.0, "bus {bus} plays into main without context_outputs");
             }
         }
         // Sustain pedal holds a released key, then the pedal releases it; choke fades a voice.

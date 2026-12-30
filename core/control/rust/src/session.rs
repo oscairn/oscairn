@@ -1936,13 +1936,14 @@ impl Session {
             if ports.len() < 2 {
                 continue;
             }
+            let clap_bus = (host.context_bus_count() == 0).then_some(bus).flatten();
             let main = host.main_ports(false)?;
             let key = Arc::as_ptr(&host) as usize;
             hosts.insert(key, host);
             let mask = told.entry(key).or_insert(0u64);
             for (i, port) in ports.iter().take(64).enumerate() {
                 let routed = bus.is_none() && routes.iter().any(|r| r.from.0 == id && r.from.1 == port.id);
-                if main.contains(&port.id) || bus == Some(i as u32) || routed {
+                if main.contains(&port.id) || clap_bus == Some(i as u32) || routed {
                     *mask |= 1 << i;
                 }
             }

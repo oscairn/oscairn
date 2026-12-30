@@ -37,13 +37,14 @@ pub(crate) struct Node {
     pub(crate) inputs: Vec<Port>,
     pub(crate) outputs: Vec<Port>,
     pub(crate) rings_out: bool,
+    pub(crate) context_bus_channels: u32,
     pub(crate) context: bool,
     pub(crate) engine: u32,
     pub(crate) bus: u32,
     pub(crate) channel: u16,
     pub(crate) engine_inputs: u32,
     pub(crate) engine_outputs: u32,
-    pub(crate) engine_buses: Vec<u32>,
+    pub(crate) engine_buses: Vec<(u32, u32)>,
     pub(crate) lane: u32,
     pub(crate) groupable: bool,
     pub(crate) late: bool,
@@ -161,6 +162,7 @@ pub(crate) struct Step {
     pub(crate) shared: bool,
     pub(crate) audio_inputs: u32,
     pub(crate) audio_outputs: u32,
+    pub(crate) context_bus_channels: u32,
     pub(crate) ring_out: bool,
     pub(crate) contexts: Vec<Context>,
     pub(crate) notes: Vec<NoteSource>,
@@ -427,22 +429,25 @@ pub(crate) fn plan(input: &Input, out: &mut Output) -> Result<(), Fail> {
             }
             step.audio_inputs = node.engine_inputs;
             step.audio_outputs = node.engine_outputs;
+            step.context_bus_channels = node.context_bus_channels;
             for (&other, &l) in &lead {
                 if l != id {
                     continue;
                 }
                 let n = at(other)?;
-                let buses = node.engine_buses.get(..n.bus as usize).ok_or(Fail::Range)?;
-                let offset = buses.iter().fold(0u32, |a, &c| a.wrapping_add(c));
-                let channels = *node.engine_buses.get(n.bus as usize).ok_or(Fail::Range)?;
+                let &(offset, channels) = node.engine_buses.get(n.bus as usize).ok_or(Fail::Range)?;
                 step.contexts.push(Context { node: other, channel: n.channel as i16, offset, channels });
                 context_of.insert(other, (n.channel as i16, offset));
                 step_of.insert(other, steps.len() as i32);
             }
         }
-        // The ring-out buffer's four channels, after the node's own, while it is routed.
+        // The ring-out buffer's four channels, after the node's own (and context buses, if any), while routed.
         step.ring_out = input.routes.iter().any(|r| r.from.node == id && r.from.port == RING_OUT_PORT);
         if step.ring_out {
+            if !step.shared {
+                step.context_bus_channels = node.context_bus_channels;
+                step.audio_outputs = step.audio_outputs.wrapping_add(node.context_bus_channels);
+            }
             step.audio_outputs = step.audio_outputs.wrapping_add(RING_OUT_CHANNELS);
         }
         step_of.insert(id, steps.len() as i32);
@@ -469,7 +474,7 @@ pub(crate) fn plan(input: &Input, out: &mut Output) -> Result<(), Fail> {
                 if count == 0 || e.channel >= RING_OUT_CHANNELS || count > RING_OUT_CHANNELS - e.channel {
                     return Err(Fail::Invalid("Audio channel range exceeds selected port"));
                 }
-                return Ok(n.audio_outputs.wrapping_add(e.channel));
+                return Ok(n.audio_outputs.wrapping_add(n.context_bus_channels).wrapping_add(e.channel));
             }
             if source {
                 &n.outputs

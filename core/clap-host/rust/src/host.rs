@@ -52,6 +52,7 @@ use std::time::{Duration, Instant};
 
 pub const MAX_EVENTS: usize = 2048; // Host::maxEvents
 pub const MAX_AUDIO_CHANNELS: u32 = 64;
+pub const MAX_CONTEXT_BUSES: u32 = 64;
 pub const MAX_BLOCK_EVENTS: usize = 512;
 pub const MAX_PROCESS_EVENTS: usize = 2 * MAX_BLOCK_EVENTS + 1 + 32;
 const RENDER_EVENTS: usize = 2 * MAX_BLOCK_EVENTS + MAX_PROCESS_EVENTS;
@@ -474,7 +475,9 @@ pub struct Host {
     // ---- Gated: written by the main thread holding the gate; read by the gate's holder, and by the main thread ----
     pub plugin: Owned<*const clap_plugin>,
     params: Ext<clap_plugin_params>,
-    pub sound_snapshots: Ext<oscairn_plugin_sound_snapshots_t>,
+    // Copied by value at initialize: draft-4 tables are 40 bytes (5 fields) and draft-5 tables are 56 bytes (7 fields),
+    // so storing an owned copy avoids ever forming a 56-byte &oscairn_plugin_sound_snapshots_t over a 40-byte draft-4 table.
+    pub sound_snapshots: Owned<Option<oscairn_plugin_sound_snapshots_t>>,
     // Also read by the audio thread between blocks (set_voice_limits, voice_report): it is written only as the plugin
     // initializes, before any audio thread has the host.
     pub voice_budget: Ext<oscairn_plugin_voice_budget_t>,
@@ -490,6 +493,8 @@ pub struct Host {
     pub note_outputs: Owned<Vec<clap_note_port_info>>,
     input_buffers: Owned<Vec<clap_audio_buffer>>,
     output_buffers: Owned<Vec<clap_audio_buffer>>,
+    pub context_bus_count: Owned<u32>,
+    context_output_buffers: Owned<Vec<clap_audio_buffer>>,
     pub ring_out_channels: Owned<u32>,
     ring_out_buffer: Owned<clap_audio_buffer>,
     sample_rate: Owned<f64>,
@@ -695,7 +700,8 @@ impl Host {
             info: Owned::new(Descriptor::default()), message: Owned::new(String::new()), last_logged_error: Owned::new(String::new()),
             param_info: Owned::new(Vec::new()), cookies: Owned::new(Vec::new()), param_values: Owned::new(Box::new([])),
             inputs: Owned::new(Vec::new()), outputs: Owned::new(Vec::new()), note_inputs: Owned::new(Vec::new()), note_outputs: Owned::new(Vec::new()),
-            input_buffers: Owned::new(Vec::new()), output_buffers: Owned::new(Vec::new()), input_pointers: Owned::new(Vec::new()),
+            input_buffers: Owned::new(Vec::new()), output_buffers: Owned::new(Vec::new()), context_output_buffers: Owned::new(Vec::new()), input_pointers: Owned::new(Vec::new()),
+            sound_snapshots: Owned::new(None),
             output_pointers: Owned::new(Vec::new()), scratch: Owned::new(Vec::new()), timers: Owned::new(Vec::new()), fds: Owned::new(Vec::new()),
             sysex_output: Owned::new(None), commands: Queue::new(MAX_EVENTS), emitted: Queue::new(MAX_EVENTS),
             ordered: Owned::new(zeroed_box()), chunk_events: Owned::new(zeroed_box()),
@@ -1534,6 +1540,9 @@ pub fn close(s: H) {
     s.params.set(null());
     s.state.set(null());
     s.sounds.set(null());
+    s.sound_snapshots.set(None);
+    s.context_bus_count.set(0);
+    s.ring_out_channels.set(0);
     s.asset_dependencies.set(null());
     s.item_choice.set(null());
     s.widget_data.set(null());
@@ -1563,6 +1572,7 @@ pub fn close(s: H) {
     s.note_outputs.with(Vec::clear);
     s.input_buffers.with(Vec::clear);
     s.output_buffers.with(Vec::clear);
+    s.context_output_buffers.with(Vec::clear);
     s.input_pointers.with(Vec::clear);
     s.output_pointers.with(Vec::clear);
     s.scratch.with(Vec::clear);
@@ -1697,15 +1707,48 @@ pub fn initialize(s: H, rate: f64, frames: u32) -> R<()> {
     s.state.set(ext(&s, CLAP_EXT_STATE));
     let sounds = s.sounds.get();
     s.exclusive_state.set(sounds.is_some_and(|x| !x.state.is_null()));
+    let mut snapshots: Option<oscairn_plugin_sound_snapshots_t> = None;
     if s.exclusive_state.get() {
         s.state.set(sounds.map_or(null(), |x| x.state));
-        s.sound_snapshots.set(ext(&s, ids::OSCAIRN_EXT_SOUND_SNAPSHOTS));
-    }
-    if let Some(x) = s.sound_snapshots.get() {
-        if x.prepare.is_none() || x.ring_out.is_none() != x.choke_retiring.is_none() {
-            return Err("Invalid sound-snapshot interface".into());
+        let mut raw = ext::<oscairn_plugin_sound_snapshots_t>(&s, ids::OSCAIRN_EXT_SOUND_SNAPSHOTS);
+        let snapshots_draft_5 = !raw.is_null();
+        if !snapshots_draft_5 {
+            raw = ext::<oscairn_plugin_sound_snapshots_t>(&s, ids::OSCAIRN_EXT_SOUND_SNAPSHOTS_DRAFT_4);
+        }
+        if !raw.is_null() {
+            // SAFETY: a draft-4 table has the first five function pointers (40 bytes); a draft-5 table has all seven
+            // (56 bytes). Read field-by-field via raw pointers so we never create a 56-byte reference over a 40-byte table.
+            snapshots = Some(unsafe {
+                oscairn_plugin_sound_snapshots_t {
+                    prepare: std::ptr::addr_of!((*raw).prepare).read(),
+                    ring_out: std::ptr::addr_of!((*raw).ring_out).read(),
+                    choke_retiring: std::ptr::addr_of!((*raw).choke_retiring).read(),
+                    save_sound: std::ptr::addr_of!((*raw).save_sound).read(),
+                    sound_values: std::ptr::addr_of!((*raw).sound_values).read(),
+                    context_bus_count: if snapshots_draft_5 { std::ptr::addr_of!((*raw).context_bus_count).read() } else { None },
+                    context_outputs: if snapshots_draft_5 { std::ptr::addr_of!((*raw).context_outputs).read() } else { None },
+                }
+            });
         }
     }
+    s.sound_snapshots.set(snapshots);
+    let mut context_buses = 0u32;
+    if let Some(x) = s.sound_snapshots.get() {
+        if x.prepare.is_none()
+            || x.ring_out.is_none() != x.choke_retiring.is_none()
+            || x.context_bus_count.is_none() != x.context_outputs.is_none()
+        {
+            return Err("Invalid sound-snapshot interface".into());
+        }
+        if let Some(f) = x.context_bus_count {
+            let count = p.call(f, ());
+            if count > MAX_CONTEXT_BUSES {
+                return Err("Invalid sound-snapshot interface".into());
+            }
+            context_buses = count;
+        }
+    }
+    s.context_bus_count.set(context_buses);
     // Draft 2's table ends with importance, draft 1's does not (never read it there); a null one is no report.
     s.voice_budget.set(ext(&s, ids::OSCAIRN_EXT_VOICE_BUDGET_DRAFT_2));
     s.reports_importance.set(s.voice_budget.get().is_some_and(|x| x.importance.is_some()));
@@ -2407,21 +2450,30 @@ fn read_ports(s: H) -> R<()> {
     }
     let ni: usize = s.inputs.with(|v| v.iter().map(|q| q.channels as usize).sum());
     let no: usize = s.outputs.with(|v| v.iter().map(|q| q.channels as usize).sum());
-    // The ring-out buffer is four more scratch channels after the ports', in no port.
+    // Context output buses (draft 5, 2 channels each) follow the CLAP audio ports; the ring-out buffer's four
+    // channels follow them, neither exposed as CLAP ports.
+    let ctx_buses = s.context_bus_count.get() as usize;
+    let ctx = ctx_buses * 2;
     s.ring_out_channels.set(if s.sound_snapshots.get().is_some_and(|x| x.ring_out.is_some()) { 4 } else { 0 });
     let ring = s.ring_out_channels.get() as usize;
     s.input_pointers.with(|v| v.resize(ni, null_mut()));
-    s.output_pointers.with(|v| v.resize(no + ring, null_mut()));
+    s.output_pointers.with(|v| v.resize(no + ctx + ring, null_mut()));
     let (in_ports, out_ports) = (s.inputs.with(|v| v.len()), s.outputs.with(|v| v.len()));
     s.input_buffers.with(|v| v.resize(in_ports, no_buffer()));
     s.output_buffers.with(|v| v.resize(out_ports, no_buffer()));
     let max_frames = s.max_frames.get() as usize;
     s.scratch.with(|v| {
         v.clear();
-        v.resize((ni + no + ring) * max_frames, 0.0);
+        v.resize((ni + no + ctx + ring) * max_frames, 0.0);
     });
     let (in_pointers, out_pointers) = (s.input_pointers.with(|v| v.as_mut_ptr()), s.output_pointers.with(|v| v.as_mut_ptr()));
-    s.ring_out_buffer.set(clap_audio_buffer { channel_count: ring as u32, data32: out_pointers.wrapping_add(no), ..no_buffer() });
+    s.context_output_buffers.with(|buffers| {
+        buffers.clear();
+        for i in 0..ctx_buses {
+            buffers.push(clap_audio_buffer { channel_count: 2, data32: out_pointers.wrapping_add(no + i * 2), ..no_buffer() });
+        }
+    });
+    s.ring_out_buffer.set(clap_audio_buffer { channel_count: ring as u32, data32: out_pointers.wrapping_add(no + ctx), ..no_buffer() });
     for (ports, buffers, pointers) in [(&s.inputs, &s.input_buffers, in_pointers), (&s.outputs, &s.output_buffers, out_pointers)] {
         ports.with(|ports| {
             buffers.with(|buffers| {
@@ -3394,9 +3446,30 @@ unsafe fn render(
             position.header.time = 0;
             process.transport = &position;
         }
-        // The caller asks for the ring-out buffer by passing its channels after the ports'.
-        if s.ring_out_channels.get() != 0 {
-            let ring = if no as usize >= s.output_pointers.with(|v| v.len()) { s.ring_out_buffer.as_ptr().cast_const() } else { null() };
+        // The caller asks for context output buses (and/or the ring-out buffer) by passing their channels after the ports'.
+        // A non-shared plugin ringing out passes null pointers for the context-bus slots so context_outputs stays (null, 0).
+        let total_out = s.output_pointers.with(|v| v.len());
+        let ring_ch = s.ring_out_channels.get() as usize;
+        let ctx_buses = s.context_bus_count.get();
+        let ctx_ch = ctx_buses as usize * 2;
+        if ctx_buses != 0 {
+            let ctx_start = total_out - ring_ch - ctx_ch;
+            let want_ctx = (no as usize) >= ctx_start + ctx_ch
+                && !output.is_null()
+                && (ctx_start..ctx_start + ctx_ch).any(|c| {
+                    // SAFETY: caller passed `no` output pointers and `c < no`.
+                    !unsafe { *output.add(c) }.is_null()
+                });
+            let (ptr, count) = if want_ctx {
+                (s.context_output_buffers.with(|b| b.as_ptr()), ctx_buses)
+            } else {
+                (null(), 0)
+            };
+            // context_outputs present: context_bus_count > 0 says so (validated in initialize)
+            p.call(s.sound_snapshots.get().expect("the plugin's sound snapshots").context_outputs, (ptr, count));
+        }
+        if ring_ch != 0 {
+            let ring = if no as usize >= total_out { s.ring_out_buffer.as_ptr().cast_const() } else { null() };
             // ring_out present: ring_out_channels says so
             p.call(s.sound_snapshots.get().expect("the plugin's sound snapshots").ring_out, (ring,));
         }
@@ -3674,5 +3747,275 @@ mod preset_tests {
         assert_eq!(check_not_self(&make("org.oscairn.oscairn")).unwrap_err(), "Oscairn cannot load itself as a plugin");
         assert_eq!(check_not_self(&make("Org.Oscairn.Oscairn")).unwrap_err(), "Oscairn cannot load itself as a plugin");
         assert!(check_not_self(&make("org.oscairn.basic-synth")).is_ok());
+    }
+}
+
+#[cfg(test)]
+mod sound_snapshot_draft_5_tests {
+    use super::*;
+    use clap_sys::stream::{clap_istream, clap_ostream};
+    use std::sync::atomic::AtomicUsize;
+
+    struct SyncSounds(oscairn_plugin_sound_contexts_t);
+    // SAFETY: static function pointers and static STATE table, read-only.
+    unsafe impl Sync for SyncSounds {}
+
+    #[repr(C)]
+    struct Draft4Table {
+        prepare: Option<
+            unsafe extern "C" fn(*const clap_plugin, *const clap_istream, *mut u32, *mut c_char, u32) -> bool,
+        >,
+        ring_out: Option<unsafe extern "C" fn(*const clap_plugin, *const clap_audio_buffer)>,
+        choke_retiring: Option<unsafe extern "C" fn(*const clap_plugin) -> bool>,
+        save_sound: Option<unsafe extern "C" fn(*const clap_plugin, u32, *const clap_ostream) -> bool>,
+        sound_values: Option<unsafe extern "C" fn(*const clap_plugin, u32, *mut oscairn_sound_parameter_t, u32) -> u32>,
+    }
+
+    struct FakeState {
+        draft_5: Option<oscairn_plugin_sound_snapshots_t>,
+        draft_4: Option<Draft4Table>,
+        last_ctx_count: AtomicUsize,
+        last_ctx_ptrs: AtomicPtr<clap_audio_buffer>,
+        last_ring_out: AtomicPtr<clap_audio_buffer>,
+    }
+
+    unsafe extern "C" fn ok_init(_: *const clap_plugin) -> bool { true }
+    unsafe extern "C" fn no_destroy(_: *const clap_plugin) {}
+    unsafe extern "C" fn ok_activate(_: *const clap_plugin, _: f64, _: u32, _: u32) -> bool { true }
+    unsafe extern "C" fn no_op(_: *const clap_plugin) {}
+    unsafe extern "C" fn ok_start(_: *const clap_plugin) -> bool { true }
+    unsafe extern "C" fn audio_count(_: *const clap_plugin, is_input: bool) -> u32 { u32::from(!is_input) }
+    unsafe extern "C" fn audio_get(_: *const clap_plugin, index: u32, is_input: bool, info: *mut clap_audio_port_info) -> bool {
+        if is_input || index != 0 {
+            return false;
+        }
+        // SAFETY: host's out struct; clap_audio_port_info is plain old data.
+        let q = unsafe { &mut *info };
+        // SAFETY: plain old data, all zeros valid.
+        *q = unsafe { std::mem::zeroed() };
+        q.id = 0;
+        q.channel_count = 2;
+        q.flags = CLAP_AUDIO_PORT_IS_MAIN;
+        true
+    }
+    unsafe extern "C" fn state_save(_: *const clap_plugin, _: *const clap_ostream) -> bool { true }
+    unsafe extern "C" fn state_load(_: *const clap_plugin, _: *const clap_istream) -> bool { true }
+    unsafe extern "C" fn sounds_cap(_: *const clap_plugin) -> u32 { 8 }
+    unsafe extern "C" fn sounds_get(_: *const clap_plugin, _: u32, _: *mut oscairn_sound_context_info_t) -> bool { false }
+    unsafe extern "C" fn sounds_prepare(_: *const clap_plugin, _: *const c_char, _: *const oscairn_sound_parameter_t, _: u32, _: *const c_char, _: *const oscairn_asset_ref_t, _: *mut c_char, _: u32) -> u32 { CLAP_INVALID_ID }
+    unsafe extern "C" fn sounds_select(_: *const clap_plugin, _: u32, _: i16) -> bool { true }
+    unsafe extern "C" fn sounds_discard(_: *const clap_plugin, _: u32) -> bool { true }
+    unsafe extern "C" fn snap_prepare(_: *const clap_plugin, _: *const clap_istream, _: *mut u32, _: *mut c_char, _: u32) -> bool { true }
+    unsafe extern "C" fn ctx_count_2(_: *const clap_plugin) -> u32 { 2 }
+    unsafe extern "C" fn ctx_count_65(_: *const clap_plugin) -> u32 { 65 }
+    unsafe extern "C" fn ctx_outputs(p: *const clap_plugin, bufs: *const clap_audio_buffer, count: u32) {
+        // SAFETY: FakeState owned by test.
+        let st = unsafe { &*(*p).plugin_data.cast::<FakeState>() };
+        st.last_ctx_count.store(count as usize, SeqCst);
+        st.last_ctx_ptrs.store(bufs.cast_mut(), SeqCst);
+    }
+    unsafe extern "C" fn fake_ring_out(p: *const clap_plugin, buf: *const clap_audio_buffer) {
+        // SAFETY: FakeState owned by test.
+        let st = unsafe { &*(*p).plugin_data.cast::<FakeState>() };
+        st.last_ring_out.store(buf.cast_mut(), SeqCst);
+    }
+    unsafe extern "C" fn fake_choke(_: *const clap_plugin) -> bool { true }
+    unsafe extern "C" fn fake_process(p: *const clap_plugin, pr: *const clap_process) -> clap_process_status {
+        // SAFETY: host's process buffers and FakeState.
+        unsafe {
+            let pr = &*pr;
+            let st = &*(*p).plugin_data.cast::<FakeState>();
+            let n = pr.frames_count as usize;
+            let main = &*pr.audio_outputs;
+            std::slice::from_raw_parts_mut(*main.data32, n).fill(1.0);
+            std::slice::from_raw_parts_mut(*main.data32.add(1), n).fill(1.5);
+            let count = st.last_ctx_count.load(SeqCst);
+            let ptr = st.last_ctx_ptrs.load(SeqCst);
+            if !ptr.is_null() {
+                for i in 0..count {
+                    let b = &*ptr.add(i);
+                    std::slice::from_raw_parts_mut(*b.data32, n).fill((i + 2) as f32);
+                    std::slice::from_raw_parts_mut(*b.data32.add(1), n).fill(-((i + 2) as f32));
+                }
+            }
+            let ring = st.last_ring_out.load(SeqCst);
+            if !ring.is_null() {
+                let r = &*ring;
+                for c in 0..4usize {
+                    std::slice::from_raw_parts_mut(*r.data32.add(c), n).fill(10.0 + c as f32);
+                }
+            }
+        }
+        CLAP_PROCESS_CONTINUE
+    }
+
+    static AUDIO_PORTS: clap_plugin_audio_ports = clap_plugin_audio_ports { count: Some(audio_count), get: Some(audio_get) };
+    static STATE: clap_plugin_state = clap_plugin_state { save: Some(state_save), load: Some(state_load) };
+    static SOUNDS: SyncSounds = SyncSounds(oscairn_plugin_sound_contexts_t {
+        capacity: Some(sounds_cap),
+        get: Some(sounds_get),
+        prepare: Some(sounds_prepare),
+        select: Some(sounds_select),
+        discard: Some(sounds_discard),
+        state: &STATE,
+        prepare_preset: None,
+    });
+
+    unsafe extern "C" fn fake_ext(p: *const clap_plugin, id: *const c_char) -> *const c_void {
+        // SAFETY: host's id and FakeState.
+        let st = unsafe { &*(*p).plugin_data.cast::<FakeState>() };
+        if same_id(id, CLAP_EXT_AUDIO_PORTS) {
+            return (&raw const AUDIO_PORTS).cast();
+        }
+        if same_id(id, ids::OSCAIRN_EXT_SOUND_CONTEXTS) {
+            return (&raw const SOUNDS.0).cast();
+        }
+        if same_id(id, ids::OSCAIRN_EXT_SOUND_SNAPSHOTS) {
+            return st.draft_5.as_ref().map_or(null(), |t| (t as *const oscairn_plugin_sound_snapshots_t).cast());
+        }
+        if same_id(id, ids::OSCAIRN_EXT_SOUND_SNAPSHOTS_DRAFT_4) {
+            return st.draft_4.as_ref().map_or(null(), |t| (t as *const Draft4Table).cast());
+        }
+        null()
+    }
+
+    fn init_fake(state: &mut FakeState) -> (H, R<()>) {
+        let host = Host::create();
+        let plugin = Box::into_raw(Box::new(clap_plugin {
+            desc: null(),
+            plugin_data: (state as *mut FakeState).cast(),
+            init: Some(ok_init),
+            destroy: Some(no_destroy),
+            activate: Some(ok_activate),
+            deactivate: Some(no_op),
+            start_processing: Some(ok_start),
+            stop_processing: Some(no_op),
+            reset: Some(no_op),
+            process: Some(fake_process),
+            get_extension: Some(fake_ext),
+            on_main_thread: Some(no_op),
+        }));
+        host.plugin.set(plugin);
+        let res = initialize(host, 48000.0, 16);
+        (host, res)
+    }
+
+    fn cleanup(host: H) {
+        let plugin = host.plugin.get().cast_mut();
+        close(host);
+        if !plugin.is_null() {
+            // SAFETY: Box::into_raw above.
+            drop(unsafe { Box::from_raw(plugin) });
+        }
+        // SAFETY: Host::create's.
+        drop(unsafe { Box::from_raw(host.ptr()) });
+    }
+
+    #[test]
+    fn half_null_and_over_limit_draft_5_tables_are_refused() {
+        for table in [
+            oscairn_plugin_sound_snapshots_t { prepare: Some(snap_prepare), context_bus_count: Some(ctx_count_2), context_outputs: None, ..Default::default() },
+            oscairn_plugin_sound_snapshots_t { prepare: Some(snap_prepare), context_bus_count: None, context_outputs: Some(ctx_outputs), ..Default::default() },
+            oscairn_plugin_sound_snapshots_t { prepare: Some(snap_prepare), context_bus_count: Some(ctx_count_65), context_outputs: Some(ctx_outputs), ..Default::default() },
+        ] {
+            let mut st = FakeState {
+                draft_5: Some(table),
+                draft_4: None,
+                last_ctx_count: AtomicUsize::new(0),
+                last_ctx_ptrs: AtomicPtr::new(null_mut()),
+                last_ring_out: AtomicPtr::new(null_mut()),
+            };
+            let (host, res) = init_fake(&mut st);
+            assert_eq!(res.err().as_deref(), Some("Invalid sound-snapshot interface"));
+            cleanup(host);
+        }
+    }
+
+    #[test]
+    fn draft_4_plugin_loads_with_zero_context_buses() {
+        let mut st = FakeState {
+            draft_5: None,
+            draft_4: Some(Draft4Table { prepare: Some(snap_prepare), ring_out: None, choke_retiring: None, save_sound: None, sound_values: None }),
+            last_ctx_count: AtomicUsize::new(0),
+            last_ctx_ptrs: AtomicPtr::new(null_mut()),
+            last_ring_out: AtomicPtr::new(null_mut()),
+        };
+        let (host, res) = init_fake(&mut st);
+        assert!(res.is_ok(), "{res:?}");
+        assert_eq!(host.context_bus_count.get(), 0);
+        assert_eq!(host.outputs.with(|v| v.len()), 1);
+        cleanup(host);
+    }
+
+    #[test]
+    fn draft_5_context_outputs_pass_only_when_caller_provides_extra_channels() {
+        let mut st = FakeState {
+            draft_5: Some(oscairn_plugin_sound_snapshots_t {
+                prepare: Some(snap_prepare),
+                context_bus_count: Some(ctx_count_2),
+                context_outputs: Some(ctx_outputs),
+                ..Default::default()
+            }),
+            draft_4: None,
+            last_ctx_count: AtomicUsize::new(99),
+            last_ctx_ptrs: AtomicPtr::new(null_mut()),
+            last_ring_out: AtomicPtr::new(null_mut()),
+        };
+        let (host, res) = init_fake(&mut st);
+        assert!(res.is_ok(), "{res:?}");
+        assert_eq!(host.context_bus_count.get(), 2);
+        assert_eq!(host.outputs.with(|v| v.len()), 1, "context buses are never CLAP output ports");
+
+        let mut bufs = [[0.0f32; 8]; 6];
+        let ptrs: [*mut f32; 6] = bufs.each_mut().map(|b| b.as_mut_ptr());
+        // Caller asks for Main only (2 channels): context_outputs gets (null, 0).
+        // SAFETY: audio thread, 2 output channels of 8 frames each.
+        assert!(unsafe { process(host, null(), 0, ptrs.as_ptr(), 2, 8, null(), 0, null()) });
+        assert_eq!(st.last_ctx_count.load(SeqCst), 0);
+        assert!(st.last_ctx_ptrs.load(SeqCst).is_null());
+        assert_eq!((bufs[0][0], bufs[1][0]), (1.0, 1.5));
+
+        // Caller asks for Main + 2 stereo context buses (6 channels): context_outputs gets 2 buffers.
+        // SAFETY: audio thread, 6 output channels of 8 frames each.
+        assert!(unsafe { process(host, null(), 0, ptrs.as_ptr(), 6, 8, null(), 0, null()) });
+        assert_eq!(st.last_ctx_count.load(SeqCst), 2);
+        assert!(!st.last_ctx_ptrs.load(SeqCst).is_null());
+        assert_eq!((bufs[0][0], bufs[1][0], bufs[2][0], bufs[3][0], bufs[4][0], bufs[5][0]), (1.0, 1.5, 2.0, -2.0, 3.0, -3.0));
+        cleanup(host);
+    }
+
+    #[test]
+    fn non_shared_ring_out_passes_null_context_outputs_and_non_null_ring_out() {
+        let mut st = FakeState {
+            draft_5: Some(oscairn_plugin_sound_snapshots_t {
+                prepare: Some(snap_prepare),
+                ring_out: Some(fake_ring_out),
+                choke_retiring: Some(fake_choke),
+                context_bus_count: Some(ctx_count_2),
+                context_outputs: Some(ctx_outputs),
+                ..Default::default()
+            }),
+            draft_4: None,
+            last_ctx_count: AtomicUsize::new(99),
+            last_ctx_ptrs: AtomicPtr::new(null_mut()),
+            last_ring_out: AtomicPtr::new(null_mut()),
+        };
+        let (host, res) = init_fake(&mut st);
+        assert!(res.is_ok(), "{res:?}");
+        assert_eq!((host.context_bus_count.get(), host.ring_out_channels.get()), (2, 4));
+
+        // 2 Main + 4 context bus slots (nulled for non-shared ring-out) + 4 ring-out channels = 10.
+        let mut bufs = [[0.0f32; 8]; 10];
+        let mut ptrs: [*mut f32; 10] = bufs.each_mut().map(|b| b.as_mut_ptr());
+        for p in &mut ptrs[2..6] {
+            *p = null_mut();
+        }
+        // SAFETY: audio thread, 10 output channel pointers (4 nulled context slots) of 8 frames each.
+        assert!(unsafe { process(host, null(), 0, ptrs.as_ptr(), 10, 8, null(), 0, null()) });
+        assert_eq!(st.last_ctx_count.load(SeqCst), 0, "non-shared ring-out must not enable context_outputs");
+        assert!(st.last_ctx_ptrs.load(SeqCst).is_null(), "non-shared ring-out must pass null context_outputs");
+        assert!(!st.last_ring_out.load(SeqCst).is_null(), "ring_out buffer must be passed");
+        assert_eq!((bufs[0][0], bufs[1][0], bufs[6][0], bufs[7][0], bufs[8][0], bufs[9][0]), (1.0, 1.5, 10.0, 11.0, 12.0, 13.0));
+        cleanup(host);
     }
 }

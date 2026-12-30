@@ -390,6 +390,7 @@ unsafe extern "C" fn activating(c: *mut c_void, declared: *const oscairn_clap_sy
 struct AudioState {
     inputs: Vec<*const f32>,
     outputs: Vec<*mut f32>,
+    outputs_no_ctx: Vec<*mut f32>, // same as outputs, with context-bus slots nulled (non-shared ring-out)
     ids: Vec<u32>,
     reported: u64,
     seen: u32,
@@ -478,7 +479,9 @@ fn magnitude(outputs: &[*mut f32], channels: u32, frames: u32) -> u32 {
 unsafe fn guard(n: *mut AudioState, s: &Shared) {
     // SAFETY: the caller's; no other borrow of n is held across this call.
     let n = unsafe { &mut *n };
-    let channels = s.outputChannels.wrapping_sub(if s.ringOut != 0 { 0 } else { s.ringOutChannels }).min(n.last_out.len() as u32);
+    let ring_drop = if s.ringOut != 0 { 0 } else { s.ringOutChannels };
+    let ctx_drop = if s.ringOut != 0 || s.contextOutputs != 0 { 0 } else { s.contextBusChannels };
+    let channels = s.outputChannels.wrapping_sub(ring_drop.wrapping_add(ctx_drop)).min(n.last_out.len() as u32);
     let frames = s.frames.min(s.maxFrames);
     let fade = ((s.sampleRate * 0.001) as u32).max(1);
     let bad = magnitude(&n.outputs, channels, frames) > OUTPUT_BOUND.to_bits();
@@ -619,12 +622,21 @@ unsafe fn render<const H: u8>(node: &Node, index: u32, bell: &Doorbell, live: &[
             }
         }
         bell.rendering.store(index, Relaxed);
-        let outputs = (*s).outputChannels.wrapping_sub(if (*s).ringOut != 0 { 0 } else { (*s).ringOutChannels });
+        let (out_ptrs, outputs) = if (*s).ringOut != 0 {
+            if (*s).contextOutputs == 0 && (*s).contextBusChannels != 0 {
+                ((*n).outputs_no_ctx.as_ptr(), (*s).outputChannels)
+            } else {
+                ((*n).outputs.as_ptr(), (*s).outputChannels)
+            }
+        } else {
+            let ctx_drop = if (*s).contextOutputs != 0 { 0 } else { (*s).contextBusChannels };
+            ((*n).outputs.as_ptr(), (*s).outputChannels.wrapping_sub((*s).ringOutChannels.wrapping_add(ctx_drop)))
+        };
         let transport = if (*s).hasTransport != 0 { &raw const (*s).transport } else { std::ptr::null() };
         let ok = host.process(
             (*n).inputs.as_ptr(),
             (*s).inputChannels,
-            (*n).outputs.as_ptr(),
+            out_ptrs,
             outputs,
             (*s).frames,
             if kept > 0 { events } else { std::ptr::null() },
@@ -932,7 +944,7 @@ fn describe<const H: u8>(w: &mut Writer, host: &Instance) -> Result<(), Failure>
     });
     w.u8(u8::from(host.supports_state())).u32(host.sound_context_capacity()).u8(u8::from(host.effect_resources().is_some()));
     w.u8(u8::from(host.has_window()));
-    w.u8(u8::from(host.prepares_snapshots())).u8(u8::from(host.rings_out())).u8(u8::from(host.saves_sounds()));
+    w.u8(u8::from(host.prepares_snapshots())).u8(u8::from(host.rings_out())).u8(u8::from(host.saves_sounds())).u32(host.context_bus_count());
     w.u8(u8::from(host.voice_budget())).u8(u8::from(host.honors_volume()));
     w.u8(u8::from(host.takes_sysex())).u8(u8::from(host.emits_sysex()));
     w.u8(host.wants_events() as u8);
@@ -1014,6 +1026,7 @@ impl<const H: u8> Worker<H> {
         let state = AudioState {
             inputs: Vec::new(),
             outputs: Vec::new(),
+            outputs_no_ctx: Vec::new(),
             ids: Vec::new(),
             reported: 0,
             seen: 0,
@@ -1038,16 +1051,23 @@ impl<const H: u8> Worker<H> {
             let fd = sys::receive_descriptor(self.socket).map_err(failure)?;
             hostile::keep_block::<H>(fd);
             n.done = sys::receive_event(self.socket).map_err(failure)?; // its done's event, which the engine sends after the block
-            let least = shared_bytes(channels(&n.host, true), channels(&n.host, false), self.frames);
+            let extra_out = n.host.context_bus_count().saturating_mul(2) + if n.host.rings_out() { 4 } else { 0 };
+            let least = shared_bytes(channels(&n.host, true), channels(&n.host, false) + extra_out, self.frames);
             let (memory, bytes) = sys::map_shared(fd, least, "Shared memory is too small").map_err(failure)?;
             dirty_pages(memory, bytes); // before the audio thread writes it (the engine waits for this reply)
             let s = memory.cast::<Shared>();
             // SAFETY: mapped, at least a header long.
             let sh = unsafe { &*s };
+            let audio_bytes = audio_end(sh.inputChannels, sh.outputChannels, sh.maxFrames);
+            if audio_bytes > bytes {
+                MAPPED[index as usize].store(std::ptr::null_mut(), SeqCst);
+                sys::unmap(memory, bytes);
+                return Err(Failure::runtime("Shared memory is too small for its audio planes"));
+            }
             // Its SysEx pools where the engine put them: inside the block, after its audio.
             for at in [sh.inputPool, sh.outputPool] {
                 if at != 0
-                    && ((at as usize) < audio_end(sh.inputChannels, sh.outputChannels, sh.maxFrames)
+                    && ((at as usize) < audio_bytes
                         || at % 8 != 0
                         || at as usize + size_of::<SysexPool>() > bytes)
                 {
@@ -1072,6 +1092,12 @@ impl<const H: u8> Worker<H> {
             unsafe {
                 st.inputs = (0..sh.inputChannels).map(|c| plane(s, c).cast_const()).collect();
                 st.outputs = (0..sh.outputChannels).map(|c| plane(s, sh.inputChannels + c)).collect();
+            }
+            st.outputs_no_ctx = st.outputs.clone();
+            let ctx_end = sh.outputChannels.saturating_sub(sh.ringOutChannels) as usize;
+            let ctx_start = ctx_end.saturating_sub(sh.contextBusChannels as usize);
+            for slot in st.outputs_no_ctx.get_mut(ctx_start..ctx_end).into_iter().flatten() {
+                *slot = std::ptr::null_mut();
             }
             st.last_out = vec![0.0; sh.outputChannels as usize];
             st.guarded_out = vec![0.0; sh.outputChannels as usize * sh.maxFrames as usize];

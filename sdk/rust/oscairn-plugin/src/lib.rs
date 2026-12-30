@@ -557,6 +557,7 @@ pub struct Block<'a> {
     frames: u32,                      // the host's whole block
     target_space: Option<u16>,        // oscairn.param-target's, when the host has it
     ring_out: Option<&'a [*mut f32]>, // four channels of the whole block
+    context_outputs: &'a [clap_sys::audio_buffer::clap_audio_buffer], // stereo context buses (draft 5), 1-based
     active: [u64; 2],                 // the input and output ports the host activated, a bit each
     routed: u64,                      // the output ports the host has named active
 }
@@ -622,6 +623,24 @@ impl<'a> Block<'a> {
         }
         // SAFETY: two distinct channels of the host's buffer for this block (ffi.rs checked them non-null), this run's
         // frames, borrowed through &mut self.
+        Some([left, right].map(|p| unsafe { std::slice::from_raw_parts_mut(p.add(self.start as usize), frames) }))
+    }
+    /// This run of stereo shared context output bus `bus` (1-based, `1..=Plugin::CONTEXT_BUSES`) when the host
+    /// provided context output buffers (`oscairn.sound-snapshots/draft-5`). Returns `None` for `bus == 0`, out-of-range
+    /// buses, or when the host did not pass context outputs.
+    pub fn context_output(&mut self, bus: u32) -> Option<[&mut [f32]; 2]> {
+        let index = bus.checked_sub(1)? as usize;
+        let buffer = self.context_outputs.get(index)?;
+        if buffer.data32.is_null() || buffer.channel_count < 2 {
+            return None;
+        }
+        // SAFETY: `buffer` is a valid host clap_audio_buffer with at least 2 channels (draft-5 contract).
+        let (left, right) = unsafe { (*buffer.data32, *buffer.data32.add(1)) };
+        if left.is_null() || right.is_null() || left == right {
+            return None;
+        }
+        let frames = self.frames();
+        // SAFETY: two distinct non-null channels of the host's buffer for this block, this run's frames, borrowed through &mut self.
         Some([left, right].map(|p| unsafe { std::slice::from_raw_parts_mut(p.add(self.start as usize), frames) }))
     }
     /// Output `port`'s channel count (0 for no such port).
@@ -1192,6 +1211,10 @@ pub trait Plugin: Sized + Send + 'static {
     /// With [`Plugin::SOUND_SNAPSHOTS`], one sound can be saved and read alone ([`Plugin::save_sound`] and
     /// [`contexts::Sounds::values`]), so a host may share the instance between parts.
     const SAVES_SOUNDS: bool = false;
+    /// With [`Plugin::SOUND_SNAPSHOTS`], how many stereo shared context output buses (`1..=CONTEXT_BUSES`, capped at
+    /// 64) the plugin supports outside its CLAP audio output ports (`oscairn.sound-snapshots/draft-5`), accessed via
+    /// [`Block::context_output`]. Zero when unused.
+    const CONTEXT_BUSES: u32 = 0;
     /// Ask the host for [`Event::Beat`] at the start of every block.
     const BEAT_EVENTS: bool = false;
     /// Ask the host for [`Event::Harmony`], and so [`Host::harmony`].

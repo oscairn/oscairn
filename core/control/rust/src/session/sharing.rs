@@ -424,4 +424,31 @@ mod tests {
         assert_ne!(later.sound(), 0, "later && sound is false when no sound was supplied");
         Ok(())
     }
+
+    #[test]
+    fn a_node_wired_from_a_non_main_output_port_is_excluded_from_sharing() -> Result<(), String> {
+        use oscairn_clap_host::{Descriptor, Instance, Port, StandInPlugin};
+        use oscairn_engine_core::graph::GRAPH_OUTPUT;
+
+        let mut session = Session::new(48000.0, 256)?;
+        let host = Arc::new(Host::direct(Instance::stand_in(StandInPlugin {
+            descriptor: Descriptor::default(),
+            inputs: Vec::new(),
+            outputs: vec![
+                Port { id: 0, name: std::ffi::CString::new("Main").unwrap(), channels: 2, flags: AUDIO_PORT_IS_MAIN },
+                Port { id: 3, name: std::ffi::CString::new("Aux").unwrap(), channels: 2, flags: 0 },
+            ],
+            note_inputs: 1,
+            note_outputs: 0,
+            parameters: Vec::new(),
+            reason: String::new(),
+        })));
+        let node = session.graph.add_host(host.clone())?;
+        session.nodes.insert(node, "multi".into());
+        assert!(!session.off_main(node, &host), "unwired node is not off-main");
+        session.connect_ports(super::super::Wire { from: node, from_port: 3, to: GRAPH_OUTPUT, to_port: 0, ..Default::default() })?;
+        assert!(session.off_main(node, &host), "a wire leaving a non-main output port marks the node off-main");
+        assert!(session.lead(node)?.is_none(), "an off-main node is excluded from sharing");
+        Ok(())
+    }
 }

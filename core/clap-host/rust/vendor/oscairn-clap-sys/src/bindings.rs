@@ -982,7 +982,8 @@ impl Default for oscairn_plugin_sound_contexts {
     }
 }
 pub type oscairn_plugin_sound_contexts_t = oscairn_plugin_sound_contexts;
-pub const OSCAIRN_EXT_SOUND_SNAPSHOTS: &[u8; 32] = b"oscairn.sound-snapshots/draft-4\0";
+pub const OSCAIRN_EXT_SOUND_SNAPSHOTS: &[u8; 32] = b"oscairn.sound-snapshots/draft-5\0";
+pub const OSCAIRN_EXT_SOUND_SNAPSHOTS_DRAFT_4: &[u8; 32] = b"oscairn.sound-snapshots/draft-4\0";
 #[repr(C)]
 #[derive(Debug, Default, Copy, Clone)]
 pub struct oscairn_plugin_sound_snapshots {
@@ -1015,11 +1016,20 @@ pub struct oscairn_plugin_sound_snapshots {
             capacity: u32,
         ) -> u32,
     >,
+    pub context_bus_count:
+        ::std::option::Option<unsafe extern "C" fn(arg1: *const clap_plugin_t) -> u32>,
+    pub context_outputs: ::std::option::Option<
+        unsafe extern "C" fn(
+            arg1: *const clap_plugin_t,
+            buffers: *const clap_audio_buffer_t,
+            count: u32,
+        ),
+    >,
 }
 #[allow(clippy::unnecessary_operation, clippy::identity_op)]
 const _: () = {
     ["Size of oscairn_plugin_sound_snapshots"]
-        [::std::mem::size_of::<oscairn_plugin_sound_snapshots>() - 40usize];
+        [::std::mem::size_of::<oscairn_plugin_sound_snapshots>() - 56usize];
     ["Alignment of oscairn_plugin_sound_snapshots"]
         [::std::mem::align_of::<oscairn_plugin_sound_snapshots>() - 8usize];
     ["Offset of field: oscairn_plugin_sound_snapshots::prepare"]
@@ -1032,6 +1042,10 @@ const _: () = {
         [::std::mem::offset_of!(oscairn_plugin_sound_snapshots, save_sound) - 24usize];
     ["Offset of field: oscairn_plugin_sound_snapshots::sound_values"]
         [::std::mem::offset_of!(oscairn_plugin_sound_snapshots, sound_values) - 32usize];
+    ["Offset of field: oscairn_plugin_sound_snapshots::context_bus_count"]
+        [::std::mem::offset_of!(oscairn_plugin_sound_snapshots, context_bus_count) - 40usize];
+    ["Offset of field: oscairn_plugin_sound_snapshots::context_outputs"]
+        [::std::mem::offset_of!(oscairn_plugin_sound_snapshots, context_outputs) - 48usize];
 };
 pub type oscairn_plugin_sound_snapshots_t = oscairn_plugin_sound_snapshots;
 pub const OSCAIRN_EXT_UI_CHANNEL: &[u8; 27] = b"oscairn.ui-channel/draft-1\0";
@@ -1705,6 +1719,7 @@ pub mod ids {
     pub const OSCAIRN_EXT_PARAM_TARGET_LANES: &CStr = crate::id(crate::OSCAIRN_EXT_PARAM_TARGET_LANES);
     pub const OSCAIRN_EXT_SOUND_CONTEXTS: &CStr = crate::id(crate::OSCAIRN_EXT_SOUND_CONTEXTS);
     pub const OSCAIRN_EXT_SOUND_SNAPSHOTS: &CStr = crate::id(crate::OSCAIRN_EXT_SOUND_SNAPSHOTS);
+    pub const OSCAIRN_EXT_SOUND_SNAPSHOTS_DRAFT_4: &CStr = crate::id(crate::OSCAIRN_EXT_SOUND_SNAPSHOTS_DRAFT_4);
     pub const OSCAIRN_EXT_UI_CHANNEL: &CStr = crate::id(crate::OSCAIRN_EXT_UI_CHANNEL);
     pub const OSCAIRN_EXT_UI: &CStr = crate::id(crate::OSCAIRN_EXT_UI);
     pub const OSCAIRN_EXT_UI_DRAFT_5: &CStr = crate::id(crate::OSCAIRN_EXT_UI_DRAFT_5);

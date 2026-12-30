@@ -217,16 +217,6 @@ const PARAMS: &[Param] = &[
         .view(1, FIELD_RELEASE, 0),
 ];
 
-// basic_synth.cpp's audioPortsGet: nine stereo ports, the first Main.
-const BUS_1: AudioPort = AudioPort { name: "Sound bus 1", channels: 2 };
-const BUS_2: AudioPort = AudioPort { name: "Sound bus 2", channels: 2 };
-const BUS_3: AudioPort = AudioPort { name: "Sound bus 3", channels: 2 };
-const BUS_4: AudioPort = AudioPort { name: "Sound bus 4", channels: 2 };
-const BUS_5: AudioPort = AudioPort { name: "Sound bus 5", channels: 2 };
-const BUS_6: AudioPort = AudioPort { name: "Sound bus 6", channels: 2 };
-const BUS_7: AudioPort = AudioPort { name: "Sound bus 7", channels: 2 };
-const BUS_8: AudioPort = AudioPort { name: "Sound bus 8", channels: 2 };
-
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Stage {
     Attack,
@@ -1557,10 +1547,10 @@ impl BasicSynth {
                 release_coefficient[ctx] = if e[13] > 0.0 { (-1.0 / (e[13] * rate)).exp() } else { 0.0 };
             }
         }
-        // Each bus, or main where the host has not activated it; the sounds no channel plays ring out.
+        // Each bus routes to its draft-5 context output when provided by the host, else main; retiring sounds ring out.
         let mut bus_to = [0usize; 9];
         for (bus, to) in bus_to.iter_mut().enumerate().skip(1) {
-            *to = if block.output_routed(bus) { bus } else { 0 };
+            *to = if block.context_output(bus as u32).is_some() { bus } else { 0 };
         }
         let mut retiring = [false; CONTEXTS];
         for (slot, r) in retiring.iter_mut().enumerate() {
@@ -1664,9 +1654,6 @@ impl BasicSynth {
                 mix[ctx][bus] += v.low2 * v.level * v.velocity * 0.35 * Self::amplitude(v, si as u32);
             }
             for bus in 0..9 {
-                if bus >= block.output_ports() {
-                    break;
-                }
                 let mut sum = 0.0;
                 let mut any = false;
                 for c in 0..CONTEXTS {
@@ -1689,7 +1676,12 @@ impl BasicSynth {
                     }
                 }
                 if any {
-                    if let Some([left, right]) = block.outputs::<2>(bus) {
+                    let pair = if bus == 0 {
+                        block.outputs::<2>(0)
+                    } else {
+                        block.context_output(bus as u32)
+                    };
+                    if let Some([left, right]) = pair {
                         left[si] = sum as f32;
                         right[si] = sum as f32;
                     }
@@ -1742,24 +1734,14 @@ impl Plugin for BasicSynth {
         id: c"org.oscairn.basic-synth",
         name: c"Oscairn Basic Synth",
         vendor: c"Oscairn",
-        version: c"0.3.4",
+        version: c"0.4.0",
         description: c"A small polyphonic subtractive synth for tests and demos",
         url: c"https://github.com/oscairn/oscairn",
         features: &[c"instrument", c"synthesizer", c"stereo"],
     };
     const PARAMS: &'static [Param] = PARAMS;
     const AUDIO_INPUTS: &'static [AudioPort] = &[];
-    const AUDIO_OUTPUTS: &'static [AudioPort] = &[
-        AudioPort::STEREO,
-        BUS_1,
-        BUS_2,
-        BUS_3,
-        BUS_4,
-        BUS_5,
-        BUS_6,
-        BUS_7,
-        BUS_8,
-    ];
+    const AUDIO_OUTPUTS: &'static [AudioPort] = &[AudioPort::STEREO];
     const NOTE_INPUTS: &'static [NotePort] = &[NotePort::CLAP_AND_MIDI];
     const NOTE_OUTPUTS: &'static [NotePort] = &[];
     const STATE_VERSION: u32 = 2;
@@ -1773,6 +1755,7 @@ impl Plugin for BasicSynth {
     const SOUND_SNAPSHOTS: bool = true;
     const RING_OUT: bool = true;
     const SAVES_SOUNDS: bool = true;
+    const CONTEXT_BUSES: u32 = 8;
     const DYNAMIC_PARAM_INFO: bool = false;
 
     fn new(_host: Host) -> Self {

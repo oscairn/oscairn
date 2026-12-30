@@ -104,6 +104,7 @@ pub(crate) struct Node {
     effects: bool,
     pub(super) ring_out: bool,
     pub(super) saves_sounds: bool,
+    pub(super) context_buses: u32,
     pub(super) voice_budget: bool,
     pub(super) wants: u8,
     // The shared block, kept across restarts.
@@ -266,6 +267,7 @@ impl Node {
         r.u8()?; // snapshots
         let ring_out = r.u8()? != 0;
         let saves_sounds = r.u8()? != 0;
+        let context_buses = r.u32()?.min(64);
         let voice_budget = r.u8()? != 0;
         r.u8()?; // honors volume
         let sysex_in = r.u8()? != 0;
@@ -277,12 +279,13 @@ impl Node {
         // of the plugin's maximum, so the worker's host splits them exactly as an in-engine host would.
         let frames = worker.frames;
         let capacity = frames * 1u32.max(8192u32.div_ceil(frames));
-        let ring = if ring_out { 4 } else { 0 }; // the ring-out buffer, after the ports' channels
+        let ctx = context_buses * 2; // context output buses (draft 5), after the CLAP ports' channels
+        let ring = if ring_out { 4 } else { 0 }; // the ring-out buffer, after the context buses
         if params.len() > crate::bindings::OSCAIRN_WORKER_MAX_PARAMETERS as usize {
             return Err("Worker described too many parameters".into());
         }
         let in_channels = sum_channels(&inputs)?;
-        let out_channels = sum_channels(&outputs)? + ring;
+        let out_channels = sum_channels(&outputs)? + ctx + ring;
         let pools_at = crate::worker::audio_end(in_channels, out_channels, capacity);
         let bytes = pools_at + (usize::from(sysex_in) + usize::from(sysex_out)) * size_of::<SysexPool>();
         let input_pool = if sysex_in { pools_at as u32 } else { 0 };
@@ -307,6 +310,7 @@ impl Node {
             }
             s.inputChannels = in_channels;
             s.outputChannels = out_channels;
+            s.contextBusChannels = ctx;
             s.ringOutChannels = ring;
             s.maxFrames = capacity;
             s.sampleRate = worker.rate();
@@ -334,6 +338,7 @@ impl Node {
             effects,
             ring_out,
             saves_sounds,
+            context_buses,
             voice_budget,
             wants,
             shm,

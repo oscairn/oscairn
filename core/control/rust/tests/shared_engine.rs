@@ -213,3 +213,72 @@ fn five_contexts_of_one_engine_ask_its_worker_once_a_pass() -> Res {
     place("", 0);
     Ok(())
 }
+
+/// Issue #1022: a draft-5 plugin (`basic-synth`) exposes ONLY `Main` in `graph.get` (never `Sound bus 1`..`8`),
+/// while two Parts sharing one instance route independently through their own mix/mute paths both in-process and in workers.
+#[test]
+fn draft_5_shared_parts_route_separately_and_hide_context_buses_from_graph_get() -> Res {
+    let Some([synth]) = fixtures(["OSCAIRN_TEST_PLUGIN"]) else { return Ok(()) };
+    let _home = Home::new("shared-engine-draft-5")?;
+    fixture_env("OSCAIRN_WORKER_SERVICE_MS", Some("20"));
+    fixture_env("OSCAIRN_SHARING", Some("memory"));
+    for (name, worker, hosts) in placements() {
+        place(&worker, hosts);
+        let mut s = oscairn_control::Session::new(48000.0, FRAMES as u32)?;
+        let mut rpc = oscairn_control::JsonRpc::new();
+        let n1 = s.add("Part1Synth", &synth, "")?;
+        let n2 = s.add("Part2Synth", &synth, "")?;
+        assert!(s.graph().node(n1).unwrap().host.context().is_some(), "{name}: n1 is shared");
+        assert!(s.graph().node(n2).unwrap().host.context().is_some(), "{name}: n2 is shared");
+        assert_eq!(s.graph().effect_source(n2, &[]), n1, "{name}: both parts share one instance");
+
+        let inp = |low: u8, high: u8| oscairn_control::session::PartInput {
+            zones: vec![oscairn_control::session::NoteZone { low_key: low, high_key: high, ..Default::default() }],
+            ..Default::default()
+        };
+        let p1 = s.add_part("Part 1", inp(0, 63), None)?;
+        let p2 = s.add_part("Part 2", inp(64, 127), None)?;
+        s.insert_into_part(p1, 0, n1, Default::default())?;
+        s.insert_into_part(p2, 0, n2, Default::default())?;
+        // Pan Part 1 hard left (-1.0) and Part 2 hard right (+1.0) so each part's bus is verified independently.
+        for (part, pan) in [(p1, -1.0), (p2, 1.0)] {
+            let r = ask(&mut rpc, &mut s, "parts.pan", &format!(r#"{{"part":{part},"pan":{pan}}}"#));
+            assert!(r.contains(r#""result""#), "{name}: parts.pan: {r}");
+        }
+        s.commit()?;
+
+        let graph = ask(&mut rpc, &mut s, "graph.get", "{}");
+        assert!(!graph.contains("Sound bus"), "{name}: graph.get must never expose internal context buses: {graph}");
+        assert!(graph.contains(r#""name":"Main""#), "{name}: graph.get shows Main port: {graph}");
+
+        let mut audio = s.take_audio().ok_or("no audio half")?;
+        let render_note = |audio: &mut oscairn_control::session::SessionAudio, key: i16| -> (f32, f32) {
+            let mut l = [0f32; FRAMES];
+            let mut r = [0f32; FRAMES];
+            let (mut peak_l, mut peak_r) = (0f32, 0f32);
+            let on = [Event::note(true, key, 0.9, 0, 0, 0)];
+            let off = [Event::note(false, key, 0.0, 0, 0, 0)];
+            for b in 0..8 {
+                let ev = if b == 0 { &on[..] } else if b == 4 { &off[..] } else { &[][..] };
+                assert!(audio.process_with(&[], &[l.as_mut_ptr(), r.as_mut_ptr()], FRAMES as u32, ev, &[], &[]));
+                peak_l = peak_l.max(l.iter().fold(0f32, |a, x| a.max(x.abs())));
+                peak_r = peak_r.max(r.iter().fold(0f32, |a, x| a.max(x.abs())));
+            }
+            (peak_l, peak_r)
+        };
+        let (l1, r1) = render_note(&mut audio, 48);
+        assert!(l1 > 0.01 && r1 < 1e-5, "{name}: Part 1 (bus 0) routes left only: L={l1} R={r1}");
+        // Wait until Part 1's release tail has completely ended before playing Part 2.
+        for _ in 0..2000 {
+            let (mut l, mut r) = ([0f32; FRAMES], [0f32; FRAMES]);
+            if audio.process(&[l.as_mut_ptr(), r.as_mut_ptr()], FRAMES as u32) && l.iter().chain(&r).all(|&x| x == 0.0) {
+                break;
+            }
+        }
+        let (l2, r2) = render_note(&mut audio, 84);
+        assert!(r2 > 0.01 && l2 < 1e-5, "{name}: Part 2 (context bus 1) routes right only: L={l2} R={r2}");
+    }
+    place("", 0);
+    fixture_env("OSCAIRN_SHARING", None);
+    Ok(())
+}

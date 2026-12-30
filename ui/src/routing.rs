@@ -53,8 +53,8 @@ pub enum Request {
     Add,
     /// graph.add of a plugin being spliced into an existing wire (#1012).
     SpliceAdd,
-    /// wires.connect during audio channel cycling: preserves mute/solo/enabled and re-selects the new wire id.
-    ChannelCycle { mute: bool, solo: bool, enabled: bool },
+    /// wires.connect during audio channel cycling: preserves level/pan/mute/solo/enabled and re-selects the new wire id.
+    ChannelCycle { level: f64, pan: f64, mute: bool, solo: bool, enabled: bool },
     /// controls.add for a lane that has no control yet: its number comes back.
     LaneAdd(u64),
 }
@@ -827,11 +827,11 @@ impl Screen {
                     self.show();
                 }
             }
-            (Request::ChannelCycle { mute, solo, enabled }, Ok(r)) => {
+            (Request::ChannelCycle { level, pan, mute, solo, enabled }, Ok(r)) => {
                 if let Some(new_id) = r["wire"].as_u64() {
                     self.selected_wire = Some(new_id);
                     if mute || solo {
-                        self.out.push((Request::Edit, "wires.mix", json!({"wire": new_id, "mute": mute, "solo": solo})));
+                        self.out.push((Request::Edit, "wires.mix", json!({"wire": new_id, "level": level, "pan": pan, "mute": mute, "solo": solo})));
                     }
                     if !enabled {
                         self.out.push((Request::Edit, "wires.enable", json!({"wire": new_id, "enabled": false})));
@@ -1567,7 +1567,7 @@ impl Screen {
         if !next_channels.is_empty() {
             params["channels"] = json!(next_channels);
         }
-        self.out.push((Request::ChannelCycle { mute: w.mute, solo: w.solo, enabled: w.enabled }, "wires.connect", params));
+        self.out.push((Request::ChannelCycle { level: w.level, pan: w.pan, mute: w.mute, solo: w.solo, enabled: w.enabled }, "wires.connect", params));
     }
 
     /// A lane of the chosen plugin to a control (one already there, or a new one) or to another plugin's

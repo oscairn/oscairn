@@ -418,7 +418,7 @@ fn multi_part_dense_stage_workload_zero_rt_allocs_and_clean_panic() -> Res {
     call(&mut app_rpc, &mut s, "apps.setAudio", &format!(r#"{{"port":{routed_port},"mute":true}}"#))?;
     call(&mut rpc, &mut s, "notes.panic", "{}")?;
     let mut post_panic_peak = f32::MAX;
-    for drain in 0..750usize {
+    for drain in 0..1500usize {
         s.service()?;
         let ok = render_block_rt(&mut audio, &mut out_l, &mut out_r, BLOCK_FRAMES as u32, &[], &[], &mut stats);
         assert!(ok, "post-panic drain block failed");
@@ -591,6 +591,14 @@ fn rapid_performance_switching_under_active_audio_and_rpc_subscriptions() -> Res
         let _ = call(&mut rpc, &mut s, "notes.send", &format!(r#"{{"on":true,"key":{},"velocity":0.75}}"#, 48 + (i % 24)))?;
         let _ = call(&mut rpc, &mut s, "notes.send", &format!(r#"{{"on":false,"key":{},"velocity":0.0}}"#, 48 + (i % 24)))?;
         s.service()?;
+    }
+
+    // Panic and let the concurrent audio thread drain ringing-out `leaving` graphs before measuring heap.
+    let _ = call(&mut rpc, &mut s, "notes.panic", "{}");
+    let drain_deadline = Instant::now() + Duration::from_secs(5);
+    while !s.leaving().is_empty() && Instant::now() < drain_deadline {
+        s.service()?;
+        std::thread::sleep(Duration::from_millis(5));
     }
 
     stop.store(true, Ordering::Release);

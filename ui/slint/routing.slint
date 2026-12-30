@@ -513,8 +513,8 @@ component PanelCell inherits Rectangle {
                 if (e.kind == PointerEventKind.down) { root.held(true); }
                 if (e.kind == PointerEventKind.up || e.kind == PointerEventKind.cancel) { root.held(false); }
             }
-            moved => { root.moved(max(0, min(1, (touch.mouse-x - Theme.thumb / 2) / (root.width - Theme.thumb)))); }
-            clicked => { root.moved(max(0, min(1, (touch.mouse-x - Theme.thumb / 2) / (root.width - Theme.thumb)))); }
+            moved => { root.moved(max(0, min(1, (touch.mouse-x - Theme.thumb / 2) / max(1px, root.width - Theme.thumb)))); }
+            clicked => { root.moved(max(0, min(1, (touch.mouse-x - Theme.thumb / 2) / max(1px, root.width - Theme.thumb)))); }
         }
     }
     Cursor {

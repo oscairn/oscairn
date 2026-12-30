@@ -53,6 +53,8 @@ pub enum Request {
     Add,
     /// graph.add of a plugin being spliced into an existing wire (#1012).
     SpliceAdd,
+    /// wires.connect during audio channel cycling: preserves mute/solo/enabled and re-selects the new wire id.
+    ChannelCycle { mute: bool, solo: bool, enabled: bool },
     /// controls.add for a lane that has no control yet: its number comes back.
     LaneAdd(u64),
 }
@@ -825,12 +827,25 @@ impl Screen {
                     self.show();
                 }
             }
+            (Request::ChannelCycle { mute, solo, enabled }, Ok(r)) => {
+                if let Some(new_id) = r["wire"].as_u64() {
+                    self.selected_wire = Some(new_id);
+                    if mute || solo {
+                        self.out.push((Request::Edit, "wires.mix", json!({"wire": new_id, "mute": mute, "solo": solo})));
+                    }
+                    if !enabled {
+                        self.out.push((Request::Edit, "wires.enable", json!({"wire": new_id, "enabled": false})));
+                    }
+                }
+                self.out.push((Request::Edit, "graph.commit", json!({})));
+                self.show();
+            }
             (Request::LaneAdd(op), Ok(r)) => {
                 if let Some(control) = r["control"].as_u64() {
                     self.lane_made(op, control);
                 }
             }
-            (Request::Edit | Request::Add | Request::SpliceAdd | Request::LaneAdd(_), Err(e)) if e.code != 0 => {
+            (Request::Edit | Request::Add | Request::SpliceAdd | Request::ChannelCycle { .. } | Request::LaneAdd(_), Err(e)) if e.code != 0 => {
                 self.pending_splice = None;
                 self.said = crate::client::refusal(&e);
                 self.show();
@@ -1302,7 +1317,7 @@ impl Screen {
                 } else {
                     cells.push(PCell { kind: 2, value: w.level.clamp(0., 1.) as f32, enabled: w.split == 0, ..Self::cell(Act::WireLevel(w.id), "", 1.2) });
                     let ch_label = self.audio_channel_label(w);
-                    cells.push(PCell { enabled: user, ..Self::cell(Act::WireAudioChannels(w.id), &ch_label, 0.7) });
+                    cells.push(PCell { enabled: user && self.wire_audio_channels_capable(w), ..Self::cell(Act::WireAudioChannels(w.id), &ch_label, 0.7) });
                     cells.push(PCell { kind: 1, on: w.enabled, ..Self::cell(Act::WireOn(w.id), "On", 0.45) });
                     cells.push(PCell { kind: 1, on: w.mute, ..Self::cell(Act::WireMute(w.id), "M", 0.3) });
                     cells.push(PCell { kind: 1, on: w.solo, ..Self::cell(Act::WireSolo(w.id), "S", 0.3) });
@@ -1505,9 +1520,32 @@ impl Screen {
         list.into_iter().map(|t| t.0).collect()
     }
 
-    /// Cycle audio wire channel routing between Stereo (auto), Mono L, and Mono R for a user wire.
+    /// Whether both ends of an audio wire have at least 2 channels so L/R channel cycling is valid.
+    fn wire_audio_channels_capable(&self, w: &wires::Wire) -> bool {
+        if w.notes {
+            return false;
+        }
+        let src_ports: &[wires::Port] = if w.from == GRAPH_INPUT {
+            &self.g.inputs
+        } else {
+            self.g.node(w.from).map_or(&[][..], |n| &n.outputs[..])
+        };
+        let dst_ports: &[wires::Port] = if w.to == GRAPH_OUTPUT {
+            &self.g.outputs
+        } else {
+            self.g.node(w.to).map_or(&[][..], |n| &n.inputs[..])
+        };
+        let src_ch = src_ports.iter().find(|p| p.id == w.from_port).map_or(0, |p| p.channels);
+        let dst_ch = dst_ports.iter().find(|p| p.id == w.to_port).map_or(0, |p| p.channels);
+        src_ch >= 2 && dst_ch >= 2
+    }
+
+    /// Cycle audio wire channel routing between Stereo (auto), Mono L, and Mono R for a stereo-capable user wire.
     fn cycle_audio_channels(&mut self, wire_id: u64) {
         let Some(w) = self.g.wires.iter().find(|w| w.id == wire_id && !w.notes && w.part.is_none()).cloned() else { return };
+        if !self.wire_audio_channels_capable(&w) {
+            return;
+        }
         let next_channels: Vec<Vec<u64>> = if w.channels.is_empty() {
             vec![vec![0, 0], vec![0, 1]]
         } else if w.channels.iter().all(|c| c.0 == 0) {
@@ -1529,8 +1567,7 @@ impl Screen {
         if !next_channels.is_empty() {
             params["channels"] = json!(next_channels);
         }
-        self.out.push((Request::Edit, "wires.connect", params));
-        self.out.push((Request::Edit, "graph.commit", json!({})));
+        self.out.push((Request::ChannelCycle { mute: w.mute, solo: w.solo, enabled: w.enabled }, "wires.connect", params));
     }
 
     /// A lane of the chosen plugin to a control (one already there, or a new one) or to another plugin's

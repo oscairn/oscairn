@@ -604,7 +604,7 @@ fn main() {
     let node = s.add("synth", synth, "").unwrap();
     s.insert_into_part(part, 0, node, ChainPlace::default()).unwrap();
     s.commit().unwrap();
-    s.save_performance_to_library("Picked Here", true).unwrap();
+    s.save_performance_to_library("Picked Here in the DAW Editor", true).unwrap();
     drop(s);
 
     let host = clap_host {
@@ -741,11 +741,11 @@ fn editor(p: &Plugin, w: &Window, loudest: &AtomicU32) {
 
     // The one Performance, by the keys: the list's first row, opened.
     assert!(!DIRTY.load(SeqCst) && loudest.load(SeqCst) == 0, "nothing plays, nothing is to be saved");
-    // Its name in the list's first row, not the longer "Browse the Catalog" of an empty one.
+    // Its long name in the list's first row, past both "Loading…" (#944) and "Browse the Catalog".
     p.until(w, "the Library lists it", || {
         let picture = w.picture();
         let text = |mut across: std::ops::Range<usize>| across.any(|x| (105..122).any(|y| picture.at(x, y, 1000)[0] > 150));
-        text(305..400) && !text(410..600)
+        text(305..400) && text(480..600)
     });
     let library = w.picture().pixels;
     w.key(Key::Down);

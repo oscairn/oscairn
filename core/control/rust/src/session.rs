@@ -129,7 +129,9 @@ pub use performance::{info_span, numeric, sha256_file, Imported, ItemDependency,
 pub use plugins::{InstalledPlugin, KeptBy, UnusedPlugin};
 pub use recording::{Overrun, RecordError, RecordFrom, RecordTap, RecordUntil, RecordWhen, Take, TapKind};
 pub use repositories::RepoError;
-pub use scenes::{LaneState, Launch, PartState, Scene, SceneCurve, WireMix, WireRef, SCENE_CURVES, SCENE_KINDS, SCENE_LAUNCHES};
+pub use scenes::{
+    LaneState, Launch, PartState, PartUntouchedKind, Scene, SceneCurve, UntouchedPart, WireMix, WireRef, SCENE_CURVES, SCENE_KINDS, SCENE_LAUNCHES,
+};
 pub use trust::{SigningKey, TrustError, TrustedKey};
 pub use versions::{MixedVersions, VersionChange, VersionError, VersionItem, VersionJob, VersionModel, VersionMove, VersionScope, VersionUndone, VersionUsed};
 

@@ -13,7 +13,7 @@ use super::assignments::AssignmentOverride;
 use super::controls::{part_nodes, same_macros, Macro};
 use super::item_choice::{ChoiceStep, StoredChoice};
 use super::morph::MorphEdit;
-use super::{ChangeKind, MusicalKey, OffMode, PadMap, Part, Scene, Session, SplitKind, Wire, WireKind, WireOwner};
+use super::{ChangeKind, MusicalKey, OffMode, PadMap, Part, Scene, Session, SplitKind, UntouchedPart, Wire, WireKind, WireOwner};
 use oscairn_engine_core::graph::{Hosted, Mapping};
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
@@ -32,6 +32,7 @@ pub(super) struct Model {
     wires: Vec<Wire>,
     scenes: Vec<Scene>,
     untouched: Vec<(u32, u32)>,
+    untouched_parts: Vec<UntouchedPart>,
     macros: Vec<Macro>,
     pads: PadMap,
     mappings: Vec<Mapping>,
@@ -167,6 +168,7 @@ impl Session {
             wires: self.wires.clone(),
             scenes: self.scenes.list.clone(),
             untouched: self.scenes.untouched.clone(),
+            untouched_parts: self.scenes.untouched_parts.clone(),
             macros: self.controls.list.clone(),
             pads: self.pads,
             mappings: self.graph.mappings(),
@@ -201,6 +203,7 @@ impl Session {
             && part_wires(&b.wires) == part_wires(&now.wires)
             && b.scenes == now.scenes
             && b.untouched == now.untouched
+            && b.untouched_parts == now.untouched_parts
             && same_macros(&b.macros, &now.macros)
             && b.pads == now.pads
             && b.mappings == now.mappings
@@ -667,6 +670,10 @@ impl Session {
         if from.untouched != to.untouched {
             self.scenes.untouched.clone_from(&to.untouched);
         }
+        if from.untouched_parts != to.untouched_parts {
+            self.scenes.untouched_parts.clone_from(&to.untouched_parts);
+            self.controller.invalidate();
+        }
         self.patch_controls(&from.macros, &to.macros);
         if from.pads != to.pads {
             self.pads = to.pads; // held pads keep the notes they started (issue 959), as with set_pad_map
@@ -847,7 +854,7 @@ fn summarize(a: &Model, b: &Model) -> (String, String) {
             return plain(format!("Scene {}", s.name));
         }
     }
-    if a.untouched != b.untouched {
+    if a.untouched != b.untouched || a.untouched_parts != b.untouched_parts {
         return plain("What scenes leave alone".to_owned());
     }
     if !same_macros(&a.macros, &b.macros) {

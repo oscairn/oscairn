@@ -11,8 +11,8 @@ use super::blocks::{blocks_of, read_source, BlockEntry};
 use super::super::controls::control_paths;
 use super::super::parts::{bus_ways, check_room, split_paths, BUS_VISITS, SPLIT_VISITS};
 use super::super::{
-    AssignmentKind, AssignmentOverride, InputKind, Lane, LaneState, Macro, MacroTarget, OffMode, Part, PartState, Scene, Send, Session, Split, SplitKind, TargetKind, Wire, WireKind, WireMix,
-    WireOwner, WireRef, GRAPH_INPUT, GRAPH_OUTPUT, SPLIT_MARK,
+    AssignmentKind, AssignmentOverride, InputKind, Lane, LaneState, Macro, MacroTarget, OffMode, Part, PartState, PartUntouchedKind, Scene, Send, Session,
+    Split, SplitKind, TargetKind, UntouchedPart, Wire, WireKind, WireMix, WireOwner, WireRef, GRAPH_INPUT, GRAPH_OUTPUT, SPLIT_MARK,
 };
 use super::{bad, check_item_dependencies, item_dependency, item_load_notices, lv2_path, missing_items_of, saved_item_dependencies, validate_tree, ItemDependency, LockEntry};
 use crate::json::Value;
@@ -164,6 +164,7 @@ impl Session {
                 "master",
                 "scenes",
                 "sceneUntouched",
+                "sceneUntouchedParts",
                 "scene",
                 "controls",
                 "assignments",
@@ -254,7 +255,7 @@ impl Session {
         ids.insert("output".to_owned(), GRAPH_OUTPUT);
 
         let parsed = self.parse_imported_body(d, part_list, scene_list, &taking, whole, chosen_scenes, &ids);
-        let (parts, users, mixes, mappings, macros, untouched, mut scenes, assignments, mut notes) = match parsed {
+        let (parts, users, mixes, mappings, macros, untouched, untouched_parts, mut scenes, assignments, mut notes) = match parsed {
             Ok(v) => v,
             Err(e) => {
                 for &n in &added {
@@ -277,6 +278,7 @@ impl Session {
         let scenes_list_before = self.scenes.list.clone();
         let scenes_next_before = self.scenes.next;
         let scenes_untouched_before = self.scenes.untouched.clone();
+        let scenes_untouched_parts_before = self.scenes.untouched_parts.clone();
         let applied = (|| -> Result<Vec<u32>, String> {
             check_room(self.parts.len() + parts.len(), self.controls.list.len() + macros.len())?;
             self.parts.extend(parts.iter().cloned());
@@ -316,6 +318,11 @@ impl Session {
             self.note_bases();
             self.settle_lanes(&arriving_macros);
             self.scenes.untouched.extend(untouched);
+            for u in untouched_parts {
+                if !self.scenes.untouched_parts.contains(&u) {
+                    self.scenes.untouched_parts.push(u);
+                }
+            }
 
             // Existing scenes keep what arrives as it arrives; arriving scenes keep what was here as it is now.
             {
@@ -389,6 +396,7 @@ impl Session {
                 self.scenes.list = scenes_list_before;
                 self.scenes.next = scenes_next_before;
                 self.scenes.untouched = scenes_untouched_before;
+                self.scenes.untouched_parts = scenes_untouched_parts_before;
                 let _ = self.sync_wires();
                 for &n in &added {
                     self.wires.retain(|w| w.from != n && w.to != n);
@@ -662,7 +670,7 @@ impl Session {
         whole: bool,
         chosen_scenes: &[u32],
         ids: &BTreeMap<String, u32>,
-    ) -> Result<(Vec<Part>, Vec<Wire>, Vec<Wire>, Vec<Mapping>, Vec<Macro>, Vec<(u32, u32)>, Vec<Scene>, Vec<AssignmentOverride>, Vec<String>), String> {
+    ) -> Result<(Vec<Part>, Vec<Wire>, Vec<Wire>, Vec<Mapping>, Vec<Macro>, Vec<(u32, u32)>, Vec<UntouchedPart>, Vec<Scene>, Vec<AssignmentOverride>, Vec<String>), String> {
         let has = |v: &Value| -> Result<bool, String> { Ok(ids.contains_key(text(Some(v))?)) };
         let node_of = |v: &Value| -> Result<u32, String> {
             let key = text(Some(v))?;
@@ -1064,6 +1072,7 @@ impl Session {
         }
 
         let mut untouched = Vec::new();
+        let mut untouched_parts = Vec::new();
         if !scene_ids.is_empty() {
             for at in array(field(d, "sceneUntouched")?, 65536)? {
                 fields(at, &["node", "param"])?;
@@ -1074,6 +1083,21 @@ impl Session {
                 let param = integer(field(at, "param")?, u32::MAX)?;
                 check_param(n, param)?;
                 untouched.push((n, param));
+            }
+            if let Some(list) = d.member("sceneUntouchedParts") {
+                for at in array(list, 512)? {
+                    fields(at, &["part", "kind"])?;
+                    let file_part = integer(field(at, "part")?, u32::MAX)?;
+                    let kind = PartUntouchedKind::from_name(text(Some(field(at, "kind")?))?)
+                        .ok_or_else(|| bad("invalid untouched part kind"))?;
+                    let Some(&mapped_part) = part_ids.get(&file_part) else {
+                        continue;
+                    };
+                    let u = UntouchedPart { part: mapped_part, kind };
+                    if !untouched_parts.contains(&u) {
+                        untouched_parts.push(u);
+                    }
+                }
             }
         }
 
@@ -1238,6 +1262,6 @@ impl Session {
             }
         }
 
-        Ok((parts, users, mixes, mappings, macros, untouched, scenes, assignments, notes))
+        Ok((parts, users, mixes, mappings, macros, untouched, untouched_parts, scenes, assignments, notes))
     }
 }

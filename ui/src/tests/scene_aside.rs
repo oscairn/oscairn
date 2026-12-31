@@ -55,7 +55,12 @@ fn serve(f: &mut Fixture, g: &mut serde_json::Value) -> Vec<(String, serde_json:
                 list(params["node"].as_u64().unwrap())
             }
             "scenes.untouched" => {
-                g["sceneUntouched"] = params["parameters"].clone();
+                if let Some(p) = params.get("parameters") {
+                    g["sceneUntouched"] = p.clone();
+                }
+                if let Some(p) = params.get("parts") {
+                    g["sceneUntouchedParts"] = p.clone();
+                }
                 saw.push((method, params));
                 json!({"accepted": true})
             }
@@ -93,6 +98,10 @@ fn untouched(keys: &[(u64, u64)]) -> (String, serde_json::Value) {
     ("scenes.untouched".into(), json!({"parameters": keys.iter().map(|(n, p)| json!({"node": n, "param": p})).collect::<Vec<_>>()}))
 }
 
+fn untouched_parts(keys: &[(u64, &str)]) -> (String, serde_json::Value) {
+    ("scenes.untouched".into(), json!({"parts": keys.iter().map(|(p, k)| json!({"part": p, "kind": k})).collect::<Vec<_>>()}))
+}
+
 /// The Scene screen's list, by the dial.
 fn opened(name: &str) -> (Fixture, serde_json::Value) {
     let mut g = graph();
@@ -111,7 +120,18 @@ fn opened(name: &str) -> (Fixture, serde_json::Value) {
 fn groups_and_single_parameters_are_left_alone_by_the_dial() {
     let (mut f, mut g) = opened("aside-dial");
     // At a glance: per part and plugin, on the left how many, on the right which.
-    assert_eq!(rows(&f), [row("Every plugin's output level", "Recalled"), row("Keys › Rhodes", "Recalled ›"), row("Bass › Bass", "Recalled ›"), row("Reverb › Hall", "1 of 2 left alone ›")]);
+    assert_eq!(
+        rows(&f),
+        [
+            row("Every plugin's output level", "Recalled"),
+            row("Keys › Level & sends", "Recalled ›"),
+            row("Keys › Rhodes", "Recalled ›"),
+            row("Bass › Level & sends", "Recalled ›"),
+            row("Bass › Bass", "Recalled ›"),
+            row("Reverb › Level & sends", "Recalled ›"),
+            row("Reverb › Hall", "1 of 2 left alone ›"),
+        ]
+    );
     assert_eq!(info(&f), ["Every scene leaves alone", "Reverb › Hall", "Mix"]);
     assert_eq!(title(&f.screen.ui), "Chorus › Parameters left alone");
     // A plugin's groups, as its pages; the meter cannot be recalled, the hidden one is not lost.
@@ -145,7 +165,7 @@ fn groups_and_single_parameters_are_left_alone_by_the_dial() {
     assert_eq!(serve(&mut f, &mut g), [untouched(&[(3, 2), (1, 4), (1, 1), (1, 2), (1, 3), (1, 5), (1, 6), (1, 8)])], "not the read-only meter");
     assert_eq!(info(&f), ["Every scene leaves alone", "Keys › Rhodes", "All parameters", "Reverb › Hall", "Mix"]);
     shell::act(Action::Cancel(None));
-    assert_eq!(rows(&f)[1], row("Keys › Rhodes", "Left alone ›"));
+    assert_eq!(rows(&f)[2], row("Keys › Rhodes", "Left alone ›"));
     shell::act(Action::Cancel(None));
     assert_eq!(rows(&f)[6], row("Parameters left alone", "8 ›"), "the setup again");
     shell::act(Action::Cancel(None));
@@ -157,7 +177,16 @@ fn every_plugins_output_level_is_one_switch() {
     let (mut f, mut g) = opened("aside-levels");
     press(&mut f, "Every plugin's output level");
     assert_eq!(serve(&mut f, &mut g), [untouched(&[(3, 2), (1, 6), (4, 1)])], "the parameters whose role is level, in every part");
-    assert_eq!(rows(&f)[..3], [row("Every plugin's output level", "Left alone"), row("Keys › Rhodes", "1 of 7 left alone ›"), row("Bass › Bass", "Left alone ›")]);
+    assert_eq!(
+        rows(&f)[..5],
+        [
+            row("Every plugin's output level", "Left alone"),
+            row("Keys › Level & sends", "Recalled ›"),
+            row("Keys › Rhodes", "1 of 7 left alone ›"),
+            row("Bass › Level & sends", "Recalled ›"),
+            row("Bass › Bass", "Left alone ›"),
+        ]
+    );
 }
 
 #[test]
@@ -165,7 +194,7 @@ fn a_tap_does_what_a_press_does_and_a_refusal_is_undone() {
     let (mut f, mut g) = opened("aside-touch");
     let ui = f.screen.ui.clone_strong();
     let part = ui.global::<crate::PartState>();
-    part.invoke_tapped(3); // Hall: one group, so its parameters at once
+    part.invoke_tapped(6); // Hall: one group, so its parameters at once
     assert_eq!(rows(&f), [row("All parameters", "1 of 2 left alone"), row("Size", "Recalled"), row("Mix", "Left alone")], "not the one that cannot be automated");
     part.invoke_tapped(1);
     assert_eq!(rows(&f)[1], row("Size", "Left alone"));
@@ -206,7 +235,17 @@ fn the_list_follows_the_graph_while_it_is_shown() {
     g["sceneUntouched"] = json!([]);
     changed(&mut f);
     serve(&mut f, &mut g);
-    assert_eq!(rows(&f).iter().map(|r| r.0.as_str()).collect::<Vec<_>>(), ["Every plugin's output level", "Bass › Bass", "Reverb › Hall"]);
+    assert_eq!(
+        rows(&f).iter().map(|r| r.0.as_str()).collect::<Vec<_>>(),
+        [
+            "Every plugin's output level",
+            "Keys › Level & sends",
+            "Bass › Level & sends",
+            "Bass › Bass",
+            "Reverb › Level & sends",
+            "Reverb › Hall",
+        ]
+    );
     assert_eq!(info(&f)[1], "Nothing: they recall every parameter");
 }
 
@@ -292,9 +331,53 @@ fn a_splits_own_plugins_are_left_out_and_one_list_is_asked_at_a_time() {
     let labels: Vec<_> = a.rows(&Level::Plugins).into_iter().map(|(r, act)| (r.label.to_string(), r.value.to_string(), act != Act::Nothing)).collect();
     assert_eq!(
         labels,
-        [("Keys › Synth".into(), "Recalled ›".into(), true), ("Keys › Delay".into(), "Nothing to recall".into(), false), ("Shared".into(), "Recalled ›".into(), true)],
-        "the lane's plugin with its part, the one outside every part by its name; a refused list has nothing"
+        [
+            ("Keys › Level & sends".into(), "Recalled ›".into(), true),
+            ("Keys › Synth".into(), "Recalled ›".into(), true),
+            ("Keys › Delay".into(), "Nothing to recall".into(), false),
+            ("Shared".into(), "Recalled ›".into(), true),
+        ],
+        "the part mix row and its plugins, the one outside every part by its name; a refused list has nothing"
     );
+}
+
+#[test]
+fn part_level_and_sends_are_left_alone_by_dial_and_touch() {
+    let (mut f, mut g) = opened("aside-part-mix");
+    // Open Keys › Level & sends via dial.
+    press(&mut f, "Keys › Level & sends");
+    assert_eq!(title(&f.screen.ui), "Chorus › Parameters left alone › Keys › Level & sends");
+    assert_eq!(
+        rows(&f),
+        [row("Level & sends", "Recalled"), row("Level & pan", "Recalled"), row("Sends", "Recalled")]
+    );
+    // Toggle Level & pan via dial.
+    press(&mut f, "Level & pan");
+    assert_eq!(rows(&f), [row("Level & sends", "1 of 2 left alone"), row("Level & pan", "Left alone"), row("Sends", "Recalled")]);
+    assert_eq!(serve(&mut f, &mut g), [untouched_parts(&[(10, "level")])]);
+    assert_eq!(info(&f), ["Every scene leaves alone", "Keys › Level & sends", "Level & pan", "Reverb › Hall", "Mix"]);
+
+    // Toggle both at once via touch tap on row 0 ("Level & sends").
+    let ui = f.screen.ui.clone_strong();
+    let part = ui.global::<crate::PartState>();
+    part.invoke_tapped(0);
+    assert_eq!(rows(&f), [row("Level & sends", "Left alone"), row("Level & pan", "Left alone"), row("Sends", "Left alone")]);
+    assert_eq!(serve(&mut f, &mut g), [untouched_parts(&[(10, "level"), (10, "sends")])]);
+    assert_eq!(info(&f), ["Every scene leaves alone", "Keys › Level & sends", "Level & sends", "Reverb › Hall", "Mix"]);
+
+    // Back to Plugins list: Keys › Level & sends shows Left alone, and Scene setup counts 3 (1 param + 2 part mix).
+    shell::act(Action::Cancel(None));
+    assert_eq!(rows(&f)[1], row("Keys › Level & sends", "Left alone ›"));
+    shell::act(Action::Cancel(None));
+    assert_eq!(rows(&f)[6], row("Parameters left alone", "3 ›"));
+
+    // Re-enter and take all back.
+    press(&mut f, "Parameters left alone");
+    serve(&mut f, &mut g);
+    press(&mut f, "Keys › Level & sends");
+    press(&mut f, "Level & sends");
+    assert_eq!(serve(&mut f, &mut g), [untouched_parts(&[])]);
+    assert_eq!(rows(&f), [row("Level & sends", "Recalled"), row("Level & pan", "Recalled"), row("Sends", "Recalled")]);
 }
 
 // A graph read before the switch was answered still has the old list: the rows keep what was sent.

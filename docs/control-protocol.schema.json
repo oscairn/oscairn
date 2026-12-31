@@ -9492,7 +9492,7 @@
             },
             "method": {
               "const": "scenes.untouched",
-              "description": "The plugin parameters scenes never touch; one taken back gets its current value in every scene"
+              "description": "The plugin parameters and per-part mix controls scenes never touch; one taken back gets its current value in every scene"
             },
             "params": {
               "type": "object",
@@ -9518,11 +9518,35 @@
                     ],
                     "additionalProperties": false
                   }
+                },
+                "parts": {
+                  "type": "array",
+                  "maxItems": 512,
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "part": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 4294967295
+                      },
+                      "kind": {
+                        "type": "string",
+                        "enum": [
+                          "level",
+                          "sends"
+                        ]
+                      }
+                    },
+                    "required": [
+                      "part",
+                      "kind"
+                    ],
+                    "additionalProperties": false
+                  }
                 }
               },
-              "required": [
-                "parameters"
-              ],
+              "minProperties": 1,
               "additionalProperties": false
             }
           },
@@ -10859,6 +10883,33 @@
             "$ref": "#/$defs/SceneParameter"
           },
           "description": "The parameters scenes never touch"
+        },
+        "sceneUntouchedParts": {
+          "type": "array",
+          "maxItems": 512,
+          "items": {
+            "type": "object",
+            "properties": {
+              "part": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 4294967295
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "level",
+                  "sends"
+                ]
+              }
+            },
+            "required": [
+              "part",
+              "kind"
+            ],
+            "additionalProperties": false
+          },
+          "description": "Per-part mix controls (level/pan or sends) scenes never touch"
         },
         "scene": {
           "type": "integer",

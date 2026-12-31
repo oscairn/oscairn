@@ -4,7 +4,9 @@
 
 use super::{encode, fields, integer, invalid, join, node, number, string, zones_json, Failure, Result};
 use crate::json::{self, Value};
-use crate::session::{Launch, SceneCurve, Session, WireKind, WireRef, SCENE_CURVES, SCENE_KINDS, SCENE_LAUNCHES};
+use crate::session::{
+    Launch, PartUntouchedKind, SceneCurve, Session, UntouchedPart, WireKind, WireRef, SCENE_CURVES, SCENE_KINDS, SCENE_LAUNCHES,
+};
 use crate::transport::TempoCurve;
 
 const ACCEPTED: &str = r#"{"accepted":true}"#;
@@ -101,17 +103,42 @@ pub(super) fn scenes(session: &mut Session, method: &str, p: &Value) -> Result<S
             session.set_scene_tempo(id, tempo, length, curve).map_err(refused)?;
         }
         "scenes.untouched" => {
-            fields(p, &["parameters"])?;
-            let Some(Value::Array(list)) = p.member("parameters") else { return Err(invalid("parameters is an array of {node, param}")) };
-            let mut parameters = Vec::new();
-            for e in list {
-                fields(e, &["node", "param"])?;
-                if parameters.len() == 65536 {
-                    return Err(invalid("At most 65536 untouched parameters"));
-                }
-                parameters.push((node(session, e.member("node"))?, integer(e.member("param"), u32::MAX)?));
+            fields(p, &["parameters", "parts"])?;
+            if p.member("parameters").is_none() && p.member("parts").is_none() {
+                return Err(invalid("parameters or parts is required"));
             }
-            session.set_scene_untouched(parameters).map_err(refused)?;
+            let parameters = if let Some(v) = p.member("parameters") {
+                let Value::Array(list) = v else { return Err(invalid("parameters is an array of {node, param}")) };
+                let mut parameters = Vec::new();
+                for e in list {
+                    fields(e, &["node", "param"])?;
+                    if parameters.len() == 65536 {
+                        return Err(invalid("At most 65536 untouched parameters"));
+                    }
+                    parameters.push((node(session, e.member("node"))?, integer(e.member("param"), u32::MAX)?));
+                }
+                Some(parameters)
+            } else {
+                None
+            };
+            let parts = if let Some(v) = p.member("parts") {
+                let Value::Array(list) = v else { return Err(invalid("parts is an array of {part, kind}")) };
+                let mut parts = Vec::new();
+                for e in list {
+                    fields(e, &["part", "kind"])?;
+                    if parts.len() == 512 {
+                        return Err(invalid("At most 512 untouched part controls"));
+                    }
+                    let part = integer(e.member("part"), u32::MAX)?;
+                    let kind = PartUntouchedKind::from_name(string(e.member("kind"))?)
+                        .ok_or_else(|| invalid("kind is level or sends"))?;
+                    parts.push(UntouchedPart { part, kind });
+                }
+                Some(parts)
+            } else {
+                None
+            };
+            session.set_scene_untouched_all(parameters, parts).map_err(refused)?;
         }
         _ => return Err(Failure::new(-32601, "Method not found")),
     }
@@ -240,11 +267,17 @@ pub(super) fn scenes_json(session: &Session) -> String {
         ));
     }
     let untouched: Vec<String> = session.scene_untouched().iter().map(|(n, p)| format!(r#"{{"node":{n},"param":{p}}}"#)).collect();
+    let untouched_parts: Vec<String> = session
+        .scene_untouched_parts()
+        .iter()
+        .map(|u| format!(r#"{{"part":{},"kind":"{}"}}"#, u.part, u.kind.name()))
+        .collect();
     let (level, pan) = session.master();
     format!(
-        r#","scenes":{},"sceneUntouched":{},"scene":{},"controls":{},"master":{{"level":{},"pan":{}}}"#,
+        r#","scenes":{},"sceneUntouched":{},"sceneUntouchedParts":{},"scene":{},"controls":{},"master":{{"level":{},"pan":{}}}"#,
         join(&scenes),
         join(&untouched),
+        join(&untouched_parts),
         session.selected_scene(),
         super::controls::macros_json(session.macros()),
         encode(level),

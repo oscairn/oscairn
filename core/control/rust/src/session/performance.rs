@@ -1266,6 +1266,17 @@ impl Session {
                 untouched.push(format!(r#"{{"node":{},"param":{param}}}"#, quote(k)?));
             }
         }
+        let mut untouched_parts = Vec::new();
+        for u in self.scene_untouched_parts() {
+            if self.parts.iter().any(|p| p.id == u.part) {
+                untouched_parts.push(format!(r#"{{"part":{},"kind":"{}"}}"#, u.part, u.kind.name()));
+            }
+        }
+        let untouched_parts = if untouched_parts.is_empty() {
+            String::new()
+        } else {
+            format!(r#","sceneUntouchedParts":{}"#, join(&untouched_parts))
+        };
         // Physical controls' overrides, while what they name is here.
         let mut assigned = Vec::new();
         for o in self.assignments() {
@@ -1392,7 +1403,7 @@ impl Session {
             let head = r#"{"format":"oscairn.performance","version":14,"info":"#;
             // shortcut: the sections the Rust Session does not save yet, as the C++ writes them empty or at their defaults.
             let tail = format!(
-                r#","libraries":{},"dependencies":{},"transport":{{"tempo":{},"clockSource":{}}},"audioInputs":{},"audioOutputs":{},"nodes":{},"wires":{},"parts":{},"mappings":{},"pads":{{"bank":{},"banks":{}}},"key":{},"master":{},"scenes":{},"sceneUntouched":{},"scene":{},"controls":{},"assignments":{}{unlinked}{momentary}{input}{play},"lock":{{"plugins":{}}}}}"#,
+                r#","libraries":{},"dependencies":{},"transport":{{"tempo":{},"clockSource":{}}},"audioInputs":{},"audioOutputs":{},"nodes":{},"wires":{},"parts":{},"mappings":{},"pads":{{"bank":{},"banks":{}}},"key":{},"master":{},"scenes":{},"sceneUntouched":{}{untouched_parts},"scene":{},"controls":{},"assignments":{}{unlinked}{momentary}{input}{play},"lock":{{"plugins":{}}}}}"#,
                 join(&named),
                 dependencies,
                 numeric(self.shared.tempo.load(std::sync::atomic::Ordering::SeqCst))?,

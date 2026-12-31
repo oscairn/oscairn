@@ -300,14 +300,14 @@ fn configure(s: &mut Rig, synth: &str, delay: &str, seq: &str) -> Res {
     let q = s.add("sequencer", seq, "")?;
     s.connect_notes(GRAPH_INPUT, n)?;
     s.connect_notes(q, n)?;
-    s.connect_route(&Connection { from: (n, 1, 0), to: (d, 0, 0), channels: 2, gain: 1.0, live: [0; 4] })?;
-    s.connect_route(&Connection { from: (n, 2, 0), to: (e, 0, 0), channels: 2, gain: 1.0, live: [0; 4] })?;
+    s.connect_route(&Connection { from: (n, 0, 0), to: (d, 0, 0), channels: 2, gain: 1.0, live: [0; 4] })?;
+    s.connect_route(&Connection { from: (n, 0, 0), to: (e, 0, 0), channels: 2, gain: 1.0, live: [0; 4] })?;
     s.connect_audio(d, GRAPH_OUTPUT)?;
     s.connect_audio(e, GRAPH_OUTPUT)?;
     s.map_parameter(q, 0, n, 3)?;
     s.commit()?;
-    let a = s.prepare_sound(n, "Detuned saws", &[(4, 1.0), (5, 7.0), (8, 1.0)], "", "", "", "", "").map_err(|e| e.message)?;
-    let b = s.prepare_sound(n, "Square vibrato", &[(4, 2.0), (6, 18.0), (7, 70.0), (8, 2.0)], "", "", "", "", "").map_err(|e| e.message)?;
+    let a = s.prepare_sound(n, "Detuned saws", &[(4, 1.0), (5, 7.0)], "", "", "", "", "").map_err(|e| e.message)?;
+    let b = s.prepare_sound(n, "Square vibrato", &[(4, 2.0), (6, 18.0), (7, 70.0)], "", "", "", "", "").map_err(|e| e.message)?;
     assert!(s.select_sound(n, a, 0).map_err(|e| e.message)? && s.select_sound(n, b, 1).map_err(|e| e.message)?, "select patches");
     assert!(s.set_parameter(d, 1, 0.125)? && s.set_parameter(d, 2, 0.2)? && s.set_parameter(e, 1, 0.75)? && s.set_parameter(e, 2, 0.7)?, "effect parameters");
     assert!(s.set_parameter(q, 200, 48.0)? && s.set_parameter(q, 101, 0.0)?, "sequence edits");

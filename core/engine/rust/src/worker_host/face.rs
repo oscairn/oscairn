@@ -369,6 +369,7 @@ pub struct WorkerPlugin {
     snapshots: bool,
     ring_out: bool,
     saves_sounds: bool,
+    context_buses: u32,
     voice_budget: bool,
     honors_volume: bool,
     sysex_in: bool,
@@ -442,6 +443,7 @@ impl WorkerPlugin {
         let contexts = r.u32()?;
         r.u8()?;
         let (window, snapshots, ring_out, saves_sounds) = (r.u8()? != 0, r.u8()? != 0, r.u8()? != 0, r.u8()? != 0);
+        let context_buses = r.u32()?.min(64);
         let (voice_budget, honors_volume) = (r.u8()? != 0, r.u8()? != 0);
         let (sysex_in, sysex_out) = (r.u8()? != 0, r.u8()? != 0);
         let wants = r.u8()?;
@@ -463,6 +465,7 @@ impl WorkerPlugin {
             snapshots,
             ring_out,
             saves_sounds,
+            context_buses,
             voice_budget,
             honors_volume,
             sysex_in,
@@ -531,6 +534,9 @@ impl WorkerPlugin {
     }
     pub fn rings_out(&self) -> bool {
         self.ring_out
+    }
+    pub fn context_bus_count(&self) -> u32 {
+        self.context_buses
     }
     pub fn saves_sounds(&self) -> bool {
         self.saves_sounds

@@ -4021,4 +4021,18 @@ mod tests {
         let w4 = session.wires().iter().find(|w| w.id == wire4).unwrap();
         assert_eq!(w4.channels, vec![(0, 0), (1, 1)]);
     }
+
+    #[test]
+    fn graph_add_and_session_refuse_oscairn_self_plugin() {
+        let mut session = Session::new(48_000.0, 64).unwrap();
+        for id in ["org.oscairn.oscairn", "Org.Oscairn.Oscairn"] {
+            let err = session.add("Oscairn", "/nonexistent/Oscairn.clap", id).unwrap_err();
+            assert!(err.contains("Oscairn cannot load itself as a plugin"), "{id}: {err}");
+        }
+
+        let mut rpc = JsonRpc::new();
+        let req = r#"{"jsonrpc":"2.0","id":1,"method":"graph.add","params":{"name":"Oscairn","path":"/nonexistent/Oscairn.clap","pluginId":"org.oscairn.oscairn"}}"#;
+        let reply = rpc.dispatch(&mut session, req.as_bytes()).unwrap();
+        assert!(reply.contains("Oscairn cannot load itself as a plugin"), "{reply}");
+    }
 }

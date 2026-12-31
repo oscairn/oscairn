@@ -339,29 +339,32 @@ fn a_full_instance_spills() -> Res {
 fn a_node_wired_from_another_output_is_not_shared() -> Res {
     let Some([synth]) = fixtures(["OSCAIRN_TEST_PLUGIN"]) else { return Ok(()) };
     let _home = begin("shared-lanes")?;
-    let mut s = lanes(&synth)?;
+    let Some(mut s) = lanes(&synth)? else { return Ok(()) };
     lone(&mut s)
 }
-fn lanes(synth: &str) -> Res<Rig> {
+fn lanes(synth: &str) -> Res<Option<Rig>> {
     place("", 0);
     let mut s = session(FRAMES)?;
     let alone = s.add("lanes", synth, "")?;
+    let Some(aux) = s.graph().node(alone).and_then(|n| n.host.ports(false, |ps| ps.iter().find(|p| p.flags & 1 == 0).map(|p| p.id))) else {
+        return Ok(None); // draft-5 plugin with Main only has no non-main CLAP output port
+    };
     part_with(&mut s, "Lanes", PartInput::default(), alone)?;
     let to_port = s.parts().first().ok_or("no part")?.output;
-    s.connect_ports(Wire { from: alone, from_port: 3, to: GRAPH_OUTPUT, to_port, ..Wire::default() })?;
+    s.connect_ports(Wire { from: alone, from_port: aux, to: GRAPH_OUTPUT, to_port, ..Wire::default() })?;
     s.commit()?;
     for name in ["other", "third"] {
         s.add(name, synth, "")?;
         s.commit()?;
     }
     block(&mut s, FRAMES)?;
-    Ok(s)
+    Ok(Some(s))
 }
 fn lone(s: &mut Rig) -> Res {
     let layout = shared(s);
     assert!(layout.len() == 2 && engines(s) == 1 && !layout.iter().any(|x| x.0 == "lanes"), "the others share without it: {layout:?}");
     let alone = node(s, "lanes")?;
-    assert!(s.wires().iter().any(|w| w.from == alone && w.from_port == 3), "its wire kept");
+    assert!(s.wires().iter().any(|w| w.from == alone && w.from_port != 0), "its wire kept");
     Ok(())
 }
 
@@ -452,9 +455,12 @@ fn a_performance_opens_on_one_instance_and_sounds_the_same() -> Res {
     // A node kept off the instance as it is added is kept off it as its Performance opens.
     let folder = home.path("lanes");
     std::env::set_var("OSCAIRN_SHARING", "cpu");
-    lanes(&synth)?.save_performance(&folder)?;
-    std::env::set_var("OSCAIRN_SHARING", "memory");
-    lone(&mut open(&folder)?)
+    if let Some(mut s) = lanes(&synth)? {
+        s.save_performance(&folder)?;
+        std::env::set_var("OSCAIRN_SHARING", "memory");
+        lone(&mut open(&folder)?)?;
+    }
+    Ok(())
 }
 /// A part's synth's cutoff-side values, by which its sound is known.
 fn values(s: &Rig, part: usize) -> Res<(f64, f64)> {

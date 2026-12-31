@@ -111,12 +111,29 @@ impl Engine {
         self.room_beside(self.host.sound_contexts().len() as u32)
     }
 
+    /// Output buses available for sharing: `1 + context_bus_count` for draft-5 plugins (Main + internal
+    /// stereo context buses), else the plugin's CLAP audio output port count (draft-4), capped at `MAX_BUSES`
+    /// (the width of `Engine::buses`).
+    pub fn available_buses(&self) -> u32 {
+        let context_buses = self.host.context_bus_count();
+        let raw = if context_buses > 0 {
+            if self.host.ports(false, |ps| !ps.is_empty()) {
+                1u32.saturating_add(context_buses)
+            } else {
+                0
+            }
+        } else {
+            self.host.ports(false, |ps| ps.len() as u32)
+        };
+        raw.min(MAX_BUSES)
+    }
+
     /// The same with the sounds it holds already read (`held`): a worker is not asked again.
     pub fn room_beside(&self, sounds: u32) -> u32 {
-        let ports = self.host.ports(false, |ps| ps.len() as u32);
+        let available = self.available_buses();
         let maximum = self.host.parameters(|ps| ps.iter().find(|p| p.id == self.bus_parameter).map(|p| p.maximum));
         let buses = maximum.map_or(0, |maximum| {
-            u32::min(ports, (maximum as u32).saturating_add(1)) // a hostile maximum must not overflow
+            u32::min(available, (maximum as u32).saturating_add(1)) // a hostile maximum must not overflow
         });
         let used_buses = self.buses.load(Relaxed).count_ones();
         let used_channels = self.channels.load(Relaxed).count_ones();
@@ -132,8 +149,8 @@ impl Engine {
     }
 
     pub fn free_bus(&self) -> Option<u32> {
-        let ports = self.host.ports(false, |ps| ps.len() as u32);
-        (0..MAX_BUSES).find(|&b| b < ports && self.buses.load(Relaxed) & (1u32 << b) == 0)
+        let available = self.available_buses();
+        (0..MAX_BUSES).find(|&b| b < available && self.buses.load(Relaxed) & (1u32 << b) == 0)
     }
 }
 
@@ -169,12 +186,14 @@ unsafe impl Sync for SoundContext {}
 impl SoundContext {
     /// `SoundContext::busParameter`: the output-bus parameter required for sharing.
     pub fn bus_parameter(host: &Host) -> Option<u32> {
+        let out_ports = host.ports(false, <[_]>::len);
+        let has_buses = if host.context_bus_count() > 0 { out_ports >= 1 } else { out_ports >= 2 };
         if host.sound_context_mode() != "native"
             || !host.supports_state()
             || host.note_input_ports() == 0
             || host.note_output_ports() != 0
             || !host.ports(true, <[_]>::is_empty)
-            || host.ports(false, <[_]>::len) < 2
+            || !has_buses
             || !host.saves_sounds()
         {
             return None;
@@ -213,16 +232,30 @@ impl SoundContext {
         {
             return Err("a shared engine's channel or output bus is taken or missing".into());
         }
-        let mut ports = engine.host.ports(false, |ps| ps.to_vec());
-        let Some(port) = ports.get_mut(bus as usize) else {
-            return Err("a shared engine's channel or output bus is taken or missing".into());
+        let ports = engine.host.ports(false, |ps| ps.to_vec());
+        let main = ports.iter().find(|p| p.flags & AUDIO_PORT_IS_MAIN != 0).or_else(|| ports.first());
+        let context_buses = engine.host.context_bus_count();
+        let mut port = if context_buses > 0 {
+            let Some(main_port) = main else {
+                return Err("a shared engine's channel or output bus is taken or missing".into());
+            };
+            if bus > context_buses {
+                return Err("a shared engine's channel or output bus is taken or missing".into());
+            }
+            if bus == 0 {
+                main_port.clone()
+            } else {
+                Port { id: main_port.id, name: main_port.name.clone(), channels: 2, flags: AUDIO_PORT_IS_MAIN }
+            }
+        } else {
+            let Some(port) = ports.get(bus as usize) else {
+                return Err("a shared engine's channel or output bus is taken or missing".into());
+            };
+            port.clone()
         };
         port.flags |= AUDIO_PORT_IS_MAIN;
-        let main = engine.host.ports(false, |ps| {
-            ps.iter().find(|p| p.flags & AUDIO_PORT_IS_MAIN != 0).or_else(|| ps.first()).map(|p| p.id)
-        });
-        if let Some(id) = main {
-            port.id = id;
+        if let Some(main_port) = main {
+            port.id = main_port.id;
         }
         let values = engine.host.parameters(|ps| {
             ps.iter()
@@ -639,5 +672,25 @@ mod tests {
         );
         let engine = Engine::new(Arc::new(host), 99);
         assert_eq!(engine.room(), 0, "sound_context.cpp:33-37 gives no buses without the parameter");
+    }
+
+    #[test]
+    fn available_buses_caps_at_max_buses() {
+        use oscairn_clap_host::{Descriptor, Instance, StandInPlugin};
+
+        let outputs: Vec<Port> = (0..48)
+            .map(|id| Port { id, name: Default::default(), channels: 2, flags: if id == 0 { AUDIO_PORT_IS_MAIN } else { 0 } })
+            .collect();
+        let host = Arc::new(Host::direct(Instance::stand_in(StandInPlugin {
+            descriptor: Descriptor::default(),
+            inputs: Vec::new(),
+            outputs,
+            note_inputs: 1,
+            note_outputs: 0,
+            parameters: Vec::new(),
+            reason: String::new(),
+        })));
+        let engine = Engine::new(host, 99);
+        assert_eq!(engine.available_buses(), MAX_BUSES, "available_buses must never exceed MAX_BUSES (32-bit mask)");
     }
 }

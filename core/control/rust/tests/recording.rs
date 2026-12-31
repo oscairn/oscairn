@@ -682,9 +682,9 @@ fn an_input_port_and_a_plugins_output_port_are_taps_named_after_them() -> Res {
         fed.extend(mic);
     }
     let t = finish(&mut r, take, true, false)?;
-    assert_eq!(t.files, ["Input.wav", "synth Main.wav", "Lead pre-fader.wav"], "files named after the port and the plugin");
+    assert_eq!(t.files, ["Input.wav", "synth.wav", "Lead pre-fader.wav"], "files named after the port and the plugin");
     let wav = |name: &str| read_wav(&Path::new(&t.folder).join(name));
-    let (input, out, pre) = (wav("Input.wav"), wav("synth Main.wav"), wav("Lead pre-fader.wav"));
+    let (input, out, pre) = (wav("Input.wav"), wav("synth.wav"), wav("Lead pre-fader.wav"));
     assert!(input.valid && input.channels == 1 && input.samples == fed, "the input tap is what came in");
     assert!(out.samples.iter().any(|v| *v != 0.0) && out.samples == pre.samples, "the plugin's port is the part before its fader");
     Ok(())

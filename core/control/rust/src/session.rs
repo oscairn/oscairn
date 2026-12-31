@@ -19,6 +19,13 @@ use oscairn_engine_core::Event;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::sync::atomic::{fence, AtomicBool, AtomicI8, AtomicU32, AtomicU64, AtomicU8, Ordering::*};
 use std::sync::Arc;
+
+/// Oscairn's own CLAP plugin ID: refused everywhere so Oscairn cannot host itself (#1018).
+pub(crate) const SELF_PLUGIN_ID: &str = "org.oscairn.oscairn";
+pub(crate) const SELF_PLUGIN_ERROR: &str = "Oscairn cannot load itself as a plugin";
+pub(crate) fn is_self_plugin(id: &str) -> bool {
+    id.eq_ignore_ascii_case(SELF_PLUGIN_ID)
+}
 mod assets;
 mod samples;
 pub(crate) use samples::{adopt_pack, install_waveforms};
@@ -1276,6 +1283,9 @@ impl Session {
 
     /// Session::add: share an eligible instance when OSCAIRN_SHARING requests it, else add a new one.
     pub fn add(&mut self, name: &str, path: &str, plugin_id: &str) -> Result<u32, String> {
+        if is_self_plugin(plugin_id) {
+            return Err(SELF_PLUGIN_ERROR.into());
+        }
         Self::added_build(path);
         if let Some(source) = self.sharing_source(path, plugin_id) {
             return self.share_instrument(name, source);
@@ -1926,13 +1936,14 @@ impl Session {
             if ports.len() < 2 {
                 continue;
             }
+            let clap_bus = (host.context_bus_count() == 0).then_some(bus).flatten();
             let main = host.main_ports(false)?;
             let key = Arc::as_ptr(&host) as usize;
             hosts.insert(key, host);
             let mask = told.entry(key).or_insert(0u64);
             for (i, port) in ports.iter().take(64).enumerate() {
                 let routed = bus.is_none() && routes.iter().any(|r| r.from.0 == id && r.from.1 == port.id);
-                if main.contains(&port.id) || bus == Some(i as u32) || routed {
+                if main.contains(&port.id) || clap_bus == Some(i as u32) || routed {
                     *mask |= 1 << i;
                 }
             }
@@ -2975,6 +2986,9 @@ impl Session {
         }
         if path.is_empty() || plugin_id.is_empty() {
             return Err(ReplaceError::Invalid("Plugin replacement requires an installation path and stable plugin ID".into()));
+        }
+        if is_self_plugin(plugin_id) {
+            return Err(ReplaceError::Invalid(SELF_PLUGIN_ERROR.into()));
         }
         if self.graph.mappings().iter().any(|m| m.source == node || m.target == node) {
             return Err(ReplaceError::Invalid("Remove parameter mappings on this node before replacing its plugin".into()));

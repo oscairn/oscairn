@@ -456,6 +456,14 @@ impl Host {
         }
     }
 
+    pub fn context_bus_count(&self) -> u32 {
+        match self {
+            Host::Direct(h) => h.context_bus_count(),
+            Host::Pool(_) => 0,
+            Host::Context(c) => c.engine.host.context_bus_count(),
+        }
+    }
+
     pub fn saves_sounds(&self) -> bool {
         match self {
             Host::Direct(h) => h.saves_sounds(),

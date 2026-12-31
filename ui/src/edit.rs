@@ -5,6 +5,7 @@
 
 use serde_json::{json, Value};
 use slint::{ComponentHandle, Model, ModelRc, VecModel};
+use std::collections::HashMap;
 use std::time::Duration;
 
 use crate::nav::{Cursor, UNIT};
@@ -297,6 +298,21 @@ pub struct Column {
     follow: bool,
     /// The standalone's one plugin (RFC 0048 step 11): no "+ Add", so nothing else joins it.
     pub pinned: bool,
+    /// Which nodes have a CLAP plugin window of their own, as `window.info` reported (#1020).
+    windows: HashMap<u64, bool>,
+    /// This is a computer, not a device: plugins' own windows are offered (#1020).
+    windows_offered: bool,
+}
+
+/// The actions Part Edit puts on the top bar (#531, #830, #1020).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BarTool {
+    Routing,
+    MoveUp,
+    MoveDown,
+    Sidechain,
+    OpenWindow,
+    Remove,
 }
 
 /// What a choice of the "+ Add" menu adds.
@@ -321,6 +337,21 @@ impl Column {
         tiles
     }
 
+    /// The profile is a computer's: offer each plugin's own CLAP window when `window.info` says it has one (#1020).
+    pub fn offer_windows(&mut self, offered: bool) {
+        self.windows_offered = offered;
+    }
+
+    /// Record whether `node` has a CLAP plugin window of its own (`window.info` `available`, #1020).
+    pub fn set_window(&mut self, node: u64, available: bool) {
+        self.windows.insert(node, available);
+    }
+
+    /// Forget cached window availability for a removed node.
+    pub fn forget_window(&mut self, node: u64) {
+        self.windows.remove(&node);
+    }
+
     /// The part's column with the tile of `node` chosen (PART when none or not found).
     pub fn open(&mut self, part: u32, graph: &Value, node: Option<u64>) {
         self.part = part;
@@ -328,6 +359,7 @@ impl Column {
         self.tiles = self.tiles_of(graph);
         // Another part's levels are not this one's: the bars wait for its meters.
         self.peaks.clear();
+        self.windows.clear();
         self.choose_node(node);
     }
 
@@ -374,20 +406,43 @@ impl Column {
     }
 
     /// The bar's own actions: Routing, then Move up and Move down for the chosen plugin (#531), grayed at the ends
-    /// of its chain and on PART, a send and "+ Add"; and Sidechain for a plugin with a side input (#830). On the bar,
-    /// so Confirm on a tile still opens its editor.
-    pub fn bar_tools(&self) -> Vec<crate::topbar::Tool> {
+    /// of its chain and on PART, a send and "+ Add"; Sidechain for a plugin with a side input (#830); Open plugin
+    /// window on desktop when `window.info` reports a CLAP GUI, and Remove for any removable plugin (#1020).
+    fn bar(&self) -> Vec<(BarTool, crate::topbar::Tool)> {
         use crate::topbar::Tool;
         let t = self.chosen().filter(|t| t.moves());
         let mut tools = vec![
-            Tool::new("Routing"),
-            Tool { enabled: t.is_some_and(|t| t.index > 0), ..Tool::new("Move up") },
-            Tool { enabled: t.is_some_and(|t| t.index + 1 < t.count), ..Tool::new("Move down") },
+            (BarTool::Routing, Tool::new("Routing")),
+            (BarTool::MoveUp, Tool { enabled: t.is_some_and(|t| t.index > 0), ..Tool::new("Move up") }),
+            (BarTool::MoveDown, Tool { enabled: t.is_some_and(|t| t.index + 1 < t.count), ..Tool::new("Move down") }),
         ];
         if t.is_some_and(|t| !t.sidechains.is_empty()) {
-            tools.push(Tool::new("Sidechain"));
+            tools.push((BarTool::Sidechain, Tool::new("Sidechain")));
+        }
+        if self.windows_offered && t.is_some_and(|t| self.windows.get(&t.node).copied().unwrap_or(false)) {
+            tools.push((BarTool::OpenWindow, Tool::new("Open plugin window")));
+        }
+        if !self.pinned && t.is_some() {
+            tools.push((BarTool::Remove, Tool::new("Remove")));
         }
         tools
+    }
+
+    pub fn bar_tools(&self) -> Vec<crate::topbar::Tool> {
+        self.bar().into_iter().map(|t| t.1).collect()
+    }
+
+    pub fn tool_at(&self, i: usize) -> Option<BarTool> {
+        self.bar().get(i).map(|t| t.0)
+    }
+
+    /// The plugin node to select after removing the currently chosen plugin: the next plugin in the column, else the
+    /// previous one, else None (which falls back to PART).
+    pub fn next_after_remove(&self) -> Option<u64> {
+        let cur = self.chosen().filter(|t| t.moves())?;
+        let after = self.tiles.iter().skip(self.at + 1).find(|t| t.moves() && t.node != cur.node);
+        let before = self.tiles.iter().take(self.at).rev().find(|t| t.moves() && t.node != cur.node);
+        after.or(before).map(|t| t.node)
     }
 
     /// `parts.move` for the chosen plugin one place up or down its chain, as the chain screen sends it (with the

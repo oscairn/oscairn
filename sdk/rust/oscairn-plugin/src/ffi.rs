@@ -32,7 +32,7 @@ use std::num::NonZeroU64;
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::path::PathBuf;
 use std::ptr::{null, null_mut, NonNull};
-use std::sync::atomic::{AtomicBool, AtomicPtr, AtomicU64, Ordering::*};
+use std::sync::atomic::{AtomicBool, AtomicPtr, AtomicU32, AtomicU64, Ordering::*};
 use std::sync::{Arc, Mutex, OnceLock};
 
 /// [`crate::plugin_path`].
@@ -200,6 +200,8 @@ struct Instance<P: Plugin> {
     active: [AtomicU64; 2],        // the input and output ports the host activated, a bit each
     routed: AtomicU64,             // the output ports the host has set active and not since inactive
     ring_out: AtomicPtr<*mut f32>, // the next process call's ring-out channels, or null
+    context_outputs: AtomicPtr<clap_audio_buffer>, // the next process call's context output buffers, or null
+    context_outputs_count: AtomicU32, // count for context_outputs
     gui: Mutex<Option<Shown>>,     // the clap.gui editor; declared before inner, so dropped before the plugin
     inner: UnsafeCell<Inner<P>>,
 }
@@ -306,6 +308,8 @@ unsafe fn create_with<P: Plugin>(host: *const clap_host, desc: *const clap_plugi
         active: [const { AtomicU64::new(!0) }; 2],
         routed: AtomicU64::new(0),
         ring_out: AtomicPtr::new(null_mut()),
+        context_outputs: AtomicPtr::new(null_mut()),
+        context_outputs_count: AtomicU32::new(0),
         gui: Mutex::new(None),
         inner: UnsafeCell::new(Inner { plugin, rate: 48000.0, max_frames: 0 }),
     }));
@@ -666,6 +670,14 @@ unsafe extern "C" fn process<P: Plugin>(p: *const clap_plugin, pr: *const clap_p
     let ring_out = s.ring_out.swap(null_mut(), Acquire);
     // SAFETY: ring_out_set checked four channels, which live until this call returns.
     let ring_out = (!ring_out.is_null()).then(|| unsafe { std::slice::from_raw_parts(ring_out.cast_const(), 4) });
+    let context_outputs_ptr = s.context_outputs.swap(null_mut(), Acquire);
+    let context_outputs_count = s.context_outputs_count.swap(0, Relaxed) as usize;
+    let context_outputs = if !context_outputs_ptr.is_null() && context_outputs_count != 0 {
+        // SAFETY: context_outputs_set stored a host buffer array of `context_outputs_count` entries living until this call returns.
+        unsafe { std::slice::from_raw_parts(context_outputs_ptr.cast_const(), context_outputs_count) }
+    } else {
+        &[]
+    };
     let failed = s.failed.load(Relaxed);
     let guard = if failed { None } else { s.try_lock() };
     let Some(mut g) = guard else {
@@ -700,6 +712,7 @@ unsafe extern "C" fn process<P: Plugin>(p: *const clap_plugin, pr: *const clap_p
             frames,
             target_space: s.beside.get().and_then(|b| b.target),
             ring_out,
+            context_outputs,
             active: [s.active[0].load(Relaxed), s.active[1].load(Relaxed)],
             routed: s.routed.load(Relaxed),
         };
@@ -854,6 +867,8 @@ impl<P: Plugin> Tables<P> {
         choke_retiring: if P::RING_OUT { Some(snapshots_choke::<P>) } else { None },
         save_sound: if P::SAVES_SOUNDS { Some(snapshots_save_sound::<P>) } else { None },
         sound_values: if P::SAVES_SOUNDS { Some(snapshots_values::<P>) } else { None },
+        context_bus_count: if P::CONTEXT_BUSES > 0 { Some(snapshots_context_bus_count::<P>) } else { None },
+        context_outputs: if P::CONTEXT_BUSES > 0 { Some(snapshots_context_outputs::<P>) } else { None },
     };
     const MEMORY: sys::oscairn_plugin_memory = sys::oscairn_plugin_memory { estimate: Some(memory_estimate::<P>), current: Some(memory_current::<P>) };
     const ASSETS: sys::oscairn_plugin_asset_dependencies =
@@ -904,7 +919,12 @@ unsafe extern "C" fn get_extension<P: Plugin>(_: *const clap_plugin, id: *const 
         x if !P::UI_CHANNELS.is_empty() && x == sys::OSCAIRN_EXT_UI_CHANNEL => ptr(&Tables::<P>::UI_CHANNEL),
         _ if P::GUI != Gui::NONE && is(CLAP_EXT_GUI) => ptr(&Tables::<P>::GUI),
         x if P::SOUND_CONTEXTS && x == sys::OSCAIRN_EXT_SOUND_CONTEXTS => ptr(&Tables::<P>::SOUND_CONTEXTS),
-        x if P::SOUND_CONTEXTS && P::SOUND_SNAPSHOTS && x == sys::OSCAIRN_EXT_SOUND_SNAPSHOTS => ptr(&Tables::<P>::SOUND_SNAPSHOTS),
+        x if P::SOUND_CONTEXTS
+            && P::SOUND_SNAPSHOTS
+            && (x == sys::OSCAIRN_EXT_SOUND_SNAPSHOTS || x == sys::OSCAIRN_EXT_SOUND_SNAPSHOTS_DRAFT_4) =>
+        {
+            ptr(&Tables::<P>::SOUND_SNAPSHOTS)
+        }
         x if P::DECLARES_MEMORY && x == sys::OSCAIRN_EXT_MEMORY => ptr(&Tables::<P>::MEMORY),
         x if P::LISTS_ASSETS && (x == sys::OSCAIRN_EXT_ASSET_DEPENDENCIES || x == sys::OSCAIRN_EXT_ASSET_DEPENDENCIES_DRAFT_1) => ptr(&Tables::<P>::ASSETS),
         x if P::VOICE_BUDGET && P::VOICE_IMPORTANCE && (x == sys::OSCAIRN_EXT_VOICE_BUDGET_DRAFT_2 || x == sys::OSCAIRN_EXT_VOICE_BUDGET) => {
@@ -1021,6 +1041,7 @@ unsafe extern "C" fn params_flush<P: Plugin>(p: *const clap_plugin, input: *cons
             frames: 0,
             target_space: s.beside.get().and_then(|b| b.target),
             ring_out: None,
+            context_outputs: &[],
             active: [!0; 2],
             routed: 0,
         };
@@ -1784,6 +1805,19 @@ unsafe extern "C" fn ring_out_set<P: Plugin>(p: *const clap_plugin, buffer: *con
     let channels = unsafe { buffer.as_ref() }.filter(|b| (0..4).all(|c| unsafe { channel(b, c) }.is_some())).map_or(null_mut(), |b| b.data32);
     // SAFETY: as init.
     unsafe { Instance::<P>::of(p) }.ring_out.store(channels.cast(), Release);
+}
+
+unsafe extern "C" fn snapshots_context_bus_count<P: Plugin>(_p: *const clap_plugin) -> u32 {
+    P::CONTEXT_BUSES.min(64)
+}
+
+/// The stereo context output buffers for the next process call alone, or none.
+unsafe extern "C" fn snapshots_context_outputs<P: Plugin>(p: *const clap_plugin, buffers: *const clap_audio_buffer, count: u32) {
+    // SAFETY: as init.
+    let s = unsafe { Instance::<P>::of(p) };
+    let n = if buffers.is_null() { 0 } else { count.min(P::CONTEXT_BUSES.min(64)) };
+    s.context_outputs_count.store(n, Relaxed);
+    s.context_outputs.store(if n == 0 { null_mut() } else { buffers.cast_mut() }, Release);
 }
 
 unsafe extern "C" fn snapshots_choke<P: Plugin>(p: *const clap_plugin) -> bool {

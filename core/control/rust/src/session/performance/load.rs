@@ -2509,6 +2509,9 @@ impl Session {
                         }
                     }
                     // Loaded afresh: the build at its saved path, else the store's.
+                    if crate::session::is_self_plugin(id) {
+                        return Err(crate::session::SELF_PLUGIN_ERROR.into());
+                    }
                     let version = text(plugin.member("version"))?;
                     let saved_path = self.saved_build(path);
                     let mut reason = self.not_installed(path, saved_path.as_deref());

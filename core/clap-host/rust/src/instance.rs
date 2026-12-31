@@ -232,7 +232,7 @@ impl Instance {
         !self.0.gui_api.get().is_null()
     }
     pub fn prepares_snapshots(&self) -> bool {
-        !self.0.sound_snapshots.is_null()
+        self.0.sound_snapshots.get().is_some()
     }
     /// clap.render: None when the plugin offers none to set; else whether it has a hard real-time requirement.
     pub fn render_requirement(&self) -> Option<bool> {
@@ -247,6 +247,9 @@ impl Instance {
     }
     pub fn rings_out(&self) -> bool {
         self.0.ring_out_channels.get() != 0
+    }
+    pub fn context_bus_count(&self) -> u32 {
+        self.0.context_bus_count.get()
     }
     pub fn saves_sounds(&self) -> bool {
         more::saves_sounds(&self.0)

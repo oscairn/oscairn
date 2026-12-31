@@ -193,7 +193,51 @@ impl Plugin for Synth {
     }
 }
 
-oscairn_plugin::entry!(Synth);
+struct BusPlugin(Arc<Levels>);
+impl Plugin for BusPlugin {
+    const DESCRIPTOR: Descriptor = Descriptor {
+        id: c"org.oscairn.test.context-buses",
+        name: c"Context Buses Test",
+        vendor: c"Oscairn",
+        version: c"0.1.0",
+        description: c"",
+        url: c"",
+        features: &[c"instrument"],
+    };
+    const PARAMS: &'static [Param] = &[Param::new(1, "Bus", 0.0, 2.0, 0.0)];
+    const AUDIO_INPUTS: &'static [AudioPort] = &[];
+    const AUDIO_OUTPUTS: &'static [AudioPort] = &[AudioPort::STEREO];
+    const NOTE_INPUTS: &'static [NotePort] = &[NotePort::CLAP_AND_MIDI];
+    const NOTE_OUTPUTS: &'static [NotePort] = &[];
+    const SOUND_CONTEXTS: bool = true;
+    const SOUND_SNAPSHOTS: bool = true;
+    const CONTEXT_BUSES: u32 = 2;
+
+    fn new(_: Host) -> Self {
+        let (contexts, _playing) = Contexts::new(2, Patch::default());
+        BusPlugin(Arc::new(Levels(contexts)))
+    }
+    fn sound_contexts(&self) -> Option<Arc<dyn SoundContexts>> {
+        Some(self.0.clone())
+    }
+    fn render(&mut self, block: &mut Block) {
+        assert!(block.context_output(0).is_none(), "bus 0 is Main, not a context bus");
+        assert!(block.context_output(3).is_none(), "out-of-range bus returns None");
+        let bus = block.param(1) as u32;
+        let (l, r) = if bus != 0 && block.context_output(bus).is_some() {
+            let [l, r] = block.context_output(bus).unwrap();
+            (l, r)
+        } else if let Some([l, r]) = block.outputs::<2>(0) {
+            (l, r)
+        } else {
+            return;
+        };
+        l.fill(bus as f32 + 1.0);
+        r.fill(-(bus as f32 + 1.0));
+    }
+}
+
+oscairn_plugin::entry!(Synth, BusPlugin);
 
 /// The host's side of the two tables.
 struct Table<'a> {
@@ -413,6 +457,41 @@ fn a_snapshot_is_prepared_beside_all_or_nothing_and_rings_out() {
     let b = clap_audio_buffer { data32: channels.as_mut_ptr(), data64: null_mut(), channel_count: 2, latency: 0, constant_mask: 0 };
     unsafe { Table::new(&h).y.ring_out.unwrap()(h.plugin(), &b) };
     assert_eq!(run(&mut h, &[]), 4.0);
+}
+
+#[test]
+fn draft_5_context_outputs_route_outside_clap_ports_and_keep_draft_4_compat() {
+    let mut h = Harness::new(&clap_entry, c"org.oscairn.test.context-buses", 48000.0, 8).unwrap();
+    // Only 1 CLAP audio output port (Main); draft-4 and draft-5 tables are both served.
+    let ports = unsafe { h.extension::<clap_sys::ext::audio_ports::clap_plugin_audio_ports>(clap_sys::ext::audio_ports::CLAP_EXT_AUDIO_PORTS.to_bytes_with_nul()) }.unwrap();
+    assert_eq!(unsafe { ports.count.unwrap()(h.plugin(), false) }, 1);
+    assert!(unsafe { h.extension::<sys::oscairn_plugin_sound_snapshots>(sys::OSCAIRN_EXT_SOUND_SNAPSHOTS_DRAFT_4) }.is_some());
+    let snap = unsafe { *h.extension::<sys::oscairn_plugin_sound_snapshots>(sys::OSCAIRN_EXT_SOUND_SNAPSHOTS).unwrap() };
+    assert_eq!(unsafe { snap.context_bus_count.unwrap()(h.plugin()) }, 2);
+
+    // Without context_outputs, bus 2 falls back to Main.
+    let mut main = vec![vec![0.0f32; 8]; 2];
+    h.process(&mut [], &mut main, &[Send::Param { time: 0, id: 1, value: 2.0 }]);
+    assert_eq!((main[0][7], main[1][7]), (3.0, -3.0));
+
+    // With context_outputs, bus 2 writes into buffers[1] (1-based) and leaves Main & buffers[0] silent.
+    let mut b1 = [[0.0f32; 8]; 2];
+    let mut b2 = [[0.0f32; 8]; 2];
+    let mut p1 = b1.each_mut().map(|c| c.as_mut_ptr());
+    let mut p2 = b2.each_mut().map(|c| c.as_mut_ptr());
+    let bufs = [
+        clap_audio_buffer { data32: p1.as_mut_ptr(), data64: null_mut(), channel_count: 2, latency: 0, constant_mask: 0 },
+        clap_audio_buffer { data32: p2.as_mut_ptr(), data64: null_mut(), channel_count: 2, latency: 0, constant_mask: 0 },
+    ];
+    unsafe { snap.context_outputs.unwrap()(h.plugin(), bufs.as_ptr(), 2) };
+    main.iter_mut().for_each(|c| c.fill(0.0));
+    h.process(&mut [], &mut main, &[]);
+    assert_eq!((main[0][7], b1[0][7], b2[0][7], b2[1][7]), (0.0, 0.0, 3.0, -3.0));
+
+    // A subsequent process() without context_outputs() sees no context buffers again (valid for one call only).
+    main.iter_mut().for_each(|c| c.fill(0.0));
+    h.process(&mut [], &mut main, &[]);
+    assert_eq!(main[0][7], 3.0);
 }
 
 #[test]

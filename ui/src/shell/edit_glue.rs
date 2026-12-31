@@ -200,24 +200,41 @@ impl App {
         }
     }
 
-    /// The bar's own actions of Part Edit: Routing, with the chosen plugin chosen there; Move up and Move down, the
-    /// chosen plugin one place along its chain (`parts.move`, then `graph.commit`, as the chain screen moves it); Sidechain.
+    /// The bar's own actions of Part Edit: Routing, Move up/down, Sidechain, Open plugin window, and Remove (#531, #830, #1020).
     pub(super) fn edit_tool(&mut self, i: usize) {
-        if i == 3 {
-            return self.edit_sidechain_menu();
-        }
-        if i > 0 {
-            if let Some(params) = self.edit.move_params(i == 2) {
-                self.send(Request::Chain(chain::Request::Edit), "parts.move", params);
-                self.send(Request::Chain(chain::Request::Edit), "graph.commit", json!({}));
+        use crate::edit::BarTool;
+        match self.edit.tool_at(i) {
+            Some(BarTool::Routing) => {
+                self.routing.opened();
+                if let Some(node) = self.edit.chosen().map(|t| t.node).filter(|&n| n != 0) {
+                    self.routing.choose_node(node);
+                }
+                self.start_scan();
+                self.go(Screen::Routing);
             }
-            return;
+            Some(BarTool::MoveUp | BarTool::MoveDown) => {
+                let down = self.edit.tool_at(i) == Some(BarTool::MoveDown);
+                if let Some(params) = self.edit.move_params(down) {
+                    self.send(Request::Chain(chain::Request::Edit), "parts.move", params);
+                    self.send(Request::Chain(chain::Request::Edit), "graph.commit", json!({}));
+                }
+            }
+            Some(BarTool::Sidechain) => self.edit_sidechain_menu(),
+            Some(BarTool::OpenWindow) => {
+                if let Some(t) = self.edit.chosen().filter(|t| t.moves()).cloned() {
+                    self.send(Request::ShowWindow, "window.show", json!({"node": t.node, "show": true, "title": t.name}));
+                }
+            }
+            Some(BarTool::Remove) => {
+                if let Some(t) = self.edit.chosen().filter(|t| t.moves()).cloned() {
+                    self.edit.want = self.edit.next_after_remove().map(|n| (n, String::new()));
+                    self.edit.forget_window(t.node);
+                    self.send(Request::Chain(chain::Request::Edit), "parts.removeNode", json!({"part": self.edit.part, "node": t.node}));
+                    self.send(Request::Chain(chain::Request::Edit), "graph.remove", json!({"node": t.node, "userWires": "reconnect"}));
+                    self.send(Request::Chain(chain::Request::Edit), "graph.commit", json!({}));
+                }
+            }
+            None => {}
         }
-        self.routing.opened();
-        if let Some(node) = self.edit.chosen().map(|t| t.node).filter(|&n| n != 0) {
-            self.routing.choose_node(node);
-        }
-        self.start_scan();
-        self.go(Screen::Routing);
     }
 }

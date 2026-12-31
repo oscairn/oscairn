@@ -801,6 +801,10 @@ pub struct oscairn_worker_shared {
     pub fusedCount: u32,
     pub published: u32,
     pub fused: [oscairn_worker_fused; 64usize],
+    /// outputChannels includes contextBusChannels (2 per stereo context output bus, draft 5, else 0) between the
+    /// CLAP ports and ringOutChannels; contextOutputs: this block's caller asked for them.
+    pub contextBusChannels: u32,
+    pub contextOutputs: u32,
 }
 #[allow(clippy::unnecessary_operation, clippy::identity_op)]
 const _: () = {
@@ -865,6 +869,8 @@ const _: () = {
     ["Offset of field: oscairn_worker_shared::fusedCount"][::core::mem::offset_of!(oscairn_worker_shared, fusedCount) - 180208usize];
     ["Offset of field: oscairn_worker_shared::published"][::core::mem::offset_of!(oscairn_worker_shared, published) - 180212usize];
     ["Offset of field: oscairn_worker_shared::fused"][::core::mem::offset_of!(oscairn_worker_shared, fused) - 180216usize];
+    ["Offset of field: oscairn_worker_shared::contextBusChannels"][::core::mem::offset_of!(oscairn_worker_shared, contextBusChannels) - 182520usize];
+    ["Offset of field: oscairn_worker_shared::contextOutputs"][::core::mem::offset_of!(oscairn_worker_shared, contextOutputs) - 182524usize];
 };
 /// A worker process's one doorbell (RFC 0045, plugin hosts): its single audio thread sleeps on ring, which the engine
 /// moves after handing any of its nodes a block, and then renders every node with a request pending, in node order. The

@@ -102,14 +102,29 @@ typedef struct oscairn_plugin_sound_contexts {
  * on a MIDI channel. Main thread, concurrently with process(): the values of a sound no channel
  * selects, which the audio thread does not change. The host may ask for a selected sound too; the
  * plugin returns 0 for it, without reading its values.
- * A plugin offering both may share one instance between several parts (RFC 0021). */
-static const char OSCAIRN_EXT_SOUND_SNAPSHOTS[] = "oscairn.sound-snapshots/draft-4";
+ * A plugin offering both may share one instance between several parts (RFC 0021).
+ * context_bus_count (draft 5, optional; required with context_outputs): returns how many stereo
+ * (2-channel) shared context output buses the plugin supports outside its CLAP audio output ports
+ * (capped at 64, e.g. 8 for buses 1..8 matching OSCAIRN_ROLE_OUTPUT_BUS; 0 if none). Constant for
+ * the instance lifetime. Both context_bus_count and context_outputs must be non-null or both null.
+ * context_outputs (draft 5, optional; required with context_bus_count): called on the audio thread
+ * immediately before every process() call (like ring_out), passing count zeroed 2-channel (data32)
+ * clap_audio_buffer_t structs of that call's frames_count (1-based: buffers[0] is bus 1,
+ * buffers[n - 1] is bus n), or null/0 for none. Valid only until that process() returns; a
+ * process() not preceded by a call has none. Only store the pointer and count, without allocating,
+ * locking or blocking. When provided, a sound whose OSCAIRN_ROLE_OUTPUT_BUS is n (1..=count) writes
+ * its main output into buffers[n - 1] instead of a CLAP audio output port, leaving CLAP audio
+ * output ports strictly for musical outputs (e.g. Main, InsA, InsB). */
+static const char OSCAIRN_EXT_SOUND_SNAPSHOTS[] = "oscairn.sound-snapshots/draft-5";
+static const char OSCAIRN_EXT_SOUND_SNAPSHOTS_DRAFT_4[] = "oscairn.sound-snapshots/draft-4";
 typedef struct oscairn_plugin_sound_snapshots {
     bool (CLAP_ABI *prepare)(const clap_plugin_t*,const clap_istream_t* snapshot,uint32_t* selected,char* message,uint32_t message_capacity);
     void (CLAP_ABI *ring_out)(const clap_plugin_t*,const clap_audio_buffer_t* buffer);
     bool (CLAP_ABI *choke_retiring)(const clap_plugin_t*);
     bool (CLAP_ABI *save_sound)(const clap_plugin_t*,uint32_t id,const clap_ostream_t* stream);
     uint32_t (CLAP_ABI *sound_values)(const clap_plugin_t*,uint32_t id,oscairn_sound_parameter_t* values,uint32_t capacity);
+    uint32_t (CLAP_ABI *context_bus_count)(const clap_plugin_t*);
+    void (CLAP_ABI *context_outputs)(const clap_plugin_t*,const clap_audio_buffer_t* buffers,uint32_t count);
 } oscairn_plugin_sound_snapshots_t;
 #ifdef __cplusplus
 }

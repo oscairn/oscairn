@@ -275,9 +275,10 @@ exports! {
     fn rust_clap_sound_context_capacity(h) -> u32 {
         h.sounds.get().map_or(0, |x| h.live().call(x.capacity, ()))
     }
-    fn rust_clap_prepares_snapshots(h) -> bool { !h.sound_snapshots.is_null() }
+    fn rust_clap_prepares_snapshots(h) -> bool { h.sound_snapshots.get().is_some() }
     fn rust_clap_saves_sounds(h) -> bool { more::saves_sounds(&h) }
     fn rust_clap_rings_out(h) -> bool { h.ring_out_channels.get() != 0 }
+    fn rust_clap_context_bus_count(h) -> u32 { h.context_bus_count.get() }
     fn rust_clap_wants_events(h) -> u32 { wants_events(&h) }
     fn rust_clap_process(h, inputs: *const *const f32, ni: u32, outputs: *const *mut f32, no: u32, frames: u32,
                          events: *const event::Event, count: u32, transport: *const clap_sys::events::clap_event_transport) -> bool {
@@ -465,7 +466,7 @@ mod tests {
         names.sort();
         let fnv = names.iter().flat_map(|p| std::fs::read(p).unwrap()).filter(|&b| b != b'\r').fold(0xcbf29ce484222325u64, |h, b| (h ^ u64::from(b)).wrapping_mul(0x100000001b3));
         assert_eq!(
-            fnv, 0x0ea2_25be_bc16_8cd6,
+            fnv, 0xb288_3ee3_5700_93d8,
             "core/clap-ext/include/oscairn-clap changed: re-vendor oscairn-clap-sys (vendor/README.md) and update this hash"
         );
     }

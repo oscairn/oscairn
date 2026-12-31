@@ -279,6 +279,9 @@ impl Lv2Plugin {
     pub fn rings_out(&self) -> bool {
         false
     }
+    pub fn context_bus_count(&self) -> u32 {
+        0
+    }
     pub fn saves_sounds(&self) -> bool {
         false
     }

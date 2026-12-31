@@ -197,20 +197,31 @@ fn one_multitimbral_synth_and_shared_delays_equal_two_independent_chains() -> Re
     place("", 0);
     let (mut combined, mut left, mut right) = (GraphRig::new(RATE, FRAMES as u32)?, GraphRig::new(RATE, FRAMES as u32)?, GraphRig::new(RATE, FRAMES as u32)?);
     let (instrument, fx) = (combined.graph.add(&synth, "")?, combined.graph.add(&delay, "")?);
+    let engine = oscairn_engine_core::context::Engine::new(combined.host(instrument), 8);
+    combined.graph.share(
+        instrument,
+        std::sync::Arc::new(oscairn_engine_core::graph::Host::Context(
+            oscairn_engine_core::context::SoundContext::new(engine.clone(), 0, 0, None, false)?,
+        )),
+    )?;
+    let instrument2 = combined.graph.add_host(std::sync::Arc::new(oscairn_engine_core::graph::Host::Context(
+        oscairn_engine_core::context::SoundContext::new(engine, 1, 1, None, true)?,
+    )))?;
     let fx2 = combined.graph.add_effect_context(fx)?;
     let (li, lf, ri, rf) = (left.graph.add(&synth, "")?, left.graph.add(&delay, "")?, right.graph.add(&synth, "")?, right.graph.add(&delay, "")?);
     let values = |v: &[(u32, f64)]| v.iter().map(|&(id, value)| oscairn_clap_sys::oscairn_sound_parameter_t { id, value }).collect::<Vec<_>>();
-    combined.host(instrument).set_active_outputs(0b111); // its wires take buses 1 and 2
-    let warm = combined.host(instrument).prepare_sound("Warm", &values(&[(4, 1.0), (8, 1.0)]), "", "", "", "", "").map_err(|f| f.message)?;
-    let bright = combined.host(instrument).prepare_sound("Bright", &values(&[(4, 2.0), (6, 18.0), (7, 70.0), (8, 2.0)]), "", "", "", "", "").map_err(|f| f.message)?;
+    let warm = combined.host(instrument).prepare_sound("Warm", &values(&[(4, 1.0)]), "", "", "", "", "").map_err(|f| f.message)?;
+    let bright = combined.host(instrument2).prepare_sound("Bright", &values(&[(4, 2.0), (6, 18.0), (7, 70.0)]), "", "", "", "", "").map_err(|f| f.message)?;
     combined.host(instrument).select_sound(warm, -1).map_err(|f| f.message)?;
+    combined.host(instrument2).select_sound(bright, -1).map_err(|f| f.message)?;
     let lp = left.host(li).prepare_sound("Warm", &values(&[(4, 1.0)]), "", "", "", "", "").map_err(|f| f.message)?;
     let rp = right.host(ri).prepare_sound("Bright", &values(&[(4, 2.0), (6, 18.0), (7, 70.0)]), "", "", "", "", "").map_err(|f| f.message)?;
     left.host(li).select_sound(lp, -1).map_err(|f| f.message)?;
     right.host(ri).select_sound(rp, -1).map_err(|f| f.message)?;
     let wire = |from: (u32, u32), to: u32, channels: u32| Connection { from: (from.0, from.1, 0), to: (to, 0, 0), channels, gain: 1.0, live: [0; 4] };
-    combined.graph.connect_notes(GRAPH_INPUT, instrument, &[]).map_err(|r| r.0.to_owned())?;
-    for c in [wire((instrument, 1), fx, 2), wire((instrument, 2), fx2, 2), wire((fx, 0), GRAPH_OUTPUT, 2), wire((fx2, 0), GRAPH_OUTPUT, 2)] {
+    combined.graph.connect_notes(GRAPH_INPUT, instrument, &[oscairn_engine_core::graph::Zone::new([0, 127], [0.0, 1.0], 1 << 0, 0, 1.0, 0.0)]).map_err(|r| r.0.to_owned())?;
+    combined.graph.connect_notes(GRAPH_INPUT, instrument2, &[oscairn_engine_core::graph::Zone::new([0, 127], [0.0, 1.0], 1 << 1, 0, 1.0, 0.0)]).map_err(|r| r.0.to_owned())?;
+    for c in [wire((instrument, 0), fx, 2), wire((instrument2, 0), fx2, 2), wire((fx, 0), GRAPH_OUTPUT, 2), wire((fx2, 0), GRAPH_OUTPUT, 2)] {
         combined.graph.connect_audio(&c).map_err(|r| r.0.to_owned())?;
     }
     combined.host(fx).set_parameter(1, 0.125);
@@ -230,12 +241,9 @@ fn one_multitimbral_synth_and_shared_delays_equal_two_independent_chains() -> Re
         let (mut event, for_left) = (None, k == 0 || k == 180);
         match k {
             0 => event = Some(Event::note(true, 60, 0.8, 3, 0, 0)),
-            80 => {
-                combined.host(instrument).select_sound(bright, -1).map_err(|f| f.message)?;
-                event = Some(Event::note(true, 67, 0.8, 5, 0, 0));
-            }
+            80 => event = Some(Event::note(true, 67, 0.8, 5, 1, 0)),
             180 => event = Some(Event::note(false, 60, 0.0, 7, 0, 0)),
-            240 => event = Some(Event::note(false, 67, 0.0, 11, 0, 0)),
+            240 => event = Some(Event::note(false, 67, 0.0, 11, 1, 0)),
             _ => {}
         }
         let list = |yes: bool| event.filter(|_| yes).into_iter().collect::<Vec<_>>();

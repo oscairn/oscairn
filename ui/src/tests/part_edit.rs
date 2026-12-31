@@ -1235,3 +1235,182 @@ fn reload_fresh_without_the_plugin_shows_the_part_page() {
     e.reload(&mut f);
     assert_eq!((at(&ui).1, at(&ui).2), ("Part 1 · Keys".to_string(), "PART".to_string()));
 }
+
+// Remove (#1020): selecting a plugin in Part Edit offers Remove on the bar (and in More at keyboard size);
+// activating it sends parts.removeNode + graph.remove (userWires: "reconnect") + graph.commit, then cleanly
+// selects the next remaining plugin or falls back to PART when none remain.
+#[test]
+fn part_edit_removes_a_plugin_by_the_dial_and_touch() {
+    let graph = super::part::part_graph();
+    let mut f = super::bar::play_on_the_shell("part-edit-remove", json!({"id": "p1", "name": "Grand", "unsaved": false}), graph.clone());
+    let mut saw = Vec::new();
+    serve(&mut f, &graph, &mut saw);
+    let ui = f.screen.ui.clone_strong();
+    let has_action = |ui: &Shell, label: &str| ui.global::<Bar>().get_actions().iter().any(|a| a.label == label);
+    let removed_rpcs = |saw: &[(String, serde_json::Value)]| -> Vec<(String, serde_json::Value)> {
+        saw.iter().filter(|(m, _)| matches!(m.as_str(), "parts.removeNode" | "graph.remove" | "graph.commit")).cloned().collect()
+    };
+    let changed = |f: &mut Fixture, g: &serde_json::Value, saw: &mut Vec<(String, serde_json::Value)>| {
+        f.engine.send(&format!("{}\n", json!({"jsonrpc": "2.0", "method": "graph.changed", "params": {}})));
+        f.pump();
+        serve(f, g, saw);
+    };
+
+    ui.global::<crate::PlayState>().invoke_part_tapped(0);
+    serve(&mut f, &graph, &mut saw);
+    assert!(!has_action(&ui, "Remove"), "PART cannot be removed");
+
+    // Select Chorus (node 2) via the column; Remove is offered on the bar.
+    shell::act(Action::Cancel(None));
+    shell::act(Action::Move { pane: None, by: 1 });
+    serve(&mut f, &graph, &mut saw);
+    assert_eq!(at(&ui).2, "Chorus");
+    assert!(has_action(&ui, "Remove"), "Remove is offered for a plugin");
+
+    // Activate Remove by direct touch tap on the top bar (removing Chorus -> selects Rhodes).
+    assert!(!ui.global::<Bar>().get_more(), "bar is unfolded at desktop width");
+    saw.clear();
+    let idx = ui.global::<Bar>().get_actions().iter().position(|a| a.label == "Remove").expect("Remove on bar");
+    ui.global::<Bar>().invoke_action(idx as i32);
+    serve(&mut f, &graph, &mut saw);
+    assert_eq!(
+        removed_rpcs(&saw),
+        [
+            ("parts.removeNode".to_string(), json!({"part": 10, "node": 2})),
+            ("graph.remove".to_string(), json!({"node": 2, "userWires": "reconnect"})),
+            ("graph.commit".to_string(), json!({})),
+        ],
+        "Remove sends parts.removeNode, graph.remove (reconnect), graph.commit"
+    );
+
+    // Graph updates without Chorus: Rhodes (the next remaining plugin) is selected.
+    let mut one_left = graph.clone();
+    one_left["parts"][0]["chain"] = json!([1]);
+    one_left["nodes"].as_array_mut().unwrap().retain(|n| n["id"] != 2);
+    changed(&mut f, &one_left, &mut saw);
+    assert_eq!(tiles(&ui), ["PART", "Rhodes", "Send to Reverb", "+ Add"]);
+    assert_eq!(at(&ui).2, "Rhodes", "next remaining plugin selected after Remove");
+
+    // Remove the last plugin (Rhodes, node 1) by hardware dial through More at keyboard size.
+    f.screen.resize(1280, 720);
+    f.screen.set_scale(1.55);
+    f.screen.frame();
+    f.screen.frame();
+    assert!(ui.global::<Bar>().get_more(), "folded at keyboard size");
+    ui.global::<Bar>().invoke_more_tapped();
+    f.screen.frame();
+    let mut steps = 0;
+    while menu_rows(&ui).iter().find(|r| r.2).map(|r| r.0.as_str()) != Some("Remove") {
+        shell::act(Action::Move { pane: None, by: 1 });
+        f.screen.frame();
+        steps += 1;
+        assert!(steps < 30, "Remove should be reachable in More menu: {:?}", menu_rows(&ui));
+    }
+    saw.clear();
+    shell::act(Action::Confirm(None));
+    serve(&mut f, &one_left, &mut saw);
+    assert_eq!(
+        removed_rpcs(&saw),
+        [
+            ("parts.removeNode".to_string(), json!({"part": 10, "node": 1})),
+            ("graph.remove".to_string(), json!({"node": 1, "userWires": "reconnect"})),
+            ("graph.commit".to_string(), json!({})),
+        ]
+    );
+
+    // Graph updates with no plugins left in Keys: PART is cleanly selected and Remove is gone.
+    let mut empty = one_left.clone();
+    empty["parts"][0]["chain"] = json!([]);
+    empty["nodes"].as_array_mut().unwrap().retain(|n| n["id"] != 1);
+    changed(&mut f, &empty, &mut saw);
+    assert_eq!(tiles(&ui), ["PART", "Send to Reverb", "+ Add"]);
+    assert_eq!((at(&ui).1, at(&ui).2), ("Part 1 · Keys".to_string(), "PART".to_string()));
+    assert!(!has_action(&ui, "Remove"), "PART cannot be removed");
+}
+
+// Open plugin window (#1020): on desktop, selecting a plugin whose window.info reports available: true
+// offers "Open plugin window" on the bar and activating it sends window.show; hidden when available: false
+// or on a device profile.
+#[test]
+fn part_edit_opens_plugin_window_on_desktop_when_available() {
+    let graph = super::part::part_graph();
+    let info = json!({"id": "p1", "name": "Grand", "unsaved": false});
+    let open_play = |name: &str, profile: Option<&str>| {
+        let mut f = Fixture::on(name, profile);
+        f.engine.answer();
+        f.pump();
+        f.screen.ui.global::<HomeState>().invoke_tapped(0);
+        for _ in 0..19 {
+            let request = f.engine.request();
+            let result = match request["method"].as_str().unwrap() {
+                "performance.info" => info.clone(),
+                "graph.get" => graph.clone(),
+                "library.query" => json!({"items": [], "total": 0}),
+                "edit.history" => json!({"undo": "", "redo": ""}),
+                _ => json!({}),
+            };
+            f.engine.send(&format!("{}\n", json!({"jsonrpc": "2.0", "id": request["id"], "result": result})));
+            f.pump();
+        }
+        f
+    };
+    let serve_windows = |f: &mut Fixture, saw: &mut Vec<(String, serde_json::Value)>| {
+        while let Some(r) = f.engine.try_request(std::time::Duration::from_millis(30)) {
+            let method = r["method"].as_str().unwrap_or_default().to_string();
+            saw.push((method.clone(), r["params"].clone()));
+            let result = match method.as_str() {
+                "window.info" => json!({"available": r["params"]["node"] == 2}),
+                _ => quiet_result(&r, &graph),
+            };
+            f.reply(&r, json!({"result": result}));
+        }
+    };
+    let has_action = |ui: &Shell, label: &str| ui.global::<Bar>().get_actions().iter().any(|a| a.label == label);
+
+    // Desktop profile: Chorus (node 2) has available: true, Rhodes (node 1) has available: false.
+    {
+        let mut f = open_play("part-edit-window-desktop", None);
+        let mut saw = Vec::new();
+        serve_windows(&mut f, &mut saw);
+        let ui = f.screen.ui.clone_strong();
+        ui.global::<crate::PlayState>().invoke_part_tapped(0);
+        serve_windows(&mut f, &mut saw);
+        assert!(!has_action(&ui, "Open plugin window"), "PART has no plugin window");
+
+        // Select Chorus (node 2): window.info -> available: true -> Open plugin window offered.
+        tap(&ui, 1);
+        serve_windows(&mut f, &mut saw);
+        assert_eq!(at(&ui).2, "Chorus");
+        assert!(has_action(&ui, "Open plugin window"), "Open plugin window offered on desktop when available: true");
+
+        // Activate Open plugin window: sends window.show.
+        saw.clear();
+        let idx = ui.global::<Bar>().get_actions().iter().position(|a| a.label == "Open plugin window").unwrap();
+        ui.global::<Bar>().invoke_action(idx as i32);
+        serve_windows(&mut f, &mut saw);
+        assert!(
+            saw.iter().any(|(m, p)| m == "window.show" && *p == json!({"node": 2, "show": true, "title": "Chorus"})),
+            "window.show sent for Chorus: {saw:?}"
+        );
+
+        // Select Rhodes (node 1): window.info -> available: false -> Open plugin window hidden.
+        tap(&ui, 2);
+        serve_windows(&mut f, &mut saw);
+        assert_eq!(at(&ui).2, "Rhodes");
+        assert!(!has_action(&ui, "Open plugin window"), "hidden when window.info reports available: false");
+    }
+
+    // Device profile: even when window.info reports available: true, Open plugin window is hidden.
+    {
+        let mut f = open_play("part-edit-window-device", Some("fantom-07"));
+        let mut saw = Vec::new();
+        serve_windows(&mut f, &mut saw);
+        let ui = f.screen.ui.clone_strong();
+        ui.global::<crate::PlayState>().invoke_part_tapped(0);
+        serve_windows(&mut f, &mut saw);
+        tap(&ui, 1);
+        serve_windows(&mut f, &mut saw);
+        assert_eq!(at(&ui).2, "Chorus");
+        assert!(!has_action(&ui, "Open plugin window"), "never offered on a device profile");
+    }
+}

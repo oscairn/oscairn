@@ -331,6 +331,7 @@ struct Step {
     outputs: u32,
     buffers_in: *const *mut f32,
     buffers_out: *const *mut f32,
+    _output_ptrs: Vec<*mut f32>, // non-empty only for non-shared ring-out on draft-5 plugins (context slots nulled)
 }
 // SAFETY: a plan is made on the control thread, handed whole to the audio thread through Exchange, and handed back to be
 // freed; one thread uses it at a time.
@@ -1742,12 +1743,42 @@ impl Graph {
             } else {
                 number_group(&mut group_ids, Arc::as_ptr(&node.group) as *const ())
             };
+            let context_bus_channels = node.host.context_bus_count().saturating_mul(2);
             let (engine_inputs, engine_outputs, engine_buses) = if let Some(c) = context.as_ref() {
-                (
-                    count_channels(&c.engine.host, true)?,
-                    count_channels(&c.engine.host, false)?,
-                    c.engine.host.ports(false, |ps| ps.iter().map(|p| p.channels).collect()),
-                )
+                let port_out = count_channels(&c.engine.host, false)?;
+                let engine_ctx = c.engine.host.context_bus_count();
+                let engine_outputs = port_out.wrapping_add(engine_ctx.saturating_mul(2));
+                let engine_buses = c.engine.host.ports(false, |ps| {
+                    if engine_ctx > 0 {
+                        let mut main_offset = 0u32;
+                        let mut main_channels = ps.first().map_or(0, |p| p.channels);
+                        let mut offset = 0u32;
+                        for p in ps {
+                            if p.flags & clap_sys::ext::audio_ports::CLAP_AUDIO_PORT_IS_MAIN != 0 {
+                                main_offset = offset;
+                                main_channels = p.channels;
+                                break;
+                            }
+                            offset = offset.wrapping_add(p.channels);
+                        }
+                        let mut buses = Vec::with_capacity(1 + engine_ctx as usize);
+                        buses.push((main_offset, main_channels));
+                        for k in 0..engine_ctx {
+                            buses.push((port_out.wrapping_add(k.saturating_mul(2)), 2));
+                        }
+                        buses
+                    } else {
+                        let mut offset = 0u32;
+                        ps.iter()
+                            .map(|p| {
+                                let entry = (offset, p.channels);
+                                offset = offset.wrapping_add(p.channels);
+                                entry
+                            })
+                            .collect()
+                    }
+                });
+                (count_channels(&c.engine.host, true)?, engine_outputs, engine_buses)
             } else {
                 (0, 0, Vec::new())
             };
@@ -1761,6 +1792,7 @@ impl Graph {
                 inputs: ports(&node.host, true),
                 outputs: ports(&node.host, false),
                 rings_out: node.host.rings_out(),
+                context_bus_channels,
                 context: context.is_some(),
                 engine,
                 bus: context.as_ref().map_or(0, |c| c.bus),
@@ -1931,6 +1963,7 @@ impl Graph {
                 outputs: s.audio_outputs,
                 buffers_in: std::ptr::null(),
                 buffers_out: std::ptr::null(),
+                _output_ptrs: Vec::new(),
             });
             audio_steps.push((host_ptr, s, peaks_ptr, activity_ptr, routes, buses, core_contexts));
         }
@@ -1940,7 +1973,7 @@ impl Graph {
                 host: *host,
                 inputs: s.audio_inputs,
                 outputs: s.audio_outputs,
-                metered: s.audio_outputs - if s.ring_out { RING_OUT_CHANNELS } else { 0 },
+                metered: s.audio_outputs - if s.ring_out { RING_OUT_CHANNELS } else { 0 } - s.context_bus_channels,
                 peaks: *peaks,
                 activity: *activity,
                 routes: routes.as_ptr(),
@@ -1954,11 +1987,25 @@ impl Graph {
         plan.audio = unsafe {
             crate::rust_core_audio_new(steps.as_ptr(), steps.len() as u32, outputs.as_ptr(), outputs.len() as u32, self.input_channels, self.output_channels, self.max_frames)
         };
-        for (i, step) in plan.steps.iter_mut().enumerate() {
+        for (i, (step, s)) in plan.steps.iter_mut().zip(&out.steps).enumerate() {
             // SAFETY: the plan's audio, and one of its steps.
             unsafe {
                 step.buffers_in = crate::rust_core_audio_buffers(plan.audio, i as i32, false);
                 step.buffers_out = crate::rust_core_audio_buffers(plan.audio, i as i32, true);
+            }
+            // A non-shared draft-5 plugin ringing out leaves its context-bus slots null so the host passes
+            // context_outputs(null, 0) instead of diverting an incoming sound with output_bus > 0 off Main.
+            if !s.shared && s.ring_out && s.context_bus_channels != 0 && !step.buffers_out.is_null() {
+                let n = s.audio_outputs as usize;
+                // SAFETY: `rust_core_audio_buffers` returns `s.audio_outputs` pointers for this step.
+                let mut ptrs = unsafe { std::slice::from_raw_parts(step.buffers_out, n) }.to_vec();
+                let ctx_end = n.saturating_sub(RING_OUT_CHANNELS as usize);
+                let ctx_start = ctx_end.saturating_sub(s.context_bus_channels as usize);
+                for slot in ptrs.get_mut(ctx_start..ctx_end).into_iter().flatten() {
+                    *slot = std::ptr::null_mut();
+                }
+                step.buffers_out = ptrs.as_ptr();
+                step._output_ptrs = ptrs;
             }
         }
         // The notes, then the block around them.

@@ -590,7 +590,7 @@ impl Node {
             return self.rendered(self.block(inputs, ni, outputs, no, frames, events, count, transport, 0));
         }
         // Larger than the shared buffer: split as the in-engine host does, rebasing events, transport and output event times.
-        if count > MAX_EVENTS || (count != 0 && events.is_null()) || (no != 0 && outputs.is_null()) || ni > 64 || no > 64 {
+        if count > MAX_EVENTS || (count != 0 && events.is_null()) || (no != 0 && outputs.is_null()) || ni > 64 || no > 256 {
             if !outputs.is_null() {
                 for c in 0..no {
                     // SAFETY: the engine's outputs, no of them, each frames long.
@@ -600,7 +600,7 @@ impl Node {
             return self.rendered(false);
         }
         let mut input = [std::ptr::null::<f32>(); 64];
-        let mut output = [std::ptr::null_mut::<f32>(); 64];
+        let mut output = [std::ptr::null_mut::<f32>(); 256];
         let mut ok = true;
         let was = self.busy.swap(true, SeqCst);
         let rate = self.process().rate();
@@ -998,7 +998,18 @@ impl Node {
         if s.setLimits != 0 {
             a.limits_waiting = false;
         }
+        let ring = if self.ring_out { 4 } else { 0 };
+        let ctx_ch = self.context_buses.saturating_mul(2);
+        let ctx_start = self.out_channels.saturating_sub(ring).saturating_sub(ctx_ch);
+        let want_ctx = ctx_ch != 0
+            && no >= ctx_start + ctx_ch
+            && !outputs.is_null()
+            && (ctx_start..ctx_start + ctx_ch).any(|c| {
+                // SAFETY: caller passed `no` output pointers and `c < no`.
+                !unsafe { channel(outputs, c) }.is_null()
+            });
         s.ringOut = u32::from(self.ring_out && no >= self.out_channels);
+        s.contextOutputs = u32::from(want_ctx);
         if !transport.is_null() {
             // SAFETY: the engine's transport, copied whole.
             unsafe { std::ptr::copy_nonoverlapping(transport, &mut s.transport, 1) };

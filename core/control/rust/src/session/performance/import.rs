@@ -613,7 +613,7 @@ impl Session {
                     }
                     let ported = self.graph.node(n).map(|x| x.host.clone()).ok_or("no such node")?;
                     let ported = ported.context().filter(|_| alone_joined).map_or(ported.clone(), |c| c.engine.host.clone()); // saved alone: its plugin's ports
-                    check_host_ports(node, &ported)?;
+                    check_host_ports(d, node, &ported)?;
                     if !check_note_ports(node, &ported)? {
                         return Err(bad("note port layout changed"));
                     }

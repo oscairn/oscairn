@@ -2145,3 +2145,299 @@ fn a_newer_version_with_no_build_for_this_platform_is_passed_over() {
     let g = &list_of(&r, "plugins")[0];
     assert_eq!((str_of(g.member("automatic")), str_of(g.member("name"))), ("0.1.6", "Synth"), "named as the version that plays it says");
 }
+
+struct ExtraPortsGuard;
+
+impl ExtraPortsGuard {
+    fn set(v1_ins: Option<&str>, v1_outs: Option<&str>, v2_ins: Option<&str>, v2_outs: Option<&str>) -> Self {
+        set_fixture_env(c"KICK_FIXTURE_V1_EXTRA_INS", "KICK_FIXTURE_V1_EXTRA_INS", v1_ins);
+        set_fixture_env(c"KICK_FIXTURE_V1_EXTRA_OUTS", "KICK_FIXTURE_V1_EXTRA_OUTS", v1_outs);
+        set_fixture_env(c"KICK_FIXTURE_V2_EXTRA_INS", "KICK_FIXTURE_V2_EXTRA_INS", v2_ins);
+        set_fixture_env(c"KICK_FIXTURE_V2_EXTRA_OUTS", "KICK_FIXTURE_V2_EXTRA_OUTS", v2_outs);
+        Self
+    }
+}
+
+impl Drop for ExtraPortsGuard {
+    fn drop(&mut self) {
+        set_fixture_env(c"KICK_FIXTURE_V1_EXTRA_INS", "KICK_FIXTURE_V1_EXTRA_INS", None);
+        set_fixture_env(c"KICK_FIXTURE_V1_EXTRA_OUTS", "KICK_FIXTURE_V1_EXTRA_OUTS", None);
+        set_fixture_env(c"KICK_FIXTURE_V2_EXTRA_INS", "KICK_FIXTURE_V2_EXTRA_INS", None);
+        set_fixture_env(c"KICK_FIXTURE_V2_EXTRA_OUTS", "KICK_FIXTURE_V2_EXTRA_OUTS", None);
+    }
+}
+
+#[test]
+fn dropping_unwired_non_main_outputs_moves_saved_and_open_performances() {
+    let Some((home, mut s, [_, v2, sign, _])) = two_builds("ports-drop-unwired") else { return };
+    let _ports = ExtraPortsGuard::set(None, Some("8"), None, None);
+    install_synth(&mut s, &home, [&sign, &v2], "author.key", "2", true, true);
+    let (perf, _sound) = save_pair(&mut s, "Buses");
+
+    // Saved Performance: v1 had 9 outputs (Main + Bus 1..8), only Main is wired; v2 has Main only.
+    let before_doc = std::fs::read_to_string(item_path(&mut s, &perf).join("performance.json")).unwrap();
+    let before_json = json::parse(before_doc.as_bytes()).unwrap();
+    let Value::Array(before_nodes) = before_json.member("nodes").unwrap() else { panic!("nodes") };
+    let Value::Array(before_outs) = before_nodes[0].member("outputs").unwrap() else { panic!("outputs") };
+    assert_eq!(before_outs.len(), 9, "v1 saved 9 outputs");
+
+    let plan_job = s.plan_version_move(v1(), "2".into(), all()).unwrap();
+    let plan = wait(&mut s, plan_job);
+    assert_eq!(status(&plan, &perf), "movable", "plan allows dropping unwired non-main outputs");
+
+    let move_job = s.move_versions(v1(), "2".into(), vec![perf.clone()], false).unwrap();
+    let moved = wait(&mut s, move_job);
+    assert_eq!(status(&moved, &perf), "moved", "move succeeds");
+
+    let after_doc = std::fs::read_to_string(item_path(&mut s, &perf).join("performance.json")).unwrap();
+    let after_json = json::parse(after_doc.as_bytes()).unwrap();
+    let Value::Array(after_nodes) = after_json.member("nodes").unwrap() else { panic!("nodes") };
+    let Value::Array(after_outs) = after_nodes[0].member("outputs").unwrap() else { panic!("outputs") };
+    assert_eq!(after_outs.len(), 1, "rewritten performance.json updated outputs to Main only: {after_doc}");
+
+    // Loading the migrated Performance succeeds cleanly with v2.
+    s.load_performance_from_library(&perf, false).unwrap();
+    assert!(s.session_status().failures.is_empty(), "migrated performance loads cleanly");
+    let loaded_node = s.graph().nodes().next().unwrap().0;
+    assert_eq!(node_version(&s, loaded_node), "2");
+
+    // Undo restores the original 9-output performance.json.
+    open_nothing(&mut s);
+    s.undo_version_move(&moved.move_id).unwrap();
+    let restored_doc = std::fs::read_to_string(item_path(&mut s, &perf).join("performance.json")).unwrap();
+    let restored_json = json::parse(restored_doc.as_bytes()).unwrap();
+    let Value::Array(restored_nodes) = restored_json.member("nodes").unwrap() else { panic!("nodes") };
+    let Value::Array(restored_outs) = restored_nodes[0].member("outputs").unwrap() else { panic!("outputs") };
+    assert_eq!(restored_outs.len(), 9, "undo restores original outputs");
+
+    // Open Performance: use_version succeeds when dropping unwired non-main outputs.
+    let n = s.add("one", stored_build("1").to_str().unwrap(), SYNTH).unwrap();
+    let p = s.add_part("One", PartInput::default(), None).unwrap();
+    s.insert_into_part(p, 0, n, ChainPlace::default()).unwrap();
+    s.commit().unwrap();
+    s.use_version(v1(), "2".into(), vec![], false).unwrap();
+    s.service().unwrap();
+    assert_eq!(node_version(&s, n), "2");
+    assert!(s.session_status().failures.is_empty());
+}
+
+#[test]
+fn adding_optional_ports_moves_saved_and_open_performances() {
+    let Some((home, mut s, [_, v2, sign, _])) = two_builds("ports-add-optional") else { return };
+    // Synth: v2 adds 2 optional aux outputs.
+    let _ports = ExtraPortsGuard::set(None, None, None, Some("2"));
+    install_synth(&mut s, &home, [&sign, &v2], "author.key", "2", true, true);
+    let (perf, _sound) = save_pair(&mut s, "Added");
+
+    let plan_job = s.plan_version_move(v1(), "2".into(), all()).unwrap();
+    let plan = wait(&mut s, plan_job);
+    assert_eq!(status(&plan, &perf), "movable", "plan allows adding optional outputs");
+
+    let move_job = s.move_versions(v1(), "2".into(), vec![perf.clone()], false).unwrap();
+    let moved = wait(&mut s, move_job);
+    assert_eq!(status(&moved, &perf), "moved", "move succeeds");
+
+    let after_doc = std::fs::read_to_string(item_path(&mut s, &perf).join("performance.json")).unwrap();
+    let after_json = json::parse(after_doc.as_bytes()).unwrap();
+    let Value::Array(after_nodes) = after_json.member("nodes").unwrap() else { panic!("nodes") };
+    let Value::Array(after_outs) = after_nodes[0].member("outputs").unwrap() else { panic!("outputs") };
+    assert_eq!(after_outs.len(), 3, "rewritten outputs updated with new optional ports");
+
+    s.load_performance_from_library(&perf, false).unwrap();
+    assert!(s.session_status().failures.is_empty(), "migrated performance loads cleanly");
+
+    // Open Performance: use_version succeeds when adding optional outputs.
+    open_nothing(&mut s);
+    let n = s.add("one", stored_build("1").to_str().unwrap(), SYNTH).unwrap();
+    let p = s.add_part("One", PartInput::default(), None).unwrap();
+    s.insert_into_part(p, 0, n, ChainPlace::default()).unwrap();
+    s.commit().unwrap();
+    s.use_version(v1(), "2".into(), vec![], false).unwrap();
+    s.service().unwrap();
+    assert_eq!(node_version(&s, n), "2");
+    assert!(s.session_status().failures.is_empty());
+
+    // Effect: v2 adds an optional sidechain input (1 -> 2 inputs) and an aux output (1 -> 2 outputs).
+    drop(_ports);
+    drop((s, home));
+    let Some([v1_path, v2_path, sign, worker]) = real() else { return };
+    let home = TempHome::new("ports-add-sidechain");
+    let _ports = ExtraPortsGuard::set(None, None, Some("1"), Some("1"));
+    make_key(&home.path.join("author.key")).unwrap();
+    let mut s = Session::with_layout(
+        48_000.0,
+        128,
+        vec![oscairn_engine_core::graph::Port { id: 0, channels: 2 }],
+        vec![oscairn_engine_core::graph::Port { id: 0, channels: 2 }],
+    )
+    .unwrap();
+    s.set_version_worker(worker);
+    const EFFECT: &str = "org.kick.test.effect";
+    let install_effect = |s: &mut Session, fixture: &str, version: &str, claim: bool| {
+        let dir = home.path.join(format!("fx-{version}"));
+        std::fs::create_dir_all(&dir).unwrap();
+        let build = dir.join("Effect.clap");
+        std::fs::copy(fixture, &build).unwrap();
+        let key = home.path.join("author.key");
+        run_sign(
+            &sign,
+            &[
+                "build".into(),
+                key.to_string_lossy().into_owned(),
+                "clap".into(),
+                EFFECT.into(),
+                version.into(),
+                platform(),
+                build.to_string_lossy().into_owned(),
+            ],
+        )
+        .unwrap();
+        let archive = dir.join("Effect.olib");
+        let mut args = vec![
+            "plugin-package".into(),
+            "--license".into(),
+            "MIT".into(),
+            "--key".into(),
+            key.to_string_lossy().into_owned(),
+        ];
+        if claim {
+            args.extend(["--opens-state-from".into(), EFFECT.into(), "1".into()]);
+        }
+        args.extend([
+            archive.to_string_lossy().into_owned(),
+            "clap".into(),
+            EFFECT.into(),
+            version.into(),
+            "Effect".into(),
+            format!("{}={}", platform(), build.to_string_lossy()),
+        ]);
+        run_sign(&sign, &args).unwrap();
+        s.install_archive(&archive.to_string_lossy(), false, &[], true, None).unwrap();
+        if claim {
+            for p in s.installed_plugins().unwrap() {
+                if p.id == EFFECT && p.version == version && !p.claim_key.is_empty() {
+                    s.set_trusted_key(TrustedKey { id: String::new(), key: p.claim_key, name: "Author".into(), scope: vec!["plugins".into()], revoked: false }).unwrap();
+                }
+            }
+        }
+    };
+    install_effect(&mut s, &v1_path, "1", false);
+    install_effect(&mut s, &v2_path, "2", true);
+    let fx_v1 = PluginVersion { format: "clap".into(), id: EFFECT.into(), version: "1".into() };
+    let fx_build = home.path.join("Plugins/clap").join(plugin_folder_name(EFFECT, "1")).join(platform()).join("Effect.clap");
+    let fx_node = s.add("fx", fx_build.to_str().unwrap(), EFFECT).unwrap();
+    let fx_part = s.add_part("FX", PartInput { kind: oscairn_control::session::InputKind::Audio, port: 0, ..PartInput::default() }, None).unwrap();
+    s.insert_into_part(fx_part, 0, fx_node, ChainPlace::default()).unwrap();
+    s.commit().unwrap();
+    let fx_perf = s.save_performance_to_library("FXPerf", true).unwrap();
+
+    // Open Performance: effect gains a sidechain input and aux output.
+    s.use_version(fx_v1.clone(), "2".into(), vec![], false).unwrap();
+    s.service().unwrap();
+    assert_eq!(node_version(&s, fx_node), "2");
+    assert!(s.session_status().failures.is_empty());
+
+    // Saved Performance: effect gains a sidechain input and aux output, and rewritten JSON updates both.
+    open_nothing(&mut s);
+    s.library_rescan().unwrap();
+    let fx_move = s.move_versions(fx_v1, "2".into(), vec![fx_perf.clone()], false).unwrap();
+    let fx_moved = wait(&mut s, fx_move);
+    assert_eq!(status(&fx_moved, &fx_perf), "moved", "effect move with new sidechain input succeeds");
+    let fx_doc = std::fs::read_to_string(item_path(&mut s, &fx_perf).join("performance.json")).unwrap();
+    let fx_json = json::parse(fx_doc.as_bytes()).unwrap();
+    let Value::Array(fx_nodes) = fx_json.member("nodes").unwrap() else { panic!("nodes") };
+    let Value::Array(fx_ins) = fx_nodes[0].member("inputs").unwrap() else { panic!("inputs") };
+    let Value::Array(fx_outs) = fx_nodes[0].member("outputs").unwrap() else { panic!("outputs") };
+    assert_eq!(fx_ins.len(), 2, "rewritten effect inputs updated with sidechain");
+    assert_eq!(fx_outs.len(), 2, "rewritten effect outputs updated with aux");
+    s.load_performance_from_library(&fx_perf, false).unwrap();
+    assert!(s.session_status().failures.is_empty(), "migrated effect performance loads cleanly");
+}
+
+#[test]
+fn dropping_a_wired_non_main_output_is_refused_for_saved_and_open_performances() {
+    let Some((home, mut s, [_, v2, sign, _])) = two_builds("ports-drop-wired") else { return };
+    let _ports = ExtraPortsGuard::set(None, Some("2"), None, None);
+    install_synth(&mut s, &home, [&sign, &v2], "author.key", "2", true, true);
+
+    let n = s.add("one", stored_build("1").to_str().unwrap(), SYNTH).unwrap();
+    let p = s.add_part("One", PartInput::default(), None).unwrap();
+    s.insert_into_part(p, 0, n, ChainPlace::default()).unwrap();
+    s.connect_ports(oscairn_control::session::Wire {
+        from: n,
+        to: oscairn_control::session::GRAPH_OUTPUT,
+        from_port: 1,
+        to_port: 0,
+        channels: vec![(0, 0), (1, 1)],
+        ..oscairn_control::session::Wire::default()
+    })
+    .unwrap();
+    s.commit().unwrap();
+
+    // Open Performance: Bus 1 is wired, so dropping it must be refused.
+    let open_err = why(s.use_version(v1(), "2".into(), vec![], false).unwrap_err());
+    assert!(open_err.contains("ports are not the same"), "wired port drop refused on open performance: {open_err}");
+    assert_eq!(node_version(&s, n), "1");
+
+    // Saved Performance: Bus 1 is wired, so moving it must be refused.
+    let perf = s.save_performance_to_library("WiredBus", true).unwrap();
+    open_nothing(&mut s);
+    s.library_rescan().unwrap();
+    let move_job = s.move_versions(v1(), "2".into(), vec![perf.clone()], false).unwrap();
+    let moved = wait(&mut s, move_job);
+    assert!(status(&moved, &perf).contains("ports are not the same"), "wired port drop refused on saved performance: {}", status(&moved, &perf));
+}
+
+#[test]
+fn auto_play_via_compat_opens_unmigrated_items_with_dropped_unwired_outputs_and_refuses_wired() {
+    let Some((home, mut s, [_, v2, sign, _])) = two_builds("compat-drop-unwired") else { return };
+    let _ports = ExtraPortsGuard::set(None, Some("8"), None, None);
+    let (lead, sound) = save_pair(&mut s, "Unmigrated");
+
+    // Also save a Performance with Bus 1 wired while v1 is still installed.
+    let n = s.add("one", stored_build("1").to_str().unwrap(), SYNTH).unwrap();
+    let p = s.add_part("One", PartInput::default(), None).unwrap();
+    s.insert_into_part(p, 0, n, ChainPlace::default()).unwrap();
+    s.connect_ports(oscairn_control::session::Wire {
+        from: n,
+        to: oscairn_control::session::GRAPH_OUTPUT,
+        from_port: 1,
+        to_port: 0,
+        channels: vec![(0, 0), (1, 1)],
+        ..oscairn_control::session::Wire::default()
+    })
+    .unwrap();
+    s.commit().unwrap();
+    let wired_perf = s.save_performance_to_library("UnmigratedWired", true).unwrap();
+    open_nothing(&mut s);
+    s.library_rescan().unwrap();
+
+    // Install v2 (Main output only) and remove v1 so compat::with_newer substitutes v2.
+    install_synth(&mut s, &home, [&sign, &v2], "author.key", "2", true, true);
+    remove_v1(&mut s);
+
+    // Un-migrated Performance with only Main wired opens via compat::with_newer.
+    let lead_path = item_path(&mut s, &lead);
+    s.load_performance(lead_path.to_str().unwrap(), true).unwrap();
+    let (version, silent, gain) = plays(&s);
+    assert!(version == "2" && silent.is_empty() && (gain - 0.8).abs() < 1e-9, "auto-play Performance: {version} {silent} {gain}");
+
+    // Un-migrated Sound loads onto a part via compat::with_newer.
+    open_nothing(&mut s);
+    let part = s.add_part("Part", PartInput::default(), None).unwrap();
+    s.commit().unwrap();
+    s.load_sound(part, &sound).unwrap();
+    assert!(plays(&s).0 == "2" && plays(&s).1.is_empty(), "auto-play Sound: {:?}", plays(&s));
+
+    // Un-migrated Performance imports cleanly via compat::with_newer.
+    open_nothing(&mut s);
+    s.import_performance(lead_path.to_str().unwrap(), &[], &[]).unwrap();
+    assert!(plays(&s).0 == "2" && plays(&s).1.is_empty(), "auto-play import: {:?}", plays(&s));
+
+    // Un-migrated Performance with wired Bus 1 refuses v2 and falls back to a v1 stand-in.
+    open_nothing(&mut s);
+    let wired_path = item_path(&mut s, &wired_perf);
+    s.load_performance(wired_path.to_str().unwrap(), true).unwrap();
+    let (version, silent, _) = plays(&s);
+    assert!(version == "1" && !silent.is_empty(), "wired port drop refuses v2 and falls back to v1 stand-in: {version} {silent}");
+}

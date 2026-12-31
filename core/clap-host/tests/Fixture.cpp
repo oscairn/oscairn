@@ -614,16 +614,42 @@ struct Plugin {
     }
     static const void* extension(const clap_plugin_t* plugin, const char* id) {
         static const clap_plugin_audio_ports_t audio{
-            [](const clap_plugin_t* p, bool input) -> uint32_t { get(p).main(); return input ? (get(p).kind == 1 || get(p).kind == 13 ? 1 : 0) : 1; },
+            [](const clap_plugin_t* p, bool input) -> uint32_t {
+                get(p).main();
+                const uint32_t base = input ? (get(p).kind == 1 || get(p).kind == 13 ? 1 : 0) : 1;
+                const char* env = std::strcmp(FIXTURE_VERSION, "2") == 0
+                    ? (input ? std::getenv("KICK_FIXTURE_V2_EXTRA_INS") : std::getenv("KICK_FIXTURE_V2_EXTRA_OUTS"))
+                    : (input ? std::getenv("KICK_FIXTURE_V1_EXTRA_INS") : std::getenv("KICK_FIXTURE_V1_EXTRA_OUTS"));
+                const unsigned long raw = env ? std::strtoul(env, nullptr, 10) : 0UL;
+                const uint32_t extra = static_cast<uint32_t>(raw > 16UL ? 16UL : raw);
+                return base + extra;
+            },
             [](const clap_plugin_t* p, uint32_t i, bool input, clap_audio_port_info_t* out) {
-                auto& s = get(p); s.main(); if (i || (input && s.kind != 1 && s.kind != 13)) return false;
-                *out = {}; out->id = 0; std::strcpy(out->name, "Main"); out->flags = CLAP_AUDIO_PORT_IS_MAIN;
+                auto& s = get(p); s.main();
+                const uint32_t base = input ? (s.kind == 1 || s.kind == 13 ? 1 : 0) : 1;
+                const char* env = std::strcmp(FIXTURE_VERSION, "2") == 0
+                    ? (input ? std::getenv("KICK_FIXTURE_V2_EXTRA_INS") : std::getenv("KICK_FIXTURE_V2_EXTRA_OUTS"))
+                    : (input ? std::getenv("KICK_FIXTURE_V1_EXTRA_INS") : std::getenv("KICK_FIXTURE_V1_EXTRA_OUTS"));
+                const unsigned long raw = env ? std::strtoul(env, nullptr, 10) : 0UL;
+                const uint32_t extra = static_cast<uint32_t>(raw > 16UL ? 16UL : raw);
+                const uint32_t total = base + extra;
+                if (i >= total) return false;
+                *out = {};
+                if (i < base) {
+                    out->id = 0; std::strcpy(out->name, "Main"); out->flags = CLAP_AUDIO_PORT_IS_MAIN;
 #ifdef FIXTURE_v2_ports
-                const bool mono = false;
+                    const bool mono = false;
 #else
-                const bool mono = s.kind == 0;
+                    const bool mono = s.kind == 0;
 #endif
-                out->channel_count = mono ? 1 : 2; out->port_type = mono ? CLAP_PORT_MONO : CLAP_PORT_STEREO;
+                    out->channel_count = mono ? 1 : 2; out->port_type = mono ? CLAP_PORT_MONO : CLAP_PORT_STEREO;
+                } else {
+                    const uint32_t n = i - base + 1;
+                    out->id = n;
+                    std::snprintf(out->name, sizeof(out->name), "%s %u", input ? "Side" : "Bus", n);
+                    out->flags = 0;
+                    out->channel_count = 2; out->port_type = CLAP_PORT_STEREO;
+                }
                 out->in_place_pair = CLAP_INVALID_ID; return true;
             }};
         static const clap_plugin_note_ports_t notes{

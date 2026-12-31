@@ -791,13 +791,29 @@ fn outputs_not_here(list: &Value, here: &[(u32, u32, u32)]) -> Result<BTreeSet<u
     }
     Ok(gone)
 }
-pub(super) fn check_host_ports(node: &Value, h: &Host) -> Result<(), String> {
+pub(super) fn check_host_ports(doc: &Value, node: &Value, h: &Host) -> Result<(), String> {
     let list = |input| h.ports(input, |p| p.iter().map(|p| (p.id, p.channels, p.flags)).collect::<Vec<_>>());
+    if node.member("pinned").is_some() {
+        let key = text(node.member("key"))?;
+        let old_inputs = read_ports(field(node, "inputs")?)?;
+        let old_outputs = read_ports(field(node, "outputs")?)?;
+        let (wired_inputs, wired_outputs) = super::super::versions::wired_audio_ports_in_doc(doc, key);
+        if !super::super::versions::compatible_ports(&old_inputs, &list(true), &wired_inputs)
+            || !super::super::versions::compatible_ports(&old_outputs, &list(false), &wired_outputs)
+        {
+            return Err(bad("audio port layout changed"));
+        }
+        return Ok(());
+    }
     check_ports(field(node, "inputs")?, &list(true))?;
     check_ports(field(node, "outputs")?, &list(false))
 }
 pub(super) fn check_note_ports(node: &Value, h: &Host) -> Result<bool, String> {
-    Ok(integer(field(node, "noteInputs")?, 16)? == h.note_input_ports() && integer(field(node, "noteOutputs")?, 16)? == h.note_output_ports())
+    let (saved_in, saved_out) = (integer(field(node, "noteInputs")?, 16)?, integer(field(node, "noteOutputs")?, 16)?);
+    if node.member("pinned").is_some() {
+        return Ok(h.note_input_ports() >= saved_in && h.note_output_ports() >= saved_out);
+    }
+    Ok(saved_in == h.note_input_ports() && saved_out == h.note_output_ports())
 }
 /// A saved node's channel and output bus in a shared engine (`soundOf`).
 #[derive(Clone, Copy)]
@@ -2260,12 +2276,13 @@ impl Session {
                                         self.restore_or_stand_in(
                                             &mut next,
                                             &mut runtime,
+                                            d,
                                             node,
                                             root,
                                             refs_of(&key),
                                             room,
                                             Given::Taken,
-                                            |s, next, n| s.restore_without_window(next, n, node, root, room, &stats),
+                                            |s, next, n| s.restore_without_window(next, n, d, node, root, room, &stats),
                                             &stats,
                                         )?;
                                     }
@@ -2281,12 +2298,13 @@ impl Session {
                                             self.restore_or_stand_in(
                                                 &mut next,
                                                 &mut runtime,
+                                                d,
                                                 node,
                                                 root,
                                                 refs_of(&key),
                                                 room,
                                                 Given::Taken,
-                                                |s, next, n| s.restore_without_window(next, n, node, root, room, &stats),
+                                                |s, next, n| s.restore_without_window(next, n, d, node, root, room, &stats),
                                                 &stats,
                                             )?;
                                             return Ok(runtime);
@@ -2302,12 +2320,13 @@ impl Session {
                                     self.restore_or_stand_in(
                                         &mut next,
                                         &mut runtime,
+                                        d,
                                         node,
                                         root,
                                         refs_of(&key),
                                         room,
                                         Given::Taken,
-                                        |s, next, n| s.restore_without_window(next, n, node, root, room, &stats),
+                                        |s, next, n| s.restore_without_window(next, n, d, node, root, room, &stats),
                                         &stats,
                                     )?;
                                 }
@@ -2322,12 +2341,13 @@ impl Session {
                                     self.restore_or_stand_in(
                                         &mut next,
                                         &mut runtime,
+                                        d,
                                         node,
                                         root,
                                         refs_of(&key),
                                         room,
                                         Given::Taken,
-                                        |s, next, n| s.restore_without_window(next, n, node, root, room, &stats),
+                                        |s, next, n| s.restore_without_window(next, n, d, node, root, room, &stats),
                                         &stats,
                                     )?;
                                     return Ok(runtime);
@@ -2338,12 +2358,13 @@ impl Session {
                                     self.restore_or_stand_in(
                                         &mut next,
                                         &mut runtime,
+                                        d,
                                         node,
                                         root,
                                         refs_of(&key),
                                         room,
                                         Given::Taken,
-                                        |s, next, n| s.restore_without_window(next, n, node, root, room, &stats),
+                                        |s, next, n| s.restore_without_window(next, n, d, node, root, room, &stats),
                                         &stats,
                                     )?;
                                     return Ok(runtime);
@@ -2357,7 +2378,7 @@ impl Session {
                         let w = want(self, plugin)?;
                         let loaded = self.performance.loaded.get(&n).cloned().unwrap_or_default();
                         let fits =
-                            w.as_ref().is_some_and(|w| same(w, &host, &loaded)) && check_note_ports(node, &host)? && check_host_ports(node, &host).is_ok();
+                            w.as_ref().is_some_and(|w| same(w, &host, &loaded)) && check_note_ports(node, &host)? && check_host_ports(d, node, &host).is_ok();
                         if fits {
                             let runtime = next.add_host(host.clone())?;
                             origins.insert(runtime, Loaded { build: loaded.build, source: source(&key) });
@@ -2393,7 +2414,7 @@ impl Session {
                                     break;
                                 }
                             }
-                            if !w.as_ref().is_some_and(|w| same(w, &host, &loaded)) || !check_note_ports(node, &host)? || check_host_ports(node, &host).is_err()
+                            if !w.as_ref().is_some_and(|w| same(w, &host, &loaded)) || !check_note_ports(node, &host)? || check_host_ports(d, node, &host).is_err()
                             {
                                 continue;
                             }
@@ -2457,12 +2478,13 @@ impl Session {
                             self.restore_or_stand_in(
                                 &mut next,
                                 &mut runtime,
+                                d,
                                 node,
                                 root,
                                 refs_of(&key),
                                 room,
                                 Given::Taken,
-                                |s, next, n| s.restore_without_window(next, n, node, root, room, &stats),
+                                |s, next, n| s.restore_without_window(next, n, d, node, root, room, &stats),
                                 &stats,
                             )?;
                             return Ok(runtime);
@@ -2498,9 +2520,9 @@ impl Session {
                                 } else {
                                     let from = source(&key);
                                     let restoring = |s: &mut Session, next: &mut Graph, n| {
-                                        s.restore_taken(next, n, node, root, free, f, &from, &mut origins, &mut taken, &mut saved, room, &stats)
+                                        s.restore_taken(next, n, d, node, root, free, f, &from, &mut origins, &mut taken, &mut saved, room, &stats)
                                     };
-                                    if self.restore_or_stand_in(&mut next, &mut runtime, node, root, refs_of(&key), room, Given::Taken, restoring, &stats)? {
+                                    if self.restore_or_stand_in(&mut next, &mut runtime, d, node, root, refs_of(&key), room, Given::Taken, restoring, &stats)? {
                                         origins.remove(&runtime);
                                     }
                                 }
@@ -2558,13 +2580,13 @@ impl Session {
                                                 let host = next.node(n).map(|x| x.host.clone()).ok_or_else(|| "no such graph node".to_owned())?;
                                                 in_room(&host, room, || host.load_snapshot(&engine.to_string_lossy()).map_err(|f| Fault::State(f.message)))
                                             };
-                                            self.restore_or_stand_in(&mut next, &mut n, node, root, refs_of(&key), room, Given::Fresh, restoring, &stats)?;
+                                            self.restore_or_stand_in(&mut next, &mut n, d, node, root, refs_of(&key), room, Given::Fresh, restoring, &stats)?;
                                         }
                                         origins.remove(&n);
                                         return Ok(n);
                                     }
-                                    let restoring = |s: &mut Session, next: &mut Graph, n| s.restore_with_room(next, n, node, root, room, &stats);
-                                    if self.restore_or_stand_in(&mut next, &mut n, node, root, refs_of(&key), room, Given::Fresh, restoring, &stats)? {
+                                    let restoring = |s: &mut Session, next: &mut Graph, n| s.restore_with_room(next, n, d, node, root, room, &stats);
+                                    if self.restore_or_stand_in(&mut next, &mut n, d, node, root, refs_of(&key), room, Given::Fresh, restoring, &stats)? {
                                         origins.remove(&n);
                                     }
                                     return Ok(n);
@@ -2582,7 +2604,7 @@ impl Session {
                     }
                     // Not here: it stands in its place (RFC 0006), silent, its saved state kept.
                     let n = next.add_host(Arc::new(stand_in(node, &snapshot, refs_of(&key), &reason, false, &self.hosts.bundled_plugins)?))?;
-                    self.restore_with_room(&mut next, n, node, root, room, &stats).map_err(Fault::text)?;
+                    self.restore_with_room(&mut next, n, d, node, root, room, &stats).map_err(Fault::text)?;
                     Ok(n)
                     })()
                 };
@@ -2602,12 +2624,13 @@ impl Session {
                         self.restore_or_stand_in(
                             &mut next,
                             &mut runtime,
+                            d,
                             node,
                             root,
                             refs_of(&key),
                             room,
                             Given::Taken,
-                            |s, next, n| s.restore_without_window(next, n, node, root, room, &stats),
+                            |s, next, n| s.restore_without_window(next, n, d, node, root, room, &stats),
                             &stats,
                         )?;
                     }
@@ -2631,7 +2654,7 @@ impl Session {
                             engines.push((engine, build));
                             Ok(())
                         };
-                        self.restore_or_stand_in(&mut next, &mut runtime, node, root, refs_of(&key), room, Given::Fresh, restoring, &stats)
+                        self.restore_or_stand_in(&mut next, &mut runtime, d, node, root, refs_of(&key), room, Given::Fresh, restoring, &stats)
                             .map_err(|e| bad(format!("cannot restore {name} ({id}): {e}")))?;
                         origins.remove(&runtime);
                     }
@@ -2666,14 +2689,14 @@ impl Session {
                     }
                 }
                 if let Some(context) = &joined {
-                    check_host_ports(node, &context.engine.host)?;
+                    check_host_ports(d, node, &context.engine.host)?;
                     if !check_note_ports(node, &context.engine.host)? {
                         return Err(bad("note port layout changed"));
                     }
                 }
                 if (shared_root || siblings) && !split_sibling && (sharing || !shared_root) && sound_of(node)?.is_some() {
                     let host = next.node(runtime).map(|n| n.host.clone()).ok_or("no such graph node")?;
-                    check_host_ports(node, &host)?;
+                    check_host_ports(d, node, &host)?;
                     if !check_note_ports(node, &host)? {
                         return Err(bad("note port layout changed"));
                     }
@@ -3033,9 +3056,9 @@ impl Session {
                 let loaded_ids: Vec<u32> = names.keys().copied().filter(|n| *n != runtime).collect();
                 let room = self.memory_room(&next, &loaded_ids);
                 let restoring =
-                    |s: &mut Session, next: &mut Graph, n| s.restore_taken(next, n, node, root, free, f, &from, &mut origins, &mut taken, &mut saved, room, &stats);
+                    |s: &mut Session, next: &mut Graph, n| s.restore_taken(next, n, d, node, root, free, f, &from, &mut origins, &mut taken, &mut saved, room, &stats);
                 let mut n = runtime;
-                let stood = self.restore_or_stand_in(&mut next, &mut n, node, root, refs_of(&key), room, Given::TakenInPlace, restoring, &stats).map_err(|e| {
+                let stood = self.restore_or_stand_in(&mut next, &mut n, d, node, root, refs_of(&key), room, Given::TakenInPlace, restoring, &stats).map_err(|e| {
                     bad(format!("cannot restore {} ({}): {e}", text(node.member("name")).unwrap_or_default(), text(plugin.member("id")).unwrap_or_default()))
                 })?;
                 if stood {
@@ -3514,25 +3537,28 @@ impl Session {
     }
 
     /// read's restore: a node's saved state into its instance, its ports then as saved.
+    #[allow(clippy::too_many_arguments)]
     fn restore_with_room(
         &mut self,
         next: &mut Graph,
         runtime: u32,
+        doc: &Value,
         node: &Value,
         root: &Path,
         room: u64,
         stats: &ReadStats,
     ) -> Result<(), Fault> {
-        self.restore_impl(next, runtime, node, root, room, stats, true)
+        self.restore_impl(next, runtime, doc, node, root, room, stats, true)
     }
 
     /// A taken-over instance is restored without opening a LoadWindow (performance.cpp:2060-2078,2437).
-    fn restore_without_window(&mut self, next: &mut Graph, runtime: u32, node: &Value, root: &Path, room: u64, stats: &ReadStats) -> Result<(), Fault> {
-        self.restore_impl(next, runtime, node, root, room, stats, false)
+    #[allow(clippy::too_many_arguments)]
+    fn restore_without_window(&mut self, next: &mut Graph, runtime: u32, doc: &Value, node: &Value, root: &Path, room: u64, stats: &ReadStats) -> Result<(), Fault> {
+        self.restore_impl(next, runtime, doc, node, root, room, stats, false)
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn restore_impl(&mut self, next: &mut Graph, runtime: u32, node: &Value, root: &Path, room: u64, stats: &ReadStats, window: bool) -> Result<(), Fault> {
+    fn restore_impl(&mut self, next: &mut Graph, runtime: u32, doc: &Value, node: &Value, root: &Path, room: u64, stats: &ReadStats, window: bool) -> Result<(), Fault> {
         let h = next.node(runtime).map(|x| x.host.clone()).ok_or_else(|| "map::at:  key not found".to_owned())?;
         let key = text(node.member("key"))?;
         let snapshot = root.join("nodes").join(key).to_string_lossy().into_owned();
@@ -3546,7 +3572,7 @@ impl Session {
         };
         ReadStats::time(&stats.restore, began); // performance.cpp:1785, 1878, 1893, 1912
         loaded.map_err(Fault::State)?;
-        check_host_ports(node, &h)?;
+        check_host_ports(doc, node, &h)?;
         if !check_note_ports(node, &h)? {
             return Err(bad("note port layout changed").into());
         }
@@ -3563,6 +3589,7 @@ impl Session {
         &mut self,
         next: &mut Graph,
         runtime: &mut u32,
+        doc: &Value,
         node: &Value,
         root: &Path,
         refs: &BTreeSet<u32>,
@@ -3610,9 +3637,9 @@ impl Session {
             *runtime = next.add_host(host)?;
         }
         let stood = if given == Given::Fresh {
-            self.restore_with_room(next, *runtime, node, root, room, stats)
+            self.restore_with_room(next, *runtime, doc, node, root, room, stats)
         } else {
-            self.restore_without_window(next, *runtime, node, root, room, stats)
+            self.restore_without_window(next, *runtime, doc, node, root, room, stats)
         };
         stood.map_err(Fault::text)?;
         Ok(true)
@@ -3625,6 +3652,7 @@ impl Session {
         &mut self,
         next: &mut Graph,
         runtime: u32,
+        doc: &Value,
         node: &Value,
         root: &Path,
         free: &[Free],
@@ -3639,7 +3667,7 @@ impl Session {
         let h = next.node(runtime).map(|x| x.host.clone()).ok_or_else(|| "map::at:  key not found".to_owned())?;
         let key = text(node.member("key"))?;
         let entry = free.get(f).ok_or_else(|| "no free instance".to_owned())?;
-        check_host_ports(node, &h)?;
+        check_host_ports(doc, node, &h)?;
         if !check_note_ports(node, &h)? {
             return Err(bad("note port layout changed").into());
         }
@@ -3663,7 +3691,7 @@ impl Session {
                         ReadStats::time(&stats.reset, began);
                         reset
                     };
-                if reset && check_host_ports(node, &h).is_ok() {
+                if reset && check_host_ports(doc, node, &h).is_ok() {
                     stats.add_kept();
                     return Ok(());
                 }
@@ -3687,7 +3715,7 @@ impl Session {
             let began = Instant::now();
             let reset = h.reset();
             ReadStats::time(&stats.reset, began);
-            match restore_after_reset(reset, || self.restore_without_window(next, runtime, node, root, room, stats)) {
+            match restore_after_reset(reset, || self.restore_without_window(next, runtime, doc, node, root, room, stats)) {
                 Ok(()) => return Ok(()),
                 Err(Fault::State(e) | Fault::Other(e)) if memory_refusal(&e) => return Err(e.into()),
                 Err(_) => {} // any other failure lets the instance be loaded afresh below
@@ -3704,7 +3732,7 @@ impl Session {
         if entry.node != 0 {
             taken.retain(|&n| n != entry.node);
         }
-        self.restore_without_window(next, runtime, node, root, room, stats)
+        self.restore_without_window(next, runtime, doc, node, root, room, stats)
     }
 
     /// Session::open: a read Performance published in place of the open one: seamless (RFC 0021), what is `released` for it left

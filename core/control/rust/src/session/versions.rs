@@ -8,6 +8,7 @@
 //! atomic swaps, recovery, listing, undo, and forget match the C++ bit-for-bit.
 
 use super::Session;
+use clap_sys::ext::audio_ports::CLAP_AUDIO_PORT_IS_MAIN;
 use crate::files::info::{content_hash_file, read_info, read_info_file, write_info};
 use crate::files::item_types::{self, ItemType};
 use crate::files::library::{random_id, remove_stale_staging, staging_folder, ItemListing, LibraryItem};
@@ -442,12 +443,82 @@ fn whole(v: Option<&Value>) -> u32 {
     if negative { value.wrapping_neg() as u32 } else { value as u32 }
 }
 
-fn same_ports(list: Option<&Value>, ports: Vec<(u32, u32, u32)>) -> bool {
-    let saved = fv::elements(list);
-    saved.len() == ports.len()
-        && saved.iter().zip(ports.iter()).all(|(v, p)| {
-            whole(v.member("id")) == p.0 && whole(v.member("channels")) == p.1 && whole(v.member("flags")) == p.2
+fn saved_ports(list: Option<&Value>) -> Vec<(u32, u32, u32)> {
+    fv::elements(list)
+        .iter()
+        .map(|v| (whole(v.member("id")), whole(v.member("channels")), whole(v.member("flags"))))
+        .collect()
+}
+
+fn ports_json(ports: &[(u32, u32, u32)]) -> String {
+    let items: Vec<String> = ports
+        .iter()
+        .map(|(id, channels, flags)| format!(r#"{{"id":{id},"channels":{channels},"flags":{flags}}}"#))
+        .collect();
+    format!("[{}]", items.join(","))
+}
+
+/// Whether `new` audio ports can replace `old` for a node whose `wired` port IDs are connected:
+/// every main port (or port 0 if none is flagged main) and every wired port must stay with the
+/// same ID, channel count, and main role; adding optional ports or dropping unwired non-main
+/// ports is allowed.
+pub(crate) fn compatible_ports(old: &[(u32, u32, u32)], new: &[(u32, u32, u32)], wired: &BTreeSet<u32>) -> bool {
+    let old_has_main = old.iter().any(|p| p.2 & CLAP_AUDIO_PORT_IS_MAIN != 0);
+    let new_has_main = new.iter().any(|q| q.2 & CLAP_AUDIO_PORT_IS_MAIN != 0);
+    let is_main = |idx: usize, flags: u32, has_main: bool| {
+        if has_main { flags & CLAP_AUDIO_PORT_IS_MAIN != 0 } else { idx == 0 }
+    };
+    let matches = |old_idx: usize, p: &(u32, u32, u32)| {
+        let old_main = is_main(old_idx, p.2, old_has_main);
+        new.iter().enumerate().any(|(new_idx, q)| {
+            q.0 == p.0
+                && q.1 == p.1
+                && is_main(new_idx, q.2, new_has_main) == old_main
+                && (p.2 & CLAP_AUDIO_PORT_IS_MAIN == 0 || q.2 & CLAP_AUDIO_PORT_IS_MAIN != 0)
         })
+    };
+    for (i, p) in old.iter().enumerate() {
+        if is_main(i, p.2, old_has_main) && !matches(i, p) {
+            return false;
+        }
+    }
+    for &port_id in wired {
+        let Some((i, p)) = old.iter().enumerate().find(|(_, p)| p.0 == port_id) else {
+            return false;
+        };
+        if !matches(i, p) {
+            return false;
+        }
+    }
+    true
+}
+
+/// Audio port IDs wired to (`inputs`) or from (`outputs`) node `key` in a saved document.
+pub(crate) fn wired_audio_ports_in_doc(doc: &Value, key: &str) -> (BTreeSet<u32>, BTreeSet<u32>) {
+    let (mut inputs, mut outputs) = (BTreeSet::new(), BTreeSet::new());
+    let mut record = |wire: &Value| {
+        if fv::text(wire.member("kind")) != "audio" {
+            return;
+        }
+        if fv::text(wire.member("to")) == key {
+            inputs.insert(whole(wire.member("toPort")));
+        }
+        if fv::text(wire.member("from")) == key {
+            outputs.insert(whole(wire.member("fromPort")));
+        }
+    };
+    for wire in fv::elements(doc.member("wires")) {
+        record(wire);
+    }
+    for scene in fv::elements(doc.member("scenes")) {
+        for wire in fv::elements(scene.member("wires")) {
+            record(wire);
+        }
+        for wire in fv::elements(scene.member("offWires")) {
+            record(wire);
+        }
+    }
+    (inputs, outputs)
 }
 
 fn values(host: &oscairn_engine_core::graph::Host) -> BTreeMap<u32, (String, f64)> {
@@ -625,6 +696,7 @@ fn check_item(item: &LibraryItem, t: &Target, copy: &Path, watch: &Watch) -> Res
             None => BTreeMap::new(),
         };
         let mut with: BTreeMap<usize, String> = BTreeMap::new();
+        let mut engine_notes: BTreeMap<String, (u32, u32)> = BTreeMap::new();
         // RFC 0052: the pickers the new version's layouts still have, whose itemChoices the move keeps.
         let pickers = if t.do_move { super::item_choice::layout_pickers(&t.build, &t.plugin.id) } else { Vec::new() };
         let mut choices_dropped = false;
@@ -651,13 +723,24 @@ fn check_item(item: &LibraryItem, t: &Target, copy: &Path, watch: &Watch) -> Res
                 let fresh = &opened.host;
                 let inputs = fresh.ports(true, |ports| ports.iter().map(|p| (p.id, p.channels, p.flags)).collect::<Vec<_>>());
                 let outputs = fresh.ports(false, |ports| ports.iter().map(|p| (p.id, p.channels, p.flags)).collect::<Vec<_>>());
-                if !shared
-                    && (!same_ports(node.member("inputs"), inputs)
-                        || !same_ports(node.member("outputs"), outputs)
-                        || whole(node.member("noteInputs")) != fresh.note_input_ports()
-                        || whole(node.member("noteOutputs")) != fresh.note_output_ports())
-                {
+                let old_inputs = saved_ports(node.member("inputs"));
+                let old_outputs = saved_ports(node.member("outputs"));
+                let old_note_inputs = whole(node.member("noteInputs"));
+                let old_note_outputs = whole(node.member("noteOutputs"));
+                let new_note_inputs = fresh.note_input_ports();
+                let new_note_outputs = fresh.note_output_ports();
+                if new_note_inputs < old_note_inputs || new_note_outputs < old_note_outputs {
                     return Err(format!("{name}: its audio or note ports are not the same in {}", t.to));
+                }
+                if shared {
+                    engine_notes.insert(key.clone(), (new_note_inputs, new_note_outputs));
+                } else {
+                    let (wired_inputs, wired_outputs) = wired_audio_ports_in_doc(&doc, &key);
+                    if !compatible_ports(&old_inputs, &inputs, &wired_inputs)
+                        || !compatible_ports(&old_outputs, &outputs, &wired_outputs)
+                    {
+                        return Err(format!("{name}: its audio or note ports are not the same in {}", t.to));
+                    }
                 }
                 fresh.load_snapshot(dir.to_string_lossy().as_ref()).map_err(|e| {
                     format!("{name}: its saved state does not open in {} ({})", t.to, e.message)
@@ -718,6 +801,20 @@ fn check_item(item: &LibraryItem, t: &Target, copy: &Path, watch: &Watch) -> Res
                     with.insert((choices as *const Value) as usize, format!("[{}]", kept.join(",")));
                 }
                 if t.do_move {
+                    if !shared {
+                        if let Some(v) = node.member("inputs").filter(|_| old_inputs != inputs) {
+                            with.insert((v as *const Value) as usize, ports_json(&inputs));
+                        }
+                        if let Some(v) = node.member("outputs").filter(|_| old_outputs != outputs) {
+                            with.insert((v as *const Value) as usize, ports_json(&outputs));
+                        }
+                    }
+                    if let Some(v) = node.member("noteInputs").filter(|_| old_note_inputs != new_note_inputs) {
+                        with.insert((v as *const Value) as usize, new_note_inputs.to_string());
+                    }
+                    if let Some(v) = node.member("noteOutputs").filter(|_| old_note_outputs != new_note_outputs) {
+                        with.insert((v as *const Value) as usize, new_note_outputs.to_string());
+                    }
                     let written = dir
                         .parent()
                         .unwrap_or_else(|| Path::new(""))
@@ -740,6 +837,31 @@ fn check_item(item: &LibraryItem, t: &Target, copy: &Path, watch: &Watch) -> Res
                         quote(&t.build.to_string_lossy())
                     ),
                 );
+            }
+        }
+        for node in &using {
+            let key = fv::text(node.member("key"));
+            let engine = fv::text(node.member("engine"));
+            let shared = node.member("sound").is_some_and(|s| !matches!(s, Value::Null));
+            if !shared || engine == key {
+                continue;
+            }
+            let Some(&(new_note_inputs, new_note_outputs)) = engine_notes.get(&engine) else {
+                continue;
+            };
+            let old_note_inputs = whole(node.member("noteInputs"));
+            let old_note_outputs = whole(node.member("noteOutputs"));
+            if new_note_inputs < old_note_inputs || new_note_outputs < old_note_outputs {
+                let name = fv::text(node.member("name"));
+                return Err(format!("{name}: its audio or note ports are not the same in {}", t.to));
+            }
+            if t.do_move {
+                if let Some(v) = node.member("noteInputs").filter(|_| old_note_inputs != new_note_inputs) {
+                    with.insert((v as *const Value) as usize, new_note_inputs.to_string());
+                }
+                if let Some(v) = node.member("noteOutputs").filter(|_| old_note_outputs != new_note_outputs) {
+                    with.insert((v as *const Value) as usize, new_note_outputs.to_string());
+                }
             }
         }
         out.item.status = if !t.claimed {
@@ -846,6 +968,36 @@ pub struct MixedVersions {
 }
 
 impl Session {
+    /// Audio port IDs wired to (`inputs`) or from (`outputs`) `node` in the open Performance.
+    fn wired_audio_ports(&self, node: u32) -> (BTreeSet<u32>, BTreeSet<u32>) {
+        let (mut inputs, mut outputs) = (BTreeSet::new(), BTreeSet::new());
+        for w in &self.wires {
+            if w.kind != super::WireKind::Audio {
+                continue;
+            }
+            if w.to == node {
+                inputs.insert(w.to_port);
+            }
+            if w.from == node {
+                outputs.insert(w.from_port);
+            }
+        }
+        for s in &self.scenes.list {
+            for r in s.off_wires.iter().chain(s.wires.iter().map(|m| &m.wire)) {
+                if r.kind != super::WireKind::Audio {
+                    continue;
+                }
+                if r.to == node {
+                    inputs.insert(r.to_port);
+                }
+                if r.from == node {
+                    outputs.insert(r.from_port);
+                }
+            }
+        }
+        (inputs, outputs)
+    }
+
     /// `Session::sessionStatus`'s mixedVersions (RFC 0043): the versions compared as `older` does, so 1 and 1.0 are one.
     pub(super) fn mixed_versions(&self) -> Vec<MixedVersions> {
         use super::packages_read::{store_folder, stored_identity};
@@ -959,10 +1111,11 @@ impl Session {
             let old_outputs = host.ports(false, |ports| ports.iter().map(|p| (p.id, p.channels, p.flags)).collect::<Vec<_>>());
             let new_inputs = fresh.ports(true, |ports| ports.iter().map(|p| (p.id, p.channels, p.flags)).collect::<Vec<_>>());
             let new_outputs = fresh.ports(false, |ports| ports.iter().map(|p| (p.id, p.channels, p.flags)).collect::<Vec<_>>());
-            if old_inputs != new_inputs
-                || old_outputs != new_outputs
-                || host.note_input_ports() != fresh.note_input_ports()
-                || host.note_output_ports() != fresh.note_output_ports()
+            let (wired_inputs, wired_outputs) = self.wired_audio_ports(node);
+            if !compatible_ports(&old_inputs, &new_inputs, &wired_inputs)
+                || !compatible_ports(&old_outputs, &new_outputs, &wired_outputs)
+                || fresh.note_input_ports() < host.note_input_ports()
+                || fresh.note_output_ports() < host.note_output_ports()
             {
                 return Err(VersionError::Failed(format!("{name}: its audio or note ports are not the same in {to}")));
             }
@@ -1661,6 +1814,54 @@ mod tests {
         let plugin = PluginVersion { format: "clap".into(), id: "org.test.missing".into(), version: "1".into() };
         let err = session.remove_unused_plugins(&[plugin]).err().unwrap_or_default();
         assert!(err.contains("a version job is running; wait for it to finish"), "{err}");
+        Ok(())
+    }
+
+    #[test]
+    fn compatible_ports_allows_dropping_unwired_non_main_and_adding_optional() {
+        let main_only = vec![(0, 2, CLAP_AUDIO_PORT_IS_MAIN)];
+        let with_buses = vec![(0, 2, CLAP_AUDIO_PORT_IS_MAIN), (1, 2, 0), (2, 2, 0)];
+        let none = BTreeSet::new();
+        let wired_main = BTreeSet::from([0]);
+        let wired_bus1 = BTreeSet::from([0, 1]);
+
+        // Dropping unwired Bus 1..2 (draft-4 -> draft-5) succeeds.
+        assert!(compatible_ports(&with_buses, &main_only, &none));
+        assert!(compatible_ports(&with_buses, &main_only, &wired_main));
+        // Dropping wired Bus 1 is refused.
+        assert!(!compatible_ports(&with_buses, &main_only, &wired_bus1));
+        // Adding optional ports (sidechain or aux outputs) succeeds.
+        assert!(compatible_ports(&main_only, &with_buses, &wired_main));
+        assert!(compatible_ports(&[], &[(0, 2, 0)], &none));
+        // Changing main channel count, removing main, or losing IS_MAIN is refused.
+        assert!(!compatible_ports(&[(0, 1, CLAP_AUDIO_PORT_IS_MAIN)], &[(0, 2, CLAP_AUDIO_PORT_IS_MAIN)], &none));
+        assert!(!compatible_ports(&main_only, &[], &none));
+        assert!(!compatible_ports(&main_only, &[(0, 2, 0)], &none));
+        // Without IS_MAIN flag, index 0 is treated as main.
+        assert!(compatible_ports(&[(0, 2, 0), (1, 2, 0)], &[(0, 2, 0)], &none));
+        assert!(!compatible_ports(&[(0, 2, 0), (1, 2, 0)], &[(0, 1, 0)], &none));
+        // Promoting a wired non-main port to IS_MAIN is refused.
+        assert!(!compatible_ports(
+            &[(0, 2, CLAP_AUDIO_PORT_IS_MAIN), (1, 2, 0)],
+            &[(0, 2, CLAP_AUDIO_PORT_IS_MAIN), (1, 2, CLAP_AUDIO_PORT_IS_MAIN)],
+            &wired_bus1,
+        ));
+        // Demoting an implicit main (index 0, no IS_MAIN) by prepending another port or flagging another port IS_MAIN is refused.
+        assert!(!compatible_ports(&[(0, 2, 0)], &[(9, 2, 0), (0, 2, 0)], &none));
+        assert!(!compatible_ports(&[(0, 2, 0)], &[(0, 2, 0), (9, 2, CLAP_AUDIO_PORT_IS_MAIN)], &none));
+        // Explicitly flagging the implicit main port IS_MAIN preserves its main role.
+        assert!(compatible_ports(&[(0, 2, 0)], &[(0, 2, CLAP_AUDIO_PORT_IS_MAIN)], &none));
+    }
+
+    #[test]
+    fn wired_audio_ports_in_doc_collects_wires_and_scenes() -> Result<(), String> {
+        let doc = fv::parse(
+            br#"{"wires":[{"kind":"audio","from":"node-1","to":"output","fromPort":0,"toPort":0},{"kind":"notes","from":"input","to":"node-1","fromPort":0,"toPort":3}],"scenes":[{"wires":[{"kind":"audio","from":"node-1","to":"output","fromPort":2,"toPort":0}],"offWires":[{"kind":"audio","from":"input","to":"node-1","fromPort":0,"toPort":1}]}]}"#,
+        )?;
+        let (ins, outs) = wired_audio_ports_in_doc(&doc, "node-1");
+        assert_eq!(ins, BTreeSet::from([1]));
+        assert_eq!(outs, BTreeSet::from([0, 2]));
+        assert_eq!(ports_json(&[(0, 2, 1)]), r#"[{"id":0,"channels":2,"flags":1}]"#);
         Ok(())
     }
 }

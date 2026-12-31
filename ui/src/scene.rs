@@ -220,7 +220,7 @@ impl Screen {
             let on = s.scope.iter().any(|k| k == kind);
             SettingData { switch: true, ..row(label, if on { "On" } else { "Off" }.into(), 1, on) }
         }));
-        let left = self.aside.untouched.len();
+        let left = self.aside.untouched.len() + self.aside.untouched_parts.len();
         rows.insert(6, row("Parameters left alone", if left == 0 { "None ›".into() } else { format!("{left} ›") }, 3, false)); // Row::Aside, under the kind it narrows
         rows.push(row("Glide time", glide_text(s.glide), 0, false));
         rows.push(row("Curve", CURVES[s.curve].1.into(), 0, false));
@@ -255,12 +255,21 @@ impl Screen {
     fn show(&mut self) {
         if let Some(s) = &self.shows {
             let mut info = self.aside.info(&s.root);
-            if self.scene.as_ref().is_some_and(|s| !s.scope.iter().any(|k| k == "parameters")) {
+            if matches!(s.level, Level::Part(_)) {
+                if self.scene.as_ref().is_some_and(|s| !s.scope.iter().any(|k| k == "mix")) {
+                    info.push(InfoLine { head: true, text: "This scene".into(), ..Default::default() });
+                    info.push(InfoLine { text: "recalls no levels or sends: they are off in its setup".into(), ..Default::default() });
+                }
+            } else if self.scene.as_ref().is_some_and(|s| !s.scope.iter().any(|k| k == "parameters")) {
                 info.push(InfoLine { head: true, text: "This scene".into(), ..Default::default() });
                 info.push(InfoLine { text: "recalls no parameters: they are off in its setup".into(), ..Default::default() });
             }
             let title = self.aside.path(&s.level).pop().unwrap_or("Parameters left alone".into());
-            let noun = if s.level == Level::Plugins { "Plugins" } else { "Parameters" };
+            let noun = match s.level {
+                Level::Plugins => "Plugins",
+                Level::Part(_) => "Mix",
+                Level::Plugin(_) | Level::Group(_, _) => "Parameters",
+            };
             let rows = self.aside_rows().into_iter().map(|r| r.0).collect();
             return self.b.show("Scenes", &title, noun, rows, info);
         }
@@ -417,6 +426,11 @@ impl Screen {
                 // A parameter taken back gets the value it has now in every scene (the engine's rule), so that is said.
                 self.b.say(&if self.aside.switch(&keys) { format!("{name}: left alone by every scene") } else { format!("{name}: recalled again, from its value now in every scene") });
                 let list = self.aside.request();
+                self.edit("scenes.untouched", list);
+            }
+            Act::SwitchParts(keys, name) => {
+                self.b.say(&if self.aside.switch_parts(&keys) { format!("{name}: left alone by every scene") } else { format!("{name}: recalled again, from its value now in every scene") });
+                let list = self.aside.parts_request();
                 self.edit("scenes.untouched", list);
             }
         }

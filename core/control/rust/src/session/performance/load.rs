@@ -11,8 +11,9 @@
 use super::super::assignments::{press_control, valid_physical_control};
 use super::super::{functions_from, pedals_from, DeviceRule, InputKind, Lane, NoteZone, PartInput, Send, Group, Split, SplitKind, DEVICE_MATCHES, DEVICE_RULE_KINDS};
 use super::super::{
-    Assignment, AssignmentKind, AssignmentOverride, ChangeKind, LaneState, Launch, Macro, MacroTarget, MusicalKey, OffMode, Part, PartSource, PartState, Scene,
-    SceneCurve, Session, TargetKind, Wire, WireKind, WireMix, WireOwner, WireRef, GRAPH_INPUT, GRAPH_OUTPUT, SCENE_CURVES, SCENE_KINDS, SCENE_LAUNCHES,
+    Assignment, AssignmentKind, AssignmentOverride, ChangeKind, LaneState, Launch, Macro, MacroTarget, MusicalKey, OffMode, Part, PartSource, PartState,
+    PartUntouchedKind, Scene, SceneCurve, Session, TargetKind, UntouchedPart, Wire, WireKind, WireMix, WireOwner, WireRef, GRAPH_INPUT, GRAPH_OUTPUT,
+    SCENE_CURVES, SCENE_KINDS, SCENE_LAUNCHES,
 };
 use super::super::budget::Sharing;
 use super::super::controls::{parameter_info, part_nodes};
@@ -192,6 +193,7 @@ impl Prepared {
 pub(super) struct Sections {
     pub(super) scenes: Vec<Scene>,
     pub(super) untouched: Vec<(u32, u32)>,
+    pub(super) untouched_parts: Vec<UntouchedPart>,
     pub(super) next_scene: u32,
     pub(super) selected: u32,
     pub(super) mapping_scene: u32,
@@ -1862,6 +1864,7 @@ impl Session {
                 "master",
                 "scenes",
                 "sceneUntouched",
+                "sceneUntouchedParts",
                 "scene",
                 "controls",
                 "assignments",
@@ -3161,6 +3164,22 @@ impl Session {
                 }
                 out.untouched.push(p);
             }
+            if let Some(list) = d.member("sceneUntouchedParts") {
+                for at in array(list, 512)? {
+                    fields(at, &["part", "kind"])?;
+                    let part = integer(field(at, "part")?, u32::MAX)?;
+                    if !part_is(part) {
+                        return Err(bad("unknown untouched part"));
+                    }
+                    let kind = PartUntouchedKind::from_name(text(Some(field(at, "kind")?))?)
+                        .ok_or_else(|| bad("invalid untouched part kind"))?;
+                    let u = UntouchedPart { part, kind };
+                    if out.untouched_parts.contains(&u) {
+                        return Err(bad("duplicate untouched part"));
+                    }
+                    out.untouched_parts.push(u);
+                }
+            }
             for s in array(field(d, "scenes")?, 256)? {
                 fields(
                     s,
@@ -3895,7 +3914,8 @@ impl Session {
         // in place of the last Performance's (the controller input compiles its snapshot again at the new revision).
         let x = std::mem::take(&mut p.sections);
         self.scenes = Default::default(); // no transition or scene waiting
-        (self.scenes.list, self.scenes.untouched, self.scenes.selected) = (x.scenes, x.untouched, x.selected);
+        (self.scenes.list, self.scenes.untouched, self.scenes.untouched_parts, self.scenes.selected) =
+            (x.scenes, x.untouched, x.untouched_parts, x.selected);
         (self.scenes.next, self.scenes.mapping) = (x.next_scene, x.mapping_scene);
         self.controls.opened(x.macros, x.next_macro);
         (self.master_level, self.master_pan) = p.master;

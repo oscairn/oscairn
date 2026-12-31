@@ -281,6 +281,33 @@
       },
       "description": "The plugin parameters scenes never touch; they touch every other automatable one"
     },
+    "sceneUntouchedParts": {
+      "type": "array",
+      "maxItems": 512,
+      "items": {
+        "type": "object",
+        "properties": {
+          "part": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 4294967295
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "level",
+              "sends"
+            ]
+          }
+        },
+        "required": [
+          "part",
+          "kind"
+        ],
+        "additionalProperties": false
+      },
+      "description": "Optional per-part mix controls (level/pan or sends) scenes never touch; omitted when empty"
+    },
     "scene": {
       "type": "integer",
       "minimum": 0,

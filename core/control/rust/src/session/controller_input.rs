@@ -17,7 +17,7 @@
 use super::assignments::{cc_name, flatten, resolve_controls, role_name, Assignment, AssignmentKind, AssignmentSource, ResolvedControl, ScreenPage};
 use super::controls::{drive, Destination, Drive, LiveValues, Macro, MacroTarget, TargetKind};
 use super::parts::{EndpointKind, MidiEndpoint};
-use super::scenes::{Launch, LaneState, Scene, SceneCurve, WireMix, WireRef, ENABLED, MAPPINGS, MIX, MUTES, PARAMETERS};
+use super::scenes::{Launch, LaneState, PartUntouchedKind, Scene, SceneCurve, UntouchedPart, WireMix, WireRef, ENABLED, MAPPINGS, MIX, MUTES, PARAMETERS};
 use super::{Session, WireOwner, MASTER_SLOTS};
 use clap_sys::ext::params::{CLAP_PARAM_IS_READONLY, CLAP_PARAM_IS_STEPPED};
 use oscairn_engine_core::graph::Graph;
@@ -969,6 +969,7 @@ pub(super) struct ControllerInput {
     stereo: bool,                 // and its pan a balance
     scenes: Vec<Scene>,           // for morphs and scene buttons
     live_scenes: BTreeSet<u32>,   // those selecting changes only live gains and parameters in, at once (live_scene)
+    untouched_parts: BTreeSet<UntouchedPart>, // part mix controls scenes leave alone (#317)
     blending: bool,               // a control a blend drives does not morph meanwhile
     ranges: BTreeMap<Key, Range>, // each parameter's, for its plain value
     played: Vec<(Assignment, f64)>,
@@ -1038,6 +1039,7 @@ impl Default for ControllerInput {
             stereo: false,
             scenes: Vec::new(),
             live_scenes: BTreeSet::new(),
+            untouched_parts: BTreeSet::new(),
             blending: false,
             ranges: BTreeMap::new(),
             played: Vec::new(),
@@ -1324,34 +1326,46 @@ impl ControllerInput {
             if !self.values.contains_key(&kind_key(AssignmentKind::PartLevel, 0, 0, p.part)) {
                 continue;
             }
+            let skip_level = self.untouched_parts.contains(&UntouchedPart { part: p.part, kind: PartUntouchedKind::Level });
+            let skip_sends = self.untouched_parts.contains(&UntouchedPart { part: p.part, kind: PartUntouchedKind::Sends });
             let f = if end.is_none() { from.parts.iter().rev().find(|x| x.part == p.part) } else { None };
-            let level = (scope & MIX != 0).then(|| match f {
+            let level = (scope & MIX != 0 && !skip_level).then(|| match f {
                 Some(f) => gain(if f.mute { 0.0 } else { f.level }, if p.mute { 0.0 } else { p.level }),
                 None => p.level,
             });
-            let mute = (scope & MUTES != 0).then(|| f.map_or(p.mute, |f| f.mute && p.mute));
+            let mute = (scope & MUTES != 0).then(|| {
+                if skip_level {
+                    f.map_or(p.mute, |f| if t >= 0.5 { p.mute } else { f.mute })
+                } else {
+                    f.map_or(p.mute, |f| f.mute && p.mute)
+                }
+            });
             if level.is_some() || mute.is_some() {
                 self.set_fader(reach.graph, p.part, level, mute);
             }
             if scope & MIX == 0 {
                 continue;
             }
-            if let Some(&[l, r]) = self.pans.get(&p.part) {
-                let pan = f.map_or(p.pan, |f| mix(f.pan, p.pan));
-                self.write(reach.graph, l, (1.0 - pan).min(1.0));
-                self.write(reach.graph, r, (1.0 + pan).min(1.0));
+            if !skip_level {
+                if let Some(&[l, r]) = self.pans.get(&p.part) {
+                    let pan = f.map_or(p.pan, |f| mix(f.pan, p.pan));
+                    self.write(reach.graph, l, (1.0 - pan).min(1.0));
+                    self.write(reach.graph, r, (1.0 + pan).min(1.0));
+                }
             }
-            for x in &p.sends {
-                if let Some(&slot) = self.sends.get(&(p.part, x.0)) {
-                    let mut v = x.1;
-                    if let Some(f) = f {
-                        for was in &f.sends {
-                            if was.0 == x.0 {
-                                v = gain(was.1, x.1);
+            if !skip_sends {
+                for x in &p.sends {
+                    if let Some(&slot) = self.sends.get(&(p.part, x.0)) {
+                        let mut v = x.1;
+                        if let Some(f) = f {
+                            for was in &f.sends {
+                                if was.0 == x.0 {
+                                    v = gain(was.1, x.1);
+                                }
                             }
                         }
+                        self.write(reach.graph, slot, v);
                     }
-                    self.write(reach.graph, slot, v);
                 }
             }
         }
@@ -2235,13 +2249,17 @@ impl Session {
                 if !has(MIX) {
                     continue;
                 }
-                if (state.level != p.level && !self.live_fader(p.id)) || (state.pan != p.pan && !self.live_pan(p.id)) {
+                if !self.part_untouched(p.id, PartUntouchedKind::Level)
+                    && ((state.level != p.level && !self.live_fader(p.id)) || (state.pan != p.pan && !self.live_pan(p.id)))
+                {
                     return false;
                 }
-                for send in &p.sends {
-                    for was in &state.sends {
-                        if was.0 == send.bus && was.1 != send.level && !self.live_send(p.id, send.bus) {
-                            return false;
+                if !self.part_untouched(p.id, PartUntouchedKind::Sends) {
+                    for send in &p.sends {
+                        for was in &state.sends {
+                            if was.0 == send.bus && was.1 != send.level && !self.live_send(p.id, send.bus) {
+                                return false;
+                            }
                         }
                     }
                 }
@@ -2402,6 +2420,7 @@ impl Session {
         (c.slots, c.pans, c.sends) = (slots, pans, sends);
         (c.master, c.stereo) = (!self.static_master, stereo);
         (c.scenes, c.live_scenes) = (scenes, live_scenes);
+        c.untouched_parts = self.scenes.untouched_parts.iter().copied().collect();
         c.ranges = ranges;
         c.bindings = bindings;
         c.positions.resize(c.groups.len(), 0);

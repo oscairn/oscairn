@@ -40,6 +40,37 @@ pub enum Launch {
     Bar,
 }
 
+/// Which mixer control of a part scenes leave alone (#317).
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug, Hash)]
+pub enum PartUntouchedKind {
+    /// The part's level and pan.
+    Level,
+    /// All sends on the part.
+    Sends,
+}
+impl PartUntouchedKind {
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Level => "level",
+            Self::Sends => "sends",
+        }
+    }
+    pub fn from_name(s: &str) -> Option<Self> {
+        match s {
+            "level" => Some(Self::Level),
+            "sends" => Some(Self::Sends),
+            _ => None,
+        }
+    }
+}
+
+/// A part's mix control that scenes leave alone (#317).
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug, Hash)]
+pub struct UntouchedPart {
+    pub part: u32,
+    pub kind: PartUntouchedKind,
+}
+
 /// A wire as a scene names it (parts.h's WireRef): by its ends, as a part's are rebuilt with new IDs.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct WireRef {
@@ -159,10 +190,11 @@ pub(super) struct Transition {
     applied: Vec<(f64, bool)>,
 }
 
-/// The Session's scenes: the list, the parameters they leave alone, which is selected, and what is under way.
+/// The Session's scenes: the list, the parameters and part mix controls they leave alone, which is selected, and what is under way.
 pub(super) struct Scenes {
     pub(super) list: Vec<Scene>,
     pub(super) untouched: Vec<(u32, u32)>,
+    pub(super) untouched_parts: Vec<UntouchedPart>,
     pub(super) selected: u32,
     pub(super) next: u32,
     pub(super) mapping: u32,
@@ -172,7 +204,17 @@ pub(super) struct Scenes {
 }
 impl Default for Scenes {
     fn default() -> Self {
-        Scenes { list: Vec::new(), untouched: Vec::new(), selected: 0, next: 1, mapping: 0, pending: None, transition: None, applying: false }
+        Scenes {
+            list: Vec::new(),
+            untouched: Vec::new(),
+            untouched_parts: Vec::new(),
+            selected: 0,
+            next: 1,
+            mapping: 0,
+            pending: None,
+            transition: None,
+            applying: false,
+        }
     }
 }
 impl Scenes {
@@ -202,6 +244,7 @@ impl Scenes {
     }
     /// Session::removePart's part for scenes.
     pub(super) fn forget_part(&mut self, part: u32) {
+        self.untouched_parts.retain(|u| u.part != part);
         for scene in &mut self.list {
             scene.parts.retain(|s| s.part != part);
         }
@@ -221,6 +264,12 @@ impl Session {
     }
     pub fn scene_untouched(&self) -> &[(u32, u32)] {
         &self.scenes.untouched
+    }
+    pub fn scene_untouched_parts(&self) -> &[UntouchedPart] {
+        &self.scenes.untouched_parts
+    }
+    pub(super) fn part_untouched(&self, part: u32, kind: PartUntouchedKind) -> bool {
+        self.scenes.untouched_parts.contains(&UntouchedPart { part, kind })
     }
     pub fn selected_scene(&self) -> u32 {
         self.scenes.selected
@@ -367,6 +416,8 @@ impl Session {
                 (s.master_level, s.master_pan) = (scene.master_level, scene.master_pan);
             }
             for state in &scene.parts {
+                let skip_level = s.part_untouched(state.part, PartUntouchedKind::Level);
+                let skip_sends = s.part_untouched(state.part, PartUntouchedKind::Sends);
                 for p in s.parts.iter_mut().filter(|p| p.id == state.part) {
                     if has(MUTES) {
                         (p.mute, p.solo) = (state.mute, state.solo);
@@ -375,11 +426,15 @@ impl Session {
                         p.input.zones.clone_from(zones); // build_parts hands them to the engine as any zones edit does
                     }
                     if has(MIX) {
-                        (p.level, p.pan) = (state.level, state.pan);
-                        for send in &mut p.sends {
-                            for was in &state.sends {
-                                if was.0 == send.bus {
-                                    send.level = was.1;
+                        if !skip_level {
+                            (p.level, p.pan) = (state.level, state.pan);
+                        }
+                        if !skip_sends {
+                            for send in &mut p.sends {
+                                for was in &state.sends {
+                                    if was.0 == send.bus {
+                                        send.level = was.1;
+                                    }
                                 }
                             }
                         }
@@ -528,7 +583,7 @@ impl Session {
             let start = s.shared.frames_processed.load(Relaxed);
             s.scenes.transition = Some(Transition { from: from.clone(), to: scene.clone(), start, frames, applied: Vec::new() });
             s.blend_scenes(&from, scene, 0.0, scene.curve, 0.0, scene.scope)?; // what cannot glide changes now
-            let applied = s.fader_levels();
+            let applied = s.touched_fader_levels();
             if let Some(t) = &mut s.scenes.transition {
                 t.applied = applied;
             }
@@ -555,7 +610,7 @@ impl Session {
         }
         let Some(t) = &self.scenes.transition else { return Ok(()) };
         // A fader moved by hand since the last step: the glide stops where it is.
-        if self.fader_levels() != t.applied {
+        if self.touched_fader_levels() != t.applied {
             self.scenes.transition = None;
             return Ok(());
         }
@@ -568,7 +623,7 @@ impl Session {
                 return Ok(());
             }
             let result = s.blend_scenes(&from, &to, at, to.curve, 0.0, to.scope);
-            let applied = s.fader_levels();
+            let applied = s.touched_fader_levels();
             if let Some(t) = &mut s.scenes.transition {
                 t.applied = applied;
             }
@@ -578,6 +633,10 @@ impl Session {
 
     pub(super) fn fader_levels(&self) -> Vec<(f64, bool)> {
         self.parts.iter().map(|p| (p.level, p.mute)).collect()
+    }
+
+    fn touched_fader_levels(&self) -> Vec<(f64, bool)> {
+        self.parts.iter().filter(|p| !self.part_untouched(p.id, PartUntouchedKind::Level)).map(|p| (p.level, p.mute)).collect()
     }
 
     /// Session::blendScenes: the state at t (0..1) between two scenes, for the kinds in scope. Levels, pans, Mix rows
@@ -603,15 +662,23 @@ impl Session {
         }
         for p in &mut mid.parts {
             let Some(f) = from.parts.iter().find(|x| x.part == p.part) else { continue };
-            p.level = gain(if f.mute { 0.0 } else { f.level }, if p.mute { 0.0 } else { p.level });
-            p.mute = f.mute && p.mute;
+            if self.part_untouched(p.part, PartUntouchedKind::Level) {
+                if !switched {
+                    p.mute = f.mute;
+                }
+            } else {
+                p.level = gain(if f.mute { 0.0 } else { f.level }, if p.mute { 0.0 } else { p.level });
+                p.mute = f.mute && p.mute;
+                p.pan = mix(f.pan, p.pan);
+            }
             if !switched {
                 p.solo = f.solo;
             }
-            p.pan = mix(f.pan, p.pan);
-            for s in &mut p.sends {
-                for was in f.sends.iter().filter(|x| x.0 == s.0) {
-                    s.1 = gain(was.1, s.1);
+            if !self.part_untouched(p.part, PartUntouchedKind::Sends) {
+                for s in &mut p.sends {
+                    for was in f.sends.iter().filter(|x| x.0 == s.0) {
+                        s.1 = gain(was.1, s.1);
+                    }
                 }
             }
             for l in &mut p.lanes {
@@ -740,31 +807,83 @@ impl Session {
     /// Session::setSceneUntouched: set aside, a parameter's values go from every scene; taken back, it gets its current
     /// value in each.
     pub fn set_scene_untouched(&mut self, list: Vec<(u32, u32)>) -> Result<(), String> {
-        for (i, &(node, param)) in list.iter().enumerate() {
-            if !self.graph.contains(node) || !self.has_parameter(node, param) {
-                return Err("unknown parameter".into());
-            }
-            if list.get(..i).is_some_and(|before| before.contains(&(node, param))) {
-                return Err("a parameter listed twice".into());
-            }
-        }
-        self.scenes.untouched = list;
-        let mut now = Vec::new();
-        for &node in self.nodes.keys() {
-            for p in self.parameters(node).unwrap_or_default() {
-                if self.touched(node, p.id, p.flags) {
-                    now.push(((node, p.id), self.parameter(node, p.id).unwrap_or(0.0)));
+        self.set_scene_untouched_all(Some(list), None)
+    }
+
+    /// Set which part mixer controls (level/pan, sends) scenes leave alone (#317).
+    /// Controls taken back get their current value in every scene.
+    pub fn set_scene_untouched_parts(&mut self, list: Vec<UntouchedPart>) -> Result<(), String> {
+        self.set_scene_untouched_all(None, Some(list))
+    }
+
+    /// Atomically update untouched parameters and/or untouched part mix controls.
+    pub fn set_scene_untouched_all(
+        &mut self,
+        params: Option<Vec<(u32, u32)>>,
+        parts: Option<Vec<UntouchedPart>>,
+    ) -> Result<(), String> {
+        if let Some(list) = &params {
+            for (i, &(node, param)) in list.iter().enumerate() {
+                if !self.graph.contains(node) || !self.has_parameter(node, param) {
+                    return Err("unknown parameter".into());
+                }
+                if list.get(..i).is_some_and(|before| before.contains(&(node, param))) {
+                    return Err("a parameter listed twice".into());
                 }
             }
         }
-        let untouched = &self.scenes.untouched;
-        for scene in &mut self.scenes.list {
-            scene.values.retain(|v| !untouched.contains(&v.0));
-            for v in &now {
-                if !scene.values.iter().any(|x| x.0 == v.0) {
-                    scene.values.push(*v);
+        if let Some(list) = &parts {
+            if list.len() > 512 {
+                return Err("at most 512 untouched part controls".into());
+            }
+            for (i, u) in list.iter().enumerate() {
+                if !self.parts.iter().any(|p| p.id == u.part) {
+                    return Err("unknown part".into());
+                }
+                if list.get(..i).is_some_and(|before| before.contains(u)) {
+                    return Err("a part mix control listed twice".into());
                 }
             }
+        }
+        if let Some(list) = params {
+            self.scenes.untouched = list;
+            let mut now = Vec::new();
+            for &node in self.nodes.keys() {
+                for p in self.parameters(node).unwrap_or_default() {
+                    if self.touched(node, p.id, p.flags) {
+                        now.push(((node, p.id), self.parameter(node, p.id).unwrap_or(0.0)));
+                    }
+                }
+            }
+            let untouched = &self.scenes.untouched;
+            for scene in &mut self.scenes.list {
+                scene.values.retain(|v| !untouched.contains(&v.0));
+                for v in &now {
+                    if !scene.values.iter().any(|x| x.0 == v.0) {
+                        scene.values.push(*v);
+                    }
+                }
+            }
+        }
+        if let Some(list) = parts {
+            let taken_back: Vec<UntouchedPart> =
+                self.scenes.untouched_parts.iter().copied().filter(|u| !list.contains(u)).collect();
+            self.scenes.untouched_parts = list;
+            for u in taken_back {
+                if let Some(p) = self.parts.iter().find(|p| p.id == u.part) {
+                    let (level, pan) = (p.level, p.pan);
+                    let sends: Vec<(u32, f64)> = p.sends.iter().map(|s| (s.bus, s.level)).collect();
+                    for scene in &mut self.scenes.list {
+                        for st in scene.parts.iter_mut().filter(|st| st.part == u.part) {
+                            match u.kind {
+                                PartUntouchedKind::Level => (st.level, st.pan) = (level, pan),
+                                PartUntouchedKind::Sends => st.sends.clone_from(&sends),
+                            }
+                        }
+                    }
+                }
+            }
+            self.controller.invalidate();
         }
         self.restage_morphs()
     }
@@ -830,5 +949,189 @@ mod tests {
         s.select_scene(scene).unwrap();
         assert_eq!(at(&mut s, 10.5), other);
         assert_eq!(at(&mut s, 7.5), scene, "a loop round before the bar's end: its end does not come");
+    }
+
+    #[test]
+    fn untouched_part_level_and_sends_are_skipped_on_scene_recall_and_glide() {
+        use super::super::{InputKind, PartInput};
+        let mut s = Session::new(48000.0, 512).unwrap();
+        let mut audio = s.take_audio().unwrap();
+        let bus = s.add_part("Reverb", PartInput { kind: InputKind::Bus, ..PartInput::default() }, None).unwrap();
+        let keys = s.add_part("Keys", PartInput::default(), None).unwrap();
+        let bass = s.add_part("Bass", PartInput::default(), None).unwrap();
+        s.set_send(keys, bus, Some(0.2)).unwrap();
+        s.set_send(bass, bus, Some(0.3)).unwrap();
+        s.set_part_level(keys, 0.4, false).unwrap();
+        s.set_part_pan(keys, -0.5).unwrap();
+        s.set_part_level(bass, 0.5, false).unwrap();
+        s.set_part_pan(bass, 0.25).unwrap();
+        let verse = s.add_scene("Verse").unwrap();
+
+        s.set_part_level(keys, 0.9, false).unwrap();
+        s.set_part_pan(keys, 0.6).unwrap();
+        s.set_send(keys, bus, Some(0.8)).unwrap();
+        s.set_part_level(bass, 0.8, false).unwrap();
+        s.set_part_pan(bass, -0.25).unwrap();
+        s.set_send(bass, bus, Some(0.7)).unwrap();
+        let chorus = s.add_scene("Chorus").unwrap();
+
+        // Off by default: switching scenes recalls both parts' levels, pans and sends.
+        s.select_scene(verse).unwrap();
+        let part = |s: &Session, id: u32| s.parts().iter().find(|p| p.id == id).unwrap().clone();
+        assert!((part(&s, keys).level - 0.4).abs() < 1e-6);
+        assert!((part(&s, keys).pan - -0.5).abs() < 1e-6);
+        assert!((part(&s, keys).sends.first().unwrap().level - 0.2).abs() < 1e-6);
+        assert!((part(&s, bass).level - 0.5).abs() < 1e-6);
+        assert!((part(&s, bass).sends.first().unwrap().level - 0.3).abs() < 1e-6);
+
+        // Leave Keys' level & pan alone; move Keys to 0.77 / pan 0.15, then recall Chorus.
+        s.set_scene_untouched_parts(vec![UntouchedPart { part: keys, kind: PartUntouchedKind::Level }]).unwrap();
+        s.set_part_level(keys, 0.77, false).unwrap();
+        s.set_part_pan(keys, 0.15).unwrap();
+        s.select_scene(chorus).unwrap();
+        assert!((part(&s, keys).level - 0.77).abs() < 1e-6, "Keys level left alone");
+        assert!((part(&s, keys).pan - 0.15).abs() < 1e-6, "Keys pan left alone");
+        assert!((part(&s, keys).sends.first().unwrap().level - 0.8).abs() < 1e-6, "Keys sends still recalled");
+        assert!((part(&s, bass).level - 0.8).abs() < 1e-6, "Bass level still recalled");
+        assert!((part(&s, bass).pan - -0.25).abs() < 1e-6, "Bass pan still recalled");
+        assert!((part(&s, bass).sends.first().unwrap().level - 0.7).abs() < 1e-6, "Bass sends still recalled");
+
+        // Now leave Keys' sends alone too; move send to 0.55 and recall Verse over a glide.
+        s.set_scene_untouched_parts(vec![
+            UntouchedPart { part: keys, kind: PartUntouchedKind::Level },
+            UntouchedPart { part: keys, kind: PartUntouchedKind::Sends },
+        ])
+        .unwrap();
+        s.set_send(keys, bus, Some(0.55)).unwrap();
+        s.set_scene_transition(verse, 200, SceneCurve::Linear, Launch::Now).unwrap();
+        s.select_scene(verse).unwrap();
+        let (mut l, mut r) = ([0f32; 512], [0f32; 512]);
+        for _ in 0..10 {
+            assert!(audio.process(&[l.as_mut_ptr(), r.as_mut_ptr()], 512));
+            s.service().unwrap();
+        }
+        assert!((part(&s, keys).level - 0.77).abs() < 1e-6, "Keys level stays untouched mid-glide");
+        assert!((part(&s, keys).sends.first().unwrap().level - 0.55).abs() < 1e-6, "Keys sends stay untouched mid-glide");
+        assert!(part(&s, bass).level < 0.79 && part(&s, bass).level > 0.5, "Bass glides toward Verse");
+
+        // Finish the glide.
+        for _ in 0..20 {
+            assert!(audio.process(&[l.as_mut_ptr(), r.as_mut_ptr()], 512));
+            s.service().unwrap();
+        }
+        assert!((part(&s, keys).level - 0.77).abs() < 1e-6);
+        assert!((part(&s, keys).pan - 0.15).abs() < 1e-6);
+        assert!((part(&s, keys).sends.first().unwrap().level - 0.55).abs() < 1e-6);
+        assert!((part(&s, bass).level - 0.5).abs() < 1e-6);
+        assert!((part(&s, bass).sends.first().unwrap().level - 0.3).abs() < 1e-6);
+
+        // Taking back updates every scene's stored value to the part's current value.
+        s.set_scene_untouched_parts(vec![]).unwrap();
+        for sc in s.scenes() {
+            let st = sc.parts.iter().find(|st| st.part == keys).unwrap();
+            assert!((st.level - 0.77).abs() < 1e-6, "taken back level in {}", sc.name);
+            assert!((st.pan - 0.15).abs() < 1e-6, "taken back pan in {}", sc.name);
+            assert!((st.sends.first().unwrap().1 - 0.55).abs() < 1e-6, "taken back send in {}", sc.name);
+        }
+
+        // Removing a part drops its untouched entries.
+        s.set_scene_untouched_parts(vec![UntouchedPart { part: keys, kind: PartUntouchedKind::Level }]).unwrap();
+        s.remove_part(keys).unwrap();
+        assert!(s.scene_untouched_parts().is_empty());
+    }
+
+    #[test]
+    fn untouched_parts_hostile_input_undo_rpc_save_load_and_import() {
+        use super::super::{InputKind, PartInput};
+        use crate::json::{self, Value};
+        use crate::rpc::JsonRpc;
+
+        let mut s = Session::new(48000.0, 512).unwrap();
+        let bus = s.add_part("FX", PartInput { kind: InputKind::Bus, ..PartInput::default() }, None).unwrap();
+        let p1 = s.add_part("Lead", PartInput::default(), None).unwrap();
+        s.set_send(p1, bus, Some(0.4)).unwrap();
+        let _sc = s.add_scene("Main").unwrap();
+        s.service().unwrap(); // establish undo baseline
+
+        // Hostile inputs refused at Session and RPC layer.
+        assert_eq!(s.set_scene_untouched_parts(vec![UntouchedPart { part: 999, kind: PartUntouchedKind::Level }]).unwrap_err(), "unknown part");
+        assert_eq!(
+            s.set_scene_untouched_parts(vec![
+                UntouchedPart { part: p1, kind: PartUntouchedKind::Level },
+                UntouchedPart { part: p1, kind: PartUntouchedKind::Level },
+            ])
+            .unwrap_err(),
+            "a part mix control listed twice"
+        );
+        let mut peer = JsonRpc::new();
+        let bad_kind = peer.dispatch(&mut s, br#"{"jsonrpc":"2.0","id":1,"method":"scenes.untouched","params":{"parts":[{"part":2,"kind":"bogus"}]}}"#).unwrap();
+        assert!(bad_kind.contains("\"error\""), "invalid kind refused: {bad_kind}");
+        let bad_part = peer.dispatch(&mut s, br#"{"jsonrpc":"2.0","id":2,"method":"scenes.untouched","params":{"parts":[{"part":999,"kind":"level"}]}}"#).unwrap();
+        assert!(bad_part.contains("\"error\""), "unknown part refused: {bad_part}");
+        let empty = peer.dispatch(&mut s, br#"{"jsonrpc":"2.0","id":3,"method":"scenes.untouched","params":{}}"#).unwrap();
+        assert!(empty.contains("\"error\""), "empty params refused: {empty}");
+
+        // Valid RPC sets untouched parts and appears in graph.get.
+        let req = format!(
+            r#"{{"jsonrpc":"2.0","id":4,"method":"scenes.untouched","params":{{"parts":[{{"part":{p1},"kind":"level"}},{{"part":{p1},"kind":"sends"}}]}}}}"#
+        );
+        let ok = peer.dispatch(&mut s, req.as_bytes()).unwrap();
+        assert!(ok.contains("\"accepted\":true"), "rpc accepted: {ok}");
+        let graph = peer.dispatch(&mut s, br#"{"jsonrpc":"2.0","id":5,"method":"graph.get","params":{}}"#).unwrap();
+        let parsed = json::parse(graph.as_bytes()).unwrap();
+        assert!(matches!(parsed.member("result").unwrap().member("sceneUntouchedParts"), Some(Value::Array(up)) if up.len() == 2));
+
+        // Undo & redo round-trip.
+        s.service().unwrap();
+        assert!(s.undo().unwrap());
+        assert!(s.scene_untouched_parts().is_empty(), "undo clears untouched parts");
+        assert!(s.redo().unwrap());
+        assert_eq!(
+            s.scene_untouched_parts(),
+            &[UntouchedPart { part: p1, kind: PartUntouchedKind::Level }, UntouchedPart { part: p1, kind: PartUntouchedKind::Sends }]
+        );
+
+        // Save & load round-trip on version 14 performance.json.
+        let dir = std::env::temp_dir().join(format!("oscairn-scene-untouched-parts-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let saved_dir = dir.join("saved.perf");
+        s.save_performance(&saved_dir.to_string_lossy()).unwrap();
+        let doc = std::fs::read_to_string(saved_dir.join("performance.json")).unwrap();
+        assert!(doc.contains("\"sceneUntouchedParts\""), "saved document contains sceneUntouchedParts");
+
+        let mut loaded = Session::new(48000.0, 512).unwrap();
+        loaded.load_performance(&saved_dir.to_string_lossy(), false).unwrap();
+        assert_eq!(
+            loaded.scene_untouched_parts(),
+            &[UntouchedPart { part: p1, kind: PartUntouchedKind::Level }, UntouchedPart { part: p1, kind: PartUntouchedKind::Sends }]
+        );
+
+        // Hostile performance.json with unknown part in sceneUntouchedParts is refused.
+        let hostile_dir = dir.join("hostile.perf");
+        std::fs::create_dir_all(&hostile_dir).unwrap();
+        let hostile_doc = doc.replace(&format!(r#"{{"part":{p1},"kind":"level"}}"#), r#"{"part":999,"kind":"level"}"#);
+        std::fs::write(hostile_dir.join("performance.json"), hostile_doc).unwrap();
+        assert!(loaded.load_performance(&hostile_dir.to_string_lossy(), false).is_err(), "hostile unknown part refused on load");
+
+        // performance.import remaps part IDs cleanly when importing into a session that already has parts.
+        let mut target = Session::new(48000.0, 512).unwrap();
+        let existing_a = target.add_part("Existing A", PartInput::default(), None).unwrap();
+        let existing_b = target.add_part("Existing B", PartInput::default(), None).unwrap();
+        assert_ne!(existing_a, existing_b);
+        target.commit().unwrap();
+        let imported = target.import_performance(&saved_dir.to_string_lossy(), &[], &[]).unwrap();
+        assert_eq!(imported.parts.len(), 2);
+        let new_lead = target.parts().iter().find(|p| p.name == "Lead").unwrap().id;
+        assert_ne!(new_lead, p1, "imported Lead got a remapped part ID");
+        assert_eq!(
+            target.scene_untouched_parts(),
+            &[
+                UntouchedPart { part: new_lead, kind: PartUntouchedKind::Level },
+                UntouchedPart { part: new_lead, kind: PartUntouchedKind::Sends },
+            ],
+            "import remaps sceneUntouchedParts to the new part ID"
+        );
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

@@ -191,7 +191,7 @@ Its limits at high rates:
 
 ## Motion Sequencer
 
-`org.oscairn.motion-sequencer` (`oscairn-motion-sequencer.clap`, 0.1.3) has no audio output and no
+`org.oscairn.motion-sequencer` (`oscairn-motion-sequencer.clap`, 0.1.4) has no audio output and no
 sound. One instance is one lane of a motion sequence: 1 to 16 steps, each a value and a curve
 through it, sent on one param-target lane, **Motion** (lane 0, [RFC 0002](../docs/rfcs/0002-param-target.md)),
 which the user maps to a parameter or makes a control's source
@@ -243,7 +243,7 @@ and fades by steps here, not by time.
 
 ## Envelope Follower
 
-`org.oscairn.envelope-follower` (`oscairn-envelope-follower.clap`, 0.1.2) is a stereo effect that passes
+`org.oscairn.envelope-follower` (`oscairn-envelope-follower.clap`, 0.1.3) is a stereo effect that passes
 its sound unchanged and says how loud it is on one param-target lane, **Envelope** (lane 0,
 [RFC 0002](../docs/rfcs/0002-param-target.md)), which the user maps to a parameter or makes a control's
 source ([RFC 0011](../docs/rfcs/0011-performance-ui-and-editors.md#the-control-tree)).

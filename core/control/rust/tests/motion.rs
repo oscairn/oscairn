@@ -159,3 +159,54 @@ fn a_motion_sequence_in_a_performance_moves_its_parameters_step_by_step() -> Res
     }
     Ok(())
 }
+
+/// Regression test for #1029: when the audio thread runs Block 0 immediately after `load_performance` (before the next
+/// `service()` tick), a bipolar Motion Sequencer resting at 0.5 with `AMPLITUDE = 0` emits 0.5 on Block 0 and sleeps.
+/// Settling lane-driven controls must happen before publishing the replacement graph (not via `Session::pending` after
+/// `publish_replacement`), otherwise `service()` clobbers the target back to the control's saved `value = 0.0`.
+#[test]
+fn bipolar_resting_motion_lane_survives_block_zero_before_service() -> Res {
+    let Some([motion, fixture]) = fixtures(["OSCAIRN_TEST_MOTION", "OSCAIRN_TEST_FIXTURE_V1"]) else { return Ok(()) };
+    const POLARITY: u32 = 8;
+    const AMPLITUDE: u32 = 9;
+    let home = Home::new("motion-1029")?;
+    place("", 0);
+    let mut s = two_outputs()?;
+    let (inst, lane) = (s.add("inst", &fixture, "")?, s.add("lane", &motion, "")?);
+    s.connect_notes(GRAPH_INPUT, inst)?;
+    s.connect_notes(GRAPH_INPUT, lane)?;
+    s.connect_route(&Connection { from: (inst, 0, 0), to: (GRAPH_OUTPUT, 0, 0), channels: 1, gain: 1.0, live: [0; 4] })?;
+    s.set_parameter(lane, SWITCH, 1.0)?;
+    s.set_parameter(lane, POLARITY, 1.0)?; // bipolar: rests at 0.5
+    s.set_parameter(lane, AMPLITUDE, 0.0)?; // stays at rest 0.5 even on notes
+    let ctrl = s.add_macro("Motion Lane 1", 0)?;
+    s.set_macro_targets(ctrl, &[MacroTarget { node: inst, param: GAIN, start: 0.0, end: 1.0, relative: false, ..MacroTarget::default() }])?;
+    s.set_macro_source(ctrl, lane, 0)?;
+    s.commit()?;
+    // Saved control value is 0.0 (as in Artificial Colors), different from bipolar rest 0.5.
+    s.set_macro(ctrl, 0.0)?;
+    let folder = home.path("bipolar-rest");
+    s.save_performance(&folder)?;
+
+    let mut loaded = two_outputs()?;
+    loaded.load_performance(&folder, false)?;
+    // Before any audio block runs, the settled target is at the control's saved value (0.0).
+    let loaded_inst = node(&loaded, "inst")?;
+    assert!((loaded.parameter(loaded_inst, GAIN)? - 0.0).abs() <= 1e-6, "settled before Block 0");
+
+    // Simulate the real audio thread running Block 0 BEFORE the next `service()` tick.
+    let [mut l, mut r, mut bl, mut br] = [[0.0_f32; BLOCK]; 4];
+    assert!(loaded.audio.process_with(&[], &[l.as_mut_ptr(), r.as_mut_ptr(), bl.as_mut_ptr(), br.as_mut_ptr()], BLOCK as u32, &[], &[], &[]));
+    // Now the control thread ticks `service()` — this must NOT clobber Block 0's 0.5 back to 0.0.
+    loaded.service()?;
+    let on = [Event::midi_at(0x90, 60, 100, 0, 0)];
+    let mut level = 0.0_f32;
+    for at in 0..8 {
+        loaded.service()?;
+        let events: &[Event] = if at == 0 { &on } else { &[] };
+        assert!(loaded.audio.process_with(&[], &[l.as_mut_ptr(), r.as_mut_ptr(), bl.as_mut_ptr(), br.as_mut_ptr()], BLOCK as u32, events, &[], &[]));
+        level = l[BLOCK - 1];
+    }
+    assert!((f64::from(level) - 0.5).abs() <= 1e-5, "expected bipolar rest 0.5 after Block 0 + service(), got {level}");
+    Ok(())
+}

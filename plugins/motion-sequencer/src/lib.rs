@@ -298,7 +298,7 @@ impl Plugin for Motion {
         id: c"org.oscairn.motion-sequencer",
         name: c"Oscairn Motion Sequencer",
         vendor: c"Oscairn",
-        version: c"0.1.3",
+        version: c"0.1.4",
         description: c"One lane of a motion sequence, for parameters and controls",
         features: &[CLAP_PLUGIN_FEATURE_NOTE_EFFECT, CLAP_PLUGIN_FEATURE_UTILITY],
         ..Descriptor::DEFAULT
@@ -416,7 +416,7 @@ impl Plugin for Motion {
             return Err("bytes past the curves".into());
         }
         self.points = points;
-        self.wait = 0;
+        self.clear();
         Ok(())
     }
 }

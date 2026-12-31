@@ -3852,6 +3852,24 @@ impl Session {
             p.next.fade_routes(&fading, &BTreeSet::new(), RETIRING_SLOT);
         }
         self.performance.fading_nodes = fading;
+        // The lanes' controls (RFC 0011): unify bases and settle arriving lane-driven targets on `p.next` BEFORE
+        // publishing so Block 0's lane events (e.g. a bipolar Motion Sequencer's resting 0.5) are never clobbered
+        // afterwards (#1029). Reused `p.beside` nodes defer their settled parameters until right after `select_sound`.
+        p.next.set_control_targets(super::super::controls::deliver(&p.next, &mut p.sections.macros, p.sections.mapping_scene, &p.sections.scenes, &Default::default()));
+        let mut settled_written = BTreeMap::new();
+        super::super::controls::note_bases_on(&p.next, &mut p.sections.macros, &mut settled_written, &p.parts, p.tempo);
+        let arriving_lanes = p.sections.macros.clone();
+        let beside_nodes: BTreeSet<u32> = p.beside.iter().map(|b| b.now).collect();
+        let (_, deferred_beside) = super::super::controls::settle_lanes_immediate(
+            &p.next,
+            &mut p.sections.macros,
+            &mut settled_written,
+            &mut p.parts,
+            &mut p.tempo,
+            p.sections.mapping_scene,
+            &arriving_lanes,
+            &beside_nodes,
+        );
         let mut observed = BTreeMap::new();
         for &id in p.names.keys() {
             if let Some(n) = p.next.node(id) {
@@ -3862,8 +3880,9 @@ impl Session {
                 });
             }
         }
-        // The lanes' controls (RFC 0011).
-        p.next.set_control_targets(super::super::controls::deliver(&p.next, &mut p.sections.macros, p.sections.mapping_scene, &p.sections.scenes, &Default::default()));
+        for &(id, param, plain) in &deferred_beside {
+            observed.insert((id, param), plain);
+        }
         let claimed_engines: BTreeSet<usize> = p.claimed.contexts.iter().map(|context| Arc::as_ptr(&context.engine) as usize).collect();
         let outgoing_shared: Vec<Arc<SharedSoundContext>> = self
             .outgoing()
@@ -3891,6 +3910,9 @@ impl Session {
                     };
                     if let Err(e) = chosen {
                         eprintln!("oscairn: incoming sounds not selected: {}", e.message);
+                    }
+                    for &(_, param, plain) in deferred_beside.iter().filter(|&&(n, _, _)| n == b.now) {
+                        let _ = b.host.set_parameter(param, plain);
                     }
                     b.fresh.clear();
                 }
@@ -4021,9 +4043,8 @@ impl Session {
         self.performance.opens += 1;
         self.performance.lock = std::mem::take(&mut p.lock);
         self.clear_history(); // undo does not reach back into another Performance
-        self.note_bases();
-        let arriving = self.controls.list.clone();
-        self.settle_lanes(&arriving);
+        self.controls.written = settled_written;
+        self.sync_modulation();
         // The faders lanes move, which have their live gains only now.
         if rebuilt.is_ok() && self.stage_controls() {
             self.graph.commit(false).map_err(|r| r.0.to_owned())?;

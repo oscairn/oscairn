@@ -230,3 +230,17 @@ fn the_readme_lists_every_parameter() {
     }
     assert_eq!(rows.next(), None, "a row for no parameter");
 }
+
+/// Loading state into a reused instance must re-emit its resting value on the next block (#1029).
+#[test]
+fn load_reemits_resting_value_on_reused_instance() {
+    let mut h = Harness::new(&clap_entry, c"org.oscairn.envelope-follower", 48000.0, 512).unwrap();
+    h.process(&mut [vec![0.0; 128], vec![0.0; 128]], &mut [vec![0.0; 128], vec![0.0; 128]], &[]);
+    assert_eq!(lane(&h), [(0, 0.0)], "first block emits resting 0.0");
+    h.process(&mut [vec![0.0; 128], vec![0.0; 128]], &mut [vec![0.0; 128], vec![0.0; 128]], &[]);
+    assert_eq!(lane(&h), [], "steady resting follower sends nothing extra");
+    let state = oscairn_plugin::write_state(1, [(GAIN, 0.0)], &[]);
+    assert!(h.load(&state));
+    h.process(&mut [vec![0.0; 128], vec![0.0; 128]], &mut [vec![0.0; 128], vec![0.0; 128]], &[]);
+    assert_eq!(lane(&h), [(0, 0.0)], "reloaded instance must re-emit resting 0.0 on its next block");
+}

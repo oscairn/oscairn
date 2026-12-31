@@ -2946,7 +2946,7 @@ impl Session {
     }
 
     /// Session::remapPorts (`parts.cpp`): move audio wires on a replaced node to the matching port role.
-    fn remap_ports(&mut self, node: u32, old_inputs: &[u32], old_outputs: &[u32], old_main_in: &[u32], old_main_out: &[u32]) -> Result<(), String> {
+    fn remap_ports(&mut self, node: u32, same_plugin: bool, old_inputs: &[u32], old_outputs: &[u32], old_main_in: &[u32], old_main_out: &[u32]) -> Result<(), String> {
         const UNMAPPED_MAIN_PORT: u32 = 0xFFFF_FFFE;
         const UNMAPPED_PORT: u32 = 0xFFFF_FFFF;
         let Some(hosted) = self.graph.node(node) else { return Ok(()) };
@@ -2960,6 +2960,9 @@ impl Session {
             }
             let others: Vec<u32> = before.iter().copied().filter(|id| !old_main.contains(id)).collect();
             let new_others: Vec<u32> = after.iter().copied().filter(|id| !new_main.contains(id)).collect();
+            if same_plugin && new_others.contains(&port) {
+                return port;
+            }
             others.iter().position(|&id| id == port).and_then(|i| new_others.get(i).copied()).unwrap_or(UNMAPPED_PORT)
         };
         for w in &mut self.wires {
@@ -3050,7 +3053,7 @@ impl Session {
             return Err(ReplaceError::Failed(e));
         }
         let apply = (|| -> Result<(), String> {
-            self.remap_ports(node, &old_inputs, &old_outputs, &old_main_in, &old_main_out)?;
+            self.remap_ports(node, same_plugin, &old_inputs, &old_outputs, &old_main_in, &old_main_out)?;
             self.compile_wires()?;
             self.graph.set_midi_taps(&self.midi_taps()).map_err(|r| r.0.to_owned())?;
             let harmonies = self.harmonies(&self.parts, self.key);

@@ -2441,3 +2441,137 @@ fn auto_play_via_compat_opens_unmigrated_items_with_dropped_unwired_outputs_and_
     let (version, silent, _) = plays(&s);
     assert!(version == "1" && !silent.is_empty(), "wired port drop refuses v2 and falls back to v1 stand-in: {version} {silent}");
 }
+
+struct TempBundled(PathBuf);
+impl TempBundled {
+    fn new(tag: &str, fixtures: &[&str]) -> Self {
+        let dir = std::env::temp_dir().join(format!("oscairn-bundled-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        fn copy_any(src: &Path, dst: &Path) {
+            if src.is_dir() {
+                std::fs::create_dir_all(dst).unwrap();
+                for e in std::fs::read_dir(src).unwrap().flatten() {
+                    copy_any(&e.path(), &dst.join(e.file_name()));
+                }
+            } else {
+                std::fs::copy(src, dst).unwrap();
+            }
+        }
+        for f in fixtures {
+            let src = Path::new(f);
+            copy_any(src, &dir.join(src.file_name().unwrap()));
+        }
+        Self(dir)
+    }
+}
+impl Drop for TempBundled {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+fn save_pair_at(s: &mut Session, name: &str, version: &str) -> (String, String) {
+    let build = stored_build(version);
+    let mut t = Session::new(48_000.0, 128).unwrap();
+    let node = t.add("synth", build.to_str().unwrap(), SYNTH).unwrap();
+    let part = t.add_part(name, PartInput::default(), None).unwrap();
+    t.insert_into_part(part, 0, node, ChainPlace::default()).unwrap();
+    t.commit().unwrap();
+    t.set_parameter(node, 7, 0.8).unwrap();
+    t.service().unwrap();
+    let sound = t.save_part_as_sound(part, &format!("{name} Sound"), true).unwrap().id;
+    let performance = t.save_performance_to_library(name, true).unwrap();
+    drop(t);
+    s.library_rescan().unwrap();
+    (performance, sound)
+}
+
+#[test]
+fn bundled_auto_play_covers_sounds_import_prepare_port_changes_and_prefers_newest() {
+    let Some([_, _, sign, worker]) = real() else { return };
+    let (Some(v015), Some(v016), Some(v020)) = (fixture_at("0.1.5"), fixture_at("0.1.6"), fixture_at("0.2.0")) else {
+        eprintln!("kick-clap-fixture-at-0.1.5/0.1.6/0.2.0 not beside the v1 fixture: skipped");
+        return;
+    };
+    let home = TempHome::new("bundled-full");
+    make_key(&home.path.join("author.key")).unwrap();
+    let mut s = Session::new(48_000.0, 128).unwrap();
+    s.set_version_worker(worker);
+
+    // Save a Performance and Sound at 0.1.5 with 8 extra unwired outputs (like basic-synth 0.3.4 -> 0.4.0, #1024).
+    install_synth(&mut s, &home, [&sign, &v015], "author.key", "0.1.5", false, false);
+    let (lead, sound) = {
+        let _ports = ExtraPortsGuard::set(None, Some("8"), None, None);
+        save_pair_at(&mut s, "BundledFull", "0.1.5")
+    };
+    open_nothing(&mut s);
+    s.remove_plugin("clap", SYNTH, "0.1.5", "").unwrap();
+
+    // Bundled 0.1.6 (Main output only) auto-plays Performance, prepare_performance, Sound, and import_performance.
+    let bundled_016 = TempBundled::new("full-016", &[&v016]);
+    s.set_bundled_plugins(vec![bundled_016.0.clone()]);
+    let lead_path = item_path(&mut s, &lead);
+
+    assert!(s.prepare_performance(lead_path.to_str().unwrap()).unwrap(), "prepare_performance succeeds via bundled 0.1.6");
+    s.load_performance(lead_path.to_str().unwrap(), false).unwrap();
+    let (version, silent, gain) = plays(&s);
+    assert!(version == "0.1.6" && silent.is_empty() && (gain - 0.8).abs() < 1e-9, "prepared load via bundled 0.1.6: {version} {silent} {gain}");
+
+    open_nothing(&mut s);
+    let part = s.add_part("Part", PartInput::default(), None).unwrap();
+    s.commit().unwrap();
+    s.load_sound(part, &sound).unwrap();
+    assert!(plays(&s).0 == "0.1.6" && plays(&s).1.is_empty(), "load_sound via bundled 0.1.6: {:?}", plays(&s));
+
+    open_nothing(&mut s);
+    s.import_performance(lead_path.to_str().unwrap(), &[], &[]).unwrap();
+    assert!(plays(&s).0 == "0.1.6" && plays(&s).1.is_empty(), "import_performance via bundled 0.1.6: {:?}", plays(&s));
+
+    // When both an installed package (0.2.0) and a bundled plugin (0.1.6) qualify, pick the newest (0.2.0).
+    open_nothing(&mut s);
+    install_synth(&mut s, &home, [&sign, &v020], "author.key", "0.2.0", false, false);
+    s.load_performance(lead_path.to_str().unwrap(), true).unwrap();
+    let (version, silent, _) = plays(&s);
+    assert!(version == "0.2.0" && silent.is_empty(), "installed 0.2.0 beats bundled 0.1.6: {version} {silent}");
+
+    // Conversely, when bundled (0.2.0) is newer than installed (0.1.6), pick bundled (0.2.0).
+    open_nothing(&mut s);
+    s.remove_plugin("clap", SYNTH, "0.2.0", "").unwrap();
+    install_synth(&mut s, &home, [&sign, &v016], "author.key", "0.1.6", false, false);
+    let bundled_020 = TempBundled::new("full-020", &[&v020]);
+    s.set_bundled_plugins(vec![bundled_020.0.clone()]);
+    s.load_performance(lead_path.to_str().unwrap(), true).unwrap();
+    let (version, silent, _) = plays(&s);
+    assert!(version == "0.2.0" && silent.is_empty(), "bundled 0.2.0 beats installed 0.1.6: {version} {silent}");
+}
+
+#[test]
+fn older_or_different_major_bundled_version_is_refused_and_reported_missing() {
+    let Some([_, _, sign, worker]) = real() else { return };
+    let cases = [("older", "0.1.6", "0.1.5"), ("major", "1.0.0", "2.0.0")];
+    for (tag, saved_ver, bundled_ver) in cases {
+        let Some((from, to)) = fixture_at(saved_ver).zip(fixture_at(bundled_ver)) else {
+            eprintln!("kick-clap-fixture-at-{saved_ver}/{bundled_ver} not beside the v1 fixture: skipped");
+            return;
+        };
+        let home = TempHome::new(&format!("bundled-refuse-{tag}"));
+        make_key(&home.path.join("author.key")).unwrap();
+        let mut s = Session::new(48_000.0, 128).unwrap();
+        s.set_version_worker(worker.clone());
+        install_synth(&mut s, &home, [&sign, &from], "author.key", saved_ver, false, false);
+        let lead = save_synth_at(&mut s, &format!("Refuse-{tag}"), saved_ver);
+        open_nothing(&mut s);
+        s.remove_plugin("clap", SYNTH, saved_ver, "").unwrap();
+
+        let bundled = TempBundled::new(&format!("refuse-{tag}"), &[&to]);
+        s.set_bundled_plugins(vec![bundled.0.clone()]);
+        let path = item_path(&mut s, &lead);
+
+        s.load_performance(path.to_str().unwrap(), true).unwrap();
+        let (version, silent, _) = plays(&s);
+        assert!(version == saved_ver && !silent.is_empty(), "{tag}: bundled {bundled_ver} must not play {saved_ver}: {version} {silent}");
+        assert!(!no_plugin_missing(&mut s, &path), "{tag}: missing_in must report incompatible bundled {bundled_ver} as missing");
+        assert!(missing(&mut s, &lead), "{tag}: library_query must mark incompatible bundled {bundled_ver} as missing");
+    }
+}

@@ -91,13 +91,11 @@ impl Session {
         Ok(out.into_values().map(counted).collect())
     }
 
-    /// Why no build of a saved node's plugin would be tried; None: there is one, or another version plays it (#988).
+    /// Why no build of a saved node's plugin would be tried; None: there is one, or another version plays it (#988, #1026).
     fn no_build(&self, format: &str, id: &str, version: &str, hint: &str, directory: &str) -> Option<String> {
         let saved = self.saved_build(hint).filter(|p| p.exists());
-        let here = saved.is_some()
-            || Session::stored_plugin(format, id, version).is_some()
-            || self.bundled_plugin(format, id).is_some()
-            || self.played_by_another(&(format.to_owned(), id.to_owned(), version.to_owned()), hint, Path::new(directory));
+        let key = (format.to_owned(), id.to_owned(), version.to_owned());
+        let here = self.version_here(&key, hint) || self.played_by_another(&key, hint, Path::new(directory));
         (!here).then(|| self.not_installed(hint, saved.as_deref()))
     }
 }

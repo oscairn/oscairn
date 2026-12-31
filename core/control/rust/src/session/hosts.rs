@@ -151,8 +151,9 @@ thread_local! {
     pub(in crate::session) static BINARIES_LOADED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
-/// Finds a bundled plugin binary matching `format` and `id` under `roots` (`bundledPlugin` in `performance.cpp`).
-pub(in crate::session) fn bundled_plugin_in(roots: &[PathBuf], format: &str, id: &str) -> Option<PathBuf> {
+/// Finds a bundled plugin binary matching `format` and `id` under `roots`, returning `(path, version, name)` from its
+/// mtime-cached CLAP descriptor (`plugin_descriptors`).
+pub(in crate::session) fn bundled_plugin_descriptor_in(roots: &[PathBuf], format: &str, id: &str) -> Option<(PathBuf, String, String)> {
     #[cfg(test)]
     BUNDLED_READS.with(|n| n.set(n.get() + 1));
     if roots.is_empty() || format != "clap" || id.is_empty() {
@@ -162,7 +163,19 @@ pub(in crate::session) fn bundled_plugin_in(roots: &[PathBuf], format: &str, id:
     if valid.is_empty() {
         return None;
     }
-    oscairn_clap_host::discovery::find_binaries(&valid, ".clap").into_iter().find(|binary| plugin_descriptors(binary).iter().any(|(d, _, _)| d == id))
+    oscairn_clap_host::discovery::find_binaries(&valid, ".clap")
+        .into_iter()
+        .find_map(|binary| plugin_descriptors(&binary).into_iter().find(|(d, _, _)| d == id).map(|(_, version, name)| (binary, version, name)))
+}
+
+/// Finds a bundled plugin binary matching `format` and `id` under `roots` (`bundledPlugin` in `performance.cpp`).
+pub(in crate::session) fn bundled_plugin_in(roots: &[PathBuf], format: &str, id: &str) -> Option<PathBuf> {
+    bundled_plugin_descriptor_in(roots, format, id).map(|(path, _, _)| path)
+}
+
+/// Finds a bundled plugin binary matching `format`, `id`, and exact `version` under `roots` (#1026).
+pub(in crate::session) fn bundled_plugin_version_in(roots: &[PathBuf], format: &str, id: &str, version: &str) -> Option<PathBuf> {
+    bundled_plugin_descriptor_in(roots, format, id).filter(|(_, v, _)| v == version).map(|(path, _, _)| path)
 }
 
 /// The `(id, version, name)` descriptors of the plugins in `binary`, loaded only when the binary is new or written since.

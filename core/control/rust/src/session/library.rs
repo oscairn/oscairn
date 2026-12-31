@@ -299,6 +299,7 @@ impl Session {
         let types: Vec<String> =
             result.items.iter().map(|i| item_types::item_type(&lib.types, &i.kind).map_or_else(|| i.kind.clone(), |t| t.id.clone())).collect();
         let mut builds: BTreeMap<(String, String, String), bool> = BTreeMap::new(); // each plugin looked for once a query
+        let mut bundled_versions: BTreeMap<(String, String), Option<String>> = BTreeMap::new();
         let (chosen, mut played) = (Session::chosen_versions(), Played::new()); // and what plays in place of one not here (#893)
         let mut items = Vec::with_capacity(result.items.len());
         for (item, type_id) in result.items.into_iter().zip(types) {
@@ -307,10 +308,16 @@ impl Session {
                 let bundled = &self.hosts.bundled_plugins;
                 let absent = missing_plugins(&saved.doc, &mut |format, id, version| {
                     *builds.entry((format.to_owned(), id.to_owned(), version.to_owned())).or_insert_with(|| {
-                        Session::stored_plugin(format, id, version).is_some() || super::hosts::bundled_plugin_in(bundled, format, id).is_some()
+                        if Session::stored_plugin(format, id, version).is_some() {
+                            return true;
+                        }
+                        let bundled_ver = bundled_versions
+                            .entry((format.to_owned(), id.to_owned()))
+                            .or_insert_with(|| super::hosts::bundled_plugin_descriptor_in(bundled, format, id).map(|(_, v, _)| v).filter(|v| !v.is_empty()));
+                        bundled_ver.as_deref() == Some(version)
                     })
                 });
-                missing = !absent.is_empty() && !self.plays_whole(&item.path, &absent, &chosen, &mut played);
+                missing = !absent.is_empty() && !self.plays_whole(&item.path, &absent, &chosen, &bundled_versions, &mut played);
                 // What does not fit this device is shown before it is opened (RFC 0025 step 5).
                 unfit = self.unfit_item(&saved, &mut played);
             }

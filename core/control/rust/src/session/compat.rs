@@ -232,14 +232,10 @@ impl Session {
         })
     }
 
-    /// The bundled plugin's version, name and path for `(format, id)`, if a bundled CLAP build for it is present (#996).
+    /// The bundled plugin's version, name and path for `(format, id)`, if a bundled CLAP build for it is present (#996, #1026).
     fn bundled_info(&self, format: &str, id: &str) -> Option<(String, String, PathBuf)> {
-        if format != "clap" || self.hosts.bundled_plugins.is_empty() {
-            return None;
-        }
-        let path = self.bundled_plugin(format, id)?;
-        let (_, version, name) = super::hosts::plugin_descriptors(&path).into_iter().find(|(d, v, _)| d == id && !v.is_empty())?;
-        Some((version, name, path))
+        let (path, version, name) = super::hosts::bundled_plugin_descriptor_in(&self.hosts.bundled_plugins, format, id)?;
+        (!version.is_empty()).then_some((version, name, path))
     }
 
     /// Whether `path` lives inside one of the bundled plugin directories.
@@ -247,25 +243,26 @@ impl Session {
         self.hosts.bundled_plugins.iter().filter_map(|r| std::fs::canonicalize(r).ok()).any(|r| path.starts_with(&r))
     }
 
-    /// The newest installed (or bundled, when `check_bundled`) version that plays a sound saved with `plugin` on its own
-    /// (#988, #996): first preferring versions with no `soundChanges` (claimed same-sound, same-line unchanged, or
-    /// same-line bundled), and falling back to the newest same-line version whose `opensStateFrom` allows
+    /// The newest installed (or bundled, when `bundled` is provided) version that plays a sound saved with `plugin` on its
+    /// own (#988, #996, #1026): first preferring versions with no `soundChanges` (claimed same-sound, same-line unchanged,
+    /// or same-line bundled), and falling back to the newest same-line version whose `opensStateFrom` allows
     /// `plugin.version` even if it carries a cumulative `soundChanges` note.
-    fn newest_automatic(&self, plugin: &PluginVersion, check_bundled: bool) -> Option<String> {
+    fn newest_automatic_with(&self, plugin: &PluginVersion, bundled: Option<String>) -> Option<String> {
         let installed = newer_installed(plugin);
         let claimed = self.newest_claimed(plugin, true).map(|(v, _)| v);
         let unchanged = installed.iter().find(|v| same_line(plugin, v, true)).cloned();
-        let bundled = check_bundled
-            .then(|| self.bundled_info(&plugin.format, &plugin.id))
-            .flatten()
-            .map(|(v, _, _)| v)
-            .filter(|v| older(&plugin.version, v) && in_line(&plugin.version, v));
+        let bundled = bundled.filter(|v| older(&plugin.version, v) && in_line(&plugin.version, v));
         let best_unchanged = [claimed, unchanged, bundled].into_iter().flatten().reduce(|a, b| if older(&a, &b) { b } else { a });
         best_unchanged.or_else(|| installed.into_iter().find(|v| same_line(plugin, v, false)))
     }
 
+    fn newest_automatic(&self, plugin: &PluginVersion, check_bundled: bool) -> Option<String> {
+        let bundled = check_bundled.then(|| self.bundled_info(&plugin.format, &plugin.id)).flatten().map(|(v, _, _)| v);
+        self.newest_automatic_with(plugin, bundled)
+    }
+
     /// Whether this version of the plugin is installed: in the store, among the bundled plugins, or where it was saved from.
-    fn version_here(&self, (format, id, version): &PluginKey, hint: &str) -> bool {
+    pub(super) fn version_here(&self, (format, id, version): &PluginKey, hint: &str) -> bool {
         if Session::stored_plugin(format, id, version).is_some() {
             return true;
         }
@@ -277,16 +274,13 @@ impl Session {
             }
             return super::hosts::plugin_descriptors(&at).iter().any(|(d, v, _)| d == id && v == version);
         }
-        if format != "clap" || self.hosts.bundled_plugins.is_empty() {
-            return false;
-        }
-        self.bundled_plugin(format, id)
-            .is_some_and(|b| super::hosts::plugin_descriptors(&b).iter().any(|(d, v, _)| d == id && v == version))
+        super::hosts::bundled_plugin_version_in(&self.hosts.bundled_plugins, format, id, version).is_some()
     }
 
     /// The other version that plays a sound saved with `key`: the one the user chose for its library, else, when the saved one
-    /// is not here, the newest installed (or bundled, when `check_bundled`) that opens its state.
-    fn version_played(&self, key: &PluginKey, hint: &str, library: &str, chosen: &[Override], check_bundled: bool) -> Option<String> {
+    /// is not here, the newest installed (or bundled) that opens its state.
+    /// When `preloaded_bundled` is `Some(v)`, uses that already-inspected bundled version instead of scanning `bundled_plugins`.
+    fn version_played_inner(&self, key: &PluginKey, hint: &str, library: &str, chosen: &[Override], preloaded_bundled: Option<Option<String>>) -> Option<String> {
         let plugin = PluginVersion { format: key.0.clone(), id: key.1.clone(), version: key.2.clone() };
         let for_library = chosen.iter().find(|o| o.library == library && o.plugin == *key).map(|o| &o.to);
         if let Some(to) = for_library {
@@ -306,23 +300,31 @@ impl Session {
             if bundled_ver.as_deref() == Some(key.2.as_str()) {
                 return None;
             }
-            let store = self.newest_automatic(&plugin, false);
-            let bundled = bundled_ver.filter(|v| older(&key.2, v) && in_line(&key.2, v));
-            return [store, bundled].into_iter().flatten().reduce(|a, b| if older(&a, &b) { b } else { a });
+            return self.newest_automatic_with(&plugin, bundled_ver);
         }
-        let to = self.newest_automatic(&plugin, check_bundled)?;
-        (!self.version_here(key, hint)).then_some(to)
+        let bundled_ver = match preloaded_bundled {
+            Some(v) => v,
+            None => self.bundled_info(&key.0, &key.1).map(|(v, _, _)| v),
+        };
+        if bundled_ver.as_deref() == Some(key.2.as_str()) {
+            return None;
+        }
+        self.newest_automatic_with(&plugin, bundled_ver)
+    }
+
+    fn version_played(&self, key: &PluginKey, hint: &str, library: &str, chosen: &[Override]) -> Option<String> {
+        self.version_played_inner(key, hint, library, chosen, None)
     }
 
     /// Whether another installed version plays a node saved with `key` in the folder `root` (`version_played`).
     pub(super) fn played_by_another(&self, key: &PluginKey, hint: &str, root: &Path) -> bool {
         let library = library_of(root);
         let chosen = if library.is_empty() { Vec::new() } else { overrides() };
-        self.version_played(key, hint, &library, &chosen, true).is_some()
+        self.version_played(key, hint, &library, &chosen).is_some()
     }
 
-    fn version_played_once(&self, key: &PluginKey, hint: &str, library: &str, chosen: &[Override], check_bundled: bool, known: &mut Played) -> Option<String> {
-        known.entry((library.to_owned(), key.clone(), hint.to_owned())).or_insert_with(|| self.version_played(key, hint, library, chosen, check_bundled)).clone()
+    fn version_played_once(&self, key: &PluginKey, hint: &str, library: &str, chosen: &[Override], preloaded_bundled: Option<Option<String>>, known: &mut Played) -> Option<String> {
+        known.entry((library.to_owned(), key.clone(), hint.to_owned())).or_insert_with(|| self.version_played_inner(key, hint, library, chosen, preloaded_bundled)).clone()
     }
 
     /// `doc`, the Performance or Sound in the folder `root`, with each plugin that another version plays (`version_played`)
@@ -336,7 +338,7 @@ impl Session {
         let mut with = Vec::new();
         for plugin in plugins_in(doc) {
             with.push(plugin.and_then(|(key, hint)| {
-                let to = self.version_played_once(&key, &hint, &library, &chosen, true, known)?;
+                let to = self.version_played_once(&key, &hint, &library, &chosen, None, known)?;
                 let build = Session::stored_plugin(&key.0, &key.1, &to)
                     .or_else(|| self.saved_build(&hint).filter(|at| self.in_bundled_dir(at) && super::hosts::plugin_descriptors(at).iter().any(|(d, v, _)| d == &key.1 && v == &to)))
                     .or_else(|| self.bundled_info(&key.0, &key.1).filter(|(v, _, _)| *v == to).map(|(_, _, p)| p))?;
@@ -357,12 +359,19 @@ impl Session {
                 let Some((_, plugin)) = members.iter_mut().find(|(k, _)| k == "plugin") else { continue };
                 let saved = plugin.clone();
                 if let Value::Object(p) = plugin {
-                    for (k, v) in p {
+                    let mut had_hint = false;
+                    for (k, v) in p.iter_mut() {
                         match k.as_str() {
                             "version" => *v = Value::String(to.clone()),
-                            "pathHint" => *v = Value::String(build.to_string_lossy().into_owned()),
+                            "pathHint" => {
+                                *v = Value::String(build.to_string_lossy().into_owned());
+                                had_hint = true;
+                            }
                             _ => {}
                         }
+                    }
+                    if !had_hint {
+                        p.push(("pathHint".into(), Value::String(build.to_string_lossy().into_owned())));
                     }
                 }
                 members.push(("pinned".into(), saved));
@@ -371,11 +380,21 @@ impl Session {
         Ok(Some(doc))
     }
 
-    /// Whether a plugin of the document has no build to play it, at its version or another (`library.query`'s `missing`).
-    /// `plugins` has already been checked against `bundled_plugin_in` by `library_query`, so skip re-scanning bundled dirs.
-    pub(super) fn plays_whole(&self, root: &str, plugins: &BTreeSet<PluginKey>, chosen: &[Override], known: &mut Played) -> bool {
+    /// Whether every absent plugin of the document has another installed or bundled version that plays it (`library.query`'s `missing`).
+    /// Reuses `bundled_versions` already looked up by `library_query` so bundled folders are scanned at most once per plugin ID.
+    pub(super) fn plays_whole(
+        &self,
+        root: &str,
+        plugins: &BTreeSet<PluginKey>,
+        chosen: &[Override],
+        bundled_versions: &BTreeMap<(String, String), Option<String>>,
+        known: &mut Played,
+    ) -> bool {
         let library = library_of(Path::new(root));
-        plugins.iter().all(|p| self.version_played_once(p, "", &library, chosen, false, known).is_some())
+        plugins.iter().all(|p| {
+            let bundled = bundled_versions.get(&(p.0.clone(), p.1.clone())).cloned().flatten();
+            self.version_played_once(p, "", &library, chosen, Some(bundled), known).is_some()
+        })
     }
 
     pub(super) fn chosen_versions() -> Vec<Override> {
@@ -387,7 +406,7 @@ impl Session {
     pub(super) fn played_versions(&self, pins: BTreeSet<PluginKey>, library: &str, chosen: &[Override], known: &mut BTreeMap<(PluginKey, String), Option<String>>) -> BTreeSet<PluginKey> {
         let mut out = BTreeSet::new();
         for key in pins {
-            let to = known.entry((key.clone(), library.to_owned())).or_insert_with(|| self.version_played(&key, "", library, chosen, true)).clone();
+            let to = known.entry((key.clone(), library.to_owned())).or_insert_with(|| self.version_played(&key, "", library, chosen)).clone();
             let by_choice = chosen.iter().any(|o| o.library == library && o.plugin == key && Some(&o.to) == to.as_ref());
             if let Some(to) = to {
                 out.insert((key.0.clone(), key.1.clone(), to));

@@ -6,6 +6,8 @@ import importlib.util
 import json
 from pathlib import Path
 import re
+import subprocess
+import sys
 import tempfile
 
 here = Path(__file__).resolve().parent
@@ -123,6 +125,103 @@ with tempfile.TemporaryDirectory() as folder:
             raise AssertionError(f"{lacking['name']} passed without a license text")
 for file in crates.SUPPLIED.values():
     assert (crates.ROOT / "tools/crate-licenses" / file).is_file(), file
+
+# Every license file oscairn.mk names exists in the tree, so legal-info does not fail on a moved vendored crate.
+oscairn_mk = (here.parent / "buildroot/package/oscairn/oscairn.mk").read_text().replace("\\\n", " ")
+declared_files = [
+    path
+    for line in re.findall(r"^OSCAIRN_LICENSE_FILES \+?= (.+)$", oscairn_mk, re.M)
+    for path in line.split()
+]
+assert declared_files, "oscairn.mk: OSCAIRN_LICENSE_FILES not found"
+for rel in declared_files:
+    assert (here.parent.parent / rel).is_file(), f"oscairn.mk: missing license file {rel}"
+
+# End-to-end CLI check: device-licenses.py produces index.json with every manifest package, Rust stdlib, and written offer.
+with tempfile.TemporaryDirectory() as root:
+    legal = legal_info(root)
+    rust = Path(root) / "COPYRIGHT-library.html"
+    rust.write_text("<p>Rust standard library copyright</p>", encoding="utf-8")
+    out = Path(root) / "device-licenses"
+    proc = subprocess.run(
+        [sys.executable, str(here / "device-licenses.py"), str(legal), str(out), "--rust-notices", str(rust), "1.95.0"],
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+    assert "6 components" in proc.stdout, proc.stdout
+    cli_index = json.loads((out / "index.json").read_text("utf-8"))
+    assert {c["name"] for c in cli_index["components"]} == {"busybox", "xfont", "Rust standard library", *OWN}
+    assert device.release() in cli_index["offer"] and "three years" in cli_index["offer"]
+
+# End-to-end CLI check: a known-vulnerable package fixture (libcurl 7.80.0, as Buildroot's cve-check writes it)
+# is caught and reported by cve-report.py, worst severity first, while resolved/not_affected entries are excluded.
+with tempfile.TemporaryDirectory() as root:
+    fixture_sbom = {
+        "bomFormat": "CycloneDX",
+        "specVersion": "1.6",
+        "components": [
+            {"bom-ref": "libcurl", "name": "libcurl", "version": "7.80.0", "cpe": "cpe:2.3:a:haxx:libcurl:7.80.0:*:*:*:*:*:*:*"},
+            {"bom-ref": "busybox", "name": "busybox", "version": "1.38.0"},
+            {"bom-ref": "host-m4", "name": "m4", "version": "1.4.19"},
+        ],
+        "vulnerabilities": [
+            {
+                "id": "CVE-2022-27774",
+                "analysis": {"state": "exploitable"},
+                "affects": [{"ref": "libcurl"}],
+                "ratings": [{"severity": "high", "method": "CVSSv31"}],
+            },
+            {
+                "id": "CVE-2022-22576",
+                "analysis": {"state": "exploitable"},
+                "affects": [{"ref": "libcurl"}],
+                "ratings": [{"severity": "medium"}, {"severity": "critical"}],
+            },
+            {
+                "id": "CVE-2022-99999",
+                "analysis": {"state": "exploitable"},
+                "affects": [{"ref": "libcurl"}],
+                "ratings": [],
+            },
+            {
+                "id": "CVE-2022-00001",
+                "analysis": {"state": "not_affected"},
+                "affects": [{"ref": "libcurl"}],
+                "ratings": [{"severity": "critical"}],
+            },
+            {
+                "id": "CVE-2022-00002",
+                "analysis": {"state": "resolved_with_pedigree"},
+                "affects": [{"ref": "busybox"}],
+                "ratings": [{"severity": "high"}],
+            },
+            {
+                "id": "CVE-2022-55555",
+                "analysis": {"state": "exploitable"},
+                "affects": [{"ref": "host-m4"}],
+                "ratings": [{"severity": "low"}],
+            },
+        ],
+    }
+    cdx_path = Path(root) / "oscairn_qemu_aarch64_defconfig.cdx.json"
+    cdx_path.write_text(json.dumps(fixture_sbom), encoding="utf-8")
+    proc = subprocess.run(
+        [sys.executable, str(here / "cve-report.py"), str(cdx_path)],
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+    report = proc.stdout
+    assert "# Known vulnerabilities: oscairn_qemu_aarch64_defconfig" in report, report
+    assert "## On the device: 3" in report, report
+    assert "## Only in the build's tools: 1" in report, report
+    assert "| critical | libcurl | 7.80.0 | [CVE-2022-22576](https://nvd.nist.gov/vuln/detail/CVE-2022-22576) |" in report, report
+    assert "| high | libcurl | 7.80.0 | [CVE-2022-27774](https://nvd.nist.gov/vuln/detail/CVE-2022-27774) |" in report, report
+    assert "| unrated | libcurl | 7.80.0 | [CVE-2022-99999](https://nvd.nist.gov/vuln/detail/CVE-2022-99999) |" in report, report
+    assert "| low | m4 | 1.4.19 | [CVE-2022-55555](https://nvd.nist.gov/vuln/detail/CVE-2022-55555) |" in report, report
+    assert "CVE-2022-00001" not in report and "CVE-2022-00002" not in report, report
+    assert report.index("CVE-2022-22576") < report.index("CVE-2022-27774") < report.index("CVE-2022-99999"), report
 
 sbom = {"components": [{"bom-ref": "curl", "name": "curl", "version": "7.1"}, {"bom-ref": "host-m4", "name": "m4", "version": "1"}],
         "vulnerabilities": [

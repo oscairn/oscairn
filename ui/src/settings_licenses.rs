@@ -286,4 +286,83 @@ mod tests {
         assert_eq!(bare(&out.concat()), bare(&text), "every character is there");
         assert!(lines(" \n\n").is_empty());
     }
+
+    #[test]
+    fn licenses_screen_lists_written_offer_and_every_manifest_package() {
+        let offer = include_str!("../../os/legal/written-offer.txt").replace("@VERSION@", "0.1.0");
+        let index = serde_json::json!({
+            "offer": offer,
+            "components": [
+                {"name": "busybox", "version": "1.38.0", "license": "GPL-2.0", "texts": [
+                    {"name": "LICENSE", "text": "gpl.txt"},
+                    {"name": "arch/LICENSE", "text": "bzip2.txt"},
+                ]},
+                {"name": "oscairn", "version": "local", "license": "AGPL-3.0-or-later", "texts": [
+                    {"name": "LICENSE", "text": "agpl.txt"},
+                ]},
+                {"name": "xfont", "version": "1.0", "license": "Public Domain", "texts": []},
+            ]
+        });
+        let dir = folder("screen", &index.to_string());
+        std::fs::write(dir.join("texts/gpl.txt"), "GNU General Public License v2\n").unwrap();
+        std::fs::write(dir.join("texts/bzip2.txt"), "bzip2 license text\n").unwrap();
+        std::fs::write(dir.join("texts/agpl.txt"), "GNU Affero General Public License v3\n").unwrap();
+
+        let mut screen = Licenses::at(dir.clone());
+        screen.look();
+        assert!(screen.offered());
+        assert!(!screen.opened());
+        assert!(screen.rows().is_none());
+
+        // Open Licenses list from About.
+        assert!(screen.press(0));
+        assert!(screen.opened());
+        assert_eq!(screen.noun(), Some("Licenses"));
+        assert_eq!(screen.path(), vec!["Licenses"]);
+        let rows = screen.rows().unwrap();
+        let names: Vec<String> = rows.iter().map(|r| r.label.to_string()).collect();
+        let values: Vec<String> = rows.iter().map(|r| r.value.to_string()).collect();
+        assert_eq!(names, vec!["Source code", "busybox 1.38.0", "oscairn local", "xfont 1.0"]);
+        assert_eq!(values, vec!["Written offer ›", "GPL-2.0 ›", "AGPL-3.0-or-later ›", "Public Domain ›"]);
+
+        // Row 0 opens the written offer text.
+        assert!(screen.press(0));
+        assert_eq!(screen.noun(), Some("Lines"));
+        assert_eq!(screen.path(), vec!["Licenses", "Source code"]);
+        let offer_rendered = screen.text().unwrap().join(" ");
+        assert!(offer_rendered.contains("Oscairn 0.1.0"), "{offer_rendered}");
+        assert!(offer_rendered.contains("three years"), "{offer_rendered}");
+        assert_eq!(screen.back(), Some(Some(0)));
+
+        // Package with multiple license files shows all of them.
+        assert!(screen.press(1));
+        assert_eq!(screen.path(), vec!["Licenses", "busybox"]);
+        let busybox_rendered = screen.text().unwrap().join("\n");
+        assert!(busybox_rendered.contains("[LICENSE]") && busybox_rendered.contains("GNU General Public License v2"));
+        assert!(busybox_rendered.contains("[arch/LICENSE]") && busybox_rendered.contains("bzip2 license text"));
+        assert_eq!(screen.back(), Some(Some(1)));
+
+        // Package with no license file still opens with its license stated.
+        assert!(screen.press(3));
+        assert_eq!(screen.path(), vec!["Licenses", "xfont"]);
+        let xfont_rendered = screen.text().unwrap().join(" ");
+        assert!(xfont_rendered.contains("xfont") && xfont_rendered.contains("Public Domain"), "{xfont_rendered}");
+        assert_eq!(screen.back(), Some(Some(3)));
+
+        // Back from list closes Licenses and returns to About.
+        assert_eq!(screen.back(), Some(None));
+        assert!(!screen.opened());
+
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn licenses_screen_hidden_without_index() {
+        let dir = std::env::temp_dir().join(format!("oscairn-ui-licenses-missing-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let mut screen = Licenses::at(dir);
+        screen.look();
+        assert!(!screen.offered());
+        assert!(!screen.opened());
+    }
 }

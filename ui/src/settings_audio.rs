@@ -35,17 +35,47 @@ pub enum Step {
     OutputMode,
     /// audio.outputMode {mode} — a mode chosen.
     SetOutputMode,
+    /// audio.outputMirrors {} — per-extra-output Main mirroring (#1032).
+    OutputMirrors,
+    /// audio.outputMirrors {port, mode} — an extra output port's mode chosen (#1032).
+    SetOutputMirror(u32),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Which {
     Output,
     OutputMode,
+    OutputMirror(u32),
     Input,
     Rate,
     Size,
     Capture,
     Usb,
+}
+
+/// One output port from `audio.outputMirrors` (#1032).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct OutputMirrorPort {
+    pub id: u32,
+    pub name: String,
+    pub channels: u32,
+    pub mirror_main: bool,
+}
+
+impl OutputMirrorPort {
+    pub fn list_from_json(v: &Value) -> Vec<OutputMirrorPort> {
+        v["ports"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .map(|p| OutputMirrorPort {
+                id: p["id"].as_u64().unwrap_or(0) as u32,
+                name: p["name"].as_str().unwrap_or_default().into(),
+                channels: p["channels"].as_u64().unwrap_or(0) as u32,
+                mirror_main: p["mode"].as_str() == Some("mirrorMain"),
+            })
+            .collect()
+    }
 }
 
 /// The three global output modes offered by `audio.outputMode` (#1013): wire value and UI label.
@@ -197,6 +227,8 @@ pub struct Audio {
     usb: Option<UsbOutput>,
     /// Global Main Out folding mode (#1013): "stereo", "mono-sum", or "left-only"; none while reading.
     output_mode: Option<String>,
+    /// Per-extra-output Main mirroring ports from `audio.outputMirrors` (#1032).
+    output_mirrors: Vec<OutputMirrorPort>,
     busy: bool,
     /// What is said while a change is out ("Opening it...").
     saying: String,
@@ -251,10 +283,35 @@ impl Audio {
         c.ask(Any::Audio(Step::OutputMode), "audio.outputMode", json!({}));
     }
 
-    /// The rows that show, in order: Output, Output mode, Input (only where the engine lists inputs),
-    /// Sample rate, Buffer size, Capture buffer, and USB to computer (only where the device sends one).
+    /// audio.outputMirrors {} — per-extra-output Main mirroring (#1032).
+    fn output_mirrors(&mut self, c: &mut Ctx) {
+        c.ask(Any::Audio(Step::OutputMirrors), "audio.outputMirrors", json!({}));
+    }
+
+    fn mirror_port(&self, port: u32) -> Option<&OutputMirrorPort> {
+        self.output_mirrors.iter().find(|p| p.id == port)
+    }
+
+    fn mirror_label(&self, port: u32) -> String {
+        let name = self.mirror_port(port).map(|p| p.name.as_str()).filter(|n| !n.is_empty());
+        match name {
+            Some(n) => format!("{n} output"),
+            None => format!("Output {}", port + 1),
+        }
+    }
+
+    /// The rows that show, in order: Output, Output mode, per-extra-output Mirror rows (when >1 output port),
+    /// Input (only where the engine lists inputs), Sample rate, Buffer size, Capture buffer, and USB to computer
+    /// (only where the device sends one).
     fn shown(&self) -> Vec<Which> {
         let mut shown = vec![Which::Output, Which::OutputMode];
+        if self.output_mirrors.len() > 1 {
+            for p in &self.output_mirrors {
+                if p.id > 0 {
+                    shown.push(Which::OutputMirror(p.id));
+                }
+            }
+        }
         if self.devices.as_ref().is_some_and(|d| !d.inputs.is_empty()) {
             shown.push(Which::Input);
         }
@@ -270,6 +327,7 @@ impl Audio {
     fn options(&self, which: Which) -> Vec<String> {
         match which {
             Which::OutputMode => OUTPUT_MODES.iter().map(|&(_, label)| label.to_string()).collect(),
+            Which::OutputMirror(_) => vec!["Independent".into(), "Mirror Main".into()],
             Which::Capture => self.capture.as_ref().map(|c| c.choices.iter().map(|ch| length(ch.seconds, ch.memory)).collect()).unwrap_or_default(),
             Which::Usb => self.usb.map(|u| (0..u.channels).step_by(2).map(|c| pair(c, u.channels)).collect()).unwrap_or_default(),
             _ => {
@@ -286,7 +344,7 @@ impl Audio {
                     }
                     Which::Rate => d.open().map(|o| o.rates.iter().map(|r| hertz(*r)).collect()).unwrap_or_default(),
                     Which::Size => d.open().map(|o| o.sizes.iter().map(|s| samples(*s, d.rate)).collect()).unwrap_or_default(),
-                    Which::OutputMode | Which::Capture | Which::Usb => unreachable!(),
+                    Which::OutputMode | Which::OutputMirror(_) | Which::Capture | Which::Usb => unreachable!(),
                 }
             }
         }
@@ -295,6 +353,9 @@ impl Audio {
     fn current(&self, which: Which) -> String {
         if which == Which::OutputMode {
             return self.output_mode.as_deref().map(output_mode_label).unwrap_or("Reading...").into();
+        }
+        if let Which::OutputMirror(port) = which {
+            return if self.mirror_port(port).is_some_and(|p| p.mirror_main) { "Mirror Main".into() } else { "Independent".into() };
         }
         if which == Which::Capture {
             return self.capture.as_ref().map(|c| length(c.seconds, c.memory())).unwrap_or_else(|| "Reading...".into());
@@ -314,7 +375,7 @@ impl Audio {
             }
             Which::Rate => hertz(d.rate),
             Which::Size => samples(d.size, d.rate),
-            Which::OutputMode | Which::Capture | Which::Usb => unreachable!(),
+            Which::OutputMode | Which::OutputMirror(_) | Which::Capture | Which::Usb => unreachable!(),
         };
         if self.options(which).contains(&text) {
             text
@@ -328,6 +389,9 @@ impl Audio {
     fn enabled(&self, which: Which) -> bool {
         if which == Which::OutputMode {
             return !self.busy && self.output_mode.is_some();
+        }
+        if let Which::OutputMirror(port) = which {
+            return !self.busy && self.mirror_port(port).is_some();
         }
         let fixed = self.devices.as_ref().is_some_and(|d| d.fixed);
         !self.busy && self.options(which).len() > 1 && !(matches!(which, Which::Output | Which::Input) && fixed)
@@ -354,7 +418,7 @@ impl Audio {
             // The handler reads the rate as an integer (json_rpc.cpp:1316).
             Which::Rate => d.open().and_then(|o| o.rates.get(i)).map(|r| json!({"sampleRate": r.round() as i64})),
             Which::Size => d.open().and_then(|o| o.sizes.get(i)).map(|s| json!({"bufferSize": s})),
-            Which::OutputMode | Which::Capture | Which::Usb => None,
+            Which::OutputMode | Which::OutputMirror(_) | Which::Capture | Which::Usb => None,
         };
         let Some(params) = params else { return };
         self.busy = true;
@@ -395,6 +459,17 @@ impl Audio {
         c.ask(Any::Audio(Step::SetOutputMode), "audio.outputMode", json!({"mode": mode}));
     }
 
+    /// Per-extra-output mirror mode chosen: audio.outputMirrors {port, mode} (#1032).
+    fn set_output_mirror(&mut self, port: u32, mirror_main: bool, c: &mut Ctx) {
+        if self.busy {
+            return;
+        }
+        self.busy = true;
+        self.refusal = None;
+        let mode = if mirror_main { "mirrorMain" } else { "independent" };
+        c.ask(Any::Audio(Step::SetOutputMirror(port)), "audio.outputMirrors", json!({"port": port, "mode": mode}));
+    }
+
     pub fn reply(&mut self, step: Step, result: Result<Value, Error>, c: &mut Ctx) {
         match (step, result) {
             (Step::List, Ok(r)) => {
@@ -406,10 +481,13 @@ impl Audio {
                 self.busy = false;
                 self.list_error = e.message;
             }
-            (Step::Set(_), Ok(r)) => {
+            (Step::Set(which), Ok(r)) => {
                 self.busy = false;
                 self.saying.clear();
                 self.devices = Some(Devices::from_json(&r));
+                if which == Which::Output {
+                    self.output_mirrors(c);
+                }
             }
             // Refused, or the device did not open (the last one plays again): said by what was changed, and listed again as it is.
             (Step::Set(which), Err(e)) => {
@@ -461,6 +539,21 @@ impl Audio {
                 self.refusal = Some((Which::OutputMode, e.message));
                 self.output_mode(c);
             }
+            (Step::OutputMirrors, Ok(r)) => {
+                self.output_mirrors = OutputMirrorPort::list_from_json(&r);
+            }
+            (Step::OutputMirrors, Err(_)) => {
+                self.output_mirrors.clear();
+            }
+            (Step::SetOutputMirror(_), Ok(r)) => {
+                self.busy = false;
+                self.output_mirrors = OutputMirrorPort::list_from_json(&r);
+            }
+            (Step::SetOutputMirror(port), Err(e)) => {
+                self.busy = false;
+                self.refusal = Some((Which::OutputMirror(port), e.message));
+                self.output_mirrors(c);
+            }
         }
     }
 
@@ -497,6 +590,7 @@ impl Page for Audio {
         self.saying.clear();
         self.list(c);
         self.output_mode(c);
+        self.output_mirrors(c);
         self.buffer(c);
         self.usb(c);
     }
@@ -509,16 +603,17 @@ impl Page for Audio {
         self.shown()
             .into_iter()
             .map(|w| {
-                let label = match w {
-                    Which::Output => "Output",
-                    Which::OutputMode => "Output mode",
-                    Which::Input => "Input",
-                    Which::Rate => "Sample rate",
-                    Which::Size => "Buffer size",
-                    Which::Capture => "Capture buffer",
-                    Which::Usb => "USB to computer",
+                let label: String = match w {
+                    Which::Output => "Output".into(),
+                    Which::OutputMode => "Output mode".into(),
+                    Which::OutputMirror(port) => self.mirror_label(port),
+                    Which::Input => "Input".into(),
+                    Which::Rate => "Sample rate".into(),
+                    Which::Size => "Buffer size".into(),
+                    Which::Capture => "Capture buffer".into(),
+                    Which::Usb => "USB to computer".into(),
                 };
-                let r = choice(label, self.current(w));
+                let r = choice(&label, self.current(w));
                 if self.enabled(w) {
                     r
                 } else {
@@ -531,18 +626,21 @@ impl Page for Audio {
     fn info(&self, at: Option<usize>) -> Vec<InfoLine> {
         let shown = self.shown();
         let which = at.and_then(|a| shown.get(a)).copied().unwrap_or(Which::Output);
-        let mut lines = vec![head(match which {
-            Which::Output => "Output",
-            Which::OutputMode => "Output mode",
-            Which::Input => "Input",
-            Which::Rate => "Sample rate",
-            Which::Size => "Buffer size",
-            Which::Capture => "Capture buffer",
-            Which::Usb => "USB to computer",
-        })];
+        let heading: String = match which {
+            Which::Output => "Output".into(),
+            Which::OutputMode => "Output mode".into(),
+            Which::OutputMirror(port) => self.mirror_label(port),
+            Which::Input => "Input".into(),
+            Which::Rate => "Sample rate".into(),
+            Which::Size => "Buffer size".into(),
+            Which::Capture => "Capture buffer".into(),
+            Which::Usb => "USB to computer".into(),
+        };
+        let mut lines = vec![head(&heading)];
         lines.extend(match which {
             Which::Output => self.device_lines(),
             Which::OutputMode => said("How Main Out is folded for mono venues: Stereo (L and R), Mono Sum (L+R to both outputs), or Left Only (L to both outputs, avoiding stereo phase cancellation)."),
+            Which::OutputMirror(_) => said("Independent lets you route Parts to this output separately in Routing. Mirror Main sends a copy of Main Out (after Master level and Output mode) to this output."),
             Which::Input => said("The audio inputs' device."),
             Which::Rate => {
                 let one = self.devices.as_ref().is_some_and(|d| d.fixed && d.open().is_some_and(|o| o.rates.len() == 1));
@@ -580,16 +678,17 @@ impl Page for Audio {
         }
         let current = self.current(which);
         self.asking = Some(which);
-        let title = match which {
-            Which::Output => "Output",
-            Which::OutputMode => "Output mode",
-            Which::Input => "Input",
-            Which::Rate => "Sample rate",
-            Which::Size => "Buffer size",
-            Which::Capture => "Capture buffer",
-            Which::Usb => "USB to computer",
+        let title: String = match which {
+            Which::Output => "Output".into(),
+            Which::OutputMode => "Output mode".into(),
+            Which::OutputMirror(port) => self.mirror_label(port),
+            Which::Input => "Input".into(),
+            Which::Rate => "Sample rate".into(),
+            Which::Size => "Buffer size".into(),
+            Which::Capture => "Capture buffer".into(),
+            Which::Usb => "USB to computer".into(),
         };
-        c.menu = Some((title.into(), self.options(which).into_iter().enumerate().map(|(i, o)| menu::Item::ticked(o.as_str(), i, o == current)).collect()));
+        c.menu = Some((title, self.options(which).into_iter().enumerate().map(|(i, o)| menu::Item::ticked(o.as_str(), i, o == current)).collect()));
     }
 
     fn chosen(&mut self, id: usize, c: &mut Ctx) {
@@ -601,6 +700,8 @@ impl Page for Audio {
             if which == Which::OutputMode {
                 let Some(&(mode, _)) = OUTPUT_MODES.get(id) else { return };
                 self.set_output_mode(mode, c);
+            } else if let Which::OutputMirror(port) = which {
+                self.set_output_mirror(port, id == 1, c);
             } else if which == Which::Capture {
                 let Some(seconds) = self.capture.as_ref().and_then(|cap| cap.choices.get(id)).map(|ch| ch.seconds) else { return };
                 self.set_buffer(seconds, c);
@@ -621,8 +722,12 @@ impl Page for Audio {
         match &self.seen {
             None => self.seen = Some(now),
             Some(was) if *was != now && !self.busy => {
+                let device_changed = was.device != now.device;
                 self.seen = Some(now);
                 self.list(c);
+                if device_changed {
+                    self.output_mirrors(c);
+                }
             }
             _ => {}
         }
@@ -882,5 +987,64 @@ mod tests {
         assert_eq!(fixed.options(Which::Input), vec!["FANTOM-07"]);
         assert_eq!(fixed.current(Which::Input), "FANTOM-07");
         assert!(!fixed.enabled(Which::Input));
+    }
+
+    #[test]
+    fn output_mirror_rows_appear_only_with_multiple_outputs_and_send_rpc() {
+        let mut a = Audio::default();
+        let mut ctx = Ctx::default();
+        // Single output port: no mirror row shown.
+        a.reply(
+            Step::OutputMirrors,
+            Ok(json!({"mirrors": [], "ports": [{"id": 0, "name": "Main", "channels": 2, "mode": "main"}]})),
+            &mut ctx,
+        );
+        assert!(!a.shown().iter().any(|w| matches!(w, Which::OutputMirror(_))));
+
+        // Multiple output ports: shows one row per extra output with Independent / Mirror Main.
+        a.reply(
+            Step::OutputMirrors,
+            Ok(json!({
+                "mirrors": [2],
+                "ports": [
+                    {"id": 0, "name": "Main", "channels": 2, "mode": "main"},
+                    {"id": 1, "name": "Sub", "channels": 2, "mode": "independent"},
+                    {"id": 2, "name": "Aux", "channels": 2, "mode": "mirrorMain"}
+                ]
+            })),
+            &mut ctx,
+        );
+        assert!(a.shown().contains(&Which::OutputMirror(1)));
+        assert!(a.shown().contains(&Which::OutputMirror(2)));
+        assert_eq!(a.current(Which::OutputMirror(1)), "Independent");
+        assert_eq!(a.current(Which::OutputMirror(2)), "Mirror Main");
+        assert_eq!(a.options(Which::OutputMirror(1)), vec!["Independent", "Mirror Main"]);
+
+        // Pressing "Sub output" row opens the menu and choosing "Mirror Main" sends audio.outputMirrors.
+        let sub_row = a.shown().iter().position(|w| *w == Which::OutputMirror(1)).unwrap();
+        a.press(sub_row, &mut ctx);
+        let (title, items) = ctx.menu.take().expect("mirror menu");
+        assert_eq!(title, "Sub output");
+        assert_eq!(items.iter().map(|i| i.label.as_str()).collect::<Vec<_>>(), ["Independent", "Mirror Main"]);
+        a.chosen(1, &mut ctx);
+        assert_eq!(ctx.out.len(), 1);
+        assert_eq!(ctx.out[0].call.method, "audio.outputMirrors");
+        assert_eq!(ctx.out[0].call.params, json!({"port": 1, "mode": "mirrorMain"}));
+
+        // Reply updates the row to "Mirror Main".
+        a.reply(
+            Step::SetOutputMirror(1),
+            Ok(json!({
+                "accepted": true,
+                "mirrors": [1, 2],
+                "ports": [
+                    {"id": 0, "name": "Main", "channels": 2, "mode": "main"},
+                    {"id": 1, "name": "Sub", "channels": 2, "mode": "mirrorMain"},
+                    {"id": 2, "name": "Aux", "channels": 2, "mode": "mirrorMain"}
+                ]
+            })),
+            &mut ctx,
+        );
+        assert_eq!(a.current(Which::OutputMirror(1)), "Mirror Main");
     }
 }

@@ -27,6 +27,7 @@ export struct RoutingBox {
     cursor: bool,
     part: bool, // a collapsed part: drawn as one with its chips
     chevron: int, // 0 none, 1 expand, 2 collapse
+    unavailable: bool, // unplugged MIDI input or unavailable audio output ghost block
 }
 
 export struct RoutingWire {
@@ -35,6 +36,7 @@ export struct RoutingWire {
     width: float,
     alpha: float,
     mono-badge: bool, // mono-to-stereo wire: show subtle MONO pill
+    label: string, // compact note wire zone tag (e.g. "Ch 2 · C2–B3")
     mid-x: float,
     mid-y: float,
 }
@@ -201,12 +203,21 @@ component NodeBox inherits Rectangle {
     in property <RoutingBox> data;
     callback tapped();
     property <float> s: RoutingState.scale;
-    opacity: (data.bright ? 1 : Theme.dim) * (data.off ? 0.55 : 1);
+    opacity: (data.bright ? 1 : Theme.dim) * (data.off || data.unavailable ? 0.55 : 1);
     Rectangle {
         border-radius: Theme.corner;
         background: data.chosen ? Theme.accent.with-alpha(Theme.wash) : Theme.surface;
-        border-width: data.chosen ? Theme.cursor-width : Theme.hair;
+        border-width: data.chosen ? Theme.cursor-width : (data.unavailable ? 0px : Theme.hair);
         border-color: data.chosen ? Theme.accent : data.failed ? Theme.danger : Theme.border;
+    }
+    if data.unavailable && !data.chosen: Path {
+        width: parent.width;
+        height: parent.height;
+        viewbox-width: 170;
+        viewbox-height: 44;
+        stroke: Theme.warning;
+        stroke-width: 1.5px;
+        commands: "M 6 1 L 16 1 M 24 1 L 34 1 M 42 1 L 52 1 M 60 1 L 70 1 M 78 1 L 88 1 M 96 1 L 106 1 M 114 1 L 124 1 M 132 1 L 142 1 M 150 1 L 164 1 M 169 6 L 169 16 M 169 24 L 169 38 M 164 43 L 154 43 M 146 43 L 136 43 M 128 43 L 118 43 M 110 43 L 100 43 M 92 43 L 82 43 M 74 43 L 64 43 M 56 43 L 46 43 M 38 43 L 28 43 M 20 43 L 6 43 M 1 38 L 1 28 M 1 20 L 1 6";
     }
     Text {
         x: 8px * root.s;
@@ -618,6 +629,26 @@ export component Routing inherits Rectangle {
                 color: Theme.wire-audio;
                 font-size: RoutingState.base * 0.72 * RoutingState.scale;
                 font-weight: 700;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+            }
+        }
+        for w in RoutingState.wires: Rectangle {
+            visible: w.label != "";
+            x: w.mid-x * 1px - self.width / 2;
+            y: w.mid-y * 1px - self.height / 2;
+            width: tag-lbl.preferred-width + 10px * RoutingState.scale;
+            height: 16px * RoutingState.scale;
+            border-radius: self.height / 2;
+            background: Theme.surface;
+            border-width: Theme.hair;
+            border-color: w.color.with-alpha(w.alpha);
+            opacity: w.alpha;
+            tag-lbl := Text {
+                text: w.label;
+                color: Theme.text;
+                font-size: RoutingState.base * 0.72 * RoutingState.scale;
+                font-weight: 600;
                 horizontal-alignment: center;
                 vertical-alignment: center;
             }

@@ -20,12 +20,25 @@ pub const GRAPH_INPUT: u64 = 0xFFFF_FFFE;
 pub const GRAPH_OUTPUT: u64 = 0xFFFF_FFFF;
 /// The keys and MIDI: the graph input's note port, in `NodeKey`s and wires' `fromPort`.
 pub const NOTES_PORT: u64 = 0xFFFF_FFFF;
+/// Base synthetic port ID for device-specific MIDI input blocks on `GRAPH_INPUT` (#1031).
+pub const NOTES_DEVICE_BASE: u64 = 0xFFFF_F000;
+
+/// Whether `port` on `GRAPH_INPUT` is a device-specific MIDI input block (not `NOTES_PORT`).
+pub fn is_device_notes_port(port: u64) -> bool {
+    (NOTES_DEVICE_BASE..NOTES_PORT).contains(&port)
+}
+
+/// Whether `port` on `GRAPH_INPUT` represents a notes/MIDI input (`NOTES_PORT` or a device-specific block).
+pub fn is_notes_port(port: u64) -> bool {
+    port == NOTES_PORT || is_device_notes_port(port)
+}
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Port {
     pub id: u64,
     pub name: String,
     pub channels: u64,
+    pub mirror_main: bool,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -61,6 +74,7 @@ pub struct Wire {
     pub split: u64,
     pub connected: bool,
     pub enabled: bool,
+    pub unavailable_output: bool,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -76,6 +90,10 @@ pub struct PartInfo {
     pub chain_order: Vec<u64>,
     /// Its plugins in chain order as a collapsed part's box shows them.
     pub chips: Vec<String>,
+    /// Canonical MIDI input device rules from `parts[].input.devices` (empty = All MIDI).
+    pub input_devices: Vec<Value>,
+    /// MIDI input zones from `parts[].input.zones`.
+    pub input_zones: Vec<Value>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -103,6 +121,8 @@ pub struct Graph {
     pub wires: Vec<Wire>,
     pub inputs: Vec<Port>,
     pub outputs: Vec<Port>,
+    /// `(channel, present)` from `graph.get`'s `usbOutput` (#1032).
+    pub usb_output: Option<(u32, bool)>,
     pub mappings: Vec<Mapping>,
     pub macros: Vec<Macro>,
     /// Note connections still sounding out (RFC 0021).
@@ -110,7 +130,16 @@ pub struct Graph {
 }
 
 fn ports(v: &Value) -> Vec<Port> {
-    v.as_array().into_iter().flatten().map(|p| Port { id: p["id"].as_u64().unwrap_or(0), name: p["name"].as_str().unwrap_or_default().into(), channels: p["channels"].as_u64().unwrap_or(0) }).collect()
+    v.as_array()
+        .into_iter()
+        .flatten()
+        .map(|p| Port {
+            id: p["id"].as_u64().unwrap_or(0),
+            name: p["name"].as_str().unwrap_or_default().into(),
+            channels: p["channels"].as_u64().unwrap_or(0),
+            mirror_main: p["mirrorMain"].as_bool().unwrap_or(false),
+        })
+        .collect()
 }
 
 impl Graph {
@@ -154,6 +183,7 @@ impl Graph {
                 split: w["split"].as_u64().unwrap_or(0),
                 connected: w["connected"].as_bool().unwrap_or(true),
                 enabled: w["enabled"].as_bool().unwrap_or(true),
+                unavailable_output: w["unavailableOutput"].as_bool().unwrap_or(false),
             })
             .collect();
         let by_id: HashMap<u64, &Value> = graph["nodes"].as_array().into_iter().flatten().filter_map(|n| Some((n["id"].as_u64()?, n))).collect();
@@ -176,7 +206,9 @@ impl Graph {
                 }
                 let mute = p["mute"].as_bool().unwrap_or(false);
                 let draining = wires.iter().any(|w| w.part == Some(id) && (ringing.contains(&w.from) || ringing.contains(&w.to)));
-                PartInfo { id, name: p["name"].as_str().unwrap_or_default().into(), bus: p["input"]["kind"] == "bus", mute, draining, nodes: owned, chain_order: flat, chips: chips(&p["chain"], p, &by_id) }
+                let input_devices = p["input"]["devices"].as_array().cloned().unwrap_or_default();
+                let input_zones = p["input"]["zones"].as_array().cloned().unwrap_or_default();
+                PartInfo { id, name: p["name"].as_str().unwrap_or_default().into(), bus: p["input"]["kind"] == "bus", mute, draining, nodes: owned, chain_order: flat, chips: chips(&p["chain"], p, &by_id), input_devices, input_zones }
             })
             .collect();
         let mut draining = HashSet::new();
@@ -185,12 +217,19 @@ impl Graph {
                 draining.insert((c["from"].as_u64().unwrap_or(0), c["to"].as_u64().unwrap_or(0)));
             }
         }
+        let usb_output = graph["usbOutput"].as_object().map(|u| {
+            (
+                u.get("channel").and_then(Value::as_u64).unwrap_or(0) as u32,
+                u.get("present").and_then(Value::as_bool).unwrap_or(false),
+            )
+        });
         Graph {
             nodes,
             parts,
             wires,
             inputs: ports(&graph["audioInputs"]),
             outputs: ports(&graph["audioOutputs"]),
+            usb_output,
             mappings: graph["mappings"].as_array().into_iter().flatten().map(|m| Mapping { source: m["from"].as_u64().unwrap_or(0), lane: m["lane"].as_u64().unwrap_or(0), target: m["to"].as_u64().unwrap_or(0), param: m["param"].as_u64().unwrap_or(0) }).collect(),
             macros: graph["controls"]
                 .as_array()
@@ -285,6 +324,112 @@ pub struct RoutingNode {
     pub part_name: String,
     pub user_wires: bool,
     pub split_node: bool,
+    /// Dimmed/dashed ghost block (unplugged MIDI input or unavailable audio output).
+    pub unavailable: bool,
+    /// Canonical MIDI device rules for a device-specific MIDI input block (`port >= NOTES_DEVICE_BASE`).
+    pub midi_rules: Vec<Value>,
+}
+
+/// Optional view state for adaptive I/O in `read_routing_with` / `layout_routing_with` (#1031, #1032).
+#[derive(Clone, Copy, Debug, Default)]
+pub struct RoutingOptions<'a> {
+    /// Extra audio output ports (`id > 0`) explicitly revealed by the user via `+ Add → Audio Output…`.
+    pub shown_outputs: Option<&'a BTreeSet<u64>>,
+    /// Connected MIDI inputs from `session.status` `midiInputs`.
+    pub midi_inputs: &'a [Value],
+    /// Device-specific MIDI input blocks explicitly added via `+ Add → MIDI Input…`.
+    pub shown_midi: &'a [Vec<Value>],
+}
+
+/// Compare two MIDI device rules semantically (tolerating omitted default fields).
+pub fn same_midi_rule(a: &Value, b: &Value) -> bool {
+    let kind_a = a["kind"].as_str().unwrap_or_default();
+    let kind_b = b["kind"].as_str().unwrap_or_default();
+    if kind_a != kind_b {
+        return false;
+    }
+    let def_match = |k: &str| if matches!(k, "usbNamed" | "network" | "app") { "equals" } else { "contains" };
+    a["port"].as_i64().unwrap_or(0) == b["port"].as_i64().unwrap_or(0)
+        && a["pattern"].as_str().unwrap_or_default() == b["pattern"].as_str().unwrap_or_default()
+        && a["match"].as_str().unwrap_or_else(|| def_match(kind_a)) == b["match"].as_str().unwrap_or_else(|| def_match(kind_b))
+}
+
+/// Compare two MIDI device rule lists semantically.
+pub fn same_midi_rules(a: &[Value], b: &[Value]) -> bool {
+    a.len() == b.len() && a.iter().zip(b.iter()).all(|(x, y)| same_midi_rule(x, y))
+}
+
+/// Compact wire zone tag for a note wire (e.g. `"Ch 2"`, `"C2–B3"`, `"Ch 2 · C2–B3"`), or empty when
+/// all channels and full `0..127` key range pass unfiltered (#1031).
+pub fn format_zone_tag(zones: &[Value]) -> String {
+    if zones.is_empty() {
+        return String::new();
+    }
+    let mut mask: u64 = 0;
+    let mut low: i64 = 127;
+    let mut high: i64 = 0;
+    for z in zones {
+        mask |= z["channels"].as_u64().unwrap_or(0xFFFF) & 0xFFFF;
+        let lo = z["keys"][0].as_i64().unwrap_or(0).clamp(0, 127);
+        let hi = z["keys"][1].as_i64().unwrap_or(127).clamp(0, 127);
+        low = low.min(lo);
+        high = high.max(hi);
+    }
+    let mut parts: Vec<String> = vec![];
+    if mask != 0 && mask != 0xFFFF {
+        if mask.is_power_of_two() {
+            parts.push(format!("Ch {}", mask.trailing_zeros() + 1));
+        } else {
+            let lo = mask.trailing_zeros() + 1;
+            let hi = 16 - (mask as u16).leading_zeros();
+            if mask.count_ones() == hi - lo + 1 {
+                parts.push(format!("Ch {lo}–{hi}"));
+            } else if mask.count_ones() <= 3 {
+                let chs: Vec<String> = (0..16).filter(|c| (mask >> c) & 1 != 0).map(|c| (c + 1).to_string()).collect();
+                parts.push(format!("Ch {}", chs.join(",")));
+            } else {
+                parts.push(format!("{} ch", mask.count_ones()));
+            }
+        }
+    }
+    if low > 0 || high < 127 {
+        parts.push(format!("{}–{}", crate::play::note_name(low), crate::play::note_name(high)));
+    }
+    parts.join(" · ")
+}
+
+/// Compact zone tag for a note wire, falling back to its owning Part's `input_zones` if the wire's own `zones` is empty.
+pub fn wire_zone_label(w: &Wire, g: &Graph) -> String {
+    if !w.notes {
+        return String::new();
+    }
+    if !w.zones.is_empty() {
+        return format_zone_tag(&w.zones);
+    }
+    if w.from == GRAPH_INPUT {
+        if let Some(pid) = w.part {
+            if let Some(p) = g.parts.iter().find(|p| p.id == pid) {
+                return format_zone_tag(&p.input_zones);
+            }
+        }
+    }
+    String::new()
+}
+
+/// Effective `GRAPH_INPUT` port for a note wire: a device-specific synthetic port if its owning Part
+/// filters by `input_devices`, otherwise `NOTES_PORT` (`Keys & MIDI`).
+pub fn note_source_port(routing: &Routing, g: &Graph, w: &Wire) -> u64 {
+    if w.from != GRAPH_INPUT || !w.notes {
+        return w.from_port;
+    }
+    if let Some(pid) = w.part {
+        if let Some(part) = g.parts.iter().find(|p| p.id == pid && !p.input_devices.is_empty()) {
+            if let Some(node) = routing.nodes.iter().find(|n| n.node == GRAPH_INPUT && is_device_notes_port(n.port) && same_midi_rules(&n.midi_rules, &part.input_devices)) {
+                return node.port;
+            }
+        }
+    }
+    NOTES_PORT
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -299,10 +444,40 @@ impl Routing {
     }
 }
 
-/// The nodes the view shows (`readRouting`): the keys and MIDI and each audio input, then the nodes in
-/// part order and the rest, then each output.
+/// The nodes the view shows (`readRouting`): the keys and MIDI, adaptive MIDI input blocks, each audio
+/// input, then the nodes in part order and the rest, then adaptive outputs and unavailable output ghosts.
+#[cfg(test)]
 pub fn read_routing(g: &Graph) -> Routing {
+    read_routing_with(g, &RoutingOptions::default())
+}
+
+pub fn read_routing_with(g: &Graph, opts: &RoutingOptions<'_>) -> Routing {
     let mut nodes = vec![RoutingNode { node: GRAPH_INPUT, port: NOTES_PORT, name: "Keys & MIDI".into(), role: "Notes".into(), ..Default::default() }];
+    // Distinct non-empty MIDI device rule sets from Parts and explicitly added MIDI input blocks (#1031).
+    let mut midi_blocks: Vec<Vec<Value>> = vec![];
+    for p in &g.parts {
+        if !p.input_devices.is_empty() && !midi_blocks.iter().any(|existing| same_midi_rules(existing, &p.input_devices)) {
+            midi_blocks.push(p.input_devices.clone());
+        }
+    }
+    for rules in opts.shown_midi {
+        if !rules.is_empty() && !midi_blocks.iter().any(|existing| same_midi_rules(existing, rules)) {
+            midi_blocks.push(rules.clone());
+        }
+    }
+    for (idx, rules) in midi_blocks.into_iter().enumerate() {
+        let arr = Value::Array(rules.clone());
+        let found = crate::parts::devices_found(&arr, opts.midi_inputs);
+        nodes.push(RoutingNode {
+            node: GRAPH_INPUT,
+            port: NOTES_DEVICE_BASE + idx as u64,
+            name: crate::play::devices_name(&arr),
+            role: if found { "MIDI in".into() } else { "Unplugged".into() },
+            unavailable: !found,
+            midi_rules: rules,
+            ..Default::default()
+        });
+    }
     for p in &g.inputs {
         nodes.push(RoutingNode { node: GRAPH_INPUT, port: p.id, name: if p.name.is_empty() { "Audio in".into() } else { p.name.clone() }, role: "Audio".into(), ..Default::default() });
     }
@@ -327,10 +502,70 @@ pub fn read_routing(g: &Graph) -> Routing {
             part_name: owner.map_or(String::new(), |p| p.name.clone()),
             user_wires: g.has_user_wires(id),
             split_node: n.plugin == "org.oscairn.split" || n.plugin == "org.oscairn.join",
+            ..Default::default()
         });
     }
+    // Adaptive outputs (#1032): Main (port 0) always shown with mirror/+USB badges; extra outputs shown only
+    // when independent and wired or explicitly revealed; unavailable output wires get dimmed ghost blocks.
+    let mut ch_starts: HashMap<u64, u32> = HashMap::new();
+    let mut ch_offset = 0u32;
     for p in &g.outputs {
-        nodes.push(RoutingNode { node: GRAPH_OUTPUT, port: p.id, name: if p.name.is_empty() { "Output".into() } else { p.name.clone() }, role: "Output".into(), ..Default::default() });
+        ch_starts.insert(p.id, ch_offset);
+        ch_offset = ch_offset.saturating_add(p.channels as u32);
+    }
+    let usb_ch = g.usb_output.filter(|&(_, present)| present).map(|(ch, _)| ch);
+    for p in &g.outputs {
+        if p.id == 0 {
+            let mut badges: Vec<String> = vec![];
+            for q in &g.outputs {
+                if q.id > 0 && q.mirror_main {
+                    let label = if q.name.is_empty() { format!("Output {}", q.id + 1) } else { q.name.clone() };
+                    badges.push(format!("+{label}"));
+                }
+            }
+            if usb_ch == Some(0) {
+                badges.push("+USB".into());
+            }
+            let role = if badges.is_empty() { "Output".into() } else { format!("Output · {}", badges.join(", ")) };
+            nodes.push(RoutingNode {
+                node: GRAPH_OUTPUT,
+                port: p.id,
+                name: if p.name.is_empty() { "Output".into() } else { p.name.clone() },
+                role,
+                ..Default::default()
+            });
+        } else {
+            let wired = g.wires.iter().any(|w| !w.notes && w.to == GRAPH_OUTPUT && w.to_port == p.id);
+            let shown = opts.shown_outputs.is_some_and(|s| s.contains(&p.id));
+            if !p.mirror_main && (wired || shown) {
+                let has_usb = usb_ch.is_some() && ch_starts.get(&p.id).copied() == usb_ch;
+                let role = if has_usb { "Output · +USB".into() } else { "Output".into() };
+                nodes.push(RoutingNode {
+                    node: GRAPH_OUTPUT,
+                    port: p.id,
+                    name: if p.name.is_empty() { format!("Output {}", p.id + 1) } else { p.name.clone() },
+                    role,
+                    ..Default::default()
+                });
+            }
+        }
+    }
+    let mut unavailable_ports: BTreeSet<u64> = BTreeSet::new();
+    for w in &g.wires {
+        if !w.notes && w.to == GRAPH_OUTPUT && w.unavailable_output && !g.outputs.iter().any(|p| p.id == w.to_port) {
+            unavailable_ports.insert(w.to_port);
+        }
+    }
+    for port in unavailable_ports {
+        let name = if port == 1 { "Sub".into() } else { format!("Output {}", port + 1) };
+        nodes.push(RoutingNode {
+            node: GRAPH_OUTPUT,
+            port,
+            name,
+            role: "Unavailable".into(),
+            unavailable: true,
+            ..Default::default()
+        });
     }
     Routing { nodes }
 }
@@ -842,6 +1077,8 @@ pub struct LBox {
     /// A collapsed part's plugins, in chain order.
     pub chips: Vec<String>,
     pub bounds: Rect,
+    /// Dimmed/dashed styling for unplugged MIDI inputs or unavailable audio outputs.
+    pub unavailable: bool,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -850,6 +1087,8 @@ pub struct LPath {
     pub wire: usize,
     pub state: WireState,
     pub points: Vec<Pt>,
+    /// Compact zone tag for note wires (e.g. `"Ch 2 · C2–B3"`), empty if unfiltered.
+    pub label: String,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -969,9 +1208,14 @@ fn node_box_height(g: &Graph, node_id: u64, m: &Metrics) -> i32 {
 /// The whole view: graph inputs and outputs, loose plugins and parts in columns, an expanded part a frame
 /// of its own plugins laid out the same way, the wires and the control lines (`layoutRouting`). With
 /// `collapsed` parts are one box each but those in `expanded`; otherwise every part is a frame.
+#[cfg(test)]
 pub fn layout_routing(g: &Graph, collapsed: bool, expanded: &BTreeSet<u64>, m: &Metrics) -> Layout {
+    layout_routing_with(g, collapsed, expanded, m, &RoutingOptions::default())
+}
+
+pub fn layout_routing_with(g: &Graph, collapsed: bool, expanded: &BTreeSet<u64>, m: &Metrics, opts: &RoutingOptions<'_>) -> Layout {
     let mut out = Layout::default();
-    let routing = read_routing(g);
+    let routing = read_routing_with(g, opts);
     let open = |part: u64| !collapsed || expanded.contains(&part);
     // The elements of the whole view.
     let mut tops: Vec<Top> = vec![];
@@ -999,7 +1243,8 @@ pub fn layout_routing(g: &Graph, collapsed: bool, expanded: &BTreeSet<u64>, m: &
     let end_of = |w: &Wire, from: bool| -> Option<usize> {
         let node = if from { w.from } else { w.to };
         if node == GRAPH_INPUT {
-            return top_of.get(&(node, if w.notes { NOTES_PORT } else { w.from_port })).copied();
+            let port = if w.notes { note_source_port(&routing, g, w) } else { w.from_port };
+            return top_of.get(&(node, port)).copied();
         }
         if node == GRAPH_OUTPUT {
             return top_of.get(&(node, w.to_port)).copied();
@@ -1078,13 +1323,13 @@ pub fn layout_routing(g: &Graph, collapsed: bool, expanded: &BTreeSet<u64>, m: &
     };
     let part_name = |id: u64| g.parts.iter().find(|p| p.id == id).map_or(String::new(), |p| p.name.clone());
     for part in inner.keys() {
-        out.boxes.push(LBox { kind: BoxKind::Frame, node: 0, port: 0, part: *part, name: part_name(*part), detail: String::new(), chips: vec![], bounds: placed.rects[top_of_part[part]] });
+        out.boxes.push(LBox { kind: BoxKind::Frame, node: 0, port: 0, part: *part, name: part_name(*part), detail: String::new(), chips: vec![], bounds: placed.rects[top_of_part[part]], unavailable: false });
     }
     for (t, top) in tops.iter().enumerate() {
         if top.part != 0 && open(top.part) {
             continue;
         }
-        let mut b = LBox { kind: BoxKind::Node, node: 0, port: 0, part: 0, name: String::new(), detail: String::new(), chips: vec![], bounds: placed.rects[t] };
+        let mut b = LBox { kind: BoxKind::Node, node: 0, port: 0, part: 0, name: String::new(), detail: String::new(), chips: vec![], bounds: placed.rects[t], unavailable: false };
         if top.part != 0 {
             b.kind = BoxKind::Part;
             b.part = top.part;
@@ -1097,7 +1342,14 @@ pub fn layout_routing(g: &Graph, collapsed: bool, expanded: &BTreeSet<u64>, m: &
             b.node = n.node;
             b.port = n.port;
             b.name = n.name.clone();
-            b.detail = if n.node == GRAPH_INPUT || n.node == GRAPH_OUTPUT { String::new() } else { "no part".into() };
+            b.unavailable = n.unavailable;
+            b.detail = if n.node == GRAPH_OUTPUT {
+                if n.role != "Output" { n.role.clone() } else { String::new() }
+            } else if n.node == GRAPH_INPUT {
+                if is_notes_port(n.port) && n.port != NOTES_PORT { n.role.clone() } else { String::new() }
+            } else {
+                "no part".into()
+            };
         }
         out.boxes.push(b);
     }
@@ -1106,7 +1358,7 @@ pub fn layout_routing(g: &Graph, collapsed: bool, expanded: &BTreeSet<u64>, m: &
         for (k, node) in inn.nodes.iter().enumerate() {
             let (name, detail) = routing.nodes.iter().find(|n| n.node == *node).map_or((String::new(), String::new()), |n| (n.name.clone(), n.part_name.clone()));
             let r = inn.placed.rects[k];
-            out.boxes.push(LBox { kind: BoxKind::Node, node: *node, port: 0, part: *part, name, detail, chips: vec![], bounds: Rect { x: o.x as i32 + r.x, y: o.y as i32 + r.y, w: r.w, h: r.h } });
+            out.boxes.push(LBox { kind: BoxKind::Node, node: *node, port: 0, part: *part, name, detail, chips: vec![], bounds: Rect { x: o.x as i32 + r.x, y: o.y as i32 + r.y, w: r.w, h: r.h }, unavailable: false });
         }
     }
     // Paths: inside a part to its frame's edge, across the view, into the other part.
@@ -1137,11 +1389,12 @@ pub fn layout_routing(g: &Graph, collapsed: bool, expanded: &BTreeSet<u64>, m: &
             }
             points.extend(p);
         }
-        out.paths.push(LPath { wire: i, state: wire_state(w, g), points });
+        out.paths.push(LPath { wire: i, state: wire_state(w, g), points, label: wire_zone_label(w, g) });
     }
     for (i, e) in &inner_edge {
         let part = part_of[&g.wires[*i].from];
-        out.paths.push(LPath { wire: *i, state: wire_state(&g.wires[*i], g), points: shifted(part, &inner[&part].placed.paths[*e]) });
+        let w = &g.wires[*i];
+        out.paths.push(LPath { wire: *i, state: wire_state(w, g), points: shifted(part, &inner[&part].placed.paths[*e]), label: wire_zone_label(w, g) });
     }
     // Ports on every box: inputs on the left edge, outputs on the right edge.
     for (bi, b) in out.boxes.iter().enumerate() {
@@ -1153,8 +1406,8 @@ pub fn layout_routing(g: &Graph, collapsed: bool, expanded: &BTreeSet<u64>, m: &
         match b.kind {
             BoxKind::Node => {
                 if b.node == GRAPH_INPUT {
-                    if b.port == NOTES_PORT {
-                        outs.push((GRAPH_INPUT, NOTES_PORT, PortKind::Notes, 1, "Notes".into()));
+                    if is_notes_port(b.port) {
+                        outs.push((GRAPH_INPUT, b.port, PortKind::Notes, 1, "Notes".into()));
                     } else {
                         let p = g.inputs.iter().find(|p| p.id == b.port);
                         let ch = p.map_or(2, |p| p.channels.max(1));
@@ -1226,9 +1479,14 @@ pub fn layout_routing(g: &Graph, collapsed: bool, expanded: &BTreeSet<u64>, m: &
     // When multiple wires share one port, fan them gently (+/- 1.5px per step, in their placed order) so
     // parallel wires stay distinguishable and never cross.
     let find_port_idx = |ports: &[LPort], w: &Wire, is_input: bool| -> Option<usize> {
-        let (node, port) = if is_input { (w.to, if w.notes { NOTES_PORT } else { w.to_port }) } else { (w.from, if w.notes { NOTES_PORT } else { w.from_port }) };
+        let (node, port) = if is_input {
+            (w.to, if w.notes { NOTES_PORT } else { w.to_port })
+        } else {
+            (w.from, if w.notes { note_source_port(&routing, g, w) } else { w.from_port })
+        };
         let owner_part = part_of.get(&node).copied().unwrap_or(0);
-        if let Some(idx) = ports.iter().position(|p| p.is_input == is_input && p.node == node && p.kind.is_notes() == w.notes && (w.notes || p.port == port)) {
+        let match_port = !w.notes || (!is_input && node == GRAPH_INPUT);
+        if let Some(idx) = ports.iter().position(|p| p.is_input == is_input && p.node == node && p.kind.is_notes() == w.notes && (!match_port || p.port == port)) {
             return Some(idx);
         }
         if owner_part != 0 {
@@ -1336,7 +1594,7 @@ mod tests {
     use serde_json::json;
 
     fn port(channels: u64) -> Port {
-        Port { id: 0, name: "Main".into(), channels }
+        Port { id: 0, name: "Main".into(), channels, mirror_main: false }
     }
 
     // role_of: each role from a node's audio ports and notes (the model's `roleOf`): an instrument, a
@@ -1430,5 +1688,125 @@ mod tests {
         assert!(r.find(GRAPH_INPUT, 4).is_none(), "a port the end does not have");
         assert_eq!(r.find(1, 99).unwrap().name, "Hall", "a plugin by node alone, whatever the port");
         assert!(r.find(2, 0).is_none(), "a node the view does not show");
+    }
+
+    #[test]
+    fn adaptive_midi_blocks_and_unplugged_state() {
+        let j = json!({
+            "audioInputs": [],
+            "audioOutputs": [{"id": 0, "name": "Main", "channels": 2, "mirrorMain": false}],
+            "nodes": [
+                {"id": 1, "name": "Piano", "audioInputs": [], "audioOutputs": [{"id": 0, "name": "Out", "channels": 2}], "noteInputs": 1, "noteOutputs": 0},
+                {"id": 2, "name": "Lead", "audioInputs": [], "audioOutputs": [{"id": 0, "name": "Out", "channels": 2}], "noteInputs": 1, "noteOutputs": 0}
+            ],
+            "parts": [
+                {"id": 10, "name": "Keys", "chain": [1], "input": {"kind": "notes", "devices": [], "zones": []}},
+                {"id": 11, "name": "Synth", "chain": [2], "input": {"kind": "notes", "devices": [{"kind": "usbNamed", "port": 0, "pattern": "KeyLab", "match": "equals"}], "zones": []}}
+            ],
+            "wires": [
+                {"id": 1, "kind": "notes", "owner": "part", "part": 10, "from": GRAPH_INPUT, "to": 1, "fromPort": 0, "toPort": 0},
+                {"id": 2, "kind": "notes", "owner": "part", "part": 11, "from": GRAPH_INPUT, "to": 2, "fromPort": 0, "toPort": 0},
+                {"id": 3, "kind": "audio", "owner": "part", "part": 10, "from": 1, "to": GRAPH_OUTPUT, "fromPort": 0, "toPort": 0},
+                {"id": 4, "kind": "audio", "owner": "part", "part": 11, "from": 2, "to": GRAPH_OUTPUT, "fromPort": 0, "toPort": 0}
+            ]
+        });
+        let g = Graph::read(&j);
+        // When KeyLab is connected: Keys & MIDI + KeyLab ("MIDI in", available).
+        let connected = [json!({"kind": "usb", "name": "KeyLab"})];
+        let opts = RoutingOptions { shown_outputs: None, midi_inputs: &connected, shown_midi: &[] };
+        let r = read_routing_with(&g, &opts);
+        let keylab = r.find(GRAPH_INPUT, NOTES_DEVICE_BASE).expect("KeyLab MIDI input block");
+        assert_eq!((keylab.name.as_str(), keylab.role.as_str(), keylab.unavailable), ("KeyLab", "MIDI in", false));
+        assert_eq!(note_source_port(&r, &g, &g.wires[0]), NOTES_PORT, "all-MIDI part routes from Keys & MIDI");
+        assert_eq!(note_source_port(&r, &g, &g.wires[1]), NOTES_DEVICE_BASE, "device-filtered part routes from KeyLab block");
+
+        // When KeyLab is unplugged: role is "Unplugged" and unavailable is true.
+        let opts_unplugged = RoutingOptions { shown_outputs: None, midi_inputs: &[], shown_midi: &[] };
+        let r_unplugged = read_routing_with(&g, &opts_unplugged);
+        let keylab_u = r_unplugged.find(GRAPH_INPUT, NOTES_DEVICE_BASE).expect("unplugged KeyLab block");
+        assert_eq!((keylab_u.role.as_str(), keylab_u.unavailable), ("Unplugged", true));
+
+        // Layout places the KeyLab box with detail "Unplugged" and unavailable=true, and routes wire 2 from its port.
+        let layout = layout_routing_with(&g, true, &BTreeSet::new(), &Metrics::default(), &opts_unplugged);
+        let keylab_box = layout.boxes.iter().find(|b| b.node == GRAPH_INPUT && b.port == NOTES_DEVICE_BASE).expect("KeyLab box");
+        assert_eq!((keylab_box.name.as_str(), keylab_box.detail.as_str(), keylab_box.unavailable), ("KeyLab", "Unplugged", true));
+        let w2_path = layout.paths.iter().find(|p| g.wires[p.wire].id == 2).expect("wire 2 path");
+        let keylab_port = layout.ports.iter().find(|p| p.node == GRAPH_INPUT && p.port == NOTES_DEVICE_BASE).expect("KeyLab port");
+        assert!((w2_path.points[0].y - keylab_port.pos.y).abs() < 4.0, "wire 2 starts at KeyLab's port, not Keys & MIDI");
+    }
+
+    #[test]
+    fn wire_zone_tags_format_channel_and_key_range() {
+        assert_eq!(format_zone_tag(&[]), "");
+        assert_eq!(format_zone_tag(&[json!({"channels": 65535, "keys": [0, 127]})]), "");
+        assert_eq!(format_zone_tag(&[json!({"channels": 1 << 1, "keys": [0, 127]})]), "Ch 2");
+        assert_eq!(format_zone_tag(&[json!({"channels": 0b1111, "keys": [0, 127]})]), "Ch 1–4");
+        assert_eq!(format_zone_tag(&[json!({"channels": 65535, "keys": [36, 59]})]), "C2–B3");
+        assert_eq!(format_zone_tag(&[json!({"channels": 1 << 1, "keys": [36, 59]})]), "Ch 2 · C2–B3");
+
+        // LPath.label picks up the formatted tag from wire zones (or part input_zones fallback).
+        let j = json!({
+            "audioInputs": [],
+            "audioOutputs": [{"id": 0, "name": "Main", "channels": 2}],
+            "nodes": [{"id": 1, "name": "Piano", "audioOutputs": [{"id": 0, "name": "Out", "channels": 2}], "noteInputs": 1}],
+            "parts": [{"id": 10, "name": "Keys", "chain": [1], "input": {"kind": "notes", "devices": [], "zones": [{"channels": 1 << 1, "keys": [36, 59]}]}}],
+            "wires": [
+                {"id": 1, "kind": "notes", "owner": "part", "part": 10, "from": GRAPH_INPUT, "to": 1, "zones": []},
+                {"id": 2, "kind": "audio", "owner": "part", "part": 10, "from": 1, "to": GRAPH_OUTPUT, "fromPort": 0, "toPort": 0}
+            ]
+        });
+        let g = Graph::read(&j);
+        let layout = layout_routing(&g, true, &BTreeSet::new(), &Metrics::default());
+        let note_path = layout.paths.iter().find(|p| g.wires[p.wire].id == 1).unwrap();
+        let audio_path = layout.paths.iter().find(|p| g.wires[p.wire].id == 2).unwrap();
+        assert_eq!(note_path.label, "Ch 2 · C2–B3");
+        assert_eq!(audio_path.label, "");
+    }
+
+    #[test]
+    fn adaptive_output_blocks_mirror_badges_and_unavailable_ghost() {
+        // Main always shown with +Sub, +USB badge; Sub mirrored -> hidden.
+        let j = json!({
+            "audioInputs": [],
+            "audioOutputs": [
+                {"id": 0, "name": "Main", "channels": 2, "mirrorMain": false},
+                {"id": 1, "name": "Sub", "channels": 2, "mirrorMain": true}
+            ],
+            "usbOutput": {"channel": 0, "present": true},
+            "nodes": [{"id": 1, "name": "Piano", "audioOutputs": [{"id": 0, "name": "Out", "channels": 2}], "noteInputs": 1}],
+            "parts": [{"id": 10, "name": "Keys", "chain": [1]}],
+            "wires": [{"id": 1, "kind": "audio", "owner": "part", "part": 10, "from": 1, "to": GRAPH_OUTPUT, "fromPort": 0, "toPort": 0}]
+        });
+        let g = Graph::read(&j);
+        let r = read_routing(&g);
+        let main = r.find(GRAPH_OUTPUT, 0).expect("Main output");
+        assert_eq!(main.role, "Output · +Sub, +USB");
+        assert!(r.find(GRAPH_OUTPUT, 1).is_none(), "mirrored Sub is hidden");
+
+        // Independent but unwired Sub stays hidden until added via shown_outputs.
+        let mut j2 = j.clone();
+        j2["audioOutputs"][1]["mirrorMain"] = json!(false);
+        j2["usbOutput"] = json!({"channel": 2, "present": true});
+        let g2 = Graph::read(&j2);
+        assert!(read_routing(&g2).find(GRAPH_OUTPUT, 1).is_none(), "unwired independent Sub stays hidden");
+        let shown = BTreeSet::from([1u64]);
+        let r2 = read_routing_with(&g2, &RoutingOptions { shown_outputs: Some(&shown), ..Default::default() });
+        assert_eq!(r2.find(GRAPH_OUTPUT, 0).unwrap().role, "Output");
+        let sub = r2.find(GRAPH_OUTPUT, 1).expect("Sub revealed via shown_outputs");
+        assert_eq!(sub.role, "Output · +USB", "USB taps Sub's starting channel 2");
+
+        // Wire targeting missing port 1 with unavailableOutput: true -> dimmed ghost block "Sub" / "Unavailable".
+        let j3 = json!({
+            "audioInputs": [],
+            "audioOutputs": [{"id": 0, "name": "Main", "channels": 2, "mirrorMain": false}],
+            "nodes": [{"id": 1, "name": "Click", "audioOutputs": [{"id": 0, "name": "Out", "channels": 2}], "noteInputs": 1}],
+            "parts": [{"id": 10, "name": "Click", "chain": [1]}],
+            "wires": [{"id": 1, "kind": "audio", "owner": "part", "part": 10, "from": 1, "to": GRAPH_OUTPUT, "fromPort": 0, "toPort": 1, "unavailableOutput": true}]
+        });
+        let g3 = Graph::read(&j3);
+        let layout3 = layout_routing(&g3, true, &BTreeSet::new(), &Metrics::default());
+        let ghost = layout3.boxes.iter().find(|b| b.node == GRAPH_OUTPUT && b.port == 1).expect("unavailable Sub ghost");
+        assert_eq!((ghost.name.as_str(), ghost.detail.as_str(), ghost.unavailable), ("Sub", "Unavailable", true));
+        assert_eq!(layout3.paths.len(), 1, "wire stays connected to the unavailable ghost block");
     }
 }

@@ -254,7 +254,7 @@ pub(crate) fn boxes(chain: &Value, part: &Value, nodes: &HashMap<u64, &Value>, d
 
 /// Whether a part's devices find an input that is connected, as `resolveDevices` does for a part
 /// with devices (the built-in keys are always there).
-fn devices_found(rules: &Value, inputs: &[Value]) -> bool {
+pub(crate) fn devices_found(rules: &Value, inputs: &[Value]) -> bool {
     let Some(rules) = rules.as_array().filter(|r| !r.is_empty()) else { return true };
     let named = crate::piano::rule_names;
     rules.iter().any(|r| match r["kind"].as_str() {

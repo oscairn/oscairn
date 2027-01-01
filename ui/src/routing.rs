@@ -105,6 +105,10 @@ enum Act {
     WireAudioChannels(u64),
     InsertPluginOnWire(u64),
     Disconnect(u64),
+    /// Toggle an extra output port between Mirror Main and Independent (#1032).
+    ToggleOutputMirror(u64, bool),
+    /// Reroute all Parts/wires on an unavailable output port to an available port (#1032).
+    RouteOutputTo(u64, u64),
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -168,6 +172,12 @@ enum Choice {
     LaneParam(u64, u64, u64, u64),
     SelectWire(u64),
     ConnectPort { part: u64, node: u64, port: u64, is_input: bool, notes: bool },
+    /// `+ Add → Plugin…` opens the universal plugin picker.
+    AddPlugin,
+    /// `+ Add → MIDI Input…` reveals a device-specific MIDI input block (#1031).
+    AddMidiInput(Vec<Value>),
+    /// `+ Add → Audio Output…` reveals a hidden extra output port (switching from Mirror Main if needed, #1032).
+    AddAudioOutput(u64, bool),
 }
 
 /// A lane's wiring waiting for the control it made.
@@ -207,6 +217,7 @@ struct PBox {
     cursor: bool,
     part: bool,
     chevron: i32,
+    unavailable: bool,
 }
 
 impl PBox {
@@ -228,6 +239,7 @@ impl PBox {
             cursor: self.cursor,
             part: self.part,
             chevron: self.chevron,
+            unavailable: self.unavailable,
         }
     }
 }
@@ -239,6 +251,7 @@ struct PWire {
     width: f32,
     alpha: f32,
     mono_badge: bool,
+    label: String,
     mid: (f32, f32),
 }
 
@@ -519,6 +532,12 @@ pub struct Screen {
     /// Parts shown as boxes (the user's choice, kept in the JUCE app's routing-view.txt), except those in `expanded`.
     collapsed: bool,
     expanded: BTreeSet<u64>,
+    /// Extra audio output ports (`id > 0`) explicitly revealed via `+ Add → Audio Output…` (#1032).
+    shown_outputs: BTreeSet<u64>,
+    /// Connected MIDI inputs from `session.status` `midiInputs` (#1031).
+    midi_inputs: Vec<Value>,
+    /// Device-specific MIDI input blocks explicitly revealed via `+ Add → MIDI Input…` (#1031).
+    shown_midi: Vec<Vec<Value>>,
     meters_on: bool,
     /// Show modulation/control links and control pills (off by default, #1012).
     mod_on: bool,
@@ -599,6 +618,9 @@ impl Screen {
             g: Graph::default(),
             collapsed: true,
             expanded: BTreeSet::new(),
+            shown_outputs: BTreeSet::new(),
+            midi_inputs: vec![],
+            shown_midi: vec![],
             meters_on: false,
             mod_on: false,
             peaks: HashMap::new(),
@@ -719,7 +741,7 @@ impl Screen {
         self.g = Graph::read(graph);
         self.dirty = true;
         if let Some((node, port)) = self.routed {
-            let there = if node == GRAPH_INPUT || node == GRAPH_OUTPUT { wires::read_routing(&self.g).find(node, port).is_some() } else { self.g.node(node).is_some() };
+            let there = if node == GRAPH_INPUT || node == GRAPH_OUTPUT { self.routing_nodes().find(node, port).is_some() } else { self.g.node(node).is_some() };
             if !there {
                 self.routed = None;
             }
@@ -741,14 +763,25 @@ impl Screen {
         self.show();
     }
 
-    /// session.status: the plugin that failed, outlined in the danger color.
+    /// session.status: the plugin that failed (outlined in danger) and connected `midiInputs` (#1031).
     pub fn status(&mut self, status: &Value) {
+        let mut changed = false;
         if let Some(list) = status["failures"].as_array() {
             let failures: Vec<(u64, String, String)> = list.iter().map(|f| (f["node"].as_u64().unwrap_or(0), f["name"].as_str().unwrap_or_default().into(), f["reason"].as_str().unwrap_or_default().into())).collect();
             if failures != self.failures {
                 self.failures = failures;
-                self.show();
+                changed = true;
             }
+        }
+        if let Some(list) = status["midiInputs"].as_array() {
+            if *list != self.midi_inputs {
+                self.midi_inputs = list.clone();
+                self.dirty = true;
+                changed = true;
+            }
+        }
+        if changed {
+            self.show();
         }
     }
 
@@ -865,8 +898,20 @@ impl Screen {
 
     // The drawing.
 
+    fn routing_options(&self) -> wires::RoutingOptions<'_> {
+        wires::RoutingOptions {
+            shown_outputs: Some(&self.shown_outputs),
+            midi_inputs: &self.midi_inputs,
+            shown_midi: &self.shown_midi,
+        }
+    }
+
     fn routing_nodes(&self) -> wires::Routing {
-        wires::read_routing(&self.g)
+        wires::read_routing_with(&self.g, &self.routing_options())
+    }
+
+    fn note_source_port(&self, w: &wires::Wire) -> u64 {
+        wires::note_source_port(&self.routing_nodes(), &self.g, w)
     }
 
     fn colors(&self) -> [Color; 10] {
@@ -888,7 +933,7 @@ impl Screen {
             return self.part_of_node(w.from) == self.routed_part || self.part_of_node(w.to) == self.routed_part;
         }
         match self.routed {
-            Some((GRAPH_INPUT, port)) => w.from == GRAPH_INPUT && if w.notes { port == NOTES_PORT } else { w.from_port == port },
+            Some((GRAPH_INPUT, port)) => w.from == GRAPH_INPUT && if w.notes { port == self.note_source_port(w) } else { w.from_port == port },
             Some((GRAPH_OUTPUT, port)) => w.to == GRAPH_OUTPUT && w.to_port == port,
             Some((node, _)) => w.from == node || w.to == node,
             None => true,
@@ -951,7 +996,7 @@ impl Screen {
         let Some(ui) = self.ui.upgrade() else { return };
         let (cw, ch) = self.canvas();
         if self.dirty {
-            self.layout = wires::layout_routing(&self.g, self.collapsed, &self.expanded, &Metrics::default());
+            self.layout = wires::layout_routing_with(&self.g, self.collapsed, &self.expanded, &Metrics::default(), &self.routing_options());
             self.dirty = false;
         }
         // The drawing is not shrunk to fit: its type is the theme's small size at the least (the reference scales it
@@ -999,10 +1044,23 @@ impl Screen {
         // What stays bright: what is chosen and what its wires reach.
         let focus = self.focus();
         let mut reached: HashSet<u64> = HashSet::new();
+        let mut reached_ends: HashSet<(u64, u64)> = HashSet::new();
         let mut reached_parts: HashSet<u64> = HashSet::new();
+        if let Some((n, port)) = self.routed {
+            if n == GRAPH_INPUT || n == GRAPH_OUTPUT {
+                reached_ends.insert((n, port));
+            }
+        }
         for p in &self.layout.paths {
             let w = &self.g.wires[p.wire];
             if self.touches(w) {
+                if w.from == GRAPH_INPUT {
+                    let fp = if w.notes { wires::note_source_port(&routing, &self.g, w) } else { w.from_port };
+                    reached_ends.insert((GRAPH_INPUT, fp));
+                }
+                if w.to == GRAPH_OUTPUT {
+                    reached_ends.insert((GRAPH_OUTPUT, w.to_port));
+                }
                 for n in [w.from, w.to] {
                     reached.insert(n);
                     let part = self.part_of_node(n);
@@ -1025,12 +1083,16 @@ impl Screen {
             let (x, y, w, h) = self.rect(b.bounds);
             let bright = !focus
                 || if b.kind == BoxKind::Node {
-                    if b.node == GRAPH_INPUT || b.node == GRAPH_OUTPUT { reached.contains(&b.node) } else { reached.contains(&b.node) || (self.routed_part != 0 && b.part == self.routed_part) }
+                    if b.node == GRAPH_INPUT || b.node == GRAPH_OUTPUT {
+                        reached_ends.contains(&(b.node, b.port))
+                    } else {
+                        reached.contains(&b.node) || (self.routed_part != 0 && b.part == self.routed_part)
+                    }
                 } else {
                     b.part == self.routed_part || reached_parts.contains(&b.part)
                 };
             box_bright[i] = bright;
-            let mut p = PBox { x, y, w, h, name: b.name.clone(), detail: b.detail.clone(), chips: b.chips.clone(), bright, ..Default::default() };
+            let mut p = PBox { x, y, w, h, name: b.name.clone(), detail: b.detail.clone(), chips: b.chips.clone(), bright, unavailable: b.unavailable, ..Default::default() };
             match b.kind {
                 BoxKind::Frame => {
                     p.chosen = b.part == self.routed_part;
@@ -1159,7 +1221,7 @@ impl Screen {
             let gap = width * 0.5;
             let dash = (w.connected && p.state != WireState::Enabled).then_some((6., 4.));
             let mono_badge = wires::wire_is_mono_to_stereo(w, &self.g);
-            wires_now.push(PWire { commands: wire_commands(&screen, lines, line + gap, dash), color, width: line as f32, alpha, mono_badge, mid: (mid.0 as f32, mid.1 as f32) });
+            wires_now.push(PWire { commands: wire_commands(&screen, lines, line + gap, dash), color, width: line as f32, alpha, mono_badge, label: p.label.clone(), mid: (mid.0 as f32, mid.1 as f32) });
         }
         // Control lines (only shown when Mod toggle is on).
         let mut links_now = vec![];
@@ -1181,6 +1243,7 @@ impl Screen {
             width: w.width,
             alpha: w.alpha,
             mono_badge: w.mono_badge,
+            label: w.label.as_str().into(),
             mid_x: w.mid.0,
             mid_y: w.mid.1,
         });
@@ -1239,14 +1302,85 @@ impl Screen {
         state.set_view(if rows.len() > per { format!("Panel {}–{} of {}", self.panel_first + 1, end, rows.len()) } else { String::new() }.into());
     }
 
-    /// The screen's own actions, which the top bar carries: add a plugin, collapse parts, meters, mod lines.
+    /// The screen's own actions, which the top bar carries: add plugin/I/O, collapse parts, meters, mod lines.
     pub fn bar_tools(&self) -> Vec<crate::topbar::Tool> {
         vec![
-            crate::topbar::Tool::new("+ Plugin"),
+            crate::topbar::Tool::new("+ Add"),
             crate::topbar::Tool { on: self.collapsed, ..crate::topbar::Tool::new("Collapse") },
             crate::topbar::Tool { on: self.meters_on, ..crate::topbar::Tool::new("Meters") },
             crate::topbar::Tool { on: self.mod_on, ..crate::topbar::Tool::new("Mod") },
         ]
+    }
+
+    /// `+ Add` menu: Plugin…, MIDI Input…, and (when hidden extra outputs exist) Audio Output… (#1031, #1032).
+    fn add_menu(&mut self) -> (String, Vec<Item>) {
+        self.choices.clear();
+        let mut items = vec![];
+        self.choices.push(Choice::AddPlugin);
+        items.push(Item::choice("Plugin…", self.choices.len() - 1));
+        // MIDI Input… submenu: Built-in keys, DIN MIDI, and connected USB/network/app MIDI devices.
+        let rule = |kind: &str, port: i64, pattern: &str, matches: &str| json!({"kind": kind, "port": port, "pattern": pattern, "match": matches});
+        let mut midi_entries: Vec<(String, Vec<Value>)> = vec![
+            ("Built-in keys".into(), vec![rule("builtIn", 0, "", "contains")]),
+        ];
+        let mut has_port = false;
+        for e in &self.midi_inputs {
+            let name = e["name"].as_str().unwrap_or_default();
+            let (label, r) = match e["kind"].as_str() {
+                Some("builtIn") => continue,
+                Some("port") => {
+                    has_port = true;
+                    let p = e["port"].as_i64().unwrap_or(0);
+                    let r = rule("port", p, "", "contains");
+                    let lbl = if name.is_empty() {
+                        if p == 0 { "DIN MIDI".into() } else { format!("DIN MIDI {}", p + 1) }
+                    } else {
+                        format!("DIN MIDI ({name})")
+                    };
+                    (lbl, r)
+                }
+                Some("network") => (if name.is_empty() { "Network MIDI".into() } else { name.to_string() }, rule("network", 0, name, "equals")),
+                Some("app") => (if name.is_empty() { "App MIDI".into() } else { name.to_string() }, rule("app", 0, name, "equals")),
+                _ => {
+                    if name.is_empty() {
+                        continue;
+                    }
+                    (name.to_string(), rule("usbNamed", 0, name, "equals"))
+                }
+            };
+            let rules = vec![r];
+            if !midi_entries.iter().any(|(_, existing)| wires::same_midi_rules(existing, &rules)) {
+                midi_entries.push((label, rules));
+            }
+        }
+        if !has_port {
+            let din = vec![rule("port", 0, "", "contains")];
+            if !midi_entries.iter().any(|(_, existing)| wires::same_midi_rules(existing, &din)) {
+                midi_entries.insert(1, ("DIN MIDI".into(), din));
+            }
+        }
+        let mut midi_items = Vec::with_capacity(midi_entries.len());
+        for (label, rules) in midi_entries {
+            self.choices.push(Choice::AddMidiInput(rules));
+            midi_items.push(Item::choice(label, self.choices.len() - 1));
+        }
+        items.push(Item::sub("MIDI Input…", midi_items));
+        // Audio Output… submenu: only when extra output ports (id > 0) exist that aren't currently shown on canvas.
+        let routing = self.routing_nodes();
+        let mut out_items = vec![];
+        for p in &self.g.outputs {
+            if p.id == 0 || routing.find(GRAPH_OUTPUT, p.id).is_some() {
+                continue;
+            }
+            let base = if p.name.is_empty() { format!("Output {}", p.id + 1) } else { p.name.clone() };
+            let label = if p.mirror_main { format!("{base} (Mirror Main)") } else { base };
+            self.choices.push(Choice::AddAudioOutput(p.id, p.mirror_main));
+            out_items.push(Item::choice(label, self.choices.len() - 1));
+        }
+        if !out_items.is_empty() {
+            items.push(Item::sub("Audio Output…", out_items));
+        }
+        ("Add".into(), items)
     }
 
     // The panel.
@@ -1258,12 +1392,24 @@ impl Screen {
     fn endpoint_name(&self, node: u64, port: u64, notes: bool) -> String {
         if node == GRAPH_INPUT {
             if notes {
+                if wires::is_notes_port(port) {
+                    if let Some(n) = self.routing_nodes().find(GRAPH_INPUT, port) {
+                        return n.name.clone();
+                    }
+                }
                 "Keys & MIDI".into()
             } else {
                 self.g.inputs.iter().find(|p| p.id == port).filter(|p| !p.name.is_empty()).map_or_else(|| "Audio in".into(), |p| p.name.clone())
             }
         } else if node == GRAPH_OUTPUT {
-            self.g.outputs.iter().find(|p| p.id == port).filter(|p| !p.name.is_empty()).map_or_else(|| "Output".into(), |p| p.name.clone())
+            self.g
+                .outputs
+                .iter()
+                .find(|p| p.id == port)
+                .filter(|p| !p.name.is_empty())
+                .map(|p| p.name.clone())
+                .or_else(|| self.routing_nodes().find(GRAPH_OUTPUT, port).map(|n| n.name.clone()))
+                .unwrap_or_else(|| if port == 1 { "Sub".into() } else { "Output".into() })
         } else {
             self.g.name_of(node)
         }
@@ -1290,7 +1436,8 @@ impl Screen {
         // Selected wire: slim single-row context bar with Source -> Dest, Level, Channels, On, M, S, + Insert Plugin, Disconnect.
         if let Some(wid) = self.selected_wire {
             if let Some(w) = self.g.wires.iter().find(|w| w.id == wid) {
-                let src = self.endpoint_name(w.from, w.from_port, w.notes);
+                let src_port = if w.notes && w.from == GRAPH_INPUT { self.note_source_port(w) } else { w.from_port };
+                let src = self.endpoint_name(w.from, src_port, w.notes);
                 let dst = self.endpoint_name(w.to, w.to_port, w.notes);
                 let user = w.part.is_none();
                 let mut cells = vec![];
@@ -1346,15 +1493,34 @@ impl Screen {
         let routing = self.routing_nodes();
         let Some(chosen) = routing.find(node, port) else { return rows };
         let info = self.g.node(node);
-        let sends_notes = if node == GRAPH_INPUT { port == NOTES_PORT } else { info.is_some_and(|n| n.note_outputs > 0) };
+        let sends_notes = if node == GRAPH_INPUT { wires::is_notes_port(port) } else { info.is_some_and(|n| n.note_outputs > 0) };
         let mut cells = vec![];
-        if self.primary_port_for_selection().is_some() {
-            cells.push(Self::cell(Act::Connect, "Connect", 0.7));
+        if node == GRAPH_OUTPUT && chosen.unavailable {
+            // Stage-safe unavailable output ghost block: 1-tap Route to Main (+ other available outputs, #1032).
+            cells.push(Self::cell(Act::RouteOutputTo(port, 0), "Route to Main", 1.0));
+            for p in &self.g.outputs {
+                if p.id > 0 {
+                    let target_name = if p.name.is_empty() { format!("Output {}", p.id + 1) } else { p.name.clone() };
+                    cells.push(Self::cell(Act::RouteOutputTo(port, p.id), &format!("Route to {target_name}"), 1.0));
+                }
+            }
+            if !self.touching_wires().is_empty() {
+                cells.push(Self::cell(Act::Wires, "Wires...", 0.7));
+            }
+        } else {
+            if self.primary_port_for_selection().is_some() {
+                cells.push(Self::cell(Act::Connect, "Connect", 0.7));
+            }
+            if !self.touching_wires().is_empty() {
+                cells.push(Self::cell(Act::Wires, "Wires...", 0.7));
+            }
+            if node == GRAPH_OUTPUT && port > 0 {
+                let mirrored = self.g.outputs.iter().find(|p| p.id == port).is_some_and(|p| p.mirror_main);
+                let label = if mirrored { "Independent" } else { "Mirror Main" };
+                cells.push(Self::cell(Act::ToggleOutputMirror(port, !mirrored), label, 0.9));
+            }
         }
-        if !self.touching_wires().is_empty() {
-            cells.push(Self::cell(Act::Wires, "Wires...", 0.7));
-        }
-        if sends_notes && node == GRAPH_INPUT && self.keys_offered {
+        if sends_notes && node == GRAPH_INPUT && port == NOTES_PORT && self.keys_offered {
             cells.push(Self::cell(Act::Keys, "Keyboard", 0.8));
         }
         let lanes: &[(u64, String)] = info.map_or(&[], |n| &n.lanes);
@@ -1475,7 +1641,16 @@ impl Screen {
     fn wire_exists(&self, a: &wires::LPort, b: &wires::LPort) -> bool {
         let (src, dst) = if !a.is_input { (a, b) } else { (b, a) };
         let notes = src.kind.is_notes();
-        self.g.wires.iter().any(|w| w.notes == notes && w.from == src.node && w.to == dst.node && (notes || (w.from_port == src.port && w.to_port == dst.port)))
+        self.g.wires.iter().any(|w| {
+            w.notes == notes
+                && w.from == src.node
+                && w.to == dst.node
+                && if notes {
+                    src.node != GRAPH_INPUT || self.note_source_port(w) == src.port
+                } else {
+                    w.from_port == src.port && w.to_port == dst.port
+                }
+        })
     }
 
     /// Whether two ports are compatible and not already connected by an existing wire.
@@ -1484,12 +1659,35 @@ impl Screen {
     }
 
     /// Connect two compatible, not-yet-connected ports by index in `layout.ports` and commit.
+    /// Connecting a device-specific MIDI input block to a Part updates `parts.input.devices` in one gesture (#1031).
     fn connect_ports_by_index(&mut self, a_idx: usize, b_idx: usize) {
         let (Some(a), Some(b)) = (self.layout.ports.get(a_idx).cloned(), self.layout.ports.get(b_idx).cloned()) else { return };
         if !self.can_connect(&a, &b) {
             return;
         }
         let (src, dst) = if !a.is_input { (a, b) } else { (b, a) };
+        if src.node == GRAPH_INPUT && src.kind.is_notes() && wires::is_device_notes_port(src.port) {
+            let dst_part = if dst.part != 0 { dst.part } else { self.part_of_node(dst.node) };
+            if dst_part != 0 {
+                if let Some(rules) = self.routing_nodes().find(GRAPH_INPUT, src.port).map(|n| n.midi_rules.clone()) {
+                    let mut input = self.json["parts"]
+                        .as_array()
+                        .and_then(|parts| parts.iter().find(|p| p["id"].as_u64() == Some(dst_part)))
+                        .and_then(|p| p["input"].as_object().cloned())
+                        .unwrap_or_default();
+                    if !input.contains_key("kind") {
+                        input.insert("kind".into(), json!("notes"));
+                    }
+                    input.insert("devices".into(), Value::Array(rules.clone()));
+                    if let Some(p) = self.g.parts.iter_mut().find(|p| p.id == dst_part) {
+                        p.input_devices = rules;
+                    }
+                    self.dirty = true;
+                    self.edit("parts.input", json!({"part": dst_part, "input": Value::Object(input)}));
+                    return;
+                }
+            }
+        }
         self.said.clear();
         self.push_connect(src.node, src.port, dst.node, dst.port, src.kind.is_notes());
         self.out.push((Request::Edit, "graph.commit", json!({})));
@@ -1561,7 +1759,8 @@ impl Screen {
         self.choices.clear();
         let mut items = Vec::with_capacity(wires.len());
         for w in wires {
-            let src = self.endpoint_name(w.from, w.from_port, w.notes);
+            let src_port = if w.notes && w.from == GRAPH_INPUT { self.note_source_port(&w) } else { w.from_port };
+            let src = self.endpoint_name(w.from, src_port, w.notes);
             let dst = self.endpoint_name(w.to, w.to_port, w.notes);
             let kind = if w.notes { "Notes" } else { "Audio" };
             let mut label = format!("{src} → {dst} ({kind})");
@@ -1714,9 +1913,40 @@ impl Screen {
     }
 
     /// A choice of the menu that was open.
-    pub fn chosen(&mut self, id: usize) {
-        let Some(choice) = self.choices.get(id).cloned() else { return };
+    pub fn chosen(&mut self, id: usize) -> Outcome {
+        let Some(choice) = self.choices.get(id).cloned() else { return Outcome::Stay };
         match choice {
+            Choice::AddPlugin => {
+                return Outcome::AddPlugin;
+            }
+            Choice::AddMidiInput(rules) => {
+                if !self.shown_midi.iter().any(|existing| wires::same_midi_rules(existing, &rules)) {
+                    self.shown_midi.push(rules.clone());
+                }
+                self.dirty = true;
+                let routing = self.routing_nodes();
+                if let Some(n) = routing.nodes.iter().find(|n| n.node == GRAPH_INPUT && wires::is_device_notes_port(n.port) && wires::same_midi_rules(&n.midi_rules, &rules)) {
+                    self.routed = Some((GRAPH_INPUT, n.port));
+                    self.routed_part = 0;
+                    self.selected_wire = None;
+                    self.panel_first = 0;
+                }
+            }
+            Choice::AddAudioOutput(port, was_mirrored) => {
+                self.shown_outputs.insert(port);
+                if was_mirrored {
+                    if let Some(p) = self.g.outputs.iter_mut().find(|p| p.id == port) {
+                        p.mirror_main = false;
+                    }
+                    self.said.clear();
+                    self.out.push((Request::Edit, "audio.outputMirrors", json!({"port": port, "mode": "independent"})));
+                }
+                self.dirty = true;
+                self.routed = Some((GRAPH_OUTPUT, port));
+                self.routed_part = 0;
+                self.selected_wire = None;
+                self.panel_first = 0;
+            }
             Choice::LaneControl(node, lane, control) => {
                 if control != 0 {
                     self.lane_source(node, lane, control);
@@ -1752,6 +1982,7 @@ impl Screen {
             }
         }
         self.show();
+        Outcome::Stay
     }
 
     fn lane_add(&mut self, op: LaneOp) {
@@ -1893,6 +2124,44 @@ impl Screen {
                 self.stop = None;
                 self.edit("wires.disconnect", json!({"wire": w}));
             }
+            Act::ToggleOutputMirror(port, mirror_main) => {
+                self.said.clear();
+                let mode = if mirror_main { "mirrorMain" } else { "independent" };
+                self.out.push((Request::Edit, "audio.outputMirrors", json!({"port": port, "mode": mode})));
+                if let Some(p) = self.g.outputs.iter_mut().find(|p| p.id == port) {
+                    p.mirror_main = mirror_main;
+                }
+                if mirror_main {
+                    self.shown_outputs.remove(&port);
+                    self.routed = None;
+                    self.stop = None;
+                }
+                self.dirty = true;
+            }
+            Act::RouteOutputTo(from_port, to_port) => {
+                self.said.clear();
+                let mut rerouted_parts: BTreeSet<u64> = BTreeSet::new();
+                let mut user_wires: Vec<(u64, u64, u64)> = vec![];
+                for w in &self.g.wires {
+                    if !w.notes && w.to == GRAPH_OUTPUT && w.to_port == from_port {
+                        if let Some(pid) = w.part {
+                            rerouted_parts.insert(pid);
+                        } else {
+                            user_wires.push((w.id, w.from, w.from_port));
+                        }
+                    }
+                }
+                for pid in rerouted_parts {
+                    self.out.push((Request::Edit, "parts.output", json!({"part": pid, "port": to_port})));
+                }
+                for (wid, from, from_port) in user_wires {
+                    self.out.push((Request::Edit, "wires.disconnect", json!({"wire": wid})));
+                    self.out.push((Request::Edit, "wires.connect", json!({"kind": "audio", "from": from, "to": GRAPH_OUTPUT, "fromPort": from_port, "toPort": to_port})));
+                }
+                self.out.push((Request::Edit, "graph.commit", json!({})));
+                self.routed = None;
+                self.stop = None;
+            }
         }
         Outcome::Stay
     }
@@ -1961,7 +2230,9 @@ impl Screen {
 
     fn press_tool(&mut self, t: usize) -> Outcome {
         match t {
-            0 => return Outcome::AddPlugin,
+            0 => {
+                self.ready_menu = Some(self.add_menu());
+            }
             1 => {
                 self.collapsed = !self.collapsed;
                 self.expanded.clear();
@@ -2616,5 +2887,114 @@ mod tests {
         assert_eq!(model.row_count(), 3);
         assert_eq!(model.row_data(2), Some(9));
         assert_eq!(last, vec![7, 8, 9]);
+    }
+
+    #[test]
+    fn add_io_menu_midi_and_output_toggle_and_route_to_main() {
+        let mut s = crate::tests::Screen::sized(1280, 900);
+        let mut r = Screen::new(&s.ui);
+        let g = json!({
+            "audioInputs": [],
+            "audioOutputs": [
+                {"id": 0, "name": "Main", "channels": 2, "mirrorMain": false},
+                {"id": 1, "name": "Sub", "channels": 2, "mirrorMain": true}
+            ],
+            "usbOutput": {"channel": 0, "present": true},
+            "nodes": [
+                {"id": 1, "name": "Piano", "audioInputs": [], "audioOutputs": [{"id": 0, "name": "Out", "channels": 2}], "noteInputs": 1, "noteOutputs": 0},
+                {"id": 8, "name": "Click", "audioInputs": [], "audioOutputs": [{"id": 0, "name": "Out", "channels": 2}], "noteInputs": 0, "noteOutputs": 0}
+            ],
+            "parts": [
+                {"id": 10, "name": "Keys", "chain": [1], "input": {"kind": "notes", "devices": [], "zones": [{"channels": 1 << 1, "keys": [36, 59]}]}}
+            ],
+            "wires": [
+                {"id": 1, "kind": "notes", "owner": "part", "part": 10, "from": GRAPH_INPUT, "to": 1, "fromPort": 0, "toPort": 0},
+                {"id": 2, "kind": "audio", "owner": "part", "part": 10, "from": 1, "to": GRAPH_OUTPUT, "fromPort": 0, "toPort": 0}
+            ]
+        });
+        r.status(&json!({"failures": [], "midiInputs": [{"kind": "usb", "name": "KeyLab 61"}]}));
+        r.graph(&g);
+        s.frame();
+
+        // Main shows +Sub, +USB; Sub is hidden because mirrorMain is true.
+        let state = s.ui.global::<RoutingState>();
+        assert!(state.get_boxes().iter().any(|b| b.name == "Main" && b.detail == "Output · +Sub, +USB"));
+        assert!(!state.get_boxes().iter().any(|b| b.name == "Sub"));
+        // Note wire carries compact zone tag "Ch 2 · C2–B3".
+        assert!(state.get_wires().iter().any(|w| w.label == "Ch 2 · C2–B3"));
+
+        // + Add menu offers Plugin…, MIDI Input… (with KeyLab 61), and Audio Output… (with Sub).
+        assert_eq!(r.tap_tool(0), Outcome::Stay);
+        let (title, items) = r.take_menu().expect("+ Add menu");
+        assert_eq!(title, "Add");
+        assert_eq!(items.iter().map(|i| i.label.as_str()).collect::<Vec<_>>(), ["Plugin…", "MIDI Input…", "Audio Output…"]);
+        let crate::menu::Kind::Sub(midi_children) = &items[1].kind else { panic!("MIDI Input… submenu") };
+        let crate::menu::Kind::Choice(keylab_id) = midi_children.iter().find(|c| c.label == "KeyLab 61").expect("KeyLab 61 in MIDI Input…").kind else { panic!("choice") };
+        assert_eq!(r.chosen(keylab_id), Outcome::Stay);
+        assert!(state.get_boxes().iter().any(|b| b.name == "KeyLab 61" && b.detail == "MIDI in" && !b.unavailable));
+
+        // Connecting KeyLab 61's Notes port to Part 10 sends parts.input preserving existing zones + graph.commit!
+        let keylab_port = r.layout.ports.iter().position(|p| p.node == GRAPH_INPUT && wires::is_device_notes_port(p.port)).expect("KeyLab port");
+        let keys_notes_in = r.part_port_index(10, true, true).expect("Keys notes input port");
+        r.out.clear();
+        r.tap_port(keylab_port as i32);
+        r.tap_port(keys_notes_in as i32);
+        let sent = std::mem::take(&mut r.out);
+        assert_eq!(sent.iter().map(|o| o.1).collect::<Vec<_>>(), ["parts.input", "graph.commit"]);
+        assert_eq!(sent[0].2["part"], json!(10));
+        assert_eq!(sent[0].2["input"]["devices"], json!([{"kind": "usbNamed", "port": 0, "pattern": "KeyLab 61", "match": "equals"}]));
+        assert_eq!(sent[0].2["input"]["zones"], json!([{"channels": 2, "keys": [36, 59]}]));
+
+        // + Add -> Audio Output… -> Sub (Mirror Main) reveals Sub and sends audio.outputMirrors independent.
+        r.tap_tool(0);
+        let (_, items) = r.take_menu().expect("+ Add menu");
+        let crate::menu::Kind::Sub(out_children) = &items[2].kind else { panic!("Audio Output… submenu") };
+        let crate::menu::Kind::Choice(sub_id) = out_children.iter().find(|c| c.label.starts_with("Sub")).expect("Sub in Audio Output…").kind else { panic!("choice") };
+        r.out.clear();
+        assert_eq!(r.chosen(sub_id), Outcome::Stay);
+        assert!(state.get_boxes().iter().any(|b| b.name == "Sub"));
+        let sent = std::mem::take(&mut r.out);
+        assert_eq!(sent.iter().map(|o| (o.1, o.2.clone())).collect::<Vec<_>>(), [("audio.outputMirrors", json!({"port": 1, "mode": "independent"}))]);
+
+        // Sub is selected: bottom panel offers "Mirror Main" toggle button -> sends mirrorMain and hides Sub.
+        let panel_labels: Vec<String> = state.get_panel().row_data(0).unwrap().cells.iter().map(|c| c.label.to_string()).collect();
+        let mirror_idx = panel_labels.iter().position(|l| l == "Mirror Main").expect("Mirror Main button");
+        r.tap_cell(0, mirror_idx as i32);
+        let sent = std::mem::take(&mut r.out);
+        assert_eq!(sent.iter().map(|o| (o.1, o.2.clone())).collect::<Vec<_>>(), [("audio.outputMirrors", json!({"port": 1, "mode": "mirrorMain"}))]);
+        assert!(!state.get_boxes().iter().any(|b| b.name == "Sub"));
+
+        // Unavailable output ghost block: 1-tap Route to Main reroutes Part 10 + loose wire 3 to Main (port 0).
+        let g_unavail = json!({
+            "audioInputs": [],
+            "audioOutputs": [{"id": 0, "name": "Main", "channels": 2, "mirrorMain": false}],
+            "nodes": [
+                {"id": 1, "name": "Piano", "audioInputs": [], "audioOutputs": [{"id": 0, "name": "Out", "channels": 2}], "noteInputs": 1, "noteOutputs": 0},
+                {"id": 8, "name": "Click", "audioInputs": [], "audioOutputs": [{"id": 0, "name": "Out", "channels": 2}], "noteInputs": 0, "noteOutputs": 0}
+            ],
+            "parts": [{"id": 10, "name": "Keys", "chain": [1]}],
+            "wires": [
+                {"id": 2, "kind": "audio", "owner": "part", "part": 10, "from": 1, "to": GRAPH_OUTPUT, "fromPort": 0, "toPort": 1, "unavailableOutput": true},
+                {"id": 3, "kind": "audio", "owner": "user", "from": 8, "to": GRAPH_OUTPUT, "fromPort": 0, "toPort": 1, "unavailableOutput": true}
+            ]
+        });
+        r.graph(&g_unavail);
+        let sub_idx = state.get_boxes().iter().position(|b| b.name == "Sub" && b.detail == "Unavailable" && b.unavailable).expect("unavailable Sub ghost");
+        r.tap(1, sub_idx as i32);
+        let panel_labels: Vec<String> = state.get_panel().row_data(0).unwrap().cells.iter().map(|c| c.label.to_string()).collect();
+        assert_eq!(panel_labels[0], "Route to Main");
+        assert!(!panel_labels.contains(&"Connect".to_string()));
+        r.out.clear();
+        r.tap_cell(0, 0);
+        let sent = std::mem::take(&mut r.out);
+        assert_eq!(
+            sent.iter().map(|o| (o.1, o.2.clone())).collect::<Vec<_>>(),
+            [
+                ("parts.output", json!({"part": 10, "port": 0})),
+                ("wires.disconnect", json!({"wire": 3})),
+                ("wires.connect", json!({"kind": "audio", "from": 8, "to": GRAPH_OUTPUT, "fromPort": 0, "toPort": 0})),
+                ("graph.commit", json!({})),
+            ]
+        );
     }
 }

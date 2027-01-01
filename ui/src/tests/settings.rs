@@ -300,19 +300,19 @@ fn a_page_asks_when_shown_and_nothing_at_rest() {
     let mut r = Rig::desktop("rest");
     assert!(r.e.calls.is_empty(), "Appearance reads files, not the engine: {:?}", r.e.methods());
     r.page(Id::Audio);
-    assert_eq!(r.e.methods(), ["audio.devices", "audio.outputMode", "capture.buffer", "settings.usbOutput"]);
+    assert_eq!(r.e.methods(), ["audio.devices", "audio.outputMode", "audio.outputMirrors", "capture.buffer", "settings.usbOutput"]);
     r.page(Id::Controllers);
     r.page(Id::Repositories);
     r.page(Id::Keys);
     r.page(Id::About);
-    assert_eq!(r.e.methods(), ["audio.devices", "audio.outputMode", "capture.buffer", "settings.usbOutput", "controllers.inputs", "transport.get", "settings.keepTempo", "packages.repositories", "keys.list", "packages.preinstalled", "system.reset"]);
+    assert_eq!(r.e.methods(), ["audio.devices", "audio.outputMode", "audio.outputMirrors", "capture.buffer", "settings.usbOutput", "controllers.inputs", "transport.get", "settings.keepTempo", "packages.repositories", "keys.list", "packages.preinstalled", "system.reset"]);
     assert!(r.delayed.is_empty(), "nothing is asked again: {:?}", r.delayed);
     r.e.calls.clear();
     r.page(Id::Audio);
     // A status that says nothing changed asks nothing.
     r.status();
     r.status();
-    assert_eq!(r.e.methods(), ["audio.devices", "audio.outputMode", "capture.buffer", "settings.usbOutput"], "only the page's own opening");
+    assert_eq!(r.e.methods(), ["audio.devices", "audio.outputMode", "audio.outputMirrors", "capture.buffer", "settings.usbOutput"], "only the page's own opening");
 }
 
 // An engine that is busy with a long request refuses what is asked; the screen asks again in a moment, and answers the
@@ -821,7 +821,7 @@ fn a_clock_out_switch_turns_an_output_in_the_clocks_set() {
 fn the_audio_devices_are_listed() {
     let mut r = Rig::desktop("audio");
     r.page(Id::Audio);
-    assert_eq!(r.e.methods(), ["audio.devices", "audio.outputMode", "capture.buffer", "settings.usbOutput"]);
+    assert_eq!(r.e.methods(), ["audio.devices", "audio.outputMode", "audio.outputMirrors", "capture.buffer", "settings.usbOutput"]);
     assert_eq!(labels(r.ui()), ["Output", "Output mode", "Input", "Sample rate", "Buffer size", "Capture buffer"]);
     assert_eq!(value_of(r.ui(), "Output"), "Built-in Output ›");
     assert_eq!(value_of(r.ui(), "Output mode"), "Stereo ›");

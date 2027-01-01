@@ -144,7 +144,7 @@ fn the_page_draws_boxes_wires_chips_and_control_lines() {
     assert!(w.commands.starts_with("M "));
     assert!(w.alpha > 0.5 && w.width > 0.);
     assert!(state.get_scale() > 0.3 && state.get_scale() <= 1.);
-    assert_eq!(r.bar_tools().iter().map(|t| (t.label.to_string(), t.on)).collect::<Vec<_>>(), [("+ Plugin".into(), false), ("Collapse".into(), true), ("Meters".into(), false), ("Mod".into(), false)]);
+    assert_eq!(r.bar_tools().iter().map(|t| (t.label.to_string(), t.on)).collect::<Vec<_>>(), [("+ Add".into(), false), ("Collapse".into(), true), ("Meters".into(), false), ("Mod".into(), false)]);
     assert!(panel(&s.ui).is_empty(), "no placeholder panel when nothing is selected");
     // Toggling Mod on reveals control pills and control lines; toggling off hides them again.
     r.tap_tool(3);
@@ -511,7 +511,12 @@ fn a_plugin_is_turned_off_removed_or_opened_in_its_part() {
 fn a_plugin_is_added_outside_the_parts() {
     let mut s = Screen::sized(1280, 720);
     let mut r = routing_screen(&mut s, &graph());
-    assert_eq!(r.tap_tool(0), Outcome::AddPlugin, "+ Plugin opens the universal plugin picker");
+    assert_eq!(r.tap_tool(0), Outcome::Stay, "+ Add opens the Add menu");
+    let (title, items) = r.take_menu().expect("+ Add menu");
+    assert_eq!(title, "Add");
+    assert_eq!(items[0].label, "Plugin…");
+    let crate::menu::Kind::Choice(plugin_id) = items[0].kind else { panic!("Plugin… choice") };
+    assert_eq!(r.chosen(plugin_id), Outcome::AddPlugin, "Plugin… opens the universal plugin picker");
     let hall = Plugin { path: "/p/Hall.clap".into(), id: "fx.hall".into(), name: "Hall".into(), vendor: "Oscairn".into(), features: vec!["audio-effect".into()] };
     r.add_plugin(&hall);
     let sent = std::mem::take(&mut r.out);
@@ -577,8 +582,10 @@ fn routing_add_plugin_uses_universal_picker() {
     }
     drain(&mut f, &mut saw);
     assert_eq!(ui.get_screen(), 12, "on Routing");
-    // Press "+ Plugin" on the bar: opens universal plugin picker (Screen::Library = 13).
+    // Press "+ Add" on the bar, then choose "Plugin…": opens universal plugin picker (Screen::Library = 13).
     ui.global::<crate::Bar>().invoke_action(0);
+    f.screen.frame();
+    ui.global::<crate::MenuState>().invoke_tapped(0);
     f.screen.frame();
     assert_eq!(ui.get_screen(), 13);
     let rows = |ui: &Shell| ui.global::<crate::PartState>().get_rows().iter().map(|r| r.label.to_string()).collect::<Vec<_>>();
@@ -594,8 +601,10 @@ fn routing_add_plugin_uses_universal_picker() {
     shell::act(Action::Cancel(None));
     assert_eq!(ui.get_screen(), 12);
     assert!(!saw.iter().any(|(m, _)| m == "graph.add"), "Back changed nothing");
-    // Re-open "+ Plugin", filter to Effects via sidebar (left arrow into sidebar, move to Effects, confirm), then select Hall.
+    // Re-open "+ Add" -> "Plugin…", filter to Effects via sidebar (left arrow into sidebar, move to Effects, confirm), then select Hall.
     ui.global::<crate::Bar>().invoke_action(0);
+    f.screen.frame();
+    ui.global::<crate::MenuState>().invoke_tapped(0);
     f.screen.frame();
     assert_eq!(ui.get_screen(), 13);
     shell::act(Action::Arrow { dx: -1, dy: 0 }); // enter sidebar on Category heading
@@ -988,7 +997,7 @@ fn routing_opens_from_the_parts_list_and_its_actions_reach_the_engine() {
     assert_eq!((tools.row_data(2).unwrap().label.as_str(), tools.row_data(2).unwrap().enabled), ("Routing", true), "the button is on");
     ui.global::<PartsState>().invoke_tool(2);
     assert_eq!((ui.get_screen(), title(&ui)), (12, "Parts › Routing".to_string()));
-    assert_eq!(ui.global::<crate::Bar>().get_actions().iter().map(|a| a.label.to_string()).collect::<Vec<_>>(), ["+ Plugin", "Collapse", "Meters", "Mod", "Undo Volume of Keys", "Redo", "Save", "Play", "Record", "Capture"], "the screen's own actions first");
+    assert_eq!(ui.global::<crate::Bar>().get_actions().iter().map(|a| a.label.to_string()).collect::<Vec<_>>(), ["+ Add", "Collapse", "Meters", "Mod", "Undo Volume of Keys", "Redo", "Save", "Play", "Record", "Capture"], "the screen's own actions first");
     // The graph is asked and drawn; nothing is chosen.
     want(&mut f, "graph.get", &none, &shared);
     f.screen.frame();

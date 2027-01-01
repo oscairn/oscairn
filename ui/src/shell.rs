@@ -3687,7 +3687,7 @@ impl App {
                     self.on_params(|p| p.chosen(id));
                 }
                 if screen == Some(Screen::Routing) {
-                    self.on_routing(|r| r.chosen(id));
+                    self.routing_act(|r| r.chosen(id));
                 }
                 if screen == Some(Screen::Library) {
                     self.library_act(|l| l.chosen(id));

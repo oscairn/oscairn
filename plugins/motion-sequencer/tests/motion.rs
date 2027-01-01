@@ -388,3 +388,23 @@ fn the_beat_goes_on_without_its_event() {
     assert_eq!(block(&[beat(2.0, f64::NAN)]), []);
     assert_eq!(block(&[]), [(40, 0.1)]);
 }
+
+/// Loading state into a reused instance must re-emit its resting value on the next block (#1029), even when that
+/// resting value equals what the instance sent before state restore.
+#[test]
+fn load_reemits_resting_value_on_reused_instance() {
+    let mut t = Take::new(&[at(SWITCH, 1.0), at(POLARITY, 1.0), at(AMPLITUDE, 0.0)], &[]);
+    t.h.process(&mut [vec![0.0; 128]], &mut [], &[]);
+    assert_eq!(lanes(&t.h), [(0, 0.5)], "first block emits bipolar rest 0.5");
+    t.h.process(&mut [vec![0.0; 128]], &mut [], &[]);
+    assert_eq!(lanes(&t.h), [], "steady resting lane sends nothing extra");
+    // Reload the same bipolar resting state without calling reset(), as a reused instance or DAW state restore can.
+    let state = write_state(
+        1,
+        [at(SWITCH, 1.0), at(POLARITY, 1.0), at(AMPLITUDE, 0.0)].into_iter().map(|(p, v)| (Motion::PARAMS[p].id, v)),
+        &[0, 0],
+    );
+    assert!(t.h.load(&state));
+    t.h.process(&mut [vec![0.0; 128]], &mut [], &[]);
+    assert_eq!(lanes(&t.h), [(0, 0.5)], "reloaded instance must re-emit bipolar rest 0.5 on its next block");
+}

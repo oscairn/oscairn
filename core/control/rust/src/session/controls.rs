@@ -690,6 +690,148 @@ fn drive_visiting(d: &mut dyn Drive, id: u32, value: f64, visits: &mut usize) ->
     Ok(())
 }
 
+/// Drives controls directly on a `Graph` before it is published to the audio thread (`performance.load`,
+/// `load_sound_into`, `performance.import`, #1029). Writes parameter targets straight through each node's `Host`
+/// rather than deferring to `Session::pending`, so the settled values are in place before Block 0 runs and can
+/// never clobber a sleeping lane plugin's initial resting value afterwards.
+struct ImmediateDrive<'a> {
+    graph: &'a Graph,
+    macros: &'a mut Vec<Macro>,
+    written: &'a mut BTreeMap<Destination, f64>,
+    parts: &'a mut [Part],
+    tempo: &'a mut f64,
+    mapping_scene: u32,
+    defer_nodes: &'a BTreeSet<u32>,
+    deferred: Vec<(u32, u32, f64)>,
+    faders: bool,
+}
+impl ImmediateDrive<'_> {
+    fn current_of(graph: &Graph, macros: &[Macro], parts: &[Part], tempo: f64, t: &MacroTarget) -> Option<f64> {
+        match t.kind {
+            TargetKind::Parameter => {
+                let node = graph.node(t.node)?;
+                let info = parameter_info(graph, t.node, t.param)?;
+                if info.maximum > info.minimum {
+                    Some((node.host.parameter_value(t.param) - info.minimum) / (info.maximum - info.minimum))
+                } else {
+                    Some(0.0)
+                }
+            }
+            TargetKind::PartLevel => Some(parts.iter().find(|p| p.id == t.part).map_or(1.0, |p| p.level.clamp(0.0, 1.0))),
+            TargetKind::PartMute => Some(parts.iter().find(|p| p.id == t.part).map_or(0.0, |p| if p.mute { 1.0 } else { 0.0 })),
+            TargetKind::SendLevel => {
+                parts.iter().find(|p| p.id == t.part).and_then(|p| p.sends.iter().find(|s| s.bus == t.bus)).map(|s| s.level.clamp(0.0, 1.0))
+            }
+            TargetKind::Macro => Some(macros.iter().find(|m| m.id == t.macro_id).map_or(0.0, |m| m.value)),
+            TargetKind::Morph => Some(0.0),
+            TargetKind::Tempo => Some((tempo - TEMPO_RANGE.0) / (TEMPO_RANGE.1 - TEMPO_RANGE.0)),
+        }
+    }
+}
+impl Drive for ImmediateDrive<'_> {
+    fn controls(&mut self) -> (&mut Vec<Macro>, &mut BTreeMap<Destination, f64>, u32) {
+        (self.macros, self.written, self.mapping_scene)
+    }
+    fn current(&self, t: &MacroTarget) -> Option<f64> {
+        if t.kind == TargetKind::Parameter {
+            if let Some(&(_, _, plain)) = self.deferred.iter().rev().find(|&&(n, p, _)| n == t.node && p == t.param) {
+                let info = parameter_info(self.graph, t.node, t.param)?;
+                return Some(if info.maximum > info.minimum { (plain - info.minimum) / (info.maximum - info.minimum) } else { 0.0 });
+            }
+        }
+        Self::current_of(self.graph, self.macros, self.parts, *self.tempo, t)
+    }
+    fn apply(&mut self, t: &MacroTarget, v: f64) -> Result<(), String> {
+        match t.kind {
+            TargetKind::Parameter => {
+                let Some(node) = self.graph.node(t.node) else { return Ok(()) };
+                let Some(info) = parameter_info(self.graph, t.node, t.param) else { return Ok(()) };
+                if info.flags & CLAP_PARAM_IS_READONLY != 0 {
+                    return Ok(());
+                }
+                let plain = (info.minimum + (info.maximum - info.minimum) * v).clamp(info.minimum, info.maximum);
+                let plain = if info.flags & CLAP_PARAM_IS_STEPPED != 0 { plain.round() } else { plain };
+                if plain.is_finite() {
+                    if self.defer_nodes.contains(&t.node) {
+                        self.deferred.push((t.node, t.param, plain));
+                    } else {
+                        let _ = node.host.set_parameter(t.param, plain);
+                    }
+                }
+            }
+            TargetKind::PartLevel => {
+                for p in self.parts.iter_mut().filter(|p| p.id == t.part) {
+                    p.level = v;
+                    self.faders = true;
+                }
+            }
+            TargetKind::PartMute => {
+                for p in self.parts.iter_mut().filter(|p| p.id == t.part) {
+                    p.mute = v >= 0.5;
+                    self.faders = true;
+                }
+            }
+            TargetKind::SendLevel => {
+                for p in self.parts.iter_mut().filter(|p| p.id == t.part) {
+                    for send in p.sends.iter_mut().filter(|send| send.bus == t.bus) {
+                        send.level = v;
+                        self.faders = true;
+                    }
+                }
+            }
+            TargetKind::Tempo => {
+                let (low, high) = TEMPO_RANGE;
+                *self.tempo = (((high - low).mul_add(v, low)) * 100.0).round() / 100.0;
+            }
+            TargetKind::Morph | TargetKind::Macro => {}
+        }
+        Ok(())
+    }
+}
+
+/// Unifies shared destinations' `base` and seeds `written` on a prepared `Graph` before `settle_lanes_immediate` (#1029).
+pub(super) fn note_bases_on(
+    graph: &Graph,
+    macros: &mut [Macro],
+    written: &mut BTreeMap<Destination, f64>,
+    parts: &[Part],
+    tempo: f64,
+) {
+    written.clear();
+    let of = |morph: bool| macros.iter().filter(move |m| m.morph == morph).flat_map(|m| m.targets.iter().cloned());
+    let targets: Vec<MacroTarget> = of(false).chain(of(true)).collect();
+    for t in targets {
+        if t.sums() && !written.contains_key(&t.destination()) {
+            set_base(macros, &t, t.base);
+            if let Some(now) = ImmediateDrive::current_of(graph, macros, parts, tempo, &t) {
+                written.insert(t.destination(), now);
+            }
+        }
+    }
+}
+
+/// Settles arriving lane-driven controls directly on `graph` before it is published/committed (#1029).
+/// Nodes in `defer_nodes` (reused `p.beside` instances whose sound switches inside `on_publish`) are returned as
+/// `(node, param, plain)` so the caller can apply them immediately after `select_sound()`.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn settle_lanes_immediate(
+    graph: &Graph,
+    macros: &mut Vec<Macro>,
+    written: &mut BTreeMap<Destination, f64>,
+    parts: &mut [Part],
+    tempo: &mut f64,
+    mapping_scene: u32,
+    arriving: &[Macro],
+    defer_nodes: &BTreeSet<u32>,
+) -> (bool, Vec<(u32, u32, f64)>) {
+    let mut d = ImmediateDrive { graph, macros, written, parts, tempo, mapping_scene, defer_nodes, deferred: Vec::new(), faders: false };
+    for m in arriving.iter().filter(|m| m.source_node != 0) {
+        let Some(value) = d.macros.iter().find(|x| x.id == m.id).map(|x| x.value) else { continue };
+        let _ = drive(&mut d, m.id, value);
+    }
+    (d.faders, d.deferred)
+}
+
 /// The Session driving its own controls (driveMacro's closures): part faders moved are noted for one rebuild.
 struct SessionDrive<'a> {
     s: &'a mut Session,
@@ -1006,11 +1148,27 @@ impl Session {
 
     /// Session::settleLanes: saving never captures modulation (RFC 0011): a lane's absolute targets, saved wherever the
     /// lane had them, load where the controls' own values put them, and the lane drives them again; the controls'
-    /// relative targets modulate again from their saved values.
+    /// relative targets modulate again from their saved values. Writes straight through each target node's host before
+    /// the subsequent `commit()`, so the audio thread's Block 0 lane values are never clobbered by `Session::pending` (#1029).
     pub(super) fn settle_lanes(&mut self, arriving: &[Macro]) {
         deliver(&self.graph, &mut self.controls.list, self.scenes.mapping, &self.scenes.list, &LaneGains::default());
-        for m in arriving.iter().filter(|m| m.source_node != 0) {
-            let _ = self.quietly(|s| s.settle(m.id));
+        let mut tempo = self.shared.tempo.load(SeqCst);
+        let before_tempo = tempo;
+        let (faders, _) = settle_lanes_immediate(
+            &self.graph,
+            &mut self.controls.list,
+            &mut self.controls.written,
+            &mut self.parts,
+            &mut tempo,
+            self.scenes.mapping,
+            arriving,
+            &BTreeSet::new(),
+        );
+        if (tempo - before_tempo).abs() > 1e-9 {
+            let _ = self.quietly(|s| s.set_tempo(tempo));
+        }
+        if faders {
+            let _ = self.quietly(Session::build_parts);
         }
         self.sync_modulation();
     }

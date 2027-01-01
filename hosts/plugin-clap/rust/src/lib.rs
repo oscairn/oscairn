@@ -265,7 +265,7 @@ unsafe fn end_notes(events: *const clap_input_events, out: *const clap_output_ev
 /// The worker program that ships beside this module's own binary, in its bundle or folder (#303); empty: none there, so
 /// plugins run in the DAW's process.
 #[cfg(unix)]
-fn worker_beside() -> String {
+fn module_dir() -> Option<std::path::PathBuf> {
     #[repr(C)]
     struct Found {
         file: *const c_char,
@@ -279,15 +279,14 @@ fn worker_beside() -> String {
     let mut found = Found { file: null(), base: null(), name: null(), at: null() };
     // SAFETY: an address in this module, and the struct dladdr fills.
     if unsafe { dladdr(std::ptr::from_ref(&DESCRIPTOR).cast(), &mut found) } == 0 || found.file.is_null() {
-        return String::new();
+        return None;
     }
     // SAFETY: the loader's own string, as long as the module is loaded.
     let file = std::path::PathBuf::from(unsafe { CStr::from_ptr(found.file) }.to_string_lossy().into_owned());
-    let beside = std::fs::canonicalize(file).ok().and_then(|f| Some(f.parent()?.join("oscairn-plugin-worker")));
-    beside.filter(|w| w.is_file()).and_then(|w| w.to_str().map(str::to_owned)).unwrap_or_default()
+    std::fs::canonicalize(file).ok().and_then(|f| f.parent().map(std::path::Path::to_path_buf))
 }
 #[cfg(windows)]
-fn worker_beside() -> String {
+fn module_dir() -> Option<std::path::PathBuf> {
     use std::ffi::c_void;
     type Handle = *mut c_void;
     unsafe extern "system" {
@@ -298,17 +297,39 @@ fn worker_beside() -> String {
     // GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT
     // SAFETY: an address in this module; the handle is not kept.
     if unsafe { GetModuleHandleExW(0x4 | 0x2, std::ptr::from_ref(&DESCRIPTOR).cast(), &mut module) } == 0 {
-        return String::new();
+        return None;
     }
     let mut buf = [0u16; 1024];
     // SAFETY: our module handle, our buffer.
     let n = unsafe { GetModuleFileNameW(module, buf.as_mut_ptr(), buf.len() as u32) };
     if n == 0 || n as usize >= buf.len() {
-        return String::new();
+        return None;
     }
     let path = std::path::PathBuf::from(String::from_utf16_lossy(&buf[..n as usize]));
-    let beside = path.parent().map(|d| d.join("oscairn-plugin-worker.exe"));
-    beside.filter(|w| w.is_file()).and_then(|w| w.to_str().map(str::to_owned)).unwrap_or_default()
+    path.parent().map(std::path::Path::to_path_buf)
+}
+fn worker_beside() -> String {
+    let name = if cfg!(windows) { "oscairn-plugin-worker.exe" } else { "oscairn-plugin-worker" };
+    module_dir().map(|d| d.join(name)).filter(|w| w.is_file()).and_then(|w| w.to_str().map(str::to_owned)).unwrap_or_default()
+}
+fn resolve_bundled_plugins(env: Option<std::ffi::OsString>, module: Option<std::path::PathBuf>, app_plugins: Option<std::path::PathBuf>) -> std::path::PathBuf {
+    if let Some(dir) = env {
+        return dir.into();
+    }
+    if let Some(dir) = module.map(|d| d.join("plugins")).filter(|d| d.is_dir()) {
+        return dir;
+    }
+    app_plugins.filter(|d| d.is_dir()).unwrap_or_default()
+}
+fn bundled_plugins_beside() -> std::path::PathBuf {
+    let app = if cfg!(target_os = "macos") {
+        Some(std::path::PathBuf::from("/Applications/Oscairn.app/Contents/MacOS/plugins"))
+    } else if cfg!(target_os = "linux") {
+        std::env::var_os("HOME").map(|h| std::path::PathBuf::from(h).join(".local/opt/oscairn/bin/plugins"))
+    } else {
+        None
+    };
+    resolve_bundled_plugins(std::env::var_os("OSCAIRN_BUNDLED_PLUGINS"), module_dir(), app)
 }
 
 unsafe extern "C" fn init(p: *const clap_plugin) -> bool {
@@ -317,7 +338,7 @@ unsafe extern "C" fn init(p: *const clap_plugin) -> bool {
     done(|| {
         // SAFETY: as above.
         let host_params = unsafe { (*s.host).get_extension.map_or(null(), |get| get(s.host, CLAP_EXT_PARAMS.as_ptr())) }.cast();
-        let bundled_plugins = std::env::var_os("OSCAIRN_BUNDLED_PLUGINS").unwrap_or_default().into();
+        let bundled_plugins = bundled_plugins_beside();
         // Set, the engine takes it from there; set but empty, plugins run in the DAW's process.
         let worker = if std::env::var_os("OSCAIRN_PLUGIN_WORKER").is_some() { String::new() } else { worker_beside() };
         let changed = Arc::new(AtomicBool::new(false));
@@ -781,5 +802,30 @@ mod tests {
     fn a_panic_stays_inside() {
         assert_eq!(guard(7, || panic!("inside")), 7);
         assert!(!done(|| panic!("inside")));
+    }
+
+    #[test]
+    fn bundled_plugins_resolves_env_then_beside_then_app() {
+        let root = std::env::temp_dir().join(format!("oscairn-clap-bundled-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let beside_plugins = root.join("bundle/plugins");
+        let app_plugins = root.join("app/plugins");
+        assert!(std::fs::create_dir_all(&beside_plugins).is_ok());
+        assert!(std::fs::create_dir_all(&app_plugins).is_ok());
+
+        // Explicit env var wins (including empty string to disable).
+        assert_eq!(
+            resolve_bundled_plugins(Some("/custom".into()), Some(root.join("bundle")), Some(app_plugins.clone())),
+            std::path::PathBuf::from("/custom")
+        );
+        assert_eq!(resolve_bundled_plugins(Some("".into()), Some(root.join("bundle")), Some(app_plugins.clone())), std::path::PathBuf::new());
+        // Beside module wins over app fallback when env is unset.
+        assert_eq!(resolve_bundled_plugins(None, Some(root.join("bundle")), Some(app_plugins.clone())), beside_plugins);
+        // Falls back to app plugins when bundle has no plugins/ folder.
+        assert_eq!(resolve_bundled_plugins(None, Some(root.join("empty")), Some(app_plugins.clone())), app_plugins);
+        // Empty when neither exists.
+        assert_eq!(resolve_bundled_plugins(None, Some(root.join("empty")), Some(root.join("missing"))), std::path::PathBuf::new());
+
+        let _ = std::fs::remove_dir_all(&root);
     }
 }

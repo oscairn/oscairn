@@ -64,6 +64,8 @@ checker=$build/hosts/plugin-clap/oscairn-widget-check # beside Oscairn.clap's bi
 [ -x "$checker" ] || fail "the build left no $checker"
 scanner=$build/core/oscairn-plugin-scan
 [ -x "$scanner" ] || fail "the build left no $scanner"
+bundled_plugins=$build/hosts/standalone/app/plugins
+[ "$system" = Darwin ] && bundled_plugins=$build/hosts/standalone/app/Oscairn.app/Contents/MacOS/plugins
 [ ! -e "$out" ] || fail "$out is already there"
 mkdir -p "$out"
 case $system in
@@ -89,6 +91,15 @@ for format in $formats; do
 		# The plugin scanner, for the editor's + Add (ui/src/scan.rs); it loads other developers' plugins, as the worker.
 		cp "$scanner" "$plugin/Contents/MacOS/"
 		sign --entitlements "$here/release-macos.entitlements" "$plugin/Contents/MacOS/oscairn-plugin-scan"
+		# Bundled plugins (Motion Sequencer, LFO, etc.) beside the DAW binary (#1028), when built.
+		if [ -d "$bundled_plugins" ]; then
+			mkdir -p "$plugin/Contents/MacOS/plugins"
+			for clap in "$bundled_plugins"/*.clap; do
+				[ -e "$clap" ] || continue
+				cp -R "$clap" "$plugin/Contents/MacOS/plugins/"
+				sign "$plugin/Contents/MacOS/plugins/$(basename "$clap")"
+			done
+		fi
 		sign "$plugin"
 		codesign --verify --strict "$plugin"
 	else
@@ -112,6 +123,19 @@ for format in $formats; do
 		strip "$beside"
 		missing=$(ldd "$beside" | grep 'not found' || true)
 		[ -z "$missing" ] || fail "$beside needs a library that is not there: $missing"
+		# On Linux, Oscairn.clap is a bare .so in ~/.clap/ (scanned recursively by DAWs), so only bundle
+		# plugins/ inside the Oscairn.vst3 bundle; Oscairn.clap falls back to ~/.local/opt/oscairn/bin/plugins (#1028).
+		if [ "$format" = vst3 ] && [ -d "$bundled_plugins" ]; then
+			mkdir -p "$(dirname "$binary")/plugins"
+			for clap in "$bundled_plugins"/*.clap; do
+				[ -e "$clap" ] || continue
+				dest="$(dirname "$binary")/plugins/$(basename "$clap")"
+				cp -R "$clap" "$dest"
+				strip "$dest"
+				missing=$(ldd "$dest" | grep 'not found' || true)
+				[ -z "$missing" ] || fail "$dest needs a library that is not there: $missing"
+			done
+		fi
 	fi
 	for entry in $(entries "$format"); do
 		echo "$exported" | grep -qx "$entry" || fail "$plugin does not export $entry"

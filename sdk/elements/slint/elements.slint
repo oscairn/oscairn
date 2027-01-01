@@ -92,6 +92,12 @@ export global Performance {
     in property <float> beat: 0;
 }
 
+// External focus from the shell's focus map (RFC 0048 step 6, #396): the shell owns the cursor
+// and sends focus(target) / blur; elements with a matching `focus-id` draw their focus ring.
+export global Focus {
+    in property <string> target: "";
+}
+
 // The focus ring: the focus color, `focus-width`, just outside what it rings (placed so where it is used).
 component FocusRing inherits Rectangle {
     in property <bool> shown;
@@ -118,6 +124,7 @@ component ValueKeys inherits FocusScope {
 export component Knob {
     in property <int> param;
     in property <bool> enabled: true;
+    in property <string> focus-id: "";
     property <Slot> slot: Params.slots[param];
     property <float> start;
     // The sweep's angle, clockwise from the top.
@@ -146,7 +153,7 @@ export component Knob {
         dial := Rectangle {
             property <length> side: min(self.width, self.height);
             FocusRing {
-                shown: keys.has-focus;
+                shown: keys.has-focus || (root.focus-id != "" && Focus.target == root.focus-id);
                 border-radius: dial.side;
                 x: (dial.width - dial.side) / 2 - Tokens.focus-width;
                 y: -Tokens.focus-width;
@@ -220,6 +227,7 @@ export component Knob {
 export component Fader {
     in property <int> param;
     in property <bool> enabled: true;
+    in property <string> focus-id: "";
     property <Slot> slot: Params.slots[param];
     min-width: Tokens.touch;
     min-height: 3 * Tokens.touch;
@@ -242,7 +250,7 @@ export component Fader {
         lane := Rectangle {
             property <length> inset: Tokens.touch / 4;
             property <length> run: max(1px, self.height - 2 * inset);
-            FocusRing { shown: keys.has-focus; x: -Tokens.focus-width; y: -Tokens.focus-width; width: parent.width + 2 * Tokens.focus-width; height: parent.height + 2 * Tokens.focus-width; }
+            FocusRing { shown: keys.has-focus || (root.focus-id != "" && Focus.target == root.focus-id); x: -Tokens.focus-width; y: -Tokens.focus-width; width: parent.width + 2 * Tokens.focus-width; height: parent.height + 2 * Tokens.focus-width; }
             Rectangle {
                 width: 6px;
                 y: lane.inset;
@@ -332,6 +340,7 @@ component ActivateKeys inherits FocusScope {
 export component Button {
     in property <string> text;
     in property <bool> enabled: true;
+    in property <string> focus-id: "";
     callback clicked;
     forward-focus: keys;
     accessible-role: button;
@@ -341,7 +350,7 @@ export component Button {
     keys := ActivateKeys { enabled: root.enabled; activated => { root.clicked(); } }
     Pressable {
         enabled: root.enabled;
-        focused: keys.has-focus;
+        focused: keys.has-focus || (root.focus-id != "" && Focus.target == root.focus-id);
         activated => { keys.focus(); root.clicked(); }
         Text { text: root.text; color: root.enabled ? Tokens.text : Tokens.muted; font-size: Tokens.button; }
     }
@@ -351,6 +360,7 @@ export component Button {
 export component Toggle {
     in property <int> param;
     in property <bool> enabled: true;
+    in property <string> focus-id: "";
     property <Slot> slot: Params.slots[param];
     out property <bool> on: slot.value >= 0.5;
     forward-focus: keys;
@@ -364,7 +374,7 @@ export component Toggle {
     Pressable {
         enabled: root.enabled;
         on: root.on;
-        focused: keys.has-focus;
+        focused: keys.has-focus || (root.focus-id != "" && Focus.target == root.focus-id);
         activated => { keys.focus(); Params.set(param, on ? 0 : 1); }
         Text { text: slot.name; color: !root.enabled ? Tokens.muted : root.on ? Tokens.on-accent : Tokens.text; font-size: Tokens.button; }
     }
@@ -374,6 +384,7 @@ export component Toggle {
 export component Selector {
     in property <int> param;
     in property <bool> enabled: true;
+    in property <string> focus-id: "";
     property <Slot> slot: Params.slots[param];
     function move(by: int) {
         if (slot.steps > 0) {
@@ -398,7 +409,7 @@ export component Selector {
     }
     Pressable {
         enabled: root.enabled;
-        focused: keys.has-focus;
+        focused: keys.has-focus || (root.focus-id != "" && Focus.target == root.focus-id);
         activated => { keys.focus(); move(1); }
         HorizontalLayout {
             padding-left: Tokens.pad;
@@ -432,6 +443,7 @@ export component Meter {
 export component TabBar {
     in property <[string]> tabs;
     in-out property <int> current;
+    in property <string> focus-id: "";
     forward-focus: keys;
     accessible-role: tab-list;
     keys := FocusScope {
@@ -445,7 +457,7 @@ export component TabBar {
         spacing: Tokens.gap;
         for name[i] in tabs: Pressable {
             on: i == current;
-            focused: keys.has-focus && i == current;
+            focused: i == current && (keys.has-focus || (root.focus-id != "" && Focus.target == root.focus-id));
             accessible-role: tab;
             accessible-label: name;
             accessible-item-selected: i == current;

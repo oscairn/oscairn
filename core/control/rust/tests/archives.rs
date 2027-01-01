@@ -716,6 +716,14 @@ fn a_plugins_own_ui_is_kept_at_install_and_read_back_for_its_node() {
     install(&mut p, &t.file("Synth.olib"), true, false);
     let folder = t.at("p/Plugins/clap").join(plugin_folder_name(SYNTH, "1"));
     let stored = folder.join(platform()).join("Synth.clap");
+    // The UI module folder (`ui/<platform>/`) is installed beside the bundle with its exec bit set (#397).
+    let stored_ui_bin = folder.join(platform()).join(format!("ui/{}/synth-ui", platform()));
+    assert_eq!(fs::read(&stored_ui_bin).unwrap(), b"ui", "UI module binary installed beside bundle");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        assert_ne!(fs::metadata(&stored_ui_bin).unwrap().permissions().mode() & 0o111, 0, "UI module binary is executable");
+    }
     let node = p.add("synth", stored.to_str().unwrap(), SYNTH).unwrap();
     let kept = p.plugin_ui(node).unwrap().unwrap(); // the install keeps the manifest's ui block
     assert!(kept.prefer_custom && kept.modes[0].min == (960, 560) && kept.module(&platform()) == Some(0), "{kept:?}");
@@ -744,6 +752,7 @@ fn a_plugins_own_ui_is_kept_at_install_and_read_back_for_its_node() {
     fs::remove_dir_all(q_folder.join(platform())).unwrap();
     install(&mut q, &t.file("Plain.olib"), true, false);
     assert!(!q_ui.exists(), "storing a build lacking ui removes stale ui.json");
+    assert!(!q_folder.join(platform()).join("ui").exists(), "storing a build lacking ui has no ui/ folder");
 }
 
 #[test]

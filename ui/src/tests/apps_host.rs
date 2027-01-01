@@ -1471,3 +1471,29 @@ fn a_plugin_ui_opened_again_is_shown_and_closed_it_is_no_crash() {
     drop(host);
     let _ = std::fs::remove_dir_all(&root);
 }
+
+/// A plugin UI killed mid-play (SIGKILL) is reported so the shell opens the generated editor, releases its memory
+/// reservation cleanly without disturbing the engine, and can be opened again afterward (RFC 0048 step 7, #397).
+#[test]
+fn a_plugin_ui_killed_mid_play_reports_stop_and_reopens_cleanly() {
+    let (root, ui) = plugin_ui("sigkill", "#!/bin/sh\nexec sleep 60\n", 24 << 20);
+    let (host, engine, answers, reports) = supervising(&root);
+    host.ask(ui.clone(), OPEN, "", 1);
+    let pid = opened(&answers, 1);
+    // Kill the running plugin UI process group with SIGKILL mid-play.
+    // SAFETY: pid is the process group of the child just started by this test.
+    assert_eq!(unsafe { libc::kill(-pid, libc::SIGKILL) }, 0);
+    let r = report(&reports);
+    assert!(crate::apps::plugin_ui::is(&r.app), "{}", r.app);
+    assert!(r.text.starts_with("The Juno screen stopped"), "{}", r.text);
+    assert_eq!(engine.called("memory.closed"), Some(json!({"app": "plugin-ui.4"})), "reservation released after SIGKILL");
+    // Re-opening after the kill starts a fresh process cleanly.
+    host.ask(ui.clone(), OPEN, "", 2);
+    let pid2 = opened(&answers, 2);
+    assert_ne!(pid2, pid, "fresh process started on reopen");
+    assert_eq!(engine.connects(), 2);
+    host.close(&ui.id);
+    assert!(gone(pid2, std::time::Duration::from_secs(5)), "closed");
+    drop(host);
+    let _ = std::fs::remove_dir_all(&root);
+}

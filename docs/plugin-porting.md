@@ -1490,7 +1490,10 @@ true.
 A mode's `focusMap` (default false) declares that the UI can be driven without touch: a focus order among the
 controls, with arrow keys and the dial stepping through them. Without a focus map the mode is still shown on hardware,
 but the top bar notes that it is touch-only, and holding Back opens the generated editor for encoder access. The focus
-map is in the UI module (the shell keeps the cursor), not in `ui.json`.
+map is in the UI module (the shell keeps the cursor), not in `ui.json`. In `sdk/elements`, export `Focus` beside
+`Tokens` and `Params`, set `focus-id` on each interactive element (`Knob`, `Fader`, `Toggle`, `Selector`, `Button`,
+`TabBar`), bind with `oscairn_elements::bind!(MyUi, Focus)`, and use `oscairn_elements::focus::FocusMap` and
+`FocusCall` to emit the focus map and apply `focus`, `blur`, `activate` and `adjust` calls.
 
 ### Input
 

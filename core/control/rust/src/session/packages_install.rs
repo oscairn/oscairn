@@ -803,7 +803,8 @@ fn format_estimate_cpu(cpu: f64) -> String {
     }
 }
 
-/// Parameters for `store_build` (`performance.cpp:387`), including `Layouts/` preservation (#753).
+/// Parameters for `store_build` (`performance.cpp:387`), including `Layouts/` preservation (#753)
+/// and UI module preservation (`ui/<platform>/`, RFC 0048 step 7, #397).
 pub(super) struct StoreBuild<'a> {
     pub(super) format: &'a str,
     pub(super) id: &'a str,
@@ -816,14 +817,23 @@ pub(super) struct StoreBuild<'a> {
     pub(super) license: &'a str,
     pub(super) cpu: f64,
     pub(super) memory: u64,
+    /// Optional `ui/<platform>` folder inside the build part to copy beside the bundle.
+    pub(super) ui_dir: Option<&'a Path>,
+    /// Optional declared UI module path (relative to the build folder, e.g. `ui/<platform>/my-ui`)
+    /// whose executable bit is set on Unix after installing.
+    pub(super) ui_exec: Option<&'a str>,
 }
 
 /// `storeBuild` (`performance.cpp:387`): put one platform's build into the store atomically,
-/// preserving a sibling `Layouts/` directory (#753).
+/// preserving a sibling `Layouts/` directory (#753) and UI module folder (`ui/<platform>/`, #397).
 pub(super) fn store_build(b: &StoreBuild<'_>) -> Result<(), String> {
     let folder = store_folder(b.format, b.id, b.version)?;
-    fs::create_dir_all(&folder).map_err(|e| format!("{}: {e}", folder.display()))?;
-    let mut identity = read_plugin_identity(&folder);
+    store_build_in(&folder, b)
+}
+
+fn store_build_in(folder: &Path, b: &StoreBuild<'_>) -> Result<(), String> {
+    fs::create_dir_all(folder).map_err(|e| format!("{}: {e}", folder.display()))?;
+    let mut identity = read_plugin_identity(folder);
     if identity.id != b.id || identity.version != b.version || identity.format != b.format {
         identity = PluginIdentity::default();
     }
@@ -834,7 +844,7 @@ pub(super) fn store_build(b: &StoreBuild<'_>) -> Result<(), String> {
     if !b.license.is_empty() {
         identity.license = b.license.to_owned();
     }
-    write_plugin_identity(&folder, &identity)?;
+    write_plugin_identity(folder, &identity)?;
     let partial = folder.join(format!(".{}.partial", b.for_platform));
     let _ = fs::remove_dir_all(&partial);
     fs::create_dir_all(&partial).map_err(|e| format!("{}: {e}", partial.display()))?;
@@ -854,6 +864,33 @@ pub(super) fn store_build(b: &StoreBuild<'_>) -> Result<(), String> {
                 move_into(&layouts, &layouts_dest)?;
             } else {
                 copy_recursive(&layouts, &layouts_dest)?;
+            }
+        }
+    }
+    // Preserve this platform's UI module folder (`ui/<platform>/`) beside the bundle (#397); never follow a symlink.
+    if let Some(ui_src) = b.ui_dir {
+        if fs::symlink_metadata(ui_src).is_ok_and(|m| m.file_type().is_dir()) {
+            let ui_dest = partial.join("ui").join(b.for_platform);
+            if let Some(parent) = ui_dest.parent() {
+                fs::create_dir_all(parent).map_err(|e| format!("{}: {e}", parent.display()))?;
+            }
+            if b.move_files {
+                move_into(ui_src, &ui_dest)?;
+            } else {
+                copy_recursive(ui_src, &ui_dest)?;
+            }
+            #[cfg(unix)]
+            if let Some(rel) = b.ui_exec {
+                use std::os::unix::fs::PermissionsExt;
+                let exec_path = partial.join(rel);
+                if fs::symlink_metadata(&exec_path).is_ok_and(|m| m.file_type().is_file()) {
+                    let mut perms = fs::metadata(&exec_path).map_err(|e| format!("{}: {e}", exec_path.display()))?.permissions();
+                    let mode = perms.mode();
+                    if mode & 0o111 == 0 {
+                        perms.set_mode(mode | 0o755);
+                        fs::set_permissions(&exec_path, perms).map_err(|e| format!("{}: {e}", exec_path.display()))?;
+                    }
+                }
             }
         }
     }
@@ -1046,6 +1083,7 @@ struct StagedAsset {
 
 struct StagedBuildEntry {
     platform: String,
+    part_listing: String,
     path: String,
     sha256: String,
     signatures: Vec<Signature>,
@@ -1398,6 +1436,7 @@ fn stage_parts(p: &Package4, into: &Path, this_platform_only: bool, known_types:
                     if let Some(t) = target {
                         t.builds.push(StagedBuildEntry {
                             platform: part.platform.clone(),
+                            part_listing: part.listing.clone(),
                             path: format!("{}/{}", part.listing, b.path),
                             sha256: b.sha256.clone(),
                             signatures: b.signatures.clone(),
@@ -2611,6 +2650,11 @@ impl Session {
                 }
                 let later = sp.plugins.get(pi + 1..).is_some_and(|rest| rest.iter().any(|q| q.builds.iter().any(|b| b.path == build.path)));
                 let license = if build.license.is_empty() { &p4.manifest.license } else { &build.license };
+                let ui_exec = plugin
+                    .ui
+                    .as_ref()
+                    .and_then(|u| u.module(&build.platform).and_then(|i| u.modules.get(i)).map(|m| m.path.replace("{platform}", &build.platform)));
+                let ui_dir = ui_exec.as_ref().map(|_| sp.into.join(&build.part_listing).join("ui").join(&build.platform));
                 store_build(&StoreBuild {
                     format: &plugin.format,
                     id: &plugin.id,
@@ -2623,6 +2667,8 @@ impl Session {
                     license,
                     cpu: build.cpu,
                     memory: build.memory,
+                    ui_dir: ui_dir.as_deref(),
+                    ui_exec: ui_exec.as_deref(),
                 })?;
                 if build.platform == this_platform {
                     stored = true;
@@ -4798,5 +4844,81 @@ mod tests {
         assert_eq!(record_conflict(&[record("https://repo.test", &[], false)], "org.a", "bbbb"), "");
         // Whichever record of the ID comes first.
         assert!(!record_conflict(&[record("", &[], false), record("https://repo.test", &["aaaa"], false)], "org.a", "bbbb").is_empty());
+    }
+
+    // RFC 0048 step 7 (#397): installing a plugin build preserves `ui/<platform>/` beside the bundle
+    // with its executable bit set on Unix, and replacing it with a build without UI removes the stale `ui/` folder.
+    #[test]
+    fn store_build_keeps_ui_module_beside_bundle_with_exec_bit() {
+        let home = std::env::temp_dir().join(format!("oscairn-store-ui-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&home);
+        let store_dir = home.join("store");
+        let part = home.join("part");
+        let bundle = part.join("Synth.clap");
+        let ui_dir = part.join("ui/macos-arm64");
+        fs::create_dir_all(&ui_dir).unwrap();
+        fs::write(&bundle, b"clap-binary").unwrap();
+        let ui_bin = ui_dir.join("synth-ui");
+        fs::write(&ui_bin, b"#!/bin/sh\nexit 0\n").unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            // Start non-executable (0o644) as extracted from an archive without exec bits.
+            fs::set_permissions(&ui_bin, fs::Permissions::from_mode(0o644)).unwrap();
+        }
+        fs::write(ui_dir.join("theme.json"), b"{}").unwrap();
+
+        store_build_in(
+            &store_dir,
+            &StoreBuild {
+                format: "clap",
+                id: "org.example.ui-synth",
+                version: "1.0.0",
+                name: "UI Synth",
+                for_platform: "macos-arm64",
+                build: &bundle,
+                signatures: &[],
+                move_files: false,
+                license: "MIT",
+                cpu: 0.0,
+                memory: 0,
+                ui_dir: Some(&ui_dir),
+                ui_exec: Some("ui/macos-arm64/synth-ui"),
+            },
+        )
+        .unwrap();
+
+        let installed = store_dir.join("macos-arm64");
+        let installed_bin = installed.join("ui/macos-arm64/synth-ui");
+        assert_eq!(fs::read(&installed_bin).unwrap(), b"#!/bin/sh\nexit 0\n");
+        assert_eq!(fs::read(installed.join("ui/macos-arm64/theme.json")).unwrap(), b"{}");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_ne!(fs::metadata(&installed_bin).unwrap().permissions().mode() & 0o111, 0, "exec bit set");
+        }
+
+        // Replacing with a build that has no UI removes the stale `ui/` folder.
+        store_build_in(
+            &store_dir,
+            &StoreBuild {
+                format: "clap",
+                id: "org.example.ui-synth",
+                version: "1.0.0",
+                name: "UI Synth",
+                for_platform: "macos-arm64",
+                build: &bundle,
+                signatures: &[],
+                move_files: false,
+                license: "MIT",
+                cpu: 0.0,
+                memory: 0,
+                ui_dir: None,
+                ui_exec: None,
+            },
+        )
+        .unwrap();
+        assert!(!installed.join("ui").exists(), "stale ui/ removed");
+        let _ = fs::remove_dir_all(&home);
     }
 }

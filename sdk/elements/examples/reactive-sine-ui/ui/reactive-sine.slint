@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: MIT
 // The reactive sine example's custom UI: knobs for the envelope and level, a meter that follows the
 // output in real time (the plugin's "level" UI channel), showing the full custom-reactive-UI path.
-import { Knob, Meter, Section, Label, Tokens, Params } from "@oscairn/elements.slint";
-export { Tokens, Params }
+import { Knob, Meter, Section, Label, Tokens, Params, Focus } from "@oscairn/elements.slint";
+export { Tokens, Params, Focus }
 
 export component ReactiveSineUi inherits Window {
     title: Params.title != "" ? Params.title : "Reactive Sine";
@@ -22,15 +22,15 @@ export component ReactiveSineUi inherits Window {
                     spacing: Tokens.gap;
                     HorizontalLayout {
                         spacing: Tokens.gap;
-                        Knob { param: 1; }
-                        Knob { param: 2; }
+                        Knob { param: 1; focus-id: "attack"; }
+                        Knob { param: 2; focus-id: "release"; }
                     }
                 }
                 VerticalLayout {
                     spacing: Tokens.gap;
                     HorizontalLayout {
                         spacing: Tokens.gap;
-                        Knob { param: 0; }
+                        Knob { param: 0; focus-id: "level"; }
                         Meter { channel: 0; }
                     }
                 }

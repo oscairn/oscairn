@@ -14,6 +14,7 @@
 //! exported to another host (a DAW, a clap-wrapper standalone), the Rust SDK's `gui::Module` runs it as `my-ui
 //! --stdio`: it edits the plugin's parameters over its standard input and output, and exits when the plugin closes them.
 
+pub mod focus;
 pub mod link;
 pub mod reference;
 pub mod tokens;
@@ -186,10 +187,13 @@ pub trait Ui: slint::ComponentHandle + 'static {
     fn on_send(&self, f: Box<dyn Fn(i32, Vec<f32>)>);
     /// Updates the Slint `Performance` global when the module opts into `oscairn.performance` (`bind!(MyUi, Performance)`).
     fn set_performance(&self, _perf: &PerformanceState) {}
+    /// Updates the Slint `Focus` global's active target ID (`""` to clear) when the module exports `Focus` (`bind!(MyUi, Focus)`).
+    fn set_focus(&self, _target: &str) {}
 }
 
 /// Implements [`Ui`] for a component of the module's own Slint, through its `Tokens`, `Params` and `Slot`.
-/// Use `bind!(MyUi, Performance)` when the module's Slint file also exports `Performance` and `PerfControl`.
+/// Use `bind!(MyUi, Performance)`, `bind!(MyUi, Focus)`, or `bind!(MyUi, Performance, Focus)` when the module's
+/// Slint file also exports `Performance` / `PerfControl` or `Focus`.
 #[macro_export]
 macro_rules! bind {
     ($ui:ty) => {
@@ -197,9 +201,31 @@ macro_rules! bind {
             $crate::bind!(@core);
         }
     };
+    ($ui:ty, Focus) => {
+        impl $crate::Ui for $ui {
+            $crate::bind!(@core);
+            $crate::bind!(@focus);
+        }
+    };
     ($ui:ty, Performance) => {
         impl $crate::Ui for $ui {
             $crate::bind!(@core);
+            $crate::bind!(@performance);
+        }
+    };
+    ($ui:ty, Performance, Focus) => {
+        impl $crate::Ui for $ui {
+            $crate::bind!(@core);
+            $crate::bind!(@performance);
+            $crate::bind!(@focus);
+        }
+    };
+    (@focus) => {
+            fn set_focus(&self, target: &str) {
+                $crate::slint::ComponentHandle::global::<Focus>(self).set_target(target.into());
+            }
+    };
+    (@performance) => {
             fn set_performance(&self, p: &$crate::PerformanceState) {
                 let g = $crate::slint::ComponentHandle::global::<Performance>(self);
                 g.set_held_keys($crate::slint::ModelRc::new($crate::slint::VecModel::from(p.held.to_vec())));
@@ -225,7 +251,6 @@ macro_rules! bind {
                 g.set_tempo(p.tempo);
                 g.set_beat(p.beat);
             }
-        }
     };
     (@core) => {
             fn set_tokens(&self, t: &$crate::tokens::Tokens) {

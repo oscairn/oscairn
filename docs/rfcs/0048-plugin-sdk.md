@@ -50,10 +50,14 @@ Checked when built and tested; the sections below say how. The device shell's Wa
     refused map. The shell uses it for a running module (`ui/src/shell/own_glue.rs`): while the module's surface is in
     front, the panel's dial, arrows, page buttons, OK, Back, DEC and INC go to the focus handling and never to the
     module as keys. The top bar's pane move gives the bar the cursor, and Back held on the computer keyboard (600 ms),
-    like the toggle, opens the generated editor (tests: `ui/src/tests/plugin_screen.rs`). Left: a transport for the map
+    like the toggle, opens the generated editor (tests: `ui/src/tests/plugin_screen.rs`). In `sdk/elements`, every
+    interactive element (`Knob`, `Fader`, `Toggle`, `Selector`, `Button`, `TabBar`) accepts `focus-id` and draws its
+    `FocusRing` from the `Focus` global (`bind!(MyUi, Focus)`), with `oscairn_elements::focus` (`FocusMap`, `FocusCall`,
+    `FocusAction`) and an end-to-end no-pointer test (`sdk/elements/tests/focus_contract.rs`) verifying focus-ring
+    pixels, parameter edits with gestures, button/tab activation, blur, and Back held. Left: a transport for the map
     and the calls between module and shell (the engine relays UI channels only between a plugin and its UIs, so every
-    module is touch-only until one is decided). Also left: Back held from the panel (the engine's totals say when a
-    confirming control is let go, not Back), and the elements' focus rings (needs step 5).
+    module is touch-only until one is decided), and Back held from the hardware panel (the engine's totals say when a
+    confirming control is let go, not Back).
 - [ ] 7. The device-side host: the shell's small Wayland compositor, sandbox, supervision, budgets (#397)
   - Built: a UI module runs as a restricted app bound to its plugin's node (`ui/src/apps/plugin_ui.rs`, `apps.connect`'s
     `node`, which limits the connection to that node's parameters and UI channels), supervised by the apps' host (crash,
@@ -66,10 +70,11 @@ Checked when built and tested; the sections below say how. The device shell's Wa
     in, and stops it when the page goes or the pick changes. Under the compositor it puts the module's surface in front
     once the surface is there. A module that cannot start, crashes, hangs or goes over its memory gives the generated
     editor on the same page, with the host's report in the bar, and is started again when its page next opens or the
-    toggle asks (`ui/src/shell/own_glue.rs`; tests: `ui/src/tests/plugin_screen.rs`). Left: the install keeping the
-    module (`ui/<platform>/`) beside the bundle with its exec bit (until then the shell finds no program and the
-    generated editor shows, with why in the bar), the reference UI on the FANTOM-0 with the module killed mid-play, and
-    the compositor's cost measured there.
+    toggle asks (`ui/src/shell/own_glue.rs`; tests: `ui/src/tests/plugin_screen.rs`,
+    `ui/src/tests/apps_host.rs`'s `a_plugin_ui_killed_mid_play_reports_stop_and_reopens_cleanly`). Package install
+    (`core/control/rust/src/session/packages_install.rs`) keeps `ui/<platform>/` beside the installed bundle with its
+    executable bit set on Unix (tested by `core/control/rust/tests/archives.rs`). Left: running the reference UI on the
+    FANTOM-0 with the module killed mid-play, and measuring the compositor's cost there.
 - [x] 7a. Performance input for the UI: notes, pedals, wheels, assigned controls and transport, read-only on the message channel (#398)
   Built: the engine's lock-free/alloc-free RT ring (`core/control/rust/src/session/live_input.rs`) and `ui.performance`
   RPC, opt-in enforcement via `apps.connect`'s `inputs` (matching the manifest's `ui.inputs`) passed by the UI host
@@ -152,6 +157,10 @@ Checked when built and tested; the sections below say how. The device shell's Wa
     out-of-repo build verification against real JUCE and clap-juce-extensions (external dependencies; Oscairn's repo
     intentionally stays JUCE-free per `tools/check-no-juce.sh`).
 - [ ] 14. A reference plugin with a fully custom UI, and the porting guide's new chapters (#405)
+  - Built: `sdk/rust/examples/reactive-sine` (CLAP + VST3 + standalone via `gui::Module` and `oscairn.ui-channel`) and
+    `sdk/elements/examples/reactive-sine-ui` (Slint custom UI with live meter and `Focus` / `focus-id` bindings), plus
+    the porting guide's chapters in `docs/plugin-porting.md` (custom UI, UI channels, modes, input, and export). Left:
+    live FANTOM-07 and DAW/standalone manual smoke verification.
 
 ## Problem
 

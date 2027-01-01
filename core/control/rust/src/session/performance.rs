@@ -172,6 +172,8 @@ pub(super) struct State {
     pub(in crate::session) usb_output_present: bool,
     /// Global Main Out folding mode (#1013): Stereo, MonoSum, or LeftOnly.
     pub(in crate::session) output_mode: oscairn_engine_core::graph::OutputMode,
+    /// Bitmask of extra output ports (`p >= 1 && p < 64`) mirroring Main Out post-`OutputMode` (#1032).
+    pub(in crate::session) output_mirrors: u64,
 }
 
 /// The keep-tempo setting the last engine saved (issue #471), beside the other persistent settings: an integer read as
@@ -212,6 +214,32 @@ pub(super) fn saved_output_mode() -> oscairn_engine_core::graph::OutputMode {
         Some(json::Value::String(s)) => OutputMode::parse(s).unwrap_or(OutputMode::Stereo),
         _ => OutputMode::Stereo,
     }
+}
+
+/// The output mirror bitmask the last engine saved (#1032); 0 when none was, or what was is not valid JSON.
+pub(super) fn saved_output_mirrors() -> u64 {
+    use std::io::Read;
+    let Ok(path) = crate::files::data_home().map(|h| h.join("output-mirrors.json")) else {
+        return 0;
+    };
+    let Ok(file) = std::fs::File::open(path) else { return 0 };
+    let mut text = String::new();
+    if file.take(4096).read_to_string(&mut text).is_err() {
+        return 0;
+    }
+    let Some(v) = json::parse(text.as_bytes()) else { return 0 };
+    let Some(json::Value::Array(items)) = v.member("mirrors") else { return 0 };
+    let mut mask = 0u64;
+    for item in items.iter().take(64) {
+        if let json::Value::Number(n) = item {
+            if let Ok(port) = n.parse::<u32>() {
+                if (1..64).contains(&port) {
+                    mask |= 1u64 << port;
+                }
+            }
+        }
+    }
+    mask & !1u64
 }
 
 pub(in crate::session) fn weakly_canonical(path: &Path) -> Option<PathBuf> {
@@ -909,6 +937,32 @@ impl Session {
     }
     pub fn output_mode(&self) -> oscairn_engine_core::graph::OutputMode {
         self.performance.output_mode
+    }
+
+    /// Output port mirroring (#1032): sets whether extra output port `port` (`1 <= port < output_ports.len()`)
+    /// mirrors Main Out post-`OutputMode`, persists `output-mirrors.json`, updates the graph atomically,
+    /// and notifies `graph` subscribers.
+    pub fn set_output_mirror(&mut self, port: u32, mirror: bool) -> Result<(), String> {
+        let count = self.graph.output_ports().len();
+        if !(1..64).contains(&port) || (port as usize) >= count {
+            return Err(format!("output port {port} cannot mirror Main (available extra ports: 1..{count})"));
+        }
+        let next = if mirror {
+            (self.performance.output_mirrors | (1u64 << port)) & !1u64
+        } else {
+            self.performance.output_mirrors & !(1u64 << port)
+        };
+        let list: Vec<String> = (1u32..64).filter(|&p| (next >> p) & 1 != 0).map(|p| p.to_string()).collect();
+        let body = format!("{{\"format\":\"oscairn.outputMirrors\",\"version\":1,\"mirrors\":[{}]}}\n", list.join(","));
+        crate::files::write_atomically(&crate::files::data_home()?.join("output-mirrors.json"), &body)?;
+        self.performance.output_mirrors = next;
+        self.graph.set_output_mirrors(next);
+        self.revision += 1;
+        self.publish(super::ChangeKind::Graph, 0, 0, 0.0, false);
+        Ok(())
+    }
+    pub fn output_mirrors(&self) -> u64 {
+        self.performance.output_mirrors & !1u64
     }
 
     pub fn set_performance_info(&mut self, info: &PerformanceInfo) -> Result<(), String> {

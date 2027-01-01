@@ -377,6 +377,7 @@ const GRANTS: &[(&str, u32)] = &[
     ("settings.usbLevel", EDIT),
     ("settings.usbOutput", EDIT),
     ("audio.outputMode", EDIT),
+    ("audio.outputMirrors", EDIT),
 ];
 
 pub(crate) fn grant(name: &str) -> Option<u32> {
@@ -534,7 +535,7 @@ fn permitted(session: &Session, granted: u32, method: &str, p: &Value) -> Result
     Ok(())
 }
 
-const HELLO: &str = r#"{"protocolVersion":1,"server":"oscairn","capabilities":["performance.save","performance.load","performance.reload","performance.prepare","performance.warmth","performance.reopen","performance.export","budget.set","budget.forget","budget.estimate","performance.info","performance.setInfo","library.query","library.favorite","library.tag","library.edit","library.copy","library.export","library.exportLibrary","setlists.get","setlists.save","library.types","library.folders","library.addFolder","library.removeFolder","audition.start","audition.stop","audition.switch","audition.get","record.start","record.stop","record.get","record.takes","library.rescan","library.contents","library.install","library.libraries","library.uninstall","library.delete","library.save","library.load","parts.saveSound","parts.loadSound","parts.fromSound","parts.exportSound","performance.contents","performance.import","state.info","state.save","window.info","window.show","presets.list","properties.list","properties.get","properties.set","properties.request","sounds.get","sounds.prepare","sounds.select","sounds.discard","sounds.presets","assets.register","assets.import","assets.libraries","assets.uninstall","assets.collect","session.status","engine.attach","engine.release","engine.timing","params.list","params.get","params.set","params.text","params.gesture","ui.channels","ui.read","ui.send","ui.performance","graph.audio-routing","graph.get","graph.add","effects.create","effects.resources","instruments.share","graph.remove","graph.replace","graph.connect","graph.disconnect","graph.map","graph.unmap","graph.commit","graph.offMode","parts.add","parts.remove","parts.insert","parts.removeNode","parts.move","parts.addSplit","parts.removeSplit","parts.addLane","parts.removeLane","parts.lane","parts.input","parts.output","parts.send","parts.level","parts.name","parts.solo","parts.pan","master.set","graph.role","parts.meters","wires.meters","edit.undo","edit.redo","edit.history","wires.connect","wires.disconnect","wires.splice","wires.channels","wires.enable","graph.enable","wires.mix","wires.zones","scenes.add","scenes.store","scenes.select","scenes.remove","scenes.name","scenes.scope","scenes.transition","scenes.tempo","scenes.untouched","controls.add","controls.remove","controls.name","controls.targets","controls.source","controls.set","subscribe","unsubscribe","transport.get","transport.set","notes.send","notes.controller","notes.panic","midi.ignore","controllers.set","controllers.view","controllers.get","controllers.inputs","controllers.choose","controllers.ignore","controllers.sceneSelect","controllers.resetShift","pads.get","pads.set","pads.play","pads.pressure","assignments.get","assignments.set","assignments.link","assignments.latch","assignments.reset","assignments.takeUp","assignments.controls","input.get","input.set","play.get","play.set","parts.midiOut","trust.list","trust.set","trust.remove","packages.list","packages.findItem","packages.install","packages.addPart","packages.removePart","packages.job","packages.cancel","packages.installed","packages.removal","packages.uninstall","packages.preinstalled","packages.repositories","packages.addRepository","packages.removeRepository","packages.enableRepository","packages.setDeviceRepositories","keys.list","keys.make","memory.release","record.retro","record.delete","record.rename","record.play","record.storage","record.export","record.exportJob","record.exportCancel","harmony.get","harmony.set","hardware.capabilities","audio.devices","audio.set","audio.outputMode","panel.lamps","settings.keepTempo","settings.usbLevel","settings.usbOutput","apps.registerSource","apps.registerAudio","apps.unregisterAudio","apps.setAudio","ports.list","system.rolandNextBoot","system.reset"],"limits":{"messageBytes":65536,"depth":32,"batch":64,"parameterChanges":128}}"#;
+const HELLO: &str = r#"{"protocolVersion":1,"server":"oscairn","capabilities":["performance.save","performance.load","performance.reload","performance.prepare","performance.warmth","performance.reopen","performance.export","budget.set","budget.forget","budget.estimate","performance.info","performance.setInfo","library.query","library.favorite","library.tag","library.edit","library.copy","library.export","library.exportLibrary","setlists.get","setlists.save","library.types","library.folders","library.addFolder","library.removeFolder","audition.start","audition.stop","audition.switch","audition.get","record.start","record.stop","record.get","record.takes","library.rescan","library.contents","library.install","library.libraries","library.uninstall","library.delete","library.save","library.load","parts.saveSound","parts.loadSound","parts.fromSound","parts.exportSound","performance.contents","performance.import","state.info","state.save","window.info","window.show","presets.list","properties.list","properties.get","properties.set","properties.request","sounds.get","sounds.prepare","sounds.select","sounds.discard","sounds.presets","assets.register","assets.import","assets.libraries","assets.uninstall","assets.collect","session.status","engine.attach","engine.release","engine.timing","params.list","params.get","params.set","params.text","params.gesture","ui.channels","ui.read","ui.send","ui.performance","graph.audio-routing","graph.get","graph.add","effects.create","effects.resources","instruments.share","graph.remove","graph.replace","graph.connect","graph.disconnect","graph.map","graph.unmap","graph.commit","graph.offMode","parts.add","parts.remove","parts.insert","parts.removeNode","parts.move","parts.addSplit","parts.removeSplit","parts.addLane","parts.removeLane","parts.lane","parts.input","parts.output","parts.send","parts.level","parts.name","parts.solo","parts.pan","master.set","graph.role","parts.meters","wires.meters","edit.undo","edit.redo","edit.history","wires.connect","wires.disconnect","wires.splice","wires.channels","wires.enable","graph.enable","wires.mix","wires.zones","scenes.add","scenes.store","scenes.select","scenes.remove","scenes.name","scenes.scope","scenes.transition","scenes.tempo","scenes.untouched","controls.add","controls.remove","controls.name","controls.targets","controls.source","controls.set","subscribe","unsubscribe","transport.get","transport.set","notes.send","notes.controller","notes.panic","midi.ignore","controllers.set","controllers.view","controllers.get","controllers.inputs","controllers.choose","controllers.ignore","controllers.sceneSelect","controllers.resetShift","pads.get","pads.set","pads.play","pads.pressure","assignments.get","assignments.set","assignments.link","assignments.latch","assignments.reset","assignments.takeUp","assignments.controls","input.get","input.set","play.get","play.set","parts.midiOut","trust.list","trust.set","trust.remove","packages.list","packages.findItem","packages.install","packages.addPart","packages.removePart","packages.job","packages.cancel","packages.installed","packages.removal","packages.uninstall","packages.preinstalled","packages.repositories","packages.addRepository","packages.removeRepository","packages.enableRepository","packages.setDeviceRepositories","keys.list","keys.make","memory.release","record.retro","record.delete","record.rename","record.play","record.storage","record.export","record.exportJob","record.exportCancel","harmony.get","harmony.set","hardware.capabilities","audio.devices","audio.set","audio.outputMode","audio.outputMirrors","panel.lamps","settings.keepTempo","settings.usbLevel","settings.usbOutput","apps.registerSource","apps.registerAudio","apps.unregisterAudio","apps.setAudio","ports.list","system.rolandNextBoot","system.reset"],"limits":{"messageBytes":65536,"depth":32,"batch":64,"parameterChanges":128}}"#;
 
 fn host_failure(e: HostError) -> Failure {
     match e {
@@ -679,6 +680,60 @@ fn invoke(session: &mut Session, client: &mut JsonRpc, relay: Option<&mut (dyn A
             fields(p, &[])?;
             Ok(format!(r#"{{"mode":"{}"}}"#, session.output_mode().as_str()))
         }
+        // Per-output-port Main mirroring (#1032): extra output ports (`port >= 1`) can either be `"independent"`
+        // or `"mirrorMain"` (mirroring Main Out post-master / post-`OutputMode`).
+        "audio.outputMirrors" => {
+            let reply = |session: &Session, accepted: bool| {
+                let mask = session.output_mirrors();
+                let ports = session.graph().output_ports();
+                let mirrors: Vec<String> = (1..ports.len().min(64))
+                    .filter(|&i| (mask >> i) & 1 != 0)
+                    .map(|i| i.to_string())
+                    .collect();
+                let port_items: Vec<String> = ports
+                    .iter()
+                    .enumerate()
+                    .map(|(idx, port)| {
+                        let mode = if idx == 0 {
+                            "main"
+                        } else if idx < 64 && ((mask >> idx) & 1 != 0) {
+                            "mirrorMain"
+                        } else {
+                            "independent"
+                        };
+                        format!(
+                            r#"{{"id":{},"name":{},"channels":{},"mode":"{mode}"}}"#,
+                            port.id,
+                            json::quote(session.output_port_name(port.id).unwrap_or_default()),
+                            port.channels
+                        )
+                    })
+                    .collect();
+                if accepted {
+                    format!(r#"{{"accepted":true,"mirrors":[{}],"ports":[{}]}}"#, mirrors.join(","), port_items.join(","))
+                } else {
+                    format!(r#"{{"mirrors":[{}],"ports":[{}]}}"#, mirrors.join(","), port_items.join(","))
+                }
+            };
+            if p.member("port").is_some() || p.member("mode").is_some() {
+                fields(p, &["port", "mode"])?;
+                let port = integer(p.member("port"), u32::MAX)?;
+                let mode = string(p.member("mode"))?;
+                let mirror = match mode {
+                    "independent" => false,
+                    "mirrorMain" => true,
+                    _ => return Err(invalid("mode is independent or mirrorMain")),
+                };
+                let count = session.graph().output_ports().len();
+                if !(1..64).contains(&port) || (port as usize) >= count {
+                    return Err(invalid("port must name an extra output port (1..outputPorts)"));
+                }
+                session.set_output_mirror(port, mirror).map_err(|e| Failure::new(-32005, e))?;
+                return Ok(reply(session, true));
+            }
+            fields(p, &[])?;
+            Ok(reply(session, false))
+        }
         // Roland's own system at the next power-on, where the device's start names the file its boot script honors.
         "system.rolandNextBoot" => {
             fields(p, &["set"])?;
@@ -760,7 +815,7 @@ fn invoke(session: &mut Session, client: &mut JsonRpc, relay: Option<&mut (dyn A
                 return Ok(format!(
                     r#"{{"parts":{},"wires":{},"disabled":{}}}"#,
                     join(&saved.parts.iter().map(part_json).collect::<Vec<_>>()),
-                    join(&saved.wires.iter().map(wire_json).collect::<Vec<_>>()),
+                    join(&saved.wires.iter().map(|w| wire_json(w, session.graph().output_ports())).collect::<Vec<_>>()),
                     join(&saved.disabled.iter().map(u32::to_string).collect::<Vec<_>>())
                 ));
             }
@@ -1824,14 +1879,29 @@ fn graph_json(session: &mut Session) -> String {
             encode(r.gain)
         ));
     }
-    let wires: Vec<String> = session.wires().iter().map(wire_json).collect();
+    let output_ports = graph.output_ports();
+    let wires: Vec<String> = session.wires().iter().map(|w| wire_json(w, output_ports)).collect();
     let port = |p: &oscairn_engine_core::graph::Port, name: Option<&str>| format!(r#"{{"id":{},"name":{},"channels":{},"flags":0}}"#, p.id, json::quote(name.unwrap_or_default()), p.channels);
     let inputs: Vec<String> = graph.input_ports().iter().map(|p| port(p, session.input_port_name(p.id))).collect();
-    let outputs: Vec<String> = graph.output_ports().iter().map(|p| port(p, session.output_port_name(p.id))).collect();
+    let mirrors = session.output_mirrors();
+    let outputs: Vec<String> = output_ports
+        .iter()
+        .enumerate()
+        .map(|(idx, p)| {
+            let mirror_main = idx > 0 && idx < 64 && ((mirrors >> idx) & 1 != 0);
+            format!(
+                r#"{{"id":{},"name":{},"channels":{},"flags":0,"mirrorMain":{mirror_main}}}"#,
+                p.id,
+                json::quote(session.output_port_name(p.id).unwrap_or_default()),
+                p.channels
+            )
+        })
+        .collect();
+    let usb_output = format!(r#"{{"channel":{},"present":{}}}"#, session.usb_output(), session.usb_output_present());
     let mappings: Vec<String> =
         graph.mappings().iter().map(|m| format!(r#"{{"from":{},"lane":{},"to":{},"param":{}}}"#, m.source, m.lane, m.target, m.param)).collect();
     format!(
-        r#"{{"revision":{},"staged":{},"input":{},"output":{},"audioInputs":{},"audioOutputs":{},"nodes":{},"connections":{},"mappings":{},"parts":{},"wires":{}{}}}"#,
+        r#"{{"revision":{},"staged":{},"input":{},"output":{},"audioInputs":{},"audioOutputs":{},"usbOutput":{usb_output},"nodes":{},"connections":{},"mappings":{},"parts":{},"wires":{}{}}}"#,
         session.revision(),
         session.staged(),
         crate::session::GRAPH_INPUT,
@@ -1883,13 +1953,18 @@ fn graph_connect(session: &mut Session, p: &Value, connect: bool) -> Result<Stri
 }
 
 /// A wire as graph.get writes it (json_rpc.cpp's wireJson).
-fn wire_json(w: &crate::session::Wire) -> String {
+fn wire_json(w: &crate::session::Wire, output_ports: &[oscairn_engine_core::graph::Port]) -> String {
     use crate::session::{WireKind, WireOwner};
     let kind = if w.kind == WireKind::Audio { "audio" } else { "notes" };
     let owner = if w.owner == WireOwner::Part { format!(r#""part","part":{}"#, w.part) } else { r#""user""#.to_owned() };
     let faders: Vec<String> = if w.live { w.faders.iter().map(u32::to_string).collect() } else { Vec::new() };
+    let unavailable = if w.kind == WireKind::Audio && w.to == crate::session::GRAPH_OUTPUT && !output_ports.iter().any(|p| p.id == w.to_port) {
+        r#","unavailableOutput":true"#
+    } else {
+        ""
+    };
     format!(
-        r#"{{"id":{},"kind":"{kind}","owner":{owner},"from":{},"to":{},"fromPort":{},"toPort":{},"channels":{},"level":{},"pan":{},"mute":{},"solo":{},"zones":{},"send":{},"split":{},"lane":{},"fader":{},"connected":{},"enabled":{},"faders":{},"fixed":{},"fixedMute":{},"share":{}}}"#,
+        r#"{{"id":{},"kind":"{kind}","owner":{owner},"from":{},"to":{},"fromPort":{},"toPort":{},"channels":{},"level":{},"pan":{},"mute":{},"solo":{},"zones":{},"send":{},"split":{},"lane":{},"fader":{},"connected":{},"enabled":{},"faders":{},"fixed":{},"fixedMute":{},"share":{}{unavailable}}}"#,
         w.id,
         w.from,
         w.to,

@@ -1200,6 +1200,8 @@ impl Session {
         session.performance.usb_output = performance::saved_usb_output();
         session.performance.output_mode = performance::saved_output_mode();
         session.graph.set_output_mode(session.performance.output_mode);
+        session.performance.output_mirrors = performance::saved_output_mirrors();
+        session.graph.set_output_mirrors(session.performance.output_mirrors);
         session.scene_select = assignments::saved_scene_select();
         session.recording.capture_buffer = recording::saved_capture_buffer();
         session.baseline = Some(Arc::new(session.model()));

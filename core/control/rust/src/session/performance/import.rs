@@ -757,12 +757,9 @@ impl Session {
                 notes.push(format!("{name} listens to the first audio input: this device has no input {}", input.port));
                 input.port = first.id;
             }
-            let mut output = integer(field(p, "output")?, u32::MAX)?;
+            let output = integer(field(p, "output")?, u32::MAX)?;
             if !outputs.contains(&output) {
-                if let Some(&first_out) = outputs.first() {
-                    notes.push(format!("{name} plays to the first output: this device has no output {output}"));
-                    output = first_out;
-                }
+                notes.push(format!("{name} is silent: output {output} is unavailable on this device"));
             }
             let chain = parse_chain(field(p, "chain")?)?;
             let mut splits = Vec::new();

@@ -9862,6 +9862,46 @@
               "$ref": "#/$defs/Id"
             },
             "method": {
+              "const": "audio.outputMirrors",
+              "description": "Per-output-port Main mirroring: without params answers `{mirrors, ports}`; with `{port, mode}` (`independent` or `mirrorMain`) updates mirroring atomically, persists `output-mirrors.json`, and notifies `graph` subscribers"
+            },
+            "params": {
+              "type": "object",
+              "properties": {
+                "port": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 63
+                },
+                "mode": {
+                  "type": "string",
+                  "enum": [
+                    "independent",
+                    "mirrorMain"
+                  ]
+                }
+              },
+              "required": [],
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "jsonrpc",
+            "method",
+            "params"
+          ],
+          "additionalProperties": true
+        },
+        {
+          "type": "object",
+          "properties": {
+            "jsonrpc": {
+              "const": "2.0"
+            },
+            "id": {
+              "$ref": "#/$defs/Id"
+            },
+            "method": {
               "const": "controls.add"
             },
             "params": {
@@ -10507,6 +10547,41 @@
       ],
       "additionalProperties": false
     },
+    "GraphAudioOutputPort": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 4294967295
+        },
+        "name": {
+          "type": "string"
+        },
+        "channels": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 4294967295
+        },
+        "flags": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 4294967295
+        },
+        "mirrorMain": {
+          "type": "boolean",
+          "description": "True when this extra output port mirrors Main Out post-outputMode"
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "channels",
+        "flags",
+        "mirrorMain"
+      ],
+      "additionalProperties": false
+    },
     "GraphNode": {
       "type": "object",
       "properties": {
@@ -10575,8 +10650,27 @@
         "audioOutputs": {
           "type": "array",
           "items": {
-            "$ref": "#/$defs/AudioPort"
+            "$ref": "#/$defs/GraphAudioOutputPort"
           }
+        },
+        "usbOutput": {
+          "type": "object",
+          "description": "USB audio output tap state for the Routing view",
+          "properties": {
+            "channel": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 4294967295
+            },
+            "present": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "channel",
+            "present"
+          ],
+          "additionalProperties": false
         },
         "noteInputs": {
           "type": "integer",
@@ -10856,8 +10950,27 @@
         "audioOutputs": {
           "type": "array",
           "items": {
-            "$ref": "#/$defs/AudioPort"
+            "$ref": "#/$defs/GraphAudioOutputPort"
           }
+        },
+        "usbOutput": {
+          "type": "object",
+          "description": "USB audio output tap state for the Routing view",
+          "properties": {
+            "channel": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 4294967295
+            },
+            "present": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "channel",
+            "present"
+          ],
+          "additionalProperties": false
         },
         "parts": {
           "type": "array",
@@ -10936,6 +11049,7 @@
         "mappings",
         "audioInputs",
         "audioOutputs",
+        "usbOutput",
         "parts",
         "wires",
         "scenes",
@@ -12152,6 +12266,10 @@
         "share": {
           "type": "number",
           "description": "Fader wires: the pan its lane and buses add to its part's (pan is the two summed, clamped)"
+        },
+        "unavailableOutput": {
+          "type": "boolean",
+          "description": "True when this audio wire targets a graph output port that is not present on the current audio device (preserved silently, never auto-folded to Main)"
         }
       },
       "required": [

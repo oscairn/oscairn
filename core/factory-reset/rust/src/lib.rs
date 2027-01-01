@@ -39,7 +39,7 @@ const REQUEST: &str = "factory-reset";
 
 /// What a settings reset removes, in whichever of the two folders has it. A new setting's file belongs here. Not here:
 /// what the user made or installed (the themes too), and repositories.json and trust.json, which installed packages update by.
-const SETTINGS: [&str; 27] = [
+const SETTINGS: [&str; 28] = [
     // The UI's (ui/src/settings.rs, settings_look.rs, windows.rs, apps/mod.rs, shell/home_glue.rs, apps/host.rs, which measures apps).
     "app-memory.json",
     "appearance.txt",
@@ -66,6 +66,7 @@ const SETTINGS: [&str; 27] = [
     "library/last.json",
     "link.json",
     "measurements.json",
+    "output-mirrors.json",
     "output-mode.json",
     "scene-select",
     "usb-level",

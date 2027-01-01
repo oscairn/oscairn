@@ -385,6 +385,7 @@ struct Exchange {
     drops: AtomicU64,         // Graph::eventDrops_: events lost past a plugin's block or the MIDI out, counted by the audio thread
     output_peaks: [AtomicU32; 16], // the graph output channels' peaks, written by the audio thread, read by take_output_peaks
     output_mode: AtomicU8,         // global Main Out folding (OutputMode), written by control thread, read by audio thread (#1013)
+    output_mirrors: AtomicU64,     // bit p (p >= 1) mirrors output port 0 (Main) post-output_mode into port p (#1032)
 }
 impl Exchange {
     fn pop(&self) -> Option<Box<Plan>> {
@@ -493,6 +494,7 @@ pub struct GraphAudio {
     rate: f64,
     max_frames: u32,
     output_channels: u32,
+    output_port_ranges: Box<[(usize, usize)]>, // (start_channel, channels) per output port, precomputed at layout time (#1032)
     live_from: [f32; LIVE_GAINS],
     live_to: [f32; LIVE_GAINS],
     live_remaining: [u32; LIVE_GAINS], // frames left in a ramp over several blocks
@@ -577,17 +579,28 @@ impl Graph {
             drops: AtomicU64::new(0),
             output_peaks: std::array::from_fn(|_| AtomicU32::new(0)),
             output_mode: AtomicU8::new(OutputMode::Stereo as u8),
+            output_mirrors: AtomicU64::new(0),
         });
         let worker_budget_us =
             env("OSCAIRN_WORKER_BUDGET_US").and_then(|us| us.parse::<i64>().ok()).filter(|&us| us > 0 && us <= 60_000_000).map_or(0.0, |us| us as f32); // workerAllowance at 1 frame and 1 MHz: 0.5 us unless overridden, which is under 1
         let cores = std::thread::available_parallelism().map_or(1, |n| n.get()) as u32;
         let audio_cores = env("OSCAIRN_AUDIO_CORES").and_then(|n| n.parse::<i32>().ok()).filter(|&n| n > 0).map_or(cores.max(2) - 1, |n| n as u32);
+        let mut ch_offset = 0usize;
+        let output_port_ranges: Box<[(usize, usize)]> = outputs
+            .iter()
+            .map(|p| {
+                let range = (ch_offset, p.channels as usize);
+                ch_offset += p.channels as usize;
+                range
+            })
+            .collect();
         let audio = GraphAudio {
             exchange: exchange.clone(),
             current: null_mut(),
             rate,
             max_frames,
             output_channels,
+            output_port_ranges,
             live_from: [1.0; LIVE_GAINS],
             live_to: [1.0; LIVE_GAINS],
             live_remaining: [0; LIVE_GAINS],
@@ -764,6 +777,15 @@ impl Graph {
     /// Returns the global Main Out folding mode (#1013).
     pub fn output_mode(&self) -> OutputMode {
         OutputMode::from_u8(self.exchange.output_mode.load(Relaxed))
+    }
+    /// Sets the bitmask of extra output ports (`p >= 1 && p < 64`) that mirror port 0 (Main) post-`OutputMode` (#1032).
+    /// Bit 0 is always cleared since port 0 is Main itself.
+    pub fn set_output_mirrors(&self, mask: u64) {
+        self.exchange.output_mirrors.store(mask & !1u64, Relaxed);
+    }
+    /// Returns the active output mirror bitmask (#1032).
+    pub fn output_mirrors(&self) -> u64 {
+        self.exchange.output_mirrors.load(Relaxed) & !1u64
     }
 
     pub fn nodes(&self) -> impl Iterator<Item = (u32, &Hosted)> {
@@ -2626,24 +2648,83 @@ impl GraphAudio {
     pub fn output_mode(&self) -> OutputMode {
         OutputMode::from_u8(self.exchange.output_mode.load(Relaxed))
     }
-    /// Applies the active `OutputMode` to `outputs[0..2]` (`frames` long) when non-Stereo (#1013).
-    /// Linearly idempotent on already-folded Main Out, so calling it after direct-to-Main mixing
-    /// folds the mixed signal without double-attenuation.
-    pub fn fold_outputs(&self, outputs: &[*mut f32], frames: u32) {
-        if self.output_channels < 2 || frames == 0 || outputs.len() < 2 {
+    /// Current output mirror bitmask (#1032), read atomically on the audio thread.
+    pub fn output_mirrors(&self) -> u64 {
+        self.exchange.output_mirrors.load(Relaxed) & !1u64
+    }
+    /// Copies port 0 (Main, post-master / post-`OutputMode`) into any extra output port `p >= 1` whose bit is set
+    /// in `output_mirrors` (#1032). RT-safe: zero allocations, zero locks. Handles stereo→stereo, mono→stereo,
+    /// stereo→mono, and general channel counts cleanly.
+    pub fn mirror_outputs(&self, outputs: &[*mut f32], frames: u32) {
+        let mirrors = self.output_mirrors();
+        if mirrors == 0 || frames == 0 || self.output_port_ranges.len() < 2 {
             return;
         }
-        let mode = self.output_mode();
-        if mode != OutputMode::Stereo && !outputs[0].is_null() && !outputs[1].is_null() && outputs[0] != outputs[1] {
-            // SAFETY: validated above as non-null, distinct, and `frames` long.
-            let (left, right) = unsafe {
-                (
-                    std::slice::from_raw_parts_mut(outputs[0], frames as usize),
-                    std::slice::from_raw_parts_mut(outputs[1], frames as usize),
-                )
-            };
-            apply_output_mode(left, right, mode);
+        let Some(&(src_start, src_ch)) = self.output_port_ranges.first() else { return };
+        if src_ch == 0 || src_start.saturating_add(src_ch) > outputs.len() {
+            return;
         }
+        let n = frames as usize;
+        for (port_idx, &(dst_start, dst_ch)) in self.output_port_ranges.iter().enumerate().skip(1).take(63) {
+            if (mirrors >> port_idx) & 1 == 0 || dst_ch == 0 || dst_start.saturating_add(dst_ch) > outputs.len() {
+                continue;
+            }
+            if src_ch >= 2 && dst_ch == 1 {
+                let (src_l, src_r, dst) = (outputs[src_start], outputs[src_start + 1], outputs[dst_start]);
+                if !dst.is_null() && !src_l.is_null() && dst != src_l {
+                    if !src_r.is_null() && dst != src_r {
+                        // SAFETY: validated non-null, distinct from dst, each `n` frames long.
+                        let (l, r, d) = unsafe {
+                            (
+                                std::slice::from_raw_parts(src_l, n),
+                                std::slice::from_raw_parts(src_r, n),
+                                std::slice::from_raw_parts_mut(dst, n),
+                            )
+                        };
+                        for i in 0..n {
+                            d[i] = 0.5 * (l[i] + r[i]);
+                        }
+                    } else {
+                        // SAFETY: validated non-null, distinct, each `n` frames long.
+                        let (l, d) = unsafe { (std::slice::from_raw_parts(src_l, n), std::slice::from_raw_parts_mut(dst, n)) };
+                        d.copy_from_slice(l);
+                    }
+                }
+            } else {
+                for c in 0..dst_ch {
+                    let src_ptr = outputs[src_start + (c % src_ch)];
+                    let dst_ptr = outputs[dst_start + c];
+                    if !src_ptr.is_null() && !dst_ptr.is_null() && src_ptr != dst_ptr {
+                        // SAFETY: validated non-null, distinct, each `n` frames long.
+                        let (s, d) = unsafe { (std::slice::from_raw_parts(src_ptr, n), std::slice::from_raw_parts_mut(dst_ptr, n)) };
+                        d.copy_from_slice(s);
+                    }
+                }
+            }
+        }
+    }
+    /// Applies the active `OutputMode` to `outputs[0..2]` (`frames` long) when non-Stereo (#1013),
+    /// then refreshes any mirrored extra output ports (#1032).
+    /// Linearly idempotent on already-folded Main Out, so calling it after direct-to-Main mixing
+    /// folds and mirrors the mixed signal without double-attenuation.
+    pub fn fold_outputs(&self, outputs: &[*mut f32], frames: u32) {
+        if frames == 0 {
+            return;
+        }
+        if self.output_channels >= 2 && outputs.len() >= 2 {
+            let mode = self.output_mode();
+            if mode != OutputMode::Stereo && !outputs[0].is_null() && !outputs[1].is_null() && outputs[0] != outputs[1] {
+                // SAFETY: validated above as non-null, distinct, and `frames` long.
+                let (left, right) = unsafe {
+                    (
+                        std::slice::from_raw_parts_mut(outputs[0], frames as usize),
+                        std::slice::from_raw_parts_mut(outputs[1], frames as usize),
+                    )
+                };
+                apply_output_mode(left, right, mode);
+            }
+        }
+        self.mirror_outputs(outputs, frames);
     }
     /// The non-null of `outputs` silenced for `frames` (a refused block's), each at least `frames` long.
     pub fn silence(&self, outputs: &[*mut f32], frames: u32) {
@@ -2880,7 +2961,7 @@ impl GraphAudio {
             (*(*self.current).run).unshifted = self.unshifted;
             crate::rust_core_run_block((*self.current).run, &block, &plugins)
         };
-        // Global Main Out folding (#1013), right after Main Out mix and before metering / output safety / device write.
+        // Global Main Out folding (#1013), right after Main Out mix and before mirroring / metering / device write.
         if self.output_channels >= 2 && frames > 0 {
             let mode = OutputMode::from_u8(self.exchange.output_mode.load(Relaxed));
             if mode != OutputMode::Stereo && !outputs[0].is_null() && !outputs[1].is_null() && outputs[0] != outputs[1] {
@@ -2894,6 +2975,8 @@ impl GraphAudio {
                 apply_output_mode(left, right, mode);
             }
         }
+        // Mirror post-output_mode Main Out into any extra output ports with mirrorMain enabled (#1032).
+        self.mirror_outputs(outputs, frames);
         // Output peaks: each channel's largest finite magnitude this block, for the master meter.
         for (i, &o) in outputs.iter().enumerate().take(self.output_channels as usize) {
             if let Some(p) = self.exchange.output_peaks.get(i) {
@@ -3243,6 +3326,101 @@ mod tests {
         let l = run_once(OutputMode::LeftOnly);
         assert!((l[0] - 0.8).abs() < 1e-6 && (l[1] - 0.8).abs() < 1e-6, "got {l:?}");
         assert!((l[2] - 0.8).abs() < 1e-6 && (l[3] - (-0.2)).abs() < 1e-6, "aux untouched");
+        Ok(())
+    }
+
+    #[test]
+    fn graph_mirrors_main_out_to_extra_ports_post_output_mode() -> Result<(), String> {
+        let (mut graph, mut audio) = Graph::with_layout(
+            48000.0,
+            64,
+            vec![Port { id: 0, channels: 2 }],
+            vec![Port { id: 0, channels: 2 }, Port { id: 1, channels: 2 }, Port { id: 2, channels: 1 }],
+        )
+        .map_err(|e| e.0.to_string())?;
+        // Bit 0 is always cleared since port 0 is Main itself.
+        graph.set_output_mirrors(0b111);
+        assert_eq!(graph.output_mirrors(), 0b110);
+        graph.set_output_mirrors(0);
+        assert_eq!(graph.output_mirrors(), 0);
+
+        // Route input L/R to Main (port 0 ch 0/1); leave Sub (port 1) and Mono (port 2) unrouted first.
+        let route = |from_ch: u32, to_port: u32, to_ch: u32| Connection {
+            from: (GRAPH_INPUT, 0, from_ch),
+            to: (GRAPH_OUTPUT, to_port, to_ch),
+            channels: 1,
+            gain: 1.0,
+            live: [0; 4],
+        };
+        graph.connect_audio(&route(0, 0, 0)).map_err(|e| e.0.to_string())?;
+        graph.connect_audio(&route(1, 0, 1)).map_err(|e| e.0.to_string())?;
+        graph.commit(false).map_err(|e| e.0.to_string())?;
+        audio.begin_block();
+
+        let in_l = [0.8f32; 64];
+        let in_r = [-0.2f32; 64];
+        let mut run = |graph: &Graph, mode: OutputMode, mirrors: u64| -> [f32; 5] {
+            graph.set_output_mode(mode);
+            graph.set_output_mirrors(mirrors);
+            audio.begin_block();
+            let mut o0 = [0.0f32; 64];
+            let mut o1 = [0.0f32; 64];
+            let mut o2 = [0.0f32; 64];
+            let mut o3 = [0.0f32; 64];
+            let mut o4 = [0.0f32; 64];
+            let ins = [in_l.as_ptr(), in_r.as_ptr()];
+            let outs = [o0.as_mut_ptr(), o1.as_mut_ptr(), o2.as_mut_ptr(), o3.as_mut_ptr(), o4.as_mut_ptr()];
+            assert!(audio.process_with_listener(&ins, &outs, 64, None, &[], None, None, None));
+            [o0[63], o1[63], o2[63], o3[63], o4[63]]
+        };
+
+        // Mirrors = 0: Sub (port 1, ch 2/3) and Mono (port 2, ch 4) stay silent.
+        let indep = run(&graph, OutputMode::Stereo, 0);
+        assert!((indep[0] - 0.8).abs() < 1e-6 && (indep[1] - (-0.2)).abs() < 1e-6);
+        assert_eq!(indep[2], 0.0);
+        assert_eq!(indep[3], 0.0);
+        assert_eq!(indep[4], 0.0);
+
+        // Mirrors = bit 1 + bit 2 in Stereo: Sub mirrors L/R; Mono port 2 receives stereo→mono 0.5*(L+R) = 0.3.
+        let st = run(&graph, OutputMode::Stereo, (1 << 1) | (1 << 2));
+        assert!((st[2] - 0.8).abs() < 1e-6 && (st[3] - (-0.2)).abs() < 1e-6, "stereo mirror: {st:?}");
+        assert!((st[4] - 0.3).abs() < 1e-6, "stereo->mono mirror: {st:?}");
+
+        // Mirrors = bit 1 in MonoSum: Sub mirrors post-MonoSum Main (0.3, 0.3); Mono port 2 unmirrored = 0.0.
+        let ms = run(&graph, OutputMode::MonoSum, 1 << 1);
+        assert!((ms[0] - 0.3).abs() < 1e-6 && (ms[1] - 0.3).abs() < 1e-6);
+        assert!((ms[2] - 0.3).abs() < 1e-6 && (ms[3] - 0.3).abs() < 1e-6, "mono-sum mirror: {ms:?}");
+        assert_eq!(ms[4], 0.0);
+
+        // Mirrors = bit 1 in LeftOnly: Sub mirrors post-LeftOnly Main (0.8, 0.8).
+        let lo = run(&graph, OutputMode::LeftOnly, 1 << 1);
+        assert!((lo[0] - 0.8).abs() < 1e-6 && (lo[1] - 0.8).abs() < 1e-6);
+        assert!((lo[2] - 0.8).abs() < 1e-6 && (lo[3] - 0.8).abs() < 1e-6, "left-only mirror: {lo:?}");
+
+        // Independent audio on Sub stays independent when mirrors = 0.
+        graph.connect_audio(&Connection { from: (GRAPH_INPUT, 0, 1), to: (GRAPH_OUTPUT, 1, 0), channels: 1, gain: 0.5, live: [0; 4] }).map_err(|e| e.0.to_string())?;
+        graph.commit(false).map_err(|e| e.0.to_string())?;
+        let own = run(&graph, OutputMode::Stereo, 0);
+        assert!((own[2] - (-0.1)).abs() < 1e-6 && own[3] == 0.0, "independent sub audio: {own:?}");
+
+        // Mono Main -> Stereo Sub mirroring.
+        let (mut mgraph, mut maudio) = Graph::with_layout(
+            48000.0,
+            64,
+            vec![Port { id: 0, channels: 1 }],
+            vec![Port { id: 0, channels: 1 }, Port { id: 1, channels: 2 }],
+        )
+        .map_err(|e| e.0.to_string())?;
+        mgraph.connect_audio(&Connection { from: (GRAPH_INPUT, 0, 0), to: (GRAPH_OUTPUT, 0, 0), channels: 1, gain: 1.0, live: [0; 4] }).map_err(|e| e.0.to_string())?;
+        mgraph.commit(false).map_err(|e| e.0.to_string())?;
+        mgraph.set_output_mirrors(1 << 1);
+        maudio.begin_block();
+        let mono_in = [0.6f32; 64];
+        let (mut mo0, mut mo1, mut mo2) = ([0.0f32; 64], [0.0f32; 64], [0.0f32; 64]);
+        let mins = [mono_in.as_ptr()];
+        let mouts = [mo0.as_mut_ptr(), mo1.as_mut_ptr(), mo2.as_mut_ptr()];
+        assert!(maudio.process_with_listener(&mins, &mouts, 64, None, &[], None, None, None));
+        assert!((mo0[63] - 0.6).abs() < 1e-6 && (mo1[63] - 0.6).abs() < 1e-6 && (mo2[63] - 0.6).abs() < 1e-6);
         Ok(())
     }
 }

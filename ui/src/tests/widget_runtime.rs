@@ -1579,3 +1579,276 @@ fn widget_bound_parameters_are_fetched_in_chunks_of_128() {
     ids.dedup();
     assert_eq!(ids, (1..=170).collect::<Vec<_>>());
 }
+
+/// #1035 (1): Vocabulary ADSR uses a single stationary TouchArea, so multi-move drags across rendered frames stay
+/// strictly monotonic without oscillating or dropping the grab after frame 1.
+#[test]
+#[cfg(feature = "widgets")]
+fn vocabulary_adsr_multi_move_drag_stays_monotonic_across_frames() {
+    let mut s = Screen::sized(1280, 720);
+    let parameters = json!({"parameters": [
+        {"id": 1, "name": "Attack", "module": "Env", "field": "attack", "index": 0, "view": 1, "minimum": 0., "maximum": 1., "defaultValue": 0.2, "stepped": false, "flags": 0, "widget": "auto", "priority": 0, "group": 0},
+        {"id": 2, "name": "Decay", "module": "Env", "field": "decay", "index": 0, "view": 1, "minimum": 0., "maximum": 1., "defaultValue": 0.4, "stepped": false, "flags": 0, "widget": "auto", "priority": 0, "group": 0},
+        {"id": 3, "name": "Sustain", "module": "Env", "field": "sustain", "index": 0, "view": 1, "minimum": 0., "maximum": 1., "defaultValue": 0.6, "stepped": false, "flags": 0, "widget": "auto", "priority": 0, "group": 0},
+        {"id": 4, "name": "Release", "module": "Env", "field": "release", "index": 0, "view": 1, "minimum": 0., "maximum": 1., "defaultValue": 0.3, "stepped": false, "flags": 0, "widget": "auto", "priority": 0, "group": 0},
+    ]});
+    let text = json!({
+        "format": "oscairn.layout", "version": 2,
+        "screen": {"mode": "full", "min": {"width": 300, "height": 150}},
+        "pages": [{"id": "env", "title": "Envelope", "elements": [
+            {"element": "view", "name": "adsr", "place": {"x": 0, "y": 0, "w": 12, "h": 5}}]}]
+    })
+    .to_string();
+    let p = open_with(&mut s, &layouts(), "1.0", text, false, parameters);
+    idle(&mut s);
+    assert_eq!(stops(&s.ui), ["Attack", "Decay", "Sustain", "Release"]);
+
+    // Drag Attack (handle 0) rightwards across 5 incremental moves with full frame renders between every move.
+    let (ax, ay) = handle(&s, 0);
+    let seg = sliders(&s.ui)[0].2 .2;
+    let step = (seg - 24.) * 0.1;
+    p.borrow_mut().out.clear();
+    touch(&s, "down", ax, ay);
+    s.frame();
+    s.frame();
+    let mut attack_values = Vec::new();
+    for k in 1..=5 {
+        touch(&s, "move", ax + step * k as f32, ay);
+        s.frame();
+        s.frame();
+        for (id, val) in sets(&p) {
+            if id == 1 {
+                attack_values.push(val);
+            }
+        }
+    }
+    touch(&s, "up", ax + step * 5., ay);
+    s.frame();
+    s.frame();
+    assert_eq!(attack_values.len(), 5, "every move across rendered frames produced a set: {attack_values:?}");
+    for w in attack_values.windows(2) {
+        assert!(w[1] > w[0] + 0.05, "drag must increase strictly monotonically without oscillation: {attack_values:?}");
+    }
+    assert!((attack_values[4] - 0.7).abs() < 0.02, "final attack value matches 0.2 + 5 * 0.1: {attack_values:?}");
+
+    // Drag Sustain (handle 2) upwards across 4 incremental moves with frames between every move.
+    let (sx, sy) = handle(&s, 2);
+    let height = sliders(&s.ui)[0].2 .3;
+    let pad = s.ui.global::<crate::Theme>().get_pad();
+    let travel = height - 2. * pad;
+    let y_step = travel * 0.08;
+    p.borrow_mut().out.clear();
+    touch(&s, "down", sx, sy);
+    s.frame();
+    s.frame();
+    let mut sustain_values = Vec::new();
+    for k in 1..=4 {
+        touch(&s, "move", sx, sy - y_step * k as f32);
+        s.frame();
+        s.frame();
+        for (id, val) in sets(&p) {
+            if id == 3 {
+                sustain_values.push(val);
+            }
+        }
+    }
+    touch(&s, "up", sx, sy - y_step * 4., );
+    s.frame();
+    s.frame();
+    assert_eq!(sustain_values.len(), 4, "every vertical sustain move produced a set: {sustain_values:?}");
+    for w in sustain_values.windows(2) {
+        assert!(w[1] > w[0] + 0.04, "sustain drag must increase strictly monotonically: {sustain_values:?}");
+    }
+}
+
+/// #1035 (2): Coalescing widget drags collapses rapid Event::Set bursts into one params.set on settle, skips no-ops,
+/// and flushes pending sets before gesture end so Begin -> Set -> End order is preserved.
+#[test]
+#[cfg(feature = "widgets")]
+fn widget_drag_coalesces_sets_and_preserves_gesture_order() {
+    let mut s = Screen::sized(1280, 720);
+    widgets::reset();
+    widgets::FRAME_CAP.with(|c| c.set(std::time::Duration::from_secs(5)));
+    s.ui.set_screen(7);
+    app_theme(&s);
+    let p: Page = Rc::new(RefCell::new(crate::params::Screen::new(&s.ui).coalescing()));
+    {
+        let mut q = p.borrow_mut();
+        q.open(3, "Synth");
+        q.set_plugin("org.example.synth", "1.0", Some(layouts()));
+        q.set_layouts(vec![layout("adsr.slint", "Adsr", 1)]);
+        q.shown();
+        q.reply(Request::List, Ok(list()));
+        let v = |param: u32, value: f64| json!({"node": 3, "param": param, "value": value});
+        q.reply(Request::Values, Ok(json!({"values": [v(1, 0.2), v(2, 0.4), v(3, 0.6), v(4, 0.3), v(5, 0.5)]})));
+    }
+    let g = s.ui.global::<crate::GridState>();
+    let c = p.clone();
+    g.on_resized(move || c.borrow_mut().shown());
+    let c = p.clone();
+    g.on_widget_input(move || c.borrow_mut().widget_input());
+    s.frame();
+    p.borrow_mut().shown();
+    s.frame();
+    idle(&mut s);
+
+    let (ax, ay) = handle(&s, 0);
+    let seg = sliders(&s.ui)[0].2 .2;
+    let span = seg - 24.;
+    p.borrow_mut().out.clear();
+    touch(&s, "down", ax, ay);
+    for k in 1..=5 {
+        touch(&s, "move", ax + span * 0.05 * k as f32, ay);
+    }
+    s.frame();
+    // Rapid moves before settle must be coalesced (not 5 separate params.set RPCs).
+    let before_settle = p.borrow().out.iter().filter(|o| o.1 == "params.set").count();
+    assert_eq!(before_settle, 0, "sets must wait for settle when coalescing");
+    p.borrow_mut().settle();
+    let settled = sets(&p);
+    assert_eq!(settled.len(), 1, "5 moves coalesced into 1 params.set: {settled:?}");
+    assert!((settled[0].1 - 0.45).abs() < 0.02, "coalesced to latest move (0.2 + 0.25): {settled:?}");
+
+    // Identical position move is a no-op.
+    touch(&s, "move", ax + span * 0.25, ay);
+    s.frame();
+    p.borrow_mut().settle();
+    assert!(sets(&p).is_empty(), "identical value move must be skipped as no-op");
+
+    // Move + Up before settle flushes pending set BEFORE gesture end.
+    p.borrow_mut().out.clear();
+    touch(&s, "move", ax + span * 0.35, ay);
+    touch(&s, "up", ax + span * 0.35, ay);
+    s.frame();
+    let out: Vec<(String, serde_json::Value)> = std::mem::take(&mut p.borrow_mut().out).into_iter().map(|o| (o.1.to_string(), o.2)).collect();
+    let set_pos = out.iter().position(|(m, _)| m == "params.set").expect("pending set flushed on up");
+    let end_pos = out.iter().position(|(m, v)| m == "params.gesture" && v["begin"] == false).expect("gesture ended");
+    assert!(set_pos < end_pos, "pending set must flush before gesture end: {out:?}");
+}
+
+/// #1035 (3): watch_tick() skips running Inner::watch() while the widget is touched, then checks on the next tick
+/// right after pointer release.
+#[test]
+#[cfg(feature = "widgets")]
+fn watch_tick_defers_shadow_frame_while_widget_is_touched() {
+    let mut s = Screen::sized(1280, 720);
+    let p = open(&mut s, &layouts(), "1.0", layout("adsr.slint", "Adsr", 1), false);
+    idle(&mut s);
+    let frames = || widgets::SHADOW_FRAMES.with(|n| n.get());
+
+    // Hold pointer down on Attack handle and move so inputs change (`drawn` becomes false) while `touched` is true.
+    let (ax, ay) = handle(&s, 0);
+    touch(&s, "down", ax, ay);
+    touch(&s, "move", ax + 20., ay);
+    s.frame();
+    s.frame();
+    let before = frames();
+    std::thread::sleep(std::time::Duration::from_millis(300));
+    s.frame();
+    assert_eq!(frames() - before, 0, "watch_tick must defer shadow rendering while pointer is held down");
+
+    // Release pointer: the next watch tick now runs Inner::watch().
+    touch(&s, "up", ax + 20., ay);
+    s.frame();
+    std::thread::sleep(std::time::Duration::from_millis(300));
+    s.frame();
+    assert!(frames() > before, "watch_tick must run after pointer release");
+    drop(p);
+}
+
+/// #1035 (4): Resizing the window triggers restop() on placed widgets whose stops depend on their size.
+#[test]
+#[cfg(feature = "widgets")]
+fn window_resize_triggers_restop_for_size_dependent_stops() {
+    let dir = scratch("resize-restop");
+    let source = r#"
+import { OscairnWidget, Theme, Stop } from "@oscairn/widget-1.slint";
+export component Sized inherits OscairnWidget {
+    in property <[float]> values;
+    out property <[Stop]> stops: [
+        { x: 0, y: 0, w: root.width > 800px ? 0.5 : 1.0, h: 1, label: root.width > 800px ? "Wide" : "Narrow", kind: "value", index: 0 },
+    ];
+    Rectangle { background: Theme.surface; }
+}
+"#;
+    std::fs::write(dir.join("widgets/sized.slint"), source).unwrap();
+    let mut s = Screen::sized(1280, 720);
+    let p = open(&mut s, &dir, "1.0", layout_bound("sized.slint", "Sized", 1, vec![reference(0)]), false);
+    idle(&mut s);
+    assert_eq!(stops(&s.ui), ["Wide"], "at 1280px wide, stop is Wide");
+
+    // Resize narrow so root.width <= 800px and let Slint lay out and fire the deferred restop().
+    let marks_before = widgets::RESTOP_MARKS.with(std::cell::Cell::get);
+    s.resize(640, 720);
+    s.frame();
+    p.borrow_mut().shown();
+    s.frame();
+    s.frame();
+    s.frame();
+    assert!(widgets::RESTOP_MARKS.with(std::cell::Cell::get) > marks_before, "place_widgets must call Live::mark_restop on resize");
+    assert_eq!(stops(&s.ui), ["Narrow"], "after resize, restop() re-reads stops at the new widget size");
+    drop(p);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+/// #1035 (5): Pointer clicks hide the visual orange Cursor box while keeping `self.cursor` active for focused readout,
+/// dial and Assign; hardware navigation restores the visual cursor box.
+#[test]
+#[cfg(feature = "widgets")]
+fn pointer_click_hides_visual_cursor_while_keeping_focus_until_hardware_nav() {
+    let mut s = Screen::sized(1280, 720);
+    let p = open(&mut s, &layouts(), "1.0", layout("adsr.slint", "Adsr", 1), false);
+    idle(&mut s);
+
+    // Click Attack handle: cursor_visible becomes false, yet widget still receives focused=0 and hardware dial works.
+    let (ax, ay) = handle(&s, 0);
+    touch(&s, "down", ax, ay);
+    touch(&s, "up", ax, ay);
+    s.frame();
+    s.frame();
+    assert!(!s.ui.global::<crate::GridState>().get_cursor_visible(), "pointer click hides visual orange cursor box");
+    assert_eq!(instance(&p).get_property("focused").ok(), Some(slint_interpreter::Value::Number(0.)), "widget still knows Attack is focused");
+    assert_eq!(cursor(&s.ui).as_deref(), Some("Attack"), "logical cursor stays on Attack");
+
+    // Hardware navigation (right knob on the focused stop) edits Attack AND restores the visual cursor box.
+    p.borrow_mut().out.clear();
+    p.borrow_mut().act(Action::Move { pane: Some(1), by: 5 });
+    s.frame();
+    assert_eq!(sets(&p).first().map(|x| x.0), Some(1), "hardware dial still edits the clicked stop");
+    assert!(s.ui.global::<crate::GridState>().get_cursor_visible(), "hardware navigation restores visual cursor box");
+
+    // Tapping a regular knob tile hides the visual cursor again; arrow key restores it.
+    let level_idx = tiles(&s.ui).iter().position(|t| t.name == "Level").unwrap() as i32;
+    p.borrow_mut().tap(level_idx, -1);
+    s.frame();
+    assert!(!s.ui.global::<crate::GridState>().get_cursor_visible(), "tap on tile hides visual cursor");
+    p.borrow_mut().act(Action::Arrow { dx: -1, dy: 0 });
+    s.frame();
+    assert!(s.ui.global::<crate::GridState>().get_cursor_visible(), "arrow key restores visual cursor");
+}
+
+/// #1035 (6): Widget-only rows stay at TILE (84px) instead of collapsing to LINE (44px) when a page overflows.
+#[test]
+#[cfg(feature = "widgets")]
+fn widget_only_rows_keep_tile_height_when_page_overflows() {
+    let mut s = Screen::sized(1280, 480);
+    // 3 widget-only rows (y=0..3) + 4 knob rows below (y=3..7) -> total height > view height -> squeeze == true.
+    let text = json!({
+        "format": "oscairn.layout", "version": 2,
+        "screen": {"mode": "full", "min": {"width": 300, "height": 150}, "grid": {"columns": 12, "rows": 8}},
+        "pages": [{"id": "env", "title": "Envelope", "elements": [
+            {"element": "widget", "source": "widgets/adsr.slint", "component": "Adsr", "api": 1,
+                "parameters": [reference(0), reference(1), reference(2), reference(3)],
+                "fallback": {"element": "knob", "label": "Attack", "parameter": reference(0)},
+                "place": {"x": 0, "y": 0, "w": 12, "h": 3}},
+            {"element": "knob", "label": "K1", "parameter": reference(4), "place": {"x": 0, "y": 3, "w": 3, "h": 1}},
+            {"element": "knob", "label": "K2", "parameter": reference(0), "place": {"x": 0, "y": 4, "w": 3, "h": 1}},
+            {"element": "knob", "label": "K3", "parameter": reference(1), "place": {"x": 0, "y": 5, "w": 3, "h": 1}},
+            {"element": "knob", "label": "K4", "parameter": reference(2), "place": {"x": 0, "y": 6, "w": 3, "h": 1}}]}]
+    })
+    .to_string();
+    let _p = open(&mut s, &layouts(), "1.0", text, false);
+    idle(&mut s);
+    let place = s.ui.global::<crate::WidgetState>().get_places().row_data(0).expect("widget placed");
+    assert!(place.h >= 3. * crate::grid::TILE, "widget-only rows must not be crushed to LINE (44px): got h={}", place.h);
+}

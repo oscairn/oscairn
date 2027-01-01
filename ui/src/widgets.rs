@@ -705,6 +705,8 @@ thread_local! {
     pub static SHADOW_FRAMES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     /// The frames timed against the limits, every one (the tests' look at what the idle step costs).
     pub static CHECKED_FRAMES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    /// How many times `Live::mark_restop` was called (on placed widget resize).
+    pub static RESTOP_MARKS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 #[cfg(test)]
@@ -731,7 +733,7 @@ fn watch_tick() {
         }
     }
     let start = RUNTIME.with(|r| r.borrow().turn);
-    let next = (0..watched.len()).map(|k| (start + k) % watched.len()).find(|&k| !watched[k].drawn.get());
+    let next = (0..watched.len()).map(|k| (start + k) % watched.len()).find(|&k| !watched[k].drawn.get() && !watched[k].tree().is_some_and(touched));
     if let Some(k) = next {
         RUNTIME.with(|r| r.borrow_mut().turn = k + 1);
         if let Err(why) = watched[k].watch() {
@@ -1597,6 +1599,8 @@ struct Inner {
     /// Where the shell's tree embeds it: the ComponentContainer's tree and index.
     at: RefCell<Option<(i_slint_core::item_tree::ItemTreeWeak, u32)>>,
     events: RefCell<Vec<Event>>,
+    /// Whether a `Timer::single_shot(ZERO)` to drain widget input is already queued.
+    pending: Rc<std::cell::Cell<bool>>,
     /// The host is calling it (`adjust`, `activate`): what it asks meanwhile answers the person's input.
     calling: std::cell::Cell<bool>,
     /// The inputs last given, whether the watch has checked them, and when they last changed.
@@ -1630,8 +1634,13 @@ impl Inner {
     /// be the one calling the widget, in `adjust` or `activate`).
     fn tell(&self) {
         self.restop.set(true);
+        if self.pending.replace(true) {
+            return;
+        }
         let ui = self.ui.clone();
+        let pending = self.pending.clone();
         slint::Timer::single_shot(Duration::ZERO, move || {
+            pending.set(false);
             if let Some(ui) = ui.upgrade() {
                 ui.global::<crate::GridState>().invoke_widget_input();
             }
@@ -1689,6 +1698,7 @@ impl Live {
             restop: Default::default(),
             at: RefCell::new(None),
             events: RefCell::default(),
+            pending: Rc::new(std::cell::Cell::new(false)),
             calling: Default::default(),
             inputs: RefCell::new((vec![], vec![], vec![], vec![], vec![], -1, -1)),
             drawn: std::cell::Cell::new(true),
@@ -1799,6 +1809,20 @@ impl Live {
     /// The widget's stops now.
     pub fn stops(&self) -> Vec<Stop> {
         self.inner.stops.borrow().clone()
+    }
+
+    /// Marks the widget's stops to be read again (for example after its placed size changed).
+    pub fn mark_restop(&self) {
+        #[cfg(test)]
+        RESTOP_MARKS.with(|n| n.set(n.get() + 1));
+        self.inner.restop.set(true);
+        self.inner.shadow.borrow_mut().take();
+        let inner = Rc::downgrade(&self.inner);
+        slint::Timer::single_shot(Duration::ZERO, move || {
+            if let Some(inner) = inner.upgrade() {
+                inner.tell();
+            }
+        });
     }
 
     /// Reads the stops again after its inputs changed or it asked something (they may move with the values): whether

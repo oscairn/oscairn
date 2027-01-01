@@ -137,6 +137,8 @@ export global GridState {
     in property <int> page-cursor: -1;
     in property <int> tab-cursor: -1;
     in property <int> sub-cursor: -1;
+    // Whether the visual cursor box is drawn on tiles (hidden after pointer clicks, shown on hardware navigation).
+    in property <bool> cursor-visible: true;
     // The tabs' placement the screen has: 0 two strips, 1 two rails at the left, 2 two strips along the bottom (set by the screen).
     in-out property <int> layout;
     // A rail's width, and how much of the small type each rail's labels got (1, or down to 0.7), for the tests of the side
@@ -442,6 +444,7 @@ component GhostStrip inherits Rectangle {
 component Tile inherits Rectangle {
     in property <GridTile> data;
     in property <int> index;
+    in property <bool> cursor-visible: true;
     in property <bool> live: true; // the screen it is on is shown
     // A widget's focus stop is an accessible node of its own: the widget's drawing has none (RFC 0051, Accessibility).
     if data.kind == 11: Rectangle {
@@ -489,7 +492,7 @@ component Tile inherits Rectangle {
     property <length> knob-max: 76px;
     property <length> drag-span: 150px;
     property <length> reach: Theme.thumb / 2; // a slider's thumb reaches past its ends
-    property <bool> lit: data.editing || data.cursor;
+    property <bool> lit: data.editing || (data.cursor && root.cursor-visible);
     property <color> ink: Theme.accent;
     property <color> ink-dim: Theme.accent-dim;
     // A split button of icons says the chosen one's name at the top right.
@@ -926,8 +929,8 @@ component Tile inherits Rectangle {
             overflow: elide;
         }
     }
-    if data.cursor || data.editing: Cursor {
-        shown: data.cursor;
+    if (data.cursor && root.cursor-visible) || data.editing: Cursor {
+        shown: data.cursor && root.cursor-visible;
         editing: data.editing;
     }
 }
@@ -1227,6 +1230,7 @@ export component Grid inherits Rectangle {
                 height: t.h;
                 data: t;
                 index: i;
+                cursor-visible: GridState.cursor-visible;
                 grab(k, part) => { GridState.grab(k, part); }
                 drag(k, part, norm) => { GridState.drag(k, part, norm); }
                 release(k) => { GridState.release(k); }

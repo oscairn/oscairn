@@ -692,7 +692,8 @@ fn outputs(i: &Instance, next: &Instance, lib: &Library) {
     assert_eq!(heard(i, 1, OUTPUTS), [0], "the library's own is as it was");
 }
 
-/// A Performance saved with the DAW's outs opens where there is one: what went to another plays to the first, and is said.
+/// A Performance saved with the DAW's outs opens where there is one (#1032): what went to an unavailable output stays
+/// preserved and silent (never auto-folded to Main) with a notice, until explicitly re-routed.
 fn fewer_outputs(home: &Path, synth: &str) {
     let ports = (0..OUTPUTS as u32).map(|id| Port { id, channels: 2 }).collect();
     let mut s = two_parts(Session::with_layout(RATE, MAX as u32, Vec::new(), ports).unwrap(), synth);
@@ -703,14 +704,21 @@ fn fewer_outputs(home: &Path, synth: &str) {
     s.save_performance(&folder.to_string_lossy()).unwrap();
     let mut s = Session::new(RATE, MAX as u32).unwrap();
     s.load_performance(&folder.to_string_lossy(), false).unwrap();
-    assert!(s.parts().iter().all(|p| p.output == 0));
+    assert_eq!(s.parts()[0].output, 0);
+    assert_eq!(s.parts()[1].output, 5, "unavailable output is preserved, never auto-folded to Main");
     let notices = s.session_status().notices;
-    assert!(notices.iter().any(|n| n.contains("Synth 1") && n.contains("no output 5")), "{notices:?}");
+    assert!(notices.iter().any(|n| n.contains("Synth 1") && n.contains("output 5 is unavailable")), "{notices:?}");
     let mut audio = s.take_audio().unwrap();
     let (mut left, mut right) = ([0f32; 480], [0f32; 480]);
     let struck = [oscairn_engine_core::Event::midi_at(0x91, 60, 100, 0, 0)];
+    let silent_while_unavailable = (0..20).all(|n| audio.process_with(&[], &[left.as_mut_ptr(), right.as_mut_ptr()], 480, if n == 0 { &struck } else { &[] }, &[], &[]) && left.iter().all(|x| x.abs() <= 1e-6));
+    assert!(silent_while_unavailable, "the part routed to unavailable out 5 stays silent on Main");
+    // Explicitly re-routing to Main (output 0) brings it back.
+    let part_loaded = s.parts()[1].id;
+    s.set_part_output(part_loaded, 0, Some(0)).unwrap();
+    s.commit().unwrap();
     let loud = (0..20).any(|n| audio.process_with(&[], &[left.as_mut_ptr(), right.as_mut_ptr()], 480, if n == 0 { &struck } else { &[] }, &[], &[]) && left.iter().any(|x| x.abs() > 0.01));
-    assert!(loud, "the part routed to out 5 is heard at the only one");
+    assert!(loud, "re-routing the part to Main makes it heard on output 0");
 }
 
 /// The Edited Synth's own editor: this parameter taken hold of, moved to `share` of its range and let go.

@@ -283,8 +283,25 @@ def test_workflow_gates_on_secrets() -> None:
     assert "schedule:" in wf and "workflow_dispatch:" in wf
     assert "ORG_BACKUP_TOKEN" in wf
     assert "BACKUP_AGE_RECIPIENT" in wf
+    assert "BACKUP_NAS_KNOWN_HOSTS" in wf
     assert "--skip-unencrypted-private" in wf
     assert "tools/org-backup.py" in wf
+
+
+def test_failed_git_clone_never_leaks_base64_token() -> None:
+    import base64
+    token = "ghp_superSecretTokenValue123456"
+    b64 = base64.b64encode(f"x-access-token:{token}".encode("utf-8")).decode("ascii")
+    with tempfile.TemporaryDirectory() as tmp:
+        try:
+            mod.backup_git_repo("https://127.0.0.1:1/nonexistent/repo.git", Path(tmp), "repo", token=token)
+        except mod.BackupError as exc:
+            msg = str(exc)
+            assert token not in msg, f"raw token leaked: {msg}"
+            assert b64 not in msg, f"base64 token leaked: {msg}"
+            assert "http.extraHeader" not in msg, f"auth header leaked on CLI: {msg}"
+        else:
+            raise AssertionError("expected failing git clone to raise BackupError")
 
 
 if __name__ == "__main__":
@@ -294,4 +311,5 @@ if __name__ == "__main__":
     test_git_bundle_and_push_mirror()
     test_dry_run_and_private_repo_gating()
     test_workflow_gates_on_secrets()
+    test_failed_git_clone_never_leaks_base64_token()
     print("org backup: ok")

@@ -882,13 +882,19 @@ fn store_build_in(folder: &Path, b: &StoreBuild<'_>) -> Result<(), String> {
             #[cfg(unix)]
             if let Some(rel) = b.ui_exec {
                 use std::os::unix::fs::PermissionsExt;
-                let exec_path = partial.join(rel);
-                if fs::symlink_metadata(&exec_path).is_ok_and(|m| m.file_type().is_file()) {
-                    let mut perms = fs::metadata(&exec_path).map_err(|e| format!("{}: {e}", exec_path.display()))?.permissions();
-                    let mode = perms.mode();
-                    if mode & 0o111 == 0 {
-                        perms.set_mode(mode | 0o755);
-                        fs::set_permissions(&exec_path, perms).map_err(|e| format!("{}: {e}", exec_path.display()))?;
+                use std::path::Component;
+                let rel_path = Path::new(rel);
+                if rel_path.components().all(|c| matches!(c, Component::Normal(_))) {
+                    let exec_path = partial.join(rel_path);
+                    if exec_path.starts_with(&ui_dest)
+                        && fs::symlink_metadata(&exec_path).is_ok_and(|m| m.file_type().is_file())
+                    {
+                        let mut perms = fs::metadata(&exec_path).map_err(|e| format!("{}: {e}", exec_path.display()))?.permissions();
+                        let mode = perms.mode();
+                        if mode & 0o111 == 0 {
+                            perms.set_mode(mode | ((mode & 0o444) >> 2));
+                            fs::set_permissions(&exec_path, perms).map_err(|e| format!("{}: {e}", exec_path.display()))?;
+                        }
                     }
                 }
             }

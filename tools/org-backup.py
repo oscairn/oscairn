@@ -189,7 +189,7 @@ class BackupError(RuntimeError):
 
 
 def redact_secret(text: str, secrets: list[str] | tuple[str, ...]) -> str:
-    """Replace any non-empty secret string (and URL-encoded variants) with [REDACTED]."""
+    """Replace any non-empty secret string (and URL/base64-encoded variants) with [REDACTED]."""
     out = text
     for secret in secrets:
         if not secret:
@@ -198,6 +198,8 @@ def redact_secret(text: str, secrets: list[str] | tuple[str, ...]) -> str:
         quoted = urllib.parse.quote(secret, safe="")
         if quoted != secret:
             out = out.replace(quoted, "[REDACTED]")
+        b64 = base64.b64encode(f"x-access-token:{secret}".encode("utf-8")).decode("ascii")
+        out = out.replace(b64, "[REDACTED]")
     return out
 
 
@@ -390,8 +392,16 @@ class GitHubClient:
 
     def paginate(self, path: str) -> list[Any]:
         url: str | None = f"{self.api_base}{path}" if path.startswith("/") else path
+        base_parsed = urllib.parse.urlparse(self.api_base)
+        seen_urls: set[str] = set()
         results: list[Any] = []
         while url:
+            if url in seen_urls:
+                raise BackupError(f"Pagination loop detected at {url}")
+            seen_urls.add(url)
+            parsed = urllib.parse.urlparse(url)
+            if (parsed.scheme, parsed.netloc) != (base_parsed.scheme, base_parsed.netloc):
+                raise BackupError(f"Refusing cross-origin pagination link: {url}")
             page, headers = self.request_json(url)
             if isinstance(page, list):
                 results.extend(page)
@@ -519,11 +529,15 @@ def backup_git_repo(
     if mirror_dir.exists():
         shutil.rmtree(mirror_dir)
 
-    git_args = ["git"]
+    git_args = ["git", "clone", "--mirror", "--quiet", clone_url, str(mirror_dir)]
+    git_env: dict[str, str] | None = None
     if token and clone_url.startswith(("http://", "https://")):
-        git_args += ["-c", f"http.extraHeader={_git_auth_header(token)}"]
-    git_args += ["clone", "--mirror", "--quiet", clone_url, str(mirror_dir)]
-    _run_cmd(git_args, secrets=[token])
+        git_env = {
+            "GIT_CONFIG_COUNT": "1",
+            "GIT_CONFIG_KEY_0": "http.extraHeader",
+            "GIT_CONFIG_VALUE_0": _git_auth_header(token),
+        }
+    _run_cmd(git_args, secrets=[token], env=git_env)
 
     bundle_path: Path | None = None
     if _repo_has_refs(mirror_dir):
@@ -545,11 +559,15 @@ def push_git_mirror(
     """Push a bare mirror to a secondary Git host without leaking credentials."""
     if not _repo_has_refs(mirror_dir):
         return
-    git_args = ["git", "-C", str(mirror_dir)]
+    git_args = ["git", "-C", str(mirror_dir), "push", "--mirror", target_url]
+    git_env: dict[str, str] | None = None
     if token and target_url.startswith(("http://", "https://")):
-        git_args += ["-c", f"http.extraHeader={_git_auth_header(token)}"]
-    git_args += ["push", "--mirror", target_url]
-    _run_cmd(git_args, secrets=[token])
+        git_env = {
+            "GIT_CONFIG_COUNT": "1",
+            "GIT_CONFIG_KEY_0": "http.extraHeader",
+            "GIT_CONFIG_VALUE_0": _git_auth_header(token),
+        }
+    _run_cmd(git_args, secrets=[token], env=git_env)
 
 
 def encrypt_directory_with_age(
@@ -639,6 +657,7 @@ def run_backup(
     encrypt_fn: Callable[..., Path] = encrypt_directory_with_age,
 ) -> dict[str, Any]:
     """Execute the organization backup according to `config` and return the manifest."""
+    _validate_repo_name(config.org)
     gh = client or GitHubClient(config.token)
     started_at = datetime.now(timezone.utc).isoformat()
     manifest: dict[str, Any] = {
@@ -662,6 +681,13 @@ def run_backup(
             }
         else:
             project_dump = dump_project_v2(gh, config.org, config.project_number)
+            if config.skip_unencrypted_private and not config.age_recipient:
+                filtered = [
+                    it for it in project_dump.get("items", [])
+                    if not ((it.get("content") or {}).get("repository") or {}).get("isPrivate", False)
+                ]
+                project_dump["items"] = filtered
+                project_dump["itemCount"] = len(filtered)
             project_path = config.out_dir / f"project-{config.project_number}.json"
             project_path.write_text(json.dumps(project_dump, indent=2, sort_keys=True) + "\n", encoding="utf-8")
             manifest["project"] = {
@@ -716,58 +742,63 @@ def run_backup(
         repo_dir = config.out_dir / "repos" / name
         repo_dir.mkdir(parents=True, exist_ok=True)
 
-        if config.include_metadata:
-            entry["metadata"] = export_repo_metadata(gh, config.org, repo, repo_dir / "metadata")
+        try:
+            if config.include_metadata:
+                entry["metadata"] = export_repo_metadata(gh, config.org, repo, repo_dir / "metadata")
 
-        mirror_target = ""
-        if config.mirror_base_url and not is_private:
-            mirror_target = _mirror_url_for(config.mirror_base_url, name)
-        elif config.mirror_private_base_url and is_private:
-            mirror_target = _mirror_url_for(config.mirror_private_base_url, name)
+            mirror_target = ""
+            if config.mirror_base_url and not is_private:
+                mirror_target = _mirror_url_for(config.mirror_base_url, name)
+            elif config.mirror_private_base_url and is_private:
+                mirror_target = _mirror_url_for(config.mirror_private_base_url, name)
 
-        if config.include_git:
-            clone_url = repo.get("clone_url") or f"https://github.com/{config.org}/{name}.git"
-            bundle_path, mirror_dir = git_backup_fn(
-                clone_url,
-                repo_dir,
-                name,
-                token=config.token,
-                keep_mirror=bool(mirror_target),
-            )
-            entry["bundle"] = bundle_path.name if bundle_path else None
-            if mirror_target and mirror_dir is not None:
-                try:
-                    git_push_fn(mirror_dir, mirror_target, token=config.mirror_token)
-                    entry["mirrored"] = True
-                finally:
-                    if mirror_dir.exists():
-                        shutil.rmtree(mirror_dir)
+            if config.include_git:
+                clone_url = repo.get("clone_url") or f"https://github.com/{config.org}/{name}.git"
+                bundle_path, mirror_dir = git_backup_fn(
+                    clone_url,
+                    repo_dir,
+                    name,
+                    token=config.token,
+                    keep_mirror=bool(mirror_target),
+                )
+                entry["bundle"] = bundle_path.name if bundle_path else None
+                if mirror_target and mirror_dir is not None:
+                    try:
+                        git_push_fn(mirror_dir, mirror_target, token=config.mirror_token)
+                        entry["mirrored"] = True
+                    finally:
+                        if mirror_dir.exists():
+                            shutil.rmtree(mirror_dir)
 
-            if repo.get("has_wiki"):
-                wiki_url = clone_url[:-4] + ".wiki.git" if clone_url.endswith(".git") else clone_url + ".wiki.git"
-                try:
-                    wiki_bundle, _ = git_backup_fn(
-                        wiki_url,
-                        repo_dir,
-                        f"{name}.wiki",
-                        token=config.token,
-                        keep_mirror=False,
-                    )
-                    entry["wikiBundle"] = wiki_bundle.name if wiki_bundle else None
-                except BackupError:
-                    entry["wikiBundle"] = None
+                if repo.get("has_wiki"):
+                    wiki_url = clone_url[:-4] + ".wiki.git" if clone_url.endswith(".git") else clone_url + ".wiki.git"
+                    try:
+                        wiki_bundle, _ = git_backup_fn(
+                            wiki_url,
+                            repo_dir,
+                            f"{name}.wiki",
+                            token=config.token,
+                            keep_mirror=False,
+                        )
+                        entry["wikiBundle"] = wiki_bundle.name if wiki_bundle else None
+                    except BackupError:
+                        entry["wikiBundle"] = None
 
-        if needs_encryption and config.age_recipient:
-            encrypted_path = config.out_dir / "repos" / f"{name}.tar.gz.age"
-            encrypt_fn(
-                repo_dir,
-                encrypted_path,
-                config.age_recipient,
-                age_bin=config.age_bin,
-                remove_source=True,
-            )
-            entry["encrypted"] = True
-            entry["encryptedArchive"] = encrypted_path.name
+            if needs_encryption and config.age_recipient:
+                encrypted_path = config.out_dir / "repos" / f"{name}.tar.gz.age"
+                encrypt_fn(
+                    repo_dir,
+                    encrypted_path,
+                    config.age_recipient,
+                    age_bin=config.age_bin,
+                    remove_source=True,
+                )
+                entry["encrypted"] = True
+                entry["encryptedArchive"] = encrypted_path.name
+        except Exception:
+            if needs_encryption and repo_dir.exists():
+                shutil.rmtree(repo_dir, ignore_errors=True)
+            raise
 
         manifest["repos"].append(entry)
 

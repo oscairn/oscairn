@@ -40,7 +40,7 @@ jobs:
           HAS_TOKEN: ${{ secrets.ORG_BACKUP_TOKEN != '' }}
           HAS_AGE: ${{ secrets.BACKUP_AGE_RECIPIENT != '' }}
           HAS_MIRROR: ${{ secrets.BACKUP_MIRROR_BASE_URL != '' }}
-          HAS_NAS: ${{ secrets.BACKUP_NAS_SSH_KEY != '' && secrets.BACKUP_NAS_TARGET != '' }}
+          HAS_NAS: ${{ secrets.BACKUP_NAS_SSH_KEY != '' && secrets.BACKUP_NAS_KNOWN_HOSTS != '' && secrets.BACKUP_NAS_TARGET != '' }}
         run: |
           echo "ready=$HAS_TOKEN" >> "$GITHUB_OUTPUT"
           echo "has_age=$HAS_AGE" >> "$GITHUB_OUTPUT"

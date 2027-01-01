@@ -136,9 +136,11 @@ fn step_choice(slot: usize, slots: &[ParamSlot], delta: i32) -> FocusAction {
     if s.steps <= 0 {
         return FocusAction::Nothing;
     }
-    let count = s.steps + 1;
+    let Some(count) = s.steps.checked_add(1) else {
+        return FocusAction::Nothing;
+    };
     let cur = (s.value * s.steps as f32).round() as i32;
-    let next = (cur + delta).rem_euclid(count);
+    let next = cur.saturating_add(delta).rem_euclid(count);
     FocusAction::ParamChange { slot, value: next as f32 / s.steps as f32 }
 }
 

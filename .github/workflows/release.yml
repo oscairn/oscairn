@@ -107,8 +107,8 @@ jobs:
           identity=$(security find-identity -v -p codesigning "$keychain" | awk '/"Developer ID Application/ && !id {id = $2} END {print id}')
           [ -n "$identity" ] || { echo "::error::APPLE_CERTIFICATE_P12 holds no valid Developer ID Application identity"; exit 1; }
           echo "OSCAIRN_SIGN_IDENTITY=$identity" >> "$GITHUB_ENV"
-          if [ -z "$NOTARY_KEY" ]; then
-            echo "::notice::the dmg is signed and not notarized (no APPLE_NOTARY_KEY secret)"
+          if [ -z "$NOTARY_KEY" ] || [ -z "$NOTARY_KEY_ID" ] || [ -z "$NOTARY_ISSUER" ]; then
+            echo "::notice::the dmg is signed and not notarized (APPLE_NOTARY_KEY, APPLE_NOTARY_KEY_ID, and APPLE_NOTARY_ISSUER are all required)"
             echo "suffix=-not-notarized" >> "$GITHUB_OUTPUT"
             exit 0
           fi

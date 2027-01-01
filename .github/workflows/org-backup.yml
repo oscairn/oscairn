@@ -1,0 +1,122 @@
+name: Org Backup
+
+# Weekly and manual off-GitHub backup of the oscairn organization (#286):
+# dumps Project 1 via GraphQL, exports per-repo issues/PRs/comments/labels/milestones/releases,
+# builds portable git bundles, encrypts private repos with `age`, and optionally pushes mirrors
+# to a secondary Git host or rsyncs the snapshot to the owner's NAS.
+#
+# Gated safely on secrets: if ORG_BACKUP_TOKEN is not configured yet, the workflow skips cleanly
+# with instructions rather than failing red on the weekly schedule.
+on:
+  schedule:
+    - cron: '0 4 * * 0'
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: 'Plan the backup without cloning repos or pushing mirrors'
+        type: boolean
+        default: false
+      repos:
+        description: 'Optional comma-separated subset of repos to back up (empty: all)'
+        default: ''
+      push_mirrors:
+        description: 'Push bare mirrors to BACKUP_MIRROR_BASE_URL when configured'
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+jobs:
+  backup:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check backup configuration
+        id: config
+        env:
+          HAS_TOKEN: ${{ secrets.ORG_BACKUP_TOKEN != '' }}
+          HAS_AGE: ${{ secrets.BACKUP_AGE_RECIPIENT != '' }}
+          HAS_MIRROR: ${{ secrets.BACKUP_MIRROR_BASE_URL != '' }}
+          HAS_NAS: ${{ secrets.BACKUP_NAS_SSH_KEY != '' && secrets.BACKUP_NAS_TARGET != '' }}
+        run: |
+          echo "ready=$HAS_TOKEN" >> "$GITHUB_OUTPUT"
+          echo "has_age=$HAS_AGE" >> "$GITHUB_OUTPUT"
+          echo "has_mirror=$HAS_MIRROR" >> "$GITHUB_OUTPUT"
+          echo "has_nas=$HAS_NAS" >> "$GITHUB_OUTPUT"
+          if [ "$HAS_TOKEN" != "true" ]; then
+            echo "::notice::Org backup skipped: ORG_BACKUP_TOKEN secret is not configured yet (#286)."
+            {
+              echo "### Org Backup Skipped"
+              echo ""
+              echo "No \`ORG_BACKUP_TOKEN\` repository secret is configured yet."
+              echo ""
+              echo "Configure these secrets in **Settings -> Secrets and variables -> Actions** to enable weekly backups:"
+              echo "- \`ORG_BACKUP_TOKEN\` *(required)*: fine-grained PAT or GitHub App token with org repo read + \`read:project\`."
+              echo "- \`BACKUP_AGE_RECIPIENT\` *(recommended)*: \`age\` public key (\`age1...\`) for encrypting private repositories."
+              echo "- \`BACKUP_MIRROR_BASE_URL\` & \`BACKUP_MIRROR_TOKEN\` *(optional)*: secondary Git host group URL (e.g. GitLab) and push token."
+              echo "- \`BACKUP_NAS_SSH_KEY\`, \`BACKUP_NAS_KNOWN_HOSTS\`, \`BACKUP_NAS_TARGET\` *(optional)*: rsync-over-SSH destination on the owner's NAS."
+            } >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Install age
+        if: steps.config.outputs.ready == 'true' && steps.config.outputs.has_age == 'true'
+        run: sudo apt-get update && sudo apt-get install -y age
+
+      - name: Run org backup
+        if: steps.config.outputs.ready == 'true'
+        env:
+          ORG_BACKUP_TOKEN: ${{ secrets.ORG_BACKUP_TOKEN }}
+          BACKUP_AGE_RECIPIENT: ${{ secrets.BACKUP_AGE_RECIPIENT }}
+          BACKUP_MIRROR_BASE_URL: ${{ inputs.push_mirrors != false && secrets.BACKUP_MIRROR_BASE_URL || '' }}
+          BACKUP_MIRROR_PRIVATE_BASE_URL: ${{ inputs.push_mirrors != false && secrets.BACKUP_MIRROR_PRIVATE_BASE_URL || '' }}
+          BACKUP_MIRROR_TOKEN: ${{ secrets.BACKUP_MIRROR_TOKEN }}
+          DRY_RUN: ${{ inputs.dry_run }}
+          REPOS: ${{ inputs.repos }}
+        run: |
+          out="$RUNNER_TEMP/org-backup-$(date -u +%Y%m%dT%H%M%SZ)"
+          echo "BACKUP_DIR=$out" >> "$GITHUB_ENV"
+          set -- python3 -I tools/org-backup.py --org oscairn --out "$out" --project-number 1
+          # Never leave unencrypted private repository data on a hosted runner.
+          if [ -z "$BACKUP_AGE_RECIPIENT" ]; then
+            echo "::notice::BACKUP_AGE_RECIPIENT is not set; private repositories will be skipped."
+            set -- "$@" --skip-unencrypted-private
+          fi
+          if [ "$DRY_RUN" = "true" ]; then
+            set -- "$@" --dry-run
+          fi
+          if [ -n "$REPOS" ]; then
+            set -- "$@" --include-repos "$REPOS"
+          fi
+          "$@" > "$RUNNER_TEMP/backup-summary.json"
+          python3 -c '
+          import json, os, sys
+          m = json.load(open(os.environ["RUNNER_TEMP"] + "/backup-summary.json"))
+          proj = m.get("project") or {}
+          print(f"### Org Backup Summary ({m[\"organization\"]})\n")
+          print(f"- Dry run: `{m[\"dryRun\"]}`")
+          print(f"- Project {proj.get(\"number\")}: {proj.get(\"itemCount\", proj.get(\"status\"))} items")
+          print(f"- Repositories processed: {m[\"repoCount\"]}")
+          ' >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Sync backup to NAS over SSH
+        if: steps.config.outputs.ready == 'true' && steps.config.outputs.has_nas == 'true' && inputs.dry_run != true
+        env:
+          SSH_KEY: ${{ secrets.BACKUP_NAS_SSH_KEY }}
+          KNOWN_HOSTS: ${{ secrets.BACKUP_NAS_KNOWN_HOSTS }}
+          NAS_TARGET: ${{ secrets.BACKUP_NAS_TARGET }}
+        run: |
+          umask 077
+          trap 'rm -rf "$RUNNER_TEMP/nas-ssh"' EXIT
+          mkdir -p "$RUNNER_TEMP/nas-ssh"
+          printf '%s\n' "$SSH_KEY" > "$RUNNER_TEMP/nas-ssh/id_ed25519"
+          printf '%s\n' "$KNOWN_HOSTS" > "$RUNNER_TEMP/nas-ssh/known_hosts"
+          rsync -avz --delete \
+            -e "ssh -i $RUNNER_TEMP/nas-ssh/id_ed25519 -o UserKnownHostsFile=$RUNNER_TEMP/nas-ssh/known_hosts -o StrictHostKeyChecking=yes" \
+            "$BACKUP_DIR/" "$NAS_TARGET/"
+
+      - name: Clean up backup staging directory
+        if: always() && env.BACKUP_DIR != ''
+        run: rm -rf "$BACKUP_DIR" "$RUNNER_TEMP/backup-summary.json"

@@ -1003,3 +1003,60 @@ fn the_plugins_own_screen_is_picked_for_the_room_and_toggled() {
     p.reply(Request::OwnUi(2), Ok(json!({"ui": {"modules": block["modules"], "modes": [{"id": "full", "min": [0, 0]}]}})));
     assert_eq!((own(p.bar_tools()), message()), (None, String::new()));
 }
+
+/// #1035 (7): Two envelope ViewPanels with layout `"label"` values display their distinct labels ("Amp Env",
+/// "Filter Env") instead of both showing hardcoded "Envelope".
+#[test]
+fn view_panels_display_distinct_layout_labels() {
+    fit_to_window();
+    let mut s = Screen::new();
+    let ui = &s.ui.clone_strong();
+    let env_params = |base_id: u32, module: &str, view: u64| -> Vec<serde_json::Value> {
+        ["attack", "decay", "sustain", "release"]
+            .iter()
+            .enumerate()
+            .map(|(k, f)| {
+                let mut e = param(base_id + k as u32, f, module, f, 1, 1., false);
+                e["view"] = json!(view);
+                e
+            })
+            .collect()
+    };
+    let mut all = env_params(10, "Amp", 1);
+    all.extend(env_params(20, "Filter", 2));
+    let params_list = json!({"parameters": all});
+    let text = json!({
+        "format": "oscairn.layout", "version": 1,
+        "screen": {"mode": "full", "min": {"width": 100, "height": 50}},
+        "pages": [{"id": "envs", "title": "Envelopes", "elements": [
+            {"element": "label", "text": "Amp Env"},
+            {"element": "knob", "parameter": {"id": 10}},
+            {"element": "knob", "parameter": {"id": 11}},
+            {"element": "knob", "parameter": {"id": 12}},
+            {"element": "knob", "parameter": {"id": 13}},
+            {"element": "label", "text": "Filter Env"},
+            {"element": "knob", "parameter": {"id": 20}},
+            {"element": "knob", "parameter": {"id": 21}},
+            {"element": "knob", "parameter": {"id": 22}},
+            {"element": "knob", "parameter": {"id": 23}}]}]
+    })
+    .to_string();
+    let _p = open_list(&mut s, vec![text], params_list);
+    let titles: Vec<String> = ui.global::<crate::GridState>().get_panels().iter().map(|p| p.title.to_string()).collect();
+    assert_eq!(titles, ["Amp Env", "Filter Env"], "each envelope ViewPanel must display its distinct label");
+
+    // Also verify `"element": "view", "label": "Amp Env"` directly passes its label to ViewPanel.
+    let view_text = json!({
+        "format": "oscairn.layout", "version": 1,
+        "screen": {"mode": "full", "min": {"width": 100, "height": 50}},
+        "pages": [
+            {"id": "a", "title": "Amp", "elements": [{"element": "view", "name": "envelope", "label": "Amp Env"}]},
+            {"id": "f", "title": "Filter", "elements": [{"element": "view", "name": "envelope", "label": "Filter Env"}]}]
+    })
+    .to_string();
+    let mut p = open_list(&mut s, vec![view_text], envelope_list());
+    assert_eq!(ui.global::<crate::GridState>().get_panels().row_data(0).unwrap().title.as_str(), "Amp Env");
+    p.show_page(1);
+    s.frame();
+    assert_eq!(ui.global::<crate::GridState>().get_panels().row_data(0).unwrap().title.as_str(), "Filter Env");
+}

@@ -345,6 +345,8 @@ pub struct Screen {
     /// The gap between sections the layout was made with (the theme's: none where sections join).
     gap: f32,
     cursor: Option<usize>,
+    /// True after pointer interactions so the visual orange cursor box stays hidden while `cursor` still tracks focus.
+    pointer_focused: bool,
     edit: Edit,
     learn: Learn,
     scroll: f32,
@@ -389,6 +391,8 @@ pub struct Screen {
     coalesce: bool,
     due: bool,
     drag_at: Option<(i32, i32, f32)>,
+    /// Coalesced widget `Event::Set` updates during an active drag (`self.coalesce`), flushed by `settle` or gesture boundaries.
+    widget_sets: Vec<(usize, f64)>,
     settle_timer: slint::Timer,
     /// The plugin's layout files as read (docs/layout-file.md), those that read against its parameters, and the one
     /// shown for the screen's size (None: the generated editor).
@@ -435,6 +439,9 @@ pub struct Screen {
     /// The page's widgets waiting for the idle compile (`LayoutPage::widgets` order).
     #[cfg(feature = "widgets")]
     waits: Vec<Option<(crate::widgets::Key, std::path::PathBuf)>>,
+    /// Each placed widget's last `(w, h)` so `place_widgets` can trigger `restop()` on resize.
+    #[cfg(feature = "widgets")]
+    widget_sizes: Vec<Option<(f32, f32)>>,
     /// The plugin's feeds as last answered (`widgets.data`): each one's revision and numbers.
     feeds: HashMap<String, (u64, plugin_layout::Numbers)>,
     /// The next time the feeds are asked for (while a request is out, when it is given up as lost), and how long after an answer.
@@ -495,6 +502,7 @@ impl Screen {
         self.gestures.clear();
         self.view_held = None;
         self.drag_at = None;
+        self.widget_sets.clear();
         self.backlog.clear();
         self.message.clear();
         self.feeds.clear();
@@ -581,6 +589,7 @@ impl Screen {
             width: 0.,
             gap: grid::SECTION_GAP,
             cursor: None,
+            pointer_focused: false,
             edit: Edit::None,
             learn: Learn::default(),
             scroll: 0.,
@@ -607,6 +616,7 @@ impl Screen {
             coalesce: false,
             due: false,
             drag_at: None,
+            widget_sets: vec![],
             settle_timer: slint::Timer::default(),
             layout_texts: vec![],
             layouts: vec![],
@@ -633,6 +643,8 @@ impl Screen {
             epoch: 0,
             #[cfg(feature = "widgets")]
             waits: vec![],
+            #[cfg(feature = "widgets")]
+            widget_sizes: vec![],
             feeds: HashMap::new(),
             feed_timer: slint::Timer::default(),
             feed_out: false,
@@ -776,11 +788,21 @@ impl Screen {
             .zip(&self.laid.widgets)
             .filter_map(|(l, r)| l.as_ref().map(|l| crate::WidgetPlace { x: r.x, y: r.y, w: r.w, h: r.h, factory: l.factory.clone() }))
             .collect();
+        self.widget_sizes.resize(self.lives.len(), None);
+        for ((l, r), last) in self.lives.iter().zip(&self.laid.widgets).zip(&mut self.widget_sizes) {
+            if let Some(live) = l {
+                let size = (r.w, r.h);
+                if last.is_some_and(|prev| (prev.0 - size.0).abs() > 0.5 || (prev.1 - size.1).abs() > 0.5) {
+                    live.mark_restop();
+                }
+                *last = Some(size);
+            } else {
+                *last = None;
+            }
+        }
         let state = ui.global::<crate::WidgetState>();
-        let now = state.get_places();
-        let same = now.row_count() == places.len() && now.iter().zip(&places).all(|(a, b)| (a.x, a.y, a.w, a.h) == (b.x, b.y, b.w, b.h) && a.factory == b.factory);
-        if !same {
-            state.set_places(ModelRc::new(VecModel::from(places)));
+        if let Some(m) = sync(state.get_places(), places, |a, b| (a.x, a.y, a.w, a.h) == (b.x, b.y, b.w, b.h) && a.factory == b.factory) {
+            state.set_places(m);
         }
     }
 
@@ -1266,7 +1288,7 @@ impl Screen {
             if !tall && !on.is_empty() && (squeeze || short) {
                 *h = grid::LINE.max(if headed[r] { grid::HEADING } else { 0. });
                 lined[r] = true;
-            } else if squeeze && on.is_empty() && !headed[r] {
+            } else if squeeze && on.is_empty() && !headed[r] && !tall {
                 *h = grid::LINE;
             }
         }
@@ -2256,12 +2278,13 @@ impl Screen {
             .collect();
         let points: Vec<GridPoint> = d.handles.iter().map(|h| GridPoint { x: h.at.0, y: h.at.1, lit: focus.is_some_and(|f| h.params.contains(&f)), held: !taken.is_empty() && h.params == taken }).collect();
         let labels: Vec<GridLabel> = d.labels.into_iter().map(|l| GridLabel { x: l.x, y: l.y, w: l.w, h: l.h, text: l.text.into(), ink: l.ink.0, bold: l.bold, align: l.align }).collect();
+        let title = panel.title.as_deref().filter(|t| !t.is_empty()).unwrap_or(&d.title);
         GridPanel {
             x: panel.rect.x,
             y: panel.rect.y,
             w: panel.rect.w,
             h: panel.rect.h,
-            title: d.title.into(),
+            title: title.into(),
             shapes: ModelRc::new(VecModel::from(shapes)),
             points: ModelRc::new(VecModel::from(points)),
             labels: ModelRc::new(VecModel::from(labels)),
@@ -2329,6 +2352,7 @@ impl Screen {
         g.set_page_cursor(self.strip.filter(|s| s.0 == Strip::Pages).map_or(-1, |s| s.1 as i32));
         g.set_tab_cursor(self.strip.filter(|s| s.0 == Strip::Tabs).map_or(-1, |s| s.1 as i32));
         g.set_sub_cursor(self.strip.filter(|s| s.0 == Strip::Subs).map_or(-1, |s| s.1 as i32));
+        g.set_cursor_visible(!self.pointer_focused);
         let places = self.picked.map_or([-1; 3], |k| self.layouts[k].places);
         g.set_page_place(places[0]);
         g.set_tab_place(places[1]);
@@ -2466,7 +2490,7 @@ impl Screen {
                 self.widget_events(w, events);
             }
             self.publish();
-            self.show();
+            self.show_soon();
         }
     }
 
@@ -2477,39 +2501,62 @@ impl Screen {
         for event in events {
             match event {
                 Event::Set(i, v) => {
-                    let Some(p) = bound.get(i).map(|&i| self.params[i].clone()).filter(|p| !p.readonly()) else { continue };
+                    let Some(&idx) = bound.get(i) else { continue };
+                    let p = self.params[idx].clone();
+                    if p.readonly() {
+                        continue;
+                    }
                     let mut to = p.min + v * (p.max - p.min);
                     if p.stepped {
                         to = to.round();
                     }
+                    let current = self.widget_sets.iter().find(|(k, _)| *k == idx).map(|(_, val)| *val).unwrap_or_else(|| self.value(&p));
+                    if (to - current).abs() == 0.0 {
+                        continue;
+                    }
                     if self.gestures.contains(&p.id) {
-                        self.set(&p, to);
+                        if self.coalesce {
+                            if let Some(slot) = self.widget_sets.iter_mut().find(|(k, _)| *k == idx) {
+                                slot.1 = to;
+                            } else {
+                                self.widget_sets.push((idx, to));
+                            }
+                            self.settle_later();
+                        } else {
+                            self.set(&p, to);
+                        }
                     } else {
+                        self.apply_widget_sets();
                         self.set_once(&p, to);
                     }
                 }
                 Event::Begin(i) => {
+                    self.apply_widget_sets();
                     if let Some(id) = bound.get(i).map(|&i| &self.params[i]).filter(|p| !p.readonly()).map(|p| p.id) {
                         self.begin(id);
                     }
                 }
                 Event::End(i) => {
+                    self.apply_widget_sets();
                     if let Some(id) = bound.get(i).map(|&i| self.params[i].id).filter(|id| self.gestures.contains(id)) {
                         self.gestures.retain(|g| *g != id);
                         self.out.push((Request::Gesture, "params.gesture", json!({"node": self.node, "param": id, "begin": false})));
                     }
                 }
                 Event::Choose(k) => {
+                    self.apply_widget_sets();
                     if let Some(id) = self.page_widgets().get(w).and_then(|x| x.selection.clone()) {
                         self.choose_entry(&id, (k as u64).saturating_add(1));
                     }
                 }
                 Event::Select(k) => {
+                    self.apply_widget_sets();
                     if let Some(c) = self.laid.tiles.iter().position(|t| t.stop == Some((w, k))) {
                         self.end_gestures();
                         self.edit = Edit::None;
                         self.strip = None;
                         self.cursor = Some(c);
+                        self.pointer_focused = true;
                     }
                 }
             }
@@ -3029,6 +3076,7 @@ impl Screen {
     }
 
     fn handle(&mut self, action: Action) -> Outcome {
+        self.pointer_focused = false;
         match (self.edit, action) {
             (Edit::List(k), Action::Move { by, .. } | Action::Arrow { dy: by, dx: 0 }) => {
                 let n = self.params[self.laid.tiles[k].param].values().min(64) as i32;
@@ -3269,6 +3317,7 @@ impl Screen {
         self.edit = Edit::None;
         self.strip = None;
         self.cursor = Some(tile as usize);
+        self.pointer_focused = true;
         self.begin(p.id);
         self.show();
     }
@@ -3313,6 +3362,7 @@ impl Screen {
         self.edit = Edit::None;
         self.cursor = None;
         self.strip = None;
+        self.pointer_focused = true;
         for i in ids {
             self.begin(self.params[i].id);
         }
@@ -3371,6 +3421,7 @@ impl Screen {
         self.edit = Edit::None;
         self.cursor = Some(k);
         self.strip = None;
+        self.pointer_focused = true;
         // A second tap on the lit button lets go.
         if learning == Some(k) {
             return self.show();
@@ -3533,7 +3584,18 @@ impl Screen {
         }
     }
 
+    fn apply_widget_sets(&mut self) {
+        for (idx, to) in std::mem::take(&mut self.widget_sets) {
+            let Some(p) = self.params.get(idx).cloned() else { continue };
+            if (to - self.value(&p)).abs() != 0.0 {
+                self.set(&p, to);
+                self.due = true;
+            }
+        }
+    }
+
     fn apply_drag(&mut self) {
+        self.apply_widget_sets();
         if let Some((tile, part, norm)) = self.drag_at.take() {
             self.drag_now(tile, part, norm);
         }

@@ -1990,6 +1990,7 @@ mod plugin_layout;
 mod item_picker;
 mod drawbars;
 mod plugin_pages;
+mod editor_reachability;
 mod widgets;
 mod param_list;
 mod fm_layout;

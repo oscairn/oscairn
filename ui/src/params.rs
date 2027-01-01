@@ -2651,11 +2651,19 @@ impl Screen {
         if self.host_param(p.id) {
             return;
         }
-        self.values.insert(p.id, to);
+        let moved = self.values.insert(p.id, to) != Some(to);
         self.data_soon();
         self.message.clear();
         self.out.push((Request::Set, "params.set", json!({"values": [{"node": self.node, "param": p.id, "value": to}]})));
         self.ask_text(p.id, to);
+        if moved {
+            if self.picked.is_some_and(|k| self.params.iter().position(|q| q.id == p.id).is_some_and(|i| self.layouts[k].watches(i))) {
+                self.keep_cursor(Screen::relayout);
+            }
+            if self.pickers().iter().any(|k| k.filter.as_ref().is_some_and(|f| f.1 == p.id)) {
+                self.ask_chosen();
+            }
+        }
     }
 
     /// A change in a gesture of its own (a tap, a flip, a choice).

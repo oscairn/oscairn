@@ -438,6 +438,12 @@ impl Player {
                     apply_output_mode(first[0], rest[0], effective);
                 }
             }
+            // Re-apply output mirroring (#1032) so direct-to-Main USB audio and post-USB OutputMode folding also reach
+            // mirrored extra outputs (e.g. Sub in Mirror Main mode). Re-derive fresh raw pointers from `outs` to keep
+            // Stacked Borrows / LLVM noalias provenance valid after `usb.play_direct` and `outs.split_at_mut(1)`.
+            let mut mirror_to = [std::ptr::null_mut::<f32>(); CHANNELS];
+            mirror_to.iter_mut().zip(outs.iter_mut()).for_each(|(p, channel)| *p = channel.as_mut_ptr());
+            session.mirror_outputs(&mirror_to[..outs.len()], frames);
             // The last check before the device: a device input or a played recording passes no plugin's output guard.
             for channel in outs.iter_mut() {
                 for x in channel.iter_mut().filter(|x| !x.is_finite()) {

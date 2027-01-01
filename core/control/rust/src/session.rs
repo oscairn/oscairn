@@ -3568,6 +3568,12 @@ impl SessionAudio {
         self.graph.hears_input(port)
     }
 
+    /// Mirrors port 0 (`Main`) into any extra output ports configured as `MirrorMain` (#1032).
+    /// Real-time safe and idempotent; called after direct USB audio mixing and `OutputMode` folding.
+    pub fn mirror_outputs(&self, outputs: &[*mut f32], frames: u32) {
+        self.graph.mirror_outputs(outputs, frames);
+    }
+
     pub fn midi_output(&self) -> &[MidiMessage] {
         self.midi_out.get(..self.midi_out_count).unwrap_or_default()
     }

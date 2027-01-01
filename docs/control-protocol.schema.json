@@ -10650,27 +10650,8 @@
         "audioOutputs": {
           "type": "array",
           "items": {
-            "$ref": "#/$defs/GraphAudioOutputPort"
+            "$ref": "#/$defs/AudioPort"
           }
-        },
-        "usbOutput": {
-          "type": "object",
-          "description": "USB audio output tap state for the Routing view",
-          "properties": {
-            "channel": {
-              "type": "integer",
-              "minimum": 0,
-              "maximum": 4294967295
-            },
-            "present": {
-              "type": "boolean"
-            }
-          },
-          "required": [
-            "channel",
-            "present"
-          ],
-          "additionalProperties": false
         },
         "noteInputs": {
           "type": "integer",

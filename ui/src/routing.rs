@@ -733,12 +733,15 @@ impl Screen {
         self.stop = None;
         self.editing = false;
         self.panel_first = 0;
+        self.shown_outputs.clear();
+        self.shown_midi.clear();
     }
 
     /// graph.get: the graph again, what is chosen kept while it is still there.
     pub fn graph(&mut self, graph: &Value) {
         self.json = graph.clone();
         self.g = Graph::read(graph);
+        self.shown_outputs.retain(|id| self.g.outputs.iter().any(|p| p.id == *id && !p.mirror_main));
         self.dirty = true;
         if let Some((node, port)) = self.routed {
             let there = if node == GRAPH_INPUT || node == GRAPH_OUTPUT { self.routing_nodes().find(node, port).is_some() } else { self.g.node(node).is_some() };
@@ -1666,25 +1669,33 @@ impl Screen {
             return;
         }
         let (src, dst) = if !a.is_input { (a, b) } else { (b, a) };
-        if src.node == GRAPH_INPUT && src.kind.is_notes() && wires::is_device_notes_port(src.port) {
+        if src.node == GRAPH_INPUT && src.kind.is_notes() && (src.port == wires::NOTES_PORT || wires::is_device_notes_port(src.port)) {
             let dst_part = if dst.part != 0 { dst.part } else { self.part_of_node(dst.node) };
             if dst_part != 0 {
-                if let Some(rules) = self.routing_nodes().find(GRAPH_INPUT, src.port).map(|n| n.midi_rules.clone()) {
-                    let mut input = self.json["parts"]
-                        .as_array()
-                        .and_then(|parts| parts.iter().find(|p| p["id"].as_u64() == Some(dst_part)))
-                        .and_then(|p| p["input"].as_object().cloned())
-                        .unwrap_or_default();
-                    if !input.contains_key("kind") {
-                        input.insert("kind".into(), json!("notes"));
+                let input_obj = self.json["parts"]
+                    .as_array()
+                    .and_then(|parts| parts.iter().find(|p| p["id"].as_u64() == Some(dst_part)))
+                    .and_then(|p| p["input"].as_object().cloned());
+                let is_notes_part = input_obj.as_ref().and_then(|o| o.get("kind").and_then(Value::as_str)).is_none_or(|k| k == "notes");
+                if is_notes_part {
+                    let rules = if src.port == wires::NOTES_PORT {
+                        self.g.parts.iter().any(|p| p.id == dst_part && !p.input_devices.is_empty()).then(Vec::new)
+                    } else {
+                        self.routing_nodes().find(GRAPH_INPUT, src.port).map(|n| n.midi_rules.clone())
+                    };
+                    if let Some(rules) = rules {
+                        let mut input = input_obj.unwrap_or_default();
+                        if !input.contains_key("kind") {
+                            input.insert("kind".into(), json!("notes"));
+                        }
+                        input.insert("devices".into(), Value::Array(rules.clone()));
+                        if let Some(p) = self.g.parts.iter_mut().find(|p| p.id == dst_part) {
+                            p.input_devices = rules;
+                        }
+                        self.dirty = true;
+                        self.edit("parts.input", json!({"part": dst_part, "input": Value::Object(input)}));
+                        return;
                     }
-                    input.insert("devices".into(), Value::Array(rules.clone()));
-                    if let Some(p) = self.g.parts.iter_mut().find(|p| p.id == dst_part) {
-                        p.input_devices = rules;
-                    }
-                    self.dirty = true;
-                    self.edit("parts.input", json!({"part": dst_part, "input": Value::Object(input)}));
-                    return;
                 }
             }
         }
@@ -2140,6 +2151,15 @@ impl Screen {
             }
             Act::RouteOutputTo(from_port, to_port) => {
                 self.said.clear();
+                if to_port > 0 {
+                    if let Some(p) = self.g.outputs.iter_mut().find(|p| p.id == to_port) {
+                        if p.mirror_main {
+                            p.mirror_main = false;
+                            self.out.push((Request::Edit, "audio.outputMirrors", json!({"port": to_port, "mode": "independent"})));
+                        }
+                    }
+                    self.shown_outputs.insert(to_port);
+                }
                 let mut rerouted_parts: BTreeSet<u64> = BTreeSet::new();
                 let mut user_wires: Vec<(u64, u64, u64)> = vec![];
                 for w in &self.g.wires {

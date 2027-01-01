@@ -537,9 +537,10 @@ pub fn read_routing_with(g: &Graph, opts: &RoutingOptions<'_>) -> Routing {
         } else {
             let wired = g.wires.iter().any(|w| !w.notes && w.to == GRAPH_OUTPUT && w.to_port == p.id);
             let shown = opts.shown_outputs.is_some_and(|s| s.contains(&p.id));
-            if !p.mirror_main && (wired || shown) {
+            if wired || (!p.mirror_main && shown) {
                 let has_usb = usb_ch.is_some() && ch_starts.get(&p.id).copied() == usb_ch;
-                let role = if has_usb { "Output · +USB".into() } else { "Output".into() };
+                let base = if p.mirror_main { "Mirror Main" } else { "Output" };
+                let role = if has_usb { format!("{base} · +USB") } else { base.into() };
                 nodes.push(RoutingNode {
                     node: GRAPH_OUTPUT,
                     port: p.id,

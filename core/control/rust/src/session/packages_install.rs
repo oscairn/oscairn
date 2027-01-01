@@ -2488,7 +2488,12 @@ impl Session {
                     }
                 } else {
                     for b in &part.builds {
-                        builds.push((b.format.clone(), b.id.clone(), b.version.clone()));
+                        if stored_builds(&b.format, &b.id, &b.version).is_ok_and(|m| m.contains_key(&part.platform)) {
+                            builds.push((b.format.clone(), b.id.clone(), b.version.clone()));
+                        }
+                    }
+                    if builds.is_empty() {
+                        continue;
                     }
                 }
             }
@@ -3355,8 +3360,9 @@ impl Session {
 
         let unknown_app = apps_to_install.iter().any(|a| a.signer.status != "trusted");
         let decided = out.notes.clone();
+        let exact_plugins = exact_versions || p.manifest.dependencies.iter().any(|d| !d.max_version.is_empty());
         if let Some(sp) = &staged.plugins {
-            add_installed(&mut out, self.check_or_install_plugins(p, sp, accept_unsigned || unknown_app, true, replace, exact_versions)?);
+            add_installed(&mut out, self.check_or_install_plugins(p, sp, accept_unsigned || unknown_app, true, replace, exact_plugins)?);
         }
         for a in &apps_to_install {
             out.code.push(a.signer.clone());
@@ -3418,7 +3424,7 @@ impl Session {
                 for q in &sp.plugins {
                     undo.folder(&store_folder(&q.format, &q.id, &q.version)?)?;
                 }
-                add_installed(&mut out, self.check_or_install_plugins(p, sp, accept_unsigned, false, replace, exact_versions)?);
+                add_installed(&mut out, self.check_or_install_plugins(p, sp, accept_unsigned, false, replace, exact_plugins)?);
                 for q in &p.manifest.plugins {
                     let folder = store_folder(&q.format, &q.id, &q.version)?;
                     if !folder.is_dir() {
@@ -3690,7 +3696,7 @@ impl Session {
                 }
                 let mut types = known_types()?;
                 if !partial {
-                    let (needs, notes) = self.admit(needs, &consent, exact_versions);
+                    let (needs, notes) = self.admit(needs, &consent, true);
                     for x in &needs {
                         declare(&mut types, &x.staged);
                     }
@@ -3701,7 +3707,7 @@ impl Session {
                         self.install_staged_parts(&pkg, &staged, as_library, &[], &picked, accept_unsigned, true, false, None, &consent, false, exact_versions)?;
                     }
                     for x in &needs {
-                        let done = self.install_staged_parts(&x.package, &x.staged, true, &[], &x.optional, false, false, false, Some(&x.source), &consent, false, exact_versions)?;
+                        let done = self.install_staged_parts(&x.package, &x.staged, true, &[], &x.optional, false, false, false, Some(&x.source), &consent, false, true)?;
                         add_installed(&mut first, Installed { missing_items: Vec::new(), ..done });
                         first.dependencies.push((x.package.manifest.id.clone(), x.package.manifest.release.clone()));
                     }
@@ -5078,12 +5084,28 @@ mod tests {
         let mut id12 = read_plugin_identity(&v12_folder);
         id12.opens_state_from = "1.0.0".into();
         write_plugin_identity(&v12_folder, &id12).unwrap();
+        write_recorded(&[Recorded {
+            package: InstalledPackage { id: "org.test.synth".into(), version: "1.2.0".into(), kind: "plugin".into(), name: "Synth".into(), ..InstalledPackage::default() },
+            plugins: vec![("clap".into(), "org.test.synth".into(), "1.2.0".into())],
+            needs: Vec::new(),
+            listings: Vec::new(),
+            optional: Vec::new(),
+            grants: Vec::new(),
+            part_builds: Vec::new(),
+        }])
+        .unwrap();
 
         let mut session = Session::new(48_000.0, 512).unwrap();
-        // Default (exact_versions = false): reuses compatible 1.2.0, does NOT install 1.0.0.
+        // Default (exact_versions = false): reuses compatible 1.2.0, does NOT install 1.0.0, and does NOT downgrade recorded 1.2.0.
         let res = session.install_archive_choice_exact(olib.to_str().unwrap(), true, &[], None, true, None, false).unwrap();
         assert!(stored_builds("clap", "org.test.synth", "1.0.0").unwrap().is_empty(), "compatible 1.2.0 reused; 1.0.0 skipped");
         assert!(res.notes.iter().any(|n| n.contains("compatible 1.2.0 is already installed")), "notes: {:?}", res.notes);
+        let recs = read_recorded().unwrap().0;
+        assert_eq!(
+            recs.iter().find(|r| r.package.id == "org.test.synth").map(|r| r.package.version.as_str()),
+            Some("1.2.0"),
+            "skipped build must not downgrade recorded 1.2.0 to 1.0.0"
+        );
 
         // exact_versions = true: installs 1.0.0 side-by-side even though 1.2.0 is compatible.
         session.install_archive_choice_exact(olib.to_str().unwrap(), true, &[], None, true, None, true).unwrap();
@@ -5196,5 +5218,33 @@ mod tests {
         assert_eq!(m_pinned.dependencies[0].id, "org.test.synth-pkg");
         assert_eq!(m_pinned.dependencies[0].version, "1.0.0");
         assert_eq!(m_pinned.dependencies[0].max_version, "1.0.0", "pinned export sets maxVersion == version");
+
+        // Round-trip: installing `pinned.olib` with exact_versions=false while compatible 1.2.0 is installed
+        // must still install the pinned 1.0.0 side-by-side instead of reusing 1.2.0.
+        let _ = fs::remove_dir_all(store_folder("clap", "org.test.synth", "1.0.0").unwrap());
+        let bundle_v12 = home.join("Synth-1.2.0.clap");
+        fs::write(&bundle_v12, b"clap-v1.2-binary").unwrap();
+        store_build(&StoreBuild {
+            format: "clap",
+            id: "org.test.synth",
+            version: "1.2.0",
+            name: "Synth",
+            for_platform: &plat,
+            build: &bundle_v12,
+            signatures: &[],
+            move_files: false,
+            license: "MIT",
+            cpu: 0.0,
+            memory: 0,
+            ui_dir: None,
+            ui_exec: None,
+        })
+        .unwrap();
+        let v12_folder = store_folder("clap", "org.test.synth", "1.2.0").unwrap();
+        let mut id12 = read_plugin_identity(&v12_folder);
+        id12.opens_state_from = "1.0.0".into();
+        write_plugin_identity(&v12_folder, &id12).unwrap();
+        session.install_archive_choice_exact(pinned.to_str().unwrap(), true, &[], None, true, None, false).unwrap();
+        assert!(!stored_builds("clap", "org.test.synth", "1.0.0").unwrap().is_empty(), "pinned export installs 1.0.0 even when exact_versions=false");
     }
 }

@@ -518,7 +518,7 @@ impl Page for Plugins {
             if g.libraries.is_empty() && own < g.sounds.len() {
                 lines.extend(said(&format!("{} in folders of their own, read-only: copy them to upgrade them", plural(g.sounds.len() - own))));
             }
-        } else if self.level == Level::Versions && !self.unused.is_empty() && at == Some(self.groups().len()) {
+        } else if self.level == Level::Versions && self.groups.is_some() && !self.unused.is_empty() && at == Some(self.groups().len()) {
             lines.push(head("Unused plugin versions"));
             for u in &self.unused {
                 let label = if u.name.is_empty() { &u.id } else { &u.name };
@@ -539,7 +539,7 @@ impl Page for Plugins {
             return;
         }
         let Some(g) = self.group().cloned() else {
-            if !self.unused.is_empty() && at == self.groups().len() {
+            if self.groups.is_some() && !self.unused.is_empty() && at == self.groups().len() {
                 self.cleanup_unused(c);
                 return;
             }

@@ -542,7 +542,7 @@ fn update_all_and_cleanup_unused_versions_in_packages() {
     catalog(&mut r, &[]);
     let tools: Vec<String> = r.c.bar_tools().iter().map(|t| t.label.to_string()).collect();
     assert!(tools.contains(&"Update all".to_string()), "Update all shown when updates exist: {tools:?}");
-    assert!(tools.contains(&"Clean up unused versions (reclaim 15.0 MB)".to_string()), "Cleanup shown when unused exist: {tools:?}");
+    assert!(tools.contains(&"Clean up unused (15.0 MB)".to_string()), "Cleanup shown when unused exist: {tools:?}");
 
     // Trigger Update all: first package fails, second still proceeds, calm progress and summary, refreshes installed & unused.
     r.e.calls.clear();
@@ -557,7 +557,7 @@ fn update_all_and_cleanup_unused_versions_in_packages() {
 
     // Clean up unused versions sends the listed PluginVersion entries, shows summary, and refreshes.
     r.e.calls.clear();
-    r.tool("Clean up unused versions (reclaim 15.0 MB)");
+    r.tool("Clean up unused (15.0 MB)");
     assert_eq!(footer(r.ui()).0, "Removed 2 unused versions, reclaimed 15.0 MB.");
     let remove_calls = r.e.called("plugins.removeUnused");
     assert_eq!(
@@ -569,5 +569,5 @@ fn update_all_and_cleanup_unused_versions_in_packages() {
     );
     assert_eq!(remove_calls[1], json!({"remove": []}), "re-checked after cleanup");
     let tools_after: Vec<String> = r.c.bar_tools().iter().map(|t| t.label.to_string()).collect();
-    assert!(!tools_after.iter().any(|t| t.starts_with("Clean up unused versions")), "hidden once reclaimed: {tools_after:?}");
+    assert!(!tools_after.iter().any(|t| t.starts_with("Clean up unused")), "hidden once reclaimed: {tools_after:?}");
 }

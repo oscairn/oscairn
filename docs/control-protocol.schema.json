@@ -5536,10 +5536,6 @@
                   "type": "boolean",
                   "description": "The user said yes to plugin builds unsigned or signed by an unknown key"
                 },
-                "exactVersions": {
-                  "type": "boolean",
-                  "description": "Installs the archive's exact plugin and dependency versions instead of reusing a newer sound-compatible version already installed"
-                },
                 "replace": {
                   "type": "boolean",
                   "description": "The user chose the repository's build over a different build of the same version installed here"

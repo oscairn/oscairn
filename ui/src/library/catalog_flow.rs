@@ -477,8 +477,8 @@ impl Screen {
             if self.update_batch.is_none() && !c.updatable_offers().is_empty() {
                 tools.push(Tool::new(UPDATE_ALL));
             }
-            if self.update_batch.is_none() && !c.unused.is_empty() {
-                tools.push(Tool::new(format!("Clean up unused versions (reclaim {})", super::files::size_text(c.unused_bytes()))));
+            if self.update_batch.is_none() && !self.cleaning_unused && !c.unused.is_empty() {
+                tools.push(Tool::new(format!("Clean up unused ({})", super::files::size_text(c.unused_bytes()))));
             }
         }
         tools.push(Tool::new(OLIB));
@@ -494,7 +494,7 @@ impl Screen {
         match t.label.as_str() {
             "Parts..." => self.parts_menu(),
             UPDATE_ALL => self.update_all_start(),
-            l if l.starts_with("Clean up unused versions") => self.cleanup_unused_start(),
+            l if l.starts_with("Clean up unused") => self.cleanup_unused_start(),
             OLIB => self.import_file(),
             "Cancel install" => self.cancel_install(),
             "Uninstall" => {
@@ -569,8 +569,19 @@ impl Screen {
         }
     }
 
+    /// Records a failure on the active Update all batch and advances to the next package (#1037).
+    pub(super) fn update_batch_fail(&mut self, reason: String) {
+        if let Some(b) = &mut self.update_batch {
+            b.failed.push(reason);
+            self.update_batch_next();
+        }
+    }
+
     /// Removes all discovered unused older plugin versions (`plugins.removeUnused`, #1037).
     pub fn cleanup_unused_start(&mut self) {
+        if self.cleaning_unused {
+            return;
+        }
         let (g, remove) = match &self.mode {
             Mode::Catalog(c) if !c.unused.is_empty() => (
                 c.generation,
@@ -578,6 +589,7 @@ impl Screen {
             ),
             _ => return,
         };
+        self.cleaning_unused = true;
         self.say("Cleaning up unused versions...");
         self.push(Request::Pkg(Req::RemoveUnused(g)), "plugins.removeUnused", json!({"remove": remove}));
     }
@@ -713,34 +725,37 @@ impl Screen {
                     };
                 }
             }
-            Req::RemoveUnused(g) => match result {
-                Ok(r) => {
-                    let list = r["plugins"].as_array().cloned().unwrap_or_default();
-                    let mut removed_count = 0usize;
-                    let mut reclaimed = 0u64;
-                    for u in &list {
-                        if u["removed"] == true {
-                            removed_count += 1;
-                            reclaimed = reclaimed.saturating_add(u["bytes"].as_u64().unwrap_or(0));
+            Req::RemoveUnused(g) => {
+                self.cleaning_unused = false;
+                match result {
+                    Ok(r) => {
+                        let list = r["plugins"].as_array().cloned().unwrap_or_default();
+                        let mut removed_count = 0usize;
+                        let mut reclaimed = 0u64;
+                        for u in &list {
+                            if u["removed"] == true {
+                                removed_count += 1;
+                                reclaimed = reclaimed.saturating_add(u["bytes"].as_u64().unwrap_or(0));
+                            }
                         }
+                        let summary = if removed_count > 0 {
+                            format!(
+                                "Removed {} unused {}, reclaimed {}.",
+                                removed_count,
+                                if removed_count == 1 { "version" } else { "versions" },
+                                super::files::size_text(reclaimed)
+                            )
+                        } else {
+                            "No unused versions were removed.".into()
+                        };
+                        self.want_rescan_plugins = true;
+                        self.say(summary);
+                        self.push(Request::Pkg(Req::Unused(g)), "plugins.removeUnused", json!({"remove": []}));
+                        self.push(Request::Pkg(Req::Installed(g)), "packages.installed", json!({}));
                     }
-                    let summary = if removed_count > 0 {
-                        format!(
-                            "Removed {} unused {}, reclaimed {}.",
-                            removed_count,
-                            if removed_count == 1 { "version" } else { "versions" },
-                            super::files::size_text(reclaimed)
-                        )
-                    } else {
-                        "No unused versions were removed.".into()
-                    };
-                    self.want_rescan_plugins = true;
-                    self.say(summary);
-                    self.push(Request::Pkg(Req::Unused(g)), "plugins.removeUnused", json!({"remove": []}));
-                    self.push(Request::Pkg(Req::Installed(g)), "packages.installed", json!({}));
+                    Err(e) => self.say(e.message),
                 }
-                Err(e) => self.say(e.message),
-            },
+            }
         }
         false
     }
@@ -1055,6 +1070,11 @@ impl Screen {
 
     /// An install that ended before its job did: said, and nothing after it installed.
     fn not_installed(&mut self, why: String) {
+        if self.update_batch.is_some() {
+            self.trusting_left = 0;
+            self.update_batch_fail(why);
+            return;
+        }
         self.say(why);
         self.missing_next(false);
     }
@@ -1071,6 +1091,9 @@ impl Screen {
     }
 
     fn trust_set(&mut self, ctx: Ctx, result: Result<Value, Error>) {
+        if self.trusting_left == 0 {
+            return;
+        }
         if let Err(e) = result {
             return self.not_installed(e.message);
         }

@@ -1060,3 +1060,60 @@ fn view_panels_display_distinct_layout_labels() {
     s.frame();
     assert_eq!(ui.global::<crate::GridState>().get_panels().row_data(0).unwrap().title.as_str(), "Filter Env");
 }
+
+/// #1035 audit: A named Filter/LFO group preserves its dynamic `"  ·  ..."` suffix, and a multi-panel group keeps
+/// distinct default panel titles rather than clobbering every panel with the group heading.
+#[test]
+fn view_panel_titles_preserve_dynamic_suffix_and_multi_panel_groups() {
+    fit_to_window();
+    let mut s = Screen::new();
+    let ui = &s.ui.clone_strong();
+    let params_list = json!({"parameters": [
+        param(1, "Cutoff", "F", "", 0, 1., false),
+        param(2, "Resonance", "F", "", 1, 1., false),
+        param(3, "Filter Type", "F", "", 2, 3., true),
+        param(4, "Wave", "L", "", 0, 3., true),
+        param(5, "Rate", "L", "", 1, 1., false),
+        param(6, "Cutoff", "M", "", 0, 1., false),
+        param(7, "Resonance", "M", "", 1, 1., false),
+        param(8, "Attack", "M", "", 2, 1., false),
+        param(9, "Decay", "M", "", 3, 1., false),
+        param(10, "Sustain", "M", "", 4, 1., false),
+        param(11, "Release", "M", "", 5, 1., false),
+    ]});
+    let text = json!({
+        "format": "oscairn.layout", "version": 1,
+        "screen": {"mode": "full", "min": {"width": 100, "height": 50}},
+        "pages": [
+            {"id": "single", "title": "Single", "elements": [
+                {"element": "label", "text": "Main Filter"},
+                {"element": "knob", "parameter": {"id": 1}},
+                {"element": "knob", "parameter": {"id": 2}},
+                {"element": "list", "parameter": {"id": 3}},
+                {"element": "label", "text": "Mod LFO"},
+                {"element": "list", "parameter": {"id": 4}},
+                {"element": "knob", "parameter": {"id": 5}}]},
+            {"id": "multi", "title": "Multi", "elements": [
+                {"element": "label", "text": "Voice"},
+                {"element": "knob", "parameter": {"id": 6}},
+                {"element": "knob", "parameter": {"id": 7}},
+                {"element": "knob", "parameter": {"id": 8}},
+                {"element": "knob", "parameter": {"id": 9}},
+                {"element": "knob", "parameter": {"id": 10}},
+                {"element": "knob", "parameter": {"id": 11}}]}]
+    })
+    .to_string();
+    let mut p = open_list(&mut s, vec![text], params_list);
+    p.reply(Request::Values, Ok(json!({"values": [{"node": 2, "param": 3, "value": 0.}, {"node": 2, "param": 4, "value": 0.}]})));
+    p.reply(Request::Text(3, 0f64.to_bits()), Ok(json!({"text": "LP 12 dB"})));
+    p.reply(Request::Text(4, 0f64.to_bits()), Ok(json!({"text": "Triangle"})));
+    s.frame();
+    let titles: Vec<String> = ui.global::<crate::GridState>().get_panels().iter().map(|p| p.title.to_string()).collect();
+    assert_eq!(titles, ["Main Filter  \u{b7}  LP 12 dB", "Mod LFO  \u{b7}  Triangle"]);
+
+    // Multi-panel group ("Voice" has both Filter and Envelope): keeps distinct panel titles instead of ["Voice", "Voice"].
+    p.show_page(1);
+    s.frame();
+    let multi_titles: Vec<String> = ui.global::<crate::GridState>().get_panels().iter().map(|p| p.title.to_string()).collect();
+    assert_eq!(multi_titles, ["Filter", "Envelope"]);
+}

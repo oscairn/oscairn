@@ -54,7 +54,7 @@ export component Adsr inherits OscairnWidget {
     }
     TouchArea {
         pointer-event(e) => {
-            if (e.kind == PointerEventKind.down) {
+            if (e.kind == PointerEventKind.down && e.button == PointerEventButton.left) {
                 let d0 = ((self.mouse-x - root.ax) / 1px) * ((self.mouse-x - root.ax) / 1px)
                        + ((self.mouse-y - root.top) / 1px) * ((self.mouse-y - root.top) / 1px);
                 let d1 = ((self.mouse-x - root.dx) / 1px) * ((self.mouse-x - root.dx) / 1px)
@@ -75,7 +75,7 @@ export component Adsr inherits OscairnWidget {
                 root.drag-start = root.values[root.dragging];
                 root.select(root.dragging);
                 root.begin(root.dragging);
-            } else if (e.kind == PointerEventKind.up || e.kind == PointerEventKind.cancel) {
+            } else if ((e.kind == PointerEventKind.up && e.button == PointerEventButton.left) || e.kind == PointerEventKind.cancel) {
                 if (root.dragging >= 0) {
                     root.end(root.dragging);
                     root.dragging = -1;
@@ -83,9 +83,9 @@ export component Adsr inherits OscairnWidget {
             }
         }
         moved => {
-            if (root.dragging == 2) {
+            if (self.pressed && root.dragging == 2) {
                 root.set(2, max(0, min(1, root.drag-start - (self.mouse-y - self.pressed-y) / root.travel)));
-            } else if (root.dragging >= 0) {
+            } else if (self.pressed && root.dragging >= 0) {
                 root.set(root.dragging, max(0, min(1, root.drag-start + (self.mouse-x - self.pressed-x) / root.span)));
             }
         }

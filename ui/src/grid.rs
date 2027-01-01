@@ -331,9 +331,9 @@ pub fn layout(params: &[Param], groups: &[(String, Vec<usize>)], width: f32, gap
                 list.push((p.view, p.index));
             }
         }
-        let title = (!heading.is_empty()).then(|| heading.replace('/', " › "));
+        let panels_start = out.panels.len();
         let panel = |out: &mut Laid, y: &mut f32, view: View, high: f32, list: Vec<usize>| {
-            out.panels.push(Panel { rect: Rect { x: 0., y: *y, w: width, h: high }, view, params: list, title: title.clone() });
+            out.panels.push(Panel { rect: Rect { x: 0., y: *y, w: width, h: high }, view, params: list, title: None });
             *y += high + gap;
         };
         // An envelope per view and index.
@@ -368,6 +368,9 @@ pub fn layout(params: &[Param], groups: &[(String, Vec<usize>)], width: f32, gap
         if !named.points.is_empty() {
             described.push(linked_order(&named).into_iter().map(|k| plain[k]).collect());
             panel(&mut out, &mut y, View::Envelope(named), ENVELOPE, plain.clone());
+        }
+        if out.panels.len() == panels_start + 1 && !heading.is_empty() {
+            out.panels[panels_start].title = Some(heading.replace('/', " › "));
         }
         let mut recognized: Vec<Vec<usize>> = Vec::new();
         if !lfo.empty() {

@@ -391,8 +391,8 @@ pub struct Screen {
     coalesce: bool,
     due: bool,
     drag_at: Option<(i32, i32, f32)>,
-    /// Coalesced widget `Event::Set` updates during an active drag (`self.coalesce`), flushed by `settle` or gesture boundaries.
-    widget_sets: Vec<(usize, f64)>,
+    /// Coalesced widget `Event::Set` updates during an active drag (`self.coalesce`), keyed by parameter ID and flushed by `settle` or gesture boundaries.
+    widget_sets: Vec<(u32, f64)>,
     settle_timer: slint::Timer,
     /// The plugin's layout files as read (docs/layout-file.md), those that read against its parameters, and the one
     /// shown for the screen's size (None: the generated editor).
@@ -739,6 +739,7 @@ impl Screen {
             use crate::widgets::{look, Live, Look};
             self.epoch = crate::widgets::epoch();
             self.lives.resize_with(n, || None);
+            self.widget_sizes.resize(n, None);
             self.waits = vec![None; n];
             let Some(ui) = self.ui.upgrade() else { return };
             let widgets = self.page_widgets().to_vec();
@@ -755,15 +756,18 @@ impl Screen {
                         if self.lives[w].as_ref().is_none_or(|l| l.key != ready.key || !l.has_palette(palette)) {
                             let names: Vec<String> = widget.params.iter().map(|&i| self.params[i].name.clone()).collect();
                             self.lives[w] = Some(Live::new(&ui, ready, widget.params.len(), widget.data.len(), palette.to_vec(), names));
+                            self.widget_sizes[w] = None;
                         }
                         self.stops[w] = self.lives[w].as_ref().map(Live::stops);
                     }
                     Look::Waiting(key, folder) => {
                         self.lives[w] = None;
+                        self.widget_sizes[w] = None;
                         self.waits[w] = Some((key, folder));
                     }
                     Look::Fallback(why) => {
                         self.lives[w] = None;
+                        self.widget_sizes[w] = None;
                         self.widget_note = format!("{} is shown as plain controls: {why}.", widget.source);
                     }
                 }
@@ -2278,7 +2282,13 @@ impl Screen {
             .collect();
         let points: Vec<GridPoint> = d.handles.iter().map(|h| GridPoint { x: h.at.0, y: h.at.1, lit: focus.is_some_and(|f| h.params.contains(&f)), held: !taken.is_empty() && h.params == taken }).collect();
         let labels: Vec<GridLabel> = d.labels.into_iter().map(|l| GridLabel { x: l.x, y: l.y, w: l.w, h: l.h, text: l.text.into(), ink: l.ink.0, bold: l.bold, align: l.align }).collect();
-        let title = panel.title.as_deref().filter(|t| !t.is_empty()).unwrap_or(&d.title);
+        let title = match panel.title.as_deref().filter(|t| !t.is_empty()) {
+            Some(t) => match d.title.split_once("  \u{b7}  ") {
+                Some((_, suffix)) => format!("{t}  \u{b7}  {suffix}"),
+                None => t.to_string(),
+            },
+            None => d.title,
+        };
         GridPanel {
             x: panel.rect.x,
             y: panel.rect.y,
@@ -2510,16 +2520,16 @@ impl Screen {
                     if p.stepped {
                         to = to.round();
                     }
-                    let current = self.widget_sets.iter().find(|(k, _)| *k == idx).map(|(_, val)| *val).unwrap_or_else(|| self.value(&p));
+                    let current = self.widget_sets.iter().find(|(id, _)| *id == p.id).map(|(_, val)| *val).unwrap_or_else(|| self.value(&p));
                     if (to - current).abs() == 0.0 {
                         continue;
                     }
                     if self.gestures.contains(&p.id) {
                         if self.coalesce {
-                            if let Some(slot) = self.widget_sets.iter_mut().find(|(k, _)| *k == idx) {
+                            if let Some(slot) = self.widget_sets.iter_mut().find(|(id, _)| *id == p.id) {
                                 slot.1 = to;
                             } else {
-                                self.widget_sets.push((idx, to));
+                                self.widget_sets.push((p.id, to));
                             }
                             self.settle_later();
                         } else {
@@ -3585,8 +3595,8 @@ impl Screen {
     }
 
     fn apply_widget_sets(&mut self) {
-        for (idx, to) in std::mem::take(&mut self.widget_sets) {
-            let Some(p) = self.params.get(idx).cloned() else { continue };
+        for (id, to) in std::mem::take(&mut self.widget_sets) {
+            let Some(p) = self.params.iter().find(|p| p.id == id && !p.readonly()).cloned() else { continue };
             if (to - self.value(&p)).abs() != 0.0 {
                 self.set(&p, to);
                 self.due = true;

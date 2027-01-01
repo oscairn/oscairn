@@ -28,6 +28,10 @@ const LONGEST_NOTE: usize = 1000;
 pub enum Step {
     /// plugins.compatibilityReport.
     Report,
+    /// plugins.removeUnused with {"remove": []} (dry-run list of unused older versions, #1037).
+    Unused,
+    /// plugins.removeUnused with the listed unused versions (#1037).
+    RemoveUnused,
     /// plugins.upgradeItems, of this version.
     Upgrade(Key),
     /// versions.job of that upgrade.
@@ -35,6 +39,29 @@ pub enum Step {
     /// packages.lookup of a version not here, then packages.job of it.
     Lookup(Key),
     LookupJob(Key, u64),
+}
+
+/// An unused older plugin version returned by `plugins.removeUnused` dry-run (#1037).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct UnusedVersion {
+    pub format: String,
+    pub id: String,
+    pub version: String,
+    pub name: String,
+    pub bytes: u64,
+}
+
+impl UnusedVersion {
+    pub fn from_json(v: &Value) -> Option<UnusedVersion> {
+        let text = |k: &str| v[k].as_str().unwrap_or_default().to_string();
+        let format = text("format");
+        let id = text("id");
+        let version = text("version");
+        if format.is_empty() || id.is_empty() || version.is_empty() {
+            return None;
+        }
+        Some(UnusedVersion { format, id, version, name: shown(&text("name"), LONGEST), bytes: v["bytes"].as_u64().unwrap_or(0) })
+    }
 }
 
 /// A plugin version: its format, ID and version.
@@ -184,6 +211,8 @@ enum Ask {
 pub struct Plugins {
     /// None until the first report has answered.
     groups: Option<Vec<Group>>,
+    /// Unused older plugin versions that can be reclaimed (`plugins.removeUnused` dry-run, #1037).
+    unused: Vec<UnusedVersion>,
     unreadable: Vec<String>,
     error: String,
     level: Level,
@@ -241,6 +270,22 @@ impl Plugins {
     fn read(&mut self, c: &mut Ctx) {
         self.error.clear();
         c.ask(Any::Plugins(Step::Report), "plugins.compatibilityReport", json!({}));
+        c.ask(Any::Plugins(Step::Unused), "plugins.removeUnused", json!({"remove": []}));
+    }
+
+    fn unused_bytes(&self) -> u64 {
+        self.unused.iter().fold(0u64, |acc, u| acc.saturating_add(u.bytes))
+    }
+
+    fn cleanup_unused(&mut self, c: &mut Ctx) {
+        if self.unused.is_empty() {
+            return;
+        }
+        let remove: Vec<Value> = self.unused.iter().map(|u| json!({"format": u.format, "id": u.id, "version": u.version})).collect();
+        self.said.clear();
+        self.refused.clear();
+        self.progress = "Cleaning up unused versions...".into();
+        c.ask(Any::Plugins(Step::RemoveUnused), "plugins.removeUnused", json!({"remove": remove}));
     }
 
     /// The question before an upgrade: how many sounds, and what the publisher says of the newer version.
@@ -314,6 +359,40 @@ impl Plugins {
                 }
             }
             (Step::Report, Err(e)) => self.error = e.message,
+            (Step::Unused, Ok(r)) => {
+                self.unused = r["plugins"].as_array().into_iter().flatten().filter_map(UnusedVersion::from_json).collect();
+            }
+            (Step::Unused, Err(_)) => {
+                self.unused.clear();
+            }
+            (Step::RemoveUnused, Ok(r)) => {
+                self.progress.clear();
+                let list = r["plugins"].as_array().cloned().unwrap_or_default();
+                let mut removed_count = 0usize;
+                let mut reclaimed = 0u64;
+                for u in &list {
+                    if u["removed"] == true {
+                        removed_count += 1;
+                        reclaimed = reclaimed.saturating_add(u["bytes"].as_u64().unwrap_or(0));
+                    } else if let Some(k) = u["keptBy"].get(0) {
+                        let name = u["name"].as_str().filter(|n| !n.is_empty()).or(u["id"].as_str()).unwrap_or_default();
+                        let version = u["version"].as_str().unwrap_or_default();
+                        let why = k["name"].as_str().filter(|n| !n.is_empty()).or(k["kind"].as_str()).unwrap_or("still in use");
+                        self.refused.push(shown(&format!("{name} {version}: {why}"), LONGEST_NOTE));
+                    }
+                }
+                self.said = if removed_count > 0 {
+                    format!(
+                        "Removed {} unused {}, reclaimed {}.",
+                        removed_count,
+                        if removed_count == 1 { "version" } else { "versions" },
+                        crate::library::files::size_text(reclaimed)
+                    )
+                } else {
+                    "No unused versions were removed.".into()
+                };
+                self.read(c);
+            }
             (Step::Upgrade(key), Ok(r)) => match r["job"].as_u64() {
                 Some(job) => c.ask_after(POLL, Any::Plugins(Step::Job(key, job)), "versions.job", json!({"job": job})),
                 None => self.finished(&key, &r, c), // the libraries' choice alone: its `items` is a count,
@@ -389,8 +468,15 @@ impl Page for Plugins {
             }
             _ if self.groups.is_none() && self.error.is_empty() => return vec![SettingData { busy: true, fluid: true, ..row("Reading your sounds…", "") }],
             // A placeholder row, so the list is never empty and the rail past it is still reached (as Installed's is).
-            _ if self.groups().is_empty() => return vec![faint(row(if self.error.is_empty() { "Every sound has its plugin" } else { "Not read" }, ""))],
-            _ => self.groups().iter().map(|g| choice(format!("{} {}", g.name, g.key.version), g.value())).collect(),
+            _ if self.groups().is_empty() && self.unused.is_empty() => return vec![faint(row(if self.error.is_empty() { "Every sound has its plugin" } else { "Not read" }, ""))],
+            _ => {
+                let mut rows: Vec<SettingData> = self.groups().iter().map(|g| choice(format!("{} {}", g.name, g.key.version), g.value())).collect();
+                if !self.unused.is_empty() {
+                    let reclaim = crate::library::files::size_text(self.unused_bytes());
+                    rows.push(choice(format!("Clean up unused versions (reclaim {reclaim})"), format!("{}", self.unused.len())));
+                }
+                rows
+            }
         };
         if busy { rows.into_iter().map(faint).collect() } else { rows }
     }
@@ -432,6 +518,12 @@ impl Page for Plugins {
             if g.libraries.is_empty() && own < g.sounds.len() {
                 lines.extend(said(&format!("{} in folders of their own, read-only: copy them to upgrade them", plural(g.sounds.len() - own))));
             }
+        } else if self.level == Level::Versions && !self.unused.is_empty() && at == Some(self.groups().len()) {
+            lines.push(head("Unused plugin versions"));
+            for u in &self.unused {
+                let label = if u.name.is_empty() { &u.id } else { &u.name };
+                lines.extend(said(&format!("{} {} ({})", label, u.version, crate::library::files::size_text(u.bytes))));
+            }
         } else if self.groups.is_some() && self.groups().is_empty() {
             lines.extend(said("The plugin version each of your sounds was saved with is installed, and none has a newer one that opens it."));
         }
@@ -447,6 +539,10 @@ impl Page for Plugins {
             return;
         }
         let Some(g) = self.group().cloned() else {
+            if !self.unused.is_empty() && at == self.groups().len() {
+                self.cleanup_unused(c);
+                return;
+            }
             if let Some(key) = self.groups().get(at).map(|g| g.key.clone()) {
                 self.level = Level::Actions(key);
                 self.said.clear();

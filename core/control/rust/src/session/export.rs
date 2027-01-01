@@ -718,7 +718,12 @@ struct StagedBuild {
 impl Session {
     /// `Session::exportPerformance`: exports the currently open Performance (without modifying its in-memory info) as a format 4 `.olib`.
     pub fn export_performance(&mut self, file: &str, edited_sounds: bool, sign: &ExportSigning) -> Result<Vec<String>, String> {
-        self.export_archive(file, edited_sounds, true, sign, |session, stage, package| {
+        self.export_performance_with_pin(file, edited_sounds, sign, false)
+    }
+
+    /// `export_performance` with optional `pin_plugin_versions` (`maxVersion == version`, #1037).
+    pub fn export_performance_with_pin(&mut self, file: &str, edited_sounds: bool, sign: &ExportSigning, pin_plugin_versions: bool) -> Result<Vec<String>, String> {
+        self.export_archive(file, edited_sounds, true, sign, pin_plugin_versions, |session, stage, package| {
             let name = if session.performance.info.name.is_empty() {
                 Path::new(file).file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default()
             } else {
@@ -752,9 +757,14 @@ impl Session {
     /// import where it came from is the same item, not a copy. `samples` false leaves the samples out and names their
     /// packages as dependencies instead.
     pub fn export_part_as_sound(&mut self, part_id: u32, file: &str, samples: bool, sign: &ExportSigning) -> Result<Vec<String>, String> {
+        self.export_part_as_sound_with_pin(part_id, file, samples, sign, false)
+    }
+
+    /// `export_part_as_sound` with optional `pin_plugin_versions` (`maxVersion == version`, #1037).
+    pub fn export_part_as_sound_with_pin(&mut self, part_id: u32, file: &str, samples: bool, sign: &ExportSigning, pin_plugin_versions: bool) -> Result<Vec<String>, String> {
         let part = self.find_part(part_id)?.clone();
         let from = if part.from.sound.is_empty() { None } else { self.library()?.find(&part.from.sound).filter(|i| i.kind == "sound").cloned() };
-        self.export_archive(file, false, samples, sign, |session, stage, package| {
+        self.export_archive(file, false, samples, sign, pin_plugin_versions, |session, stage, package| {
             let mut info = match &from {
                 Some(item) => {
                     let types = session.library()?.types.clone();
@@ -780,9 +790,14 @@ impl Session {
 
     /// `Session::exportLibraryItem`: exports one library item (with its Sounds, assets, and plugin builds) as a format 4 `.olib`.
     pub fn export_library_item(&mut self, id: &str, file: &str, edited_sounds: bool, sign: &ExportSigning) -> Result<Vec<String>, String> {
+        self.export_library_item_with_pin(id, file, edited_sounds, sign, false)
+    }
+
+    /// `export_library_item` with optional `pin_plugin_versions` (`maxVersion == version`, #1037).
+    pub fn export_library_item_with_pin(&mut self, id: &str, file: &str, edited_sounds: bool, sign: &ExportSigning, pin_plugin_versions: bool) -> Result<Vec<String>, String> {
         let item = self.library()?.find(id).cloned().ok_or_else(|| bad("no such library item"))?;
         let mut staged = Vec::new();
-        let mut notes = self.export_archive(file, edited_sounds, true, sign, |session, stage, package| {
+        let mut notes = self.export_archive(file, edited_sounds, true, sign, pin_plugin_versions, |session, stage, package| {
             package.id = item.id.clone();
             package.name = item.name.clone();
             let mut from = Vec::new();
@@ -795,6 +810,11 @@ impl Session {
 
     /// `Session::exportLibrary`: exports all of the user's own items (except setlists) plus the requested setlists as a format 4 `.olib`.
     pub fn export_library(&mut self, file: &str, name: &str, setlists: &[String], sign: &ExportSigning) -> Result<Vec<String>, String> {
+        self.export_library_with_pin(file, name, setlists, sign, false)
+    }
+
+    /// `export_library` with optional `pin_plugin_versions` (`maxVersion == version`, #1037).
+    pub fn export_library_with_pin(&mut self, file: &str, name: &str, setlists: &[String], sign: &ExportSigning, pin_plugin_versions: bool) -> Result<Vec<String>, String> {
         {
             let lib = self.library()?;
             lib.rescan();
@@ -812,7 +832,7 @@ impl Session {
         };
         let id = library_id_from_title(&title);
         let mut staged = Vec::new();
-        let mut notes = self.export_archive(file, false, true, sign, |session, stage, package| {
+        let mut notes = self.export_archive(file, false, true, sign, pin_plugin_versions, |session, stage, package| {
             package.id = id.clone();
             package.name = title.clone();
             let mut from = Vec::new();
@@ -922,7 +942,7 @@ impl Session {
         Ok(())
     }
 
-    fn export_archive<F>(&mut self, file: &str, edited_sounds: bool, samples: bool, sign: &ExportSigning, mut write: F) -> Result<Vec<String>, String>
+    fn export_archive<F>(&mut self, file: &str, edited_sounds: bool, samples: bool, sign: &ExportSigning, pin_plugin_versions: bool, mut write: F) -> Result<Vec<String>, String>
     where
         F: FnMut(&mut Self, &Path, &mut Package) -> Result<Vec<PartSource>, String>,
     {
@@ -1243,12 +1263,17 @@ impl Session {
                 if !seen_sources.insert(source.id.clone()) {
                     continue;
                 }
+                let max_field = if pin_plugin_versions && oscairn_package::rules::semver(&source.version) {
+                    format!(r#","maxVersion":{}"#, quote(&source.version)?)
+                } else {
+                    String::new()
+                };
                 let repo_field = if source.repository.starts_with("https://") {
                     format!(r#","repository":{}"#, quote(&source.repository)?)
                 } else {
                     String::new()
                 };
-                dependencies.push(format!(r#"{{"id":{},"version":{}{repo_field}}}"#, quote(&source.id)?, quote(&source.version)?));
+                dependencies.push(format!(r#"{{"id":{},"version":{}{max_field}{repo_field}}}"#, quote(&source.id)?, quote(&source.version)?));
                 for q in &source.parts {
                     if q.kind != "library" || q.role != "required" || !carried.insert(q.id.clone()) {
                         continue;

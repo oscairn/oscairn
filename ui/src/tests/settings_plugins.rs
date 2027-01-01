@@ -75,7 +75,7 @@ fn each_version_is_a_row_that_says_what_it_would_change() {
     // The version nothing opens offers its install alone.
     r.press_row("Felt EP 1.0.0");
     assert_eq!(labels(r.ui()), ["Install 1.0.0"]);
-    assert_eq!(r.e.methods(), ["plugins.compatibilityReport"], "looking changes nothing");
+    assert_eq!(r.e.methods(), ["plugins.compatibilityReport", "plugins.removeUnused"], "looking changes nothing");
 }
 
 #[test]
@@ -440,4 +440,42 @@ fn a_silent_part_offers_both_ways_out_by_the_dial() {
     assert_eq!(tools(&ui)[6..], ["Use 2.0.0", "Find missing"]);
     status(&mut s, json!([]));
     assert_eq!(tools(&ui).len(), 6);
+}
+
+// #1037: Clean up unused plugin versions in Settings -> Plugins, and re-checking after Upgrade items finishes.
+#[test]
+fn clean_up_unused_versions_reclaims_space_and_refreshes_after_upgrade() {
+    let mut r = Rig::new("plugins-unused", None, Fake::new());
+    r.e.compat = json!({"plugins": [group("va", "1.0.0", "outdated", json!("2.0.0"), "", own())], "unreadable": []});
+    r.e.compat_after = json!({"plugins": [], "unreadable": []});
+    r.e.upgrade = json!({"state": "done", "error": "", "checked": 3, "total": 3, "items": [
+        {"id": "s1", "name": "One", "status": "moved", "reason": ""},
+        {"id": "s2", "name": "Two", "status": "moved", "reason": ""},
+        {"id": "s3", "name": "Three", "status": "moved", "reason": ""}
+    ], "claim": null, "move": null, "pruned": null});
+    r.e.unused_after = Some(vec![
+        json!({"format": "clap", "id": "org.example.va", "version": "1.0.0", "name": "VA", "bytes": 12 * 1024 * 1024}),
+    ]);
+    r.page(Id::Plugins);
+    assert_eq!(labels(r.ui()), ["VA 1.0.0"], "no cleanup row while 0 unused versions");
+
+    // Upgrade items finishes -> re-checks unused versions -> cleanup row appears immediately.
+    r.press_row("VA 1.0.0");
+    r.press_row("Upgrade all (3)");
+    r.answer_notice("Upgrade");
+    r.later_all();
+    assert_eq!(labels(r.ui()), ["Clean up unused versions (reclaim 12.0 MB)"]);
+
+    // Pressing the cleanup row sends plugins.removeUnused, shows summary, and refreshes.
+    r.e.calls.clear();
+    r.press_row("Clean up unused versions (reclaim 12.0 MB)");
+    assert_eq!(
+        r.e.called("plugins.removeUnused"),
+        [
+            json!({"remove": [{"format": "clap", "id": "org.example.va", "version": "1.0.0"}]}),
+            json!({"remove": []}),
+        ]
+    );
+    assert!(panel(&r).contains("Removed 1 unused version, reclaimed 12.0 MB."), "{}", panel(&r));
+    assert_eq!(labels(r.ui()), ["Every sound has its plugin"], "cleanup row gone once reclaimed");
 }

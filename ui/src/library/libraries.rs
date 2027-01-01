@@ -188,7 +188,7 @@ impl Screen {
             After::ExportItem(id) => {
                 let Some(item) = self.items.iter().find(|i| i.id == id).cloned() else { return self.leave() };
                 self.leave();
-                self.enter(Mode::Export(Export { id, name: item.name.clone(), performance: item.kind == "performance", file: path, edited: false, key: None, keys: vec![] }));
+                self.enter(Mode::Export(Export { id, name: item.name.clone(), performance: item.kind == "performance", file: path, edited: false, pin_plugin_versions: false, key: None, keys: vec![] }));
                 self.push(Request::Lib(Req::Keys(None)), "keys.list", json!({}));
             }
             After::ExportLibrary(name, setlists) => {
@@ -256,6 +256,8 @@ impl Screen {
         if e.performance && at == 0 {
             e.edited = !e.edited;
         } else if at == lead {
+            e.pin_plugin_versions = !e.pin_plugin_versions;
+        } else if at == lead + 1 {
             // The signature: not signed, one of the keys, or a new one.
             let mut items = vec![menu::Item::ticked("Not signed", NO_KEY, e.key.is_none())];
             items.extend(e.keys.iter().enumerate().map(|(i, k)| menu::Item::ticked(format!("Sign with {}", k.name), NO_KEY + 1 + i, e.key.as_deref() == Some(k.name.as_str()))));
@@ -263,7 +265,7 @@ impl Screen {
             let keys = e.keys.clone();
             self.menu = Some(("Signature".into(), items));
             self.menu_for = Some(MenuFor::Library(Menus::Signature(keys)));
-        } else if at == lead + 1 {
+        } else if at == lead + 2 {
             let e = e.clone();
             let (file, replace) = export::plan(&e.file);
             let key = e.key.clone();

@@ -435,6 +435,7 @@ struct ArchiveInstall {
     file: String,
     as_library: bool,
     optional: Option<Vec<String>>,
+    exact_versions: bool,
     /// Why the packages it needs that are not among them were not fetched.
     notes: Vec<String>,
 }
@@ -2547,11 +2548,13 @@ impl Session {
         accept_unsigned: bool,
         check_only: bool,
         replace: bool,
+        exact_versions: bool,
     ) -> Result<Installed, InstallError> {
         let mut out = Installed::default();
         let this_platform = platform();
         let mut revoked: BTreeSet<(String, String)> = BTreeSet::new();
         let mut replaced: BTreeSet<(String, String)> = BTreeSet::new();
+        let mut reused: BTreeMap<(String, String, String), String> = BTreeMap::new();
         let mut unknown = String::new();
         let signer_label = |sigs: &[Signature]| -> String {
             if sigs.is_empty() {
@@ -2565,6 +2568,12 @@ impl Session {
         };
         for plugin in &sp.plugins {
             let there = stored_builds(&plugin.format, &plugin.id, &plugin.version)?;
+            if !exact_versions && !replace && !there.contains_key(&this_platform) {
+                if let Some(newer) = self.sound_compatible_installed(&plugin.format, &plugin.id, &plugin.version) {
+                    reused.insert((plugin.format.clone(), plugin.id.clone(), plugin.version.clone()), newer);
+                    continue;
+                }
+            }
             let mut pinned = Vec::new();
             for bp in there.values() {
                 let sig_path = PathBuf::from(format!("{}.sig", bp.to_string_lossy()));
@@ -2633,6 +2642,10 @@ impl Session {
             return Ok(out);
         }
         for (pi, plugin) in sp.plugins.iter().enumerate() {
+            if let Some(newer) = reused.get(&(plugin.format.clone(), plugin.id.clone(), plugin.version.clone())) {
+                out.notes.push(format!("{} {} was skipped: compatible {} is already installed", plugin.name, plugin.version, newer));
+                continue;
+            }
             if !plugin.builds.iter().any(|b| b.platform == this_platform) {
                 out.notes.push(format!("{} {} has no build for this device in the archive", plugin.name, plugin.version));
             }
@@ -3056,7 +3069,7 @@ impl Session {
                 return Err(InstallError::Failed(e));
             }
         };
-        let result = self.install_staged_parts(p, &staged, as_library_own, chosen, optional, accept_unsigned, check_only, replace, record_as, consent, false);
+        let result = self.install_staged_parts(p, &staged, as_library_own, chosen, optional, accept_unsigned, check_only, replace, record_as, consent, false, true);
         let _ = fs::remove_dir_all(&into);
         result
     }
@@ -3075,6 +3088,7 @@ impl Session {
         record_as: Option<&str>,
         consent: &BTreeMap<String, AppConsent>,
         partial: bool,
+        exact_versions: bool,
     ) -> Result<Installed, InstallError> {
         check_host(&p.manifest)?;
         settle_apps()?;
@@ -3342,7 +3356,7 @@ impl Session {
         let unknown_app = apps_to_install.iter().any(|a| a.signer.status != "trusted");
         let decided = out.notes.clone();
         if let Some(sp) = &staged.plugins {
-            add_installed(&mut out, self.check_or_install_plugins(p, sp, accept_unsigned || unknown_app, true, replace)?);
+            add_installed(&mut out, self.check_or_install_plugins(p, sp, accept_unsigned || unknown_app, true, replace, exact_versions)?);
         }
         for a in &apps_to_install {
             out.code.push(a.signer.clone());
@@ -3404,7 +3418,7 @@ impl Session {
                 for q in &sp.plugins {
                     undo.folder(&store_folder(&q.format, &q.id, &q.version)?)?;
                 }
-                add_installed(&mut out, self.check_or_install_plugins(p, sp, accept_unsigned, false, replace)?);
+                add_installed(&mut out, self.check_or_install_plugins(p, sp, accept_unsigned, false, replace, exact_versions)?);
                 for q in &p.manifest.plugins {
                     let folder = store_folder(&q.format, &q.id, &q.version)?;
                     if !folder.is_dir() {
@@ -3576,18 +3590,33 @@ impl Session {
         accept_unsigned: bool,
         optional: Option<&[String]>,
     ) -> Result<Installed, InstallError> {
-        self.install_archive_after(file, as_library, chosen, programs, accept_unsigned, optional, Vec::new())
+        self.install_archive_after(file, as_library, chosen, programs, accept_unsigned, optional, Vec::new(), false)
+    }
+
+    /// `install_archive_choice` with explicit `exact_versions` control (#1037).
+    #[allow(clippy::too_many_arguments)]
+    pub fn install_archive_choice_exact(
+        &mut self,
+        file: &str,
+        as_library: bool,
+        chosen: &[String],
+        programs: Option<&[String]>,
+        accept_unsigned: bool,
+        optional: Option<&[String]>,
+        exact_versions: bool,
+    ) -> Result<Installed, InstallError> {
+        self.install_archive_after(file, as_library, chosen, programs, accept_unsigned, optional, Vec::new(), exact_versions)
     }
 
     /// The staged packages of `needs` that may go in, and why each other may not. The yes to an archive's code is not one to
     /// theirs, which nobody was shown: code from an unknown source keeps its package out, and what needs that one.
-    fn admit(&mut self, mut needs: Vec<Staged4>, consent: &BTreeMap<String, AppConsent>) -> (Vec<Staged4>, Vec<String>) {
+    fn admit(&mut self, mut needs: Vec<Staged4>, consent: &BTreeMap<String, AppConsent>, exact_versions: bool) -> (Vec<Staged4>, Vec<String>) {
         let (mut out, mut notes) = (BTreeSet::new(), Vec::new());
         needs.retain(|x| {
             let m = &x.package.manifest;
             let why = match m.dependencies.iter().find(|d| out.contains(&d.id)) {
                 Some(d) => format!("it needs {}", d.id),
-                None => match self.install_staged_parts(&x.package, &x.staged, true, &[], &x.optional, false, true, false, None, consent, false) {
+                None => match self.install_staged_parts(&x.package, &x.staged, true, &[], &x.optional, false, true, false, None, consent, false, exact_versions) {
                     Ok(_) => return true,
                     Err(InstallError::CodeRefused(e)) => e.message,
                     Err(InstallError::Invalid(e) | InstallError::Failed(e)) => e,
@@ -3611,6 +3640,7 @@ impl Session {
         accept_unsigned: bool,
         optional: Option<&[String]>,
         needs: Vec<Staged4>,
+        exact_versions: bool,
     ) -> Result<Installed, InstallError> {
         let partial = !chosen.is_empty() || programs.is_some();
         if chosen.is_empty() && programs.is_some_and(<[String]>::is_empty) {
@@ -3660,7 +3690,7 @@ impl Session {
                 }
                 let mut types = known_types()?;
                 if !partial {
-                    let (needs, notes) = self.admit(needs, &consent);
+                    let (needs, notes) = self.admit(needs, &consent, exact_versions);
                     for x in &needs {
                         declare(&mut types, &x.staged);
                     }
@@ -3668,14 +3698,14 @@ impl Session {
                     let mut first = Installed { notes, ..Installed::default() };
                     if !needs.is_empty() {
                         // Its own code is judged before anything goes in, so an archive refused brings nothing.
-                        self.install_staged_parts(&pkg, &staged, as_library, &[], &picked, accept_unsigned, true, false, None, &consent, false)?;
+                        self.install_staged_parts(&pkg, &staged, as_library, &[], &picked, accept_unsigned, true, false, None, &consent, false, exact_versions)?;
                     }
                     for x in &needs {
-                        let done = self.install_staged_parts(&x.package, &x.staged, true, &[], &x.optional, false, false, false, Some(&x.source), &consent, false)?;
+                        let done = self.install_staged_parts(&x.package, &x.staged, true, &[], &x.optional, false, false, false, Some(&x.source), &consent, false, exact_versions)?;
                         add_installed(&mut first, Installed { missing_items: Vec::new(), ..done });
                         first.dependencies.push((x.package.manifest.id.clone(), x.package.manifest.release.clone()));
                     }
-                    let out = self.install_staged_parts(&pkg, &staged, as_library, &[], &picked, accept_unsigned, false, false, Some(""), &consent, false)?;
+                    let out = self.install_staged_parts(&pkg, &staged, as_library, &[], &picked, accept_unsigned, false, false, Some(""), &consent, false, exact_versions)?;
                     first.models_for.clone_from(&out.models_for);
                     add_installed(&mut first, out);
                     return Ok(first);
@@ -3683,7 +3713,7 @@ impl Session {
                 let choice = packages_choose::choose(&mut pkg, chosen, programs.unwrap_or_default(), optional.unwrap_or_default())?;
                 let staged = stage_parts(&pkg, &into, false, &types)?;
                 let mut out =
-                    self.install_staged_parts(&pkg, &staged, as_library, &choice.items, &choice.optional, accept_unsigned, false, false, Some(""), &consent, true)?;
+                    self.install_staged_parts(&pkg, &staged, as_library, &choice.items, &choice.optional, accept_unsigned, false, false, Some(""), &consent, true, exact_versions)?;
                 if !choice.note.is_empty() {
                     out.notes.insert(0, choice.note);
                 }
@@ -4021,14 +4051,70 @@ impl Session {
             .collect())
     }
 
-    pub fn install_archive_with_needs(&mut self, file: &str, as_library: bool, accept_unsigned: bool, optional: Option<&[String]>) -> Result<Option<u64>, PackageJobError> {
+    /// Whether an already-installed package `h` satisfies dependency `d` of `manifest`,
+    /// taking sound-compatibility into account when `exact_versions` is false (#1037).
+    fn dependency_satisfied(&self, manifest: &Manifest, h: &InstalledPackage, d: &Dependency, exact_versions: bool) -> bool {
+        if !satisfies(h, &d.id, &d.version, &d.max_version) {
+            return false;
+        }
+        if exact_versions || !d.max_version.is_empty() || h.version == d.version || d.version.is_empty() {
+            return true;
+        }
+        // A newer package version is installed and no maxVersion was pinned: check whether any plugin
+        // in the archive that belongs to this package has an incompatible newer build installed.
+        let recorded_plugins: Vec<(String, String, String)> = {
+            let _lock = RECORDED_MUTEX.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            read_recorded()
+                .map(|(recs, _)| {
+                    recs.into_iter()
+                        .filter(|r| r.package.id == h.id && r.package.version == h.version)
+                        .flat_map(|r| r.plugins)
+                        .collect()
+                })
+                .unwrap_or_default()
+        };
+        for p in &manifest.plugins {
+            let matching_newer = recorded_plugins.iter().any(|(f, i, v)| f == &p.format && i == &p.id && repository::older(&p.version, v));
+            if matching_newer && stored_builds(&p.format, &p.id, &p.version).map_or(true, |b| b.is_empty()) && self.sound_compatible_installed(&p.format, &p.id, &p.version).is_none() {
+                return false;
+            }
+        }
+        true
+    }
+
+    pub fn install_archive_with_needs(
+        &mut self,
+        file: &str,
+        as_library: bool,
+        accept_unsigned: bool,
+        optional: Option<&[String]>,
+        exact_versions: bool,
+    ) -> Result<Option<u64>, PackageJobError> {
         // What is wrong with the file, its install says.
         let Ok(Some(OpenedPackage4 { manifest, .. })) = open_package4(Path::new(file)) else { return Ok(None) };
         if manifest.dependencies.is_empty() {
             return Ok(None);
         }
         let have = self.installed_packages().map_err(PackageJobError::Failed)?;
-        let wanted: Vec<Dependency> = manifest.dependencies.iter().filter(|d| !have.iter().any(|h| satisfies(h, &d.id, &d.version, &d.max_version))).cloned().collect();
+        let wanted: Vec<Dependency> = manifest
+            .dependencies
+            .iter()
+            .filter_map(|d| {
+                let mut dep = d.clone();
+                if exact_versions && !dep.version.is_empty() && oscairn_package::rules::semver(&dep.version) {
+                    dep.max_version = dep.version.clone();
+                }
+                if have.iter().any(|h| self.dependency_satisfied(&manifest, h, &dep, exact_versions)) {
+                    None
+                } else {
+                    // If a newer version is installed but rejected for sound incompatibility, pin to exact version so it installs side-by-side.
+                    if !exact_versions && dep.max_version.is_empty() && !dep.version.is_empty() && oscairn_package::rules::semver(&dep.version) && have.iter().any(|h| satisfies(h, &dep.id, &dep.version, "")) {
+                        dep.max_version = dep.version.clone();
+                    }
+                    Some(dep)
+                }
+            })
+            .collect();
         if wanted.is_empty() || !self.repositories().map_err(|e| PackageJobError::Failed(e.to_string()))?.iter().any(|r| r.enabled) {
             return Ok(None);
         }
@@ -4043,7 +4129,7 @@ impl Session {
             held: self.held_listings().map_err(PackageJobError::Failed)?,
             asset_versions: asset_versions(&home.join("assets")),
         };
-        let mut archive = ArchiveInstall { file: file.to_owned(), as_library, optional: optional.map(<[String]>::to_vec), notes: Vec::new() };
+        let mut archive = ArchiveInstall { file: file.to_owned(), as_library, optional: optional.map(<[String]>::to_vec), exact_versions, notes: Vec::new() };
         self.packages_install.package_jobs += 1;
         let id = self.packages_install.package_jobs;
         let download = Arc::new(Download { at_once: self.packages_install.downloads_at_once, ..Download::default() });
@@ -4085,7 +4171,7 @@ impl Session {
     fn finish_archive(&mut self, archive: ArchiveInstall, needs: Vec<Staged4>, accept_unsigned: bool, consent: BTreeMap<String, AppConsent>) -> Result<Installed, InstallError> {
         let staged: Vec<PathBuf> = needs.iter().map(|x| x.into.clone()).collect();
         self.confirm_apps(consent);
-        let result = self.install_archive_after(&archive.file, archive.as_library, &[], None, accept_unsigned, archive.optional.as_deref(), needs);
+        let result = self.install_archive_after(&archive.file, archive.as_library, &[], None, accept_unsigned, archive.optional.as_deref(), needs, archive.exact_versions);
         self.confirm_apps(BTreeMap::new());
         for into in staged {
             let _ = fs::remove_dir_all(into);
@@ -4400,6 +4486,7 @@ impl Session {
                             None,
                             &consent,
                             false,
+                            true,
                         ) {
                             record_err(&mut done, err);
                             failed_id.clone_from(&x.package.manifest.id);
@@ -4421,6 +4508,7 @@ impl Session {
                             Some(&x.source),
                             &consent,
                             false,
+                            true,
                         ) {
                             Ok(installed) => {
                                 if dependency {
@@ -4926,5 +5014,187 @@ mod tests {
         .unwrap();
         assert!(!installed.join("ui").exists(), "stale ui/ removed");
         let _ = fs::remove_dir_all(&home);
+    }
+
+    // #1037: .olib install reuses an already-installed newer sound-compatible plugin version by default,
+    // installs the exact older version side-by-side when `exactVersions: true` or when the newer installed
+    // version is NOT sound-compatible.
+    #[test]
+    fn olib_reuses_compatible_newer_version_and_respects_exact_versions() {
+        let home = std::env::temp_dir().join(format!("oscairn-1037-reuse-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&home);
+        fs::create_dir_all(&home).unwrap();
+        crate::files::TEST_DATA_HOME.set(Some(home.clone()));
+        struct Reset(PathBuf);
+        impl Drop for Reset {
+            fn drop(&mut self) {
+                crate::files::TEST_DATA_HOME.set(None);
+                let _ = fs::remove_dir_all(&self.0);
+            }
+        }
+        let _guard = Reset(home.clone());
+
+        let plat = platform();
+        let src = home.join("pkg-src");
+        fs::create_dir_all(&src).unwrap();
+        let bundle = src.join("Synth.clap");
+        fs::write(&bundle, b"clap-v1-binary").unwrap();
+        let digest = oscairn_package::write::bundle_digest(&bundle).unwrap();
+        let manifest_text = format!(
+            concat!(
+                r#"{{"format":"oscairn.package","version":4,"id":"org.test.synth","name":"Synth","release":"1.0.0","license":"MIT","dependencies":{{"packages":[]}},"#,
+                r#""plugins":[{{"format":"clap","id":"org.test.synth","version":"1.0.0","name":"Synth"}}],"#,
+                r#""parts":[{{"kind":"build","role":"required","platform":{plat_q},"license":"MIT","listing":{{"sha256":"{pad}","size":1}},"installed":1,"#,
+                r#""builds":[{{"format":"clap","id":"org.test.synth","version":"1.0.0","path":"Synth.clap","sha256":{dig_q},"signatures":[]}}]}}]}}"#,
+            ),
+            plat_q = quote(&plat),
+            pad = "a".repeat(64),
+            dig_q = quote(&digest),
+        );
+        let manifest = oscairn_package::manifest::Manifest::parse(manifest_text.as_bytes()).unwrap();
+        let olib = home.join("synth-1.0.0.olib");
+        oscairn_package::write::write(&olib, &manifest, std::slice::from_ref(&src), None).unwrap();
+
+        // Install a newer sound-compatible version 1.2.0 in the plugin store.
+        let bundle_v2 = home.join("Synth-1.2.0.clap");
+        fs::write(&bundle_v2, b"clap-v1.2-binary").unwrap();
+        store_build(&StoreBuild {
+            format: "clap",
+            id: "org.test.synth",
+            version: "1.2.0",
+            name: "Synth",
+            for_platform: &plat,
+            build: &bundle_v2,
+            signatures: &[],
+            move_files: false,
+            license: "MIT",
+            cpu: 0.0,
+            memory: 0,
+            ui_dir: None,
+            ui_exec: None,
+        })
+        .unwrap();
+        let v12_folder = store_folder("clap", "org.test.synth", "1.2.0").unwrap();
+        let mut id12 = read_plugin_identity(&v12_folder);
+        id12.opens_state_from = "1.0.0".into();
+        write_plugin_identity(&v12_folder, &id12).unwrap();
+
+        let mut session = Session::new(48_000.0, 512).unwrap();
+        // Default (exact_versions = false): reuses compatible 1.2.0, does NOT install 1.0.0.
+        let res = session.install_archive_choice_exact(olib.to_str().unwrap(), true, &[], None, true, None, false).unwrap();
+        assert!(stored_builds("clap", "org.test.synth", "1.0.0").unwrap().is_empty(), "compatible 1.2.0 reused; 1.0.0 skipped");
+        assert!(res.notes.iter().any(|n| n.contains("compatible 1.2.0 is already installed")), "notes: {:?}", res.notes);
+
+        // exact_versions = true: installs 1.0.0 side-by-side even though 1.2.0 is compatible.
+        session.install_archive_choice_exact(olib.to_str().unwrap(), true, &[], None, true, None, true).unwrap();
+        assert!(!stored_builds("clap", "org.test.synth", "1.0.0").unwrap().is_empty(), "exact_versions=true installs 1.0.0 side-by-side");
+
+        // Now replace 1.2.0 with an INCOMPATIBLE 1.3.0 (non-empty soundChanges) and remove 1.0.0.
+        let _ = fs::remove_dir_all(store_folder("clap", "org.test.synth", "1.0.0").unwrap());
+        let _ = fs::remove_dir_all(&v12_folder);
+        store_build(&StoreBuild {
+            format: "clap",
+            id: "org.test.synth",
+            version: "1.3.0",
+            name: "Synth",
+            for_platform: &plat,
+            build: &bundle_v2,
+            signatures: &[],
+            move_files: false,
+            license: "MIT",
+            cpu: 0.0,
+            memory: 0,
+            ui_dir: None,
+            ui_exec: None,
+        })
+        .unwrap();
+        let v13_folder = store_folder("clap", "org.test.synth", "1.3.0").unwrap();
+        let mut id13 = read_plugin_identity(&v13_folder);
+        id13.opens_state_from = "1.0.0".into();
+        id13.sound_changes = "New filter model".into();
+        write_plugin_identity(&v13_folder, &id13).unwrap();
+
+        // Default (exact_versions = false) with incompatible 1.3.0: installs 1.0.0 side-by-side!
+        session.install_archive_choice_exact(olib.to_str().unwrap(), true, &[], None, true, None, false).unwrap();
+        assert!(!stored_builds("clap", "org.test.synth", "1.0.0").unwrap().is_empty(), "incompatible 1.3.0 does not block 1.0.0 side-by-side");
+    }
+
+    // #1037: exporting with `pinPluginVersions: true` sets `maxVersion == version` on exported plugin package dependencies,
+    // while `pinPluginVersions: false` leaves `maxVersion` empty.
+    #[test]
+    fn export_pins_plugin_versions_only_when_requested() {
+        let home = std::env::temp_dir().join(format!("oscairn-1037-pin-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&home);
+        fs::create_dir_all(&home).unwrap();
+        crate::files::TEST_DATA_HOME.set(Some(home.clone()));
+        struct Reset(PathBuf);
+        impl Drop for Reset {
+            fn drop(&mut self) {
+                crate::files::TEST_DATA_HOME.set(None);
+                let _ = fs::remove_dir_all(&self.0);
+            }
+        }
+        let _guard = Reset(home.clone());
+
+        let plat = platform();
+        let bundle = home.join("Synth.clap");
+        fs::write(&bundle, b"clap-v1-binary").unwrap();
+        store_build(&StoreBuild {
+            format: "clap",
+            id: "org.test.synth",
+            version: "1.0.0",
+            name: "Synth",
+            for_platform: &plat,
+            build: &bundle,
+            signatures: &[],
+            move_files: false,
+            license: "MIT",
+            cpu: 0.0,
+            memory: 0,
+            ui_dir: None,
+            ui_exec: None,
+        })
+        .unwrap();
+        // Record a package holding that plugin so export emits it in dependencies.packages.
+        write_recorded(&[Recorded {
+            package: InstalledPackage {
+                id: "org.test.synth-pkg".into(),
+                version: "1.0.0".into(),
+                kind: "plugin".into(),
+                repository: "https://packages.oscairn.org".into(),
+                name: "Synth".into(),
+                ..InstalledPackage::default()
+            },
+            plugins: vec![("clap".into(), "org.test.synth".into(), "1.0.0".into())],
+            needs: Vec::new(),
+            listings: Vec::new(),
+            optional: Vec::new(),
+            grants: Vec::new(),
+            part_builds: Vec::new(),
+        }])
+        .unwrap();
+
+        // Write a minimal Sound in the user library referencing org.test.synth 1.0.0.
+        let sound_dir = home.join("Sounds").join("Lead.osound");
+        fs::create_dir_all(&sound_dir).unwrap();
+        let sound_doc = r#"{"format":"oscairn.sound","version":9,"info":{"id":"snd-1","name":"Lead","description":"","tags":[],"color":"","revision":"1","created":"2026-01-01T00:00:00Z","modified":"2026-01-01T00:00:00Z"},"dependencies":{"items":[]},"lock":{"plugins":[]},"nodes":[{"id":1,"name":"Synth","plugin":{"format":"clap","id":"org.test.synth","version":"1.0.0","pathHint":""},"bypass":false,"parameters":{}}],"wires":[],"controls":[],"assignments":[]}"#;
+        fs::write(sound_dir.join("sound.json"), sound_doc).unwrap();
+
+        let mut session = Session::new(48_000.0, 512).unwrap();
+        let unpinned = home.join("unpinned.olib");
+        session.export_library_item_with_pin("snd-1", unpinned.to_str().unwrap(), false, &Default::default(), false).unwrap();
+        let m_unpinned = open_package4(&unpinned).unwrap().unwrap().manifest;
+        assert_eq!(m_unpinned.dependencies.len(), 1);
+        assert_eq!(m_unpinned.dependencies[0].id, "org.test.synth-pkg");
+        assert_eq!(m_unpinned.dependencies[0].version, "1.0.0");
+        assert_eq!(m_unpinned.dependencies[0].max_version, "", "unpinned export leaves maxVersion empty");
+
+        let pinned = home.join("pinned.olib");
+        session.export_library_item_with_pin("snd-1", pinned.to_str().unwrap(), false, &Default::default(), true).unwrap();
+        let m_pinned = open_package4(&pinned).unwrap().unwrap().manifest;
+        assert_eq!(m_pinned.dependencies.len(), 1);
+        assert_eq!(m_pinned.dependencies[0].id, "org.test.synth-pkg");
+        assert_eq!(m_pinned.dependencies[0].version, "1.0.0");
+        assert_eq!(m_pinned.dependencies[0].max_version, "1.0.0", "pinned export sets maxVersion == version");
     }
 }

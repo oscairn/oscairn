@@ -121,6 +121,10 @@ pub struct Library {
     pub lookup: Option<Value>,
     /// What `plugins.compatibilityReport` answers; None for an engine without the method.
     pub compat: Option<Value>,
+    /// What `plugins.removeUnused` dry-run answers (`{format, id, version, name, bytes}`, #1037).
+    pub unused_plugins: Vec<Value>,
+    /// Package IDs whose `packages.install` job fails (#1037).
+    pub fail_install_ids: Vec<String>,
     /// How many times a job is asked about before it ends.
     pub job_polls: u32,
     /// The bytes downloaded and in all that an install says while it runs, and the jobs canceled.
@@ -165,6 +169,8 @@ impl Library {
             repo_packages: vec![],
             lookup: None,
             compat: None,
+            unused_plugins: vec![],
+            fail_install_ids: vec![],
             job_polls: 1,
             progress: None,
             steps: None,
@@ -437,6 +443,23 @@ impl Library {
                 Ok(json!({"accepted": true}))
             }
             "plugins.compatibilityReport" if self.compat.is_some() => Ok(self.compat.clone().unwrap_or_default()),
+            "plugins.removeUnused" => {
+                self.fields(p, &["remove"], &[])?;
+                let remove = p["remove"].as_array().cloned().unwrap_or_default();
+                if remove.is_empty() {
+                    return Ok(json!({"plugins": self.unused_plugins}));
+                }
+                let mut out = Vec::new();
+                for r in &remove {
+                    if let Some(pos) = self.unused_plugins.iter().position(|u| u["format"] == r["format"] && u["id"] == r["id"] && u["version"] == r["version"]) {
+                        let mut u = self.unused_plugins.remove(pos);
+                        u["removed"] = json!(true);
+                        u["keptBy"] = json!([]);
+                        out.push(u);
+                    }
+                }
+                Ok(json!({"plugins": out}))
+            }
             "parts.useVersion" => Ok(json!({"nodes": 1})),
             "packages.lookup" if self.lookup.is_some() => {
                 self.fields(p, &["plugins", "refresh"], &[])?;
@@ -486,6 +509,14 @@ impl Library {
                     return Ok(doc);
                 }
                 let params = what["params"].clone();
+                if what["method"] == "packages.install" {
+                    let id = params["id"].as_str().unwrap_or_default();
+                    if self.fail_install_ids.iter().any(|f| f == id) {
+                        doc["state"] = json!("failed");
+                        doc["error"] = json!(format!("download failed for {id}"));
+                        return Ok(doc);
+                    }
+                }
                 if what["method"] == "library.install" {
                     // Its install, as at once; what was asked of the engine stays the one request.
                     let asked = self.calls.len();
@@ -600,7 +631,7 @@ impl Library {
                 self.archives.iter().find(|a| a.0 == file).map(|a| a.1.clone()).ok_or_else(|| refused(-32005, &format!("Cannot read {file}: no such archive")))
             }
             "library.install" => {
-                self.fields(p, &["file", "asLibrary", "items", "acceptUnsignedCode", "grant", "optional", "programs"], &["file"])?;
+                self.fields(p, &["file", "asLibrary", "items", "acceptUnsignedCode", "grant", "optional", "programs", "exactVersions"], &["file"])?;
                 let literal = p.get("programs").is_some(); // items as they are, none meaning none
                 let file = p["file"].as_str().unwrap_or_default();
                 let contents = self.archives.iter().find(|a| a.0 == file).map(|a| a.1.clone()).ok_or_else(|| refused(-32005, "no such archive"))?;
@@ -647,10 +678,10 @@ impl Library {
             "library.export" | "library.exportLibrary" => {
                 let export = method == "library.export";
                 if export {
-                    self.fields(p, &["id", "file", "editedSounds", "sign"], &["id", "file"])?;
+                    self.fields(p, &["id", "file", "editedSounds", "sign", "pinPluginVersions"], &["id", "file"])?;
                     self.find(p["id"].as_str().unwrap_or_default())?;
                 } else {
-                    self.fields(p, &["file", "name", "setlists", "sign"], &["file"])?;
+                    self.fields(p, &["file", "name", "setlists", "sign", "pinPluginVersions"], &["file"])?;
                 }
                 if let Some(s) = p.get("sign") {
                     self.fields(s, &["key", "items", "archive"], &["key"])?;

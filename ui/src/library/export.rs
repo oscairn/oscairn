@@ -30,6 +30,8 @@ pub struct Export {
     pub performance: bool,
     pub file: PathBuf,
     pub edited: bool,
+    /// Pins exported plugin package dependencies to their exact versions (`maxVersion == version`, #1037).
+    pub pin_plugin_versions: bool,
     /// The key to sign with: its name; none for not signed.
     pub key: Option<String>,
     pub keys: Vec<Key>,
@@ -41,6 +43,14 @@ impl Export {
         if self.performance {
             rows.push(SettingData { label: "With edited parts' Sounds".into(), value: if self.edited { "On" } else { "Off" }.into(), kind: 1, on: self.edited, switch: true, ..Default::default() });
         }
+        rows.push(SettingData {
+            label: "Pin exact plugin versions".into(),
+            value: if self.pin_plugin_versions { "On" } else { "Off" }.into(),
+            kind: 1,
+            on: self.pin_plugin_versions,
+            switch: true,
+            ..Default::default()
+        });
         let signature = self.key.as_ref().map_or("Not signed".to_string(), |k| format!("Sign with {k}"));
         rows.push(SettingData { label: "Signature".into(), value: format!("{signature} ›").into(), kind: 2, ..Default::default() });
         let row = |label: &str| SettingData { label: label.into(), value: String::new().into(), kind: 2, ..Default::default() };
@@ -56,6 +66,8 @@ impl Export {
         if self.performance {
             lines.extend(wrap("Samples and the Sounds of unedited parts always go.", INFO_WIDTH).into_iter().map(line));
         }
+        lines.push(head("Plugin versions"));
+        lines.extend(wrap("Off lets recipients reuse a newer compatible version; on requires the exact versions used here", INFO_WIDTH).into_iter().map(line));
         lines.push(head("Signature"));
         lines.extend(wrap("Signing shows others the export came from you; it is off unless you choose a key", INFO_WIDTH).into_iter().map(line));
         lines
@@ -64,6 +76,9 @@ impl Export {
     /// `library.export`'s parameters, the archive going to `file`.
     pub fn request(&self, file: &Path) -> Value {
         let mut params = json!({"id": self.id, "file": file.display().to_string(), "editedSounds": self.performance && self.edited});
+        if self.pin_plugin_versions {
+            params["pinPluginVersions"] = json!(true);
+        }
         if let Some(key) = &self.key {
             params["sign"] = json!({"key": key, "items": true, "archive": true});
         }
@@ -190,8 +205,11 @@ mod tests {
 
     #[test]
     fn the_request_signs_only_when_a_key_is_chosen() {
-        let mut e = Export { id: "p1".into(), name: "A".into(), performance: true, file: PathBuf::from("/x/a.olib"), edited: true, key: None, keys: vec![] };
+        let mut e = Export { id: "p1".into(), name: "A".into(), performance: true, file: PathBuf::from("/x/a.olib"), edited: true, pin_plugin_versions: false, key: None, keys: vec![] };
         assert_eq!(e.request(&e.file), json!({"id": "p1", "file": "/x/a.olib", "editedSounds": true}));
+        e.pin_plugin_versions = true;
+        assert_eq!(e.request(&e.file), json!({"id": "p1", "file": "/x/a.olib", "editedSounds": true, "pinPluginVersions": true}));
+        e.pin_plugin_versions = false;
         e.key = Some("mine".into());
         e.performance = false;
         assert_eq!(e.request(&e.file), json!({"id": "p1", "file": "/x/a.olib", "editedSounds": false, "sign": {"key": "mine", "items": true, "archive": true}}));
@@ -207,7 +225,7 @@ mod tests {
 
     #[test]
     fn edited_sounds_follow_the_performance_and_its_edits() {
-        let e = Export { id: "p1".into(), name: "A".into(), performance: true, file: PathBuf::from("/x/a.olib"), edited: false, key: None, keys: vec![] };
+        let e = Export { id: "p1".into(), name: "A".into(), performance: true, file: PathBuf::from("/x/a.olib"), edited: false, pin_plugin_versions: false, key: None, keys: vec![] };
         assert_eq!(e.request(&e.file), json!({"id": "p1", "file": "/x/a.olib", "editedSounds": false}), "nothing edited: no edited sounds");
         let mut e = e;
         e.key = Some("mine".into());
@@ -216,29 +234,32 @@ mod tests {
 
     #[test]
     fn an_items_rows_say_signed_or_not_and_offer_the_sounds_only_for_a_performance() {
-        let mut e = Export { id: "p1".into(), name: "A".into(), performance: true, file: PathBuf::from("/x/a.olib"), edited: true, key: None, keys: vec![] };
+        let mut e = Export { id: "p1".into(), name: "A".into(), performance: true, file: PathBuf::from("/x/a.olib"), edited: true, pin_plugin_versions: false, key: None, keys: vec![] };
         let rows = e.rows();
         assert_eq!(rows[0].label.to_string(), "With edited parts' Sounds");
         assert!(rows[0].switch, "the edited sounds choice is a switch");
-        assert_eq!(rows[1].label.to_string(), "Signature");
-        assert_eq!(rows[1].value.to_string(), "Not signed ›");
+        assert_eq!(rows[1].label.to_string(), "Pin exact plugin versions");
+        assert!(rows[1].switch && !rows[1].on, "pin exact plugin versions defaults off");
+        assert_eq!(rows[2].label.to_string(), "Signature");
+        assert_eq!(rows[2].value.to_string(), "Not signed ›");
         assert_eq!(rows.last().unwrap().label.to_string(), "Cancel");
         e.performance = false;
         let rows = e.rows();
         assert_eq!(rows.iter().filter(|r| r.label == "With edited parts' Sounds").count(), 0, "no sounds row for a Sound");
         e.key = Some("mine".into());
-        assert_eq!(e.rows()[0].label.to_string(), "Signature");
-        assert_eq!(e.rows()[0].value.to_string(), "Sign with mine ›");
+        assert_eq!(e.rows()[0].label.to_string(), "Pin exact plugin versions");
+        assert_eq!(e.rows()[1].label.to_string(), "Signature");
+        assert_eq!(e.rows()[1].value.to_string(), "Sign with mine ›");
     }
 
     #[test]
     fn an_untitled_export_and_a_performances_info() {
-        let e = Export { id: "p1".into(), name: String::new(), performance: true, file: PathBuf::from("/x/a.olib"), edited: true, key: None, keys: vec![] };
+        let e = Export { id: "p1".into(), name: String::new(), performance: true, file: PathBuf::from("/x/a.olib"), edited: true, pin_plugin_versions: false, key: None, keys: vec![] };
         assert_eq!(e.info()[0].text.to_string(), "Export Untitled");
         let said = |lines: &[InfoLine]| lines.iter().filter(|l| !l.head).map(|l| l.text.to_string()).collect::<Vec<_>>().join(" ");
-        assert_eq!(said(&e.info()), "/x/a.olib Samples and the Sounds of unedited parts always go. Signing shows others the export came from you; it is off unless you choose a key", "a Performance: the samples note before the signature's");
-        let e = Export { id: "p1".into(), name: "A".into(), performance: false, file: PathBuf::from("/x/a.olib"), edited: true, key: None, keys: vec![] };
-        assert_eq!(said(&e.info()), "/x/a.olib Signing shows others the export came from you; it is off unless you choose a key", "a Sound: no samples note");
+        assert_eq!(said(&e.info()), "/x/a.olib Samples and the Sounds of unedited parts always go. Off lets recipients reuse a newer compatible version; on requires the exact versions used here Signing shows others the export came from you; it is off unless you choose a key", "a Performance: the samples note before the signature's");
+        let e = Export { id: "p1".into(), name: "A".into(), performance: false, file: PathBuf::from("/x/a.olib"), edited: true, pin_plugin_versions: false, key: None, keys: vec![] };
+        assert_eq!(said(&e.info()), "/x/a.olib Off lets recipients reuse a newer compatible version; on requires the exact versions used here Signing shows others the export came from you; it is off unless you choose a key", "a Sound: no samples note");
     }
 
     #[test]

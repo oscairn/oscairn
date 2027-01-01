@@ -182,6 +182,11 @@ impl Screen {
         self.push(Request::Libraries, "library.libraries", json!({}));
         self.push(Request::Plugins, "packages.installed", json!({}));
         self.look_inactive();
+        if let Mode::Catalog(c) = &self.mode {
+            let g = c.generation();
+            self.push(Request::Pkg(catalog_flow::Req::Installed(g)), "packages.installed", json!({}));
+            self.push(Request::Pkg(catalog_flow::Req::Unused(g)), "plugins.removeUnused", json!({"remove": []}));
+        }
     }
 }
 

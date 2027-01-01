@@ -154,6 +154,9 @@ pub struct Settings {
     /// What `plugins.compatibilityReport` answers, and what it answers once an upgrade's job is done or an install began.
     pub compat: Value,
     pub compat_after: Value,
+    /// Unused older plugin versions (`plugins.removeUnused`, #1037), and what becomes unused after an upgrade finishes.
+    pub unused_plugins: Vec<Value>,
+    pub unused_after: Option<Vec<Value>>,
     /// The end of an upgrade's job, as `versions.job` says it; its first answer says it runs.
     pub upgrade: Value,
     pub upgrade_polls: u32,
@@ -245,6 +248,8 @@ impl Settings {
             release: "0.1.0-alpha.1".into(),
             compat: json!({"plugins": [], "unreadable": []}),
             compat_after: json!({"plugins": [], "unreadable": []}),
+            unused_plugins: vec![],
+            unused_after: None,
             upgrade: Value::Null,
             upgrade_polls: 0,
             lookup: Value::Null,
@@ -755,6 +760,23 @@ impl Settings {
                 self.fields(p, &["open"])?;
                 Ok(self.compat.clone())
             }
+            "plugins.removeUnused" => {
+                self.fields(p, &["remove"])?;
+                let remove = p["remove"].as_array().cloned().unwrap_or_default();
+                if remove.is_empty() {
+                    return Ok(json!({"plugins": self.unused_plugins}));
+                }
+                let mut out = Vec::new();
+                for r in &remove {
+                    if let Some(pos) = self.unused_plugins.iter().position(|u| u["format"] == r["format"] && u["id"] == r["id"] && u["version"] == r["version"]) {
+                        let mut u = self.unused_plugins.remove(pos);
+                        u["removed"] = json!(true);
+                        u["keptBy"] = json!([]);
+                        out.push(u);
+                    }
+                }
+                Ok(json!({"plugins": out}))
+            }
             "plugins.upgradeItems" => {
                 self.fields(p, &["format", "pluginId", "fromVersion", "toVersion", "dryRun", "scope", "items", "libraries", "revertLibraries", "prune"])?;
                 if p["libraries"].is_array() || p["revertLibraries"].is_array() {
@@ -771,6 +793,9 @@ impl Settings {
                     return Ok(json!({"state": "running", "error": "", "checked": 1, "total": 2, "items": [], "claim": null, "move": null}));
                 }
                 self.compat = self.compat_after.clone();
+                if let Some(after) = self.unused_after.take() {
+                    self.unused_plugins = after;
+                }
                 Ok(self.upgrade.clone())
             }
             "trust.list" => {

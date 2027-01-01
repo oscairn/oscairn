@@ -1666,7 +1666,7 @@ fader or name in the Performance, nor wires to or from the rest of the graph.
   how many and their resident memory as last read. Apps run in the desktop app today, so a
   reservation is counted, not enforced per app.
 - `performance.save` and `library.save` both keep each part's `from`.
-- `performance.export` takes `{file}` and optional `editedSounds`, and returns
+- `performance.export` takes `{file}` and optional `editedSounds`, `pinPluginVersions` (default false: when true, sets `maxVersion` equal to `version` on exported plugin package dependencies), and returns
   `{"exported":true,"notes":[...]}`: one [archive](library-archive.md) holding the open
   Performance, every sample its plugins use, every build there is of each CLAP plugin they use,
   and the library Sound of each part still that Sound (with `editedSounds`, also each edited
@@ -1676,7 +1676,7 @@ fader or name in the Performance, nor wires to or from the rest of the graph.
   `sign`, `{key,items,archive}`, signs with the signing key named (`keys.list`): each item
   with `items`, the whole archive with `archive` ([signatures](library-archive.md#signatures)).
   Nothing is signed unless asked.
-- `parts.exportSound` takes `{part,file}`, optional `samples` (default true) and `sign`, and returns
+- `parts.exportSound` takes `{part,file}`, optional `samples` (default true), `pinPluginVersions` (default false) and `sign`, and returns
   `{"exported":true,"notes":[...]}`: the part as it plays now, one Sound in an archive, as
   `performance.export` packs a Performance and without saving it to the library ([RFC 0048](rfcs/0048-plugin-sdk.md#moving-a-plugins-sound-between-a-performance-a-standalone-plugin-and-a-daw)).
   A part from a library Sound keeps that Sound's ID, name and tags, so importing it where it came from replaces that
@@ -1724,13 +1724,13 @@ fader or name in the Performance, nor wires to or from the rest of the graph.
   when they all name one; plugins under the GPL, LGPL or AGPL from different sources cannot be named
   in one manifest, and such an export is refused. Installed, the export's own library part goes where
   `asLibrary` says; a library part it carries from another package goes in locked.
-- `library.export` takes `{id,file}` and optional `editedSounds` and `sign`, and returns the same: a
+- `library.export` takes `{id,file}` and optional `editedSounds`, `pinPluginVersions` (default false) and `sign`, and returns the same: a
   library item as it is saved, without opening it. A Performance comes with its parts' Sounds
   by the same rule (from what its file records), a Sound alone, a setlist with every Performance
   its slots name and their parts' Sounds (a slot whose Performance is not in the library goes as
   a placeholder, said in `notes`); with every sample and plugin they
 use.
-- `library.exportLibrary` takes `{file}` and optional `name`, `setlists` (setlist IDs) and `sign`,
+- `library.exportLibrary` takes `{file}` and optional `name`, `setlists` (setlist IDs), `pinPluginVersions` (default false) and `sign`,
   and returns the same: the library as one archive of kind `library`, holding every item of the
   user's own but setlists, and the setlists named (the caller's choice) with the Performances
   their slots name, wherever those are; with every Sound, sample and plugin they use, from any
@@ -1783,7 +1783,9 @@ or a plugin package (`kind` `plugin`: plugin builds and no items).
   A plugin's `id` or `version` that is empty or holds whitespace or a control character is refused
   ([the index builder's rule](rfcs/0031-package-repository-and-distribution.md), #505).
 - `library.install` takes `{file}` and optional `asLibrary`, `items` (IDs; absent or empty
-  for all) and `acceptUnsignedCode`, and returns `{added,skipped,notes,code,missingItems}`.
+  for all), `acceptUnsignedCode` and `exactVersions` (default false: reuses an already-installed
+  newer sound-compatible plugin version instead of installing or downloading an older duplicate;
+  when true, installs the archive's exact plugin and dependency versions side-by-side), and returns `{added,skipped,notes,code,missingItems}`.
   `missingItems` ([RFC 0052](rfcs/0052-models-as-library-items.md#exports-and-imports)) is each
   `{type,id,sha256}` the installed Performances' and Sounds' `dependencies.items` name that no item
   here has with that hash once the archive is in, sorted, each once, at most 4096.

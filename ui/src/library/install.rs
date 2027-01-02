@@ -69,6 +69,7 @@ pub enum Choice {
     Everything,
     Program(usize),
     Item(usize),
+    ExactVersions,
     Install,
     Cancel,
 }
@@ -171,6 +172,8 @@ pub struct Install {
     pub own: bool,
     /// Installing says yes to code from an unknown source.
     pub asks: bool,
+    /// Install the archive's exact plugin/dependency versions instead of reusing newer compatible ones (#1037).
+    pub exact_versions: bool,
     /// The packages it brings and needs (#990).
     pub needs: Vec<Need>,
     /// The choice under the dial's cursor, by its place in `choices`.
@@ -238,6 +241,7 @@ impl Install {
             source: v["source"].as_object().map(|s| (s.get("url").and_then(|v| v.as_str()).unwrap_or_default().to_string(), s.get("revision").and_then(|v| v.as_str()).unwrap_or_default().to_string())),
             models_for: ModelsFor::from_json(&v["modelsFor"]),
             asks,
+            exact_versions: false,
             needs,
             focus: 0,
             first: 0,
@@ -270,7 +274,12 @@ impl Install {
         rows
     }
 
-    /// The list's rows: the optional parts, everything or not, the plugins and apps, the items.
+    /// Whether the archive carries or depends on versioned plugins/packages, so the "Install exact versions" toggle applies (#1037).
+    pub fn has_versions(&self) -> bool {
+        !self.needs.is_empty() || !self.code.is_empty() || self.programs.as_ref().is_some_and(|p| !p.is_empty())
+    }
+
+    /// The list's rows: the optional parts, everything or not, the plugins and apps, the items, and exact-versions toggle.
     pub fn content(&self) -> Vec<Choice> {
         let mut rows: Vec<Choice> = (0..self.parts.len()).map(Choice::Part).collect();
         if self.programs.is_some() {
@@ -278,6 +287,9 @@ impl Install {
         }
         rows.extend((0..self.programs().len()).map(Choice::Program));
         rows.extend((0..self.items.len()).map(Choice::Item));
+        if self.has_versions() {
+            rows.push(Choice::ExactVersions);
+        }
         rows
     }
 
@@ -441,6 +453,7 @@ impl Install {
                     let what = super::item::Kind::from_key(&i.kind).map_or(i.kind.clone(), |k| k.singular().to_string());
                     tick(&i.name, &what, i.ticked)
                 }
+                Choice::ExactVersions => tick("Install exact versions", if self.exact_versions { "On" } else { "Off" }, self.exact_versions),
                 Choice::Install => row(self.install_label()),
                 Choice::Cancel => row("Cancel"),
             }))
@@ -478,6 +491,7 @@ impl Install {
                     q.ticked = true;
                 }
             }
+            Choice::ExactVersions => self.exact_versions = !self.exact_versions,
             Choice::Install | Choice::Cancel => {}
         }
         Some(choice)
@@ -588,6 +602,9 @@ impl Install {
         }
         if !self.parts.is_empty() {
             request["optional"] = self.parts.iter().filter(|q| q.ticked).map(|q| q.id.as_str()).collect::<Vec<_>>().into();
+        }
+        if self.exact_versions {
+            request["exactVersions"] = json!(true);
         }
         Ok(request)
     }
@@ -890,7 +907,7 @@ mod tests {
     #[test]
     fn a_package_has_no_choice_of_where_and_unknown_code_renames_install() {
         let p = Install::from_json("f".into(), &json!({"kind": "plugin", "code": [{"status": "unknown", "key": "aa11", "name": "One", "version": "1.0", "platform": "F"}]}));
-        assert_eq!(p.choices(), [Choice::Cancel, Choice::Install], "no destination for a package and no rows");
+        assert_eq!(p.choices(), [Choice::ExactVersions, Choice::Cancel, Choice::Install], "no destination for a package, exact-versions toggle and foot");
         assert_eq!(p.install_label(), "Install anyway", "unknown code says Install anyway");
         assert_eq!(p.focused(), Some(Choice::Cancel), "with unknown code the cursor starts on Cancel");
         let known = Install::from_json("f".into(), &json!({"kind": "plugin", "code": [{"status": "trusted"}]}));
@@ -1067,9 +1084,14 @@ mod tests {
     fn plugins_and_apps_are_chosen_beside_the_items() {
         let mut i = chooser();
         let labels: Vec<String> = i.rows().iter().map(|r| r.label.to_string()).collect();
-        assert_eq!(labels, ["Extra", "Everything", "Synth", "App", "Dawn", "Bass", "Extra 1", "Extra 2"]);
+        assert_eq!(labels, ["Extra", "Everything", "Synth", "App", "Dawn", "Bass", "Extra 1", "Extra 2", "Install exact versions"]);
         let all = i.request().unwrap();
         assert!(all.get("programs").is_none() && all["items"] == json!([]), "everything is asked for as before: {all}");
+        assert!(all.get("exactVersions").is_none(), "exactVersions defaults off");
+        press(&mut i, "Install exact versions");
+        assert_eq!(i.request().unwrap()["exactVersions"], json!(true), "toggled on sends exactVersions: true");
+        press(&mut i, "Install exact versions");
+        assert!(i.request().unwrap().get("exactVersions").is_none(), "toggled back off omits exactVersions");
         // One plugin alone.
         press(&mut i, "Everything");
         assert_eq!(i.request(), Err("Choose at least one item."));
@@ -1107,9 +1129,9 @@ mod tests {
         i.act(arrow(-1, 0), 3, 9);
         assert_eq!(i.focused(), Some(Choice::Cancel), "left stops at the foot's first");
         i.act(arrow(0, -1), 3, 9);
-        assert_eq!(i.focused(), Some(Choice::Item(3)), "up leaves the foot for the last row");
-        assert_eq!(i.first, 5, "the last row is in a view of three");
-        assert!(i.rows()[7].cursor && i.rows().iter().filter(|r| r.cursor).count() == 1, "the row draws the cursor");
+        assert_eq!(i.focused(), Some(Choice::ExactVersions), "up leaves the foot for the last row");
+        assert_eq!(i.first, 6, "the last row is in a view of three");
+        assert!(i.rows()[8].cursor && i.rows().iter().filter(|r| r.cursor).count() == 1, "the row draws the cursor");
         i.act(Action::End(-1), 3, 9);
         assert_eq!((i.focused(), i.first), (Some(Choice::Own), 0));
         i.act(arrow(1, 0), 3, 9);

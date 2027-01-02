@@ -261,6 +261,16 @@ impl Session {
         self.newest_automatic_with(plugin, bundled)
     }
 
+    /// The newest already-installed version of `(format, id)` that is newer than `version` and
+    /// sound-compatible with it (#1037): either a trusted publisher claim with no `soundChanges`,
+    /// or a same-major-line installed build whose `opensStateFrom` allows `version` with no `soundChanges`.
+    pub(super) fn sound_compatible_installed(&self, format: &str, id: &str, version: &str) -> Option<String> {
+        let plugin = PluginVersion { format: format.to_owned(), id: id.to_owned(), version: version.to_owned() };
+        let claimed = self.newest_claimed(&plugin, true).map(|(v, _)| v);
+        let unchanged = newer_installed(&plugin).into_iter().find(|v| same_line(&plugin, v, true));
+        [claimed, unchanged].into_iter().flatten().reduce(|a, b| if older(&a, &b) { b } else { a })
+    }
+
     /// Whether this version of the plugin is installed: in the store, among the bundled plugins, or where it was saved from.
     pub(super) fn version_here(&self, (format, id, version): &PluginKey, hint: &str) -> bool {
         if Session::stored_plugin(format, id, version).is_some() {

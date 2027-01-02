@@ -415,6 +415,10 @@ pub struct Screen {
     plan: Option<version_plan::PlanCtx>,
     /// The plugin ID just installed, to check for upgradeable items after a catalog install.
     catalog_just_installed: Option<String>,
+    /// Sequential "Update all" batch in the Package Manager (#1037).
+    update_batch: Option<catalog_flow::UpdateBatch>,
+    /// True while a `plugins.removeUnused` cleanup request is in flight (#1037).
+    cleaning_unused: bool,
     pub out: Vec<Out>,
 }
 
@@ -499,6 +503,8 @@ impl Screen {
             upgrades: vec![],
             plan: None,
             catalog_just_installed: None,
+            update_batch: None,
+            cleaning_unused: false,
             out: vec![],
         }
     }
@@ -2091,6 +2097,12 @@ impl Screen {
                 }
             },
             Answer::Declined => {
+                if let AppsAfter::Catalog(ctx) = after {
+                    if self.update_batch.is_some() {
+                        self.update_batch_fail(format!("{}: app permissions declined", ctx.id));
+                        return;
+                    }
+                }
                 self.say("Nothing installed.");
                 self.missing_next(false);
             }

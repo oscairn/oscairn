@@ -20,6 +20,39 @@ pub const INSTALLED: usize = 1;
 pub const UPDATES: usize = 2;
 /// The toolbar's and the bar's install from a file.
 pub const OLIB: &str = "Install .olib...";
+/// The bar's batch update action (#1037).
+pub const UPDATE_ALL: &str = "Update all";
+
+/// A sequential "Update all" run in the Package Manager (#1037).
+#[derive(Clone, Debug, PartialEq)]
+pub(super) struct UpdateBatch {
+    pub queue: Vec<Ctx>,
+    pub current: usize,
+    pub total: usize,
+    pub succeeded: usize,
+    pub failed: Vec<String>,
+}
+
+/// An unused older plugin version returned by `plugins.removeUnused` dry-run (#1037).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct UnusedPlugin {
+    pub format: String,
+    pub id: String,
+    pub version: String,
+    pub name: String,
+    pub bytes: u64,
+}
+
+impl UnusedPlugin {
+    pub fn from_json(v: &Value) -> Option<UnusedPlugin> {
+        let text = |k: &str| v[k].as_str().unwrap_or_default().to_string();
+        let (format, id, version) = (text("format"), text("id"), text("version"));
+        if format.is_empty() || id.is_empty() || version.is_empty() {
+            return None;
+        }
+        Some(UnusedPlugin { format, id, version, name: crate::apps::prompt::clean(&text("name")), bytes: v["bytes"].as_u64().unwrap_or(0) })
+    }
+}
 
 /// A repository to read: its address and this device's name for it.
 #[derive(Clone, Debug, PartialEq)]
@@ -91,6 +124,10 @@ pub enum Req {
     TrustList(Ctx, Vec<(String, String)>),
     /// trust.set of one key.
     TrustSet(Ctx),
+    /// plugins.removeUnused dry-run (`{"remove": []}`) to discover unused older versions (#1037).
+    Unused(u64),
+    /// plugins.removeUnused removing the listed unused older versions (#1037).
+    RemoveUnused(u64),
 }
 
 /// The Package Manager being read and shown (Catalog.h `Catalog`, #991).
@@ -123,6 +160,8 @@ pub struct Catalog {
     /// The row last under the cursor (its repository and package): the panel and the bar keep it while the cursor is on
     /// the row under the top bar or on the bar itself.
     pub chosen: Option<(String, String)>,
+    /// Unused older plugin versions that can be reclaimed (`plugins.removeUnused` dry-run, #1037).
+    pub unused: Vec<UnusedPlugin>,
 }
 
 impl Catalog {
@@ -131,7 +170,22 @@ impl Catalog {
     }
 
     pub fn new(view: usize, generation: u64) -> Catalog {
-        Catalog { view, search: String::new(), repo: String::new(), tag: String::new(), all: vec![], status: "Reading...".into(), reading: true, none_on: false, repos: vec![], generation, queue: vec![], read: vec![], failed: vec![], listings: vec![], installed: BTreeMap::new(), installed_known: false, repos_known: false, active: false, chosen: None }
+        Catalog { view, search: String::new(), repo: String::new(), tag: String::new(), all: vec![], status: "Reading...".into(), reading: true, none_on: false, repos: vec![], generation, queue: vec![], read: vec![], failed: vec![], listings: vec![], installed: BTreeMap::new(), installed_known: false, repos_known: false, active: false, chosen: None, unused: vec![] }
+    }
+
+    /// Updatable, installable offers, deduplicated by package ID (#1037).
+    pub fn updatable_offers(&self) -> Vec<Offer> {
+        let mut seen = std::collections::BTreeSet::new();
+        self.all
+            .iter()
+            .filter(|o| o.update && o.installable && seen.insert(o.package.id.clone()))
+            .cloned()
+            .collect()
+    }
+
+    /// Total bytes reclaimable from unused older plugin versions (#1037).
+    pub fn unused_bytes(&self) -> u64 {
+        self.unused.iter().fold(0u64, |acc, u| acc.saturating_add(u.bytes))
     }
 
     /// Whether an offer belongs in `view`: Available lists every repository's offer, Installed what is here (one row a
@@ -365,6 +419,7 @@ impl Screen {
         self.want_scan = true;
         self.push(Request::Pkg(Req::Installed(generation)), "packages.installed", json!({}));
         self.push(Request::Pkg(Req::Repos(generation)), "packages.repositories", json!({}));
+        self.push(Request::Pkg(Req::Unused(generation)), "plugins.removeUnused", json!({"remove": []}));
     }
 
     fn catalog_mut(&mut self, generation: u64) -> Option<&mut Catalog> {
@@ -402,8 +457,8 @@ impl Screen {
         self.asker = true;
     }
 
-    /// The bar's actions in the Package Manager: the package's primary action, its optional parts, an install from a
-    /// file, and Cancel while an install runs.
+    /// The bar's actions in the Package Manager: the package's primary action, Update all when updates exist,
+    /// its optional parts, Clean up unused versions when reclaimable, an install from a file, and Cancel while an install runs.
     pub(super) fn catalog_acts(&self) -> Vec<Tool> {
         let o = self.offer_shown();
         let mut tools = vec![];
@@ -418,6 +473,14 @@ impl Screen {
         if o.as_ref().is_some_and(|o| !o.version.parts.is_empty()) {
             tools.push(Tool::new("Parts..."));
         }
+        if let Mode::Catalog(c) = &self.mode {
+            if self.update_batch.is_none() && !c.updatable_offers().is_empty() {
+                tools.push(Tool::new(UPDATE_ALL));
+            }
+            if self.update_batch.is_none() && !self.cleaning_unused && !c.unused.is_empty() {
+                tools.push(Tool::new(format!("Clean up unused ({})", super::files::size_text(c.unused_bytes()))));
+            }
+        }
         tools.push(Tool::new(OLIB));
         if self.installing.is_some() {
             tools.push(Tool::new("Cancel install"));
@@ -430,6 +493,8 @@ impl Screen {
         let Some(t) = self.catalog_acts().into_iter().nth(i) else { return };
         match t.label.as_str() {
             "Parts..." => self.parts_menu(),
+            UPDATE_ALL => self.update_all_start(),
+            l if l.starts_with("Clean up unused") => self.cleanup_unused_start(),
             OLIB => self.import_file(),
             "Cancel install" => self.cancel_install(),
             "Uninstall" => {
@@ -443,6 +508,90 @@ impl Screen {
                 }
             }
         }
+    }
+
+    /// Starts sequential updates for every updatable package in the Catalog (#1037).
+    pub fn update_all_start(&mut self) {
+        if self.update_batch.is_some() || self.installing.is_some() {
+            return;
+        }
+        let offers = match &self.mode {
+            Mode::Catalog(c) => c.updatable_offers(),
+            _ => return,
+        };
+        if offers.is_empty() {
+            return;
+        }
+        let queue: Vec<Ctx> = offers
+            .into_iter()
+            .map(|o| Ctx {
+                source: o.source.clone(),
+                id: o.package.id.clone(),
+                version: o.version.version.clone(),
+                publisher: o.package.publisher.clone(),
+                publisher_key: o.package.publisher_key.clone(),
+                replace: false,
+                accept: false,
+                locked: Value::Null,
+                grant: Value::Null,
+                optional: o.optional(),
+            })
+            .collect();
+        let total = queue.len();
+        self.update_batch = Some(UpdateBatch { queue, current: 0, total, succeeded: 0, failed: Vec::new() });
+        self.update_batch_next();
+    }
+
+    fn update_batch_next(&mut self) {
+        let next = self.update_batch.as_mut().and_then(|b| {
+            if b.queue.is_empty() {
+                None
+            } else {
+                b.current += 1;
+                Some((b.queue.remove(0), b.current, b.total))
+            }
+        });
+        if let Some((ctx, current, total)) = next {
+            self.say(format!("Updating {current} of {total}…"));
+            let params = install_params(&ctx);
+            self.push(Request::Pkg(Req::Install(ctx)), "packages.install", params);
+        } else if let Some(batch) = self.update_batch.take() {
+            let summary = if batch.failed.is_empty() {
+                format!("Updated {} {}.", batch.succeeded, if batch.succeeded == 1 { "package" } else { "packages" })
+            } else if batch.succeeded > 0 {
+                format!("Updated {} of {} ({} failed).", batch.succeeded, batch.total, batch.failed.len())
+            } else {
+                format!("Update failed for {} {}.", batch.failed.len(), if batch.failed.len() == 1 { "package" } else { "packages" })
+            };
+            self.say(summary);
+            self.refresh_after_job();
+            self.push(Request::Compat, "plugins.compatibilityReport", json!({"open": false}));
+        }
+    }
+
+    /// Records a failure on the active Update all batch and advances to the next package (#1037).
+    pub(super) fn update_batch_fail(&mut self, reason: String) {
+        if let Some(b) = &mut self.update_batch {
+            b.failed.push(reason);
+            self.update_batch_next();
+        }
+    }
+
+    /// Removes all discovered unused older plugin versions (`plugins.removeUnused`, #1037).
+    pub fn cleanup_unused_start(&mut self) {
+        if self.cleaning_unused {
+            return;
+        }
+        let (g, remove) = match &self.mode {
+            Mode::Catalog(c) if !c.unused.is_empty() => (
+                c.generation,
+                c.unused.iter().map(|u| json!({"format": u.format, "id": u.id, "version": u.version})).collect::<Vec<_>>(),
+            ),
+            _ => return,
+        };
+        self.cleaning_unused = true;
+        self.say("Cleaning up unused versions...");
+        self.push(Request::Pkg(Req::RemoveUnused(g)), "plugins.removeUnused", json!({"remove": remove}));
     }
 
     /// The toolbar's Install .olib...: the file chooser, for an archive to install.
@@ -538,7 +687,14 @@ impl Screen {
                     let job = r["job"].as_u64().unwrap_or(0);
                     self.push_after(Duration::from_millis(100), Request::Pkg(Req::InstallPoll(ctx, job)), "packages.job", json!({"job": job}));
                 }
-                Err(e) => self.not_installed(e.message),
+                Err(e) => {
+                    if let Some(b) = &mut self.update_batch {
+                        b.failed.push(format!("{}: {}", ctx.id, e.message));
+                        self.update_batch_next();
+                    } else {
+                        self.not_installed(e.message);
+                    }
+                }
             },
             Req::Lookup(n) => self.lookup_job(n, result),
             Req::LookupPoll(n, job) => self.lookup_poll(n, job, result),
@@ -561,6 +717,45 @@ impl Screen {
             Req::Removal(item) => self.removal_reply(item, result),
             Req::Uninstall(item) => self.uninstall_reply(item, result),
             Req::Follow(g, item, n) => self.follow_reply(g, item, n, result),
+            Req::Unused(g) => {
+                if let Some(c) = self.catalog_mut(g) {
+                    c.unused = match result {
+                        Ok(r) => r["plugins"].as_array().into_iter().flatten().filter_map(UnusedPlugin::from_json).collect(),
+                        Err(_) => Vec::new(),
+                    };
+                }
+            }
+            Req::RemoveUnused(g) => {
+                self.cleaning_unused = false;
+                match result {
+                    Ok(r) => {
+                        let list = r["plugins"].as_array().cloned().unwrap_or_default();
+                        let mut removed_count = 0usize;
+                        let mut reclaimed = 0u64;
+                        for u in &list {
+                            if u["removed"] == true {
+                                removed_count += 1;
+                                reclaimed = reclaimed.saturating_add(u["bytes"].as_u64().unwrap_or(0));
+                            }
+                        }
+                        let summary = if removed_count > 0 {
+                            format!(
+                                "Removed {} unused {}, reclaimed {}.",
+                                removed_count,
+                                if removed_count == 1 { "version" } else { "versions" },
+                                super::files::size_text(reclaimed)
+                            )
+                        } else {
+                            "No unused versions were removed.".into()
+                        };
+                        self.want_rescan_plugins = true;
+                        self.say(summary);
+                        self.push(Request::Pkg(Req::Unused(g)), "plugins.removeUnused", json!({"remove": []}));
+                        self.push(Request::Pkg(Req::Installed(g)), "packages.installed", json!({}));
+                    }
+                    Err(e) => self.say(e.message),
+                }
+            }
         }
         false
     }
@@ -768,7 +963,11 @@ impl Screen {
             self.installing = Some(job); // Cancel from the first answer, the plan included
         }
         if let Some(text) = progress_text(state) {
-            self.say(format!("Installing {what}... {text}"));
+            if let Some(b) = &self.update_batch {
+                self.say(format!("Updating {} of {}… {text}", b.current, b.total));
+            } else {
+                self.say(format!("Installing {what}... {text}"));
+            }
         }
     }
 
@@ -785,7 +984,12 @@ impl Screen {
         let state = match &result {
             Ok(r) => r.clone(),
             Err(e) => {
-                self.not_installed(e.message.clone());
+                if let Some(b) = &mut self.update_batch {
+                    b.failed.push(format!("{}: {}", ctx.id, e.message));
+                    self.update_batch_next();
+                } else {
+                    self.not_installed(e.message.clone());
+                }
                 return false;
             }
         };
@@ -795,6 +999,9 @@ impl Screen {
                 self.push_after(Duration::from_millis(100), Request::Pkg(Req::InstallPoll(ctx, job)), "packages.job", json!({"job": job}));
             }
             Ended::Canceled => {
+                if self.update_batch.take().is_some() {
+                    self.refresh_after_job();
+                }
                 self.missing_next(false);
                 self.say(CANCELED);
             }
@@ -808,19 +1015,29 @@ impl Screen {
                 self.ask_apps(super::AppsAfter::Catalog(ctx), *p);
             }
             Ended::Failed(error) => {
-                self.say("");
-                self.alert("Not installed", &error);
-                self.missing_next(false);
+                if let Some(b) = &mut self.update_batch {
+                    b.failed.push(format!("{}: {error}", ctx.id));
+                    self.update_batch_next();
+                } else {
+                    self.say("");
+                    self.alert("Not installed", &error);
+                    self.missing_next(false);
+                }
             }
             Ended::Done(said) => {
                 #[cfg(feature = "widgets")]
                 crate::widgets::installed(); // its widgets are checked (RFC 0051)
                 self.want_rescan_plugins = true;
-                self.say(said);
-                self.refresh_after_job(); // its items, listed again
-                self.missing_next(true);
-                self.catalog_just_installed = Some(ctx.id.clone());
-                self.push(Request::Compat, "plugins.compatibilityReport", json!({"open": false}));
+                if let Some(b) = &mut self.update_batch {
+                    b.succeeded += 1;
+                    self.update_batch_next();
+                } else {
+                    self.say(said);
+                    self.refresh_after_job(); // its items, listed again
+                    self.missing_next(true);
+                    self.catalog_just_installed = Some(ctx.id.clone());
+                    self.push(Request::Compat, "plugins.compatibilityReport", json!({"open": false}));
+                }
             }
         }
         false
@@ -828,11 +1045,23 @@ impl Screen {
 
     /// The answer to the question for code this device does not trust.
     pub(super) fn code_answer(&mut self, ctx: Ctx, q: CodeQuestion, choice: Option<usize>) {
-        let Some(chosen) = choice else { return self.missing_next(false) };
+        let Some(chosen) = choice else {
+            if let Some(b) = &mut self.update_batch {
+                b.failed.push(format!("{}: untrusted code declined", ctx.id));
+                self.update_batch_next();
+                return;
+            }
+            return self.missing_next(false);
+        };
         if Some(chosen) == q.anyway {
             return self.install_package(Ctx { accept: true, ..ctx });
         }
         if Some(chosen) != q.trust {
+            if let Some(b) = &mut self.update_batch {
+                b.failed.push(format!("{}: untrusted code declined", ctx.id));
+                self.update_batch_next();
+                return;
+            }
             return self.missing_next(false);
         }
         // Trust the key for plugins, beside whatever else it is trusted for, then try again.
@@ -841,6 +1070,11 @@ impl Screen {
 
     /// An install that ended before its job did: said, and nothing after it installed.
     fn not_installed(&mut self, why: String) {
+        if self.update_batch.is_some() {
+            self.trusting_left = 0;
+            self.update_batch_fail(why);
+            return;
+        }
         self.say(why);
         self.missing_next(false);
     }
@@ -857,6 +1091,9 @@ impl Screen {
     }
 
     fn trust_set(&mut self, ctx: Ctx, result: Result<Value, Error>) {
+        if self.trusting_left == 0 {
+            return;
+        }
         if let Err(e) = result {
             return self.not_installed(e.message);
         }

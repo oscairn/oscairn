@@ -608,8 +608,8 @@ fn the_install_choices_fit_with_their_buttons_pinned() {
     shell::act(Action::Arrow { dx: 0, dy: -1 });
     s.f.screen.frame();
     assert_eq!(pre.get_cursor(), 2);
-    assert_eq!(pre.get_rows().iter().position(|r| r.cursor), Some(119), "the last item");
-    assert_eq!(pre.get_first() as usize, 120 - pre.get_per_view() as usize, "in view");
+    assert_eq!(pre.get_rows().iter().position(|r| r.cursor), Some(120), "the last row (Install exact versions)");
+    assert_eq!(pre.get_first() as usize, 121 - pre.get_per_view() as usize, "in view");
     assert_eq!(ui.get_preinstall_footer_y(), foot, "the foot does not move");
     // Touch: the toggle, then Install.
     pre.invoke_destination_chosen(true);

@@ -156,7 +156,7 @@ fn code_from_an_unknown_source_is_warned_about() {
     r.e.archives = vec![(dir.join("synth.olib").display().to_string(), archive("plugin", &[], code))];
     open_chooser(&mut r, &dir);
     r.press_row("synth.olib");
-    assert_eq!(stops(r.ui()), ["Cancel", "Install anyway"], "a plugin package has no choice of how and no items");
+    assert_eq!(stops(r.ui()), ["Install exact versions", "Cancel", "Install anyway"], "a plugin package has no choice of how, exact-versions toggle and foot");
     let ui = r.ui().clone_strong();
     let pre = ui.global::<crate::PreinstallState>();
     assert_eq!(pre.get_cursor(), 3, "with unknown code the cursor starts on Cancel");
@@ -312,7 +312,7 @@ fn an_item_is_exported_with_its_choices() {
     r.e.calls.clear();
     r.press_row("Save here");
     assert_eq!(r.e.methods(), ["keys.list"], "the keys are listed for the signature");
-    assert_eq!(labels(r.ui()), ["With edited parts' Sounds", "Signature", "Export", "Cancel"]);
+    assert_eq!(labels(r.ui()), ["With edited parts' Sounds", "Pin exact plugin versions", "Signature", "Export", "Cancel"]);
     assert_eq!(value_of(r.ui(), "Signature"), "Not signed ›");
     assert!(info(r.ui()).join(" ").contains("Samples and the Sounds of unedited parts always go."));
     r.press_row("With edited parts' Sounds");
@@ -479,4 +479,37 @@ fn an_archive_that_brings_packages_is_followed_to_its_end() {
     let sent = r.e.called("library.install");
     assert_eq!((sent.len(), &sent[1]["file"], &sent[1]["grant"]["com.example.gig"]["version"]), (2, &json!(file), &json!("1.0.0")));
     assert_eq!(footer(r.ui()).0, "Installed 1.");
+}
+
+// #1037: "Install exact versions" toggle on .olib pre-install modal and "Pin exact plugin versions" toggle on Export.
+#[test]
+fn exact_versions_on_install_and_pin_plugin_versions_on_export() {
+    let dir = folder("exact-and-pin");
+    let file = dir.join("pack.olib");
+    std::fs::write(&file, b"x").unwrap();
+    let mut r = Rig::new(library());
+    let mut contents = archive("sound", &[("sound", "s1", "Warm Pad")], json!([]));
+    contents["needs"] = json!([{"id": "org.example.synth", "version": "1.0.0", "state": "installed"}]);
+    r.e.archives = vec![(file.display().to_string(), contents)];
+    open_chooser(&mut r, &dir);
+    r.press_row("pack.olib");
+    assert!(stops(r.ui()).contains(&"Install exact versions".to_string()), "exact versions toggle shown: {:?}", stops(r.ui()));
+    r.press_choice("Install exact versions");
+    r.e.calls.clear();
+    r.press_choice("Install");
+    assert_eq!(r.e.called("library.install"), [json!({"file": file.display().to_string(), "asLibrary": false, "items": [], "acceptUnsignedCode": false, "exactVersions": true})]);
+
+    // Export with "Pin exact plugin versions" toggled on.
+    let export_dir = folder("pin-export");
+    r.c.set_files_dir(export_dir.clone());
+    options_for(&mut r, "Brass Corner");
+    r.c.chosen(EXPORT);
+    r.press_row("Save here");
+    assert_eq!(value_of(r.ui(), "Pin exact plugin versions"), "Off");
+    r.press_row("Pin exact plugin versions");
+    assert_eq!(value_of(r.ui(), "Pin exact plugin versions"), "On");
+    r.e.calls.clear();
+    r.press_row("Export");
+    let out_file = export_dir.join("Brass Corner.olib");
+    assert_eq!(r.e.called("library.export"), [json!({"id": "p4", "file": out_file.display().to_string(), "editedSounds": false, "pinPluginVersions": true})]);
 }

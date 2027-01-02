@@ -16,39 +16,42 @@ fn export_signing(v: Option<&Value>) -> Result<ExportSigning> {
 }
 
 pub(super) fn performance_export(session: &mut Session, p: &Value) -> Result<String> {
-    fields(p, &["file", "editedSounds", "sign"])?;
+    fields(p, &["file", "editedSounds", "sign", "pinPluginVersions"])?;
     let file = string(p.member("file"))?;
     let edited_sounds = p.member("editedSounds").is_some() && boolean(p.member("editedSounds"))?;
+    let pin_plugin_versions = p.member("pinPluginVersions").is_some() && boolean(p.member("pinPluginVersions"))?;
     let sign = export_signing(p.member("sign"))?;
-    let notes = session.export_performance(file, edited_sounds, &sign).map_err(|e| Failure::new(-32005, e))?;
+    let notes = session.export_performance_with_pin(file, edited_sounds, &sign, pin_plugin_versions).map_err(|e| Failure::new(-32005, e))?;
     let encoded: Vec<String> = notes.iter().map(|n| quote(n)).collect();
     Ok(format!(r#"{{"exported":true,"notes":{}}}"#, join(&encoded)))
 }
 
 pub(super) fn part_export_sound(session: &mut Session, p: &Value) -> Result<String> {
-    fields(p, &["part", "file", "samples", "sign"])?;
+    fields(p, &["part", "file", "samples", "sign", "pinPluginVersions"])?;
     let part = integer(p.member("part"), u32::MAX)?;
     let file = string(p.member("file"))?;
     let samples = p.member("samples").is_none() || boolean(p.member("samples"))?;
+    let pin_plugin_versions = p.member("pinPluginVersions").is_some() && boolean(p.member("pinPluginVersions"))?;
     let sign = export_signing(p.member("sign"))?;
-    let notes = session.export_part_as_sound(part, file, samples, &sign).map_err(|e| Failure::new(-32005, e))?;
+    let notes = session.export_part_as_sound_with_pin(part, file, samples, &sign, pin_plugin_versions).map_err(|e| Failure::new(-32005, e))?;
     let encoded: Vec<String> = notes.iter().map(|n| quote(n)).collect();
     Ok(format!(r#"{{"exported":true,"notes":{}}}"#, join(&encoded)))
 }
 
 pub(super) fn library_export(session: &mut Session, p: &Value) -> Result<String> {
-    fields(p, &["id", "file", "editedSounds", "sign"])?;
+    fields(p, &["id", "file", "editedSounds", "sign", "pinPluginVersions"])?;
     let id = string(p.member("id"))?;
     let file = string(p.member("file"))?;
     let edited_sounds = p.member("editedSounds").is_some() && boolean(p.member("editedSounds"))?;
+    let pin_plugin_versions = p.member("pinPluginVersions").is_some() && boolean(p.member("pinPluginVersions"))?;
     let sign = export_signing(p.member("sign"))?;
-    let notes = session.export_library_item(id, file, edited_sounds, &sign).map_err(|e| Failure::new(-32005, e))?;
+    let notes = session.export_library_item_with_pin(id, file, edited_sounds, &sign, pin_plugin_versions).map_err(|e| Failure::new(-32005, e))?;
     let encoded: Vec<String> = notes.iter().map(|n| quote(n)).collect();
     Ok(format!(r#"{{"exported":true,"notes":{}}}"#, join(&encoded)))
 }
 
 pub(super) fn library_export_library(session: &mut Session, p: &Value) -> Result<String> {
-    fields(p, &["file", "name", "setlists", "sign"])?;
+    fields(p, &["file", "name", "setlists", "sign", "pinPluginVersions"])?;
     let mut setlists = Vec::new();
     if let Some(list) = p.member("setlists") {
         for s in array(Some(list), 1000, 0)? {
@@ -57,8 +60,9 @@ pub(super) fn library_export_library(session: &mut Session, p: &Value) -> Result
     }
     let file = string(p.member("file"))?;
     let name = if p.member("name").is_some() { string(p.member("name"))? } else { "" };
+    let pin_plugin_versions = p.member("pinPluginVersions").is_some() && boolean(p.member("pinPluginVersions"))?;
     let sign = export_signing(p.member("sign"))?;
-    let notes = session.export_library(file, name, &setlists, &sign).map_err(|e| Failure::new(-32005, e))?;
+    let notes = session.export_library_with_pin(file, name, &setlists, &sign, pin_plugin_versions).map_err(|e| Failure::new(-32005, e))?;
     let encoded: Vec<String> = notes.iter().map(|n| quote(n)).collect();
     Ok(format!(r#"{{"exported":true,"notes":{}}}"#, join(&encoded)))
 }

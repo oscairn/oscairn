@@ -77,7 +77,7 @@ pub(super) fn item_refs_json(list: &[ItemDependency]) -> String {
 }
 
 pub(super) fn library_install(session: &mut Session, p: &Value) -> Result<String> {
-    fields(p, &["file", "asLibrary", "items", "acceptUnsignedCode", "optional", "grant", "programs"])?;
+    fields(p, &["file", "asLibrary", "items", "acceptUnsignedCode", "optional", "grant", "programs", "exactVersions"])?;
     let file = string(p.member("file"))?;
     let mut chosen = Vec::new();
     if let Some(items) = p.member("items") {
@@ -88,18 +88,19 @@ pub(super) fn library_install(session: &mut Session, p: &Value) -> Result<String
     let grant = grant_of(p)?;
     let as_library = p.member("asLibrary").is_some() && boolean(p.member("asLibrary"))?;
     let accept_unsigned = p.member("acceptUnsignedCode").is_some() && boolean(p.member("acceptUnsignedCode"))?;
+    let exact_versions = p.member("exactVersions").is_some() && boolean(p.member("exactVersions"))?;
     let optional = strings_of(p, "optional")?;
     let programs = strings_of(p, "programs")?;
     session.confirm_apps(grant);
     // A whole archive that needs packages this device lacks: a job, as the control thread waits for no download (#892).
     if chosen.is_empty() && programs.is_none() {
-        let started = session.install_archive_with_needs(file, as_library, accept_unsigned, optional.as_deref()).transpose();
+        let started = session.install_archive_with_needs(file, as_library, accept_unsigned, optional.as_deref(), exact_versions).transpose();
         if let Some(started) = started {
             session.confirm_apps(BTreeMap::new());
             return map_job_result(started);
         }
     }
-    let result = session.install_archive_choice(file, as_library, &chosen, programs.as_deref(), accept_unsigned, optional.as_deref());
+    let result = session.install_archive_choice_exact(file, as_library, &chosen, programs.as_deref(), accept_unsigned, optional.as_deref(), exact_versions);
     session.confirm_apps(BTreeMap::new());
     match result {
         Ok(r) => {

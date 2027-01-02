@@ -86,7 +86,7 @@ fn the_repositories_are_read_by_jobs_and_listed() {
     r.c.take_menu().unwrap();
     r.c.chosen(1);
     r.settle();
-    assert_eq!(r.e.methods(), ["packages.installed", "packages.repositories", "packages.list"], "only the repository that is on is read");
+    assert_eq!(r.e.methods(), ["packages.installed", "packages.repositories", "plugins.removeUnused", "packages.list"], "only the repository that is on is read");
     assert_eq!(r.e.called("packages.list"), [json!({"source": "https://repo.example"})]);
     assert_eq!(r.c.path(), ["Library", "Packages"]);
     assert_eq!(tabs(r.ui()), ["Available", "Installed", "Updates"], "views, not kinds: one package can hold several kinds");
@@ -212,7 +212,7 @@ fn what_is_installed_is_marked() {
     assert_eq!(about(r.ui(), "Fuzz Box"), ("demo · Quill · v1.5.0 → 2.0.0".to_string(), "Update".to_string()), "built in at 1.5.0");
     look(&mut r, "Dawn Pads");
     let tools: Vec<String> = r.c.bar_tools().iter().map(|t| t.label.to_string()).collect();
-    assert_eq!(tools, ["Update", "Uninstall", "Install .olib..."], "an update first, and still a way to remove it");
+    assert_eq!(tools, ["Update", "Uninstall", "Update all", "Install .olib..."], "an update first, and still a way to remove it");
     assert!(row(r.ui(), "Needs Update").off, "dimmed");
     look(&mut r, "Needs Update");
     assert!(info(r.ui()).join(" ").contains("On this device: it needs a system update: Oscairn 9 or later"), "{:?}", info(r.ui()));
@@ -523,4 +523,51 @@ fn an_olib_is_installed_from_the_package_manager() {
     assert_eq!(r.c.path(), ["Library", "Packages"]);
     r.tool("Install .olib...");
     assert_eq!(r.c.path().last().unwrap(), "Install a library, an exported Performance or Sound, or a plugin package");
+}
+
+// #1037: Update all sequentially updates every updatable package with calm progress, continues past individual failures,
+// refreshes installed packages and unused plugin versions at the end, and Clean up unused versions reclaims space.
+#[test]
+fn update_all_and_cleanup_unused_versions_in_packages() {
+    let mut r = rig();
+    r.e.installed_packages = vec![
+        json!({"id": "org.example.pads", "version": "1.0.0", "kind": "library", "repository": "https://repo.example", "sha256": "", "signers": [], "otherBuild": false, "withdrawn": null, "dependency": false}),
+        json!({"id": "org.example.keys", "version": "0.9.0", "kind": "library", "repository": "https://repo.example", "sha256": "", "signers": [], "otherBuild": false, "withdrawn": null, "dependency": false}),
+    ];
+    r.e.fail_install_ids = vec!["org.example.pads".into()];
+    r.e.unused_plugins = vec![
+        json!({"format": "clap", "id": "org.example.fuzz", "version": "1.0.0", "name": "Fuzz Box", "bytes": 10 * 1024 * 1024}),
+        json!({"format": "clap", "id": "org.example.pads", "version": "0.8.0", "name": "Dawn Pads", "bytes": 5 * 1024 * 1024}),
+    ];
+    catalog(&mut r, &[]);
+    let tools: Vec<String> = r.c.bar_tools().iter().map(|t| t.label.to_string()).collect();
+    assert!(tools.contains(&"Update all".to_string()), "Update all shown when updates exist: {tools:?}");
+    assert!(tools.contains(&"Clean up unused (15.0 MB)".to_string()), "Cleanup shown when unused exist: {tools:?}");
+
+    // Trigger Update all: first package fails, second still proceeds, calm progress and summary, refreshes installed & unused.
+    r.e.calls.clear();
+    r.tool("Update all");
+    assert_eq!(footer(r.ui()).0, "Updating 1 of 2…");
+    r.later_all();
+    let installs = r.e.called("packages.install");
+    assert_eq!(installs.len(), 2, "both updatable packages were attempted sequentially: {installs:?}");
+    assert_eq!(footer(r.ui()).0, "Updated 1 of 2 (1 failed).");
+    assert!(!r.e.called("packages.installed").is_empty(), "installed list refreshed after Update all");
+    assert!(r.e.called("plugins.removeUnused").contains(&json!({"remove": []})), "unused versions re-checked after Update all");
+
+    // Clean up unused versions sends the listed PluginVersion entries, shows summary, and refreshes.
+    r.e.calls.clear();
+    r.tool("Clean up unused (15.0 MB)");
+    assert_eq!(footer(r.ui()).0, "Removed 2 unused versions, reclaimed 15.0 MB.");
+    let remove_calls = r.e.called("plugins.removeUnused");
+    assert_eq!(
+        remove_calls[0],
+        json!({"remove": [
+            {"format": "clap", "id": "org.example.fuzz", "version": "1.0.0"},
+            {"format": "clap", "id": "org.example.pads", "version": "0.8.0"}
+        ]})
+    );
+    assert_eq!(remove_calls[1], json!({"remove": []}), "re-checked after cleanup");
+    let tools_after: Vec<String> = r.c.bar_tools().iter().map(|t| t.label.to_string()).collect();
+    assert!(!tools_after.iter().any(|t| t.starts_with("Clean up unused")), "hidden once reclaimed: {tools_after:?}");
 }

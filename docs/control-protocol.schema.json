@@ -3534,6 +3534,10 @@
                 "editedSounds": {
                   "type": "boolean"
                 },
+                "pinPluginVersions": {
+                  "type": "boolean",
+                  "description": "Pins each exported plugin package dependency's maxVersion to its exact version"
+                },
                 "sign": {
                   "type": "object",
                   "description": "Signs with the signing key named: each item, the whole archive, or both",
@@ -3598,6 +3602,10 @@
                 "samples": {
                   "type": "boolean"
                 },
+                "pinPluginVersions": {
+                  "type": "boolean",
+                  "description": "Pins each exported plugin package dependency's maxVersion to its exact version"
+                },
                 "sign": {
                   "type": "object",
                   "description": "Signs with the signing key named: each item, the whole archive, or both",
@@ -3661,6 +3669,10 @@
                 },
                 "editedSounds": {
                   "type": "boolean"
+                },
+                "pinPluginVersions": {
+                  "type": "boolean",
+                  "description": "Pins each exported plugin package dependency's maxVersion to its exact version"
                 },
                 "sign": {
                   "type": "object",
@@ -3731,6 +3743,10 @@
                     "minLength": 1,
                     "maxLength": 64
                   }
+                },
+                "pinPluginVersions": {
+                  "type": "boolean",
+                  "description": "Pins each exported plugin package dependency's maxVersion to its exact version"
                 },
                 "sign": {
                   "type": "object",
@@ -5127,6 +5143,10 @@
                 "acceptUnsignedCode": {
                   "type": "boolean",
                   "description": "The user said yes to plugin builds unsigned or signed by an unknown key"
+                },
+                "exactVersions": {
+                  "type": "boolean",
+                  "description": "Installs the archive's exact plugin and dependency versions instead of reusing a newer sound-compatible version already installed"
                 }
               },
               "required": [

@@ -32,8 +32,7 @@ export component Drag inherits Rectangle {
         width: 100%;
         height: 100%;
         pointer-event(e) => {
-            if (!root.enabled) { return; }
-            if (e.kind == PointerEventKind.down && e.button == PointerEventButton.left) {
+            if (root.enabled && e.kind == PointerEventKind.down && e.button == PointerEventButton.left) {
                 root.dragging = true;
                 root.start-val = root.value;
                 root.drag-start();
@@ -50,7 +49,7 @@ export component Drag inherits Rectangle {
             }
         }
         moved => {
-            if (!self.pressed || !root.dragging) { return; }
+            if (!root.enabled || !self.pressed || !root.dragging) { return; }
             if (root.absolute) {
                 root.drag-move(root.vertical
                     ? max(0, min(1, 1 - self.mouse-y / max(1px, self.height)))
@@ -89,8 +88,7 @@ export component DragXY inherits Rectangle {
         width: 100%;
         height: 100%;
         pointer-event(e) => {
-            if (!root.enabled) { return; }
-            if (e.kind == PointerEventKind.down && e.button == PointerEventButton.left) {
+            if (root.enabled && e.kind == PointerEventKind.down && e.button == PointerEventButton.left) {
                 root.dragging = true;
                 root.start-x = root.x-value;
                 root.start-y = root.y-value;
@@ -109,7 +107,7 @@ export component DragXY inherits Rectangle {
             }
         }
         moved => {
-            if (!self.pressed || !root.dragging) { return; }
+            if (!root.enabled || !self.pressed || !root.dragging) { return; }
             if (root.absolute) {
                 root.drag-move(
                     max(0, min(1, self.mouse-x / max(1px, self.width))),
@@ -1161,6 +1159,7 @@ export component StepBar inherits Rectangle {
     in property <bool> bipolar: false;
     in property <color> bar-color: Theme.accent;
 
+    callback drag-start(int);
     callback step-changed(int, float);
     callback drag-end();
 
@@ -1215,11 +1214,11 @@ export component StepBar inherits Rectangle {
         width: root.inner-w;
         height: root.inner-h;
         pointer-event(e) => {
-            if (root.values.length == 0) { return; }
-            if (e.kind == PointerEventKind.down && e.button == PointerEventButton.left) {
+            if (e.kind == PointerEventKind.down && e.button == PointerEventButton.left && root.values.length > 0) {
                 root.painting = true;
                 let idx = max(0, min(root.values.length - 1, floor((self.mouse-x / max(1px, self.width)) * root.values.length)));
                 let val = max(0, min(1, 1 - self.mouse-y / max(1px, self.height)));
+                root.drag-start(idx);
                 root.step-changed(idx, val);
             } else if ((e.kind == PointerEventKind.up && e.button == PointerEventButton.left) || e.kind == PointerEventKind.cancel) {
                 if (root.painting) {
@@ -1549,13 +1548,14 @@ export component StepDial inherits Rectangle {
 
     callback changed-step(int);
 
-    property <int> count: max(2, root.labels.length);
+    property <int> count: max(1, root.labels.length);
     property <int> clamped: max(0, min(self.count - 1, root.value));
-    property <float> norm: self.clamped / (self.count - 1);
+    property <float> norm: self.clamped / max(1, self.count - 1);
     property <angle> pointer-angle: (-225 + 270 * self.norm) * 1deg;
-    property <length> dial-d: min(self.width - 12px, self.height - 34px);
+    property <length> dial-d: max(1px, min(self.width - 12px, self.height - 34px));
     property <int> drag-start-val: 0;
     property <bool> dragging: false;
+    property <bool> drag-moved: false;
 
     width: 72px;
     height: 86px;
@@ -1641,6 +1641,7 @@ export component StepDial inherits Rectangle {
         pointer-event(e) => {
             if (e.kind == PointerEventKind.down && e.button == PointerEventButton.left) {
                 root.dragging = true;
+                root.drag-moved = false;
                 root.drag-start-val = root.clamped;
             } else if ((e.kind == PointerEventKind.up && e.button == PointerEventButton.left) || e.kind == PointerEventKind.cancel) {
                 root.dragging = false;
@@ -1650,12 +1651,17 @@ export component StepDial inherits Rectangle {
             if (!self.pressed || !root.dragging) { return; }
             let delta = round((self.pressed-y - self.mouse-y) / 24px);
             let next = max(0, min(root.count - 1, root.drag-start-val + delta));
+            if (abs(self.mouse-y - self.pressed-y) >= 6px || next != root.drag-start-val) {
+                root.drag-moved = true;
+            }
             if (next != root.clamped) {
                 root.changed-step(next);
             }
         }
         clicked => {
-            root.changed-step(mod(root.clamped + 1, root.count));
+            if (!root.drag-moved) {
+                root.changed-step(mod(root.clamped + 1, root.count));
+            }
         }
     }
 }
@@ -1780,7 +1786,8 @@ export component KeyStrip inherits Rectangle {
     callback range-drag-move(int, int); // (which: 0=low, 1=high, 2=root, midi_key)
     callback range-drag-end(int);
 
-    property <int> key-count: max(12, root.max-key - root.min-key + 1);
+    property <int> key-count: min(48, max(1, root.max-key - root.min-key + 1));
+    property <int> shown-max: root.min-key + self.key-count - 1;
     property <length> key-w: self.width / self.key-count;
     property <int> dragging: -1;
 
@@ -1789,7 +1796,7 @@ export component KeyStrip inherits Rectangle {
     }
 
     pure function x-to-midi(mx: length) -> int {
-        return max(root.min-key, min(root.max-key, root.min-key + floor(mx / max(1px, root.key-w))));
+        return max(root.min-key, min(root.shown-max, root.min-key + floor(mx / max(1px, root.key-w))));
     }
 
     height: 44px;
@@ -1817,7 +1824,7 @@ export component KeyStrip inherits Rectangle {
     }
 
     // Root key indicator dot at bottom
-    if root.root-key >= root.min-key && root.root-key <= root.max-key: Rectangle {
+    if root.root-key >= root.min-key && root.root-key <= root.shown-max: Rectangle {
         x: (root.root-key - root.min-key) * root.key-w + (root.key-w - 6px) / 2;
         y: parent.height - 9px;
         width: 6px;
@@ -1929,7 +1936,7 @@ export component VisualGridPicker inherits Rectangle {
             }
             if root.count > 0 && root.items[root.clamped-sel].glyph != "": Path {
                 vertical-stretch: 1;
-                fit: preserve;
+                fit: contain;
                 viewbox-width: 100;
                 viewbox-height: 60;
                 stroke: Theme.accent;
@@ -2094,7 +2101,7 @@ export component VisualGridPicker inherits Rectangle {
                     y: 14px;
                     width: max(1px, card.width - 16px);
                     height: max(1px, card.height - 34px);
-                    fit: preserve;
+                    fit: contain;
                     viewbox-width: 100;
                     viewbox-height: 60;
                     stroke: card.is-sel ? Theme.accent : Theme.ink;

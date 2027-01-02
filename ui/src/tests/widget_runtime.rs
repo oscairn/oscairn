@@ -2162,3 +2162,66 @@ export component PickerWidget inherits OscairnWidget {
     drop(p);
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+/// #983: `StepDial` vertical drag-release does not double-trigger `clicked`, while a tap steps by 1.
+#[test]
+#[cfg(feature = "widgets")]
+fn step_dial_drag_does_not_double_trigger_click() {
+    let dir = std::env::temp_dir().join(format!("oscairn-stepdial-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("widgets")).unwrap();
+    let src = r#"import { OscairnWidget, Stop } from "@oscairn/widget-1.slint";
+import { StepDial } from "@oscairn/controls-1.slint";
+
+export component DialWidget inherits OscairnWidget {
+    in property <[float]> values;
+    out property <[Stop]> stops: [
+        { x: 0, y: 0, w: 1, h: 1, label: "Footage", kind: "value", index: 0 },
+    ];
+    callback set(int, float);
+
+    StepDial {
+        width: 100%;
+        height: 100%;
+        labels: ["16'", "8'", "4'", "2'"];
+        value: round(root.values[0] * 3);
+        changed-step(s) => { root.set(0, s / 3.0); }
+    }
+}
+"#;
+    std::fs::write(dir.join("widgets/dial.slint"), src).unwrap();
+    let mut s = Screen::sized(1280, 720);
+    let p = open(&mut s, &dir, "1.0", layout("dial.slint", "DialWidget", 1), false);
+    idle(&mut s);
+
+    let (_, _, (ox, oy, w, h)) = sliders(&s.ui).into_iter().next().unwrap();
+    let cx = ox + w * 0.5;
+    let cy = oy + h * 0.5;
+
+    // Initial value is 0.2 -> round(0.6) = 1. Drag up by 24px -> step 2, release -> must NOT advance to 3!
+    p.borrow_mut().out.clear();
+    touch(&s, "down", cx, cy);
+    touch(&s, "move", cx, cy - 26.);
+    s.frame();
+    // Echo step 2 back before release so a spurious clicked would advance to 3.
+    p.borrow_mut().changed(&json!({"changes": [{"node": 3, "kind": "value", "param": 1, "value": 2.0 / 3.0}]}));
+    p.borrow_mut().settle();
+    s.frame();
+    touch(&s, "up", cx, cy - 26.);
+    s.frame();
+    let after_drag = sets(&p);
+    assert_eq!(after_drag.len(), 1, "drag-release must not double-trigger clicked: {after_drag:?}");
+    assert!((after_drag[0].1 - 2.0 / 3.0).abs() < 0.01, "expected step 2 (2/3), got {}", after_drag[0].1);
+
+    // Pure tap (no drag) steps from 2 -> 3.
+    p.borrow_mut().out.clear();
+    touch(&s, "down", cx, cy);
+    touch(&s, "up", cx, cy);
+    s.frame();
+    let after_tap = sets(&p);
+    assert_eq!(after_tap.len(), 1, "tap must step by 1: {after_tap:?}");
+    assert!((after_tap[0].1 - 1.0).abs() < 0.01, "expected step 3 (1.0), got {}", after_tap[0].1);
+
+    drop(p);
+    std::fs::remove_dir_all(dir).unwrap();
+}

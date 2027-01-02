@@ -199,7 +199,7 @@ pub fn control(p: &Param, labels: &[String], params: &[Param]) -> Control {
         "drawbar" => Control::Drawbar,
         "stepper" if p.stepped => Control::Stepper,
         "button" if p.stepped => Control::Button,
-        "buttons" if count <= 8 => Control::Buttons,
+        "buttons" if (2..=8).contains(&count) => Control::Buttons,
         "buttons" | "list" if count <= MAX_LISTED => Control::List,
         "buttons" | "list" => Control::Slider,
         "patch-jack" if p.stepped && count <= MAX_LISTED => Control::Jack,

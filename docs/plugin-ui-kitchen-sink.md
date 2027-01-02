@@ -125,8 +125,8 @@ DragXY {
 
 ![Graphs and Plots](images/kitchen-sink/graphs-and-plots.png)
 
-- **`CurvePlot`**: General-purpose interactive curve canvas for ADSR envelopes, multi-stage FM envelopes, Filter/EQ frequency response curves (`fill-baseline: 0.5`), compressor/waveshaper transfer curves, and LFO shapes. Renders aligned stroke + optional fill with `fit: preserve`, rounded joins/caps, optional gridlines, and arbitrary draggable `PlotHandle`s via a stationary plot-level `TouchArea`.
-- **`ZoneMap`**: 2D Key (`0..127`) × Velocity (`0..127`) zone editor over an octave grid (`C0..C8`) with click-to-select and 4-edge dragging (`0 = low-key`, `1 = high-key`, `2 = high-vel`, `3 = low-vel`).
+- **`CurvePlot`**: General-purpose interactive curve canvas for ADSR envelopes, multi-stage FM envelopes, Filter/EQ frequency response curves (`fill-baseline: 0.5`), compressor/waveshaper transfer curves, and LFO shapes. Renders aligned stroke + optional fill with `fit: preserve`, rounded joins/caps, optional gridlines, and arbitrary draggable `PlotHandle`s via a stationary plot-level `TouchArea` (static caps: up to **24 points** and **16 handles**).
+- **`ZoneMap`**: 2D Key (`0..127`) × Velocity (`0..127`) zone editor over an octave grid (`C0..C8`) with click-to-select and 4-edge dragging (`0 = low-key`, `1 = high-key`, `2 = high-vel`, `3 = low-vel`; static cap: up to **8 zones**).
 
 ```slint
 CurvePlot {
@@ -191,12 +191,12 @@ StageCard {
 ![Instrument Primitives](images/kitchen-sink/instrument-primitives.png)
 
 - **`XYPad`**: 2D morph / filter / vector pad built on `DragXY` with quadrant grid, crosshair, handle, and live readout.
-- **`StepBar`**: Paint-across N-bar step array (arpeggiator patterns, motion sequencers, graphic EQs, harmonic drawbars) with `bipolar` mode and `active-step` highlight.
+- **`StepBar`**: Paint-across N-bar step array (arpeggiator patterns, motion sequencers, graphic EQs, harmonic drawbars) with `bipolar` mode, `active-step` highlight, and `drag-start(int)` / `step-changed(int, float)` / `drag-end()` gesture callbacks.
 - **`LevelMeter`** & **`GrMeter`**: Peak + RMS + clip-latch level meter and downward gain-reduction meter.
 - **`WaveView`**: Sample waveform peak display with dimmed trim regions, loop highlight, and draggable Start (`0`), End (`1`), Loop Start (`2`), and Loop End (`3`) markers.
 - **`StepDial`**: Detented rotary switch with discrete stops and labels (e.g. `16' / 8' / 4' / 2'`, filter slope `12 / 18 / 24 dB`).
 - **`ModSlot`**: Compact `Source -> Depth (BiBar) -> Target` modulation matrix row with enable indicator.
-- **`KeyStrip`**: Mini piano keyboard strip showing and dragging key range (`low-key..high-key`) and `root-key`.
+- **`KeyStrip`**: Mini piano keyboard strip showing and dragging key range (`low-key..high-key`) and `root-key` (static cap: renders up to **48 semitones** / 4 octaves from `min-key`).
 
 ### Visual Grid Picker (`VisualGridPicker`)
 

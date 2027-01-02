@@ -627,7 +627,7 @@ component Tile inherits Rectangle {
             y: (parent.height - parent.bar-h) / 2 - 2px;
             width: 4px;
             height: parent.bar-h + 4px;
-            border-radius: 2px;
+            border-radius: self.width / 2;
             border-width: Theme.hair;
             border-color: Theme.text;
             background: Theme.surface;
@@ -871,7 +871,7 @@ component Tile inherits Rectangle {
             y: parent.height - 3px;
             width: parent.width * 0.6;
             height: 3px;
-            border-radius: 1.5px;
+            border-radius: self.height / 2;
             background: Theme.accent;
         }
         Text {

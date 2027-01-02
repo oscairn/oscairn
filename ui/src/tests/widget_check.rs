@@ -712,3 +712,69 @@ fn a_widget_receives_names_when_declared() {
     assert!(!d2.properties().any(|(n, _)| n == "names"), "plain has no names");
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+/// #983: A plugin widget importing `@oscairn/controls-1.slint` compiles cleanly and passes `check_layout`
+/// with zero errors and zero fixed-color warnings.
+#[test]
+fn controls_library_imports_pass_widget_check() {
+    let dir = scratch("controls-lib");
+    let src = r#"import { OscairnWidget, Theme, Stop } from "@oscairn/widget-1.slint";
+import {
+    Drag, DragXY, CurvePlot, PlotPoint, PlotHandle, ZoneMap, ZoneBox,
+    ToggleSwitch, LedButton, PillToggle, HBar, BiBar, VBar, StageCard,
+    XYPad, StepBar, LevelMeter, GrMeter, WaveView, StepDial, ModSlot, KeyStrip,
+    VisualGridPicker, VisualGridItem
+} from "@oscairn/controls-1.slint";
+
+export component ControlsDemo inherits OscairnWidget {
+    in property <[float]> values;
+    out property <[Stop]> stops: [
+        { x: 0, y: 0, w: 0.25, h: 1, label: "A", kind: "value", index: 0 },
+        { x: 0.25, y: 0, w: 0.25, h: 1, label: "B", kind: "value", index: 1 },
+        { x: 0.5, y: 0, w: 0.25, h: 1, label: "C", kind: "value", index: 2 },
+        { x: 0.75, y: 0, w: 0.25, h: 1, label: "D", kind: "value", index: 3 },
+    ];
+    callback set(int, float);
+    callback begin(int);
+    callback end(int);
+
+    Rectangle { background: Theme.background; }
+    CurvePlot {
+        x: 4px; y: 4px; width: 160px; height: 80px;
+        points: [{ x: 0, y: 0 }, { x: 0.25, y: 1 }, { x: 0.6, y: 0.5 }, { x: 1, y: 0 }];
+        handles: [{ x: 0.25, y: 1, label: "A", active: true, focused: false }];
+        drag-move(i, nx, ny) => { root.set(0, nx); }
+    }
+    ZoneMap {
+        x: 170px; y: 4px; width: 160px; height: 80px;
+        zones: [{ low-key: 36, high-key: 60, low-vel: 0, high-vel: 127, label: "Bass", selected: true, color-index: 0 }];
+    }
+    StageCard {
+        x: 4px; y: 90px; width: 160px; height: 80px;
+        title: "Filter";
+        active: true;
+        HBar { x: 6px; y: 6px; width: 148px; value: root.values[0]; label: "Cutoff"; }
+        BiBar { x: 6px; y: 38px; width: 148px; value: root.values[1]; label: "Env"; }
+    }
+    ToggleSwitch { x: 170px; y: 90px; width: 100px; checked: true; label: "Sync"; }
+    LedButton { x: 170px; y: 122px; width: 100px; on: true; label: "Drive"; }
+    PillToggle { x: 276px; y: 90px; width: 54px; active: true; label: "Solo"; }
+    VBar { x: 336px; y: 4px; width: 32px; height: 90px; value: root.values[2]; label: "Mix"; }
+    XYPad { x: 374px; y: 4px; width: 80px; height: 80px; x-value: root.values[0]; y-value: root.values[1]; }
+    StepBar { x: 460px; y: 4px; width: 100px; height: 60px; values: [0.2, 0.5, 0.8, 0.4]; }
+    LevelMeter { x: 566px; y: 4px; height: 80px; peak: 0.7; rms: 0.5; }
+    GrMeter { x: 588px; y: 4px; height: 80px; reduction: 0.3; }
+    WaveView { x: 460px; y: 70px; width: 140px; height: 50px; peaks: [0.2, 0.6, 0.9, 0.5, 0.3]; }
+    StepDial { x: 374px; y: 90px; width: 70px; height: 76px; labels: ["16'", "8'", "4'"]; value: 1; }
+    ModSlot { x: 170px; y: 158px; width: 220px; source: "LFO 1"; target: "Cutoff"; depth: 0.65; }
+    KeyStrip { x: 400px; y: 130px; width: 200px; height: 36px; low-key: 48; high-key: 72; root-key: 60; }
+}
+"#;
+    std::fs::write(dir.join("widgets/controls_demo.slint"), src).unwrap();
+    let file = layout(&dir, &[("controls_demo.slint", "ControlsDemo")]);
+    let (passed, lines) = widgets::check_layout(&file);
+    assert!(passed, "controls-1.slint widget must pass check_layout: {lines:#?}");
+    assert!(lines.iter().any(|l| l.starts_with("ok: ")), "expected ok line: {lines:#?}");
+    assert!(!lines.iter().any(|l| l.contains("fixed color")), "must have no fixed-color warnings: {lines:#?}");
+    std::fs::remove_dir_all(dir).unwrap();
+}

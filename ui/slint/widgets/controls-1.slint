@@ -1,0 +1,2144 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// `@oscairn/controls-1.slint`: reusable host-provided UI primitives for plugin widgets (RFC 0051, #983).
+// Served from memory by the host's file loader (`ui/src/widgets.rs`). All components use `Theme` tokens
+// exclusively, rely only on allow-listed Slint elements/calls, and guard pointer gestures with stationary
+// `TouchArea`s, left-button checks, and `self.pressed` checks.
+
+import { Theme } from "@oscairn/widget-1.slint";
+
+// ---------------------------------------------------------------------------
+// 1. Stationary Gesture Helpers: Drag & DragXY
+// ---------------------------------------------------------------------------
+
+// 1D stationary gesture helper (horizontal or vertical, relative or absolute).
+// Captures `start-val` and `pressed-x`/`pressed-y` on left-button press so there is zero feedback oscillation.
+export component Drag inherits Rectangle {
+    in property <float> value: 0;
+    in property <bool> vertical: false;
+    in property <bool> absolute: false;
+    in property <length> span: 150px;
+    in property <bool> enabled: true;
+    out property <bool> dragging: false;
+
+    callback drag-start();
+    callback drag-move(float);
+    callback drag-end();
+
+    property <float> start-val: 0;
+
+    background: transparent;
+
+    TouchArea {
+        width: 100%;
+        height: 100%;
+        pointer-event(e) => {
+            if (root.enabled && e.kind == PointerEventKind.down && e.button == PointerEventButton.left) {
+                root.dragging = true;
+                root.start-val = root.value;
+                root.drag-start();
+                if (root.absolute) {
+                    root.drag-move(root.vertical
+                        ? max(0, min(1, 1 - self.mouse-y / max(1px, self.height)))
+                        : max(0, min(1, self.mouse-x / max(1px, self.width))));
+                }
+            } else if ((e.kind == PointerEventKind.up && e.button == PointerEventButton.left) || e.kind == PointerEventKind.cancel) {
+                if (root.dragging) {
+                    root.dragging = false;
+                    root.drag-end();
+                }
+            }
+        }
+        moved => {
+            if (!root.enabled || !self.pressed || !root.dragging) { return; }
+            if (root.absolute) {
+                root.drag-move(root.vertical
+                    ? max(0, min(1, 1 - self.mouse-y / max(1px, self.height)))
+                    : max(0, min(1, self.mouse-x / max(1px, self.width))));
+            } else {
+                root.drag-move(max(0, min(1, root.start-val + (root.vertical
+                    ? (self.pressed-y - self.mouse-y)
+                    : (self.mouse-x - self.pressed-x)) / max(1px, root.span))));
+            }
+        }
+    }
+}
+
+// 2D stationary gesture helper for XY pads, plots, and morph surfaces.
+// By default `invert-y: true` maps bottom -> 0 and top -> 1 (standard audio plot convention).
+export component DragXY inherits Rectangle {
+    in property <float> x-value: 0.5;
+    in property <float> y-value: 0.5;
+    in property <bool> absolute: true;
+    in property <bool> invert-y: true;
+    in property <length> span-x: 150px;
+    in property <length> span-y: 150px;
+    in property <bool> enabled: true;
+    out property <bool> dragging: false;
+
+    callback drag-start();
+    callback drag-move(float, float);
+    callback drag-end();
+
+    property <float> start-x: 0.5;
+    property <float> start-y: 0.5;
+
+    background: transparent;
+
+    TouchArea {
+        width: 100%;
+        height: 100%;
+        pointer-event(e) => {
+            if (root.enabled && e.kind == PointerEventKind.down && e.button == PointerEventButton.left) {
+                root.dragging = true;
+                root.start-x = root.x-value;
+                root.start-y = root.y-value;
+                root.drag-start();
+                if (root.absolute) {
+                    root.drag-move(
+                        max(0, min(1, self.mouse-x / max(1px, self.width))),
+                        max(0, min(1, root.invert-y ? 1 - self.mouse-y / max(1px, self.height) : self.mouse-y / max(1px, self.height)))
+                    );
+                }
+            } else if ((e.kind == PointerEventKind.up && e.button == PointerEventButton.left) || e.kind == PointerEventKind.cancel) {
+                if (root.dragging) {
+                    root.dragging = false;
+                    root.drag-end();
+                }
+            }
+        }
+        moved => {
+            if (!root.enabled || !self.pressed || !root.dragging) { return; }
+            if (root.absolute) {
+                root.drag-move(
+                    max(0, min(1, self.mouse-x / max(1px, self.width))),
+                    max(0, min(1, root.invert-y ? 1 - self.mouse-y / max(1px, self.height) : self.mouse-y / max(1px, self.height)))
+                );
+            } else {
+                root.drag-move(
+                    max(0, min(1, root.start-x + (self.mouse-x - self.pressed-x) / max(1px, root.span-x))),
+                    max(0, min(1, root.start-y + (root.invert-y ? (self.pressed-y - self.mouse-y) : (self.mouse-y - self.pressed-y)) / max(1px, root.span-y)))
+                );
+            }
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 2. Flexible Graph / Plot Primitive: CurvePlot
+// ---------------------------------------------------------------------------
+
+// A normalized curve point: x in [0..1] (left -> right), y in [0..1] (bottom -> top).
+export struct PlotPoint {
+    x: float,
+    y: float,
+}
+
+// A draggable handle on a CurvePlot.
+export struct PlotHandle {
+    x: float,
+    y: float,
+    label: string,
+    active: bool,
+    focused: bool,
+}
+
+// General-purpose interactive curve canvas for ADSR envelopes, multi-stage FM envelopes,
+// Filter/EQ frequency response curves, compressor/waveshaper transfer curves, and LFO shapes.
+export component CurvePlot inherits Rectangle {
+    in property <[PlotPoint]> points;
+    in property <[PlotHandle]> handles;
+    in property <bool> show-grid: true;
+    in property <int> grid-cols: 4;
+    in property <int> grid-rows: 4;
+    in property <bool> fill-curve: true;
+    in property <float> fill-baseline: 0.0; // 0.0 = bottom (envelopes), 0.5 = center (EQ/bipolar)
+    in property <color> curve-color: Theme.accent;
+    in property <string> title: "";
+    in property <string> readout: "";
+    in property <length> pad: Theme.pad;
+    in property <length> handle-hit-radius: 32px;
+
+    callback drag-start(int);
+    callback drag-move(int, float, float);
+    callback drag-end(int);
+
+    property <length> top-pad: (root.title != "" || root.readout != "") ? 24px : self.pad;
+    property <length> plot-w: max(1px, self.width - 2 * self.pad);
+    property <length> plot-h: max(1px, self.height - self.top-pad - self.pad);
+    property <float> pw: self.plot-w / 1px;
+    property <float> ph: self.plot-h / 1px;
+    property <float> pp: self.pad / 1px;
+    property <float> tp: self.top-pad / 1px;
+    property <int> dragging: -1;
+    property <float> drag-start-x: 0;
+    property <float> drag-start-y: 0;
+
+    pure function px(v: float) -> float {
+        return root.pp + max(0, min(1, v)) * root.pw;
+    }
+
+    pure function py(v: float) -> float {
+        return root.tp + (1 - max(0, min(1, v))) * root.ph;
+    }
+
+    pure function ptx(i: int) -> float {
+        return root.points.length == 0 ? root.pp
+            : root.px(root.points[min(i, root.points.length - 1)].x);
+    }
+
+    pure function pty(i: int) -> float {
+        return root.points.length == 0 ? root.py(root.fill-baseline)
+            : root.py(root.points[min(i, root.points.length - 1)].y);
+    }
+
+    pure function dist2(i: int, mx: float, my: float) -> float {
+        return i < root.handles.length
+            ? ((mx - root.px(root.handles[i].x)) * (mx - root.px(root.handles[i].x))
+               + (my - root.py(root.handles[i].y)) * (my - root.py(root.handles[i].y)))
+            : 1000000000.0;
+    }
+
+    pure function better(a: int, b: int, mx: float, my: float) -> int {
+        return b < root.handles.length && root.dist2(b, mx, my) < root.dist2(a, mx, my) ? b : a;
+    }
+
+    pure function nearest-handle(mx: float, my: float) -> int {
+        return root.handles.length == 0 ? -1 :
+            root.better(
+                root.better(
+                    root.better(
+                        root.better(0, 1, mx, my),
+                        root.better(2, 3, mx, my), mx, my),
+                    root.better(
+                        root.better(4, 5, mx, my),
+                        root.better(6, 7, mx, my), mx, my), mx, my),
+                root.better(
+                    root.better(
+                        root.better(8, 9, mx, my),
+                        root.better(10, 11, mx, my), mx, my),
+                    root.better(
+                        root.better(12, 13, mx, my),
+                        root.better(14, 15, mx, my), mx, my), mx, my),
+                mx, my);
+    }
+
+    background: Theme.surface;
+    border-radius: Theme.radius;
+    border-width: Theme.hair;
+    border-color: Theme.border;
+    clip: true;
+
+    // Optional background gridlines.
+    if root.show-grid: Rectangle {
+        x: root.pad;
+        y: root.top-pad;
+        width: root.plot-w;
+        height: root.plot-h;
+        background: transparent;
+        for c in 8: Rectangle {
+            visible: c < root.grid-cols - 1;
+            x: (c + 1) * parent.width / max(1, root.grid-cols);
+            y: 0px;
+            width: Theme.hair;
+            height: parent.height;
+            background: Theme.border.with-alpha(0.3);
+        }
+        for r in 8: Rectangle {
+            visible: r < root.grid-rows - 1;
+            x: 0px;
+            y: (r + 1) * parent.height / max(1, root.grid-rows);
+            width: parent.width;
+            height: Theme.hair;
+            background: Theme.border.with-alpha(0.3);
+        }
+        if root.fill-baseline > 0.01 && root.fill-baseline < 0.99: Rectangle {
+            x: 0px;
+            y: (1 - root.fill-baseline) * parent.height;
+            width: parent.width;
+            height: Theme.hair;
+            background: Theme.muted.with-alpha(0.45);
+        }
+    }
+
+    // Fill under curve (aligned 1:1 with stroke via pixel viewbox + fit: preserve, zero string allocation).
+    if root.fill-curve && root.points.length >= 2: Path {
+        width: 100%;
+        height: 100%;
+        fit: preserve;
+        viewbox-width: max(1, root.width / 1px);
+        viewbox-height: max(1, root.height / 1px);
+        fill: root.curve-color.with-alpha(0.18);
+        stroke: transparent;
+        MoveTo { x: root.ptx(0); y: root.pty(0); }
+        LineTo { x: root.ptx(1); y: root.pty(1); }
+        LineTo { x: root.ptx(2); y: root.pty(2); }
+        LineTo { x: root.ptx(3); y: root.pty(3); }
+        LineTo { x: root.ptx(4); y: root.pty(4); }
+        LineTo { x: root.ptx(5); y: root.pty(5); }
+        LineTo { x: root.ptx(6); y: root.pty(6); }
+        LineTo { x: root.ptx(7); y: root.pty(7); }
+        LineTo { x: root.ptx(8); y: root.pty(8); }
+        LineTo { x: root.ptx(9); y: root.pty(9); }
+        LineTo { x: root.ptx(10); y: root.pty(10); }
+        LineTo { x: root.ptx(11); y: root.pty(11); }
+        LineTo { x: root.ptx(12); y: root.pty(12); }
+        LineTo { x: root.ptx(13); y: root.pty(13); }
+        LineTo { x: root.ptx(14); y: root.pty(14); }
+        LineTo { x: root.ptx(15); y: root.pty(15); }
+        LineTo { x: root.ptx(16); y: root.pty(16); }
+        LineTo { x: root.ptx(17); y: root.pty(17); }
+        LineTo { x: root.ptx(18); y: root.pty(18); }
+        LineTo { x: root.ptx(19); y: root.pty(19); }
+        LineTo { x: root.ptx(20); y: root.pty(20); }
+        LineTo { x: root.ptx(21); y: root.pty(21); }
+        LineTo { x: root.ptx(22); y: root.pty(22); }
+        LineTo { x: root.ptx(23); y: root.pty(23); }
+        LineTo { x: root.ptx(23); y: root.py(root.fill-baseline); }
+        LineTo { x: root.ptx(0); y: root.py(root.fill-baseline); }
+        Close {}
+    }
+
+    // Curve stroke.
+    if root.points.length >= 2: Path {
+        width: 100%;
+        height: 100%;
+        fit: preserve;
+        viewbox-width: max(1, root.width / 1px);
+        viewbox-height: max(1, root.height / 1px);
+        stroke: root.curve-color;
+        stroke-width: Theme.stroke;
+        stroke-line-join: round;
+        stroke-line-cap: round;
+        fill: transparent;
+        MoveTo { x: root.ptx(0); y: root.pty(0); }
+        LineTo { x: root.ptx(1); y: root.pty(1); }
+        LineTo { x: root.ptx(2); y: root.pty(2); }
+        LineTo { x: root.ptx(3); y: root.pty(3); }
+        LineTo { x: root.ptx(4); y: root.pty(4); }
+        LineTo { x: root.ptx(5); y: root.pty(5); }
+        LineTo { x: root.ptx(6); y: root.pty(6); }
+        LineTo { x: root.ptx(7); y: root.pty(7); }
+        LineTo { x: root.ptx(8); y: root.pty(8); }
+        LineTo { x: root.ptx(9); y: root.pty(9); }
+        LineTo { x: root.ptx(10); y: root.pty(10); }
+        LineTo { x: root.ptx(11); y: root.pty(11); }
+        LineTo { x: root.ptx(12); y: root.pty(12); }
+        LineTo { x: root.ptx(13); y: root.pty(13); }
+        LineTo { x: root.ptx(14); y: root.pty(14); }
+        LineTo { x: root.ptx(15); y: root.pty(15); }
+        LineTo { x: root.ptx(16); y: root.pty(16); }
+        LineTo { x: root.ptx(17); y: root.pty(17); }
+        LineTo { x: root.ptx(18); y: root.pty(18); }
+        LineTo { x: root.ptx(19); y: root.pty(19); }
+        LineTo { x: root.ptx(20); y: root.pty(20); }
+        LineTo { x: root.ptx(21); y: root.pty(21); }
+        LineTo { x: root.ptx(22); y: root.pty(22); }
+        LineTo { x: root.ptx(23); y: root.pty(23); }
+    }
+
+    // Draggable handles.
+    for h[i] in root.handles: Rectangle {
+        property <bool> lit: h.focused || i == root.dragging;
+        property <length> d: self.lit ? 14px : 11px;
+        x: root.pad + max(0, min(1, h.x)) * root.plot-w - self.d / 2;
+        y: root.top-pad + (1 - max(0, min(1, h.y))) * root.plot-h - self.d / 2;
+        width: self.d;
+        height: self.d;
+        border-radius: self.d / 2;
+        background: self.lit ? root.curve-color : h.active ? Theme.surface : Theme.raised;
+        border-width: 2px;
+        border-color: self.lit ? Theme.ink : h.active ? root.curve-color : Theme.muted;
+    }
+
+    // Title & live readout overlay.
+    if root.title != "": Text {
+        x: root.pad;
+        y: 4px;
+        text: root.title;
+        color: Theme.muted;
+        font-size: Theme.small * 0.85;
+        font-weight: 700;
+    }
+    if root.readout != "": Text {
+        x: root.pad;
+        y: 4px;
+        width: root.width - 2 * root.pad;
+        horizontal-alignment: right;
+        text: root.readout;
+        color: Theme.ink;
+        font-size: Theme.small * 0.85;
+        font-weight: 700;
+    }
+
+    // Stationary plot-level TouchArea.
+    TouchArea {
+        width: 100%;
+        height: 100%;
+        pointer-event(e) => {
+            if (e.kind == PointerEventKind.down && e.button == PointerEventButton.left) {
+                let idx = root.nearest-handle(self.mouse-x / 1px, self.mouse-y / 1px);
+                let limit = (root.handle-hit-radius / 1px) * (root.handle-hit-radius / 1px);
+                if (idx >= 0 && root.dist2(idx, self.mouse-x / 1px, self.mouse-y / 1px) <= limit) {
+                    root.dragging = idx;
+                    root.drag-start-x = root.handles[idx].x;
+                    root.drag-start-y = root.handles[idx].y;
+                    root.drag-start(idx);
+                }
+            } else if ((e.kind == PointerEventKind.up && e.button == PointerEventButton.left) || e.kind == PointerEventKind.cancel) {
+                if (root.dragging >= 0) {
+                    let idx = root.dragging;
+                    root.dragging = -1;
+                    root.drag-end(idx);
+                }
+            }
+        }
+        moved => {
+            if (!self.pressed || root.dragging < 0) { return; }
+            let nx = max(0, min(1, root.drag-start-x + (self.mouse-x - self.pressed-x) / root.plot-w));
+            let ny = max(0, min(1, root.drag-start-y - (self.mouse-y - self.pressed-y) / root.plot-h));
+            root.drag-move(root.dragging, nx, ny);
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 3. 2D Key x Velocity Zone Editor: ZoneMap
+// ---------------------------------------------------------------------------
+
+export struct ZoneBox {
+    low-key: int,
+    high-key: int,
+    low-vel: int,
+    high-vel: int,
+    label: string,
+    selected: bool,
+    color-index: int,
+}
+
+// 2D Key (0..127) x Velocity (0..127) zone map over an octave grid (C0..C8).
+// Edge indices: 0 = low-key (left), 1 = high-key (right), 2 = high-vel (top), 3 = low-vel (bottom).
+export component ZoneMap inherits Rectangle {
+    in property <[ZoneBox]> zones;
+    in property <int> min-key: 12; // C0
+    in property <int> max-key: 108; // C8
+    in property <bool> show-octaves: true;
+
+    callback select-zone(int);
+    callback edge-drag-start(int, int);
+    callback edge-drag-move(int, int, int);
+    callback edge-drag-end(int, int);
+
+    property <length> footer-h: root.show-octaves ? 18px : 0px;
+    property <length> map-x: 6px;
+    property <length> map-y: 6px;
+    property <length> map-w: max(1px, self.width - 12px);
+    property <length> map-h: max(1px, self.height - 10px - self.footer-h);
+    property <float> key-span: max(1, root.max-key - root.min-key);
+    property <int> drag-zone: -1;
+    property <int> drag-edge: -1;
+
+    pure function key-x(k: int) -> length {
+        return root.map-x + max(0, min(1, (k - root.min-key) / root.key-span)) * root.map-w;
+    }
+    pure function vel-y(v: int) -> length {
+        return root.map-y + (1 - max(0, min(1, v / 127.0))) * root.map-h;
+    }
+    pure function x-to-key(x: length) -> int {
+        return max(0, min(127, round(root.min-key + ((x - root.map-x) / root.map-w) * root.key-span)));
+    }
+    pure function y-to-vel(y: length) -> int {
+        return max(0, min(127, round((1 - (y - root.map-y) / root.map-h) * 127.0)));
+    }
+
+    // Returns zone index if (mx, my) hits zone `i` (including 8px edge margin), else -1.
+    pure function hit-zone(i: int, mx: length, my: length) -> bool {
+        return i < root.zones.length
+            && mx >= root.key-x(root.zones[i].low-key) - 8px
+            && mx <= root.key-x(root.zones[i].high-key) + 8px
+            && my >= root.vel-y(root.zones[i].high-vel) - 8px
+            && my <= root.vel-y(root.zones[i].low-vel) + 8px;
+    }
+
+    pure function pick-zone(mx: length, my: length) -> int {
+        return root.hit-zone(0, mx, my) && root.zones[0].selected ? 0
+            : root.hit-zone(1, mx, my) && root.zones[1].selected ? 1
+            : root.hit-zone(2, mx, my) && root.zones[2].selected ? 2
+            : root.hit-zone(3, mx, my) && root.zones[3].selected ? 3
+            : root.hit-zone(4, mx, my) && root.zones[4].selected ? 4
+            : root.hit-zone(5, mx, my) && root.zones[5].selected ? 5
+            : root.hit-zone(6, mx, my) && root.zones[6].selected ? 6
+            : root.hit-zone(7, mx, my) && root.zones[7].selected ? 7
+            : root.hit-zone(0, mx, my) ? 0
+            : root.hit-zone(1, mx, my) ? 1
+            : root.hit-zone(2, mx, my) ? 2
+            : root.hit-zone(3, mx, my) ? 3
+            : root.hit-zone(4, mx, my) ? 4
+            : root.hit-zone(5, mx, my) ? 5
+            : root.hit-zone(6, mx, my) ? 6
+            : root.hit-zone(7, mx, my) ? 7
+            : -1;
+    }
+
+    pure function pick-edge(z: ZoneBox, mx: length, my: length) -> int {
+        return abs(mx - root.key-x(z.low-key)) <= 8px ? 0
+            : abs(mx - root.key-x(z.high-key)) <= 8px ? 1
+            : abs(my - root.vel-y(z.high-vel)) <= 8px ? 2
+            : abs(my - root.vel-y(z.low-vel)) <= 8px ? 3
+            : -1;
+    }
+
+    background: Theme.surface;
+    border-radius: Theme.radius;
+    border-width: Theme.hair;
+    border-color: Theme.border;
+    clip: true;
+
+    // Velocity horizontal gridlines (32, 64, 96).
+    for v in [32, 64, 96]: Rectangle {
+        x: root.map-x;
+        y: root.vel-y(v);
+        width: root.map-w;
+        height: Theme.hair;
+        background: Theme.border.with-alpha(0.35);
+    }
+
+    // Octave vertical gridlines (C0..C8).
+    for oct in [0, 1, 2, 3, 4, 5, 6, 7, 8]: Rectangle {
+        property <int> midi: 12 + oct * 12;
+        visible: self.midi >= root.min-key && self.midi <= root.max-key;
+        x: root.key-x(self.midi);
+        y: root.map-y;
+        width: Theme.hair;
+        height: root.map-h;
+        background: Theme.border.with-alpha(0.45);
+    }
+
+    // Octave footer labels.
+    if root.show-octaves: Rectangle {
+        x: 0px;
+        y: root.height - root.footer-h;
+        width: root.width;
+        height: root.footer-h;
+        background: Theme.background.with-alpha(0.5);
+        for oct in [0, 1, 2, 3, 4, 5, 6, 7, 8]: Text {
+            property <int> midi: 12 + oct * 12;
+            visible: self.midi >= root.min-key && self.midi < root.max-key;
+            x: root.key-x(self.midi) + 2px;
+            y: 0px;
+            height: parent.height;
+            text: "C" + oct;
+            color: Theme.muted;
+            font-size: Theme.small * 0.78;
+            vertical-alignment: center;
+        }
+    }
+
+    // Zone boxes.
+    for z[i] in root.zones: Rectangle {
+        property <color> tone: Theme.operators[mod(max(0, z.color-index), max(1, Theme.operators.length))];
+        property <length> zx1: root.key-x(z.low-key);
+        property <length> zx2: root.key-x(z.high-key);
+        property <length> zy1: root.vel-y(z.high-vel);
+        property <length> zy2: root.vel-y(z.low-vel);
+        x: self.zx1;
+        y: self.zy1;
+        width: max(8px, self.zx2 - self.zx1);
+        height: max(8px, self.zy2 - self.zy1);
+        border-radius: 3px;
+        background: z.selected ? self.tone.with-alpha(0.32) : self.tone.with-alpha(0.18);
+        border-width: z.selected ? 2px : Theme.hair;
+        border-color: z.selected ? self.tone : self.tone.with-alpha(0.65);
+        Text {
+            x: 4px;
+            y: 2px;
+            width: max(0px, parent.width - 8px);
+            height: parent.height - 4px;
+            text: z.label;
+            color: Theme.ink;
+            font-size: Theme.small * 0.82;
+            font-weight: z.selected ? 700 : 400;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+    }
+
+    // Stationary TouchArea for zone selection and 4-edge dragging.
+    TouchArea {
+        width: 100%;
+        height: 100%;
+        pointer-event(e) => {
+            if (e.kind == PointerEventKind.down && e.button == PointerEventButton.left) {
+                let idx = root.pick-zone(self.mouse-x, self.mouse-y);
+                if (idx >= 0) {
+                    root.select-zone(idx);
+                    let edge = root.pick-edge(root.zones[idx], self.mouse-x, self.mouse-y);
+                    if (edge >= 0) {
+                        root.drag-zone = idx;
+                        root.drag-edge = edge;
+                        root.edge-drag-start(idx, edge);
+                    }
+                }
+            } else if ((e.kind == PointerEventKind.up && e.button == PointerEventButton.left) || e.kind == PointerEventKind.cancel) {
+                if (root.drag-zone >= 0) {
+                    let z = root.drag-zone;
+                    let edge = root.drag-edge;
+                    root.drag-zone = -1;
+                    root.drag-edge = -1;
+                    root.edge-drag-end(z, edge);
+                }
+            }
+        }
+        moved => {
+            if (!self.pressed || root.drag-zone < 0) { return; }
+            let val = root.drag-edge <= 1 ? root.x-to-key(self.mouse-x) : root.y-to-vel(self.mouse-y);
+            root.edge-drag-move(root.drag-zone, root.drag-edge, val);
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 4. Tactile Switches & Buttons: ToggleSwitch, LedButton, PillToggle
+// ---------------------------------------------------------------------------
+
+// Tactile sliding pill toggle switch for custom plugin overviews.
+export component ToggleSwitch inherits Rectangle {
+    in property <bool> checked: false;
+    in property <string> label: "";
+    in property <bool> enabled: true;
+
+    callback toggled(bool);
+
+    property <length> pill-h: min(24px, self.height);
+    property <length> pill-w: 44px;
+
+    height: 28px;
+    background: transparent;
+
+    Rectangle {
+        x: 0px;
+        y: (parent.height - root.pill-h) / 2;
+        width: root.pill-w;
+        height: root.pill-h;
+        border-radius: self.height / 2;
+        background: root.checked ? Theme.accent : Theme.raised;
+        border-width: Theme.hair;
+        border-color: root.checked ? Theme.accent : Theme.border;
+        Rectangle {
+            x: root.checked ? parent.width - parent.height + 3px : 3px;
+            y: 3px;
+            width: parent.height - 6px;
+            height: parent.height - 6px;
+            border-radius: self.width / 2;
+            background: root.checked ? Theme.on-accent : Theme.ink;
+        }
+    }
+    if root.label != "": Text {
+        x: root.pill-w + Theme.gap * 2;
+        width: max(0px, parent.width - self.x);
+        height: parent.height;
+        text: root.label;
+        color: root.checked ? Theme.ink : Theme.muted;
+        font-size: Theme.small;
+        font-weight: 700;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+    TouchArea {
+        width: 100%;
+        height: 100%;
+        pointer-event(e) => {
+            if (root.enabled && e.kind == PointerEventKind.down && e.button == PointerEventButton.left) {
+                root.toggled(!root.checked);
+            }
+        }
+    }
+}
+
+// LED-lit hardware push-button.
+export component LedButton inherits Rectangle {
+    in property <bool> on: false;
+    in property <string> label: "";
+    in property <color> led-color: Theme.accent;
+    in property <bool> enabled: true;
+
+    callback clicked();
+
+    height: 32px;
+    border-radius: Theme.radius;
+    background: root.on ? Theme.raised.brighter(0.12) : Theme.raised;
+    border-width: Theme.hair;
+    border-color: root.on ? root.led-color : Theme.border;
+
+    if root.on: Rectangle {
+        x: 7px;
+        y: (parent.height - 12px) / 2;
+        width: 12px;
+        height: 12px;
+        border-radius: 6px;
+        background: root.led-color.with-alpha(0.32);
+    }
+    Rectangle {
+        x: 9px;
+        y: (parent.height - 8px) / 2;
+        width: 8px;
+        height: 8px;
+        border-radius: 4px;
+        background: root.on ? root.led-color : Theme.background;
+        border-width: Theme.hair;
+        border-color: root.on ? root.led-color : Theme.border;
+    }
+    Text {
+        x: 22px;
+        width: max(0px, parent.width - 28px);
+        height: parent.height;
+        text: root.label;
+        color: root.on ? Theme.ink : Theme.muted;
+        font-size: Theme.small;
+        font-weight: 700;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+    TouchArea {
+        width: 100%;
+        height: 100%;
+        pointer-event(e) => {
+            if (root.enabled && e.kind == PointerEventKind.down && e.button == PointerEventButton.left) {
+                root.clicked();
+            }
+        }
+    }
+}
+
+// Compact inline pill toggle button (for bypass, mute, solo, mode flags).
+export component PillToggle inherits Rectangle {
+    in property <bool> active: false;
+    in property <string> label: "";
+    in property <color> active-color: Theme.accent;
+    in property <bool> enabled: true;
+
+    callback clicked();
+
+    height: 26px;
+    border-radius: self.height / 2;
+    background: root.active ? root.active-color : transparent;
+    border-width: Theme.hair;
+    border-color: root.active ? root.active-color : Theme.border;
+
+    Text {
+        x: Theme.gap * 2;
+        width: max(0px, parent.width - Theme.gap * 4);
+        height: parent.height;
+        text: root.label;
+        color: root.active ? Theme.on-accent : Theme.muted;
+        font-size: Theme.small * 0.92;
+        font-weight: 700;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+    TouchArea {
+        width: 100%;
+        height: 100%;
+        pointer-event(e) => {
+            if (root.enabled && e.kind == PointerEventKind.down && e.button == PointerEventButton.left) {
+                root.clicked();
+            }
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 5. Bar Sliders: HBar, BiBar, VBar
+// ---------------------------------------------------------------------------
+
+// Horizontal filled bar slider built on Drag.
+export component HBar inherits Rectangle {
+    in property <float> value: 0;
+    in property <string> label: "";
+    in property <string> value-text: "";
+    in property <color> fill-color: Theme.accent;
+    in property <bool> focused: false;
+
+    callback drag-start();
+    callback drag-move(float);
+    callback drag-end();
+
+    height: 28px;
+    border-radius: Theme.radius;
+    background: Theme.raised;
+    border-width: root.focused ? 2px : Theme.hair;
+    border-color: root.focused ? Theme.focus : Theme.border;
+    clip: true;
+
+    Rectangle {
+        x: 0px;
+        y: 0px;
+        width: parent.width * max(0, min(1, root.value));
+        height: parent.height;
+        background: root.fill-color.with-alpha(0.32);
+    }
+    Rectangle {
+        x: max(0px, parent.width * max(0, min(1, root.value)) - 2px);
+        y: 2px;
+        width: 3px;
+        height: parent.height - 4px;
+        border-radius: 1.5px;
+        background: root.fill-color;
+    }
+    if root.label != "": Text {
+        x: Theme.gap * 2;
+        width: max(0px, parent.width * 0.6);
+        height: parent.height;
+        text: root.label;
+        color: Theme.ink;
+        font-size: Theme.small * 0.9;
+        font-weight: 700;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+    if root.value-text != "": Text {
+        x: parent.width * 0.5;
+        width: max(0px, parent.width * 0.5 - Theme.gap * 2);
+        height: parent.height;
+        text: root.value-text;
+        color: Theme.muted;
+        font-size: Theme.small * 0.88;
+        horizontal-alignment: right;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+    Drag {
+        width: 100%;
+        height: 100%;
+        value: root.value;
+        absolute: true;
+        drag-start => { root.drag-start(); }
+        drag-move(v) => { root.drag-move(v); }
+        drag-end => { root.drag-end(); }
+    }
+}
+
+// Center-zero bipolar bar slider (value 0..1, center = 0.5).
+export component BiBar inherits Rectangle {
+    in property <float> value: 0.5;
+    in property <string> label: "";
+    in property <string> value-text: "";
+    in property <color> fill-color: Theme.accent;
+    in property <bool> focused: false;
+
+    callback drag-start();
+    callback drag-move(float);
+    callback drag-end();
+
+    property <float> clamped: max(0, min(1, root.value));
+    property <float> lo: min(0.5, self.clamped);
+    property <float> hi: max(0.5, self.clamped);
+
+    height: 28px;
+    border-radius: Theme.radius;
+    background: Theme.raised;
+    border-width: root.focused ? 2px : Theme.hair;
+    border-color: root.focused ? Theme.focus : Theme.border;
+    clip: true;
+
+    Rectangle {
+        x: parent.width * root.lo;
+        y: 0px;
+        width: parent.width * (root.hi - root.lo);
+        height: parent.height;
+        background: root.fill-color.with-alpha(0.36);
+    }
+    // Center zero hairline
+    Rectangle {
+        x: parent.width / 2 - Theme.hair / 2;
+        y: 2px;
+        width: Theme.hair;
+        height: parent.height - 4px;
+        background: Theme.muted.with-alpha(0.65);
+    }
+    Rectangle {
+        x: max(0px, min(parent.width - 3px, parent.width * root.clamped - 1.5px));
+        y: 2px;
+        width: 3px;
+        height: parent.height - 4px;
+        border-radius: 1.5px;
+        background: root.fill-color;
+    }
+    if root.label != "": Text {
+        x: Theme.gap * 2;
+        width: max(0px, parent.width * 0.55);
+        height: parent.height;
+        text: root.label;
+        color: Theme.ink;
+        font-size: Theme.small * 0.9;
+        font-weight: 700;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+    if root.value-text != "": Text {
+        x: parent.width * 0.5;
+        width: max(0px, parent.width * 0.5 - Theme.gap * 2);
+        height: parent.height;
+        text: root.value-text;
+        color: Theme.muted;
+        font-size: Theme.small * 0.88;
+        horizontal-alignment: right;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+    Drag {
+        width: 100%;
+        height: 100%;
+        value: root.value;
+        absolute: true;
+        drag-start => { root.drag-start(); }
+        drag-move(v) => { root.drag-move(v); }
+        drag-end => { root.drag-end(); }
+    }
+}
+
+// Vertical bar fader built on Drag.
+export component VBar inherits Rectangle {
+    in property <float> value: 0;
+    in property <string> label: "";
+    in property <string> value-text: "";
+    in property <color> fill-color: Theme.accent;
+    in property <bool> focused: false;
+
+    callback drag-start();
+    callback drag-move(float);
+    callback drag-end();
+
+    property <length> head-h: root.label != "" ? 18px : 0px;
+    property <length> foot-h: root.value-text != "" ? 18px : 0px;
+
+    width: 44px;
+    height: 120px;
+    background: transparent;
+
+    if root.label != "": Text {
+        x: 0px;
+        y: 0px;
+        width: parent.width;
+        height: root.head-h;
+        text: root.label;
+        color: Theme.muted;
+        font-size: Theme.small * 0.82;
+        font-weight: 700;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+    Rectangle {
+        x: (parent.width - min(22px, parent.width - 4px)) / 2;
+        y: root.head-h;
+        width: min(22px, parent.width - 4px);
+        height: max(12px, parent.height - root.head-h - root.foot-h);
+        border-radius: Theme.radius;
+        background: Theme.raised;
+        border-width: root.focused ? 2px : Theme.hair;
+        border-color: root.focused ? Theme.focus : Theme.border;
+        clip: true;
+
+        Rectangle {
+            x: 0px;
+            y: parent.height * (1 - max(0, min(1, root.value)));
+            width: parent.width;
+            height: parent.height * max(0, min(1, root.value));
+            background: root.fill-color.with-alpha(0.36);
+        }
+        Rectangle {
+            x: 2px;
+            y: max(0px, min(parent.height - 3px, parent.height * (1 - max(0, min(1, root.value))) - 1.5px));
+            width: parent.width - 4px;
+            height: 3px;
+            border-radius: 1.5px;
+            background: root.fill-color;
+        }
+        Drag {
+            width: 100%;
+            height: 100%;
+            value: root.value;
+            vertical: true;
+            absolute: true;
+            drag-start => { root.drag-start(); }
+            drag-move(v) => { root.drag-move(v); }
+            drag-end => { root.drag-end(); }
+        }
+    }
+    if root.value-text != "": Text {
+        x: 0px;
+        y: parent.height - root.foot-h;
+        width: parent.width;
+        height: root.foot-h;
+        text: root.value-text;
+        color: Theme.ink;
+        font-size: Theme.small * 0.82;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 6. Signal-Chain Card: StageCard
+// ---------------------------------------------------------------------------
+
+export component StageCard inherits Rectangle {
+    in property <string> title: "";
+    in property <bool> active: true;
+    in property <bool> selected: false;
+    in property <color> accent-color: Theme.accent;
+
+    callback header-clicked();
+
+    border-radius: Theme.radius;
+    background: Theme.surface;
+    border-width: root.selected ? 2px : Theme.hair;
+    border-color: root.selected ? root.accent-color : root.active ? Theme.border : Theme.border.with-alpha(0.45);
+    clip: true;
+
+    VerticalLayout {
+        width: 100%;
+        height: 100%;
+        Rectangle {
+            height: 28px;
+            background: root.active ? Theme.raised : Theme.background.with-alpha(0.5);
+            // Status LED dot
+            Rectangle {
+                x: Theme.pad;
+                y: (parent.height - 8px) / 2;
+                width: 8px;
+                height: 8px;
+                border-radius: 4px;
+                background: root.active ? root.accent-color : Theme.border;
+            }
+            Text {
+                x: Theme.pad + 14px;
+                width: max(0px, parent.width - self.x - Theme.pad);
+                height: parent.height;
+                text: root.title;
+                color: root.active ? Theme.ink : Theme.muted;
+                font-size: Theme.small;
+                font-weight: 700;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+            Rectangle {
+                x: 0px;
+                y: parent.height - Theme.hair;
+                width: parent.width;
+                height: Theme.hair;
+                background: Theme.border.with-alpha(0.5);
+            }
+            TouchArea {
+                width: 100%;
+                height: 100%;
+                pointer-event(e) => {
+                    if (e.kind == PointerEventKind.down && e.button == PointerEventButton.left) {
+                        root.header-clicked();
+                    }
+                }
+            }
+        }
+        Rectangle {
+            vertical-stretch: 1;
+            background: transparent;
+            @children
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 7. Additional Instrument Primitives (#983)
+// ---------------------------------------------------------------------------
+
+// 7.1 XYPad: 2D morph / filter / vector pad built on DragXY.
+export component XYPad inherits Rectangle {
+    in property <float> x-value: 0.5;
+    in property <float> y-value: 0.5;
+    in property <string> x-label: "X";
+    in property <string> y-label: "Y";
+    in property <string> readout: "";
+    in property <color> accent-color: Theme.accent;
+
+    callback drag-start();
+    callback drag-move(float, float);
+    callback drag-end();
+
+    property <length> pad: 8px;
+    property <length> inner-w: max(1px, self.width - 2 * self.pad);
+    property <length> inner-h: max(1px, self.height - 2 * self.pad);
+    property <length> hx: self.pad + max(0, min(1, root.x-value)) * self.inner-w;
+    property <length> hy: self.pad + (1 - max(0, min(1, root.y-value))) * self.inner-h;
+
+    background: Theme.surface;
+    border-radius: Theme.radius;
+    border-width: Theme.hair;
+    border-color: Theme.border;
+    clip: true;
+
+    // Quadrant grid
+    Rectangle { x: root.width / 2; y: root.pad; width: Theme.hair; height: root.inner-h; background: Theme.border.with-alpha(0.4); }
+    Rectangle { x: root.pad; y: root.height / 2; width: root.inner-w; height: Theme.hair; background: Theme.border.with-alpha(0.4); }
+
+    // Crosshair lines through handle
+    Rectangle { x: root.hx; y: root.pad; width: Theme.hair; height: root.inner-h; background: root.accent-color.with-alpha(0.45); }
+    Rectangle { x: root.pad; y: root.hy; width: root.inner-w; height: Theme.hair; background: root.accent-color.with-alpha(0.45); }
+
+    // Handle halo & dot
+    Rectangle {
+        x: root.hx - 12px;
+        y: root.hy - 12px;
+        width: 24px;
+        height: 24px;
+        border-radius: 12px;
+        background: root.accent-color.with-alpha(0.22);
+    }
+    Rectangle {
+        x: root.hx - 6px;
+        y: root.hy - 6px;
+        width: 12px;
+        height: 12px;
+        border-radius: 6px;
+        background: root.accent-color;
+        border-width: 2px;
+        border-color: Theme.ink;
+    }
+
+    // Axis labels & readout
+    Text {
+        x: 6px;
+        y: 4px;
+        text: root.y-label;
+        color: Theme.muted;
+        font-size: Theme.small * 0.78;
+        font-weight: 700;
+    }
+    Text {
+        x: 6px;
+        y: parent.height - 18px;
+        width: parent.width - 12px;
+        horizontal-alignment: right;
+        text: root.x-label;
+        color: Theme.muted;
+        font-size: Theme.small * 0.78;
+        font-weight: 700;
+    }
+    if root.readout != "": Text {
+        x: 6px;
+        y: 4px;
+        width: parent.width - 12px;
+        horizontal-alignment: right;
+        text: root.readout;
+        color: Theme.ink;
+        font-size: Theme.small * 0.8;
+        font-weight: 700;
+    }
+
+    DragXY {
+        x: root.pad;
+        y: root.pad;
+        width: root.inner-w;
+        height: root.inner-h;
+        x-value: root.x-value;
+        y-value: root.y-value;
+        absolute: true;
+        invert-y: true;
+        drag-start => { root.drag-start(); }
+        drag-move(nx, ny) => { root.drag-move(nx, ny); }
+        drag-end => { root.drag-end(); }
+    }
+}
+
+// 7.2 StepBar: paint-across N-bar/step array (arp patterns, motion sequencers, graphic EQ, harmonics).
+export component StepBar inherits Rectangle {
+    in property <[float]> values;
+    in property <int> active-step: -1;
+    in property <bool> bipolar: false;
+    in property <color> bar-color: Theme.accent;
+
+    callback drag-start(int);
+    callback step-changed(int, float);
+    callback drag-end();
+
+    property <bool> painting: false;
+    property <length> pad: 6px;
+    property <length> inner-w: max(1px, self.width - 2 * self.pad);
+    property <length> inner-h: max(1px, self.height - 2 * self.pad);
+
+    background: Theme.surface;
+    border-radius: Theme.radius;
+    border-width: Theme.hair;
+    border-color: Theme.border;
+    clip: true;
+
+    if root.bipolar: Rectangle {
+        x: root.pad;
+        y: root.pad + root.inner-h / 2;
+        width: root.inner-w;
+        height: Theme.hair;
+        background: Theme.muted.with-alpha(0.5);
+    }
+
+    for v[i] in root.values: Rectangle {
+        property <int> count: max(1, root.values.length);
+        property <length> slot-w: root.inner-w / self.count;
+        property <float> clamped: max(0, min(1, v));
+        x: root.pad + i * self.slot-w + 2px;
+        y: root.pad;
+        width: max(3px, self.slot-w - 4px);
+        height: root.inner-h;
+        border-radius: 3px;
+        background: i == root.active-step ? Theme.raised.brighter(0.15) : Theme.raised.with-alpha(0.55);
+        clip: true;
+
+        Rectangle {
+            x: 0px;
+            y: root.bipolar
+                ? parent.height * (1 - max(0.5, parent.clamped))
+                : parent.height * (1 - parent.clamped);
+            width: parent.width;
+            height: root.bipolar
+                ? parent.height * abs(parent.clamped - 0.5)
+                : parent.height * parent.clamped;
+            border-radius: 2px;
+            background: i == root.active-step ? Theme.positive : root.bar-color;
+        }
+    }
+
+    TouchArea {
+        x: root.pad;
+        y: root.pad;
+        width: root.inner-w;
+        height: root.inner-h;
+        pointer-event(e) => {
+            if (e.kind == PointerEventKind.down && e.button == PointerEventButton.left && root.values.length > 0) {
+                root.painting = true;
+                let idx = max(0, min(root.values.length - 1, floor((self.mouse-x / max(1px, self.width)) * root.values.length)));
+                let val = max(0, min(1, 1 - self.mouse-y / max(1px, self.height)));
+                root.drag-start(idx);
+                root.step-changed(idx, val);
+            } else if ((e.kind == PointerEventKind.up && e.button == PointerEventButton.left) || e.kind == PointerEventKind.cancel) {
+                if (root.painting) {
+                    root.painting = false;
+                    root.drag-end();
+                }
+            }
+        }
+        moved => {
+            if (!self.pressed || !root.painting || root.values.length == 0) { return; }
+            let idx = max(0, min(root.values.length - 1, floor((self.mouse-x / max(1px, self.width)) * root.values.length)));
+            let val = max(0, min(1, 1 - self.mouse-y / max(1px, self.height)));
+            root.step-changed(idx, val);
+        }
+    }
+}
+
+// 7.3 LevelMeter: peak + RMS + clip level meter.
+export component LevelMeter inherits Rectangle {
+    in property <float> peak: 0; // 0..1
+    in property <float> rms: 0;  // 0..1
+    in property <bool> clip-latched: false;
+    in property <string> label: "";
+
+    property <length> clip-h: 6px;
+    property <length> foot-h: root.label != "" ? 16px : 0px;
+    property <length> bar-y: self.clip-h + 3px;
+    property <length> bar-h: max(8px, self.height - self.bar-y - self.foot-h);
+    property <float> p: max(0, min(1, root.peak));
+    property <float> r: max(0, min(1, root.rms));
+
+    width: 18px;
+    height: 120px;
+    background: transparent;
+
+    // Clip LED
+    Rectangle {
+        x: 2px;
+        y: 0px;
+        width: parent.width - 4px;
+        height: root.clip-h;
+        border-radius: 2px;
+        background: root.clip-latched || root.p > 0.96 ? Theme.danger : Theme.raised;
+    }
+
+    // Meter body
+    Rectangle {
+        x: 2px;
+        y: root.bar-y;
+        width: parent.width - 4px;
+        height: root.bar-h;
+        border-radius: 3px;
+        background: Theme.background;
+        border-width: Theme.hair;
+        border-color: Theme.border;
+        clip: true;
+
+        // RMS fill (soft)
+        Rectangle {
+            x: 0px;
+            y: parent.height * (1 - root.r);
+            width: parent.width;
+            height: parent.height * root.r;
+            background: Theme.positive.with-alpha(0.35);
+        }
+        // Peak fill (green -> accent -> danger)
+        Rectangle {
+            x: 0px;
+            y: parent.height * (1 - min(root.p, 0.72));
+            width: parent.width;
+            height: parent.height * min(root.p, 0.72);
+            background: Theme.positive;
+        }
+        if root.p > 0.72: Rectangle {
+            x: 0px;
+            y: parent.height * (1 - min(root.p, 0.88));
+            width: parent.width;
+            height: parent.height * (min(root.p, 0.88) - 0.72);
+            background: Theme.accent;
+        }
+        if root.p > 0.88: Rectangle {
+            x: 0px;
+            y: parent.height * (1 - root.p);
+            width: parent.width;
+            height: parent.height * (root.p - 0.88);
+            background: Theme.danger;
+        }
+        // Peak cap line
+        if root.p > 0.01: Rectangle {
+            x: 0px;
+            y: max(0px, parent.height * (1 - root.p) - 1px);
+            width: parent.width;
+            height: 2px;
+            background: Theme.ink;
+        }
+    }
+
+    if root.label != "": Text {
+        x: 0px;
+        y: parent.height - root.foot-h;
+        width: parent.width;
+        height: root.foot-h;
+        text: root.label;
+        color: Theme.muted;
+        font-size: Theme.small * 0.75;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+}
+
+// 7.3b GrMeter: downward gain-reduction meter (for compressors/limiters).
+export component GrMeter inherits Rectangle {
+    in property <float> reduction: 0; // 0..1 (0 = 0 dB, 1 = full GR)
+    in property <string> label: "GR";
+
+    property <length> foot-h: root.label != "" ? 16px : 0px;
+    property <length> bar-h: max(8px, self.height - self.foot-h);
+    property <float> g: max(0, min(1, root.reduction));
+
+    width: 18px;
+    height: 120px;
+    background: transparent;
+
+    Rectangle {
+        x: 2px;
+        y: 0px;
+        width: parent.width - 4px;
+        height: root.bar-h;
+        border-radius: 3px;
+        background: Theme.background;
+        border-width: Theme.hair;
+        border-color: Theme.border;
+        clip: true;
+
+        Rectangle {
+            x: 0px;
+            y: 0px;
+            width: parent.width;
+            height: parent.height * root.g;
+            background: root.g > 0.75 ? Theme.danger : Theme.accent;
+        }
+    }
+    if root.label != "": Text {
+        x: 0px;
+        y: parent.height - root.foot-h;
+        width: parent.width;
+        height: root.foot-h;
+        text: root.label;
+        color: Theme.muted;
+        font-size: Theme.small * 0.75;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+}
+
+// 7.4 WaveView: sample waveform display with draggable Start / End / Loop Start / Loop End markers.
+// Marker indices: 0 = start, 1 = end, 2 = loop-start, 3 = loop-end.
+export component WaveView inherits Rectangle {
+    in property <[float]> peaks; // up to 32 normalized peak amplitudes (0..1)
+    in property <float> start: 0.0;
+    in property <float> end: 1.0;
+    in property <float> loop-start: 0.25;
+    in property <float> loop-end: 0.75;
+    in property <bool> loop-enabled: true;
+    in property <string> title: "";
+
+    callback marker-start(int);
+    callback marker-move(int, float);
+    callback marker-end(int);
+
+    property <length> pad: 8px;
+    property <length> top-pad: root.title != "" ? 20px : self.pad;
+    property <length> inner-w: max(1px, self.width - 2 * self.pad);
+    property <length> inner-h: max(1px, self.height - self.top-pad - self.pad);
+    property <int> dragging: -1;
+
+    pure function mx-pos(v: float) -> length {
+        return root.pad + max(0, min(1, v)) * root.inner-w;
+    }
+
+    pure function pick-marker(mx: length) -> int {
+        return abs(mx - root.mx-pos(root.start)) <= 10px ? 0
+            : abs(mx - root.mx-pos(root.end)) <= 10px ? 1
+            : root.loop-enabled && abs(mx - root.mx-pos(root.loop-start)) <= 10px ? 2
+            : root.loop-enabled && abs(mx - root.mx-pos(root.loop-end)) <= 10px ? 3
+            : -1;
+    }
+
+    background: Theme.surface;
+    border-radius: Theme.radius;
+    border-width: Theme.hair;
+    border-color: Theme.border;
+    clip: true;
+
+    // Dimmed regions outside Start..End
+    Rectangle {
+        x: root.pad;
+        y: root.top-pad;
+        width: max(0px, root.mx-pos(root.start) - root.pad);
+        height: root.inner-h;
+        background: Theme.background.with-alpha(0.55);
+    }
+    Rectangle {
+        x: root.mx-pos(root.end);
+        y: root.top-pad;
+        width: max(0px, root.pad + root.inner-w - root.mx-pos(root.end));
+        height: root.inner-h;
+        background: Theme.background.with-alpha(0.55);
+    }
+
+    // Loop highlight region
+    if root.loop-enabled && root.loop-end > root.loop-start: Rectangle {
+        x: root.mx-pos(root.loop-start);
+        y: root.top-pad;
+        width: max(0px, root.mx-pos(root.loop-end) - root.mx-pos(root.loop-start));
+        height: root.inner-h;
+        background: Theme.positive.with-alpha(0.14);
+    }
+
+    // Zero center line
+    Rectangle {
+        x: root.pad;
+        y: root.top-pad + root.inner-h / 2;
+        width: root.inner-w;
+        height: Theme.hair;
+        background: Theme.border.with-alpha(0.5);
+    }
+
+    // Mirrored peak bars
+    for p[i] in root.peaks: Rectangle {
+        property <int> count: max(1, root.peaks.length);
+        property <length> step: root.inner-w / self.count;
+        property <length> bh: max(2px, max(0, min(1, p)) * root.inner-h * 0.88);
+        x: root.pad + i * self.step + 1px;
+        y: root.top-pad + (root.inner-h - self.bh) / 2;
+        width: max(2px, self.step - 2px);
+        height: self.bh;
+        border-radius: 1px;
+        background: Theme.accent.with-alpha(0.82);
+    }
+
+    // Start & End markers
+    Rectangle { x: root.mx-pos(root.start) - 1px; y: root.top-pad; width: 2px; height: root.inner-h; background: Theme.ink; }
+    Rectangle {
+        x: root.mx-pos(root.start) - 5px;
+        y: root.top-pad;
+        width: 10px;
+        height: 10px;
+        border-radius: 2px;
+        background: Theme.ink;
+        Text { width: 100%; height: 100%; text: "S"; color: Theme.background; font-size: 8px; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; }
+    }
+    Rectangle { x: root.mx-pos(root.end) - 1px; y: root.top-pad; width: 2px; height: root.inner-h; background: Theme.ink; }
+    Rectangle {
+        x: root.mx-pos(root.end) - 5px;
+        y: root.top-pad;
+        width: 10px;
+        height: 10px;
+        border-radius: 2px;
+        background: Theme.ink;
+        Text { width: 100%; height: 100%; text: "E"; color: Theme.background; font-size: 8px; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; }
+    }
+
+    // Loop Start & Loop End markers
+    if root.loop-enabled: Rectangle { x: root.mx-pos(root.loop-start) - 1px; y: root.top-pad; width: 2px; height: root.inner-h; background: Theme.positive; }
+    if root.loop-enabled: Rectangle {
+        x: root.mx-pos(root.loop-start) - 6px;
+        y: root.top-pad + root.inner-h - 10px;
+        width: 12px;
+        height: 10px;
+        border-radius: 2px;
+        background: Theme.positive;
+        Text { width: 100%; height: 100%; text: "L1"; color: Theme.on-accent; font-size: 7px; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; }
+    }
+    if root.loop-enabled: Rectangle { x: root.mx-pos(root.loop-end) - 1px; y: root.top-pad; width: 2px; height: root.inner-h; background: Theme.positive; }
+    if root.loop-enabled: Rectangle {
+        x: root.mx-pos(root.loop-end) - 6px;
+        y: root.top-pad + root.inner-h - 10px;
+        width: 12px;
+        height: 10px;
+        border-radius: 2px;
+        background: Theme.positive;
+        Text { width: 100%; height: 100%; text: "L2"; color: Theme.on-accent; font-size: 7px; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; }
+    }
+
+    if root.title != "": Text {
+        x: root.pad;
+        y: 3px;
+        text: root.title;
+        color: Theme.muted;
+        font-size: Theme.small * 0.8;
+        font-weight: 700;
+    }
+
+    TouchArea {
+        width: 100%;
+        height: 100%;
+        pointer-event(e) => {
+            if (e.kind == PointerEventKind.down && e.button == PointerEventButton.left) {
+                let m = root.pick-marker(self.mouse-x);
+                if (m >= 0) {
+                    root.dragging = m;
+                    root.marker-start(m);
+                }
+            } else if ((e.kind == PointerEventKind.up && e.button == PointerEventButton.left) || e.kind == PointerEventKind.cancel) {
+                if (root.dragging >= 0) {
+                    let m = root.dragging;
+                    root.dragging = -1;
+                    root.marker-end(m);
+                }
+            }
+        }
+        moved => {
+            if (!self.pressed || root.dragging < 0) { return; }
+            let v = max(0, min(1, (self.mouse-x - root.pad) / root.inner-w));
+            root.marker-move(root.dragging, v);
+        }
+    }
+}
+
+// 7.5 StepDial: detented rotary switch with discrete stops/labels (e.g. 16'/8'/4'/2', 12/18/24 dB).
+export component StepDial inherits Rectangle {
+    in property <[string]> labels: ["16'", "8'", "4'", "2'"];
+    in property <int> value: 0;
+    in property <string> title: "";
+    in property <bool> focused: false;
+
+    callback changed-step(int);
+
+    property <int> count: max(1, root.labels.length);
+    property <int> clamped: max(0, min(self.count - 1, root.value));
+    property <float> norm: self.clamped / max(1, self.count - 1);
+    property <angle> pointer-angle: (-225 + 270 * self.norm) * 1deg;
+    property <length> dial-d: max(1px, min(self.width - 12px, self.height - 34px));
+    property <int> drag-start-val: 0;
+    property <bool> dragging: false;
+    property <bool> drag-moved: false;
+
+    width: 72px;
+    height: 86px;
+    background: transparent;
+
+    if root.title != "": Text {
+        x: 0px;
+        y: 0px;
+        width: parent.width;
+        height: 15px;
+        text: root.title;
+        color: Theme.muted;
+        font-size: Theme.small * 0.8;
+        font-weight: 700;
+        horizontal-alignment: center;
+        overflow: elide;
+    }
+
+    // Dial area
+    dial := Rectangle {
+        x: (parent.width - root.dial-d) / 2;
+        y: 16px;
+        width: root.dial-d;
+        height: root.dial-d;
+        background: transparent;
+
+        // Detent tick dots around the 270 deg arc
+        for lbl[i] in root.labels: Rectangle {
+            property <angle> a: (-225 + 270 * (i / max(1, root.count - 1))) * 1deg;
+            property <length> r: dial.width * 0.46;
+            x: dial.width / 2 + self.r * cos(self.a) - 2.5px;
+            y: dial.height / 2 + self.r * sin(self.a) - 2.5px;
+            width: 5px;
+            height: 5px;
+            border-radius: 2.5px;
+            background: i == root.clamped ? Theme.accent : Theme.border;
+        }
+
+        // Rotary knob cap
+        Rectangle {
+            x: dial.width * 0.16;
+            y: dial.height * 0.16;
+            width: dial.width * 0.68;
+            height: dial.height * 0.68;
+            border-radius: self.width / 2;
+            background: Theme.raised;
+            border-width: root.focused ? 2px : Theme.hair;
+            border-color: root.focused ? Theme.focus : Theme.border;
+        }
+
+        // Pointer needle
+        Path {
+            width: 100%;
+            height: 100%;
+            viewbox-width: 100;
+            viewbox-height: 100;
+            stroke: Theme.accent;
+            stroke-width: 3px;
+            stroke-line-cap: round;
+            commands: "M " + (50 + 8 * cos(root.pointer-angle)) + " " + (50 + 8 * sin(root.pointer-angle))
+                + " L " + (50 + 28 * cos(root.pointer-angle)) + " " + (50 + 28 * sin(root.pointer-angle));
+        }
+    }
+
+    // Current stop label
+    Text {
+        x: 0px;
+        y: parent.height - 17px;
+        width: parent.width;
+        height: 17px;
+        text: root.clamped < root.labels.length ? root.labels[root.clamped] : "";
+        color: Theme.ink;
+        font-size: Theme.small * 0.88;
+        font-weight: 700;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+
+    TouchArea {
+        width: 100%;
+        height: 100%;
+        pointer-event(e) => {
+            if (e.kind == PointerEventKind.down && e.button == PointerEventButton.left) {
+                root.dragging = true;
+                root.drag-moved = false;
+                root.drag-start-val = root.clamped;
+            } else if ((e.kind == PointerEventKind.up && e.button == PointerEventButton.left) || e.kind == PointerEventKind.cancel) {
+                root.dragging = false;
+            }
+        }
+        moved => {
+            if (!self.pressed || !root.dragging) { return; }
+            let delta = round((self.pressed-y - self.mouse-y) / 24px);
+            let next = max(0, min(root.count - 1, root.drag-start-val + delta));
+            if (abs(self.mouse-y - self.pressed-y) >= 6px || next != root.drag-start-val) {
+                root.drag-moved = true;
+            }
+            if (next != root.clamped) {
+                root.changed-step(next);
+            }
+        }
+        clicked => {
+            if (!root.drag-moved) {
+                root.changed-step(mod(root.clamped + 1, root.count));
+            }
+        }
+    }
+}
+
+// 7.6 ModSlot: compact Source -> Depth (BiBar) -> Target modulation matrix row.
+export component ModSlot inherits Rectangle {
+    in property <string> source: "LFO 1";
+    in property <string> target: "Cutoff";
+    in property <float> depth: 0.5; // 0..1, center = 0.5
+    in property <string> depth-text: "0%";
+    in property <bool> active: true;
+
+    callback toggle-active();
+    callback depth-start();
+    callback depth-move(float);
+    callback depth-end();
+
+    height: 32px;
+    border-radius: Theme.radius;
+    background: Theme.surface;
+    border-width: Theme.hair;
+    border-color: Theme.border;
+
+    HorizontalLayout {
+        padding-left: 6px;
+        padding-right: 6px;
+        padding-top: 3px;
+        padding-bottom: 3px;
+        spacing: 6px;
+
+        // Active indicator dot
+        Rectangle {
+            width: 14px;
+            background: transparent;
+            Rectangle {
+                x: 3px;
+                y: (parent.height - 8px) / 2;
+                width: 8px;
+                height: 8px;
+                border-radius: 4px;
+                background: root.active ? Theme.accent : Theme.border;
+            }
+            TouchArea {
+                width: 100%;
+                height: 100%;
+                pointer-event(e) => {
+                    if (e.kind == PointerEventKind.down && e.button == PointerEventButton.left) {
+                        root.toggle-active();
+                    }
+                }
+            }
+        }
+
+        // Source chip
+        Rectangle {
+            width: 72px;
+            border-radius: 4px;
+            background: Theme.raised;
+            Text {
+                x: 4px;
+                width: parent.width - 8px;
+                height: parent.height;
+                text: root.source;
+                color: root.active ? Theme.ink : Theme.muted;
+                font-size: Theme.small * 0.85;
+                font-weight: 700;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+        }
+
+        // Depth bipolar bar
+        BiBar {
+            horizontal-stretch: 1;
+            height: parent.height - 6px;
+            value: root.depth;
+            value-text: root.depth-text;
+            fill-color: root.active ? Theme.accent : Theme.muted;
+            drag-start => { root.depth-start(); }
+            drag-move(v) => { root.depth-move(v); }
+            drag-end => { root.depth-end(); }
+        }
+
+        // Arrow + Target chip
+        Text {
+            width: 12px;
+            text: "→";
+            color: Theme.muted;
+            font-size: Theme.small * 0.85;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+        }
+        Rectangle {
+            width: 78px;
+            border-radius: 4px;
+            background: Theme.raised;
+            Text {
+                x: 4px;
+                width: parent.width - 8px;
+                height: parent.height;
+                text: root.target;
+                color: root.active ? Theme.ink : Theme.muted;
+                font-size: Theme.small * 0.85;
+                font-weight: 700;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+        }
+    }
+}
+
+// 7.7 KeyStrip: mini piano keyboard strip showing & dragging key range (low..high) and root key.
+// Edge indices: 0 = low-key, 1 = high-key, 2 = root-key.
+export component KeyStrip inherits Rectangle {
+    in property <int> min-key: 36; // C2
+    in property <int> max-key: 83; // B5 (4 octaves = 48 semitones)
+    in property <int> low-key: 48; // C3
+    in property <int> high-key: 72; // C5
+    in property <int> root-key: 60; // C4
+
+    callback range-drag-start(int);
+    callback range-drag-move(int, int); // (which: 0=low, 1=high, 2=root, midi_key)
+    callback range-drag-end(int);
+
+    property <int> key-count: min(48, max(1, root.max-key - root.min-key + 1));
+    property <int> shown-max: root.min-key + self.key-count - 1;
+    property <length> key-w: self.width / self.key-count;
+    property <int> dragging: -1;
+
+    pure function is-black(m: int) -> bool {
+        return mod(m, 12) == 1 || mod(m, 12) == 3 || mod(m, 12) == 6 || mod(m, 12) == 8 || mod(m, 12) == 10;
+    }
+
+    pure function x-to-midi(mx: length) -> int {
+        return max(root.min-key, min(root.shown-max, root.min-key + floor(mx / max(1px, root.key-w))));
+    }
+
+    height: 44px;
+    border-radius: Theme.radius;
+    background: Theme.background;
+    border-width: Theme.hair;
+    border-color: Theme.border;
+    clip: true;
+
+    // Semitone columns (white & black key styling)
+    for k in 48: Rectangle {
+        property <int> midi: root.min-key + k;
+        property <bool> black: root.is-black(self.midi);
+        property <bool> in-range: self.midi >= root.low-key && self.midi <= root.high-key;
+        visible: self.midi <= root.max-key;
+        x: k * root.key-w;
+        y: 0px;
+        width: max(1px, root.key-w - 1px);
+        height: self.black ? parent.height * 0.62 : parent.height;
+        background: self.midi == root.root-key
+            ? Theme.positive
+            : self.in-range
+                ? (self.black ? Theme.accent.darker(0.35) : Theme.accent.with-alpha(0.55))
+                : (self.black ? Theme.background : Theme.ink.with-alpha(0.85));
+    }
+
+    // Root key indicator dot at bottom
+    if root.root-key >= root.min-key && root.root-key <= root.shown-max: Rectangle {
+        x: (root.root-key - root.min-key) * root.key-w + (root.key-w - 6px) / 2;
+        y: parent.height - 9px;
+        width: 6px;
+        height: 6px;
+        border-radius: 3px;
+        background: Theme.on-accent;
+    }
+
+    TouchArea {
+        width: 100%;
+        height: 100%;
+        pointer-event(e) => {
+            if (e.kind == PointerEventKind.down && e.button == PointerEventButton.left) {
+                let m = root.x-to-midi(self.mouse-x);
+                let d-lo = abs(m - root.low-key);
+                let d-hi = abs(m - root.high-key);
+                let d-rt = abs(m - root.root-key);
+                let which = (d-lo <= 2 && d-lo <= d-hi) ? 0
+                    : (d-hi <= 2) ? 1
+                    : (d-rt <= 1) ? 2
+                    : (abs(m - root.low-key) <= abs(m - root.high-key) ? 0 : 1);
+                root.dragging = which;
+                root.range-drag-start(which);
+                root.range-drag-move(which, m);
+            } else if ((e.kind == PointerEventKind.up && e.button == PointerEventButton.left) || e.kind == PointerEventKind.cancel) {
+                if (root.dragging >= 0) {
+                    let which = root.dragging;
+                    root.dragging = -1;
+                    root.range-drag-end(which);
+                }
+            }
+        }
+        moved => {
+            if (!self.pressed || root.dragging < 0) { return; }
+            root.range-drag-move(root.dragging, root.x-to-midi(self.mouse-x));
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 8. VisualGridPicker: compact preview tile -> paged modal/overlay grid of visual cards (#983)
+// ---------------------------------------------------------------------------
+
+// A card in a VisualGridPicker: stepped parameter index, title, optional subtitle, and optional
+// SVG path commands in a 100x60 viewbox (e.g. FM algorithm routing, LA structure, waveform, filter topology).
+export struct VisualGridItem {
+    index: int,
+    label: string,
+    subtitle: string,
+    glyph: string,
+}
+
+// Tapping the compact preview tile opens a paged modal overlay grid of visual cards;
+// tapping a card selects its stepped value and dismisses. Works without touch via dial/Confirm/Back
+// by binding `selected` to the stepped parameter and toggling `open` from `activate`.
+export component VisualGridPicker inherits Rectangle {
+    in property <[VisualGridItem]> items;
+    in property <int> selected: 0;
+    in property <string> title: "";
+    in property <int> columns: 4;
+    in property <int> page-size: 8;
+    in-out property <bool> open: false;
+    in-out property <int> page: 0;
+    in property <bool> focused: false;
+
+    callback chosen(int);
+    callback opened-changed(bool);
+
+    property <int> count: root.items.length;
+    property <int> clamped-sel: root.count > 0 ? max(0, min(root.count - 1, root.selected)) : 0;
+    property <int> cols: max(1, min(6, root.columns));
+    property <int> per-page: max(1, min(16, root.page-size));
+    property <int> page-count: max(1, ceil(root.count / root.per-page));
+    property <int> cur-page: max(0, min(self.page-count - 1, root.page));
+    property <int> page-start: self.cur-page * self.per-page;
+
+    background: transparent;
+
+    // Compact preview tile (shown when closed, or underneath the modal scrim)
+    if !root.open: Rectangle {
+        width: 100%;
+        height: 100%;
+        border-radius: Theme.radius;
+        background: Theme.surface;
+        border-width: root.focused ? 2px : Theme.hair;
+        border-color: root.focused ? Theme.focus : Theme.border;
+        clip: true;
+
+        VerticalLayout {
+            padding: 6px;
+            spacing: 4px;
+            HorizontalLayout {
+                height: 16px;
+                Text {
+                    horizontal-stretch: 1;
+                    text: root.title;
+                    color: Theme.muted;
+                    font-size: Theme.small * 0.8;
+                    font-weight: 700;
+                    vertical-alignment: center;
+                    overflow: elide;
+                }
+                Text {
+                    text: "▾";
+                    color: Theme.accent;
+                    font-size: Theme.small;
+                    vertical-alignment: center;
+                }
+            }
+            if root.count > 0 && root.items[root.clamped-sel].glyph != "": Path {
+                vertical-stretch: 1;
+                fit: contain;
+                viewbox-width: 100;
+                viewbox-height: 60;
+                stroke: Theme.accent;
+                stroke-width: 2px;
+                stroke-line-join: round;
+                stroke-line-cap: round;
+                fill: transparent;
+                commands: root.items[root.clamped-sel].glyph;
+            }
+            Text {
+                height: 18px;
+                text: root.count > 0 ? root.items[root.clamped-sel].label : "";
+                color: Theme.ink;
+                font-size: Theme.small * 0.9;
+                font-weight: 700;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+        }
+        TouchArea {
+            width: 100%;
+            height: 100%;
+            pointer-event(e) => {
+                if (e.kind == PointerEventKind.down && e.button == PointerEventButton.left) {
+                    root.page = floor(root.clamped-sel / root.per-page);
+                    root.open = true;
+                    root.opened-changed(true);
+                }
+            }
+        }
+    }
+
+    // Expanded modal/overlay grid of visual cards
+    if root.open: Rectangle {
+        width: 100%;
+        height: 100%;
+        border-radius: Theme.radius;
+        background: Theme.background.with-alpha(0.92);
+        border-width: 2px;
+        border-color: Theme.accent;
+        clip: true;
+
+        // Header bar: title, optional pagination controls, dismiss button
+        Rectangle {
+            x: 0px;
+            y: 0px;
+            width: parent.width;
+            height: 30px;
+            background: Theme.raised;
+            Text {
+                x: 10px;
+                width: max(0px, parent.width - 140px);
+                height: parent.height;
+                text: root.title + (root.page-count > 1 ? (" (" + (root.cur-page + 1) + "/" + root.page-count + ")") : "");
+                color: Theme.ink;
+                font-size: Theme.small;
+                font-weight: 700;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+            if root.page-count > 1: Rectangle {
+                x: parent.width - 102px;
+                y: 4px;
+                width: 28px;
+                height: 22px;
+                border-radius: 4px;
+                background: Theme.surface;
+                border-width: Theme.hair;
+                border-color: Theme.border;
+                Text { width: 100%; height: 100%; text: "‹"; color: Theme.ink; font-size: Theme.small; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; }
+                TouchArea {
+                    width: 100%; height: 100%;
+                    pointer-event(e) => {
+                        if (e.kind == PointerEventKind.down && e.button == PointerEventButton.left) {
+                            root.page = max(0, root.cur-page - 1);
+                        }
+                    }
+                }
+            }
+            if root.page-count > 1: Rectangle {
+                x: parent.width - 68px;
+                y: 4px;
+                width: 28px;
+                height: 22px;
+                border-radius: 4px;
+                background: Theme.surface;
+                border-width: Theme.hair;
+                border-color: Theme.border;
+                Text { width: 100%; height: 100%; text: "›"; color: Theme.ink; font-size: Theme.small; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; }
+                TouchArea {
+                    width: 100%; height: 100%;
+                    pointer-event(e) => {
+                        if (e.kind == PointerEventKind.down && e.button == PointerEventButton.left) {
+                            root.page = min(root.page-count - 1, root.cur-page + 1);
+                        }
+                    }
+                }
+            }
+            Rectangle {
+                x: parent.width - 32px;
+                y: 4px;
+                width: 24px;
+                height: 22px;
+                border-radius: 4px;
+                background: Theme.surface;
+                border-width: Theme.hair;
+                border-color: Theme.border;
+                Text { width: 100%; height: 100%; text: "×"; color: Theme.muted; font-size: Theme.small; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; }
+                TouchArea {
+                    width: 100%; height: 100%;
+                    pointer-event(e) => {
+                        if (e.kind == PointerEventKind.down && e.button == PointerEventButton.left) {
+                            root.open = false;
+                            root.opened-changed(false);
+                        }
+                    }
+                }
+            }
+        }
+
+        // Card grid area
+        grid := Rectangle {
+            x: 8px;
+            y: 36px;
+            width: max(1px, parent.width - 16px);
+            height: max(1px, parent.height - 44px);
+            background: transparent;
+            property <int> rows: max(1, ceil(root.per-page / root.cols));
+            property <length> cell-w: self.width / root.cols;
+            property <length> cell-h: self.height / self.rows;
+
+            for slot in 16: card := Rectangle {
+                property <int> idx: root.page-start + slot;
+                property <bool> present: slot < root.per-page && self.idx < root.count;
+                property <int> grid-col: mod(slot, root.cols);
+                property <int> grid-row: floor(slot / root.cols);
+                property <bool> is-sel: self.present && root.items[self.idx].index == root.selected;
+                visible: self.present;
+                x: self.grid-col * grid.cell-w + 3px;
+                y: self.grid-row * grid.cell-h + 3px;
+                width: max(8px, grid.cell-w - 6px);
+                height: max(8px, grid.cell-h - 6px);
+                border-radius: Theme.radius;
+                background: self.is-sel ? Theme.accent.with-alpha(0.22) : Theme.surface;
+                border-width: self.is-sel ? 2px : Theme.hair;
+                border-color: self.is-sel ? Theme.accent : Theme.border;
+                clip: true;
+
+                // Index badge
+                Text {
+                    x: 5px;
+                    y: 3px;
+                    text: card.present ? ("" + (root.items[card.idx].index + 1)) : "";
+                    color: card.is-sel ? Theme.accent : Theme.muted;
+                    font-size: Theme.small * 0.72;
+                    font-weight: 700;
+                }
+                // Diagram path
+                if card.present && root.items[card.idx].glyph != "": Path {
+                    x: 8px;
+                    y: 14px;
+                    width: max(1px, card.width - 16px);
+                    height: max(1px, card.height - 34px);
+                    fit: contain;
+                    viewbox-width: 100;
+                    viewbox-height: 60;
+                    stroke: card.is-sel ? Theme.accent : Theme.ink;
+                    stroke-width: 2px;
+                    stroke-line-join: round;
+                    stroke-line-cap: round;
+                    fill: transparent;
+                    commands: root.items[card.idx].glyph;
+                }
+                // Label
+                Text {
+                    x: 4px;
+                    y: card.height - 18px;
+                    width: max(0px, card.width - 8px);
+                    height: 16px;
+                    text: card.present ? root.items[card.idx].label : "";
+                    color: card.is-sel ? Theme.ink : Theme.muted;
+                    font-size: Theme.small * 0.78;
+                    font-weight: card.is-sel ? 700 : 400;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                    overflow: elide;
+                }
+                TouchArea {
+                    width: 100%;
+                    height: 100%;
+                    pointer-event(e) => {
+                        if (card.present && e.kind == PointerEventKind.down && e.button == PointerEventButton.left) {
+                            let picked = root.items[card.idx].index;
+                            root.chosen(picked);
+                            root.open = false;
+                            root.opened-changed(false);
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+

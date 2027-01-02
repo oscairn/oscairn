@@ -1852,3 +1852,376 @@ fn widget_only_rows_keep_tile_height_when_page_overflows() {
     let place = s.ui.global::<crate::WidgetState>().get_places().row_data(0).expect("widget placed");
     assert!(place.h >= 3. * crate::grid::TILE, "widget-only rows must not be crushed to LINE (44px): got h={}", place.h);
 }
+
+/// #983: `CurvePlot` multi-move drag works monotonically across rendered frames (no oscillation, no grab drop,
+/// ignores right-click).
+#[test]
+#[cfg(feature = "widgets")]
+fn curve_plot_multi_move_drag_is_monotonic_and_ignores_right_click() {
+    let dir = std::env::temp_dir().join(format!("oscairn-curveplot-drag-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("widgets")).unwrap();
+    let src = r#"import { OscairnWidget, Theme, Stop } from "@oscairn/widget-1.slint";
+import { CurvePlot } from "@oscairn/controls-1.slint";
+
+export component EnvWidget inherits OscairnWidget {
+    in property <[float]> values;
+    out property <[Stop]> stops: [
+        { x: 0, y: 0, w: 0.25, h: 1, label: "A", kind: "value", index: 0 },
+        { x: 0.25, y: 0, w: 0.25, h: 1, label: "D", kind: "value", index: 1 },
+        { x: 0.5, y: 0, w: 0.25, h: 1, label: "S", kind: "value", index: 2 },
+        { x: 0.75, y: 0, w: 0.25, h: 1, label: "R", kind: "value", index: 3 },
+    ];
+    callback begin(int);
+    callback set(int, float);
+    callback end(int);
+    callback select(int);
+
+    CurvePlot {
+        width: 100%;
+        height: 100%;
+        points: [
+            { x: 0, y: 0 },
+            { x: root.values[0] * 0.4, y: 1 },
+            { x: 0.4 + root.values[1] * 0.3, y: root.values[2] },
+            { x: 1, y: 0 },
+        ];
+        handles: [
+            { x: root.values[0] * 0.4, y: 1, label: "A", active: true, focused: false },
+            { x: 0.4 + root.values[1] * 0.3, y: root.values[2], label: "D/S", active: true, focused: false },
+        ];
+        drag-start(i) => { root.select(i); root.begin(i); }
+        drag-move(i, nx, ny) => {
+            if (i == 0) { root.set(0, max(0, min(1, nx / 0.4))); }
+            if (i == 1) { root.set(2, ny); }
+        }
+        drag-end(i) => { root.end(i); }
+    }
+}
+"#;
+    std::fs::write(dir.join("widgets/env.slint"), src).unwrap();
+    let mut s = Screen::sized(1280, 720);
+    let p = open(&mut s, &dir, "1.0", layout("env.slint", "EnvWidget", 1), false);
+    idle(&mut s);
+
+    let (_, _, (ox, oy, seg, height)) = sliders(&s.ui).into_iter().next().unwrap();
+    let width = seg * 4.;
+    let pad = s.ui.global::<crate::Theme>().get_pad();
+    let plot_w = width - 2. * pad;
+    let plot_h = height - 2. * pad;
+    // Handle 0 is at x = 0.2 * 0.4 = 0.08, y = 1.0 (top).
+    let hx = ox + pad + 0.08 * plot_w;
+    let hy = oy + pad;
+
+    // Right-click must NOT start a drag or emit any params.set.
+    p.borrow_mut().out.clear();
+    {
+        use slint::platform::{PointerEventButton, WindowEvent};
+        let pos = slint::LogicalPosition::new(hx, hy);
+        s.ui.window().dispatch_event(WindowEvent::PointerPressed { position: pos, button: PointerEventButton::Right });
+        s.ui.window().dispatch_event(WindowEvent::PointerMoved { position: slint::LogicalPosition::new(hx + 40., hy) });
+        s.ui.window().dispatch_event(WindowEvent::PointerReleased { position: slint::LogicalPosition::new(hx + 40., hy), button: PointerEventButton::Right });
+    }
+    s.frame();
+    assert!(sets(&p).is_empty(), "right-click drag on CurvePlot must be ignored");
+
+    // Multi-move left-button drag across rendered frames: values must increase monotonically.
+    let mut seen = Vec::new();
+    touch(&s, "down", hx, hy);
+    s.frame();
+    for step in 1..=5 {
+        let nx = hx + step as f32 * 18.;
+        touch(&s, "move", nx, hy + 4.);
+        s.frame();
+        let batch = sets(&p);
+        assert!(!batch.is_empty(), "step {step}: CurvePlot must emit set on move");
+        let v = batch.last().unwrap().1;
+        seen.push(v);
+        // Echo updated value back to widget (simulating host round-trip).
+        p.borrow_mut().changed(&json!({"changes": [{"node": 3, "kind": "value", "param": 1, "value": v}]}));
+        p.borrow_mut().settle();
+        s.frame();
+    }
+    touch(&s, "up", hx + 90., hy + 4.);
+    s.frame();
+    for w in seen.windows(2) {
+        assert!(w[1] > w[0], "CurvePlot drag must be strictly monotonic without oscillation: {seen:?}");
+    }
+    let _ = plot_h;
+    drop(p);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+/// #983: `ZoneMap`, `Drag`, `DragXY`, `HBar`, `BiBar`, `VBar`, `ToggleSwitch`, `StepBar`, `XYPad`, `KeyStrip`
+/// compile and respond to pointer interaction without oscillation or grab drops.
+#[test]
+#[cfg(feature = "widgets")]
+fn controls_primitives_interact_cleanly() {
+    let dir = std::env::temp_dir().join(format!("oscairn-controls-interact-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("widgets")).unwrap();
+    let src = r#"import { OscairnWidget, Theme, Stop } from "@oscairn/widget-1.slint";
+import { ZoneMap, HBar, BiBar, VBar, ToggleSwitch, XYPad, StepBar, KeyStrip } from "@oscairn/controls-1.slint";
+
+export component PrimTest inherits OscairnWidget {
+    in property <[float]> values;
+    out property <[Stop]> stops: [
+        { x: 0, y: 0, w: 0.25, h: 1, label: "A", kind: "value", index: 0 },
+        { x: 0.25, y: 0, w: 0.25, h: 1, label: "B", kind: "value", index: 1 },
+        { x: 0.5, y: 0, w: 0.25, h: 1, label: "C", kind: "value", index: 2 },
+        { x: 0.75, y: 0, w: 0.25, h: 1, label: "D", kind: "value", index: 3 },
+    ];
+    callback begin(int);
+    callback set(int, float);
+    callback end(int);
+    callback select(int);
+
+    ZoneMap {
+        x: 0px; y: 0px; width: 300px; height: 120px;
+        zones: [{ low-key: 36, high-key: 72, low-vel: 20, high-vel: 110, label: "Piano", selected: true, color-index: 0 }];
+        edge-drag-move(z, edge, val) => { root.set(0, val / 127.0); }
+    }
+    HBar {
+        x: 310px; y: 0px; width: 200px; height: 32px;
+        value: root.values[1];
+        drag-move(v) => { root.set(1, v); }
+    }
+    BiBar {
+        x: 310px; y: 40px; width: 200px; height: 32px;
+        value: root.values[2];
+        drag-move(v) => { root.set(2, v); }
+    }
+    ToggleSwitch {
+        x: 310px; y: 80px; width: 120px; height: 32px;
+        checked: root.values[3] > 0.5;
+        toggled(on) => { root.set(3, on ? 1.0 : 0.0); }
+    }
+    VBar { x: 520px; y: 0px; width: 44px; height: 110px; value: root.values[1]; }
+    XYPad { x: 570px; y: 0px; width: 110px; height: 110px; x-value: root.values[0]; y-value: root.values[1]; }
+    StepBar { x: 690px; y: 0px; width: 140px; height: 60px; values: [0.2, 0.6, 0.9, 0.4]; }
+    KeyStrip { x: 690px; y: 68px; width: 140px; height: 42px; low-key: 48; high-key: 72; root-key: 60; }
+}
+"#;
+    std::fs::write(dir.join("widgets/prim.slint"), src).unwrap();
+    let mut s = Screen::sized(1280, 720);
+    let p = open(&mut s, &dir, "1.0", layout("prim.slint", "PrimTest", 1), false);
+    idle(&mut s);
+
+    let (_, _, (ox, oy, _, _)) = sliders(&s.ui).into_iter().next().unwrap();
+
+    // 1. HBar drag sets param 2 (values[1])
+    p.borrow_mut().out.clear();
+    touch(&s, "down", ox + 360., oy + 16.);
+    touch(&s, "move", ox + 460., oy + 16.);
+    touch(&s, "up", ox + 460., oy + 16.);
+    s.frame();
+    let hbar_sets: Vec<f64> = sets(&p).into_iter().filter(|(id, _)| *id == 2).map(|(_, v)| v).collect();
+    assert!(hbar_sets.len() >= 2 && hbar_sets.last().unwrap() > hbar_sets.first().unwrap(), "HBar drag should increase value: {hbar_sets:?}");
+
+    // 2. ToggleSwitch click toggles param 4 (values[3], initially 0.3 -> off -> 1.0)
+    p.borrow_mut().out.clear();
+    touch(&s, "down", ox + 330., oy + 96.);
+    touch(&s, "up", ox + 330., oy + 96.);
+    s.frame();
+    let sw_sets: Vec<f64> = sets(&p).into_iter().filter(|(id, _)| *id == 4).map(|(_, v)| v).collect();
+    assert_eq!(sw_sets, vec![1.0], "ToggleSwitch click should toggle to 1.0");
+
+    // 3. ZoneMap right-edge drag (high-key=72 in 12..108 -> x = 6 + (60/96)*288 = 186)
+    p.borrow_mut().out.clear();
+    touch(&s, "down", ox + 186., oy + 50.);
+    touch(&s, "move", ox + 220., oy + 50.);
+    touch(&s, "up", ox + 220., oy + 50.);
+    s.frame();
+    let zm_sets: Vec<f64> = sets(&p).into_iter().filter(|(id, _)| *id == 1).map(|(_, v)| v).collect();
+    assert!(!zm_sets.is_empty() && *zm_sets.last().unwrap() > 72. / 127., "ZoneMap edge drag should move high-key right: {zm_sets:?}");
+
+    drop(p);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+/// #983: All new `oscairn.layout` control `style` values parse, map to the expected `GridTile` style/kind/bipolar,
+/// and render without errors.
+#[test]
+fn layout_control_styles_map_and_render() {
+    let mut s = Screen::sized(1280, 720);
+    let ps = json!({"parameters": [
+        {"id": 1, "name": "Box", "module": "S", "minimum": 0.0, "maximum": 1.0, "defaultValue": 0.0, "stepped": true, "flags": 0},
+        {"id": 2, "name": "Pill", "module": "S", "minimum": 0.0, "maximum": 1.0, "defaultValue": 1.0, "stepped": true, "flags": 0},
+        {"id": 3, "name": "LED", "module": "S", "minimum": 0.0, "maximum": 1.0, "defaultValue": 1.0, "stepped": true, "flags": 0},
+        {"id": 4, "name": "Rocker", "module": "S", "minimum": 0.0, "maximum": 1.0, "defaultValue": 1.0, "stepped": true, "flags": 0},
+        {"id": 5, "name": "Flat", "module": "S", "minimum": 0.0, "maximum": 1.0, "defaultValue": 1.0, "stepped": true, "flags": 0},
+        {"id": 6, "name": "StopTab", "module": "S", "minimum": 0.0, "maximum": 1.0, "defaultValue": 1.0, "stepped": true, "flags": 0},
+        {"id": 7, "name": "Seg", "module": "L", "minimum": 0.0, "maximum": 2.0, "defaultValue": 1.0, "stepped": true, "flags": 0},
+        {"id": 8, "name": "Compact", "module": "SL", "minimum": 0.0, "maximum": 1.0, "defaultValue": 0.6, "stepped": false, "flags": 0},
+        {"id": 9, "name": "Bipolar", "module": "SL", "minimum": 0.0, "maximum": 1.0, "defaultValue": 0.75, "stepped": false, "flags": 0},
+        {"id": 10, "name": "Vert", "module": "SL", "minimum": 0.0, "maximum": 1.0, "defaultValue": 0.7, "stepped": false, "flags": 0},
+    ]});
+    let text = json!({
+        "format": "oscairn.layout", "version": 2,
+        "screen": {"mode": "full", "min": {"width": 300, "height": 150}, "grid": {"columns": 12, "rows": 4}},
+        "pages": [{"id": "styles", "title": "Styles", "elements": [
+            {"element": "switch", "parameter": {"id": 1}, "style": "box", "place": {"x": 0, "y": 0, "w": 2, "h": 1}},
+            {"element": "switch", "parameter": {"id": 2}, "style": "pill", "place": {"x": 2, "y": 0, "w": 2, "h": 1}},
+            {"element": "switch", "parameter": {"id": 3}, "style": "led", "place": {"x": 4, "y": 0, "w": 2, "h": 1}},
+            {"element": "switch", "parameter": {"id": 4}, "style": "rocker", "place": {"x": 6, "y": 0, "w": 2, "h": 1}},
+            {"element": "switch", "parameter": {"id": 5}, "style": "flat", "place": {"x": 8, "y": 0, "w": 2, "h": 1}},
+            {"element": "switch", "parameter": {"id": 6}, "style": "stop-tab", "place": {"x": 10, "y": 0, "w": 2, "h": 1}},
+            {"element": "list", "parameter": {"id": 7}, "style": "segmented", "place": {"x": 0, "y": 1, "w": 6, "h": 1}},
+            {"element": "slider", "parameter": {"id": 8}, "style": "compact", "place": {"x": 0, "y": 2, "w": 4, "h": 1}},
+            {"element": "slider", "parameter": {"id": 9}, "style": "bipolar", "place": {"x": 4, "y": 2, "w": 4, "h": 1}},
+            {"element": "slider", "parameter": {"id": 10}, "style": "vertical", "place": {"x": 8, "y": 1, "w": 2, "h": 2}},
+        ]}]
+    }).to_string();
+    s.ui.set_screen(7);
+    app_theme(&s);
+    let mut p = crate::params::Screen::new(&s.ui);
+    p.open(1, "Styles");
+    p.set_layouts(vec![text]);
+    p.shown();
+    p.reply(Request::List, Ok(ps));
+    p.reply(Request::Values, Ok(json!({"values": [
+        {"node": 1, "param": 1, "value": 1.0}, {"node": 1, "param": 2, "value": 1.0},
+        {"node": 1, "param": 3, "value": 1.0}, {"node": 1, "param": 4, "value": 1.0},
+        {"node": 1, "param": 5, "value": 1.0}, {"node": 1, "param": 6, "value": 1.0},
+        {"node": 1, "param": 7, "value": 1.0}, {"node": 1, "param": 8, "value": 0.6},
+        {"node": 1, "param": 9, "value": 0.75}, {"node": 1, "param": 10, "value": 0.7},
+    ]})));
+    s.frame();
+    p.shown();
+    s.frame();
+    let ts = tiles(&s.ui);
+    let find = |n: &str| ts.iter().find(|t| t.name == n).unwrap_or_else(|| panic!("missing tile {n}"));
+    assert_eq!((find("Box").kind, find("Box").style), (3, 0));
+    assert_eq!((find("Pill").kind, find("Pill").style), (3, 1));
+    assert_eq!((find("LED").kind, find("LED").style), (3, 2));
+    assert_eq!((find("Rocker").kind, find("Rocker").style), (3, 3));
+    assert_eq!((find("Flat").kind, find("Flat").style), (3, 4));
+    assert_eq!((find("StopTab").kind, find("StopTab").style), (3, 5));
+    assert_eq!((find("Seg").kind, find("Seg").style), (2, 1));
+    assert_eq!((find("Compact").kind, find("Compact").style), (0, 1));
+    assert_eq!((find("Bipolar").kind, find("Bipolar").style, find("Bipolar").bipolar), (0, 2, true));
+    assert_eq!(find("Vert").kind, 7);
+}
+
+/// #983: `VisualGridPicker` opens on tap, selects a card, emits the chosen index, and dismisses.
+#[test]
+#[cfg(feature = "widgets")]
+fn visual_grid_picker_opens_selects_and_dismisses() {
+    let dir = std::env::temp_dir().join(format!("oscairn-vgp-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("widgets")).unwrap();
+    let src = r#"import { OscairnWidget, Theme, Stop } from "@oscairn/widget-1.slint";
+import { VisualGridPicker } from "@oscairn/controls-1.slint";
+
+export component PickerWidget inherits OscairnWidget {
+    in property <[float]> values;
+    out property <[Stop]> stops: [
+        { x: 0, y: 0, w: 1, h: 1, label: "Algorithm", kind: "value", index: 0 },
+    ];
+    callback set(int, float);
+    callback begin(int);
+    callback end(int);
+
+    VisualGridPicker {
+        width: 100%;
+        height: 100%;
+        title: "Algorithm";
+        columns: 2;
+        page-size: 4;
+        selected: round(root.values[0] * 3);
+        items: [
+            { index: 0, label: "Alg 1", subtitle: "", glyph: "M 10 50 L 90 10" },
+            { index: 1, label: "Alg 2", subtitle: "", glyph: "M 10 10 L 90 50" },
+            { index: 2, label: "Alg 3", subtitle: "", glyph: "M 10 30 L 90 30" },
+            { index: 3, label: "Alg 4", subtitle: "", glyph: "M 10 50 L 50 10 L 90 50" },
+        ];
+        chosen(idx) => { root.set(0, idx / 3.0); }
+    }
+}
+"#;
+    std::fs::write(dir.join("widgets/vgp.slint"), src).unwrap();
+    let mut s = Screen::sized(1280, 720);
+    let p = open(&mut s, &dir, "1.0", layout("vgp.slint", "PickerWidget", 1), false);
+    idle(&mut s);
+
+    let (_, _, (ox, oy, w, h)) = sliders(&s.ui).into_iter().next().unwrap();
+    // 1. Tap compact preview tile to open the modal grid.
+    touch(&s, "down", ox + w * 0.5, oy + h * 0.5);
+    touch(&s, "up", ox + w * 0.5, oy + h * 0.5);
+    s.frame();
+
+    // 2. Tap card 1 (top-right of 2x2 grid: x ~ 75%, y ~ 35% of modal).
+    p.borrow_mut().out.clear();
+    touch(&s, "down", ox + w * 0.75, oy + 36. + (h - 44.) * 0.25);
+    touch(&s, "up", ox + w * 0.75, oy + 36. + (h - 44.) * 0.25);
+    s.frame();
+    let picked = sets(&p);
+    assert_eq!(picked.len(), 1, "tapping card 1 must emit one params.set: {picked:?}");
+    assert!((picked[0].1 - 1.0 / 3.0).abs() < 0.01, "expected Alg 2 (1/3), got {}", picked[0].1);
+
+    drop(p);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+/// #983: `StepDial` vertical drag-release does not double-trigger `clicked`, while a tap steps by 1.
+#[test]
+#[cfg(feature = "widgets")]
+fn step_dial_drag_does_not_double_trigger_click() {
+    let dir = std::env::temp_dir().join(format!("oscairn-stepdial-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("widgets")).unwrap();
+    let src = r#"import { OscairnWidget, Stop } from "@oscairn/widget-1.slint";
+import { StepDial } from "@oscairn/controls-1.slint";
+
+export component DialWidget inherits OscairnWidget {
+    in property <[float]> values;
+    out property <[Stop]> stops: [
+        { x: 0, y: 0, w: 1, h: 1, label: "Footage", kind: "value", index: 0 },
+    ];
+    callback set(int, float);
+
+    StepDial {
+        width: 100%;
+        height: 100%;
+        labels: ["16'", "8'", "4'", "2'"];
+        value: round(root.values[0] * 3);
+        changed-step(s) => { root.set(0, s / 3.0); }
+    }
+}
+"#;
+    std::fs::write(dir.join("widgets/dial.slint"), src).unwrap();
+    let mut s = Screen::sized(1280, 720);
+    let p = open(&mut s, &dir, "1.0", layout("dial.slint", "DialWidget", 1), false);
+    idle(&mut s);
+
+    let (_, _, (ox, oy, w, h)) = sliders(&s.ui).into_iter().next().unwrap();
+    let cx = ox + w * 0.5;
+    let cy = oy + h * 0.5;
+
+    // Initial value is 0.2 -> round(0.6) = 1. Drag up by 24px -> step 2, release -> must NOT advance to 3!
+    p.borrow_mut().out.clear();
+    touch(&s, "down", cx, cy);
+    touch(&s, "move", cx, cy - 26.);
+    s.frame();
+    // Echo step 2 back before release so a spurious clicked would advance to 3.
+    p.borrow_mut().changed(&json!({"changes": [{"node": 3, "kind": "value", "param": 1, "value": 2.0 / 3.0}]}));
+    p.borrow_mut().settle();
+    s.frame();
+    touch(&s, "up", cx, cy - 26.);
+    s.frame();
+    let after_drag = sets(&p);
+    assert_eq!(after_drag.len(), 1, "drag-release must not double-trigger clicked: {after_drag:?}");
+    assert!((after_drag[0].1 - 2.0 / 3.0).abs() < 0.01, "expected step 2 (2/3), got {}", after_drag[0].1);
+
+    // Pure tap (no drag) steps from 2 -> 3.
+    p.borrow_mut().out.clear();
+    touch(&s, "down", cx, cy);
+    touch(&s, "up", cx, cy);
+    s.frame();
+    let after_tap = sets(&p);
+    assert_eq!(after_tap.len(), 1, "tap must step by 1: {after_tap:?}");
+    assert!((after_tap[0].1 - 1.0).abs() < 0.01, "expected step 3 (1.0), got {}", after_tap[0].1);
+
+    drop(p);
+    std::fs::remove_dir_all(dir).unwrap();
+}

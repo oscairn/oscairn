@@ -29,28 +29,33 @@ runs:
     - name: Pack the build folder
       if: inputs.phase == 'pack'
       shell: bash
+      env:
+        TREE_NAME: ${{ inputs.name }}
+        TREE_DIR: ${{ inputs.dir }}
       run: |
         set -eu
+        case "$TREE_NAME" in */* | *..*) echo "unsafe tree name: $TREE_NAME" >&2; exit 1 ;; esac
         start=$(date +%s)
-        pwd > "${{ inputs.dir }}/built-in.txt"
+        pwd > "$TREE_DIR/built-in.txt"
         # object files are not needed to run tests (7.5 GB of the sanitizer tree is mostly them)
         if [ "${RUNNER_ENVIRONMENT:-}" = "self-hosted" ]; then
-          # Self-hosted runners share one machine and slow uplink: hand off locally under /tmp so shards
+          # Self-hosted runners share one machine and slow uplink: hand off locally under ~/.cache so shards
           # on the same runner unpack in seconds and shards on sibling runners skip immediately without
           # downloading a multi-GB artifact over the internet only to discard it (#336).
-          base="/tmp/oscairn-ci-tree"
+          base="${HOME}/.cache/oscairn-ci-tree"
           mkdir -p "$base"
+          chmod 700 "$base"
           find "$base" -mindepth 1 -maxdepth 1 -type d -mmin +360 -exec rm -rf {} + 2>/dev/null || true
-          dest="$base/${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}-${{ inputs.name }}"
+          dest="$base/${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}-${TREE_NAME}"
           rm -rf "$dest"
           mkdir -p "$dest"
-          cp "${{ inputs.dir }}/built-in.txt" "$dest/built-in.txt"
-          tar --zstd --exclude='*.o' -cf "$dest/tree.tar.zst.tmp" "${{ inputs.dir }}"
+          cp "$TREE_DIR/built-in.txt" "$dest/built-in.txt"
+          tar --zstd --exclude='*.o' -cf "$dest/tree.tar.zst.tmp" "$TREE_DIR"
           mv "$dest/tree.tar.zst.tmp" "$dest/tree.tar.zst"
-          echo "packed locally ${{ inputs.dir }}: $(du -sh "${{ inputs.dir }}" | cut -f1) to $(du -sh "$dest/tree.tar.zst" | cut -f1) in $(( $(date +%s) - start )) s" | tee -a "$GITHUB_STEP_SUMMARY"
+          echo "packed locally $TREE_DIR: $(du -sh "$TREE_DIR" | cut -f1) to $(du -sh "$dest/tree.tar.zst" | cut -f1) in $(( $(date +%s) - start )) s" | tee -a "$GITHUB_STEP_SUMMARY"
         else
-          tar --zstd --exclude='*.o' -cf "$RUNNER_TEMP/tree.tar.zst" "${{ inputs.dir }}"
-          echo "packed ${{ inputs.dir }}: $(du -sh "${{ inputs.dir }}" | cut -f1) to $(du -sh "$RUNNER_TEMP/tree.tar.zst" | cut -f1) in $(( $(date +%s) - start )) s" | tee -a "$GITHUB_STEP_SUMMARY"
+          tar --zstd --exclude='*.o' -cf "$RUNNER_TEMP/tree.tar.zst" "$TREE_DIR"
+          echo "packed $TREE_DIR: $(du -sh "$TREE_DIR" | cut -f1) to $(du -sh "$RUNNER_TEMP/tree.tar.zst" | cut -f1) in $(( $(date +%s) - start )) s" | tee -a "$GITHUB_STEP_SUMMARY"
         fi
 
     - name: Upload the build folder
@@ -74,10 +79,14 @@ runs:
       id: unpack
       if: inputs.phase == 'unpack'
       shell: bash
+      env:
+        TREE_NAME: ${{ inputs.name }}
+        TREE_DIR: ${{ inputs.dir }}
       run: |
         set -eu
+        case "$TREE_NAME" in */* | *..*) echo "unsafe tree name: $TREE_NAME" >&2; exit 1 ;; esac
         if [ "${RUNNER_ENVIRONMENT:-}" = "self-hosted" ]; then
-          src="/tmp/oscairn-ci-tree/${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}-${{ inputs.name }}"
+          src="${HOME}/.cache/oscairn-ci-tree/${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}-${TREE_NAME}"
           if [ ! -f "$src/built-in.txt" ] || [ ! -f "$src/tree.tar.zst" ]; then
             echo "no local build tree in $src: building here"
             echo "moved=true" >> "$GITHUB_OUTPUT"
@@ -90,15 +99,15 @@ runs:
             exit 0
           fi
           tar --zstd -xf "$src/tree.tar.zst"
-          test -f "${{ inputs.dir }}/CTestTestfile.cmake"
+          test -f "$TREE_DIR/CTestTestfile.cmake"
         else
           tar --zstd -xf "$RUNNER_TEMP/tree/tree.tar.zst"
           rm -rf "$RUNNER_TEMP/tree"
-          test -f "${{ inputs.dir }}/CTestTestfile.cmake"
-          built=$(cat "${{ inputs.dir }}/built-in.txt")
+          test -f "$TREE_DIR/CTestTestfile.cmake"
+          built=$(cat "$TREE_DIR/built-in.txt")
           if [ "$built" != "$(pwd)" ]; then
             echo "the tree was built in $built, not $(pwd): not usable here"
-            rm -rf "${{ inputs.dir }}"
+            rm -rf "$TREE_DIR"
             echo "moved=true" >> "$GITHUB_OUTPUT"
             exit 0
           fi
@@ -106,4 +115,4 @@ runs:
         # The checkout's files are newer than the build made from the same commit, which cargo takes for changes: it would compile
         # the project again in every test job. Older than the build, as they were when it ran, it compiles nothing.
         git ls-files -z | xargs -0 touch -h -t 200001010000
-        echo "unpacked ${{ inputs.dir }}: $(du -sh "${{ inputs.dir }}" | cut -f1)"
+        echo "unpacked $TREE_DIR: $(du -sh "$TREE_DIR" | cut -f1)"

@@ -233,7 +233,7 @@ jobs:
 
       - name: Install the test tools (macOS)
         if: runner.os == 'macOS'
-        run: for p in lilv lv2; do brew list "$p" > /dev/null 2>&1 || brew install "$p"; done
+        run: for p in ccache ninja lilv lv2; do brew list "$p" > /dev/null 2>&1 || brew install "$p"; done
 
       - name: Install Rust 1.95.0 (samplepack's pinned release)
         run: tools/install-rust.sh
@@ -262,6 +262,15 @@ jobs:
         run: |
           cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DOSCAIRN_LV2=ON
           cmake --build build
+
+      - name: Save the build caches (moved self-hosted workspace)
+        if: steps.tree.outputs.moved == 'true' && !cancelled()
+        uses: ./.github/actions/cache-build
+        with:
+          phase: save
+          enabled: ${{ github.event.inputs.cache != 'false' && vars.OSCAIRN_CI_CACHE != 'off' }}
+          name: ci-build-and-test
+          variant: release
 
       - name: Fetch the core workspace's crates
         # The tests run cargo offline (engine-core-cargo, engine-core-bench, package-rust), and cargo resolves core/Cargo.lock's

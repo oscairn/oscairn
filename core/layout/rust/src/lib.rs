@@ -192,12 +192,21 @@ pub struct Item {
     pub icon: i32,
     /// A key `range` with a learn button at each end (its `learn`).
     pub learn: bool,
+    /// Optional visual style variant for `switch`, `list`, or `slider` (`style` field, #983).
+    pub style: Option<&'static str>,
     /// The nested page it is on (an index into its page's `tabs`); None on a page of elements.
     pub tab: Option<usize>,
 }
 
 /// The icons a `button` may name (docs/layout-file.md), in the order the widgets draw them from 1.
 pub const ICONS: [&str; 2] = ["power", "edit"];
+
+/// Visual style variants for `switch` controls (`style` field, RFC 0051 / #983).
+pub const SWITCH_STYLES: [&str; 6] = ["box", "pill", "led", "rocker", "flat", "stop-tab"];
+/// Visual style variants for `list` controls (`style` field, RFC 0051 / #983).
+pub const LIST_STYLES: [&str; 2] = ["box", "segmented"];
+/// Visual style variants for `slider` controls (`style` field, RFC 0051 / #983).
+pub const SLIDER_STYLES: [&str; 4] = ["bar", "compact", "bipolar", "vertical"];
 
 /// A `tabs` level's placements, and the numbers `Layout::places` gives them (-1 the host's).
 const PLACES: [(&str, i32); 5] = [("top", 0), ("bottom", 2), ("left", 1), ("right", 3), ("host", -1)];
@@ -703,6 +712,20 @@ fn visible(v: Option<&Value>, file: &str, path: &str, ps: &[Param], tables: &Tab
 
 const CONTROLS: [&str; 8] = ["knob", "slider", "drawbar", "switch", "list", "patch-jack", "stepper", "button"];
 
+fn allowed_styles(kind: &str) -> Option<&'static [&'static str]> {
+    match kind {
+        "switch" => Some(&SWITCH_STYLES),
+        "list" => Some(&LIST_STYLES),
+        "slider" => Some(&SLIDER_STYLES),
+        _ => None,
+    }
+}
+
+fn style_of(kind: &str, e: &Value) -> Option<&'static str> {
+    let s = text_of(e, "style")?;
+    allowed_styles(kind)?.iter().copied().find(|&v| v == s)
+}
+
 /// A patch-jack's optional dead-patch value (#906): plugged in with no signal.
 fn jack_dead(el: &Value, file: &str, here: &str) -> Check<Option<i64>> {
     if el.member("dead").is_none() {
@@ -787,7 +810,8 @@ impl Walk<'_, '_> {
             let kind = string_member(el, "element", file, &here)?;
             let mut allowed = vec!["element", "label", "id", "place", "visible"];
             match kind {
-                "knob" | "slider" | "drawbar" | "switch" | "list" | "stepper" => allowed.push("parameter"),
+                "knob" | "drawbar" | "stepper" => allowed.push("parameter"),
+                "slider" | "switch" | "list" => allowed.extend(["parameter", "style"]),
                 "button" => allowed.extend(["parameter", "icon"]),
                 "patch-jack" => allowed.extend(["parameter", "groups", "dead"]),
                 "led" => allowed.push("feed"),
@@ -867,6 +891,12 @@ impl Walk<'_, '_> {
                     let p = resolve(&r, rows, file, &at, self.ps)?;
                     if matches!(kind, "stepper" | "button" | "patch-jack") && !self.ps.get(p).is_some_and(|p| p.stepped) {
                         return Err(problem(file, &here, &format!("a {kind} needs a whole-number parameter")));
+                    }
+                    if let (Some(styles), Some(_)) = (allowed_styles(kind), el.member("style")) {
+                        let name = string_member(el, "style", file, &format!("{here}/style"))?;
+                        if !styles.contains(&name) {
+                            return Err(problem(file, &format!("{here}/style"), &format!("is not a {kind} style ({}): \"{name}\"", styles.join(", "))));
+                        }
                     }
                     if kind == "button" && el.member("icon").is_some() {
                         // The icons the host draws for a button (ICONS).
@@ -1521,6 +1551,7 @@ impl Drawn<'_> {
                         text,
                         icon,
                         learn: false,
+                        style: style_of(kind, e),
                         tab: None,
                     };
                     self.push(&mut out.items, item)?;
@@ -1541,6 +1572,7 @@ impl Drawn<'_> {
                         text: None,
                         icon: 0,
                         learn: matches!(e.member("learn"), Some(Value::Bool(true))),
+                        style: None,
                         tab: None,
                     };
                     self.push(&mut out.items, item)?;
@@ -1582,6 +1614,7 @@ impl Drawn<'_> {
                                 text: None,
                                 icon: 0,
                                 learn: false,
+                                style: None,
                                 tab: None,
                             };
                             self.push(&mut out.items, item)?;
@@ -1606,6 +1639,7 @@ impl Drawn<'_> {
                         text: None,
                         icon: 0,
                         learn: false,
+                        style: None,
                         tab: None,
                     };
                     self.push(&mut out.items, item)?;
@@ -1626,6 +1660,7 @@ impl Drawn<'_> {
                         text: None,
                         icon: 0,
                         learn: false,
+                        style: None,
                         tab: None,
                     };
                     self.push(&mut out.items, item)?;
@@ -1649,6 +1684,7 @@ impl Drawn<'_> {
                         text: None,
                         icon: 0,
                         learn: false,
+                        style: None,
                         tab: None,
                     };
                     self.push(&mut out.items, item)?;
@@ -1696,6 +1732,7 @@ impl Drawn<'_> {
                                 text: None,
                                 icon: 0,
                                 learn: false,
+                                style: style_of(kind, c),
                                 tab: None,
                             };
                             self.push(&mut out.items, item)?;
@@ -1729,6 +1766,7 @@ impl Drawn<'_> {
                             text: None,
                             icon: 0,
                             learn: false,
+                            style: None,
                             tab: None,
                         };
                         self.push(&mut out.items, item)?;

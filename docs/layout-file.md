@@ -12,6 +12,8 @@ theme), in the shell's own process, so a layout introduces no crash and needs no
 middle path between the generated editor (always present) and a plugin's own custom UI: it says which
 parameters appear on which page, how they are shown, and where; for vocabulary elements the host owns
 drawing and the theme, while a widget uses [the widget contract](layout-widgets.md#the-contract-widget-api-1).
+For a visual catalog of all control `"style"` variants (`switch`, `list`, `slider`) and reusable Slint
+primitives in `@oscairn/controls-1.slint`, see the [Plugin UI Kitchen Sink](plugin-ui-kitchen-sink.md).
 
 A layout file is **one screen mode** ([RFC 0048, "Screen sizes and
 fallback"](rfcs/0048-plugin-sdk.md#screen-sizes-and-fallback)): a `full` or a `compact` mode,

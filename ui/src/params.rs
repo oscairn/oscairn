@@ -1151,7 +1151,12 @@ impl Screen {
         let named = self.picked.and_then(|k| self.layouts[k].pages.get(page)?.items.iter().find(|x| x.param == i && !x.widget.is_empty()));
         match named {
             Some(x) => {
-                let mut q = Param { widget: x.widget.into(), ..p.clone() };
+                let widget = match (x.widget, x.style) {
+                    ("slider", Some("vertical")) => "vslider",
+                    ("list", Some("segmented")) => "buttons",
+                    (w, _) => w,
+                };
+                let mut q = Param { widget: widget.into(), ..p.clone() };
                 if let Some(high) = x.high {
                     q.range_high = Some(self.params[high].id);
                 }
@@ -1251,7 +1256,7 @@ impl Screen {
             // A button or a read-only value says all it has on one line.
             let need = match self.control(param) {
                 Control::Knob => grid::TILE + grid::KNOB_EXTRA,
-                Control::Drawbar => 2. * grid::TILE,
+                Control::Drawbar | Control::VSlider => 2. * grid::TILE,
                 Control::Button | Control::Value | Control::Picker => grid::LINE,
                 Control::Jack => grid::JACK,
                 _ => grid::TILE,
@@ -2119,7 +2124,20 @@ impl Screen {
             _ => (editing, part),
         };
         let is_stop = t.control == Control::Stop;
-        let from = if p.bipolar() { 0.5 } else { 0. };
+        let item_style = item.and_then(|x| x.style);
+        let style = match (t.control, item_style) {
+            (Control::Switch, Some("pill")) => 1,
+            (Control::Switch, Some("led")) => 2,
+            (Control::Switch, Some("rocker")) => 3,
+            (Control::Switch, Some("flat")) => 4,
+            (Control::Switch, Some("stop-tab")) => 5,
+            (Control::Slider, Some("compact")) => 1,
+            (Control::Slider, Some("bipolar")) => 2,
+            (Control::Buttons, Some("segmented")) => 1,
+            _ => 0,
+        };
+        let is_bipolar = !is_stop && (p.bipolar() || item_style == Some("bipolar"));
+        let from = if is_bipolar { 0.5 } else { 0. };
         GridTile {
             x: t.rect.x,
             y: t.rect.y,
@@ -2130,7 +2148,7 @@ impl Screen {
             value: value.into(),
             norm: if is_stop { 0. } else { norm as f32 },
             high,
-            bipolar: !is_stop && p.bipolar(),
+            bipolar: is_bipolar,
             arc: if is_stop { Default::default() } else { grid::arc(from, norm).into() },
             choices: ModelRc::new(VecModel::from(choices)),
             icons: ModelRc::new(VecModel::from(icons)),
@@ -2143,6 +2161,7 @@ impl Screen {
             linked: t.linked,
             line: t.line,
             symbol,
+            style,
             accessible,
             // A range is marked when either end differs; only a range tile shows (and resets) the high end. A host page's
             // values have no plugin default to differ from: it says which differ from their reference (#531).

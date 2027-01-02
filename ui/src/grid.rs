@@ -195,6 +195,7 @@ pub fn control(p: &Param, labels: &[String], params: &[Param]) -> Control {
     let c = match p.widget.as_str() {
         "knob" => Control::Knob,
         "slider" => Control::Slider,
+        "vslider" => Control::VSlider,
         "drawbar" => Control::Drawbar,
         "stepper" if p.stepped => Control::Stepper,
         "button" if p.stepped => Control::Button,
@@ -541,6 +542,7 @@ pub fn row_tile(rect: Rect, face: &Face) -> crate::GridTile {
         linked: false,
         line: false,
         symbol: 0,
+        style: 0,
         accessible: "".into(),
         default: false,
         ghost: -1.,

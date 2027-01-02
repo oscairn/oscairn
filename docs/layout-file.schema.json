@@ -302,6 +302,10 @@
             "edit"
           ]
         },
+        "style": {
+          "type": "string",
+          "description": "Optional visual style variant for switch (box, pill, led, rocker, flat, stop-tab), list (box, segmented), or slider (bar, compact, bipolar, vertical)."
+        },
         "visible": {
           "$ref": "#/$defs/visible"
         },
@@ -836,6 +840,101 @@
           "else": {
             "properties": {
               "feed": false
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "element": {
+                "const": "switch"
+              }
+            },
+            "required": [
+              "element"
+            ]
+          },
+          "then": {
+            "properties": {
+              "style": {
+                "enum": [
+                  "box",
+                  "pill",
+                  "led",
+                  "rocker",
+                  "flat",
+                  "stop-tab"
+                ]
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "element": {
+                "const": "list"
+              }
+            },
+            "required": [
+              "element"
+            ]
+          },
+          "then": {
+            "properties": {
+              "style": {
+                "enum": [
+                  "box",
+                  "segmented"
+                ]
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "element": {
+                "const": "slider"
+              }
+            },
+            "required": [
+              "element"
+            ]
+          },
+          "then": {
+            "properties": {
+              "style": {
+                "enum": [
+                  "bar",
+                  "compact",
+                  "bipolar",
+                  "vertical"
+                ]
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "element": {
+                "not": {
+                  "enum": [
+                    "switch",
+                    "list",
+                    "slider"
+                  ]
+                }
+              }
+            },
+            "required": [
+              "element"
+            ]
+          },
+          "then": {
+            "properties": {
+              "style": false
             }
           }
         }

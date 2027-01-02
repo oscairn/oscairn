@@ -90,7 +90,7 @@ fn longest(x: &Expression, inside: &Option<(usize, String)>, most: &HashMap<Name
         Expression::FunctionParameterReference { index, .. } => inside.as_ref().map_or(0., |(at, name)| held(Name::Argument(*at, name.clone(), *index))),
         Expression::RepeaterModelReference { element } => element.upgrade().map_or(0., |e| held(Name::Row(address(&e)))),
         Expression::Cast { from, to: Type::String } if from.ty() != Type::String => of(from).max(NUMBER),
-        Expression::BinaryExpression { lhs, rhs, op: '+', .. } => of(lhs) + of(rhs),
+        Expression::BinaryExpression { lhs, rhs, op: '+', .. } if lhs.ty() == Type::String || rhs.ty() == Type::String => of(lhs) + of(rhs),
         Expression::FunctionCall { function: Callable::Function(r) | Callable::Callback(r), .. } => held(property(named(r))),
         Expression::FunctionCall { function: Callable::Builtin(b), arguments, .. } => {
             let at = |k: usize| arguments.get(k).map_or(0., of);

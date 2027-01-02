@@ -13,6 +13,7 @@ an implemented capability.
 | See the decisions every plugin follows: ABI, package, item types, models, saved states, layouts | [Plugin architecture](plugin-porting.md#plugin-architecture) |
 | Write an arranger, or another plugin that plays many parts, and its app | [Arrangers](developing/arrangers.md) |
 | Bring an existing CLAP plugin to Oscairn | [Writing and porting plugins](plugin-porting.md) |
+| Browse host layout control styles and `@oscairn/controls-1.slint` widget primitives | [Plugin UI Kitchen Sink](plugin-ui-kitchen-sink.md), [layout files](layout-file.md), [widgets](layout-widgets.md) |
 | Test a plugin as built, through the library, an archive and the plugin store | [Test before publishing a plugin](developer-guide.md#test-before-publishing-a-plugin) |
 | Sign plugin builds and archives | [Signing keys and plugin builds](developer-guide.md#signing-keys-and-plugin-builds), [signatures in archives](library-archive.md#signatures) |
 | Run plugins in worker processes, or set their memory limits | [In a worker process](plugin-porting.md#in-a-worker-process), [environment variables](developer-guide.md#environment-variables), [RFC 0010](rfcs/0010-plugin-worker-isolation.md) |

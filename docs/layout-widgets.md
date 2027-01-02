@@ -8,7 +8,10 @@ The widget is data the host interprets, never code it runs: it reads only its ow
 binds, and a widget that breaks a rule costs at most its own rectangle, which the host fills with its fallback.
 
 Reach for a vocabulary element first (`knob`, `range`, a `view`): those follow every host feature for free. Write a
-widget when none of them draws what the plugin is. A whole custom editor is the plugin's own window, a separate
+widget when none of them draws what the plugin is, and import reusable host-provided primitives (`CurvePlot`,
+`ZoneMap`, `Drag`, `DragXY`, `StageCard`, `XYPad`, `StepBar`, `VisualGridPicker`, and more) from
+`@oscairn/controls-1.slint` — see the [Plugin UI Kitchen Sink](plugin-ui-kitchen-sink.md) for rendered examples and
+copy-paste snippets. A whole custom editor is the plugin's own window, a separate
 program ([RFC 0048](rfcs/0048-plugin-sdk.md#1-how-a-plugins-ui-runs-on-a-device)).
 
 ## Where the files go

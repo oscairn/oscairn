@@ -32,6 +32,8 @@ mod texts;
 
 /// `@oscairn/widget-1.slint`, served from memory: the contract's names with fixed tokens.
 const LIBRARY: &str = include_str!("../slint/widgets/widget-1.slint");
+/// `@oscairn/controls-1.slint`, served from memory: reusable host-provided UI primitives (RFC 0051, #983).
+const CONTROLS_LIBRARY: &str = include_str!("../slint/widgets/controls-1.slint");
 const LIBRARY_DIR: &str = "/oscairn-library";
 const VOCABULARY_DIR: &str = "/oscairn-vocabulary";
 /// The sample widget: RFC 0051's ADSR sketch (a path, four handles, a text).
@@ -204,6 +206,8 @@ fn compiler(folder: Option<PathBuf>, served: Rc<RefCell<Vec<Served>>>) -> Compil
     compiler.set_file_loader(move |path| {
         let found = if path == Path::new(LIBRARY_DIR).join("widget-1.slint") {
             Ok(LIBRARY.to_string())
+        } else if path == Path::new(LIBRARY_DIR).join("controls-1.slint") {
+            Ok(CONTROLS_LIBRARY.to_string())
         } else if path.starts_with(VOCABULARY_DIR) {
             match path.file_stem().and_then(|s| s.to_str()).and_then(vocabulary_source) {
                 Some(src) => Ok(src.to_string()),

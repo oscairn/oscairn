@@ -63,7 +63,7 @@ older RFC's text differs (RFC 0052's table of type folders predates `Items/`), t
 | [Models](#models) | A built-in neutral model named Oscairn in every plugin; makers' models in packages of their own |
 | [Data or compiled](#data-or-compiled) | Models are data where that costs about what compiled code does, else they name a compiled kernel |
 | [Versions and saved sounds](#versions-and-saved-sounds) | Parameter IDs are permanent; each release claims which saved states it opens, and proves it |
-| [The plugin's screen](#the-plugins-screen) | Layout files with `item-picker` elements; Slint widgets only where no element will do |
+| [The plugin's screen](#the-plugins-screen) | Layout files with `item-picker` elements; Slint widgets only where no element will do ([Plugin UI Kitchen Sink](plugin-ui-kitchen-sink.md)) |
 | [What a public repository may hold](#what-a-public-repository-may-hold) | Our own code, words and measurements; nothing of a vendor's |
 
 ### Code and ABI

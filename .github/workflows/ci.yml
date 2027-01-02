@@ -212,10 +212,9 @@ jobs:
           - { os: ubuntu-24.04, shards: 4, shard: 1 }
           - { os: ubuntu-24.04, shards: 4, shard: 2 }
           - { os: ubuntu-24.04, shards: 4, shard: 3 }
-          - { os: macos-15, shards: 4, shard: 0 }
-          - { os: macos-15, shards: 4, shard: 1 }
-          - { os: macos-15, shards: 4, shard: 2 }
-          - { os: macos-15, shards: 4, shard: 3 }
+          - { os: macos-15, shards: 3, shard: 0 }
+          - { os: macos-15, shards: 3, shard: 1 }
+          - { os: macos-15, shards: 3, shard: 2 }
     runs-on: ${{ matrix.os == 'macos-15' && fromJSON(needs.choose-macos-runner.outputs.runner) || matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -246,6 +245,16 @@ jobs:
           phase: unpack
           name: build-${{ matrix.os }}
           dir: build
+
+      - name: Restore the build caches (moved self-hosted workspace)
+        if: steps.tree.outputs.moved == 'true'
+        uses: ./.github/actions/cache-build
+        with:
+          phase: restore
+          enabled: ${{ github.event.inputs.cache != 'false' && vars.OSCAIRN_CI_CACHE != 'off' }}
+          name: ci-build-and-test
+          variant: release
+          ccache-size: 300M
 
       - name: Build here (the build job's workspace had another path)
         # Only on self-hosted runners, whose workspaces differ; configured as the build job does on macOS.
